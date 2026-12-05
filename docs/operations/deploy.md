@@ -443,6 +443,17 @@ characters removed. The categories are `phishing`, `malware`, `csam`, `copyright
 unwanted invitation or share), `impersonation` (someone posing as another person or as Lem),
 `harassment` (abuse aimed at the reporter) and `other`.
 
+A report under a legal hold is never deleted, whatever its age, until the hold is lifted:
+
+```sh
+sudo /opt/lem/deploy/bin/lem-admin hold-report <report-id> on       # kept past the year; listed as "held"
+sudo /opt/lem/deploy/bin/lem-admin hold-report <report-id> off      # the year applies again
+```
+
+The hold column comes with migration 14, as do sharing's tables; a `csam` report is never deleted
+either way. A report from that release on has an id of `rpt` and a ULID, no separator
+(`rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP`).
+
 Every report is filed through one intake with in-memory limits (a restart forgets them; the intake
 holds no IP address, only the reporter's /24 or /48): **10 an hour** per reporting user, **20 an
 hour** per source network, **20 a day** naming one user or one grant, and **500 a day** for the

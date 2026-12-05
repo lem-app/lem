@@ -41,6 +41,18 @@ func RaceWorkspace(state string) (restore func()) {
 	return func() { workspaceRace = nil }
 }
 
+// RaceShare makes a share move between a transition's read and its write:
+// the owner cancels it, as a concurrent request would. Returns the
+// restore. Test only.
+func RaceShare() (restore func()) {
+	shareRace = func(ctx context.Context, tx *sql.Tx, id string) error {
+		_, err := tx.ExecContext(ctx, `UPDATE shares SET state = 'cancelled', ended_at = 1, token_hash = NULL,
+			revoke_pending = 0 WHERE id = ?`, id)
+		return err
+	}
+	return func() { shareRace = nil }
+}
+
 // ReaderSQL is the read-only handle itself, for the test that writing
 // through it fails.
 func ReaderSQL(r *Reader) *sql.DB { return r.db }

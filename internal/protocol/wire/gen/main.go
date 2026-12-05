@@ -500,6 +500,25 @@ var (
 	}, Layout: "split", Panes: []string{"tab_Kq2mVbX1", "tab_nW9sKq2m"}, Focus: 1}
 )
 
+// The sharing examples: an invitation bound to an email, the same
+// accepted by Bob, then active, and one that ended with its resource.
+var (
+	invitedShare = wire.ShareView{ID: shareID, MachineID: machineID, MachineAlias: "build box", Resource: termID, ResourceLabel: "build",
+		Role: "terminal.viewer", State: "invited", Lifetime: 604800, CreatedAt: now, InviteExpiresAt: now + 7*86400000,
+		Email: "bob@example.com", OwnerID: userID, OwnerName: "Ada Lovelace", OwnerEmail: "ada@example.com", OwnerProvider: "Google"}
+	acceptedShare = wire.ShareView{ID: shareID, MachineID: machineID, MachineAlias: "build box", Resource: termID, ResourceLabel: "build",
+		Role: "terminal.viewer", State: "accepted", Lifetime: 604800, CreatedAt: now, InviteExpiresAt: now + 7*86400000,
+		OwnerID: userID, OwnerName: "Ada Lovelace", OwnerEmail: "ada@example.com", OwnerProvider: "Google",
+		GranteeID: guestID, GranteeName: "Bob", GranteeEmail: "bob@example.com", GranteeProvider: "GitHub", GranteeSince: ptr(int64(now - 86400000*400))}
+	activeShare = wire.ShareView{ID: shareID, MachineID: machineID, Resource: termID, Role: "terminal.typist", State: "active",
+		Lifetime: 86400, CreatedAt: now, InviteExpiresAt: now + 7*86400000, OwnerID: userID, OwnerName: "Ada", OwnerProvider: "GitHub",
+		GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "Microsoft", NotAfter: ptr(int64(now + 86400000))}
+	endedShare = wire.ShareView{ID: "shr_01JDX5Q0Z8K3M4N5P6R7S8T9VT", MachineID: machineID, Resource: "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VZ",
+		Role: "terminal.viewer", State: "ended", Lifetime: 604800, CreatedAt: now - 86400000, InviteExpiresAt: now + 6*86400000,
+		OwnerID: userID, OwnerName: "Ada", OwnerProvider: "Google", GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "Google",
+		NotAfter: ptr(int64(now + 6*86400000)), EndedAt: ptr(int64(now)), EndReason: "resource_gone"}
+)
+
 func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflict {
 	p := mustProblem("conflict")
 	return wire.WorkspaceConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Revision: rev, State: st}
@@ -611,9 +630,27 @@ func examples() map[string][]example {
 		"http/enrollment.lookup.response": {ex("ok", wire.EnrollmentLookupResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", Hints: hints, KeyFingerprint: "ABCD-EFGH-IJKL-MNOP-QRST", StartNetwork: "203.0.113.0/24", ExpiresAt: now + 600000}),
 			ex("ipv6", wire.EnrollmentLookupResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", Hints: hints, KeyFingerprint: "ABCD-EFGH-IJKL-MNOP-QRST", StartNetwork: "2001:db8:1::/48", ExpiresAt: now + 600000})},
 		"http/enrollment.approve.request": {ex("ok", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box"}), ex("replace", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, ReplacesMachineID: machineID})},
-		"http/connection.create.request":  {ex("ok", wire.ConnectionCreateRequest{UserID: userID, MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto"})},
+		"http/connection.create.request": {ex("ok", wire.ConnectionCreateRequest{UserID: userID, MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto"}),
+			ex("guest", wire.ConnectionCreateRequest{UserID: guestID, MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto", ShareID: shareID})},
 		"http/connection.create.response": {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice}),
-			ex("relay-exhausted", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: []wire.ICEServer{{URLs: []string{"stun:turn.lem.example:3478"}}}, Relay: "exhausted"})},
+			ex("relay-exhausted", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: []wire.ICEServer{{URLs: []string{"stun:turn.lem.example:3478"}}}, Relay: "exhausted"}),
+			ex("guest-view", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice, Mode: "view"})},
+		"http/share.create.request": {ex("ok", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.viewer", Lifetime: 604800, Email: "bob@example.com"}),
+			ex("link", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.typist"})},
+		"http/share.create.response": {ex("ok", wire.ShareCreateResponse{Share: invitedShare, Token: b32("link")})},
+		"http/share.response":        {ex("accepted", wire.ShareResponse{Share: acceptedShare}), ex("active", wire.ShareResponse{Share: activeShare})},
+		"http/share.list.response":   {ex("ok", wire.ShareListResponse{Shares: []wire.ShareView{activeShare, invitedShare, endedShare}}), ex("none", wire.ShareListResponse{Shares: []wire.ShareView{}})},
+		"http/shared.list.response":  {ex("ok", wire.SharedListResponse{Shares: []wire.ShareView{activeShare, invitedShare}})},
+		"http/share.confirm.request": {ex("ok", wire.ShareConfirmRequest{})},
+		"http/share.revoke.request":  {ex("ok", wire.ShareRevokeRequest{})},
+		"http/share.leave.request":   {ex("ok", wire.ShareLeaveRequest{})},
+		"http/invitation.request":    {ex("token", wire.InvitationRequest{Token: b32("link")}), ex("share-id", wire.InvitationRequest{ShareID: shareID})},
+		"http/presence.response": {ex("ok", wire.PresenceResponse{Online: true, AttachedBy: []wire.PresenceItem{
+			{Resource: termID, UserID: userID, Mode: "control", Name: "Ada"}, {Resource: termID, UserID: guestID, Mode: "view", Name: "Bob"}}}),
+			ex("offline", wire.PresenceResponse{Online: false, AttachedBy: []wire.PresenceItem{}})},
+		"http/report.create.request": {ex("ok", wire.ReportCreateRequest{ShareID: shareID, Reason: "spam", Text: "an invitation I did not ask for"}),
+			ex("no-text", wire.ReportCreateRequest{ShareID: shareID, Reason: "impersonation"})},
+		"http/report.create.response":    {ex("ok", wire.ReportCreateResponse{ID: "rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP"})},
 		"http/relay.usage.response":      {ex("ok", wire.RelayUsageResponse{Used: 3_200_000_000, Allowance: 20_000_000_000, ResetsAt: 1796083200000})},
 		"http/operation.create.request":  {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
@@ -672,7 +709,7 @@ func examples() map[string][]example {
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
 		"http/machine.rename.request":  {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
-		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken"))},
+		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("engine-outdated", mustProblem("engine_outdated"))},
 
 		// frame
 		"frame/init": {
@@ -851,6 +888,18 @@ func handRejects(channel string) []Case {
 			rj("workspace-response-no-user", "workspace.response", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the document says whose it is"),
 			rj("workspace-conflict-no-user", "workspace.conflict", `{"type":"about:blank","title":"Conflict","status":409,"code":"conflict","revision":1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the conflict says whose document it carries"),
 			rj("workspace-conflict-other-code", "workspace.conflict", `{"type":"about:blank","title":"Not found","status":404,"code":"not_found","user_id":"`+userID+`","revision":1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the 409 conflict only"),
+			rj("share-create-app", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+appID+`","role":"app.user"}`, "phase 1 shares terminals only"),
+			rj("share-create-lifetime-long", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+termID+`","role":"terminal.viewer","lifetime":7776001}`, "at most 90 days"),
+			rj("share-create-grantee", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+termID+`","role":"terminal.viewer","grantee":"`+guestID+`"}`, "an invitation names an address or nothing, never a user"),
+			rj("share-create-message", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+termID+`","role":"terminal.viewer","message":"hi"}`, "no free-text message (ADR-0010 §9)"),
+			rj("share-state-unknown", "share.response", `{"share":{"id":"`+shareID+`","machine_id":"`+machineID+`","resource":"`+termID+`","role":"terminal.viewer","state":"paused","lifetime":1,"created_at":1,"invite_expires_at":1,"owner_id":"u","owner_name":"A","owner_provider":"G"}}`, "the states are fixed"),
+			rj("share-confirm-body", "share.confirm.request", `{"not_after":1}`, "the body is empty: the share's lifetime decides"),
+			rj("invitation-short-token", "invitation.request", `{"token":"abc"}`, "a link token is 32 bytes"),
+			rj("report-create-reason", "report.create.request", `{"share_id":"`+shareID+`","reason":"rude"}`, "the categories are fixed"),
+			rj("report-create-user", "report.create.request", `{"share_id":"`+shareID+`","reason":"spam","subject_user_id":"`+userID+`"}`, "the share names the other party"),
+			rj("report-id-underscore", "report.create.response", `{"id":"rpt_01JDX5Q0Z8K3M4N5P6R7S8T9RP"}`, "rpt and a ULID, letters and digits only"),
+			rj("connection-share-app-kind", "connection.create.request", `{"user_id":"`+guestID+`","machine_id":"`+machineID+`","resource":"`+termID+`","fp_b":"`+b32("fp_b")+`","transport":"auto","share_id":"`+termID+`"}`, "share_id is a shr_ ID"),
+			rj("connection-mode-other", "connection.create.response", `{"cid":"`+cid+`","permit":"`+permit+`","host_key":{"pub":"`+b32("host")+`","key_version":1},"ice_servers":[],"mode":"admin"}`, "control or view"),
 			rj("user-code-dash", "enrollment.lookup.request", `{"user_code":"BCDF-GHJK"}`, "the wire form is normalised"),
 			rj("user-code-vowel", "enrollment.lookup.request", `{"user_code":"BCDFGHJA"}`, ""),
 			rj("problem-forbidden", "problem", `{"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden"}`, "there is no forbidden code for resources: not_found"),

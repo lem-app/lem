@@ -17,6 +17,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -36,7 +37,7 @@ func TestReportReasons(t *testing.T) {
 	ctx := context.Background()
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
 	for i, r := range store.ReportReasons {
-		if err := db.AddReport(ctx, store.Report{ID: fmt.Sprintf("rpt_%d", i), CreatedAt: time.Unix(1, 0),
+		if err := db.AddReport(ctx, store.Report{ID: fmt.Sprintf("rpt%026d", i), CreatedAt: time.Unix(1, 0),
 			SubjectGrantID: "shr_1", Reason: r}); err != nil {
 			t.Fatalf("%s: %v", r, err)
 		}
@@ -51,15 +52,15 @@ func TestReportsPageAndPrune(t *testing.T) {
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
 	at := time.Unix(1_000_000, 0).UTC()
 	for i := 0; i < 10; i++ {
-		if err := db.AddReport(ctx, store.Report{ID: fmt.Sprintf("rpt_%d", i), CreatedAt: at.Add(time.Duration(i) * time.Hour),
+		if err := db.AddReport(ctx, store.Report{ID: fmt.Sprintf("rpt%026d", i), CreatedAt: at.Add(time.Duration(i) * time.Hour),
 			SubjectGrantID: "shr_1", Reason: "spam"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ids := func(rs []store.Report) string {
 		s := ""
-		for _, r := range rs {
-			s += r.ID + " "
+		for _, r := range rs { // rpt and 26 digits, the last i: shown as rpt_i
+			s += "rpt_" + r.ID[len(r.ID)-1:] + " "
 		}
 		return s
 	}
@@ -109,8 +110,8 @@ func TestPruneKeepsCSAM(t *testing.T) {
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
 	old := time.Unix(1_000_000, 0).UTC()
 	for _, r := range []store.Report{
-		{ID: "rpt_csam", CreatedAt: old, SubjectGrantID: "shr_1", Reason: store.ReasonCSAM},
-		{ID: "rpt_spam", CreatedAt: old, SubjectGrantID: "shr_1", Reason: "spam"},
+		{ID: "rpt00000000000000000000000001", CreatedAt: old, SubjectGrantID: "shr_1", Reason: store.ReasonCSAM},
+		{ID: "rpt00000000000000000000000002", CreatedAt: old, SubjectGrantID: "shr_1", Reason: "spam"},
 	} {
 		if err := db.AddReport(ctx, r); err != nil {
 			t.Fatal(err)
@@ -121,7 +122,46 @@ func TestPruneKeepsCSAM(t *testing.T) {
 		t.Fatalf("prune: %d %v", n, err)
 	}
 	rs, _ := db.Reports(ctx)
-	if len(rs) != 1 || rs[0].ID != "rpt_csam" {
+	if len(rs) != 1 || rs[0].ID != "rpt00000000000000000000000001" {
 		t.Fatalf("SECURE: the prune took a csam report: left %+v", rs)
+	}
+}
+
+// SECURE: a held report (the operator's legal hold, ADR-0011 §12.5) is
+// never pruned, whatever its age and category; once the hold is lifted,
+// the next prune takes it. SetReportHold reports a change, and an unknown
+// report is ErrNotFound.
+func TestPruneKeepsHeld(t *testing.T) {
+	ctx := context.Background()
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	old := time.Unix(1_000_000, 0).UTC()
+	held, other := fmt.Sprintf("rpt%026d", 1), fmt.Sprintf("rpt%026d", 2)
+	for _, id := range []string{held, other} {
+		if err := db.AddReport(ctx, store.Report{ID: id, CreatedAt: old, SubjectGrantID: "shr_1", Reason: "spam"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed, err := db.SetReportHold(ctx, held, true); err != nil || !changed {
+		t.Fatalf("hold: %v %v", changed, err)
+	}
+	if changed, err := db.SetReportHold(ctx, held, true); err != nil || changed {
+		t.Fatalf("hold again: %v %v", changed, err)
+	}
+	if _, err := db.SetReportHold(ctx, fmt.Sprintf("rpt%026d", 3), true); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("an unknown report: %v", err)
+	}
+	later := old.Add(store.ReportRetention + time.Hour)
+	if n, err := db.PruneReports(ctx, later); err != nil || n != 1 {
+		t.Fatalf("prune: %d %v", n, err)
+	}
+	rs, _ := db.Reports(ctx)
+	if len(rs) != 1 || rs[0].ID != held || !rs[0].Held {
+		t.Fatalf("SECURE: the prune took a held report: left %+v", rs)
+	}
+	if changed, err := db.SetReportHold(ctx, held, false); err != nil || !changed {
+		t.Fatalf("lift: %v %v", changed, err)
+	}
+	if n, err := db.PruneReports(ctx, later); err != nil || n != 1 {
+		t.Fatalf("prune once lifted: %d %v", n, err)
 	}
 }

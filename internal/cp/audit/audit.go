@@ -92,6 +92,28 @@ const (
 	// usual column (a user's tenant, a machine, an enrollment, an entry).
 	// No actor: the operator is not a Lem user.
 	AdminViewed Type = "admin.viewed"
+
+	// ADR-0010 §8.5: a share's lifecycle, one event per state change, in
+	// the transaction that makes it (internal/cp/store). Each names the
+	// grant (GrantID), its resource (ResourceID), its machine and the
+	// owner's tenant, and the grantee (GranteeID) once there is one. The
+	// actor is whoever acted (the owner, the grantee or invitee), none for
+	// what the control plane did on its own (expiry, a machine removed).
+	// Reason is the role for invited and granted, the end reason for
+	// ended (resource_gone, machine_removed, lost_on_machine, ...), the
+	// state reached for expired (invite_expired, expired), and why for a
+	// revocation or cancellation the CP made (grantee_disabled).
+	ShareInvited   Type = "share.invited"
+	ShareAccepted  Type = "share.accepted"
+	ShareDeclined  Type = "share.declined"
+	ShareCancelled Type = "share.cancelled"
+	ShareGranted   Type = "share.granted"
+	ShareRevoked   Type = "share.revoked"
+	ShareLeft      Type = "share.left"
+	ShareExpired   Type = "share.expired"
+	ShareEnded     Type = "share.ended"
+	// A grantee's connection under a share: the grantee is the actor.
+	ShareConnected Type = "share.connected"
 )
 
 // MaxSignUpRefusals is how many signup.refused events the store keeps: any
@@ -109,6 +131,8 @@ var known = map[Type]bool{
 	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
 	UserDisabled: true, UserEnabled: true, EpochRaised: true, NoticesAcknowledged: true,
 	EntitlementSet: true, ReportReceived: true, AdminViewed: true,
+	ShareInvited: true, ShareAccepted: true, ShareDeclined: true, ShareCancelled: true, ShareGranted: true,
+	ShareRevoked: true, ShareLeft: true, ShareExpired: true, ShareEnded: true, ShareConnected: true,
 }
 
 // Known reports whether t is one of the closed set of types.
@@ -142,6 +166,11 @@ type Event struct {
 	// the one a rename replaced. Wire labels, never other text.
 	Alias         string
 	PreviousAlias string
+	// The share events' grant (shr_…), its grantee's user ID and its
+	// resource (trm_…): identifiers, as the other IDs.
+	GrantID    string
+	GranteeID  string
+	ResourceID string
 }
 
 var (
@@ -161,6 +190,7 @@ func (e Event) Validate() error {
 	for name, v := range map[string]string{
 		"actor": e.ActorID, "tenant": e.TenantID, "machine": e.MachineID,
 		"enrollment": e.Enrollment, "sid": e.SessionSID, "kid": e.KID, "entry": e.Entry,
+		"grant": e.GrantID, "grantee": e.GranteeID, "resource": e.ResourceID,
 	} {
 		if v != "" && !idRE.MatchString(v) {
 			return fmt.Errorf("audit: %s is not an identifier", name)

@@ -122,6 +122,9 @@ func TestExampleConfiguration(t *testing.T) {
 		f["warning_page"] != "on" || f["publication_days"] != "30" {
 		t.Fatalf("plans %+v", c.Plans)
 	}
+	if c.Sharing.Enabled {
+		t.Fatal("the example turns sharing on")
+	}
 	gh := c.Issuers[1]
 	if gh.Kind != config.KindGitHub || gh.URL != config.GitHubIssuer || !gh.EmailVerifiedTrusted ||
 		gh.GitHub().TokenURL != "https://github.com/login/oauth/access_token" || gh.GitHub().APIURL != "https://api.github.com" {
@@ -362,6 +365,71 @@ func TestAdminSection(t *testing.T) {
 		f := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist", "admin": `+section+`,`, 1)
 		if _, err := withFile(nil, f); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// Sharing (ADR-0010) is off unless sharing.enabled or LEM_SHARING_ENABLED
+// turns it on, and it refuses to start without a plans block: with none,
+// every user's sharing would be unlimited (ADR-0011 §10.3).
+func TestSharing(t *testing.T) {
+	plans := `"plans": {"free": {"shares": 25}}, "signup"`
+	withPlans := strings.Replace(goodFile, `"signup"`, plans, 1)
+	c, err := withFile(nil, goodFile)
+	if err != nil || c.Sharing.Enabled {
+		t.Fatalf("off by default: %+v %v", c, err)
+	}
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		file string
+		on   bool
+		want string
+	}{
+		"file on, plans":       {file: strings.Replace(withPlans, `"signup"`, `"sharing": {"enabled": true}, "signup"`, 1), on: true},
+		"file off, no plans":   {file: strings.Replace(goodFile, `"signup"`, `"sharing": {"enabled": false}, "signup"`, 1)},
+		"env on, plans":        {env: map[string]string{config.EnvSharingEnabled: "true"}, file: withPlans, on: true},
+		"file on, no plans":    {file: strings.Replace(goodFile, `"signup"`, `"sharing": {"enabled": true}, "signup"`, 1), want: "needs a plans block"},
+		"env on, no plans":     {env: map[string]string{config.EnvSharingEnabled: "true"}, file: goodFile, want: "needs a plans block"},
+		"env not a boolean":    {env: map[string]string{config.EnvSharingEnabled: "maybe"}, file: withPlans, want: "not a boolean"},
+		"unknown sharing key":  {file: strings.Replace(withPlans, `"signup"`, `"sharing": {"enabled": true, "public": true}, "signup"`, 1), want: "unknown field"},
+		"env contradicts file": {env: map[string]string{config.EnvSharingEnabled: "false"}, file: strings.Replace(withPlans, `"signup"`, `"sharing": {"enabled": true}, "signup"`, 1), want: "disagree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := withFile(tc.env, tc.file)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want an error containing %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || c.Sharing.Enabled != tc.on {
+				t.Fatalf("%+v %v", c, err)
+			}
+		})
+	}
+}
+
+// TrustedEmail: lower-cased, and only from an issuer marked
+// email_verified_trusted that verified it.
+func TestTrustedEmail(t *testing.T) {
+	c, err := withFile(nil, strings.Replace(goodFile, `"email_verified_trusted": true}`,
+		`"email_verified_trusted": true}, {"slug": "other", "issuer": "https://other.example.org", "client_id": "lem", "client_secret": "s"}`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		issuer, email string
+		verified      bool
+		want          string
+	}{
+		{"https://idp.example.org", "Ada@Example.COM", true, "ada@example.com"},
+		{"https://idp.example.org", "ada@example.com", false, ""},
+		{"https://idp.example.org", "", true, ""},
+		{"https://other.example.org", "ada@example.com", true, ""},
+		{"https://unknown.example.org", "ada@example.com", true, ""},
+	} {
+		if got := c.TrustedEmail(tc.issuer, tc.email, tc.verified); got != tc.want {
+			t.Errorf("TrustedEmail(%q, %q, %v) = %q, want %q", tc.issuer, tc.email, tc.verified, got, tc.want)
 		}
 	}
 }

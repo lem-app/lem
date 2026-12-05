@@ -326,6 +326,23 @@ func (c *Config) Issuer(slug string) (Issuer, bool) {
 	return Issuer{}, false
 }
 
+// TrustedEmail is a user's email as sharing compares it (ADR-0010 §5.3,
+// ADR-0007 §3.1): lower-cased, and only when the issuer that signed the
+// user in is marked email_verified_trusted and asserted the email
+// verified; "" otherwise (no email, unverified, or an issuer not trusted
+// for email), which matches no invitation.
+func (c *Config) TrustedEmail(issuer, email string, verified bool) string {
+	if !verified || len(email) < 3 {
+		return ""
+	}
+	for _, iss := range c.Issuers {
+		if iss.URL == issuer && iss.EmailVerifiedTrusted {
+			return strings.ToLower(email)
+		}
+	}
+	return ""
+}
+
 // PublicHost is the host[:port] of PublicOrigin.
 func (c *Config) PublicHost() string {
 	return strings.TrimPrefix(c.PublicOrigin, "https://")
@@ -383,7 +400,7 @@ type fileConfig struct {
 	Sharing           *struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"sharing"`
-	Session           *struct {
+	Session *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
 		Reauth   *string `json:"reauth_window"`
@@ -902,6 +919,9 @@ func (c *Config) Validate() error {
 	}
 	if c.TURN.Allowance > 0 && c.TURN.TTL > MaxMeteredTURNTTL {
 		bad("turn ttl %s must be at most %s under an allowance (ADR-0006 Appendix C.1)", c.TURN.TTL, MaxMeteredTURNTTL)
+	}
+	if c.Sharing.Enabled && c.Plans == nil {
+		bad("sharing.enabled needs a plans block: without one every user's sharing is unlimited (ADR-0011 §10.3)")
 	}
 	if c.Plans != nil {
 		if _, ok := c.Plans[PlanFree]; !ok {

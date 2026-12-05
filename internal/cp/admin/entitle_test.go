@@ -207,8 +207,8 @@ func TestReportsSinceLimit(t *testing.T) {
 	ctx := context.Background()
 	h := cptest.New(t)
 	now := h.Clock.Now()
-	for i := 0; i < 5; i++ { // rpt_0 ten days ago ... rpt_4 six days ago
-		if err := h.Core.DB.AddReport(ctx, store.Report{ID: fmt.Sprintf("rpt_%d", i),
+	for i := 0; i < 5; i++ { // rpt…0 ten days ago ... rpt…4 six days ago, listed as rpt_0 ... rpt_4
+		if err := h.Core.DB.AddReport(ctx, store.Report{ID: fmt.Sprintf("rpt%026d", i),
 			CreatedAt: now.Add(-time.Duration(10-i) * 24 * time.Hour), SubjectGrantID: "shr_1", Reason: "spam"}); err != nil {
 			t.Fatal(err)
 		}
@@ -216,8 +216,9 @@ func TestReportsSinceLimit(t *testing.T) {
 	order := func(out string) string {
 		var ids []string
 		for _, l := range strings.Split(out, "\n") {
-			if strings.HasPrefix(l, "rpt_") {
-				ids = append(ids, strings.Fields(l)[0])
+			if strings.HasPrefix(l, "rpt0") {
+				id := strings.Fields(l)[0]
+				ids = append(ids, "rpt_"+id[len(id)-1:])
 			}
 		}
 		return strings.Join(ids, " ")
@@ -267,8 +268,8 @@ func TestReportsCommand(t *testing.T) {
 	at := h.Clock.Now()
 	hostile := "\x1b]52;c;cm0gLXJmIH4=\x07look \x1b[2J\u009b31m\u202eevil\u202c\nrpt_FAKE  2026-01-01T00:00:00Z  other  reporter anonymous\r\x00end"
 	for _, r := range []store.Report{
-		{ID: "rpt_1", CreatedAt: at, SubjectUserID: alice, Reason: "phishing", Text: hostile},
-		{ID: "rpt_2", CreatedAt: at.Add(time.Second), ReporterUserID: alice, SubjectGrantID: "shr_1", Reason: "csam"},
+		{ID: "rpt00000000000000000000000001", CreatedAt: at, SubjectUserID: alice, Reason: "phishing", Text: hostile},
+		{ID: "rpt00000000000000000000000002", CreatedAt: at.Add(time.Second), ReporterUserID: alice, SubjectGrantID: "shr_1", Reason: "csam"},
 	} {
 		if err := h.Core.DB.AddReport(ctx, r); err != nil {
 			t.Fatal(err)
@@ -281,20 +282,61 @@ func TestReportsCommand(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	var heads int
 	for _, l := range lines {
-		if strings.HasPrefix(l, "rpt_") {
+		if strings.HasPrefix(l, "rpt") {
 			heads++
 		}
 	}
 	if heads != 2 {
 		t.Fatalf("SECURE: a report's text forged a line of the listing (%d report lines):\n%s", heads, out)
 	}
-	for _, want := range []string{"rpt_1", "phishing", "reporter anonymous", "subject user " + alice,
-		"look", "evil", "rpt_FAKE", "end", "rpt_2", "csam", "reporter " + alice, "grant shr_1", "2 reports"} {
+	for _, want := range []string{"rpt00000000000000000000000001", "phishing", "reporter anonymous", "subject user " + alice,
+		"look", "evil", "rpt_FAKE", "end", "rpt00000000000000000000000002", "csam", "reporter " + alice, "grant shr_1", "2 reports"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("no %q in\n%s", want, out)
 		}
 	}
 	if code, _, _ := h.Admin("reports", "extra"); code != admin.ExitUsage {
 		t.Fatalf("reports extra: %d", code)
+	}
+}
+
+// `admin hold-report <id> on|off` places and lifts the legal hold, which
+// `reports` shows; an unknown report is an error, a bad id or value a
+// usage error.
+func TestHoldReport(t *testing.T) {
+	ctx := context.Background()
+	h := cptest.New(t)
+	id := fmt.Sprintf("rpt%026d", 7)
+	if err := h.Core.DB.AddReport(ctx, store.Report{ID: id, CreatedAt: h.Clock.Now(), SubjectGrantID: "shr_1",
+		Reason: "csam"}); err != nil {
+		t.Fatal(err)
+	}
+	if out := h.MustAdmin("reports"); strings.Contains(out, "held") {
+		t.Fatalf("held before a hold:\n%s", out)
+	}
+	if out := h.MustAdmin("hold-report", id, "on"); !strings.Contains(out, "held") {
+		t.Fatalf("hold: %s", out)
+	}
+	if out := h.MustAdmin("hold-report", id, "on"); !strings.Contains(out, "already held") {
+		t.Fatalf("hold again: %s", out)
+	}
+	if out := h.MustAdmin("reports"); !strings.Contains(out, id) || !strings.Contains(out, "  held") {
+		t.Fatalf("reports does not show the hold:\n%s", out)
+	}
+	if rs, _ := h.Core.DB.Reports(ctx); len(rs) != 1 || !rs[0].Held {
+		t.Fatalf("stored %+v", rs)
+	}
+	if out := h.MustAdmin("hold-report", id, "off"); !strings.Contains(out, "lifted") {
+		t.Fatalf("lift: %s", out)
+	}
+	if code, _, _ := h.Admin("hold-report", fmt.Sprintf("rpt%026d", 8), "on"); code != admin.ExitError {
+		t.Fatalf("an unknown report: exit %d", code)
+	}
+	for _, args := range [][]string{
+		{"hold-report", id}, {"hold-report", id, "yes"}, {"hold-report", "rpt_1", "on"}, {"hold-report", id, "on", "x"},
+	} {
+		if code, _, _ := h.Admin(args...); code != admin.ExitUsage {
+			t.Errorf("admin %q: exit %d, want %d", args, code, admin.ExitUsage)
+		}
 	}
 }
