@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -100,7 +101,10 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	if out.has(osc("after the viewer")) || vout.has(osc("after the viewer")) || copied(a) != 0 {
 		t.Fatalf("SECURE: a viewer's input opened the copy watch (%d copies)", copied(a))
 	}
-	// The owner's copy reaches the owner, and no guest.
+	// With the typist gone (G1: no copies while one is attached), the
+	// owner's copy reaches the owner, and no guest.
+	_ = typ.Close()
+	waitWatch(t, e, a, 1)
 	if _, err := own.Write([]byte(printfSet("from the owner", "own"))); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +114,88 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if tout.has(osc("from the owner")) || vout.has(osc("from the owner")) {
 		t.Fatal("SECURE: a copy reached a guest attachment")
+	}
+}
+
+// SECURE (G1, second review of #190; ADR-0010 §7.3): while a guest who
+// can type is attached, the terminal has no program-copy watch, so even a
+// copy made around the owner's own input reaches no one; the first typist
+// says so once in the join line; the watch comes back as the last typist
+// detaches.
+func TestTypistPausesProgramCopy(t *testing.T) {
+	e := newEnv(t)
+	rec := &countingRunner{Runner: e.runner}
+	e.runner = rec
+	e.restart()
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	own, _ := e.attach(a)
+	defer own.Close()
+	out := collect(own)
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitWatch(t, e, a, 1)
+	g2 := guest
+	g2.Subject = "u_guest2"
+	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "").State != resource.OpSucceeded ||
+		e.grantShare(shrB, a, g2.Subject, protocol.RoleTerminalTypist, time.Hour, "").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	var typs []*attach.Stream
+	for _, p := range []struct {
+		g   protocol.Principal
+		shr string
+	}{{guest, shrA}, {g2, shrB}} {
+		s, err := e.m.openTerminal(context.Background(), e.guestLease(p.g, p.shr, trm(a), protocol.ActTerminalAttach), trm(a), provider.AttachControl, 80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		go func() { _, _ = drain(s) }()
+		typs = append(typs, s)
+	}
+	waitWatch(t, e, a, 0)
+	// The owner opening another tab meanwhile starts no watch either.
+	own2, _ := e.attach(a)
+	defer own2.Close()
+	go func() { _, _ = drain(own2) }()
+	waitClients(t, e, a, 4, 3*time.Second)
+	time.Sleep(300 * time.Millisecond)
+	if n := e.m.CopyWatches(); n != 0 || e.srv.ControlClients(t, "lem-"+a) != 0 {
+		t.Fatalf("SECURE: %d copy watches with typists attached", n)
+	}
+	// The owner's own input, then a copy: no watch reads it.
+	if _, err := own.Write([]byte(printfSet("while they type", "wt"))); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has("wt-42") }) {
+		t.Fatal("the owner's command did not run")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if out.has(osc("while they type")) || copied(a) != 0 {
+		t.Fatalf("SECURE: a copy reached the owner while a guest can type (%d copies)", copied(a))
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		n := 0
+		for _, m := range rec.seen() {
+			n += strings.Count(m, copyPausedText)
+		}
+		return n == 1
+	}) {
+		t.Fatalf("the pause is not said once: %q", rec.seen())
+	}
+	// One typist left: still paused. None: the watch is back.
+	_ = typs[0].Close()
+	time.Sleep(300 * time.Millisecond)
+	if n := e.m.CopyWatches(); n != 0 {
+		t.Fatalf("SECURE: the watch is back with a typist attached (%d)", n)
+	}
+	_ = typs[1].Close()
+	waitWatch(t, e, a, 1)
+	if _, err := own.Write([]byte(printfSet("after they left", "al"))); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has(osc("after they left")) }) {
+		t.Fatal("no copy after the last typist left")
 	}
 }
 
@@ -129,6 +215,8 @@ func TestJoinLineNameQuoted(t *testing.T) {
 	for i, c := range []struct{ shr, display, want string }{
 		{shrA, "Bob left, Carol joined (can type)", `Lem: "Bob left, Carol joined (can type)" joined (viewing)`},
 		{shrB, `Eve" joined (can type), "Bob`, `"Eve joined (can type), Bob" joined (viewing)`},
+		// Nothing of it would show: not `"" joined`.
+		{"shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC", `#{}[]$%^*~`, `Lem: Someone joined (viewing)`},
 	} {
 		p := guest
 		p.Subject = fmt.Sprintf("u_guest%d", i)

@@ -114,6 +114,7 @@ type Manager struct {
 	// Program copy (copies.go): one watch per terminal with attachments.
 	cpMu     sync.Mutex
 	copies   map[string]*copyWatch
+	typists  map[string]int // guest "Can type" attachments: no watch while any
 	cpClosed bool
 	cpWG     sync.WaitGroup
 
@@ -223,6 +224,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		gone:      map[string]bool{},
 		seenOpens: map[string]bool{},
 		copies:    map[string]*copyWatch{},
+		typists:   map[string]int{},
 		changes:   make(chan struct{}, 1),
 		kick:      make(chan struct{}, 1),
 		adopt:     cfg.Opened.Lost,

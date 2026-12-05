@@ -539,7 +539,14 @@ Each layer is tested alone with the other two removed (S-06).
 - **Disconnect** (one person, now) and **Stop sharing** (the grant) are on the owner's tab.
 - **Clipboard:** the program-copy (OSC 52 write) permission is per machine in the browser; for a
   shared terminal it is keyed on the owner and machine, and its prompt names the owner ("A program
-  in Alice's terminal wants to copy…"). Off until the grantee allows it.
+  in Alice's terminal wants to copy…"). Off until the grantee allows it. *2026-12-05 (G1, second
+  review of #190):* while a guest who can type is attached, the terminal's program copy is off for
+  everyone: no watch runs, so the owner's attachments are handed no copy either, since a copy
+  around the owner's keystroke could come from what the typist runs. It comes back when the last
+  typist detaches, and the first one's join line says `program copy is paused while someone else
+  can type here`. The residual: a typist has a shell as the owner and can leave a program running
+  that copies later, once the owner is alone. The copy note on every copy and the per-machine
+  Allowed setting are the owner's control over that.
 - **Recording:** none in phase 1. If added (phase 2, opt-in), recordings stay on the owner's
   machine; the CP never stores terminal bytes.
 
@@ -851,7 +858,8 @@ readings, the code takes the stricter one; each is listed here.
    around the input of an attachment that takes copies. A guest's copies are off before that input
    hook is set, and it is set only for an attachment that takes copies; a view attachment drops its
    input before the hook. So a guest's input, a typist's or a viewer's, never opens the gate, and
-   no guest is handed a copy (`TestGuestInputOpensNoCopyGate`).
+   no guest is handed a copy (`TestGuestInputOpensNoCopyGate`). While a typist is attached there
+   is no watch at all (§7.3, `TestTypistPausesProgramCopy`).
 6. **A viewer may read the history** (tag 6, read-only `capture-pane`): §7.1 shares the terminal
    "including its scrollback". Scroll (tag 5) moves the shared pane, so a view stream drops it.
 7. **Layer 2 hardening.** tmux runs a key binding for a read-only client only if every command
@@ -883,8 +891,9 @@ readings, the code takes the stricter one; each is listed here.
    words and the command would be read from the wrong one. A line is also refused if one of those
    commands appears anywhere in it as a bare word (outside quotes and `{ }`), `detach-client` or
    `detach` followed by a bare word other than `\;`, or if its quotes or braces do not close
-   (a table name with a quote or brace). tmux 3.3a's default bindings pass; its menus carry their
-   commands in `{ }`, 3.2a's in quotes.
+   (a table name with a quote or brace). The default bindings of tmux 3.2a, 3.3a, 3.4 and 3.5a pass
+   (`testdata/list-keys-*.txt`, captured with `units/tmux.conf` and the hardening); menus carry their
+   commands in `{ }` from 3.3a, in quotes in 3.2a.
 8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
 9. **The join line** is `display-message` on each attached client but the engine's control-mode
    one, prefixed `Lem: `. Only guests are announced. A guest's display name is quoted and loses
@@ -896,6 +905,9 @@ readings, the code takes the stricter one; each is listed here.
    version; control characters, bidi and other format characters (Unicode Cf) and line
    separators go too. A name is cut at 40 characters. Lines are coalesced per terminal: at most
    one every 2 s, naming up to three events and counting the rest.
+   A name with no letter or digit, which would show as `""`, is `Someone`, as is no name. tmux
+   3.2a (Ubuntu 22.04) parses `display-message -c` as a flag with no client; on its usage error
+   the line goes once to the session, to the client tmux picks.
 10. **`state.json` schema 2** holds the grants and tombstones. It is written only while there is
     one, so an engine from before reads a file with none; one that finds schema 2 runs degraded and
     never rewrites it (T29). The release manifest keeps `format state 1` (ADR-0005 §8.3): schema 2
@@ -908,7 +920,11 @@ readings, the code takes the stricter one; each is listed here.
     one after a crash (I-11) too, leaving the machine on the release that failed. Now a rollback
     from one sharing release to another goes through; one onto a release from before sharing
     (v0.1.6 and older) is still refused once a share is on disk, since that engine cannot read it;
-    an explicit `--allow-downgrade` onto such a release is refused the same way. `statereads` is a
+    an explicit `--allow-downgrade` onto such a release is refused the same way, the disk read
+    again once the engine is stopped. One bad cell remains: the first sharing release fails its
+    health check after a share was confirmed inside the health window; the crash rollback onto
+    v0.1.6 is refused (v0.1.6 cannot read the share), so the machine stays on the release that
+    failed, and only a forward update to a fixed release recovers it. `statereads` is a
     format kind, the open set the frozen grammar keeps, so the released updaters (v0.1.4 to
     v0.1.6, checked on their own code) ignore it and update forward unchanged.
 11. **Grantee kinds:** version 2 has only `user`; `link`, `people` and `public` come with app

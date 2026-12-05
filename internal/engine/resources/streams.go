@@ -289,10 +289,21 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		}
 		m.who[id][key] = who
 		m.attMu.Unlock()
+		// A guest who can type pauses the terminal's program copy until
+		// the last one detaches (pauseCopies): before this attachment
+		// exists for its holder, so before any of its input.
+		typist := who.guest && who.mode == string(provider.AttachControl)
+		first := typist && m.pauseCopies(id)
 		m.touchAttached(id, true)
 		m.announce(id, who, true)
+		if n, ok := m.terminals.(provider.TerminalNotifier); first && ok {
+			m.note(id, n, copyPausedText)
+		}
 		return func() {
 			defer m.attWG.Done()
+			if typist {
+				m.resumeCopies(id)
+			}
 			if m.hooks.release != nil {
 				m.hooks.release()
 			}
