@@ -951,3 +951,50 @@ the dashboard to start one.
   per provider (`terminal.persistent`, `host.linger`, …) that the CP neither keeps nor relays, and
   a new value would be refused by every control plane that predates it (the schema is closed), so
   a version map is the cheaper mechanism for now.
+
+## U. What a release reads: `format <kind>reads` (2026-12-05, ADR-0010 §16 item 10)
+
+An engine that shares writes `state.json` schema 2 only once it holds a share or a tombstone, and
+its manifest keeps `format state 1`, so that `lem update` to it asks no format-change consent of
+people who share nothing (and `curl | sh` and every non-interactive update still go through). The
+floor compared the schema on disk with the target's `format state`: once a share was written, a
+rollback from any later release onto a sharing release was refused, the automatic one (I-11)
+included, leaving the machine on the release that failed.
+
+- **The line.** A release also declares `format statereads 2` (`lem version --formats`,
+  `release.ReadsSuffix`): the newest `state.json` schema it reads. `format state` stays what every
+  engine of it writes on a machine that shares nothing, the line the consent compares.
+- **The floor** (and an explicit `--allow-downgrade`, which it now also checks before anything
+  changes) compares the schema on disk with `Manifest.Reads(kind)`: the larger of the `<kind>` and
+  `<kind>reads` lines. A rollback from one sharing release to another reads a shared state; one onto
+  a release from before sharing (no `statereads` line) is refused once a share is on disk.
+- **Why a format kind, not a new line type.** §5.2 freezes the line types of grammar v2: an
+  updater refuses any other (`unknown or malformed line`), so a new line type would stop every
+  released updater (v0.1.4 to v0.1.6) from updating forward, and a grammar v3 would make each of
+  them refuse the release (`ErrManifestVersion`). `format <kind> <n>` is the open set §5.2 and
+  §8.1 keep for this: kinds are any `[a-z]{1,32}`, and a binary applies the floor and the consent
+  only to kinds it knows (`stateKinds` and `install`), so `statereads` is ignored by every released
+  updater. It is a format line, so the signature covers it as it covers every line; nothing about
+  what is signed or how changes.
+- **Released updaters, checked on their own code** (2026-12-05): `internal/release/manifest.go`,
+  `internal/install` and `install.sh` are byte-identical from v0.1.4 to v0.1.6 (`git diff --stat
+  v0.1.4 v0.1.6` over them is empty). `install.sh` reads only the manifest's `version`, `date` and
+  its one `file` line (`awk '$1 == "file"'`). An ad-hoc test run in the go-test container on each
+  tag's own tree (`git archive vX` as a tar stream; not committed) found, for v0.1.4, v0.1.5 and
+  v0.1.6: a non-interactive update to a release whose signed manifest carries `format statereads
+  2` goes through and asks no consent; with schema 2 then on disk, that updater's `--rollback` onto
+  itself is refused by the floor; its automatic rollback after a crash goes through with schema 1
+  and is refused once the failed release wrote schema 2. A released updater only ever rolls back
+  onto itself (automatic) or onto `previous` (`--rollback`, run by the current binary), so it
+  never needs the new line; the first sharing release carries the new floor, and every rollback
+  between sharing releases runs one of them.
+- **One stricter case left:** a machine downgraded by hand from a sharing release to v0.1.6 or
+  older keeps its schema 2 file (the older engine runs degraded and never rewrites it, T29); that
+  older binary's `--rollback` onto the sharing release is refused, as it does not know
+  `statereads`. Updating forward (`lem update`) is unaffected. Refusing is the safe side.
+- **Tests:** `TestManifestReads`; `TestRollbackFloorReadsASharedState` (a rollback to a sharing
+  release with schema 2 goes through; to a release from before sharing it is refused, SECURE; with
+  schema 1 as before); `TestCrashRollbackReadsASharedState` (I-11, the same rule);
+  `TestDowngradeReadsTheDisk`; `TestVersion`. The installer harness's `v0.5.0-format` declares the
+  state schema after the newest the tree's releases read, so the floor still refuses its rollback.
+  Each was watched failing with the floor back on `format state` alone, and with no state floor.

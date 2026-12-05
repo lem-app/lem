@@ -265,6 +265,39 @@ func TestManifestGrammar(t *testing.T) {
 	}
 }
 
+// ADR-0010 §16 item 10: `format statereads 2` is a format line of its own
+// kind. ParseManifest is unchanged since v0.1.4 (it is v0.1.4's to v0.1.6's
+// parser), so those updaters accept it as an unknown kind and compare only
+// `format state` (Schema); Reads takes the larger of the two.
+func TestManifestReads(t *testing.T) {
+	k := releasetest.NewKey()
+	m := strings.Replace(goodManifest, "format state 1\n", "format state 1\nformat statereads 2\n", 1)
+	r, err := release.Verify(releasetest.KeySet(k), []byte(m), k.Sign([]byte(m), "lem-release v2 0.1.0"))
+	if err != nil {
+		t.Fatalf("a statereads line: %v", err)
+	}
+	if n, ok := r.Manifest.Schema("state"); !ok || n != 1 {
+		t.Fatalf("Schema(state) %d %v", n, ok)
+	}
+	if n, ok := r.Manifest.Reads("state"); !ok || n != 2 {
+		t.Fatalf("Reads(state) %d %v", n, ok)
+	}
+	if n, ok := r.Manifest.Reads("enrollment"); !ok || n != 1 {
+		t.Fatalf("Reads(enrollment) %d %v", n, ok)
+	}
+	if _, ok := r.Manifest.Reads("install"); ok {
+		t.Fatal("Reads(install) without a line")
+	}
+	// A reads line below the declared schema reads no less than it.
+	low, err := release.ParseManifest([]byte(strings.Replace(goodManifest, "format state 1\n", "format state 3\nformat statereads 2\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := low.Reads("state"); n != 3 {
+		t.Fatalf("Reads(state) %d, want 3", n)
+	}
+}
+
 // R-03: nothing is parsed before the signature passes. A malformed
 // manifest under a bad signature reports the signature, not the grammar.
 func TestSignatureBeforeParse(t *testing.T) {
