@@ -927,11 +927,11 @@ readings, the code takes the stricter one; each is listed here. The API for the 
    Turning sharing off ends no share in the database (`sharing_off` is unused in phase 1), but it
    is a kill switch all the same: no guest permit is minted, every guest connection fails its
    next lease check, and an engine at version 1 refuses every guest permit (§16 item 15).
-2. **Sharing on needs a plans block chosen on purpose.** The bundle's `LEM_SHARING=on` needs
-   `LEM_PLANS` exactly `free` or `unlimited` (`lem-render`, `lem-up`); `lem-control` refuses
-   `sharing.enabled` with no plans block, naming the two. `unlimited` writes every limit
-   unlimited rather than leaving the block out. `LEM_PLANS` left empty now writes no block; the
-   hosted deployment sets `free`.
+2. **Sharing on needs a plans block chosen on purpose, and an abuse contact.** The bundle's `LEM_SHARING=on` needs
+   `LEM_PLANS` exactly `free` or `unlimited` and `LEM_ABUSE_CONTACT` set (`lem-render`,
+   `lem-up`); `lem-control` refuses `sharing.enabled` with no plans block, naming the two, or with
+   no `abuse_contact`. A report a limit turns away (`POST /v1/reports`, `rate_limited`) carries
+   the contact in the problem body (`contact`, optional, present on that refusal only).
 3. **Confirm, in order:** the owner check (anyone else `not_found`, before anything that would
    tell a share exists), a fresh step-up **always** (`reauth_required`, for "Can view" too), the
    share `accepted` with its invitation unexpired and the grantee's account active (else

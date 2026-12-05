@@ -783,6 +783,9 @@ type Problem struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Code   string `json:"code"`
+	// Contact is the deployment's abuse mailbox, on a report a limit
+	// turned away only (POST /v1/reports, rate_limited).
+	Contact string `json:"contact,omitempty"`
 }
 
 // ---- frame postMessage (dashboard <-> resource frame) ----

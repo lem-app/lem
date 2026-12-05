@@ -46,17 +46,19 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_BYTE_STOP_GB` | your relay's monthly transfer allowance, or a cost you accept; the self-check stops coturn there |
 | `LEM_ADMIN_DASHBOARD` | `on` for the read-only admin pages on a Unix socket, reached by `ssh -L` ([`admin-dashboard.md`](admin-dashboard.md)); `off` (the default) for none |
 | `LEM_ADMIN_RELAY_BUDGET` | display only: your relay's `LEM_BYTE_STOP_GB` as `900GB`, the admin pages' relay budget line, or empty |
-| `LEM_SHARING` | `on` to let users share a terminal with another Lem user (ADR-0010); `off` (the default). On needs `LEM_PLANS` `free` or `unlimited` |
-| `LEM_PLANS` | `free` for the hosted service's sharing and publishing limits, `unlimited` for a block with no limits, empty or `none` for no block (below) |
+| `LEM_SHARING` | `on` to let users share a terminal with another Lem user (ADR-0010); `off` (the default). On needs `LEM_PLANS` `free` or `unlimited` and `LEM_ABUSE_CONTACT` set |
+| `LEM_PLANS` | no default: `free` for the hosted service's sharing and publishing limits, `unlimited` for none, or empty for no `plans` block (below) |
+| `LEM_ABUSE_CONTACT` | your abuse mailbox, an email address that every refused abuse report names, or empty |
 | `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
 
-Sharing and publishing limits are `LEM_PLANS`: `free` gives every user the hosted service's free
-plan (ADR-0011 §10.1) through `control.json`'s `plans` block; `unlimited` writes a block with every
-limit unlimited; empty or `none` leaves the block out, and they are not limited (`lem-control` then
-logs a warning at every start). Relay is `LEM_TURN_ALLOWANCE`'s either way. Sharing
-(`LEM_SHARING=on`) needs `free` or `unlimited`, chosen explicitly: `lem-render`, `lem-up` and
-`lem-control` each refuse sharing without one of the two. The block, its keys, and how to recover
-from one `lem-control` refuses are in [`deploy.md`](deploy.md), "Limits and abuse reports".
+Sharing and publishing limits are `LEM_PLANS`, which has no default. `free` gives every user the
+hosted service's free plan (ADR-0011 §10.1) through `control.json`'s `plans` block; the hosted
+deployment sets it. `unlimited` writes a block that limits nothing. Empty writes no block: nothing
+is limited and `lem-control` logs a warning at every start. Any other value is refused. Relay is
+`LEM_TURN_ALLOWANCE`'s either way. A deployment that turns sharing on (`LEM_SHARING=on`) must choose `free` or
+`unlimited` and set `LEM_ABUSE_CONTACT`: the bundle and `lem-control` refuse sharing without them. The block, its
+keys, and how to recover from one `lem-control` refuses are in [`deploy.md`](deploy.md), "Limits
+and abuse reports".
 
 Nothing else in the bundle names `lem.gg`: every name in nginx's template, `control.json`, coturn's
 configuration and lego's is filled in from these variables, and a value that does not check out

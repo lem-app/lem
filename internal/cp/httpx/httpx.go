@@ -71,6 +71,22 @@ func Problem(w http.ResponseWriter, code string) {
 	_, _ = w.Write(b)
 }
 
+// ProblemContact is Problem naming the deployment's abuse mailbox
+// (contact "": none, and the body is Problem's): a report a limit turned
+// away tells the reporter where to write instead (ADR-0011 §12.3).
+func ProblemContact(w http.ResponseWriter, code, contact string) {
+	p, err := wire.NewProblem(code)
+	if err != nil {
+		Problem(w, code)
+		return
+	}
+	p.Contact = contact
+	b, _ := json.Marshal(p)
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(p.Status)
+	_, _ = w.Write(b)
+}
+
 // NotFound is the one response for unknown and forbidden resources.
 func NotFound(w http.ResponseWriter) { Problem(w, "not_found") }
 

@@ -149,18 +149,25 @@ lem_load() {
     # display only (the TURN instance's LEM_BYTE_STOP_GB, as 900GB).
     LEM_ADMIN_DASHBOARD="${LEM_ADMIN_DASHBOARD:-off}"
     lem_need LEM_ADMIN_DASHBOARD '^(on|off)$' "on or off"
-    # Sharing between Lem users (ADR-0010): off unless on. The plans block
-    # (ADR-0011 §10.3): free (the hosted service's limits), unlimited
-    # (every limit unlimited, written out), or unset or none (no block, as
-    # before plans existed). Sharing on needs one of the two blocks, chosen
-    # explicitly: lem-control refuses sharing without a plans block too.
+    # The plans block (ADR-0011 §10.3, ruling of 2026-12-04): no silent
+    # default. Unset or empty: no block (not limited, lem-control warns);
+    # otherwise free or unlimited, said explicitly.
+    LEM_PLANS="${LEM_PLANS:-}"
+    lem_need LEM_PLANS '^(free|unlimited)?$' "free (ADR-0011's free plan) or unlimited (sharing and publishing not limited), or unset for no plans block"
+    # The abuse mailbox every refused report names (ADR-0011 §12.3): an
+    # email address, or empty for none.
+    LEM_ABUSE_CONTACT="${LEM_ABUSE_CONTACT:-}"
+    lem_need LEM_ABUSE_CONTACT '^([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)?$' "an email address (abuse@example.org) or empty"
+    # Sharing between Lem users (ADR-0010): off unless on. On needs a plans
+    # block chosen on purpose (free or unlimited) and the abuse mailbox that
+    # refused reports name; lem-control refuses sharing without either too.
     LEM_SHARING="${LEM_SHARING:-off}"
     lem_need LEM_SHARING '^(on|off)$' "on or off"
-    LEM_PLANS="${LEM_PLANS:-}"
-    [[ "$LEM_PLANS" =~ ^(free|unlimited|none)?$ ]] ||
-      lem_die "$LEM_ENV: LEM_PLANS must be free (ADR-0011's free plan), unlimited (every limit unlimited), none or empty (no plans block)"
     if [ "$LEM_SHARING" = on ] && [ "$LEM_PLANS" != free ] && [ "$LEM_PLANS" != unlimited ]; then
       lem_die "$LEM_ENV: LEM_SHARING=on needs LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited (no limits, chosen on purpose)"
+    fi
+    if [ "$LEM_SHARING" = on ] && [ -z "$LEM_ABUSE_CONTACT" ]; then
+      lem_die "$LEM_ENV: LEM_SHARING=on needs LEM_ABUSE_CONTACT: set it to the mailbox that answers abuse reports (abuse@example.org)"
     fi
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||

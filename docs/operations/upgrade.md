@@ -250,9 +250,17 @@ changes no existing row. As with migration 13, take the snapshot of step 2 first
 from before migration 14 refuses the migrated database** (`ErrNewerSchema`), so rolling back is
 restoring that snapshot, and the shares and holds made since are lost with it. Sharing stays off
 until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS` `free` or
-`unlimited` ([`deploy.md`](deploy.md), "Limits and abuse reports"); `LEM_PLANS` empty writes no
-`plans` block, and the hosted deployment sets `free`. The new command, `lem-admin hold-report`, is
+`unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command, `lem-admin hold-report`, is
 there too.
+
+## The plans block (LEM_PLANS)
+
+The release with ADR-0011 §20 step 2's groundwork reads `LEM_PLANS` from `lem.env`. It has no
+default. Leave it unset and `control.json` keeps no `plans` block, as before: nothing is limited,
+and `lem-control` logs a warning at every start. The hosted deployment adds `LEM_PLANS=free`
+before `lem-up`; a self-hosted one may add `free` or `unlimited`. Any other value makes `lem-up`
+refuse. The same release reads `LEM_ABUSE_CONTACT`, the mailbox every refused abuse report names;
+the hosted deployment adds `LEM_ABUSE_CONTACT=abuse@lemhosted.app`. [`deploy.md`](deploy.md), "Limits and abuse reports", has the blocks each value writes.
 
 ## The monthly image bumps (pins.env)
 

@@ -48,15 +48,13 @@ $one"; fi
   \"admin\": {\"socket\": \"/run/lem-admin/admin.sock\", \"ui_dir\": \"/usr/share/lem-control/admin\"$budget},"
     fi
     # The plans block (ADR-0011 §10.1, §10.3): LEM_PLANS=free sets the
-    # free plan's figures, the hosted service's; unlimited sets every
-    # limit unlimited (publication_days at the engine's longest, the two
-    # switches at their safety defaults); unset or none leaves the block
-    # out, and sharing and publishing are then not limited. Each block is
-    # tied to lem-control's plans by internal/cp/entitlements's
-    # TestBundlePlans.
+    # free plan's figures, the hosted service's; unlimited sets a block
+    # that limits nothing (publication_days at the engine's longest grant,
+    # 90); unset leaves the block out (not limited, and lem-control warns).
     plans=""
     case "$LEM_PLANS" in
-      free) plans='
+      free)
+        plans='
   "plans": {
     "free": {
       "invitations_per_day": 20, "invitations_pending": 20, "shares": 25,
@@ -65,8 +63,10 @@ $one"; fi
       "visitors_per_publication": 20, "visitors_per_engine": 50, "visitor_relay": "5GB",
       "people_per_publication": 10, "warning_page": "on", "custom_hostnames": 1, "api_access": "off"
     }
-  },' ;;
-      unlimited) plans='
+  },'
+        ;;
+      unlimited)
+        plans='
   "plans": {
     "free": {
       "invitations_per_day": "unlimited", "invitations_pending": "unlimited", "shares": "unlimited",
@@ -75,8 +75,14 @@ $one"; fi
       "visitors_per_publication": "unlimited", "visitors_per_engine": "unlimited", "visitor_relay": "unlimited",
       "people_per_publication": "unlimited", "warning_page": "on", "custom_hostnames": "unlimited", "api_access": "off"
     }
-  },' ;;
+  },'
+        ;;
     esac
+    # The abuse mailbox (ADR-0011 §12.3), which every refused report names:
+    # its own line when set, nothing when not.
+    abuse=""
+    [ -z "$LEM_ABUSE_CONTACT" ] || abuse="
+  \"abuse_contact\": \"$LEM_ABUSE_CONTACT\","
     # Sharing between Lem users (ADR-0010): its own line when on; nothing
     # when off, so an existing control.json renders byte for byte as before.
     sharing=""
@@ -84,7 +90,7 @@ $one"; fi
       sharing='
   "sharing": {"enabled": true},'
     fi
-    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing" \
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing" LEM_ABUSE_JSON="$abuse" \
       lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)

@@ -1041,8 +1041,9 @@ func TestOldEngine(t *testing.T) {
 
 // ---- reports -------------------------------------------------------------------------------
 
-// A party to a share reports it; anyone else gets not_found, and a bad
-// reason is bad_request.
+// A party to a share reports it; anyone else gets not_found, a bad reason
+// is bad_request, and one past the intake's limits is rate_limited naming
+// the deployment's abuse contact.
 func TestShareReports(t *testing.T) {
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.viewer")
@@ -1062,4 +1063,20 @@ func TestShareReports(t *testing.T) {
 	if r := w.alice.Do(http.MethodPost, "/v1/reports", map[string]string{"share_id": s.ID, "reason": "nonsense"}); r.Status != http.StatusBadRequest {
 		t.Fatalf("a bad reason: %d %s", r.Status, r.Body)
 	}
+	// A report a limit turns away names the abuse mailbox (ADR-0011 §12.3).
+	for i := range 40 {
+		r := w.bob.Do(http.MethodPost, "/v1/reports", map[string]string{"share_id": s.ID, "reason": "spam"})
+		if r.Status == http.StatusCreated {
+			continue
+		}
+		v, err := wire.Decode(wire.ChanHTTP, "problem", r.Body)
+		if err != nil {
+			t.Fatalf("the refusal is not a problem the contract takes: %v %s", err, r.Body)
+		}
+		if p := v.(*wire.Problem); r.Status != http.StatusTooManyRequests || p.Code != "rate_limited" || p.Contact != "abuse@lem.test" {
+			t.Fatalf("report %d refused: %d %s", i, r.Status, r.Body)
+		}
+		return
+	}
+	t.Fatal("no report was refused")
 }

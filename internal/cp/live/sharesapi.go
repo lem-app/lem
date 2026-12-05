@@ -665,7 +665,13 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 	case errors.Is(err, store.ErrBadReport):
 		httpx.Problem(w, "bad_request")
 	case errors.Is(err, reports.ErrLimited):
-		httpx.Problem(w, "rate_limited")
+		// The refusal names the abuse mailbox, so the reporter can still
+		// reach the operator (ADR-0011 §12.3).
+		contact := ""
+		if ref := (*reports.Refused)(nil); errors.As(err, &ref) {
+			contact = ref.Contact
+		}
+		httpx.ProblemContact(w, "rate_limited", contact)
 	case errors.Is(err, reports.ErrNoSuchGrant):
 		httpx.NotFound(w)
 	case err != nil:

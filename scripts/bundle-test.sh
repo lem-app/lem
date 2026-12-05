@@ -345,9 +345,10 @@ LEM_OIDC_EMAIL_TRUSTED=true
 LEM_AWS_HOSTED_ZONE_ID=ZLEMBUNDLETEST
 LEM_CP_PUBLIC_IP=$N.22
 LEM_PRIVATE_DROP=
+LEM_PLANS=
+LEM_ABUSE_CONTACT=abuse@lem.test
 LEM_ADMIN_DASHBOARD=on
 LEM_ADMIN_RELAY_BUDGET=900GB
-LEM_PLANS=free
 EOF
 } >"$STAGE/cp.env"
 {
@@ -398,28 +399,35 @@ cp_x deploy/bin/lem-render iam-policy >"$STAGE/world-fakeaws/route53-acme-policy
 seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
 cp_x deploy/bin/lem-render control-json >"$STAGE/cp-etc/control/control.json"
 # Sharing (ADR-0010) is off unless LEM_SHARING=on, and on needs LEM_PLANS
-# exactly free or unlimited: lem-render refuses otherwise, naming both.
-sharing_render() { # SHARING PLANS: lem-render control-json under those two
+# exactly free or unlimited and LEM_ABUSE_CONTACT set: lem-render refuses
+# otherwise, naming what to set.
+sharing_render() { # SHARING PLANS CONTACT: lem-render control-json under those three
   cp "$STAGE/cp.env" "$STAGE/sharing.env"
-  sed -i '/^LEM_SHARING=/d; /^LEM_PLANS=/d' "$STAGE/sharing.env"
+  sed -i '/^LEM_SHARING=/d; /^LEM_PLANS=/d; /^LEM_ABUSE_CONTACT=/d' "$STAGE/sharing.env"
   [ -z "$1" ] || echo "LEM_SHARING=$1" >>"$STAGE/sharing.env"
   [ -z "$2" ] || echo "LEM_PLANS=$2" >>"$STAGE/sharing.env"
+  [ -z "$3" ] || echo "LEM_ABUSE_CONTACT=$3" >>"$STAGE/sharing.env"
   cp_x env LEM_ENV="$STAGE/sharing.env" deploy/bin/lem-render control-json 2>&1
 }
 out=""
 grep -q '"sharing"' "$STAGE/cp-etc/control/control.json" && out+=" off-renders-sharing"
-grep -q '"plans"' "$STAGE/cp-etc/control/control.json" || out+=" free-has-no-plans"
 for plans in "" none bogus; do
-  if r="$(sharing_render on "$plans")"; then out+=" on-with-plans=${plans:-unset}-rendered"
-  elif ! grep -q 'LEM_PLANS=free' <<<"$r" || ! grep -q 'LEM_PLANS=unlimited' <<<"$r"; then out+=" refusal-names-neither:${plans:-unset}"; fi
+  if r="$(sharing_render on "$plans" abuse@lem.test)"; then out+=" on-with-plans=${plans:-unset}-rendered"
+  elif ! grep -q 'LEM_PLANS=free' <<<"$r" || ! grep -q 'LEM_PLANS=unlimited' <<<"$r"; then
+    [ "$plans" = bogus ] || [ "$plans" = none ] || out+=" refusal-names-neither:${plans:-unset}"
+  fi
 done
-r="$(sharing_render on unlimited)" || out+=" on-unlimited-refused"
+if r="$(sharing_render on unlimited "")"; then out+=" on-without-contact-rendered"
+elif ! grep -q 'LEM_ABUSE_CONTACT' <<<"$r"; then out+=" contact-refusal-unnamed"; fi
+r="$(sharing_render on unlimited abuse@lem.test)" || out+=" on-unlimited-refused"
 grep -q '"sharing": {"enabled": true}' <<<"$r" || out+=" on-without-sharing"
 grep -q '"shares": "unlimited"' <<<"$r" || out+=" unlimited-not-unlimited"
-r="$(sharing_render "" "")" || out+=" unset-refused"
+r="$(sharing_render on free abuse@lem.test)" || out+=" on-free-refused"
+grep -q '"sharing": {"enabled": true}' <<<"$r" || out+=" on-free-without-sharing"
+r="$(sharing_render "" "" "")" || out+=" unset-refused"
 grep -q '"plans"\|"sharing"' <<<"$r" && out+=" unset-renders-a-block"
-if [ -z "$out" ]; then row "LEM_SHARING needs LEM_PLANS" "lem-render: off, on with each LEM_PLANS" "-" "pass"; else
-  fail "LEM_SHARING/LEM_PLANS:$out"; row "LEM_SHARING needs LEM_PLANS" "lem-render: off, on with each LEM_PLANS" "-" "FAIL"; fi
+if [ -z "$out" ]; then row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "pass"; else
+  fail "LEM_SHARING:$out"; row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "FAIL"; fi
 seed_cp_config() { seed "$CP" control-etc "$STAGE/cp-etc/control" 0:0 0755 0644; }
 seed_cp_config
 seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644
@@ -1324,6 +1332,60 @@ p_signup() { setenv "$STAGE/cp.env" LEM_SIGNUP open; render_cp; }
 r_signup() { setenv "$STAGE/cp.env" LEM_SIGNUP allowlist; render_cp; }
 say "plants: the sign-up gate"
 plant "signup allowlist" "TestBundleSignUp" "control.json signup \"open\"" p_signup r_signup c_signup
+
+# ---- the plans block: LEM_PLANS (ADR-0011 §10.3's ruling) ------------------------------------------
+# No silent default: unset writes no block (lem-admin entitle says so);
+# free writes the hosted figures; unlimited a block that limits nothing;
+# any other value is refused by lem-render and lem-up, naming the two.
+# Each accepted value is rendered, lem-control restarted on it (it refuses
+# a block it cannot take), and read back through lem-admin entitle.
+CONTROL_JSON="$STAGE/cp-etc/control/control.json"
+# plans_case VALUE BLOCK NOT MATCH...: LEM_PLANS=VALUE rendered (BLOCK: yes
+# or no "plans" in control.json) and lem-control restarted on it; lem-admin
+# entitle on a user shows every MATCH and not NOT (EREs).
+plans_case() {
+  local v="$1" block="$2" not="$3" uid out m
+  shift 3
+  setenv "$STAGE/cp.env" LEM_PLANS "$v"
+  render_cp || { echo "lem-control did not come up"; return 1; }
+  if grep -q '"plans"' "$CONTROL_JSON"; then [ "$block" = yes ] || { echo "a plans block written"; return 1; }
+  else [ "$block" = no ] || { echo "no plans block written"; return 1; }; fi
+  uid="$(cp_x deploy/bin/lem-admin list 2>/dev/null | grep -oE '\bu_[0-9A-Za-z]+' | head -n 1 || true)"
+  [ -n "$uid" ] || { echo "no user to look at"; return 1; }
+  out="$(cp_x deploy/bin/lem-admin entitle "$uid" 2>&1)" || { echo "entitle: $out"; return 1; }
+  for m in "$@"; do grep -qE -- "$m" <<<"$out" || { echo "entitle has no /$m/: $(head -n 1 <<<"$out")"; return 1; }; done
+  ! grep -qE -- "$not" <<<"$out" || { echo "entitle has /$not/"; return 1; }
+}
+# plans_refused VALUE: lem-render and lem-up each refuse it (lem_load,
+# before either does anything), naming free and unlimited.
+plans_refused() {
+  local out
+  setenv "$STAGE/cp.env" LEM_PLANS "$1"
+  if out="$(cp_x deploy/bin/lem-render control-json 2>&1 >/dev/null)"; then echo "lem-render accepted it"; return 1; fi
+  grep -q 'LEM_PLANS must be free .* or unlimited ' <<<"$out" || { echo "lem-render: not by name: $out"; return 1; }
+  if out="$(cp_x deploy/bin/lem-up 2>&1)"; then echo "lem-up accepted it"; return 1; fi
+  grep -q 'LEM_PLANS must be free .* or unlimited ' <<<"$out" || { echo "lem-up: not by name: $(tail -n 1 <<<"$out")"; return 1; }
+}
+plans_row() { # NAME CHECK FN ARGS...
+  local name="$1" check="$2" r
+  shift 2
+  if r="$("$@")"; then row "$name" "$check" "-" "pass"; else fail "$name: $r"; row "$name" "$check" "-" "FAIL"; fi
+}
+say "the plans block: LEM_PLANS"
+NOPLANS='configures no plans'
+plans_row "LEM_PLANS unset: no plans block" "control.json, lem-control up, entitle" \
+  plans_case "" no '^shares +25 ' "$NOPLANS" '^shares +unlimited +plan'
+plans_row "LEM_PLANS=free: the hosted figures" "control.json, lem-control up, entitle" \
+  plans_case free yes "$NOPLANS" '^shares +25 +plan' '^visitor_relay +5GB +plan' '^publication_days +30d +plan'
+plans_row "LEM_PLANS=unlimited: a block, no limit" "control.json, lem-control up, entitle" \
+  plans_case unlimited yes "$NOPLANS" '^shares +unlimited +plan' '^visitor_relay +unlimited +plan' '^publication_days +90d +plan'
+plans_row "LEM_PLANS=none: refused" "lem-render and lem-up, naming the two" plans_refused none
+# The abuse mailbox every refused report names: rendered, and lem-control
+# (up on it through every case above) took it.
+abuse_rendered() { grep -q '"abuse_contact": "abuse@lem.test",' "$CONTROL_JSON" || { echo "not in control.json"; return 1; }; }
+plans_row "LEM_ABUSE_CONTACT rendered" "control.json's abuse_contact, lem-control up" abuse_rendered
+setenv "$STAGE/cp.env" LEM_PLANS ""
+render_cp || fail "lem-control back on no plans block"
 
 # ---- the Route 53 policy ------------------------------------------------------------------------------
 policy_plant() { # a jq filter applied to the rendered policy

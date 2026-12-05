@@ -185,7 +185,7 @@ func TestBundlePlans(t *testing.T) {
 	want := map[string]entitlements.Entitlements{
 		"free": entitlements.FreePlan(entitlements.Unlimited), "unlimited": entitlements.Unconfigured(entitlements.Unlimited),
 	}
-	re := regexp.MustCompile(`(?s)\n\s*(free|unlimited)\) plans='(.*?)' ;;`)
+	re := regexp.MustCompile(`(?s)\n\s*(free|unlimited)\)\s*plans='(.*?)'\s*;;`)
 	found := 0
 	for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
 		found++

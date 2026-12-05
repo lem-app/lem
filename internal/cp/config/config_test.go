@@ -312,6 +312,18 @@ func TestRefused(t *testing.T) {
 		"a limit twice":       {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "shares": 1000}}, "signup"`), want: `"shares" twice`},
 		"a limit twice, case": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "Shares": 1000}}, "signup"`), want: `"Shares" twice`},
 		"a plan twice":        {file: edit(`"signup"`, `"plans": {"free": {"shares": 1}, "free": {"shares": 2}}, "signup"`), want: `"free" twice`},
+		// SECURE: a second plans block, or one whose key differs only in
+		// case, is refused, not applied as whichever came last; so is any
+		// other key written twice, at any depth.
+		"plans twice": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25}}, "plans": {"free": {"shares": 1000}}, "signup"`),
+			want: `the configuration holds "plans" twice`},
+		"plans twice, case": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25}}, "Plans": {"free": {"shares": 1000}}, "signup"`),
+			want: `the configuration holds "Plans" twice`},
+		"signup twice":   {file: edit(`"signup": "allowlist"`, `"signup": "allowlist", "SignUp": "open"`), want: `"SignUp" twice`},
+		"nested twice":   {file: edit(`"idle": "24h"`, `"idle": "24h", "idle": "1h"`), want: `session holds "idle" twice`},
+		"issuer twice":   {file: edit(`"client_id": "lem"`, `"client_id": "lem", "Client_ID": "x"`), want: `issuers[0] holds "Client_ID" twice`},
+		"abuse contact":  {file: edit(`"signup"`, `"abuse_contact": "abuse at example.org", "signup"`), want: "abuse_contact"},
+		"abuse contact2": {file: edit(`"signup"`, `"abuse_contact": "Abuse <abuse@example.org>", "signup"`), want: "abuse_contact"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -324,6 +336,11 @@ func TestRefused(t *testing.T) {
 	// The same value from the file and the environment is not a contradiction.
 	if _, err := withFile(map[string]string{config.EnvPublicOrigin: "https://app.example.org"}, goodFile); err != nil {
 		t.Fatal(err)
+	}
+	// The abuse contact, as written.
+	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, `"abuse_contact": "abuse@example.org", "signup"`, 1)); err != nil ||
+		c.AbuseContact != "abuse@example.org" {
+		t.Fatalf("abuse_contact: %+v %v", c, err)
 	}
 	// A missing config file is an error, not a fallback.
 	if _, err := load(map[string]string{config.EnvConfig: "/nope.json"}, nil); err == nil {
@@ -370,11 +387,14 @@ func TestAdminSection(t *testing.T) {
 }
 
 // Sharing (ADR-0010) is off unless sharing.enabled or LEM_SHARING_ENABLED
-// turns it on, and it refuses to start without a plans block: with none,
-// every user's sharing would be unlimited (ADR-0011 §10.3).
+// turns it on. SECURE: it refuses to start without a plans block (with
+// none, every user's sharing would be unlimited, ADR-0011 §10.3), naming
+// the bundle's two choices, and without an abuse mailbox for refused
+// reports to name.
 func TestSharing(t *testing.T) {
-	plans := `"plans": {"free": {"shares": 25}}, "signup"`
+	plans := `"plans": {"free": {"shares": 25}}, "abuse_contact": "abuse@example.test", "signup"`
 	withPlans := strings.Replace(goodFile, `"signup"`, plans, 1)
+	noContact := strings.Replace(goodFile, `"signup"`, `"plans": {"free": {"shares": 25}}, "signup"`, 1)
 	c, err := withFile(nil, goodFile)
 	if err != nil || c.Sharing.Enabled {
 		t.Fatalf("off by default: %+v %v", c, err)
@@ -390,6 +410,9 @@ func TestSharing(t *testing.T) {
 		"env on, plans":        {env: map[string]string{config.EnvSharingEnabled: "true"}, file: withPlans, on: true},
 		"file on, no plans":    {file: strings.Replace(goodFile, `"signup"`, `"sharing": {"enabled": true}, "signup"`, 1), want: "needs a plans block"},
 		"env on, no plans":     {env: map[string]string{config.EnvSharingEnabled: "true"}, file: goodFile, want: "needs a plans block"},
+		"plans named":          {file: strings.Replace(goodFile, `"signup"`, `"sharing": {"enabled": true}, "signup"`, 1), want: "LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited"},
+		"no abuse contact":     {file: strings.Replace(noContact, `"signup"`, `"sharing": {"enabled": true}, "signup"`, 1), want: "needs abuse_contact"},
+		"env on, no contact":   {env: map[string]string{config.EnvSharingEnabled: "true"}, file: noContact, want: "LEM_ABUSE_CONTACT"},
 		"env not a boolean":    {env: map[string]string{config.EnvSharingEnabled: "maybe"}, file: withPlans, want: "not a boolean"},
 		"unknown sharing key":  {file: strings.Replace(withPlans, `"signup"`, `"sharing": {"enabled": true, "public": true}, "signup"`, 1), want: "unknown field"},
 		"env contradicts file": {env: map[string]string{config.EnvSharingEnabled: "false"}, file: strings.Replace(withPlans, `"signup"`, `"sharing": {"enabled": true}, "signup"`, 1), want: "disagree"},

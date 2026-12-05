@@ -832,6 +832,16 @@ unknown plan gets the configured free plan, never unlimited. `internal/cp/config
 carries §10.1's free column, the hosted figures; the hosted template gaining the block is an owner
 follow-up (`docs/operations/deploy.md`, "Limits and abuse reports").
 
+**Ruling (2026-12-04, the bundle's `LEM_PLANS`):** no silent default either way. (a) With sharing
+off, an unset `LEM_PLANS` means no plans block (unlimited, WARN at start as now): unchanged
+behaviour for existing deployments. (b) With sharing enabled, `LEM_PLANS` must be set explicitly to
+`free` (§10's figures) or `unlimited`; `lem-render` and `lem-up` refuse to continue and
+`lem-control` refuses to start otherwise, with a message naming the two choices. (c)
+`lem.env.example` documents both, and `docs/operations` says the hosted deployment sets `free`.
+`unlimited` writes a plans block whose every limit is unlimited (`publication_days` 90), not an
+absent one. Any other value of `LEM_PLANS` is refused. (a) and (c) land with sharing step 2's
+groundwork; (b) with sharing's control-plane release.
+
 ### 10.4 What comparable products give free
 
 From §3.1: ngrok's free plan gives 3 endpoints on one dev domain, 1 GB and 20,000 requests a month,

@@ -187,7 +187,8 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		db.Close()
 		return nil, err
 	}
-	intake := reports.New(reports.Options{DB: db, Now: now, GrantExists: reportableShare(cfg, db)})
+	intake := reports.New(reports.Options{DB: db, Now: now, AbuseContact: cfg.AbuseContact,
+		GrantExists: reportableShare(cfg, db)})
 	// auth is built after the hub (its revocation listener is the hub's);
 	// the hub reads the re-authentication rule through this.
 	var a *auth.Service

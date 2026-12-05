@@ -130,9 +130,12 @@ func WithPlans(free map[string]string) func(*Setup) {
 
 // WithSharing turns sharing between users on (ADR-0010), with a plans
 // block whose every limit is unlimited unless WithPlans (applied before
-// it) set one.
+// it) set one, and an abuse contact.
 func WithSharing(s *Setup) {
 	s.Config.Sharing.Enabled = true
+	if s.Config.AbuseContact == "" {
+		s.Config.AbuseContact = "abuse@lem.test"
+	}
 	if s.Config.Plans == nil {
 		s.Config.Plans = map[string]map[string]string{
 			config.PlanFree: entitlements.Unconfigured(entitlements.Unlimited).PlanValues()}

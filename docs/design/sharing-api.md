@@ -67,7 +67,7 @@ that account was created), `not_after?` (when access ends, once active), `ended_
 | `GET /v1/shared` | anyone | `200 shared.list.response`: shares granted to them or accepted by them, those ended in the last 14 days, and invitations addressed to their verified email | — |
 | `GET /v1/machines/{id}/presence` | owner | `200 presence.response`, every terminal | `404` |
 | `GET /v1/shared/{id}/presence` | grantee of an active share | `200 presence.response`, the shared terminal only | `404` |
-| `POST /v1/reports` `{share_id, reason, text?}` | owner, grantee, addressed invitee | `201 {id}` | `404` not a party; `429 rate_limited`; `400` |
+| `POST /v1/reports` `{share_id, reason, text?}` | owner, grantee, addressed invitee | `201 {id}` | `404` not a party; `429 rate_limited` with `contact`; `400` |
 | `POST /v1/connections` `{…, share_id}` | grantee | `201 connection.create.response` with `mode` | §5 |
 
 **Invitations** take exactly one of `token` (the link's, base64url of 32 bytes) or `share_id`
@@ -146,7 +146,9 @@ show "Bob is viewing" (S-18). `name` is the control plane's name for that user: 
 Report (ADR-0010 §9) from a share's row: `POST /v1/reports {share_id, reason, text?}`, reason one
 of `phishing`, `malware`, `csam`, `copyright`, `spam`, `impersonation`, `harassment`, `other`;
 `text` at most 4000 characters, kept as written. The report names the other party; the operator
-reads it. `404` when the user is not a party; `429 rate_limited` past the reporter's limits.
+reads it. `404` when the user is not a party; `429 rate_limited` past the intake's limits, with
+`contact`, the deployment's abuse mailbox, in the problem body: show "Write to <contact> instead"
+(escaped, as a `mailto:` link built with encoding).
 
 ## 8. Limits
 

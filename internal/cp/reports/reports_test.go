@@ -70,8 +70,10 @@ func setup(t *testing.T, exists reports.GrantCheck) (*reports.Intake, *store.DB,
 		}
 	}
 	c := &clock{t: t0}
-	return reports.New(reports.Options{DB: db, Now: c.now, GrantExists: exists}), db, c
+	return reports.New(reports.Options{DB: db, Now: c.now, GrantExists: exists, AbuseContact: abuseContact}), db, c
 }
+
+const abuseContact = "abuse@example.org"
 
 func stored(t *testing.T, db *store.DB) int {
 	t.Helper()
@@ -246,13 +248,15 @@ func TestDailyCap(t *testing.T) {
 	}
 }
 
-// SECURE: neither the shared daily cap nor a subject's limit, which anyone
-// can fill, refuses a csam report: csam has its own daily cap,
-// CSAMDailyCap, which other reports never use up and which still bounds a
-// csam flood.
-func TestCSAMHasItsOwnAllowance(t *testing.T) {
+// SECURE: no limit that other reporters can fill refuses a csam report:
+// not the shared daily cap, not a subject's limit, and not the csam
+// ceiling, past which a csam report is still stored, its text cut to
+// CSAMOverflowText bytes. Only its own network's and its own reporter's
+// daily csam limits refuse one, so five networks flooding all day file 15.
+func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, anyGrant)
+	out := logs(t)
 	for i := 0; i < reports.DailyCap; i++ {
 		s := reports.Submission{Network: net(i), SubjectGrantID: fmt.Sprintf("shr_%d", i), Reason: "spam"}
 		if i < reports.PerSubject {
@@ -265,28 +269,69 @@ func TestCSAMHasItsOwnAllowance(t *testing.T) {
 	if _, err := in.Submit(ctx, reports.Submission{Network: net(2000), SubjectGrantID: "shr_new", Reason: "spam"}); !errors.Is(err, reports.ErrLimited) {
 		t.Fatalf("the cap is not full: %v", err)
 	}
-	for i := 0; i < reports.CSAMDailyCap; i++ {
+	// Five networks, flooding: three each a day, and no more.
+	flood := 0
+	for n := 0; n < 5; n++ {
+		for i := 0; i < 20; i++ {
+			if _, err := in.Submit(ctx, reports.Submission{Network: net(2100 + n), SubjectGrantID: "shr_victim",
+				Reason: store.ReasonCSAM}); err == nil {
+				flood++
+			} else if !errors.Is(err, reports.ErrLimited) {
+				t.Fatal(err)
+			}
+		}
+	}
+	if flood != 5*reports.CSAMPerNetwork {
+		t.Fatalf("SECURE: five networks filed %d csam reports", flood)
+	}
+	// One reporter, from new networks each time: three a day.
+	for i := 0; i < reports.CSAMPerReporter+1; i++ {
+		_, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(2200 + i), SubjectUserID: "u_B",
+			Reason: store.ReasonCSAM})
+		if i < reports.CSAMPerReporter && err != nil {
+			t.Fatalf("reporter's csam report %d: %v", i, err)
+		}
+		if i == reports.CSAMPerReporter && !errors.Is(err, reports.ErrLimited) {
+			t.Fatalf("SECURE: a reporter's fourth csam report today: %v", err)
+		}
+	}
+	// Up to the ceiling, whole; past it, still stored, cut.
+	long := strings.Repeat("é", 400) // 800 bytes
+	for i := flood + reports.CSAMPerReporter; i < reports.CSAMCeiling; i++ {
 		if _, err := in.Submit(ctx, reports.Submission{Network: net(3000 + i), SubjectGrantID: "shr_victim",
-			Reason: store.ReasonCSAM}); err != nil {
+			Reason: store.ReasonCSAM, Text: "x"}); err != nil {
 			t.Fatalf("SECURE: csam report %d refused once the shared cap and the subject's limit were full: %v", i, err)
 		}
 	}
-	if _, err := in.Submit(ctx, reports.Submission{Network: net(4000), SubjectGrantID: "shr_victim",
-		Reason: store.ReasonCSAM}); !errors.Is(err, reports.ErrLimited) {
-		t.Fatalf("SECURE: past the csam cap: %v", err)
+	for i := 0; i < 3; i++ {
+		id, err := in.Submit(ctx, reports.Submission{Network: net(5000 + i), SubjectGrantID: "shr_victim",
+			Reason: store.ReasonCSAM, Text: long})
+		if err != nil {
+			t.Fatalf("SECURE: a csam report past the ceiling was refused: %v", err)
+		}
+		rs, _ := db.Reports(ctx)
+		for _, r := range rs {
+			if r.ID == id && (r.Text != long[:reports.CSAMOverflowText] || r.SubjectGrantID != "shr_victim") {
+				t.Fatalf("past the ceiling: stored %q (%d bytes)", r.Text, len(r.Text))
+			}
+		}
 	}
-	if n := stored(t, db); n != reports.DailyCap+reports.CSAMDailyCap {
+	if n := stored(t, db); n != reports.DailyCap+reports.CSAMCeiling+3 {
 		t.Fatalf("%d stored", n)
+	}
+	if n := strings.Count(out.String(), "csam ceiling"); n != 1 {
+		t.Fatalf("%d ceiling alerts:\n%s", n, out)
 	}
 }
 
 // SECURE: the network limiter holds at most MaxNetworks networks, and never
 // evicts a live one to make room: a network at its limit stays at it however
-// many others report. While the table is full an anonymous report from a
-// new network is refused; a signed-in reporter's is held by its own limit.
+// many others report. While the table is full, anonymous reports from new
+// networks share NetworkOverflow an hour (reporting degrades, it does not
+// stop), and a signed-in reporter's are held by its own limit.
 func TestNetworkTableBounded(t *testing.T) {
 	ctx := context.Background()
-	in, _, c := setup(t, grants())
+	in, db, c := setup(t, func(_ context.Context, id, _ string) (bool, error) { return strings.HasPrefix(id, "shr_ok"), nil })
 	mine := "2001:db8:ffff::/48"
 	for i := 0; i < reports.PerNetwork; i++ { // no such grant: refused, but the network is charged
 		if _, err := in.Submit(ctx, reports.Submission{Network: mine, SubjectGrantID: "shr_x", Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
@@ -299,24 +344,71 @@ func TestNetworkTableBounded(t *testing.T) {
 			t.Fatalf("filling, network %d: %v", i, err)
 		}
 	}
-	for _, s := range []reports.Submission{
-		{Network: mine, SubjectGrantID: "shr_x", Reason: "spam"},           // its count was not reset
-		{Network: "198.51.100.0/24", SubjectUserID: "u_B", Reason: "spam"}, // a new network, anonymous
-	} {
-		if _, err := in.Submit(ctx, s); !errors.Is(err, reports.ErrLimited) {
-			t.Fatalf("SECURE: %s with the table full: %v", s.Network, err)
+	if _, err := in.Submit(ctx, reports.Submission{Network: mine, SubjectGrantID: "shr_ok", Reason: "spam"}); !errors.Is(err, reports.ErrLimited) {
+		t.Fatalf("SECURE: a network at its limit, with the table full: %v", err)
+	}
+	for i := 0; i < reports.NetworkOverflow; i++ {
+		if _, err := in.Submit(ctx, reports.Submission{Network: fmt.Sprintf("198.51.%d.0/24", i), SubjectGrantID: fmt.Sprintf("shr_ok%d", i),
+			Reason: store.ReasonCSAM}); err != nil {
+			t.Fatalf("SECURE: a new network's report %d with the table full: %v", i, err)
 		}
+	}
+	if _, err := in.Submit(ctx, reports.Submission{Network: "203.0.113.0/24", SubjectGrantID: "shr_ok_more", Reason: "spam"}); !errors.Is(err, reports.ErrLimited) {
+		t.Fatalf("SECURE: past the overflow allowance: %v", err)
 	}
 	if n := in.HeldNetworks(c.now()); n != reports.MaxNetworks {
 		t.Fatalf("SECURE: the limiter holds %d networks", n)
 	}
-	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: "198.51.100.0/24", SubjectUserID: "u_B",
+	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: "203.0.113.0/24", SubjectUserID: "u_B",
 		Reason: "spam"}); err != nil {
 		t.Fatalf("a signed-in reporter from a new network: %v", err)
 	}
+	if n := stored(t, db); n != reports.NetworkOverflow+1 {
+		t.Fatalf("%d stored", n)
+	}
 	c.add(time.Hour + time.Second)
-	if _, err := in.Submit(ctx, reports.Submission{Network: "198.51.100.0/24", SubjectUserID: "u_C", Reason: "spam"}); err != nil {
+	if _, err := in.Submit(ctx, reports.Submission{Network: "203.0.113.0/24", SubjectUserID: "u_C", Reason: "spam"}); err != nil {
 		t.Fatalf("once the table aged out: %v", err)
+	}
+}
+
+// SECURE: every refusal names the abuse contact (ADR-0011 §12.3), so a
+// reporter turned away by a limit learns where to write instead: a report
+// that is not one, a grant that does not exist, a limit. errors.Is still
+// sees the reason. With no contact configured, the refusal says so.
+func TestRefusalsNameTheAbuseContact(t *testing.T) {
+	ctx := context.Background()
+	in, _, _ := setup(t, grants("shr_1"))
+	for i := 0; i < reports.PerReporter; i++ {
+		if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(i), SubjectUserID: "u_B", Reason: "spam"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		s    reports.Submission
+		want error
+	}{
+		{reports.Submission{Network: net(50), Reason: "spam"}, store.ErrBadReport},
+		{reports.Submission{Network: net(50), SubjectGrantID: "shr_2", Reason: "spam"}, reports.ErrNoSuchGrant},
+		{reports.Submission{ReporterUserID: "u_A", Network: net(51), SubjectUserID: "u_B", Reason: "spam"}, reports.ErrLimited},
+		{reports.Submission{ReporterUserID: "u_A", Network: net(51), SubjectUserID: "u_B", Reason: store.ReasonCSAM}, reports.ErrLimited},
+	} {
+		_, err := in.Submit(ctx, c.s)
+		var r *reports.Refused
+		if !errors.Is(err, c.want) || !errors.As(err, &r) || r.Contact != abuseContact ||
+			!strings.Contains(err.Error(), "write to "+abuseContact) {
+			t.Fatalf("SECURE: %+v: %v", c.s, err)
+		}
+	}
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "cp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	none := reports.New(reports.Options{DB: db})
+	if _, err := none.Submit(ctx, reports.Submission{Network: net(1), Reason: "spam"}); err == nil ||
+		!strings.Contains(err.Error(), "names no abuse contact") {
+		t.Fatalf("no contact: %v", err)
 	}
 }
 
