@@ -300,9 +300,13 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   useEffect(() => {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     let live = true;
+    // Signed out, however: what this tab kept for sharing goes (the share
+    // being made, open markers, an invitation's link).
+    const forgetSharing = () => forgetOnSignOut(tabStorage(), false);
     // Another tab signed out: this tab's frames go first (ADR-0003 §9.4).
     channel.onmessage = (e: MessageEvent) => {
       if (e.data !== 'signout') return;
+      forgetSharing();
       page.current?.end();
       workspace.current?.closeAll();
       workspace.current = null;
@@ -323,12 +327,16 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       // end; a newer sign-in drops it.
       const r = await resumeSignOut(deps(channel));
       if (r.signedOut) {
+        forgetSharing();
         if (live) setBoot({ state: 'signed-out', notice: gaveUpNotice(r.outcome) });
         clearInBackground();
         return;
       }
       const session = await api.me();
       if (session === null) {
+        // Signed out on load; an invitation's link stays only on its page,
+        // where the invitee is about to sign in for it.
+        forgetOnSignOut(tabStorage(), location.pathname === INVITATION_PATH);
         if (live) setBoot({ state: 'signed-out' });
         clearInBackground();
         return;
@@ -352,6 +360,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
       // their resources framed. Whichever request finds it out first
       // (user_mismatch, or the socket's 4003) ends it (PageSignIn).
       const p = new PageSignIn(cfg, api, session.user.id, () => {
+        forgetSharing();
         if (workspace.current === p.workspace) workspace.current = null;
         if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
       });
@@ -375,6 +384,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     const resume = () => {
       if (signingOut.current) return;
       void resumeSignOut(deps(channel)).then((r) => {
+        if (r.signedOut) forgetSharing();
         if (r.signedOut && live) {
           workspace.current = null;
           setBoot({ state: 'signed-out', notice: gaveUpNotice(r.outcome) });

@@ -60,10 +60,14 @@ export function plain(s: string, max = 256): string {
   return out.length > max ? `${out.slice(0, max)}…` : out;
 }
 
+/** Double quotes, straight and typographic (“ ” „ ‟ ″ ‶ 〃 〝 〞 〟 ＂). */
+const DOUBLE_QUOTES = /["“”„‟″‶〃〝〞〟＂]/g;
+
 /** A name another person chose, in a note: quoted, plain, at most 48
  * characters, so the note's own words stay Lem's. */
 export function toastName(s: string): string {
-  const p = plain(s);
+  // Its own double quotes go: a name cannot close the quotes around it.
+  const p = plain(s.replace(DOUBLE_QUOTES, '')).replace(/\s{2,}/g, ' ');
   return `"${p.length > 48 ? `${p.slice(0, 47)}…` : p}"`;
 }
 
@@ -539,31 +543,48 @@ export function granteeQuoted(s: ShareItem): string {
 }
 
 /** A guest's sign-in step, in this tab: which share to open when the
- * step-up comes back to /shared?open=. Without it, ?open= only shows the
- * share (any page can link there). */
+ * step-up comes back to /shared?open=, and when it was asked. Without a
+ * fresh one, ?open= only shows the share (any page can link there). */
 const PENDING_OPEN = 'lem-pending-open:';
+/** A step-up takes a minute or two; a marker older than this is from a
+ * sign-in given up, and opens nothing. */
+export const PENDING_OPEN_MS = 10 * 60_000;
 
-export function markPendingOpen(store: Pick<Storage, 'setItem'> | null, shareId: string): void {
+export function markPendingOpen(
+  store: Pick<Storage, 'setItem'> | null,
+  shareId: string,
+  now: number = Date.now(),
+): void {
   try {
-    store?.setItem(PENDING_OPEN + shareId, '1');
+    store?.setItem(PENDING_OPEN + shareId, String(now));
   } catch {
     // Without storage, the user opens it again by hand.
   }
 }
 
-/** Whether this tab asked to open the share; the marker is used up. */
-export function takePendingOpen(
-  store: Pick<Storage, 'getItem' | 'removeItem'> | null,
-  shareId: string,
-): boolean {
+/** Whether this tab asked, in the last 10 minutes, to open the share.
+ * Every marker is used up as ?open= is read, this share's or another's, so
+ * an abandoned sign-in (or a duplicated tab) leaves none to use later. */
+export function takePendingOpen(store: Storage | null, shareId: string, now: number = Date.now()): boolean {
   try {
-    const key = PENDING_OPEN + shareId;
-    const asked = store?.getItem(key) === '1';
-    store?.removeItem(key);
-    return asked;
+    if (store === null) return false;
+    const raw = store.getItem(PENDING_OPEN + shareId);
+    removePendingOpens(store);
+    if (raw === null || !/^[0-9]{1,16}$/.test(raw)) return false;
+    const age = now - Number(raw);
+    return age >= 0 && age <= PENDING_OPEN_MS;
   } catch {
     return false;
   }
+}
+
+function removePendingOpens(store: Storage): void {
+  const marks: string[] = [];
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i);
+    if (k?.startsWith(PENDING_OPEN)) marks.push(k);
+  }
+  for (const k of marks) store.removeItem(k);
 }
 
 /** A sign-out forgets what this tab kept for sharing: the share being
@@ -574,12 +595,7 @@ export function forgetOnSignOut(store: Storage | null, keepInvitation: boolean):
     if (store === null) return;
     store.removeItem(DRAFT_KEY);
     if (!keepInvitation) store.removeItem(TOKEN_KEY);
-    const marks: string[] = [];
-    for (let i = 0; i < store.length; i++) {
-      const k = store.key(i);
-      if (k?.startsWith(PENDING_OPEN)) marks.push(k);
-    }
-    for (const k of marks) store.removeItem(k);
+    removePendingOpens(store);
   } catch {
     // Nothing kept.
   }
