@@ -572,6 +572,7 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 	rec := &listKeysRunner{Runner: e.runner}
 	e.runner = rec
 	e.restart()
+	e.m.hooks.noViewGuard = true // its list-keys would be counted too
 	id := e.createTerminal("t")
 	people := []string{shrA, shrB, "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC", "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SD"}
 	person := func(i int) protocol.Principal {

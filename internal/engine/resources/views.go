@@ -57,7 +57,7 @@ func (m *Manager) addView(s *attach.Stream) {
 	m.views[s] = struct{}{}
 	if !m.viewGuard {
 		m.viewGuard = true
-		go m.guardViews(g)
+		go m.guardViews(g, viewGuardEvery)
 	}
 }
 
@@ -70,8 +70,8 @@ func (m *Manager) removeView(s *attach.Stream) {
 
 // guardViews checks every viewGuardEvery while any view attachment is
 // open, and ends them all when a check fails; it stops with the last.
-func (m *Manager) guardViews(g provider.ViewerGuard) {
-	t := time.NewTicker(viewGuardEvery)
+func (m *Manager) guardViews(g provider.ViewerGuard, every time.Duration) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for range t.C {
 		closed := m.isClosed()
