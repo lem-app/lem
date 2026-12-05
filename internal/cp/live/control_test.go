@@ -16,10 +16,13 @@
 package live_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,11 +196,88 @@ func TestDuplicateSessions(t *testing.T) {
 		cptest.Expect[wire.HelloAck](t, s, wait)
 		s.Freeze()
 		w.m.Connect(t, w.h)
-		time.Sleep(2 * cptest.FastTiming.DuplicatePing)
+		// The alert would be recorded before the close: once the old
+		// socket has its 4009, the outcome is final.
+		if code := s.CloseCode(wait); code != wire.CloseSuperseded {
+			t.Fatalf("half-open session close %d", code)
+		}
 		if n := audits(t, w, audit.MachineDuplicate); n != 0 {
 			t.Fatalf("%d duplicate alerts for a dead socket", n)
 		}
 	})
+}
+
+// §7.2: which session is the newer is the order of the handshakes, not
+// the order in which they reach attach. The earlier session is held
+// between its hello_ack and its attach (as a slow database write would
+// hold it) while a later one completes; the later one must be kept, the
+// earlier closed with 4009, and only an earlier session that answers its
+// ping may raise machine.duplicate_session.
+func TestSessionOrderIsTheHandshakes(t *testing.T) {
+	for name, halfOpen := range map[string]bool{"both alive": false, "earlier half-open": true} {
+		t.Run(name, func(t *testing.T) {
+			w := enrolled(t)
+			entered, release := make(chan struct{}), make(chan struct{})
+			free := sync.OnceFunc(func() { close(release) })
+			defer free() // never leave a handler held
+			var n atomic.Int32
+			w.h.Core.Hub.BeforeAttach(func() {
+				if n.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+			})
+			// The earlier engine runs an older version; it must not
+			// overwrite the later one's in the machine's record.
+			w.m.EngineVersion = "lem-0.1.3"
+			earlier := w.m.Connect(t, w.h)
+			select {
+			case <-entered:
+			case <-time.After(wait):
+				t.Fatal("the earlier session never reached attach")
+			}
+			if halfOpen {
+				earlier.Freeze()
+			}
+			w.m.EngineVersion = "lem-0.1.4"
+			later := w.m.Connect(t, w.h)
+			eventually(t, "the later session routable", func() bool { return w.h.Core.Hub.Online(w.m.ID) })
+			eventually(t, "the later version recorded", func() bool { return engineVersion(t, w) == "lem-0.1.4" })
+			free()
+
+			if code := earlier.CloseCode(wait); code != wire.CloseSuperseded {
+				t.Errorf("SECURE: the earlier session must be superseded with 4009, got close %d", code)
+			}
+			if code := later.CloseCode(300 * time.Millisecond); code != 0 {
+				t.Errorf("SECURE: the later session must be kept, got close %d", code)
+			}
+			if !w.h.Core.Hub.Online(w.m.ID) {
+				t.Error("SECURE: the machine must stay routable through its later session")
+			}
+			want := 1
+			if halfOpen {
+				want = 0
+			}
+			if n := audits(t, w, audit.MachineDuplicate); n != want {
+				t.Errorf("SECURE: %d duplicate alerts, want %d (half-open earlier session: %v)", n, want, halfOpen)
+			}
+			// Once the earlier session's handler has ended, anything it
+			// would write has been written.
+			eventually(t, "the earlier handler ended", func() bool { return w.h.Core.Hub.LiveSockets() == 1 })
+			if v := engineVersion(t, w); v != "lem-0.1.4" {
+				t.Errorf("SECURE: the superseded session overwrote the engine version: %q", v)
+			}
+		})
+	}
+}
+
+func engineVersion(t *testing.T, w *world) string {
+	t.Helper()
+	m, err := w.h.Core.DB.MachineByID(context.Background(), w.m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.EngineVersion
 }
 
 // Oversized, unknown, wrong-version and out-of-place messages close the

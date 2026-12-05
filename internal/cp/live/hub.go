@@ -146,6 +146,7 @@ type Hub struct {
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
 	handshakes       atomic.Int32
+	acks             atomic.Uint64 // hello_acks sent: orders engine sessions (engineSession.seq)
 
 	mu       sync.Mutex
 	engines  map[string]*engineSession // machine ID → its routable session
@@ -162,6 +163,9 @@ type Hub struct {
 	// afterUpgrade, if set (tests), runs once a signaling socket is
 	// upgraded, before its handler serves it.
 	afterUpgrade atomic.Pointer[func()]
+	// beforeAttach, if set (tests), runs in an engine handshake after its
+	// hello_ack is queued and before the session is attached.
+	beforeAttach atomic.Pointer[func()]
 	serving      sync.WaitGroup // the handlers of live, and what they started
 }
 

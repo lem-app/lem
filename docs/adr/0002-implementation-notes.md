@@ -719,8 +719,18 @@ or the contract are silent; **flagged** ones change or add to them.
   it is dropped; none within 10 s closes with **4000**) → `hello` (within 10 s, else 4002) →
   `hello_ack` → routable. Nothing is routed before `hello_ack`, and nothing registers the session
   before it either: a session that authenticates and never acks cannot evict the live one (review
-  control-live 1, S3). The duplicate ping and the 4009 to the older session run at `hello_ack`.
-  `hello_ack.server_time` is stamped when it is sent.
+  control-live 1, S3). The duplicate ping and the 4009 to the older session run at attach, just
+  after `hello_ack`. `hello_ack.server_time` is stamped when it is sent.
+  *Amended 2026-12-04: §7.2's "newer" session is the one whose `hello_ack` was queued later (a
+  hub-wide sequence taken with it), not the one attached later. A session that reaches attach
+  after a newer one of its machine (its handler was held, by a slow database write, say) never
+  becomes routable and takes none of the queued revocations: it is the one pinged and closed with
+  4009, and only its answer raises `machine.duplicate_session`. The engine-version write now
+  follows attach, and only a session attach registered makes it, so a superseded older engine
+  cannot overwrite the version. Before, the order of attach decided: a later, live session could
+  be closed while an earlier one, possibly half-open, stayed routable, and the live one's answer
+  raised a false duplicate alert. If the newer session has already ended when the older reaches
+  attach, the older is attached as the machine's only session.*
 - **L27. Close codes.** Only the catalogue's codes are used: 4001 for every authentication failure
   (stale challenge, unknown machine, other key, wrong `key_version`), 4010 for a revoked machine
   with a valid signature, 4002 for oversized, refused, unknown, out-of-place or over-rate
