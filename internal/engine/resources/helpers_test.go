@@ -60,7 +60,10 @@ type env struct {
 	key     bool // key material present
 	origins Origins
 	maxRes  int
-	mu      sync.Mutex
+	// copyWindow: the copy watch's window after an input (0: the
+	// default), for a start or restart after it is set.
+	copyWindow time.Duration
+	mu         sync.Mutex
 }
 
 func newEnv(t *testing.T) *env {
@@ -83,6 +86,7 @@ func (e *env) provider() *tmux.Provider {
 		Runner: e.runner, Bin: e.srv.Bin, Sock: e.srv.Sock,
 		User:       tmux.Account{UID: uint32(os.Getuid()), Home: e.srv.Home, Shell: "/bin/sh"},
 		Supervisor: func() error { return e.sysd() }, BootID: e.bootID, Env: e.srv.Env(),
+		CopyInputWindow: e.copyWindow,
 	})
 }
 

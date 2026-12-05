@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
@@ -45,12 +46,23 @@ var _ provider.TerminalCopies = (*Provider)(nil)
 // verbatim, OSC 52 included, with set-clipboard off; every pane of the
 // session's windows, splits and windows made later included, and no pane
 // of another session; the client goes within milliseconds of its stdin
-// closing (the engine's end, or its crash); it does not change the window
-// size; and tmux keeps nothing and answers nothing for it.
+// closing (which the engine never lets it see: WatchCopies); it does not
+// change the window size; and tmux keeps nothing and answers nothing for
+// it.
+//
+// tmux escapes every byte it sends a control client with one printf, on
+// its one thread, which doubled the tmux server's CPU for a redrawing TUI
+// (measured, 3.3a: 9.7% of a core against 20.5% at 500 KB/s) and held up
+// the attach clients' output and input behind it. The frame takes a copy
+// only within 3 s of the user's input in it (term.js PROGRAM_COPY.window),
+// so the watch keeps the panes paused for its client (tmux then discards
+// their output for it unescaped) except for CopyInputWindow after an input
+// (copyGate).
 //
 // The client's argv is fixed but for the exact session name of a validated
 // terminal ID; the only commands it is ever sent are refresh-client -A
-// '%N:continue' for a pane ID tmux itself named in a %pause.
+// '%N:pause' and '%N:continue', for a pane ID tmux itself named in a
+// %output or %pause.
 const (
 	// copyFlags: ignore-size, so the client never sizes the window;
 	// pause-after=1, so that a pane whose output this client is more than
@@ -75,6 +87,23 @@ const (
 
 	// ctlWriteTimeout bounds one command to the client.
 	ctlWriteTimeout = 2 * time.Second
+
+	// CopyInputWindow is how long after a user's input the watch reads
+	// the panes' output: the frame's 3 s, and a second for the input's and
+	// the copy's ways over the network (a copy later than the frame's
+	// window is dropped there).
+	CopyInputWindow = 4 * time.Second
+
+	// copyOpenWait bounds how long an input waits for tmux to have
+	// continued the panes before it goes on to the terminal.
+	copyOpenWait = 100 * time.Millisecond
+
+	// copyGatePanes bounds the panes a watch keeps a state for.
+	copyGatePanes = 1024
+
+	// copyDrainWait bounds how long an ended watch waits for its keeper,
+	// which goes once the server has let the client go.
+	copyDrainWait = 5 * time.Second
 )
 
 // copyArgs is the control client's argv after the binary.
@@ -89,81 +118,149 @@ var errWrongSession = errors.New("tmux: copy client left its session")
 // WatchCopies implements provider.TerminalCopies: it runs one control
 // client on the terminal's session until ctx ends or the client does, and
 // calls emit with the pane and the base64 of each OSC 52 set any of the
-// session's panes writes (osc52.Scanner's rules). It never starts a server (-N), and holds
-// no copy: what emit is not given is gone.
-func (p *Provider) WatchCopies(ctx context.Context, id string, emit func(pane string, b64 []byte)) error {
+// session's panes writes (osc52.Scanner's rules) while the watch reads
+// them: from its start, and from each input given to started's CopyInput,
+// for CopyInputWindow. It never starts a server (-N), and holds no copy:
+// what emit is not given is gone.
+func (p *Provider) WatchCopies(ctx context.Context, id string, started func(provider.CopyInput), emit func(pane string, b64 []byte)) error {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
 	if !p.CopiesSupported(ctx) {
 		return provider.ErrCopiesUnsupported
 	}
-	cmd := exec.Command(p.cfg.Bin, copyArgs(p.cfg.Sock, id)...)
+	// The client is never left to see its stdin end or its stdout break:
+	// tmux (3.2 to 3.5) aborts, taking every session with it, when a
+	// control client that holds output it has not written sees either
+	// while a pane it reads prints ("not enough data", control.c: the
+	// pane's next read skips the leaving client and moves its offsets past
+	// that output; implementation notes). The server holds the client's
+	// stdin and stdout itself, so they must stay whole until the server has
+	// let the client go, which it does at once when the client is killed.
+	// The engine cannot see to that if it dies (its ends of the pipes close
+	// with it), so a keeper does (copyKeeper): a shell that starts the
+	// client, holds a copy of the engine's end of each pipe, and when the
+	// engine's life pipe ends (the watch ends, or the engine dies) kills
+	// the client, reads its stdout to the end (the server has closed its
+	// copy) and only then exits, closing the last of them.
+	cmd := exec.Command(copyShell, append([]string{"-c", copyKeeper, "lem-copy", p.cfg.Bin}, copyArgs(p.cfg.Sock, id)...)...)
 	cmd.Env = AttachEnv(p.cfg.Env)
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		_ = inR.Close()
-		_ = inW.Close()
-		return err
-	}
-	cmd.Stdin, cmd.Stdout = inR, outW // stderr: /dev/null
-	if err := cmd.Start(); err != nil {
-		for _, f := range []*os.File{inR, inW, outR, outW} {
+	var files []*os.File
+	closeAll := func() {
+		for _, f := range files {
 			_ = f.Close()
 		}
+	}
+	pipe := func() (*os.File, *os.File, error) {
+		r, w, err := os.Pipe()
+		if err == nil {
+			files = append(files, r, w)
+		}
+		return r, w, err
+	}
+	inR, inW, err := pipe()
+	if err != nil {
+		return err
+	}
+	outR, outW, err := pipe()
+	if err != nil {
+		closeAll()
+		return err
+	}
+	lifeR, lifeW, err := pipe()
+	if err != nil {
+		closeAll()
+		return err
+	}
+	cmd.Stdin, cmd.Stdout = inR, outW             // stderr: /dev/null
+	cmd.ExtraFiles = []*os.File{inW, outR, lifeR} // the keeper's 3, 4 and 5
+	// Its own process group, the client's too: a signal to the engine's
+	// group (launchd's when the engine exits, a terminal's Ctrl-C) does
+	// not reach them; the life pipe ends them. A service manager's cgroup
+	// kill still does.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		closeAll()
 		return err
 	}
 	_ = inR.Close()
 	_ = outW.Close()
+	_ = lifeR.Close()
 	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	// Closing its stdin ends the client (tmux reads EOF and detaches it,
-	// measured within 5 ms); a client that has not gone 2 s later is
-	// killed. Either way its stdout ends, which ends the read below.
-	var stop sync.Once
-	end := func() {
-		stop.Do(func() {
-			_ = inW.Close()
-			go func() {
-				select {
-				case <-exited:
-				case <-time.After(2 * time.Second):
-					_ = cmd.Process.Kill()
-				}
-			}()
-		})
-	}
 	go func() {
-		select {
-		case <-ctx.Done():
-		case <-exited:
+		_ = cmd.Wait()
+		if ps := cmd.ProcessState; ps != nil && !ps.Exited() {
+			// The keeper was killed (the OOM killer, a stray kill): its
+			// client may live on, and the engine's ends are now the only
+			// ones. The engine kills the client (the keeper's group,
+			// which cannot be another's while the client is in it) and
+			// reads its stdout to the end, as the keeper would have.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
-		end()
-		// The server holds the client's stdout while the client lives;
-		// once it has exited nothing more is read.
-		<-exited
-		_ = outR.Close()
+		close(exited)
 	}()
 	cr := newCtlReader(SessionName(id), emit, func(line string) error {
 		_ = inW.SetWriteDeadline(time.Now().Add(ctlWriteTimeout))
 		_, err := io.WriteString(inW, line+"\n")
 		return err
-	})
+	}, p.cfg.CopyInputWindow)
+	var stop sync.Once
+	end := func() {
+		stop.Do(func() { _ = lifeW.Close() })
+	}
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-exited:
+		case <-cr.g.failed:
+		}
+		end()
+	}()
+	if started != nil {
+		started(cr.g)
+	}
+	// The client's stdout ends once the keeper has killed it and the
+	// server has let it go.
 	err = cr.run(&rateReader{r: outR, rate: CopyReadRate, burst: CopyReadBurst})
+	cr.g.stop()
 	end()
-	<-exited
+	// The engine's ends are closed only at the end of the client's
+	// stdout, never before (should the keeper be gone, they are the last
+	// ones), however long that takes.
+	drained := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, outR)
+		_ = outR.Close()
+		_ = inW.Close()
+		close(drained)
+	}()
+	deadline := time.NewTimer(copyDrainWait)
+	defer deadline.Stop()
+wait:
+	for _, c := range []chan struct{}{drained, exited} {
+		select {
+		case <-c:
+		case <-deadline.C:
+			break wait
+		}
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if gerr := cr.g.failure(); gerr != nil {
+		return gerr
 	}
 	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) {
 		return fmt.Errorf("tmux: copy client ended")
 	}
 	return err
 }
+
+// rateReadMin is the least a rateReader reads at once, when the caller
+// asks for that much: once the bucket is empty it waits for this many
+// tokens rather than reading the few that came in since its last read
+// (which, at 2 MiB/s, is a read of two bytes every microsecond: a core).
+const rateReadMin = 8 << 10
 
 // rateReader reads at most rate bytes a second (a token bucket of burst).
 type rateReader struct {
@@ -188,8 +285,9 @@ func (rr *rateReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	for rr.refill(); rr.tokens < 1; rr.refill() {
-		wait := time.Duration((1 - rr.tokens) / float64(rr.rate) * float64(time.Second))
+	want := float64(min(len(p), rateReadMin, rr.burst))
+	for rr.refill(); rr.tokens < want; rr.refill() {
+		wait := time.Duration((want - rr.tokens) / float64(rr.rate) * float64(time.Second))
 		time.Sleep(max(wait, time.Millisecond))
 	}
 	n := min(len(p), int(rr.tokens), 32<<10)
@@ -197,6 +295,32 @@ func (rr *rateReader) Read(p []byte) (int, error) {
 	rr.tokens -= float64(n)
 	return n, err
 }
+
+// copyShell runs copyKeeper.
+const copyShell = "/bin/sh"
+
+// copyKeeper is the copy client's keeper (WatchCopies), run as copyShell -c
+// copyKeeper lem-copy <tmux> <args...>. Its stdin and stdout are the
+// client's, which it passes on (an asynchronous command's stdin would be
+// /dev/null otherwise) and closes, so that a client that leaves by itself
+// ends the engine's read; 3 and 4 are the engine's ends of them, which it
+// holds and does not pass on; 5 is the engine's life pipe, which ends
+// when the watch ends or the engine dies. It ignores the signals a
+// service manager stops the engine's processes with, from its first line:
+// it must outlive the client (which takes them again, in a subshell that
+// then becomes the client, so $! is the client, and leaves cleanly), and
+// goes once the server lets the client go.
+const copyKeeper = `trap '' HUP INT TERM
+exec 6<&0
+(trap - HUP INT TERM; exec "$@" <&6 3>&- 4>&- 5<&- 6<&-) &
+c=$!
+exec 0<&- 1>&- 6<&-
+read -r _ <&5
+kill -9 "$c" 2>/dev/null
+wait "$c"
+exec 5<&-
+while read -r _; do :; done <&4
+`
 
 // ctlReader parses the client's output: %output and %extended-output
 // lines (the pane's bytes, octal-escaped below 0x20 and for '\'), read in
@@ -206,7 +330,7 @@ func (rr *rateReader) Read(p []byte) (int, error) {
 type ctlReader struct {
 	session  string
 	emit     func(pane string, b64 []byte)
-	send     func(string) error
+	g        *copyGate
 	emitHere func(b64 []byte) // emit for the pane being read
 
 	x       *osc52.Extractor
@@ -220,13 +344,16 @@ type ctlReader struct {
 	out  []byte
 }
 
-func newCtlReader(session string, emit func(pane string, b64 []byte), send func(string) error) *ctlReader {
-	cr := &ctlReader{session: session, emit: emit, send: send, x: osc52.NewExtractor(), out: make([]byte, 0, ctlLineBuf)}
+// newCtlReader reads a control client whose commands go by send; its gate
+// is open for window from now.
+func newCtlReader(session string, emit func(pane string, b64 []byte), send func(string) error, window time.Duration) *ctlReader {
+	cr := &ctlReader{session: session, emit: emit, g: newCopyGate(send, window), x: osc52.NewExtractor(), out: make([]byte, 0, ctlLineBuf)}
 	cr.emitHere = func(b64 []byte) { cr.emit(cr.pane, b64) }
 	return cr
 }
 
 func (cr *ctlReader) run(r io.Reader) error {
+	defer cr.g.stop()
 	br := bufio.NewReaderSize(r, ctlLineBuf)
 	for {
 		b, err := br.ReadSlice('\n')
@@ -234,6 +361,9 @@ func (cr *ctlReader) run(r io.Reader) error {
 			if perr := cr.piece(b, err == nil); perr != nil {
 				return perr
 			}
+		}
+		if gerr := cr.g.failure(); gerr != nil {
+			return gerr
 		}
 		if err != nil && err != bufio.ErrBufferFull {
 			return err
@@ -282,6 +412,7 @@ func (cr *ctlReader) lineStart(b []byte, whole bool) error {
 		if id, rest, ok := paneID(b[len("%output "):]); ok && cr.ready && !cr.inBlock && len(rest) > 0 {
 			cr.pane = id
 			cr.data(rest[1:])
+			return cr.g.output(id)
 		}
 	case bytes.HasPrefix(b, []byte("%extended-output ")):
 		id, rest, ok := paneID(b[len("%extended-output "):])
@@ -291,6 +422,7 @@ func (cr *ctlReader) lineStart(b []byte, whole bool) error {
 		if i := bytes.Index(rest, []byte(" : ")); i >= 0 {
 			cr.pane = id
 			cr.data(rest[i+3:])
+			return cr.g.output(id)
 		}
 	case !whole:
 		// Any other line is short; a long one is not ours to read.
@@ -298,6 +430,11 @@ func (cr *ctlReader) lineStart(b []byte, whole bool) error {
 		cr.inBlock = true
 	case bytes.HasPrefix(b, []byte("%end ")), bytes.HasPrefix(b, []byte("%error ")):
 		cr.inBlock = false
+		// %end <time> <number> <flags>: flags 1 is the reply to a command
+		// this client sent (0, to the attach-session it started with).
+		if bytes.HasSuffix(b, []byte(" 1")) {
+			cr.g.replied()
+		}
 	case cr.inBlock:
 	case bytes.HasPrefix(b, []byte("%session-changed ")):
 		// %session-changed $<id> <name>
@@ -307,17 +444,211 @@ func (cr *ctlReader) lineStart(b []byte, whole bool) error {
 		}
 		cr.ready = true
 	case bytes.HasPrefix(b, []byte("%pause ")):
-		// The client fell 1 s behind on this pane: tmux discarded what
-		// it had not sent, so any set in progress is cut. Continue the
-		// pane from now.
+		// The pane is paused for this client: the gate closed, or the
+		// client fell 1 s behind on it. tmux discarded what it had not
+		// sent, so any set in progress is cut. The gate continues it from
+		// now, at once while open.
 		id, rest, ok := paneID(b[len("%pause "):])
 		if !ok || len(rest) != 0 {
 			return nil
 		}
 		cr.x.Reset(id)
-		return cr.send("refresh-client -A '" + id + ":continue'")
+		return cr.g.paused(id)
 	}
 	return nil
+}
+
+// copyGate keeps a watch's panes paused for its client except for a while
+// after a user's input (provider.CopyInput), so that tmux escapes and sends
+// their output to it only then. It knows the panes tmux named in %output
+// and %pause, and their state for the client as it last asked: a pane
+// paused (by the gate, or by tmux for a client 1 s behind) is continued
+// when the gate opens or, while it is open, at once; a pane that prints
+// while the gate is closed is paused (what it printed before tmux took
+// the pause is still read: copies from it are handed on as ever, and the
+// frame, past its window, drops them). Commands are sent in order, under
+// mu, so tmux applies them in the order of the states recorded here.
+type copyGate struct {
+	send   func(string) error
+	window time.Duration
+
+	mu      sync.Mutex
+	open    bool
+	until   time.Time
+	timer   *time.Timer
+	panes   map[string]bool // pane ID: paused for the client
+	sent    uint64          // commands sent
+	done    uint64          // their replies read (they come in order)
+	opened  uint64          // sent once the last opening's continues were
+	ack     chan struct{}   // closed and replaced as done moves
+	stopped bool
+	err     error         // the first failed send: no more are tried
+	failed  chan struct{} // closed with err
+}
+
+var _ provider.CopyInput = (*copyGate)(nil)
+
+// newCopyGate is open for window from now: an attachment has just come.
+func newCopyGate(send func(string) error, window time.Duration) *copyGate {
+	g := &copyGate{send: send, window: window, open: true, until: time.Now().Add(window),
+		panes: map[string]bool{}, ack: make(chan struct{}), failed: make(chan struct{})}
+	g.timer = time.AfterFunc(window, g.tick)
+	return g
+}
+
+// sendLocked sends one command. The first that fails is kept, and no
+// more are tried: the reader returns it (failure), so the watch ends and
+// starts again with a fresh gate, and nothing waits on a broken client
+// with the lock held for more than one write's deadline.
+func (g *copyGate) sendLocked(pane, state string) error {
+	if g.err != nil {
+		return g.err
+	}
+	g.sent++
+	if err := g.send("refresh-client -A '" + pane + ":" + state + "'"); err != nil {
+		g.err = fmt.Errorf("tmux: copy client command: %w", err)
+		close(g.failed)
+	}
+	return g.err
+}
+
+// failure is the first failed send's error, or nil.
+func (g *copyGate) failure() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.err
+}
+
+// track records pane (as paused or not); at copyGatePanes, another goes,
+// continued if paused, so no pane stays paused unknown.
+func (g *copyGate) track(pane string, paused bool) {
+	if _, ok := g.panes[pane]; !ok && len(g.panes) >= copyGatePanes {
+		for p, wasPaused := range g.panes {
+			delete(g.panes, p)
+			if wasPaused {
+				_ = g.sendLocked(p, "continue")
+			}
+			break
+		}
+	}
+	g.panes[pane] = paused
+}
+
+// output: tmux sent pane's output. Closed, the pane is paused.
+func (g *copyGate) output(pane string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if paused, ok := g.panes[pane]; ok && (paused || g.open) {
+		return nil
+	}
+	if g.open || g.stopped {
+		g.track(pane, false)
+		return nil
+	}
+	g.track(pane, true)
+	return g.sendLocked(pane, "pause")
+}
+
+// paused: tmux paused pane for the client. Open, it is continued.
+func (g *copyGate) paused(pane string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.open || g.stopped {
+		g.track(pane, true)
+		return nil
+	}
+	g.track(pane, false)
+	return g.sendLocked(pane, "continue")
+}
+
+// replied: a reply to one of the gate's commands was read.
+func (g *copyGate) replied() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.done++
+	close(g.ack)
+	g.ack = make(chan struct{})
+}
+
+// Input implements provider.CopyInput: the gate is open for window from
+// now. Opening, it continues the paused panes; and it waits (copyOpenWait
+// at most) for tmux's replies to the last opening's continues, whoever's
+// input opened it, so that the input's echo and whatever the program
+// writes on it, a copy, come after them.
+func (g *copyGate) Input() {
+	g.mu.Lock()
+	if g.stopped || g.err != nil {
+		g.mu.Unlock()
+		return
+	}
+	g.until = time.Now().Add(g.window)
+	if !g.open {
+		g.open = true
+		g.timer.Reset(g.window)
+		for p, paused := range g.panes {
+			if paused {
+				g.panes[p] = false
+				if g.sendLocked(p, "continue") != nil {
+					break
+				}
+			}
+		}
+		g.opened = g.sent
+	}
+	target := g.opened
+	if g.done >= target {
+		g.mu.Unlock()
+		return
+	}
+	g.mu.Unlock()
+	wait := time.NewTimer(copyOpenWait)
+	defer wait.Stop()
+	for {
+		g.mu.Lock()
+		done, ack := g.done >= target || g.stopped || g.err != nil, g.ack
+		g.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ack:
+		case <-g.failed:
+			return
+		case <-wait.C:
+			return
+		}
+	}
+}
+
+// tick closes the gate once window has passed since the last input: every
+// pane known to print is paused.
+func (g *copyGate) tick() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stopped || !g.open {
+		return
+	}
+	if d := time.Until(g.until); d > 0 {
+		g.timer.Reset(d)
+		return
+	}
+	g.open = false
+	for p, paused := range g.panes {
+		if !paused {
+			g.panes[p] = true
+			if g.sendLocked(p, "pause") != nil {
+				return
+			}
+		}
+	}
+}
+
+// stop ends the gate with its watch.
+func (g *copyGate) stop() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.stopped = true
+	g.timer.Stop()
 }
 
 // data unescapes a piece of a pane's output and scans it.

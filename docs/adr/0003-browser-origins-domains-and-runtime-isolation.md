@@ -516,8 +516,18 @@ engine"):
   with a fixed argv (`-N -u -S <sock> -C
   attach-session -f ignore-size,pause-after=1 -t =lem-<id>`, the ID validated), and reads the raw
   output of the session's panes from it (`%output`: a pane's bytes verbatim, before tmux parses
-  them). It sends that client nothing but `refresh-client -A '%N:continue'` for a pane tmux itself
-  named in a `%pause`, and ends it if tmux reports it moved to another session;
+  them). It sends that client nothing but `refresh-client -A '%N:pause'` and `'%N:continue'` for a
+  pane tmux itself named in a `%output` or `%pause`, and ends it when the last such attachment
+  goes or tmux reports it moved to another session. The client runs under a keeper (`/bin/sh`
+  with a fixed script, in a process group of its own) that holds the engine's ends of its pipes
+  and, when the watch ends or the engine dies, kills it and closes them only after tmux has let it
+  go (and should the keeper die first, the engine does the same): a control client that sees
+  its stdin end or its stdout break can make tmux 3.2 to 3.5 abort (implementation notes);
+- it reads the panes only around a user's input: from the watch's start, and for 4 s after each
+  input an attachment that takes copies writes (the frame's 3 s and a second for the network; a
+  mouse report of motion or the wheel does not count, as it does not in the frame). Otherwise the
+  panes are paused for its client, so tmux escapes nothing for it. An input that finds them paused
+  continues them, and waits for tmux's reply (100 ms at most), before it goes to the terminal;
 - from that output it takes OSC 52 sets only, `ESC ] 52 ; <targets> ; <base64>` ended by BEL or
   `ESC \`, with one bounded scanner per pane: targets the frame takes (empty, or naming the
   clipboard, the selection or cut buffer 0), strict base64 of at most 100 KB of UTF-8. A query

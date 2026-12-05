@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -67,6 +68,9 @@ type Config struct {
 	// Env is the engine's environment, from which the attach client's
 	// ForcedEnv is built; nil means os.Environ().
 	Env []string
+	// CopyInputWindow is how long a copy watch reads the panes after an
+	// input (tests shorten it); 0 means CopyInputWindow.
+	CopyInputWindow time.Duration
 }
 
 // Provider implements provider.TerminalProvider on tmux.
@@ -92,6 +96,9 @@ func New(cfg Config) *Provider {
 	}
 	if cfg.Env == nil {
 		cfg.Env = os.Environ()
+	}
+	if cfg.CopyInputWindow <= 0 {
+		cfg.CopyInputWindow = CopyInputWindow
 	}
 	return &Provider{cfg: cfg}
 }
