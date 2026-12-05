@@ -148,7 +148,7 @@ func TestCloneThenOriginalReturnRaisesAnAlert(t *testing.T) {
 // answered with 4003, and a 4003 session never resets the backoff.
 func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, backoffMin: 20 * time.Millisecond, backoffMax: 320 * time.Millisecond,
-		cp: func(cp *fakeCP) { cp.helloAckProto = 2 }})
+		cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion + 1 }})
 	waitUntil(t, "six dials", func() bool { return h.cp.dials.Load() >= 6 })
 	h.cp.mu.Lock()
 	codes, times := append([]int(nil), h.cp.closeCodes...), append([]time.Time(nil), h.cp.dialTimes...)

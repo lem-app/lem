@@ -19,6 +19,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -60,6 +61,10 @@ type peer struct {
 	closeLater  bool
 	closeCode   int
 	closeReason string
+	// proto is the control session's version once hello_ack is sent (0
+	// before): every later message, both ways, carries it as v, and the
+	// frozen ones 1 (wire.CheckVersion). Control channel only.
+	proto atomic.Int32
 }
 
 func newPeer(ws *websocket.Conn, channel string, max int, keepalive bool) *peer {
@@ -117,7 +122,11 @@ func (p *peer) writeLoop() {
 // send encodes msg for the peer's channel and queues it. It reports false
 // if the message could not be queued (the peer is then closing).
 func (p *peer) send(msg any) bool {
-	b, err := wire.Encode(p.channel, msg)
+	v := wire.Version
+	if n := int(p.proto.Load()); n > 0 && p.channel == wire.ChanControl {
+		v = n
+	}
+	b, err := wire.EncodeV(p.channel, v, msg)
 	if err != nil {
 		return false
 	}
@@ -252,6 +261,11 @@ func (p *peer) read(deadline time.Duration) (any, error) {
 	v, err := wire.Decode(p.channel, "", b)
 	if err != nil {
 		return nil, errRefused
+	}
+	if p.channel == wire.ChanControl {
+		if err := wire.CheckVersion(v, int(p.proto.Load())); err != nil {
+			return nil, errRefused
+		}
 	}
 	return v, nil
 }

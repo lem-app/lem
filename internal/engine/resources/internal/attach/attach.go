@@ -79,6 +79,9 @@ type Stream struct {
 	// copies: the engine can carry the terminal's program copies to this
 	// attachment (SetCopies); wants: the attachment asked for them.
 	copies, wants bool
+	// view: a view attachment (OpenView). Write, Resize and Scroll do
+	// nothing.
+	view bool
 
 	closeOnce sync.Once
 }
@@ -86,7 +89,21 @@ type Stream struct {
 // Open spawns the attach client in a PTY of cols x rows. acquire is the
 // handler's AcquireSlot; release is called once when the client exits.
 func Open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release func(), errMsg string)) (*Stream, error) {
+	return open(cmd, cols, rows, acquire, false)
+}
+
+// OpenView is Open for a view attachment (ADR-0010 §7.2, layer 1 of
+// three): the shell handler runs ViewOnly, so stdin, signals and stdin EOF
+// never reach the attach client, and the Stream itself drops Write,
+// Resize and Scroll. tmux's read-only client (layer 2) and the host's
+// stream handler (layer 3) are the others; each holds alone.
+func OpenView(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release func(), errMsg string)) (*Stream, error) {
+	return open(cmd, cols, rows, acquire, true)
+}
+
+func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release func(), errMsg string), view bool) (*Stream, error) {
 	h := streamtype.NewShell(cmd.Argv, false)
+	h.ViewOnly = view
 	h.ForcedEnv = cmd.Env
 	h.StdoutMirror, h.StderrMirror = nil, nil
 	h.MaxConcurrent = 0
@@ -105,7 +122,7 @@ func Open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 		h.Close()
 		return nil, &RefusedError{Msg: msg}
 	}
-	return &Stream{h: h, s: ms}, nil
+	return &Stream{h: h, s: ms, view: view}, nil
 }
 
 // Read returns terminal output. It returns io.EOF once the attach client
@@ -116,6 +133,9 @@ func (st *Stream) Read(p []byte) (int, error) { return st.s.read(p) }
 func (st *Stream) Write(p []byte) (int, error) {
 	if st.s.isClosed() {
 		return 0, io.ErrClosedPipe
+	}
+	if st.view {
+		return len(p), nil // dropped: a view attachment types nothing
 	}
 	frame := make([]byte, 1+len(p))
 	frame[0] = tagStdin
@@ -131,7 +151,7 @@ func (st *Stream) SetScroll(f func(lines int)) { st.scroll = f }
 // Scroll scrolls the terminal's history by lines (provider.TerminalScroller),
 // while the attachment is open; without a scroller it does nothing.
 func (st *Stream) Scroll(lines int) {
-	if st.scroll == nil || st.s.isClosed() {
+	if st.scroll == nil || st.s.isClosed() || st.view {
 		return
 	}
 	st.scroll(lines)
@@ -155,7 +175,7 @@ func (st *Stream) History(ctx context.Context) ([]byte, bool, bool, error) {
 
 // Resize sets this attachment's PTY size.
 func (st *Stream) Resize(cols, rows uint16) {
-	if st.s.isClosed() {
+	if st.s.isClosed() || st.view {
 		return
 	}
 	frame := make([]byte, 5)

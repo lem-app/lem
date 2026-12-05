@@ -569,8 +569,16 @@ func TestAttachCommand(t *testing.T) {
 	if strings.Join(cmd.Env, " ") != "TERM=xterm-256color HOME=/h PATH=/p LANG=C.UTF-8 LC_CTYPE=C.UTF-8" {
 		t.Fatalf("env %v", cmd.Env)
 	}
-	if _, err := p.Attach(context.Background(), id, provider.AttachView); resource.CodeOf(err) != resource.ErrUnsupported {
-		t.Fatalf("view: %v", err)
+	view, err := p.Attach(context.Background(), id, provider.AttachView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []string{s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-f", "read-only,ignore-size", "-t", "=lem-" + id}
+	if strings.Join(view.Argv, " ") != strings.Join(want, " ") {
+		t.Fatalf("view argv %v", view.Argv)
+	}
+	if _, err := p.Attach(context.Background(), id, provider.AttachMode("admin")); resource.CodeOf(err) != resource.ErrUnsupported {
+		t.Fatalf("mode admin: %v", err)
 	}
 }
 

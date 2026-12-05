@@ -330,8 +330,19 @@ func TestN18StreamAdmission(t *testing.T) {
 			t.Fatalf("refusals differ: %s vs %s", norm, first)
 		}
 	}
-	if _, reset := b.open(40, `{"type":"terminal","resource":"`+trmA+`","mode":"view"}`); reset == nil || reset.Code != "unsupported" {
+	// view is admitted by the owner's terminal.attach (ADR-0010 §6.3), and
+	// reaches the resource side as view; any other mode is not_found.
+	if _, reset := b.open(40, `{"type":"terminal","resource":"`+trmA+`","mode":"view"}`); reset != nil {
 		t.Fatalf("view mode: %+v", reset)
+	}
+	h.res.mu.Lock()
+	last := h.res.opens[len(h.res.opens)-1]
+	h.res.mu.Unlock()
+	if last.mode != AttachView {
+		t.Fatalf("view mode reached the resource side as %q", last.mode)
+	}
+	if _, reset := b.open(49, `{"type":"terminal","resource":"`+trmA+`","mode":"admin"}`); reset == nil || reset.Code != "not_found" {
+		t.Fatalf("mode admin: %+v", reset)
 	}
 	h.res.mu.Lock()
 	h.res.openErr = resource.Errorf(resource.ErrUnavailable, "terminal session is not running", "detail that must not leave")
@@ -355,8 +366,8 @@ func TestN18StreamAdmission(t *testing.T) {
 	if _, reset := b.open(42, terminalSYN(trmA)); reset == nil || reset.Code != "not_found" {
 		t.Fatalf("deleted resource: %+v", reset)
 	}
-	if n := h.res.openCount(); n != 2 {
-		t.Fatalf("façade opened %d streams, want 2 (the unavailable and the not_found one)", n)
+	if n := h.res.openCount(); n != 3 {
+		t.Fatalf("façade opened %d streams, want 3 (the view one, the unavailable and the not_found one)", n)
 	}
 }
 

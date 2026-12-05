@@ -90,7 +90,7 @@ func TestVectors(t *testing.T) {
 				t.Errorf("%s/%s: Decode: %v", ch.Name, c.ID, err)
 				continue
 			}
-			b, err := Encode(ch.Name, v)
+			b, err := reencode(ch.Name, v)
 			if err != nil {
 				t.Errorf("%s/%s: Encode: %v", ch.Name, c.ID, err)
 				continue

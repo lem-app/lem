@@ -815,6 +815,53 @@ The owner accepted every recommendation as written. Recorded with each:
 | Per-resource audience field in each resource row (ADR-0004 §6.4) | Scatters grants across kinds; one list is simpler to expire, revoke, reconcile and report |
 | OpenFGA, SpiceDB, Cedar, OPA, Casbin, Biscuit, UCAN | §4 |
 
+## 16. Implementation notes: phase 1, the engine (2026-12-04)
+
+Branch `feat/sharing-2b-engine-grants`. No decision above changes. Where the text allowed two
+readings, the code takes the stricter one; each is listed here.
+
+1. **Numbers.** Sharing is control version **2** (`wire.VersionSharing`); the engine offers
+   `proto: [1, 2]`. Sharing landed before ADR-0009, so the guest permit is **`pv: 2`**
+   (`protocol.PermitVersionGuest`); owner and operation permits stay `pv: 1`, and `grt` is
+   refused in `pv: 1`. In `schema.json`, members new in version 2 carry `"since": 2`, and the
+   five handshake messages carry `"frozen": true` (always `v: 1`). On a session at 2 every other
+   message carries `v: 2` both ways; a message at the other version is a protocol violation
+   (4002), as is a version-2 member on a session at 1.
+2. **`share.grant` is an ADR-0004 operation document**, `{key, kind: "share.grant", target:
+   {kind, id}, args: {grant_id, grantee, role, not_after, display?}}`, rather than §6.2's flat
+   object, so the operation permit's `rqh`, idempotency key and outcome rules apply unchanged.
+   The CP builds it from the owner's request.
+3. **The engine enforces §8.2's maxima** as well as the CP: `not_after` after the engine's CP
+   now, and at most 30 days ahead for "Can type", 90 for the others. It also refuses a grant ID
+   it holds with another grantee, resource or role (§6.2: a new grant), a tombstoned ID (a grant
+   delayed past its revocation stays dead; `policy.revoke` tombstones unknown IDs too), and a
+   257th grant.
+4. **`attached_by` is a top-level member of `inventory.snapshot`**, a list of `{resource, sub,
+   mode}` (at most 1024), not a member of each terminal item: the strict JSON reader's depth limit
+   is 4. It lists the owner's own attachments too, and every attach and detach bumps
+   `inventory_seq`, so the owner's tab updates within the snapshot debounce (S-18).
+5. **Program copies are off for every guest attachment** until the per-owner prompt of §7.3 and
+   S-19 exists.
+6. **A viewer may read the history** (tag 6, read-only `capture-pane`): §7.1 shares the terminal
+   "including its scrollback". Scroll (tag 5) moves the shared pane, so a view stream drops it.
+7. **Layer 2 hardening.** tmux lets a read-only client run any binding whose commands are all
+   `switch-client` or `detach-client`. The default `(`, `)` and `L` (switch session) are rebound
+   through `if-shell` in `units/tmux.conf`, and again before every view attachment for a server
+   started from an older file. A view attachment is refused (`unavailable`) while any root or
+   prefix binding still runs `switch-client`, or `detach-client` with arguments. Prefix `d` still
+   detaches the viewer itself.
+8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
+9. **The join line** is `display-message` on each attached client but the engine's control-mode
+   one, prefixed `Lem: `, with every `#` doubled so that no tmux format runs. Only guests are
+   announced.
+10. **`state.json` schema 2** holds the grants and tombstones. It is written only while there is
+    one, so an engine from before reads a file with none; one that finds schema 2 runs degraded and
+    never rewrites it (T29). The release manifest says `format state 2` (ADR-0005 §8.3), so the
+    update to it asks for the format-change consent once; the rollback floor reads the schema on
+    disk, so a rollback still succeeds while no share has been written.
+11. **Grantee kinds:** version 2 has only `user`; `link`, `people` and `public` come with app
+    sharing (phase 1b), in the version that defines them.
+
 ## Appendix A. Sources (read 2026-12-04)
 
 Read on 2026-12-04 by this ADR's research. Vendor documentation describes current versions;

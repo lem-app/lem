@@ -43,8 +43,10 @@ func (m *Manager) admitGrant(g protocol.Grant, live bool, act protocol.Action, t
 	if !live || (!degraded && (g.PolicyEpoch < m.cfg.Store.PolicyEpochMax() || m.cfg.Store.Revoked(g.PermitID))) {
 		return resource.NotFound()
 	}
-	// 2. The principal is the enrolled owner.
-	if g.Principal != m.cfg.Owner {
+	// 2. The principal is the enrolled owner, or (ADR-0010 §6.3) a Lem
+	// user whose connection the verifier admitted through a share that,
+	// read again here, still admits this target and action.
+	if g.Principal != m.cfg.Owner && (degraded || !m.guestAdmitted(g, act, target)) {
 		return resource.NotFound()
 	}
 	// 3. The target is in the grant's scopes, on this machine. 4. The

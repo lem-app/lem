@@ -245,7 +245,7 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("--keys %q", keys)
 	}
 	_, formats, _ := lem(t, "version", "--formats")
-	if formats != "format enrollment 1\nformat install 1\nformat state 1\n" {
+	if formats != "format enrollment 1\nformat install 1\nformat state 2\n" {
 		t.Fatalf("--formats %q", formats)
 	}
 	m, err := release.ParseManifest([]byte("lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +

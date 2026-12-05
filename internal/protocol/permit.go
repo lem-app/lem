@@ -57,8 +57,15 @@ const (
 	algEdDSA      = "EdDSA"
 	// AudiencePrefix precedes the machine ID in aud.
 	AudiencePrefix = "lem:machine:"
-	// PermitVersion is the only accepted pv.
+	// PermitVersion is the pv of the owner's permits, connection and
+	// operation alike: they keep it (ADR-0010 §6.2).
 	PermitVersion = 1
+	// PermitVersionGuest is the pv of a guest permit (ADR-0010 §6.2): the
+	// owner's connection permit plus grt, the share that admits a Lem user
+	// who is not the owner, and the action terminal.view. Sharing landed
+	// before ADR-0009, so it takes 2. An engine that predates it refuses
+	// pv 2 outright, so no guest permit can be read as an owner's.
+	PermitVersionGuest = 2
 )
 
 // Message size limits of ADR-0002 §8.3 item 1 (ADR-0004 §9 for the
@@ -140,13 +147,16 @@ type Confirmation struct {
 	X5tS256 string `json:"x5t#S256"`
 }
 
-// ConnectionClaims are a connection permit's claims (§8.1).
+// ConnectionClaims are a connection permit's claims (§8.1). Grant is grt
+// (ADR-0010 §6.2): required in a guest permit (pv 2), absent from the
+// owner's (pv 1).
 type ConnectionClaims struct {
 	PermitClaims
 	SessionID    string       `json:"sid"`
 	CID          string       `json:"cid"`
 	Transport    Transport    `json:"trn"`
 	Confirmation Confirmation `json:"cnf"`
+	Grant        string       `json:"grt,omitempty"`
 }
 
 // OperationClaims are an operation permit's claims (§8.2). RequestHash is
@@ -213,12 +223,23 @@ func (c ConnectionClaims) validateClaims() *RejectError {
 	if _, err := decodeBase64URLN(c.Confirmation.X5tS256, 32); err != nil {
 		return reject(ReasonClaims, "cnf.x5t#S256: not 32 bytes in base64url")
 	}
+	switch {
+	case c.Version == PermitVersion && c.Grant != "":
+		return reject(ReasonClaims, "grt: not in a pv 1 permit")
+	case c.Version == PermitVersionGuest && !ValidShareID(c.Grant):
+		return reject(ReasonClaims, "grt: not shr_ and a ULID")
+	case c.Version == PermitVersion && c.Action == ActTerminalView:
+		return reject(ReasonScope, "act: terminal.view is a guest permit's")
+	}
 	return nil
 }
 
 func (c OperationClaims) validateClaims() *RejectError {
 	if err := c.PermitClaims.validateClaims(); err != nil {
 		return err
+	}
+	if c.Version != PermitVersion {
+		return reject(ReasonClaims, "pv: an operation permit's must be 1")
 	}
 	if !validStr16(c.OpKey) {
 		return reject(ReasonClaims, "opk: not 1-255 printable ASCII")
@@ -247,8 +268,8 @@ func (c PermitClaims) validateClaims() *RejectError {
 		return reject(ReasonClaims, "pev: out of range")
 	case c.KeyVersion == 0:
 		return reject(ReasonClaims, "mkv: must be at least 1")
-	case c.Version != PermitVersion:
-		return reject(ReasonClaims, "pv: must be 1")
+	case c.Version != PermitVersion && c.Version != PermitVersionGuest:
+		return reject(ReasonClaims, "pv: must be 1 or 2")
 	}
 	return nil
 }
@@ -276,7 +297,7 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 	switch typ {
 	case TypConnection:
 		switch c.Action {
-		case ActTerminalAttach:
+		case ActTerminalAttach, ActTerminalView:
 			kind = KindTerminal
 		case ActAppOpen:
 			kind = KindApp
@@ -291,6 +312,16 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 			kind = KindTerminal
 		case ActAppDelete, ActAppRename:
 			kind = KindApp
+		case ActShareGrant:
+			// The shared resource: a terminal now, an app from phase 1b.
+			switch {
+			case strings.HasPrefix(c.Resource, "trm_"):
+				kind = KindTerminal
+			case strings.HasPrefix(c.Resource, "app_"):
+				kind = KindApp
+			default:
+				return Scope{}, reject(ReasonScope, "res: share.grant names a terminal or an app")
+			}
 		default:
 			return Scope{}, reject(ReasonScope, "act: not an operation action")
 		}
@@ -495,7 +526,7 @@ func readCommon(c *claimSet) PermitClaims {
 		KeyVersion:  uint32(c.uint("mkv", 1, 1<<32-1)),
 		Resource:    c.str("res"),
 		Action:      Action(c.str("act")),
-		Version:     c.uint("pv", PermitVersion, PermitVersion),
+		Version:     c.uint("pv", PermitVersion, PermitVersionGuest),
 	}
 }
 
@@ -513,6 +544,10 @@ func parseConnectionClaims(payload []byte) (ConnectionClaims, *RejectError) {
 	c.Transport = Transport(cs.str("trn"))
 	cnf := cs.object("cnf")
 	c.Confirmation.X5tS256 = cnf.str("x5t#S256")
+	if c.Version == PermitVersionGuest {
+		// Required in a guest permit; in any other, an unknown member.
+		c.Grant = cs.str("grt")
+	}
 	if err := cs.done(); err != nil {
 		return ConnectionClaims{}, rejectErr(ReasonClaims, err)
 	}

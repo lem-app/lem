@@ -178,8 +178,13 @@ func Catalogue() []byte {
 	w("- No common version: the CP closes with 4003 instead of sending `hello_ack`. An engine given a\n")
 	w("  `hello_ack.proto` it did not list also closes with 4003. Neither reconnects faster than the normal\n")
 	w("  backoff.\n")
-	w("- A change is a new version. Additive changes go through `hello.capabilities` and a new version\n")
-	w("  number, never through tolerated unknown members.\n")
+	w("- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.\n")
+	w("  A member marked \"from vN\" exists only in messages of version N and later: in an earlier one it is\n")
+	w("  refused like an unknown member, so an end never sends it on a session that did not choose N.\n")
+	w("- The versions: **1**, everything not marked otherwise; **2**, sharing between Lem users (ADR-0010\n")
+	w("  §6.2): `policy.revoke.grants`, `inventory.snapshot.grants` and `attached_by`, the `share.grant`\n")
+	w("  operation and guest permits (`pv` 2, `grt`, `terminal.view`), which the CP sends and mints only on\n")
+	w("  a session that chose 2.\n")
 
 	w("\n## Routing rules (control plane)\n\n")
 	w("- The CP relays a host's `connection.offer`, `connection.ice`, `connection.error`,\n")
@@ -288,6 +293,9 @@ func esc(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 func describe(sp *Spec) string {
 	if sp.Ref != "" {
 		return "`" + sp.Ref + "`"
+	}
+	if sp.Since > 0 {
+		return describeInline(sp) + fmt.Sprintf(", from v%d", sp.Since)
 	}
 	return describeInline(sp)
 }

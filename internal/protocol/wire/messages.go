@@ -227,6 +227,33 @@ type InventorySnapshot struct {
 	StateID   string          `json:"state_id"`
 	Seq       uint64          `json:"seq"`
 	Resources []InventoryItem `json:"resources"`
+	// From v2 (VersionSharing): the engine's shares, and who is attached
+	// to each terminal (ADR-0010 §6.2, §7.3). Absent means none.
+	Grants     []ShareItem  `json:"grants,omitempty"`
+	AttachedBy []Attachment `json:"attached_by,omitempty"`
+}
+
+// ShareItem is one engine-held share in inventory.snapshot (v2).
+type ShareItem struct {
+	ID       string       `json:"id"`
+	Resource string       `json:"resource"`
+	Grantee  ShareGrantee `json:"grantee"`
+	Role     string       `json:"role"`
+	NotAfter int64        `json:"not_after"`
+}
+
+// ShareGrantee is a share's grantee: a Lem user, by user ID.
+type ShareGrantee struct {
+	Kind string `json:"kind"`
+	Sub  string `json:"sub"`
+}
+
+// Attachment is one live attachment to a terminal in inventory.snapshot
+// (v2): who (a user ID, the owner included) and how (control or view).
+type Attachment struct {
+	Resource string `json:"resource"`
+	Sub      string `json:"sub"`
+	Mode     string `json:"mode"`
 }
 
 type InventoryAck struct {
@@ -262,6 +289,7 @@ type PolicyRevoke struct {
 	Envelope
 	Epoch     uint64   `json:"epoch"`
 	PermitIDs []string `json:"permit_ids"`
+	Grants    []string `json:"grants,omitempty"` // v2: shares to delete
 }
 
 type LeaseExtend struct {
@@ -821,6 +849,24 @@ type AppRename struct {
 	Kind   string     `json:"kind"`
 	Target Ref        `json:"target"`
 	Args   RenameArgs `json:"args"`
+}
+
+// ShareGrant is the share.grant operation document (ADR-0010 §6.2).
+type ShareGrant struct {
+	Key    string         `json:"key"`
+	Kind   string         `json:"kind"`
+	Target Ref            `json:"target"`
+	Args   ShareGrantArgs `json:"args"`
+}
+
+// ShareGrantArgs are share.grant's args. NotAfter is Unix milliseconds,
+// CP time.
+type ShareGrantArgs struct {
+	GrantID  string       `json:"grant_id"`
+	Grantee  ShareGrantee `json:"grantee"`
+	Role     string       `json:"role"`
+	NotAfter int64        `json:"not_after"`
+	Display  string       `json:"display,omitempty"`
 }
 
 var _ json.Marshaler = ListenerUID{}

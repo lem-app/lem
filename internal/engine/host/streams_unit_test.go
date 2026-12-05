@@ -119,7 +119,7 @@ func (r *unitResources) OpenAppStream(context.Context, *protocol.ConnectionLease
 	return r.app, nil
 }
 
-func (r *unitResources) OpenTerminalStream(_ context.Context, _ *protocol.ConnectionLease, _ protocol.Ref, _, _ uint16, copies bool) (TerminalStream, error) {
+func (r *unitResources) OpenTerminalStream(_ context.Context, _ *protocol.ConnectionLease, _ protocol.Ref, _ AttachMode, _, _ uint16, copies bool) (TerminalStream, error) {
 	r.copies = append(r.copies, copies)
 	return r.term, nil
 }

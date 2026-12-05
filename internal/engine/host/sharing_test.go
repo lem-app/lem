@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package host
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	swsp "github.com/lem-app/lem/internal/engine/protocol"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Sharing between Lem users (ADR-0010 §6), the engine's transport side:
+// the verifier's share check, the stream admission of a guest, the view
+// stream's own filter (layer 3 of §7.2), and control version 2.
+
+const (
+	guestSub = "u_guest"
+	shareID  = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS"
+)
+
+// guestPermit makes the permit a guest's: pv 2, grt, and act.
+func guestPermit(act protocol.Action) func(*protocol.ConnectionClaims) {
+	return func(c *protocol.ConnectionClaims) {
+		c.Subject, c.Version, c.Grant, c.Action = guestSub, protocol.PermitVersionGuest, shareID, act
+	}
+}
+
+func viewSYN(res string) string {
+	return fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"view","cols":80,"rows":24}`, res)
+}
+
+func (h *harness) share(role protocol.Role, life time.Duration) {
+	h.res.setShare(protocol.Share{ID: shareID, Subject: guestSub, Resource: protocol.Ref{Kind: protocol.KindTerminal, ID: trmA},
+		Role: role, NotAfter: h.cp.cpNow().Add(life)})
+}
+
+// quiet reports a frame that arrives on stream within d, if any.
+func (b *browser) quiet(stream uint32, d time.Duration) *swsp.Frame {
+	deadline := time.After(d)
+	for {
+		select {
+		case f := <-b.frames:
+			if f.StreamID == stream {
+				return &f
+			}
+		case <-deadline:
+			return nil
+		}
+	}
+}
+
+// S-03: a guest permit the CP signed, for a share the engine does not
+// hold, admits nothing: the engine is the authority for its shares.
+func TestS03GuestPermitWithoutShareRefused(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	b := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	h.expectConnError(b.cid)
+	for _, s := range h.sent(b.cid) {
+		if s == "established" || s == "offer" {
+			t.Fatalf("SECURE: a guest with no share got %q", s)
+		}
+	}
+	// The same permit once the engine holds the share is admitted.
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
+		t.Fatalf("guest view: %+v", reset)
+	}
+}
+
+// S-04 at the stream: a "Can view" guest's SYN must be mode view; control
+// is refused as if the terminal did not exist, and so is any other
+// terminal. A guest is never admitted to an operation (ops_test covers the
+// owner-only operation path).
+func TestS04GuestStreamAdmission(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	if _, reset := g.open(1, terminalSYN(trmA)); reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
+		t.Fatalf("SECURE: a viewer's control SYN: %+v", reset)
+	}
+	if _, reset := g.open(3, viewSYN(trmB)); reset == nil || reset.Code != "not_found" {
+		t.Fatalf("SECURE: a viewer's SYN for another terminal: %+v", reset)
+	}
+	if _, reset := g.open(5, `{"type":"http","resource":"`+appA+`"}`); reset == nil || reset.Code != "not_found" {
+		t.Fatalf("SECURE: a viewer's SYN for an app: %+v", reset)
+	}
+	if _, reset := g.open(7, viewSYN(trmA)); reset != nil {
+		t.Fatalf("view: %+v", reset)
+	}
+	h.res.mu.Lock()
+	last := h.res.opens[len(h.res.opens)-1]
+	h.res.mu.Unlock()
+	if last.mode != AttachView || len(h.res.opens) != 1 {
+		t.Fatalf("SECURE: the resource side was asked for %+v (%d opens)", last, len(h.res.opens))
+	}
+
+	// A "Can type" guest may open either mode.
+	h.share(protocol.RoleTerminalTypist, time.Hour)
+	ty := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalAttach)})
+	if _, reset := ty.open(1, terminalSYN(trmA)); reset != nil {
+		t.Fatalf("typist control: %+v", reset)
+	}
+	if _, reset := ty.open(3, viewSYN(trmA)); reset != nil {
+		t.Fatalf("typist view: %+v", reset)
+	}
+}
+
+// S-06 layer 3 alone: the fake terminal echoes whatever reaches it and
+// has neither of the resource side's layers, so a view stream's input,
+// resize or scroll that got past the host's handler would show. The owner
+// asking for view gets the same.
+func TestS06ViewStreamFilterAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		filter    bool
+		reaches   bool
+		permit    func(*protocol.ConnectionClaims)
+		withShare bool
+	}{
+		{"guest viewer", true, false, guestPermit(protocol.ActTerminalView), true},
+		{"owner in view mode", true, false, nil, false},
+		{"planted: no filter", false, true, guestPermit(protocol.ActTerminalView), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, harnessOpts{hooks: hooks{noViewFilter: !tc.filter}})
+			if tc.withShare {
+				h.share(protocol.RoleTerminalViewer, time.Hour)
+			}
+			b := h.establish(browserOpts{res: trmA, permitMut: tc.permit})
+			if _, reset := b.open(1, viewSYN(trmA)); reset != nil {
+				t.Fatalf("view: %+v", reset)
+			}
+			b.send(1, swsp.FlagDAT, append([]byte{0}, "typed by a viewer"...))
+			b.send(1, swsp.FlagDAT, []byte{4, 20, 0, 5, 0})
+			f := b.quiet(1, 500*time.Millisecond)
+			h.res.mu.Lock()
+			resized := len(h.res.resizes) > 0
+			h.res.mu.Unlock()
+			if got := f != nil || resized; got != tc.reaches {
+				t.Fatalf("SECURE: input or resize reached the terminal: %v (frame %v, resized %v)", got, f, resized)
+			}
+		})
+	}
+}
+
+// S-07 (engine part): policy.revoke's grants, on a version-2 session,
+// delete the share and close the guest's connection at once; the owner's
+// stays.
+func TestS07RevokeGrantsClosesGuest(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	owner := h.establish(browserOpts{res: trmA})
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
+		t.Fatalf("view: %+v", reset)
+	}
+	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{}, Grants: []string{shareID}})
+	if got := h.waitClosed(g.cid); got != "closed:revoked" && !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("SECURE: guest connection: %s", got)
+	}
+	h.res.mu.Lock()
+	revoked := append([]string(nil), h.res.revokedShares...)
+	h.res.mu.Unlock()
+	if len(revoked) != 1 || revoked[0] != shareID {
+		t.Fatalf("shares revoked: %v", revoked)
+	}
+	time.Sleep(200 * time.Millisecond)
+	for _, s := range h.sent(owner.cid) {
+		if strings.HasPrefix(s, "closed:") || strings.HasPrefix(s, "error:") {
+			t.Fatalf("the owner's connection ended: %s", s)
+		}
+	}
+}
+
+// A share the engine drops (its resource ended, a renewal shortened it)
+// ends the guest's connection through OnSharesChanged, with no word from
+// the control plane.
+func TestShareRemovedEndsGuest(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
+		t.Fatalf("view: %+v", reset)
+	}
+	if err := h.res.RevokeShares([]string{shareID}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("SECURE: guest connection: %s", got)
+	}
+}
+
+// Control version 2 (ADR-0010 §6.2): the engine offers [1, 2]; a session
+// at 2 carries the snapshot's grants and attached_by; a session at 1 never
+// does, and a version-2 member on it is a protocol violation.
+func TestControlVersionTwo(t *testing.T) {
+	grants := []wire.ShareItem{{ID: shareID, Resource: trmA, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestSub},
+		Role: string(protocol.RoleTerminalViewer), NotAfter: time.Now().Add(time.Hour).UnixMilli()}}
+	attached := []wire.Attachment{{Resource: trmA, Sub: guestSub, Mode: "view"}}
+	setRes := func(r *fakeResources) { r.grants, r.attached = grants, attached }
+
+	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }})
+	h.cp.mu.Lock()
+	hello := h.cp.hello
+	h.cp.mu.Unlock()
+	if fmt.Sprint(hello.Proto) != "[1 2]" || hello.V != 1 {
+		t.Fatalf("hello: proto %v v %d", hello.Proto, hello.V)
+	}
+	snap := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
+	if snap.V != 2 || len(snap.Grants) != 1 || len(snap.AttachedBy) != 1 {
+		t.Fatalf("v2 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
+	}
+
+	h1 := newHarness(t, harnessOpts{res: setRes})
+	snap = h1.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
+	if snap.V != 1 || snap.Grants != nil || snap.AttachedBy != nil {
+		t.Fatalf("SECURE: v1 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
+	}
+	// policy.revoke with grants, on a version-1 session.
+	s := h1.session()
+	s.sendRaw(websocket.TextMessage, []byte(`{"v":1,"type":"policy.revoke","id":"01J00000000000000000000000","epoch":0,"permit_ids":[],"grants":["`+shareID+`"]}`))
+	select {
+	case <-s.closed:
+	case <-time.After(waitLong):
+		t.Fatal("SECURE: a v2 member on a v1 session was accepted")
+	}
+	if code := s.code.Load(); code != wire.CloseProtocol {
+		t.Fatalf("close code %d", code)
+	}
+	h1.nextSession()
+	// A v2-tagged message on a v1 session, though v2 is otherwise valid.
+	s = h1.session()
+	s.sendRaw(websocket.TextMessage, []byte(`{"v":2,"type":"policy.revoke","id":"01J00000000000000000000000","epoch":0,"permit_ids":[]}`))
+	select {
+	case <-s.closed:
+	case <-time.After(waitLong):
+		t.Fatal("SECURE: a v2 message on a v1 session was accepted")
+	}
+}

@@ -65,7 +65,9 @@ type AttachMode string
 
 const (
 	AttachControl AttachMode = "control"
-	AttachView    AttachMode = "view" // refused with unsupported in the alpha
+	// AttachView is a read-only attachment (ADR-0010 §7.2): tmux attaches
+	// it read-only and ignoring its size, and the stream drops its input.
+	AttachView AttachMode = "view"
 )
 
 // AttachCommand is the forced command an attachment runs.
@@ -94,6 +96,15 @@ type TerminalProvider interface {
 	// (§8, the session is adopted as recovered) and when a terminal.create
 	// was interrupted after new-session (§3.4 restart rule).
 	Adopt(ctx context.Context, id string) (resource.TerminalStatus, error)
+}
+
+// TerminalNotifier is an optional TerminalProvider extension: it shows a
+// one-line message to every client attached to a terminal (ADR-0010 §7.3:
+// a guest joined or left), so that a person at the machine sees it too.
+// text is plain text; the provider escapes whatever its multiplexer would
+// interpret.
+type TerminalNotifier interface {
+	Notify(ctx context.Context, id, text string) error
 }
 
 // TerminalScroller is an optional TerminalProvider extension: it scrolls

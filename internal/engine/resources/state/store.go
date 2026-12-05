@@ -186,6 +186,7 @@ func (s *Store) Update(fn func(*State) error) error {
 	if err := fn(next); err != nil {
 		return err
 	}
+	next.PruneShares()
 	if err := s.write(next); err != nil {
 		return err
 	}
@@ -277,6 +278,74 @@ func (s *Store) RaiseEpoch(epoch uint64) error {
 		}
 		return nil
 	})
+}
+
+// Share implements protocol.ShareStore: the share with this ID, from
+// memory and without blocking (the verifier calls it with a lease's lock
+// held). While degraded there are none.
+func (s *Store) Share(id string) (protocol.Share, bool) {
+	st := s.cur.Load()
+	if st == nil {
+		return protocol.Share{}, false
+	}
+	if i := st.FindShare(id); i >= 0 {
+		return st.Shares[i].Protocol(), true
+	}
+	return protocol.Share{}, false
+}
+
+// RevokeShares persists policy.revoke's grants (ADR-0010 §6.2): each named
+// share is deleted and its ID kept as a tombstone for
+// protocol.ShareTombstoneRetention of CP time from receipt, so that no
+// share.grant can add it again; an ID the engine does not hold is
+// tombstoned too, so that a revocation that arrives before its share.grant
+// still wins. Tombstones and shares past their not_after are pruned on the
+// same write. Call PermitVerifier.PolicyChanged afterwards.
+func (s *Store) RevokeShares(ids []string, cpNow time.Time) error {
+	return s.Update(func(st *State) error { st.RevokeShares(ids, cpNow); return nil })
+}
+
+// RevokeShares is Store.RevokeShares on st, for a caller that writes it
+// in its own Update.
+func (st *State) RevokeShares(ids []string, cpNow time.Time) {
+	until := cpNow.Add(protocol.ShareTombstoneRetention)
+	keptT := st.ShareTombstones[:0]
+	for _, t := range st.ShareTombstones {
+		if t.NotAfter.After(cpNow) {
+			keptT = append(keptT, t)
+		}
+	}
+	st.ShareTombstones = keptT
+	drop := map[string]bool{}
+next:
+	for _, id := range ids {
+		if !protocol.ValidShareID(id) {
+			continue
+		}
+		drop[id] = true
+		for i := range st.ShareTombstones {
+			if st.ShareTombstones[i].ID == id {
+				if until.After(st.ShareTombstones[i].NotAfter) {
+					st.ShareTombstones[i].NotAfter = until
+				}
+				continue next
+			}
+		}
+		st.ShareTombstones = append(st.ShareTombstones, ShareTombstone{ID: id, NotAfter: until})
+	}
+	kept := st.Shares[:0]
+	for _, sh := range st.Shares {
+		if !drop[sh.ID] && sh.NotAfter.After(cpNow) {
+			kept = append(kept, sh)
+		}
+	}
+	st.Shares = kept
+	if len(st.Shares) == 0 {
+		st.Shares = nil
+	}
+	if len(st.ShareTombstones) == 0 {
+		st.ShareTombstones = nil
+	}
 }
 
 // Revoke persists policy.revoke: it raises the epoch and keeps each permit

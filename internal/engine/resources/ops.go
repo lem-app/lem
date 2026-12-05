@@ -76,6 +76,7 @@ type args struct {
 	tc *wire.TerminalCreateArgs
 	ac *wire.AppCreateArgs
 	rn *wire.RenameArgs
+	sg *wire.ShareGrantArgs
 }
 
 // ApplyOperation runs an operation the verifier verified
@@ -114,6 +115,11 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		targetKind = resource.KindTerminal
 	case resource.OpAppDelete, resource.OpAppRename:
 		targetKind = resource.KindApp
+	case resource.OpShareGrant:
+		targetKind = req.Target.Kind // a terminal or an app: the permit's scope says which
+		if targetKind != resource.KindTerminal && targetKind != resource.KindApp {
+			return fail(resource.NotFound())
+		}
 	default:
 		return fail(resource.NotFound())
 	}
@@ -195,6 +201,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	if kind.Renames() {
 		return m.rename(op, a.rn.Label, req.Args, refuse)
+	}
+	if kind == resource.OpShareGrant {
+		return m.shareGrant(op, g, a.sg, req.Args, refuse)
 	}
 	label := ""
 	switch kind {
@@ -436,6 +445,8 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest) (args, *res
 			return args{}, resource.AsError(err)
 		}
 		return args{rn: &d.Args}, nil
+	case *wire.ShareGrant:
+		return args{sg: &d.Args}, nil
 	}
 	return args{}, nil
 }

@@ -104,11 +104,11 @@ func TestT28StateLossLineage(t *testing.T) {
 	}
 }
 
-// T29: a schema-2 file whose resources member is not even an array stays
+// T29: a schema-3 file (newer than this engine) whose resources member is not even an array stays
 // byte-identical; the store is degraded and refuses every write.
 func TestT29NewerSchemaNeverRewritten(t *testing.T) {
 	d := dir(t)
-	newer := []byte(`{"schema": 2, "state_id": "x", "resources": {"incompatible": true}, "future": [1,2,3]}`)
+	newer := []byte(`{"schema": 3, "state_id": "x", "resources": {"incompatible": true}, "future": [1,2,3]}`)
 	path := filepath.Join(d, FileName)
 	if err := os.WriteFile(path, newer, 0o600); err != nil {
 		t.Fatal(err)
@@ -275,7 +275,7 @@ func TestJournal(t *testing.T) {
 
 func FuzzOpenState(f *testing.F) {
 	f.Add([]byte(`{"schema":1,"state_id":"AAAAAAAAAAAAAAAAAAAAAA","inventory_seq":0,"policy_epoch_max":0,"revoked":[],"resources":[],"operations":[]}`))
-	f.Add([]byte(`{"schema":2,"resources":{}}`))
+	f.Add([]byte(`{"schema":3,"resources":{}}`))
 	f.Add([]byte(`{"schema":1,"resources":[{"ref":{"kind":"app","id":"x"}}]}`))
 	f.Add([]byte(`[]`))
 	f.Fuzz(func(t *testing.T, b []byte) {

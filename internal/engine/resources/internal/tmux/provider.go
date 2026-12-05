@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -373,9 +374,17 @@ func (p *Provider) Stop(ctx context.Context, id string) error {
 
 // Attach implements TerminalProvider: the forced attach argv (§4.1.3) and
 // its explicit environment (§4.1.1).
+//
+// A view attachment (ADR-0010 §7.2 layer 2) is attach-session -f
+// read-only,ignore-size: tmux then runs no key binding for it but those
+// whose commands are all switch-client or detach-client, and its size
+// never sizes the window. Before each one, the server's bindings are
+// hardened (viewerKeys) and checked (viewerSafe): no binding the client
+// could still run may move it to another session or detach anyone else.
+// A server whose bindings fail the check gets no view attachment.
 func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMode) (provider.AttachCommand, error) {
-	if mode != provider.AttachControl {
-		return provider.AttachCommand{}, resource.Errorf(resource.ErrUnsupported, "view mode is not supported", string(mode))
+	if mode != provider.AttachControl && mode != provider.AttachView {
+		return provider.AttachCommand{}, resource.Errorf(resource.ErrUnsupported, "unknown attach mode", string(mode))
 	}
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return provider.AttachCommand{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
@@ -390,8 +399,101 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 		return provider.AttachCommand{}, resource.Errorf(resource.ErrUnavailable, "terminal session is not running", err.Error())
 	}
 	argv := append([]string{p.cfg.Bin}, ClientArgs(p.cfg.Sock)...)
-	argv = append(argv, "attach-session", "-t", exact(id))
+	argv = append(argv, "attach-session")
+	if mode == provider.AttachView {
+		if err := p.hardenViewers(ctx); err != nil {
+			return provider.AttachCommand{}, err
+		}
+		argv = append(argv, "-f", "read-only,ignore-size")
+	}
+	argv = append(argv, "-t", exact(id))
 	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env)}, nil
+}
+
+// viewerKeys rebinds the default key bindings a read-only client could
+// still run, those whose command is switch-client ((, ) and L in the
+// prefix table: previous, next and last session), through if-shell, which
+// a read-only client may not run. For everyone else they do what they did
+// (PLAN decision 9 keeps tmux's default bindings). units/tmux.conf binds
+// the same; this covers a server started from an older one.
+var viewerKeys = []string{
+	"bind-key", "-T", "prefix", "(", "if-shell", "-F", "1", "switch-client -p", ";",
+	"bind-key", "-T", "prefix", ")", "if-shell", "-F", "1", "switch-client -n", ";",
+	"bind-key", "-T", "prefix", "L", "if-shell", "-F", "1", "switch-client -l",
+}
+
+// hardenViewers applies viewerKeys and then refuses (unavailable) if any
+// binding in the root or prefix table still runs switch-client, or
+// detach-client with arguments (which could detach other clients), as its
+// command: a binding added at run time, say. Two tmux calls per view
+// attachment.
+func (p *Provider) hardenViewers(ctx context.Context) error {
+	if _, err := p.cfg.Runner.Run(ctx, viewerKeys...); err != nil {
+		if Unreachable(err) {
+			return unavailable(err)
+		}
+		return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", err.Error())
+	}
+	out, err := p.cfg.Runner.Run(ctx, "list-keys")
+	if err != nil {
+		if Unreachable(err) {
+			return unavailable(err)
+		}
+		return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", err.Error())
+	}
+	if bad := viewerUnsafe(out); bad != "" {
+		return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", "a key binding a read-only client can run: "+bad)
+	}
+	return nil
+}
+
+// viewerUnsafe returns the first list-keys line, in the root or prefix
+// table, whose command a read-only client could run to leave its session
+// or detach another client; "" if there is none.
+func viewerUnsafe(listKeys string) string {
+	for _, line := range strings.Split(listKeys, "\n") {
+		f := strings.Fields(line)
+		i := slices.Index(f, "-T")
+		if i < 0 || i+3 >= len(f) || (f[i+1] != "root" && f[i+1] != "prefix") {
+			continue
+		}
+		switch cmd, args := f[i+3], f[i+4:]; cmd {
+		case "switch-client", "switchc":
+			return line
+		case "detach-client", "detach":
+			if len(args) > 0 {
+				return line
+			}
+		}
+	}
+	return ""
+}
+
+// Notify implements provider.TerminalNotifier: display-message on every
+// client attached to the session, for a few seconds. The text is shown
+// literally: every # is doubled, so that nothing in it is a tmux format
+// (#{...}, #(...) would otherwise run). It is prefixed, so that it never
+// reads as a flag.
+func (p *Provider) Notify(ctx context.Context, id, text string) error {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	out, err := p.cfg.Runner.Run(ctx, "list-clients", "-t", exact(id), "-F", "#{client_control_mode} #{client_name}")
+	if err != nil {
+		return err
+	}
+	msg := "Lem: " + strings.ReplaceAll(text, "#", "##")
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		// Not the engine's own control-mode client (program copies).
+		c, ok := strings.CutPrefix(line, "0 ")
+		if !ok || c == "" {
+			continue
+		}
+		if _, err := p.cfg.Runner.Run(ctx, "display-message", "-c", c, "-d", "5000", msg); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MaxScroll bounds one Scroll, in lines either way (a terminal has at most

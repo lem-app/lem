@@ -39,6 +39,9 @@ set -g history-limit 10000
 set -g update-environment ""
 set -s set-clipboard off
 set -g default-terminal tmux-256color
+bind-key -T prefix '(' if-shell -F 1 "switch-client -p"
+bind-key -T prefix ')' if-shell -F 1 "switch-client -n"
+bind-key -T prefix L if-shell -F 1 "switch-client -l"
 `
 
 // Server is one running test server.

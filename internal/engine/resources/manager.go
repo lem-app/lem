@@ -130,6 +130,14 @@ type Manager struct {
 	origMu  sync.Mutex
 	origins Origins // SetOrigins; starts as Config.Origins
 
+	shMu          sync.Mutex
+	sharesChanged func() // OnSharesChanged
+
+	// who is each terminal's live attachments (presence, ADR-0010 §7.3),
+	// under attMu: terminal id -> attachment -> who and how.
+	who    map[string]map[uint64]presence
+	whoSeq uint64
+
 	hooks hooks
 }
 
@@ -142,6 +150,7 @@ type hooks struct {
 	afterAdmitApp    func()                // between admission and registration of an app stream
 	release          func()                // at the start of an attachment's release
 	copied           func(id string)       // after a program copy was handed to a terminal's attachments
+	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -192,6 +201,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		active:    map[string]string{},
 		creating:  map[string]string{},
 		attached:  map[string]int{},
+		who:       map[string]map[uint64]presence{},
 		streams:   map[string]map[*liveStream]struct{}{},
 		trans:     map[string]*http.Transport{},
 		gone:      map[string]bool{},
@@ -304,13 +314,17 @@ func (m *Manager) update(fn func(*state.State) error) error {
 	if m.isClosed() {
 		return errClosed
 	}
-	changed := false
+	changed, sharesChanged := false, false
 	err := m.cfg.Store.Update(func(st *state.State) error {
-		before := m.items(st)
+		before, beforeShares := m.items(st), append([]state.Share(nil), st.Shares...)
 		if err := fn(st); err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(before, m.items(st)) {
+		// Store.Update prunes the shares of an ended resource after fn;
+		// do it here too, so that this write's comparison sees it.
+		st.PruneShares()
+		sharesChanged = !reflect.DeepEqual(beforeShares, append([]state.Share(nil), st.Shares...))
+		if sharesChanged || !reflect.DeepEqual(before, m.items(st)) {
 			st.InventorySeq++
 			changed = true
 		}
@@ -318,6 +332,9 @@ func (m *Manager) update(fn func(*state.State) error) error {
 	})
 	if err == nil && changed {
 		m.notify()
+	}
+	if err == nil && sharesChanged {
+		m.sharesDidChange()
 	}
 	return err
 }

@@ -291,6 +291,84 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "share.grant-ok",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-12\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"}}",
+      "ok": true
+    },
+    {
+      "id": "share.grant-unknown-member",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-12\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "share.grant-missing-key",
+      "name": "share.grant",
+      "json": "{\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"}}",
+      "ok": false
+    },
+    {
+      "id": "share.grant-missing-kind",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-12\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"}}",
+      "ok": false
+    },
+    {
+      "id": "share.grant-missing-target",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-12\",\"kind\":\"share.grant\",\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"}}",
+      "ok": false
+    },
+    {
+      "id": "share.grant-missing-args",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-12\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}}",
+      "ok": false
+    },
+    {
+      "id": "share.grant-case-folded-duplicate",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-12\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"},\"Args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "share.grant-no-display",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-13\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.viewer\",\"not_after\":1795886410000}}",
+      "ok": true
+    },
+    {
+      "id": "share-grantee-public",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"public\"},\"role\":\"terminal.viewer\",\"not_after\":1}}",
+      "ok": false,
+      "note": "a Lem user only in this version (ADR-0010 §6.3)"
+    },
+    {
+      "id": "share-on-machine",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"terminal.viewer\",\"not_after\":1}}",
+      "ok": false,
+      "note": "a share names a terminal or an app"
+    },
+    {
+      "id": "share-role-other",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"terminal.owner\",\"not_after\":1}}",
+      "ok": false,
+      "note": "roles are fixed"
+    },
+    {
+      "id": "share-display-bidi",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"terminal.viewer\",\"not_after\":1,\"display\":\"a‮b\"}}",
+      "ok": false,
+      "note": "display text rules"
+    },
+    {
       "id": "unknown-kind",
       "name": "",
       "json": "{\"key\":\"k\",\"kind\":\"terminal.exec\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"argv\":[\"sh\"]}}",

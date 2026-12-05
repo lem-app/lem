@@ -125,8 +125,9 @@ func reset(s streamtype.Stream, r *session.Refusal) {
 // ---- terminal ----------------------------------------------------------------
 
 type terminalHandler struct {
-	hc  *hostConn
-	ref protocol.Ref
+	hc   *hostConn
+	ref  protocol.Ref
+	mode AttachMode // the SYN's, as admitted (router.go)
 
 	mu   sync.Mutex
 	ts   TerminalStream
@@ -173,15 +174,19 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return uint16(n)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, clamp(syn.Cols), clamp(syn.Rows), copies)
+	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, h.mode, clamp(syn.Cols), clamp(syn.Rows), copies)
 	cancel()
 	if err != nil {
 		return refusalFor(err)
 	}
 	var reply synReply
 	var hist *historyServer
-	if _, ok := ts.(terminalScroller); ok {
+	if _, ok := ts.(terminalScroller); ok && h.mode != AttachView {
 		reply.Scroll = true
+	}
+	// History (tag 6) only reads (capture-pane): a viewer may read the
+	// scrollback too (ADR-0010 §7.1, "including its scrollback").
+	if _, ok := ts.(terminalScroller); ok {
 		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
 			reply.History = true
 			hist = newHistoryServer(hi, s)
@@ -255,6 +260,14 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	ts := h.stream()
 	if ts == nil || len(p) == 0 {
 		return nil
+	}
+	if h.mode == AttachView && !h.hc.a.cfg.hooks.noViewFilter {
+		// Layer 3 of three (ADR-0010 §7.2): on a view stream only history,
+		// which reads, passes; input, signals, resize, scroll and any tag
+		// added later are dropped here, whatever the layers below do.
+		if p[0] != wire.TagHistory {
+			return nil
+		}
 	}
 	switch p[0] {
 	case tagStdin:

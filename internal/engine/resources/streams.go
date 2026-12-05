@@ -90,26 +90,57 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 
 func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*attach.Stream, error) {
 	g, live := l.Grant()
-	r, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
+	// The action the mode needs (ADR-0010 §6.3): control needs
+	// terminal.attach; view is admitted by terminal.view or
+	// terminal.attach. Any other mode is refused here.
+	act := protocol.ActTerminalAttach
+	switch mode {
+	case provider.AttachControl:
+	case provider.AttachView:
+		if inScope(g, ref, protocol.ActTerminalView) {
+			act = protocol.ActTerminalView
+		}
+	default:
+		return nil, resource.Errorf(resource.ErrUnsupported, "unknown attach mode", string(mode))
+	}
+	r, err := m.admit(g, live, act, ref, resource.KindTerminal)
 	if err == nil && !active(*r) {
 		err = resource.NotFound()
 	}
-	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
+	m.logAdmission(g, act, ref, err)
 	if err != nil {
 		return nil, err
 	}
-	if mode != provider.AttachControl {
-		return nil, resource.Errorf(resource.ErrUnsupported, "view mode is not supported", string(mode))
-	}
 	if cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "cols and rows must be 2 to 1000", "")
+	}
+	guest := g.Principal != m.cfg.Owner
+	if guest {
+		// A guest never takes the owner's program copies in phase 1
+		// (ADR-0010 §7.3: off until the grantee allows them, which needs
+		// the dashboard's per-owner prompt; until then, off).
+		copies = false
 	}
 	// 6. The provider can attach it.
 	cmd, err := m.terminals.Attach(ctx, ref.ID, mode)
 	if err != nil {
 		return nil, resource.AsError(err)
 	}
-	s, err := attach.Open(cmd, cols, rows, m.acquire(ref.ID))
+	who := presence{sub: g.Principal.Subject, mode: string(mode), guest: guest}
+	if guest {
+		if sh, ok := m.cfg.Store.Share(g.Via); ok {
+			who.role = sh.Role
+		}
+		who.display = m.shareDisplay(g.Via)
+	}
+	open := attach.Open
+	if mode == provider.AttachView && !m.hooks.noViewStream {
+		// Layer 1 of three (ADR-0010 §7.2): the stream drops input,
+		// signals, resizes and scrolls. tmux's read-only client (Attach)
+		// and the host's stream handler are the other two.
+		open = attach.OpenView
+	}
+	s, err := open(cmd, cols, rows, m.acquire(ref.ID, who))
 	if err != nil {
 		var re *attach.RefusedError
 		if errors.As(err, &re) {
@@ -117,7 +148,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		}
 		return nil, resource.AsError(err)
 	}
-	if sc, ok := m.terminals.(provider.TerminalScroller); ok {
+	if sc, ok := m.terminals.(provider.TerminalScroller); ok && mode != provider.AttachView {
 		id := ref.ID
 		s.SetScroll(func(lines int) {
 			// A failed scroll changes nothing the user cannot retry with
@@ -163,9 +194,11 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 }
 
 // acquire is the attachment cap (§4.1.3): at most MaxAttachments per
-// terminal. Each change is reflected in the inventory; Close waits for
-// every release.
-func (m *Manager) acquire(id string) func() (func(), string) {
+// terminal. Each change is reflected in the inventory, with who attached
+// and how (presence, ADR-0010 §7.3); Close waits for every release. A
+// guest's attach and release are also shown in the session itself, as
+// one tmux message line.
+func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	return func() (func(), string) {
 		// The closed check and attWG.Add share the lock under which Close
 		// sets closed before it waits, so no Add can race Close's Wait
@@ -184,8 +217,15 @@ func (m *Manager) acquire(id string) func() (func(), string) {
 			return nil, "attachment limit reached"
 		}
 		m.attached[id]++
+		m.whoSeq++
+		key := m.whoSeq
+		if m.who[id] == nil {
+			m.who[id] = map[uint64]presence{}
+		}
+		m.who[id][key] = who
 		m.attMu.Unlock()
 		m.touchAttached(id, true)
+		m.announce(id, who, true)
 		return func() {
 			defer m.attWG.Done()
 			if m.hooks.release != nil {
@@ -195,24 +235,36 @@ func (m *Manager) acquire(id string) func() (func(), string) {
 			if m.attached[id]--; m.attached[id] <= 0 {
 				delete(m.attached, id)
 			}
+			delete(m.who[id], key)
+			if len(m.who[id]) == 0 {
+				delete(m.who, id)
+			}
 			m.attMu.Unlock()
 			m.touchAttached(id, false)
+			m.announce(id, who, false)
 		}, ""
 	}
 }
 
 // touchAttached records an attach (last_attached_at) or a detach. Both
-// change the inventory's live attachment count, so update bumps
-// inventory_seq for the snapshot.
+// change the inventory's live attachments (the count and attached_by), so
+// inventory_seq is bumped in the same write and a snapshot scheduled.
 func (m *Manager) touchAttached(id string, attaching bool) {
+	if m.isClosed() {
+		return
+	}
 	now := m.cfg.Now()
-	_ = m.update(func(st *state.State) error {
+	err := m.cfg.Store.Update(func(st *state.State) error {
 		if i := st.Find(id); i >= 0 && st.Resources[i].Terminal != nil && attaching {
 			t := now.UTC()
 			st.Resources[i].Terminal.Status.LastAttachedAt = &t
 		}
+		st.InventorySeq++
 		return nil
 	})
+	if err == nil {
+		m.notify()
+	}
 }
 
 // Attached is the live attachment count of a terminal.

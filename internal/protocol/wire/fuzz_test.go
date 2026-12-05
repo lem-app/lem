@@ -41,7 +41,7 @@ func FuzzDecode(f *testing.F) {
 		if err != nil {
 			return
 		}
-		b, err := Encode(channel, v)
+		b, err := reencode(channel, v)
 		if err != nil {
 			t.Fatalf("accepted %q but cannot re-encode it: %v", raw, err)
 		}

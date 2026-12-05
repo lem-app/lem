@@ -403,7 +403,7 @@ func TestT35Unsupported(t *testing.T) {
 func TestT29Degraded(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	newer := []byte(`{"schema":2,"resources":"opaque"}`)
+	newer := []byte(`{"schema":3,"resources":"opaque"}`)
 	if err := os.WriteFile(e.dir+"/"+state.FileName, newer, 0o600); err != nil {
 		t.Fatal(err)
 	}

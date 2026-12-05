@@ -86,6 +86,7 @@ type hooks struct {
 	resourceBudget              func() *session.Budget     // overrides each resource's budget
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
 	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
+	noViewFilter                bool                       // a view stream without layer 3 (S-06: each layer alone)
 }
 
 // Engine is one running engine.
@@ -155,10 +156,16 @@ func New(cfg Config) (*Engine, error) {
 		Resources:  cfg.Resources.Exists,
 		Named:      cfg.Resources.Named,
 		Replay:     cfg.Resources.Replay,
+		Shares:     sharesOf(cfg.Resources),
 		Clock:      cfg.Clock,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if sh, ok := cfg.Resources.(Sharer); ok {
+		// A change to the shares (a grant, a renewal, a revocation, a
+		// resource that ended) re-checks every lease at once.
+		sh.OnSharesChanged(v.PolicyChanged)
 	}
 	ops := maxOperations
 	if cfg.hooks.maxOperations > 0 {
@@ -267,6 +274,15 @@ func (a *Engine) send(msg any) {
 	if err := c.send(msg); err != nil {
 		a.logf("control: send %T: %v", msg, err)
 	}
+}
+
+// sharesOf is the verifier's share list: the resource side's, if it has
+// one (Sharer); none admits only the owner.
+func sharesOf(r Resources) protocol.ShareStore {
+	if sh, ok := r.(Sharer); ok {
+		return sh
+	}
+	return nil
 }
 
 // logf is the engine's one way to log. Every string and error argument is
