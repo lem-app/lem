@@ -65,6 +65,11 @@ type VerifierConfig struct {
 	// verifier.
 	Named  ResourceExists
 	Replay OperationReplay // optional; nil means no replay is recognised
+	// Shares is the engine's share list (ADR-0010 §6.1): a connection
+	// permit for anyone but the owner is admitted only through a share
+	// found here (§6.3 item 9). Optional: nil admits the owner alone, as
+	// before sharing.
+	Shares ShareStore
 	Clock  Clock
 }
 
@@ -73,6 +78,11 @@ type VerifierConfig struct {
 type Session struct {
 	Anchors *AnchorSet
 	CPTime  CPTime
+	// Sharing is whether the session negotiated sharing's control version
+	// (ADR-0010 §6.2). Without it the engine admits no guest permit (grt),
+	// no share.grant and no lease under a share: sharing stays dark on
+	// the engine too, whatever a permit says.
+	Sharing bool
 }
 
 // PermitVerifier verifies permits on the host (§8.3) and holds the
@@ -170,6 +180,16 @@ func (v *PermitVerifier) SetSession(s Session) (regression time.Duration) {
 	return regression
 }
 
+// Sharing reports whether the current control session negotiated
+// sharing's version (Session.Sharing); false before the first session. A
+// session that did not ends every guest lease (shareLive) at the next
+// re-check, PolicyChanged.
+func (v *PermitVerifier) Sharing() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.session != nil && v.session.Sharing
+}
+
 // Owner returns the principal pinned at enrollment.
 func (v *PermitVerifier) Owner() Principal { return v.cfg.Owner }
 
@@ -250,7 +270,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	if !v.cfg.Resources(scope.Resource) {
 		return nil, reject(ReasonResource, "no such resource")
 	}
-	if rerr := v.checkPrincipal(c.PermitClaims); rerr != nil { // 9
+	if rerr := v.checkConnPrincipal(c, scope, now, sess.Sharing); rerr != nil { // 9, as ADR-0010 §6.3 amends it
 		return nil, rerr
 	}
 	cnf, _ := decodeBase64URLN(c.Confirmation.X5tS256, 32)
@@ -259,9 +279,11 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	if b.Transport == TransportRelay {
 		transport = TransportRelay // the stricter of the two always wins
 	}
+	g := grantFrom(c.PermitClaims, scope)
+	g.Via = c.Grant
 	l := &ConnectionLease{
 		v:          v,
-		grant:      grantFrom(c.PermitClaims, scope),
+		grant:      g,
 		cid:        c.CID,
 		permitHash: jws.hash,
 		localFP:    b.LocalFP,
@@ -290,10 +312,15 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 
 	// A policy.revoke persisted after step 7 above but before the lease was
 	// registered is missed by PolicyChanged's snapshot; checking again now
-	// that the lease is registered closes that window.
+	// that the lease is registered closes that window. The same holds for
+	// a share revoked or expired after step 9.
 	if rerr := v.checkPolicy(c.PermitID, c.PolicyEpoch); rerr != nil {
 		l.Close()
 		return nil, rerr
+	}
+	if g.Via != "" && !v.shareLive(g) {
+		l.Close()
+		return nil, reject(ReasonPrincipal, "share ended during verification")
 	}
 	l.mu.Lock()
 	l.armLocked()
@@ -469,6 +496,9 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	if rerr != nil {
 		return Grant{}, "", rerr
 	}
+	if c.Action == ActShareGrant && !sess.Sharing {
+		return Grant{}, "", reject(ReasonScope, "share.grant on a session that did not negotiate sharing")
+	}
 	exists := v.cfg.Resources
 	if v.cfg.Named != nil && (c.Action == ActTerminalRename || c.Action == ActAppRename) {
 		exists = v.cfg.Named
@@ -507,10 +537,11 @@ func (v *PermitVerifier) ExtendLease(cid string) bool {
 	return l != nil && l.Extend()
 }
 
-// PolicyChanged re-checks every lease against the persisted epoch and
-// revoked list and closes those they now refuse, pending handshakes
-// included (§10). Call it after persisting policy.revoke or a raised
-// hello_ack epoch.
+// PolicyChanged re-checks every lease against the persisted epoch, revoked
+// list and share list, and closes those they now refuse, pending
+// handshakes included (§10); a lease that stays live is re-armed, so that
+// a share's new not_after takes effect. Call it after persisting
+// policy.revoke, a raised hello_ack epoch, or a change to the shares.
 func (v *PermitVerifier) PolicyChanged() {
 	v.mu.Lock()
 	ls := make([]*ConnectionLease, 0, len(v.leases))
@@ -520,7 +551,9 @@ func (v *PermitVerifier) PolicyChanged() {
 	v.mu.Unlock()
 	for _, l := range ls {
 		l.mu.Lock()
-		l.liveLocked()
+		if l.liveLocked() {
+			l.armLocked()
+		}
 		l.mu.Unlock()
 	}
 }
@@ -575,12 +608,75 @@ func (v *PermitVerifier) checkPolicy(jti string, pev uint64) *RejectError {
 	return nil
 }
 
-// checkPrincipal is §8.3 item 9: owner-only admission.
+// checkPrincipal is §8.3 item 9 for an operation permit: owner-only
+// admission. Every operation stays the owner's (ADR-0010 §6.3), share.grant
+// included.
 func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
 	if (Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant}) != v.cfg.Owner {
 		return reject(ReasonPrincipal, "principal is not the owner")
 	}
 	return nil
+}
+
+// checkConnPrincipal is §8.3 item 9 for a connection permit, as ADR-0010
+// §6.3 amends it. The owner's permit carries no grt and keeps pv 1.
+// Anyone else's must be pv 2 and name, in grt, a share in the engine's own
+// list (a revoked share is gone from it) whose grantee is the permit's
+// sub, whose resource is res, whose role includes act, and whose
+// not_after is after now in CP time. iss and ten were checked in item 5:
+// a guest's permit carries the owner's tenant and its own sub (ADR-0010
+// §5.4).
+func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now time.Time, sharing bool) *RejectError {
+	owner := Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant} == v.cfg.Owner
+	switch {
+	case owner && (c.Grant != "" || c.Version != PermitVersion):
+		return reject(ReasonPrincipal, "grt or pv 2 on the owner's permit")
+	case owner:
+		return nil
+	case c.Grant == "" || c.Version != PermitVersionGuest:
+		return reject(ReasonPrincipal, "principal is not the owner and the permit names no share")
+	case !sharing:
+		return reject(ReasonPrincipal, "a guest permit on a session that did not negotiate sharing")
+	case v.cfg.Shares == nil:
+		return reject(ReasonPrincipal, "this engine holds no shares")
+	}
+	sh, ok := v.cfg.Shares.Share(c.Grant)
+	if !ok || sh.ID != c.Grant {
+		return reject(ReasonPrincipal, "no such share")
+	}
+	if len(scope.Actions) != 1 || !sh.Admits(c.Subject, scope.Resource, scope.Actions[0], now) {
+		return reject(ReasonPrincipal, "the share does not admit this permit")
+	}
+	return nil
+}
+
+// shareLive reports whether a guest lease's share still admits it: it is
+// in the engine's list and admits the lease's subject, resource and action
+// at the current CP time (ADR-0010 §6.3: the engine ends a guest's
+// connection at not_after, and at a revocation, with no word from the CP).
+func (v *PermitVerifier) shareLive(g Grant) bool {
+	if g.Via == "" || v.cfg.Shares == nil || len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || !v.Sharing() {
+		return false
+	}
+	sh, ok := v.cfg.Shares.Share(g.Via)
+	now, nowOK := v.CPNow()
+	return ok && nowOK && sh.ID == g.Via &&
+		sh.Admits(g.Principal.Subject, g.Scopes[0].Resource, g.Scopes[0].Actions[0], now)
+}
+
+// shareEnd is the monotonic reading at which a guest lease's share reaches
+// its not_after by the current CP-time estimate; false if that cannot be
+// told (no share, no CP time), and the lease is then re-checked at once.
+func (v *PermitVerifier) shareEnd(g Grant, mono time.Duration) (time.Duration, bool) {
+	if v.cfg.Shares == nil {
+		return 0, false
+	}
+	sh, ok := v.cfg.Shares.Share(g.Via)
+	now, nowOK := v.CPNow()
+	if !ok || !nowOK {
+		return 0, false
+	}
+	return mono + sh.NotAfter.Sub(now), true
 }
 
 func (v *PermitVerifier) isUsed(mono time.Duration, horizon time.Time, keys []string) bool {
@@ -792,7 +888,8 @@ func (l *ConnectionLease) liveLocked() bool {
 	case now >= l.until,
 		!l.established && now >= l.deadline,
 		l.grant.PolicyEpoch < l.v.cfg.Policy.PolicyEpochMax(),
-		l.v.cfg.Policy.Revoked(l.grant.PermitID):
+		l.v.cfg.Policy.Revoked(l.grant.PermitID),
+		l.grant.Via != "" && !l.v.shareLive(l.grant):
 		l.closeLocked()
 		return false
 	}
@@ -819,11 +916,21 @@ func (l *ConnectionLease) armLocked() {
 	if l.stop != nil {
 		l.stop()
 	}
+	now := l.v.cfg.Clock.Now()
 	next := l.until
 	if !l.established && l.deadline < next {
 		next = l.deadline
 	}
-	l.stop = l.v.cfg.Clock.AfterFunc(next-l.v.cfg.Clock.Now(), l.onTimer)
+	if l.grant.Via != "" {
+		// A guest's connection ends at its share's not_after (ADR-0010
+		// §6.3, §6.5).
+		if end, ok := l.v.shareEnd(l.grant, now); !ok {
+			next = now
+		} else if end < next {
+			next = end
+		}
+	}
+	l.stop = l.v.cfg.Clock.AfterFunc(max(next-now, 0), l.onTimer)
 }
 
 func (l *ConnectionLease) onTimer() {

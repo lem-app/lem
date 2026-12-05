@@ -515,6 +515,12 @@ cookie alone, as ADR-0007 §3.3 does for enrollment.
    default table binds `(`, `)` and `L` to `switch-client`, so a viewer could hop to the owner's
    other sessions [P27]. `ignore-size` keeps a viewer from resizing the others
    [V `shell.go:371-373`, P27].
+   *Amended 2026-12-04 (implementation, §16 item 7):* tmux has no per-client key table (the
+   `key-table` option is the session's, so it would be the owner's too), so "a key table that has
+   no bindings" is met as **no binding, in any table, that a read-only client can run to any
+   effect beyond detaching itself**: the engine rebinds the defaults that can, and refuses the
+   view attachment while any other remains. `ignore-size` holds only while an ordinary client is
+   attached, so the viewer's attachment also opens at the window's own size (§16 item 12).
 3. **Engine:** a `view` stream's resize messages are ignored, and its SYN `mode` must be `view`.
 
 Each layer is tested alone with the other two removed (S-06).
@@ -533,7 +539,14 @@ Each layer is tested alone with the other two removed (S-06).
 - **Disconnect** (one person, now) and **Stop sharing** (the grant) are on the owner's tab.
 - **Clipboard:** the program-copy (OSC 52 write) permission is per machine in the browser; for a
   shared terminal it is keyed on the owner and machine, and its prompt names the owner ("A program
-  in Alice's terminal wants to copy…"). Off until the grantee allows it.
+  in Alice's terminal wants to copy…"). Off until the grantee allows it. *2026-12-05 (G1, second
+  review of #190):* while a guest who can type is attached, the terminal's program copy is off for
+  everyone: no watch runs, so the owner's attachments are handed no copy either, since a copy
+  around the owner's keystroke could come from what the typist runs. It comes back when the last
+  typist detaches, and the first one's join line says `program copy is paused while someone else
+  can type here`. The residual: a typist has a shell as the owner and can leave a program running
+  that copies later, once the owner is alone. The copy note on every copy and the per-machine
+  Allowed setting are the owner's control over that.
 - **Recording:** none in phase 1. If added (phase 2, opt-in), recordings stay on the owner's
   machine; the CP never stores terminal bytes.
 
@@ -814,6 +827,146 @@ The owner accepted every recommendation as written. Recorded with each:
 | Teleport's moderator role (watch and terminate, no input) [P14] | The owner already has Disconnect; a third role adds a concept no phase needs |
 | Per-resource audience field in each resource row (ADR-0004 §6.4) | Scatters grants across kinds; one list is simpler to expire, revoke, reconcile and report |
 | OpenFGA, SpiceDB, Cedar, OPA, Casbin, Biscuit, UCAN | §4 |
+
+## 16. Implementation notes: phase 1, the engine (2026-12-04)
+
+Branch `feat/sharing-2b-engine-grants`. No decision above changes. Where the text allowed two
+readings, the code takes the stricter one; each is listed here.
+
+1. **Numbers.** Sharing is control version **2** (`wire.VersionSharing`); the engine offers
+   `proto: [1, 2]`. Sharing landed before ADR-0009, so the guest permit is **`pv: 2`**
+   (`protocol.PermitVersionGuest`); owner and operation permits stay `pv: 1`, and `grt` is
+   refused in `pv: 1`. In `schema.json`, members new in version 2 carry `"since": 2`, and the
+   five handshake messages carry `"frozen": true` (always `v: 1`). On a session at 2 every other
+   message carries `v: 2` both ways; a message at the other version is a protocol violation
+   (4002), as is a version-2 member on a session at 1.
+2. **`share.grant` is an ADR-0004 operation document**, `{key, kind: "share.grant", target:
+   {kind, id}, args: {grant_id, grantee, role, not_after, display?}}`, rather than §6.2's flat
+   object, so the operation permit's `rqh`, idempotency key and outcome rules apply unchanged.
+   The CP builds it from the owner's request.
+3. **The engine enforces §8.2's maxima** as well as the CP: `not_after` after the engine's CP
+   now, and at most 30 days ahead for "Can type", 90 for the others. It also refuses a grant ID
+   it holds with another grantee, resource or role (§6.2: a new grant), a tombstoned ID (a grant
+   delayed past its revocation stays dead; `policy.revoke` tombstones unknown IDs too), and a
+   257th grant.
+4. **`attached_by` is a top-level member of `inventory.snapshot`**, a list of `{resource, sub,
+   mode}` (at most 1024), not a member of each terminal item: the strict JSON reader's depth limit
+   is 4. It lists the owner's own attachments too, and every attach and detach bumps
+   `inventory_seq`, so the owner's tab updates within the snapshot debounce (S-18).
+5. **Program copies are off for every guest attachment** until the per-owner prompt of §7.3 and
+   S-19 exists. *2026-12-05, with v0.1.6's input gate (#189):* the watch reads the panes only
+   around the input of an attachment that takes copies. A guest's copies are off before that input
+   hook is set, and it is set only for an attachment that takes copies; a view attachment drops its
+   input before the hook. So a guest's input, a typist's or a viewer's, never opens the gate, and
+   no guest is handed a copy (`TestGuestInputOpensNoCopyGate`). While a typist is attached there
+   is no watch at all (§7.3, `TestTypistPausesProgramCopy`).
+6. **A viewer may read the history** (tag 6, read-only `capture-pane`): §7.1 shares the terminal
+   "including its scrollback". Scroll (tag 5) moves the shared pane, so a view stream drops it.
+7. **Layer 2 hardening.** tmux runs a key binding for a read-only client only if every command
+   in it is marked `CMD_READONLY` (`key_bindings_dispatch`, `cmd_list_all_have`); mouse input
+   from a read-only client is dropped before any binding. Re-derived from the tmux source
+   (read, not built) of each version Lem supports:
+
+   | Command (alias) | `CMD_READONLY` in | What a read-only client could do with it |
+   |---|---|---|
+   | `detach-client` (`detach`) | 3.2a, 3.3a, 3.4, 3.5a | alone: detach itself. `-a`, `-s`: detach other clients; `-P`: hang up the client's parent; `-E`: run a shell command in the owner's account |
+   | `list-clients` (`lsc`) | 3.2a, 3.3a, 3.4, 3.5a | `-F`, `-f` are formats, which run `#(...)`; its output names the other clients and their sessions |
+   | `switch-client` (`switchc`) | 3.2a, 3.3a, 3.4, 3.5a | move to another session; `-r` clears the client's own read-only flag |
+   | `attach-session` (`attach`) | 3.3a, 3.4, 3.5a (not 3.2a) | `-f !read-only` clears it; `-t` moves the client |
+
+   No other command is marked (`suspend-client` is not). The engine reads `list-keys` before
+   every view attachment and refuses it (`unavailable`) if **any binding in any key table** has,
+   as **any** of its commands, `switch-client`, `attach-session` or `list-clients` with any
+   arguments, or `detach-client` with any argument; aliases included. That is stricter than tmux
+   (which needs all of a binding's commands to be marked) and does not depend on the
+   `key-table` or `prefix` options, which may change at run time. A command nested in another's
+   argument (`if-shell`, `display-menu`, as tmux's own menus carry `switch-client`) is not one of
+   the binding's commands: tmux runs it only when the outer command runs, and none of those is
+   marked. Before every view attachment the engine rebinds `(`, `)` and `L` through
+   `if-shell -F 1` on the **whole Lem tmux server**, the owner's clients included: for the owner
+   they do what they did, a viewer cannot run them. `units/tmux.conf` is left unchanged, so an
+   update asks for no terminal server restart (the macOS and Linux legacy cases check that it is
+   v0.1.3's byte for byte). Prefix `d` (`detach-client` alone) still detaches the viewer itself.
+   *2026-12-05:* `list-keys` prints a table's name unescaped, so a name with a space shifts the
+   words and the command would be read from the wrong one. A line is also refused if one of those
+   commands appears anywhere in it as a bare word (outside quotes and `{ }`), `detach-client` or
+   `detach` followed by a bare word other than `\;`, or if its quotes or braces do not close
+   (a table name with a quote or brace). The default bindings of tmux 3.2a, 3.3a, 3.4 and 3.5a pass
+   (`testdata/list-keys-*.txt`, captured with `units/tmux.conf` and the hardening); menus carry their
+   commands in `{ }` from 3.3a, in quotes in 3.2a.
+8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
+9. **The join line** is `display-message` on each attached client but the engine's control-mode
+   one, prefixed `Lem: `. Only guests are announced. A guest's display name is quoted and loses
+   any `"` of its own (*2026-12-05*), so a name like `Bob left, Carol joined (can type)` reads as
+   one name, never as the line's own words. Its text is reduced to letters, digits,
+   combining marks, the space and `. , ' " - _ ( ) @ + & : ! ? /`: display-message passes its
+   template through strftime (`%`) and tmux formats (`#{}`, `#()` runs a command), and the
+   status line through styles (`#[...]`), so with neither `#` nor `%` nothing applies in any
+   version; control characters, bidi and other format characters (Unicode Cf) and line
+   separators go too. A name is cut at 40 characters. Lines are coalesced per terminal: at most
+   one every 2 s, naming up to three events and counting the rest.
+   A name with no letter or digit, which would show as `""`, is `Someone`, as is no name. tmux
+   3.2a (Ubuntu 22.04) parses `display-message -c` as a flag with no client; on its usage error
+   the line goes once to the session, to the client tmux picks.
+10. **`state.json` schema 2** holds the grants and tombstones. It is written only while there is
+    one, so an engine from before reads a file with none; one that finds schema 2 runs degraded and
+    never rewrites it (T29). The release manifest keeps `format state 1` (ADR-0005 §8.3): schema 2
+    is written only once a share exists, and the rollback floor reads the schema on disk. Declaring
+    2 would ask every user to consent to a format most machines never write, and refuse every
+    non-interactive update (`curl | sh`, the installer harness's chain and legacy cases).
+    *2026-12-05:* a sharing release also declares `format statereads 2`, the newest schema it
+    reads, and the floor compares the disk with that (ADR-0005 implementation notes §U). Without
+    it, once a share was written, every rollback onto a sharing release was refused, the automatic
+    one after a crash (I-11) too, leaving the machine on the release that failed. Now a rollback
+    from one sharing release to another goes through; one onto a release from before sharing
+    (v0.1.6 and older) is still refused once a share is on disk, since that engine cannot read it;
+    an explicit `--allow-downgrade` onto such a release is refused the same way, the disk read
+    again once the engine is stopped. One bad cell remains: the first sharing release fails its
+    health check after a share was confirmed inside the health window; the crash rollback onto
+    v0.1.6 is refused (v0.1.6 cannot read the share), so the machine stays on the release that
+    failed, and only a forward update to a fixed release recovers it. `statereads` is a
+    format kind, the open set the frozen grammar keeps, so the released updaters (v0.1.4 to
+    v0.1.6, checked on their own code) ignore it and update forward unchanged.
+11. **Grantee kinds:** version 2 has only `user`; `link`, `people` and `public` come with app
+    sharing (phase 1b), in the version that defines them.
+12. **A viewer never sizes the window.** tmux ignores an `ignore-size` client only while an
+    ordinary one is attached (`resize.c`, `ignore_client_size`; the engine's control-mode client
+    does not count), so a viewer alone would size the owner's window to the guest's browser. The
+    view attachment opens its PTY at the window's own size, plus the status lines, never the
+    SYN's, and the SYN reply carries that size (`cols`, `rows`) for the frame to draw at; outside
+    2 to 1000 it is refused. Its resize is dropped (layer 1). One case remains: if the owner
+    resizes the window while a viewer is attached and then leaves, the viewer alone sizes the
+    window back to the size it opened at. *2026-12-05:* left as it is. Ending view attachments
+    when the window's size changes would close it, but the frame does not reopen a stream that
+    ended, so every resize by the owner would disconnect every viewer; that waits for a frame that
+    reopens (or a size message on the stream). `TestS06ViewAtSYNSizePlanted` shows, on the tmux of
+    the test image, that a viewer alone at its SYN's size does resize the window, so the control
+    `TestS06ViewerAloneKeepsWindowSize` checks is a real one.
+13. **Attachment cap.** Of the 8 attachments per terminal (ADR-0004 §4.1.3), guests together may
+    hold at most 6, so the owner can always attach, and one guest at most 2. *2026-12-05:* counted
+    per person (the guest's `sub`) per terminal, not per connection: one guest with three
+    connections took all six guest slots. The cap is checked before any tmux work (hardening,
+    `list-keys`, the window's size), so a refused SYN costs the multiplexer nothing, and again
+    as the attachment is counted.
+14. **Tombstones** live `ShareTombstoneRetention` (minutes) and are pruned, with shares past
+    `not_after`, on every write once CP time is known; the engine writes as soon as one is due, so
+    `state.json` returns to schema 1 when nothing is held. At most 4096 are kept; past that the
+    soonest to expire go first.
+15. **Sharing is dark on a version-1 session.** Unless the session negotiated version 2, the
+    engine refuses every guest permit, `share.grant` and view SYN, and a session that comes back
+    at 1 ends every guest connection, whatever the engine holds. Each new session re-anchors CP
+    time and re-arms every guest lease's expiry on it.
+16. **Guests' history has its own budget**: one capture at a time across all guests, at most one
+    every second, within 16 MB, so guests never queue the owner's history.
+17. **The bindings are checked while anyone views** (2026-12-05). Item 7's check ran only before
+    each view attachment, so a binding added mid-share (the owner sourcing a tmux.conf whose plugin
+    binds `switch-client` at the top level) gave an attached viewer's tmux client session-hopping
+    behind layers 1 and 3. While any view attachment is open, the engine runs the same check every
+    3 s (one `list-keys` for the whole server, whatever the number of viewers). If it fails, or
+    cannot be made, every view attachment ends; its frame shows "viewing ended: a key binding in
+    this terminal could let a viewer act on it" before "[session ended]". A new view attachment is
+    hardened and checked as before, so it is refused while the binding stays. The owner's
+    attachments are untouched (`TestViewGuardEndsViewersOnUnsafeBinding`, real tmux).
 
 ## Appendix A. Sources (read 2026-12-04)
 

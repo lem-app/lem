@@ -114,6 +114,7 @@ type Manager struct {
 	// Program copy (copies.go): one watch per terminal with attachments.
 	cpMu     sync.Mutex
 	copies   map[string]*copyWatch
+	typists  map[string]int // guest "Can type" attachments: no watch while any
 	cpClosed bool
 	cpWG     sync.WaitGroup
 
@@ -130,6 +131,25 @@ type Manager struct {
 	origMu  sync.Mutex
 	origins Origins // SetOrigins; starts as Config.Origins
 
+	shMu          sync.Mutex
+	sharesChanged func() // OnSharesChanged
+
+	// who is each terminal's live attachments (presence, ADR-0010 §7.3),
+	// under attMu: terminal id -> attachment -> who and how.
+	who    map[string]map[uint64]presence
+	whoSeq uint64
+
+	// views is every open view attachment, and viewGuard whether the
+	// guard that checks the bindings while there is one runs (views.go).
+	viewMu    sync.Mutex
+	views     map[*attach.Stream]struct{}
+	viewGuard bool
+
+	// notes is each terminal's join and leave lines waiting to be shown,
+	// under noteMu (announce).
+	noteMu sync.Mutex
+	notes  map[string]*noteQueue
+
 	hooks hooks
 }
 
@@ -142,6 +162,9 @@ type hooks struct {
 	afterAdmitApp    func()                // between admission and registration of an app stream
 	release          func()                // at the start of an attachment's release
 	copied           func(id string)       // after a program copy was handed to a terminal's attachments
+	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
+	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
+	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -164,6 +187,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.Store == nil || cfg.CPNow == nil || cfg.MachineID == "" {
 		return nil, fmt.Errorf("resources: Store, CPNow and MachineID are required")
 	}
+	cfg.Store.SetCPClock(cfg.CPNow)
 	if err := cfg.Origins.validate(); err != nil {
 		return nil, err
 	}
@@ -192,11 +216,15 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		active:    map[string]string{},
 		creating:  map[string]string{},
 		attached:  map[string]int{},
+		who:       map[string]map[uint64]presence{},
+		views:     map[*attach.Stream]struct{}{},
+		notes:     map[string]*noteQueue{},
 		streams:   map[string]map[*liveStream]struct{}{},
 		trans:     map[string]*http.Transport{},
 		gone:      map[string]bool{},
 		seenOpens: map[string]bool{},
 		copies:    map[string]*copyWatch{},
+		typists:   map[string]int{},
 		changes:   make(chan struct{}, 1),
 		kick:      make(chan struct{}, 1),
 		adopt:     cfg.Opened.Lost,
@@ -261,7 +289,34 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-m.kick:
 		}
 		m.Reconcile(ctx)
+		m.pruneExpiredShares()
 	}
+}
+
+// pruneExpiredShares writes the state once a share or tombstone it holds
+// has passed its not_after, so that the write drops it (Store.Update,
+// State.PruneExpired) with no other change to wait for.
+func (m *Manager) pruneExpiredShares() {
+	now, ok := m.cfg.CPNow()
+	st := m.cfg.Store.Snapshot()
+	if !ok || st == nil {
+		return
+	}
+	due := false
+	for _, s := range st.Shares {
+		due = due || !s.NotAfter.After(now)
+	}
+	for _, t := range st.ShareTombstones {
+		due = due || !t.NotAfter.After(now)
+	}
+	if !due {
+		return
+	}
+	if err := m.cfg.Store.Update(func(*state.State) error { return nil }); err != nil {
+		log.Printf("resources: prune expired shares: %v", err)
+		return
+	}
+	m.notify()
 }
 
 // Changes fires (debounced) when the inventory changed; send Snapshot.
@@ -304,13 +359,17 @@ func (m *Manager) update(fn func(*state.State) error) error {
 	if m.isClosed() {
 		return errClosed
 	}
-	changed := false
+	changed, sharesChanged := false, false
 	err := m.cfg.Store.Update(func(st *state.State) error {
-		before := m.items(st)
+		before, beforeShares := m.items(st), append([]state.Share(nil), st.Shares...)
 		if err := fn(st); err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(before, m.items(st)) {
+		// Store.Update prunes the shares of an ended resource after fn;
+		// do it here too, so that this write's comparison sees it.
+		st.PruneShares()
+		sharesChanged = !reflect.DeepEqual(beforeShares, append([]state.Share(nil), st.Shares...))
+		if sharesChanged || !reflect.DeepEqual(before, m.items(st)) {
 			st.InventorySeq++
 			changed = true
 		}
@@ -318,6 +377,9 @@ func (m *Manager) update(fn func(*state.State) error) error {
 	})
 	if err == nil && changed {
 		m.notify()
+	}
+	if err == nil && sharesChanged {
+		m.sharesDidChange()
 	}
 	return err
 }

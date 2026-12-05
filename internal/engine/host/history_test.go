@@ -593,3 +593,56 @@ func TestHistoryRefused(t *testing.T) {
 		t.Fatal("SECURE: a refused request read the history")
 	}
 }
+
+// Review finding 8 (#190): guests' history comes from its own pool. Guests
+// whose reads hang hold the one guest slot; the owner's history still
+// answers at once, and a second guest waits.
+func TestGuestHistoryOwnPool(t *testing.T) {
+	guestConn := func(ts TerminalStream) (*terminalHandler, *unitStream) {
+		s := newUnitStream()
+		hc := unitConn(&unitResources{term: ts})
+		hc.asGuest = true
+		h := &terminalHandler{hc: hc, ref: protocol.Ref{Kind: "terminal", ID: "trm_x"}}
+		if err := h.OnSYN(s, []byte(`{"type":"terminal","resource":"trm_x","mode":"control","cols":80,"rows":24}`), false); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = h.OnFIN(s, nil)
+			_ = ts.Close()
+		})
+		return h, s
+	}
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	var hung []*historyTerminal
+	for range cap(historySlots) + 1 {
+		g := newHistoryTerminal("guest\n")
+		g.hold = hold
+		hung = append(hung, g)
+		h, _ := guestConn(g)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for hung[0].calls.Load()+hung[1].calls.Load()+hung[2].calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	own := newHistoryTerminal("owner\n")
+	h, s := histConn(t, own)
+	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+	if a := answers(t, s, 1, false); a[0].Flags&wire.HistoryUnavailable != 0 {
+		t.Fatalf("SECURE: the owner's history behind hung guests: %+v", a[0])
+	}
+	// Past two guest turns, still one guest read: the others wait for the
+	// guests' one slot.
+	time.Sleep(2*guestHistoryEngineGap + 200*time.Millisecond)
+	var reads int64
+	for _, g := range hung {
+		reads += g.calls.Load()
+	}
+	if reads != 1 {
+		t.Fatalf("SECURE: %d guest reads at once, over the guests' one slot", reads)
+	}
+	if guestHistoryHeld.Load() != 0 || historyHeld.Load() == 0 {
+		t.Fatalf("held: guests %d, owner %d", guestHistoryHeld.Load(), historyHeld.Load())
+	}
+}

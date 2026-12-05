@@ -192,11 +192,12 @@ func TestT22NoResourceNoHandler(t *testing.T) {
 	}
 }
 
-func TestViewModeUnsupported(t *testing.T) {
+// A mode other than control and view is refused before admission.
+func TestUnknownAttachModeUnsupported(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	_, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachView, 80, 24)
+	_, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachMode("admin"), 80, 24)
 	if resource.CodeOf(err) != resource.ErrUnsupported {
-		t.Fatalf("view: %v", err)
+		t.Fatalf("mode admin: %v", err)
 	}
 }

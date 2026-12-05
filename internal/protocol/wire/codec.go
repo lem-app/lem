@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/lem-app/lem/internal/protocol"
@@ -44,9 +45,23 @@ const (
 	ChanOperation = "operation"
 )
 
-// Version is the one negotiated version of every enveloped channel; a
-// message with any other v is refused (control: close 4002).
+// Version is the first version of every enveloped channel, and the only
+// one of the signaling and frame channels: a message with a v the channel
+// does not define is refused (control: close 4002).
 const Version = 1
+
+// The control channel's versions (catalogue, "Versions and upgrades"):
+// hello lists those the engine speaks, hello_ack names the one chosen, and
+// after it both ends send only that version's types and members, with v
+// equal to it. auth.*, hello and hello_ack are frozen at 1.
+const (
+	// VersionSharing adds sharing between Lem users (ADR-0010 §6.2): the
+	// share.grant operation, policy.revoke grants, the inventory's grants
+	// and attached_by, and guest permits (pv 2, terminal.view).
+	VersionSharing = 2
+	// MaxVersion is the newest control-channel version this code defines.
+	MaxVersion = VersionSharing
+)
 
 // Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
 // signaling channel has its own four (Signaling* below, and its table in
@@ -151,6 +166,7 @@ func init() {
 		{"terminal.create", TerminalCreate{}}, {"terminal.stop", TerminalStop{}},
 		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}},
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
+		{"share.grant", ShareGrant{}},
 	} {
 		reg(ChanOperation, r.name, r.v)
 	}
@@ -185,7 +201,7 @@ func Validate(channel, name string, raw []byte) (string, error) {
 		if err != nil {
 			return "", errAt(name, "%v", err)
 		}
-		return name, theSchema.checkMessage(nil, m, doc, name)
+		return name, theSchema.checkMessage(nil, m, doc, name, MaxVersion)
 	}
 	if name != "" {
 		return "", errAt(channel, "enveloped channel: the message names itself")
@@ -208,8 +224,20 @@ func Validate(channel, name string, raw []byte) (string, error) {
 	if m.MaxBytes > 0 && len(raw) > m.MaxBytes {
 		return "", errAt(disc, "message of %d bytes over the %d cap", len(raw), m.MaxBytes)
 	}
+	// v, if well-formed, gates the members of later versions; the envelope's
+	// own spec refuses a v the channel does not define. A frozen message is
+	// always version 1.
+	v := MaxVersion
+	if raw, ok := doc["v"]; ok {
+		if n, err := strconv.Atoi(string(raw)); err == nil && canonicalUint.Match(raw) {
+			v = n
+		}
+	}
+	if m.Frozen && v != Version {
+		return "", errAt(disc+".v", "frozen at version 1")
+	}
 	base := append([]Field{{Name: c.Discriminator, Spec: &Spec{Type: "string", MinLen: 1}}}, c.Envelope...)
-	return disc, theSchema.checkMessage(base, m, doc, disc)
+	return disc, theSchema.checkMessage(base, m, doc, disc, v)
 }
 
 // Decode validates raw and decodes it into the message's Go type, returned
@@ -304,6 +332,7 @@ func (*AppCreate) UnmarshalJSON([]byte) error                  { return ErrUseDe
 func (*AppDelete) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*TerminalRename) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*AppRename) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
+func (*ShareGrant) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 
 // The ICE rule of the contract: every candidate belongs to the single data
 // m-line of the offer (BUNDLE, one data channel section).
@@ -314,8 +343,14 @@ const (
 
 // Encode fills the envelope (v and the discriminator) of msg, a message
 // value or pointer of a registered type, marshals it and validates the
-// result: a sender cannot emit what a receiver would refuse.
-func Encode(channel string, msg any) ([]byte, error) {
+// result: a sender cannot emit what a receiver would refuse. v is Version;
+// EncodeV sends another of the control channel's.
+func Encode(channel string, msg any) ([]byte, error) { return EncodeV(channel, Version, msg) }
+
+// EncodeV is Encode with envelope v set to version: the version a control
+// session negotiated, for every message after hello_ack. A frozen message
+// is always sent as version 1.
+func EncodeV(channel string, version int, msg any) ([]byte, error) {
 	rv := reflect.ValueOf(msg)
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
@@ -329,6 +364,13 @@ func Encode(channel string, msg any) ([]byte, error) {
 	switch e := cp.Addr().Interface().(type) {
 	case envelopeSetter:
 		e.setEnvelope(name)
+	}
+	if e, ok := cp.Addr().Interface().(versionSetter); ok && version != Version {
+		if c, _ := theSchema.Channel(channel); c != nil {
+			if m, _ := c.Message(name); m != nil && !m.Frozen {
+				e.setVersion(version)
+			}
+		}
 	}
 	if c, _ := theSchema.Channel(channel); c.Discriminator == "" {
 		if m, _ := c.Message(name); m.Empty {
@@ -349,7 +391,44 @@ func Encode(channel string, msg any) ([]byte, error) {
 	return b, nil
 }
 
+// CheckVersion checks the v of a decoded control-channel message against
+// its session: a frozen message (auth.*, hello, hello_ack) and every
+// message before hello_ack are version 1; after hello_ack, every other
+// message is the negotiated version (0 means not negotiated yet). Validate
+// only knows the versions the channel defines; this knows the session's,
+// and anything else is a protocol violation (4002).
+func CheckVersion(msg any, negotiated int) error {
+	rv := reflect.ValueOf(msg)
+	if rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+	name, ok := names[key{ChanControl, rv.Type().Name()}]
+	if !ok {
+		return fmt.Errorf("wire: %s is not a control message", rv.Type().Name())
+	}
+	f := rv.FieldByName("Envelope")
+	if !f.IsValid() {
+		return fmt.Errorf("wire: %s has no envelope", name)
+	}
+	env, ok := f.Interface().(Envelope)
+	if !ok {
+		return fmt.Errorf("wire: %s has no envelope", name)
+	}
+	want := negotiated
+	if m, _ := theSchema.channels[ChanControl].Message(name); m.Frozen || want == 0 {
+		want = Version
+	}
+	if env.V != want {
+		return errAt(name+".v", "version %d on a version %d session", env.V, want)
+	}
+	return nil
+}
+
 type envelopeSetter interface{ setEnvelope(name string) }
+
+type versionSetter interface{ setVersion(v int) }
+
+func (e *Envelope) setVersion(v int) { e.V = v }
 
 func (e *Envelope) setEnvelope(name string)      { e.V, e.Type = Version, name }
 func (e *FrameEnvelope) setEnvelope(name string) { e.V, e.T = Version, name }
@@ -360,6 +439,7 @@ func (d *AppCreate) setEnvelope(string)      { d.Kind = "app.create" }
 func (d *AppDelete) setEnvelope(string)      { d.Kind = "app.delete" }
 func (d *TerminalRename) setEnvelope(string) { d.Kind = "terminal.rename" }
 func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
+func (d *ShareGrant) setEnvelope(string)     { d.Kind = "share.grant" }
 
 // NewProblem returns the problem body for a code. Title and status are
 // fixed by code, so an unknown resource and one the caller may not see get

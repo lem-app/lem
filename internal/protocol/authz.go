@@ -54,6 +54,14 @@ const (
 	ActAppDelete      Action = "app.delete"
 	ActAppRename      Action = "app.rename"
 	ActAppOpen        Action = "app.open"
+	// ActTerminalView is a guest's read-only attachment (ADR-0010 §6.2):
+	// only in a guest permit (pv 2), and it admits only a SYN of mode
+	// "view".
+	ActTerminalView Action = "terminal.view"
+	// ActShareGrant is the owner's share.grant operation (ADR-0010 §6.2):
+	// the only operation that adds or widens access. Target: the shared
+	// resource.
+	ActShareGrant Action = "share.grant"
 )
 
 // Scope is one resource and the actions allowed on it.
@@ -71,7 +79,11 @@ type Scope struct {
 // the permit's exp plus the clock tolerance. Liveness is decided by
 // Lease.Grant's bool, not by comparing NotAfter with time.Now.
 type Grant struct {
-	PermitID    string
+	PermitID string
+	// Via is the share (grt) a guest permit was admitted through, "" for
+	// the owner's own permits (ADR-0010 §6.2). Every consumer that admits
+	// a non-owner re-checks it against the engine's share list.
+	Via         string
 	Principal   Principal
 	Machine     string
 	Scopes      []Scope

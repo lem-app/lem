@@ -341,8 +341,22 @@ function checkMembers(contract, fields, optional, v, path) {
             if (optional.includes(k)) continue;
             fail(`${path}.${k}`, 'missing');
         }
+        // A member of a later version than the message's (schema since).
+        if (spec !== null && typeof spec === 'object' && spec.since !== undefined &&
+            contract.version !== undefined && spec.since > contract.version) {
+            fail(`${path}.${k}`, `a member of version ${spec.since}`);
+        }
         check(contract, spec, v[k], `${path}.${k}`);
     }
+}
+
+// The version a message's members are checked against: its envelope v
+// when that is an integer (the envelope's own spec refuses one the channel
+// does not define), else no gating. The contract is wrapped, not changed.
+function versioned(contract, value) {
+    const v = Object.prototype.hasOwnProperty.call(value, 'v') ? value.v : undefined;
+    // The contract is frozen: its version is shadowed, not assigned.
+    return Object.create(contract, { version: { value: Number.isInteger(v) ? v : undefined } });
 }
 
 /**
@@ -367,9 +381,12 @@ export function validate(contract, channel, name, value) {
     if (typeof t !== 'string' || t === '') fail(`${channel}.${d}`, 'missing or not a string');
     if (!Object.prototype.hasOwnProperty.call(c.messages, t)) fail(`${channel}.${d}`, `unknown message type ${JSON.stringify(t)}`);
     const m = c.messages[t];
+    const ctx = versioned(contract, value);
+    // auth.*, hello and hello_ack are always version 1 (schema frozen).
+    if (m.frozen && ctx.version !== undefined && ctx.version !== 1) fail(`${t}.v`, 'frozen at version 1');
     const base = Object.assign(Object.create(null), { [d]: { type: 'string', min_len: 1 } });
     for (const [k, s] of Object.entries(c.envelope.members)) if (k !== d) base[k] = s;
-    checkMessage(contract, base, m, value, t);
+    checkMessage(ctx, base, m, value, t);
     return t;
 }
 

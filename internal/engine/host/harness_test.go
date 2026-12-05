@@ -38,6 +38,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -150,6 +151,7 @@ func (c *fakeClock) fire() {
 type openCall struct {
 	ref  protocol.Ref
 	kind string
+	mode AttachMode
 	cols uint16
 	rows uint16
 }
@@ -176,6 +178,12 @@ type fakeResources struct {
 	up        *fakeUpstreamServer
 	resizes   [][2]uint16
 	originErr error // what SetOrigins answers, as the resource side refusing hello_ack's configuration
+	// The share list (Sharer), and what the snapshot reports for v2.
+	shares        map[string]protocol.Share
+	revokedShares []string
+	sharesChanged func()
+	grants        []wire.ShareItem
+	attached      []wire.Attachment
 }
 
 func newFakeResources(t *testing.T) *fakeResources {
@@ -186,6 +194,7 @@ func newFakeResources(t *testing.T) *fakeResources {
 			{Kind: protocol.KindApp, ID: appA}:      true,
 		},
 		stateID: rand16(),
+		shares:  map[string]protocol.Share{},
 		changed: make(chan struct{}, 1),
 		opsDone: make(chan protocol.VerifiedOperation, 16),
 		up:      newFakeUpstreamServer(t),
@@ -201,7 +210,47 @@ func (r *fakeResources) Hello(context.Context) HelloInfo {
 func (r *fakeResources) Snapshot() (Inventory, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...)}, true
+	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),
+		Grants: append([]wire.ShareItem(nil), r.grants...), AttachedBy: append([]wire.Attachment(nil), r.attached...)}, true
+}
+
+func (r *fakeResources) Share(id string) (protocol.Share, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.shares[id]
+	return s, ok
+}
+
+func (r *fakeResources) RevokeShares(ids []string, _ time.Time) error {
+	r.mu.Lock()
+	for _, id := range ids {
+		delete(r.shares, id)
+	}
+	r.revokedShares = append(r.revokedShares, ids...)
+	f := r.sharesChanged
+	r.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return nil
+}
+
+func (r *fakeResources) OnSharesChanged(f func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sharesChanged = f
+}
+
+// setShare adds or replaces a share and tells the verifier, as a
+// share.grant's write would.
+func (r *fakeResources) setShare(s protocol.Share) {
+	r.mu.Lock()
+	r.shares[s.ID] = s
+	f := r.sharesChanged
+	r.mu.Unlock()
+	if f != nil {
+		f()
+	}
 }
 
 func (r *fakeResources) Changed() <-chan struct{} { return r.changed }
@@ -229,13 +278,15 @@ func (r *fakeResources) PolicyRevoke(epoch uint64, ids []string, cpNow time.Time
 	return r.store.Revoke(epoch, ids, cpNow)
 }
 
-func (r *fakeResources) OpenTerminalStream(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16, copies bool) (TerminalStream, error) {
+func (r *fakeResources) OpenTerminalStream(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies bool) (TerminalStream, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.opens = append(r.opens, openCall{ref: ref, kind: "terminal", cols: cols, rows: rows})
-	if r.openErr != nil {
-		return nil, r.openErr
+	r.opens = append(r.opens, openCall{ref: ref, kind: "terminal", mode: mode, cols: cols, rows: rows})
+	openErr := r.openErr
+	r.mu.Unlock()
+	if openErr != nil {
+		return nil, openErr
 	}
+	// Not under r.mu: a guest lease's Grant reads the share list (Share).
 	if _, live := l.Grant(); !live {
 		return nil, resource.NotFound()
 	}
@@ -252,10 +303,11 @@ func (r *fakeResources) OpenTerminalStream(_ context.Context, l *protocol.Connec
 
 func (r *fakeResources) OpenAppStream(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.opens = append(r.opens, openCall{ref: ref, kind: "app"})
-	if r.openErr != nil {
-		return nil, r.openErr
+	openErr := r.openErr
+	r.mu.Unlock()
+	if openErr != nil {
+		return nil, openErr
 	}
 	if _, live := l.Grant(); !live {
 		return nil, resource.NotFound()
@@ -460,9 +512,10 @@ type fakeCP struct {
 	epoch          uint64
 	serverSkew     time.Duration
 	helloAckProto  int
-	authClose      int  // close with this code instead of auth.ok
-	authDisconnect int  // the disconnect message's code before that close (default authClose)
-	dropAck        bool // drop the next ack and close the socket
+	hello          *wire.Hello // the last hello the engine sent
+	authClose      int         // close with this code instead of auth.ok
+	authDisconnect int         // the disconnect message's code before that close (default authClose)
+	dropAck        bool        // drop the next ack and close the socket
 	onAck          func(next []byte)
 	rotateAnchors  bool // a fresh anchor key and kid for every session
 	dials          atomic.Int32
@@ -503,6 +556,7 @@ type cpSession struct {
 	closed  chan struct{}
 	code    atomic.Int32 // the engine's close code
 	reading atomic.Bool  // the reader goroutine owns reads
+	proto   atomic.Int32 // the session's version once hello_ack is sent
 }
 
 func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
@@ -616,13 +670,15 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		return false
 	}
 	cp.mu.Lock()
+	cp.hello = hello
 	proto, skew, epoch := cp.helloAckProto, cp.serverSkew, cp.epoch
 	cp.mu.Unlock()
 	if proto == 0 {
 		proto = 1
 	}
 	s.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: time.Now().Add(skew).UnixMilli(), PolicyEpoch: epoch, OriginSuffix: "u.lem.test"})
-	if proto != 1 {
+	s.proto.Store(int32(proto))
+	if !slices.Contains(hello.Proto, proto) {
 		for {
 			if _, err := s.read(); err != nil {
 				var ce *websocket.CloseError
@@ -655,12 +711,20 @@ func (s *cpSession) reader() {
 			s.cp.t.Errorf("fake CP: the engine sent a message the contract refuses: %v: %s", err, b)
 			continue
 		}
+		if err := wire.CheckVersion(v, int(s.proto.Load())); err != nil {
+			s.cp.t.Errorf("fake CP: the engine sent a message of another version: %v: %s", err, b)
+			continue
+		}
 		s.in <- v
 	}
 }
 
 func (s *cpSession) send(msg any) {
-	b, err := wire.Encode(wire.ChanControl, msg)
+	v := int(s.proto.Load())
+	if v == 0 {
+		v = wire.Version
+	}
+	b, err := wire.EncodeV(wire.ChanControl, v, msg)
 	if err != nil {
 		s.cp.t.Errorf("fake CP: encode %T: %v", msg, err)
 		return

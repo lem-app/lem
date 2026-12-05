@@ -93,6 +93,16 @@ type synReply struct {
 	Scroll  bool `json:"scroll,omitempty"`
 	History bool `json:"history,omitempty"`
 	Copy    bool `json:"copy,omitempty"`
+	// Cols and Rows, on a view stream, are the size the attachment opened
+	// at (the window's, never the SYN's), for the frame to draw at.
+	Cols uint16 `json:"cols,omitempty"`
+	Rows uint16 `json:"rows,omitempty"`
+}
+
+// terminalSizer is a TerminalStream that knows its PTY's size at open
+// (resources.TerminalStream does).
+type terminalSizer interface {
+	Size() (cols, rows uint16)
 }
 
 func (r synReply) bytes() []byte {
@@ -125,8 +135,9 @@ func reset(s streamtype.Stream, r *session.Refusal) {
 // ---- terminal ----------------------------------------------------------------
 
 type terminalHandler struct {
-	hc  *hostConn
-	ref protocol.Ref
+	hc   *hostConn
+	ref  protocol.Ref
+	mode AttachMode // the SYN's, as admitted (router.go)
 
 	mu   sync.Mutex
 	ts   TerminalStream
@@ -173,22 +184,29 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return uint16(n)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, clamp(syn.Cols), clamp(syn.Rows), copies)
+	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, h.mode, clamp(syn.Cols), clamp(syn.Rows), copies)
 	cancel()
 	if err != nil {
 		return refusalFor(err)
 	}
 	var reply synReply
 	var hist *historyServer
-	if _, ok := ts.(terminalScroller); ok {
+	if _, ok := ts.(terminalScroller); ok && h.mode != AttachView {
 		reply.Scroll = true
+	}
+	// History (tag 6) only reads (capture-pane): a viewer may read the
+	// scrollback too (ADR-0010 §7.1, "including its scrollback").
+	if _, ok := ts.(terminalScroller); ok {
 		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
 			reply.History = true
-			hist = newHistoryServer(hi, s)
+			hist = newHistoryServer(hi, s, h.hc.guest())
 		}
 	}
 	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
 		reply.Copy = true
+	}
+	if sz, ok := ts.(terminalSizer); ok && h.mode == AttachView {
+		reply.Cols, reply.Rows = sz.Size()
 	}
 	h.mu.Lock()
 	h.ts = ts
@@ -255,6 +273,14 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	ts := h.stream()
 	if ts == nil || len(p) == 0 {
 		return nil
+	}
+	if h.mode == AttachView && !h.hc.a.cfg.hooks.noViewFilter {
+		// Layer 3 of three (ADR-0010 §7.2): on a view stream only history,
+		// which reads, passes; input, signals, resize, scroll and any tag
+		// added later are dropped here, whatever the layers below do.
+		if p[0] != wire.TagHistory {
+			return nil
+		}
 	}
 	switch p[0] {
 	case tagStdin:

@@ -21,14 +21,14 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [signaling](#signaling) | 10 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 28 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 15 | 80 KiB | `v: 1` in every message |
-| [operation](#operation) | 6 | 16 KiB | the carrying channel's |
-| **total** | **81** | | |
+| [operation](#operation) | 7 | 16 KiB | the carrying channel's |
+| **total** | **82** | | |
 
 ## control
 
 Engine ↔ control plane control channel. WSS /v1/engine/control; the engine dials with full TLS validation. Defined by ADR-0002 §7.1; ADR-0004 §9. Cap: 256 KiB per message.
 
-Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's own members.
+Envelope: `type` (the message name), `v` integer 1..2, `id` `ulid`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
@@ -40,11 +40,11 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | `engine.notice` | engine→cp | the engine detected something the owner should see; cp_clock_regression: a re-anchor moved CP time back by value ms, more than the 30 s tolerance (ADR-0002 §7.3) | `code` `"cp_clock_regression"`; `value` `u53` | — | ADR-0002 §7.3 (ruling A1) |
 | `continuity.ack` | engine→cp | after continuity_next is persisted (fsync, rename, directory fsync); the CP routes nothing before it | none | — | ADR-0002 §7.1 step 6 |
 | `heartbeat` | both | keepalive | `ts` `unix_ms` | — | ADR-0004 §9 |
-| `inventory.snapshot` | engine→cp | after hello and whenever the reconciler sees a change (debounced 1 s); replaces the CP's view, never deletes | `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000) | — | ADR-0004 §8, §9 |
+| `inventory.snapshot` | engine→cp | after hello and whenever the reconciler sees a change (debounced 1 s); replaces the CP's view, never deletes. From v2 (sharing): grants is the engine's share list, the authority for who may connect (absent: none); attached_by is who is attached to each terminal now and how, the owner included (presence; absent: no one). It is a top-level list, not a member of each terminal item, because a list of objects there would nest five levels deep | `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000); `grants?` array of {id: `share_id`, resource: `resource_id`, grantee: `share_grantee`, role: `share_role`, not_after: `unix_ms`} (0..256), from v2; `attached_by?` array of {resource: `terminal_id`, sub: `str16`, mode: `"control"` \| `"view"`} (0..1024), from v2 | — | ADR-0004 §8, §9; ADR-0010 §6.2, §7.3 |
 | `inventory.ack` | cp→engine | after a snapshot is stored; carries seq and nothing else | `seq` `u53` | — | ADR-0004 §6.3, §9 |
 | `operation.request` | cp→engine | the owner asked for an operation; request is base64url of the exact operation document bytes the CP hashed into the permit's rqh | `request` string base64url 2..21846 B; `permit` `permit` | — | ADR-0004 §9; ADR-0002 §8.2 |
 | `operation.result` | engine→cp | on accept (queued/running) and on finish; also not_found for a refused request. request_id echoes the operation.request envelope id, so a refusal before the key is known is still correlated; reason is the §8.3 audit code of a refused permit or document and is never relayed | `request_id` `ulid`; `key?` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`; `reason?` `audit_reason` | — | ADR-0004 §9; ADR-0002 §8.3 |
-| `policy.revoke` | cp→engine | a revocation event (ADR-0002 §10 table); epoch only ever raises policy_epoch_max | `epoch` `u53`; `permit_ids` array of `id16` (0..1000) | — | ADR-0004 §9; ADR-0002 §10 |
+| `policy.revoke` | cp→engine | a revocation event (ADR-0002 §10 table); epoch only ever raises policy_epoch_max. From v2 (sharing): grants are shares the engine deletes, keeping each ID as a tombstone for 180 s of CP time so it is never added again, and closing every connection admitted under them (stop sharing, leave, block, account disabled, reconciliation) | `epoch` `u53`; `permit_ids` array of `id16` (0..1000); `grants?` array of `share_id` (0..1000), from v2 | — | ADR-0004 §9; ADR-0002 §10; ADR-0010 §6.2 |
 | `lease.extend` | cp→engine | every 120 s while the connection's own user, session and opening signaling socket are valid | `cid` `id16` | — | ADR-0002 §10 |
 | `connection.request` | cp→engine | a browser opened a connection (signaling connection.open); the only connection entry | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers` | 16 KiB | ADR-0002 §9 |
 | `connection.offer` | engine→cp | after the §8.3 checks pass; hp is Ed25519(M_host) | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — | ADR-0002 §9 |
@@ -149,6 +149,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `app.delete` | browser→engine | remove an app route | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
 | `terminal.rename` | browser→engine | rename a terminal in any state it is listed in (a stopped or exited one keeps a name); only its label and updated_at change: its session, streams and origin (derived from IDs) are untouched. A label another terminal on the machine holds is refused name_taken; the terminal's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
 | `app.rename` | browser→engine | rename an app; only its label and updated_at change: its route, origin (derived from IDs) and open connections are untouched. A label another app on the machine holds is refused name_taken; the app's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
+| `share.grant` | cp→engine | the owner confirmed a share, after a fresh re-authentication (ADR-0010 §5.2, §6.2): the only operation that adds or widens access, and the owner's alone. The CP builds the document from the share it holds; the engine adds the share to its own list, or, for the same grant_id with the same grantee, resource and role, sets its new not_after (renew or shorten) and closes every connection the new value no longer admits. Any other change is a new share. Refused: a grantee who is the owner, a resource that does not exist or is not active, a role of another kind than the target, a grant_id that was revoked (a tombstone) or names another grantee, resource or role, not_after not after now or past the role's longest (terminal.typist 30 days, others 90 days, CP time). display is the grantee's name for the one-line notice in the terminal. Only an engine whose session negotiated v2 is sent one | `key` `str16`; `target` `resource_ref`; `args` {grant_id: `share_id`, grantee: `share_grantee`, role: `share_role`, not_after: `unix_ms`, display?: string text 1..128 B} | — | ADR-0010 §6.2, §6.3, §8.2 |
 
 ## Types
 
@@ -183,6 +184,9 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `resource_id` | string `^(trm\\|app)_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `resource_ref` | one of {kind: `"terminal"`, id: `terminal_id`} \\| {kind: `"app"`, id: `app_id`} |
 | `sdp` | string `^[\x20-\x7e\r\n]+$` 0..65536 B. printable ASCII, CR and LF only |
+| `share_grantee` | {kind: `"user"`, sub: `str16`}. a Lem user, by user ID (ADR-0010 §5.1); publishing's grantee kinds come with its own version |
+| `share_id` | string `^shr_[0-7][0-9A-HJKMNP-TV-Z]{25}$`. a share (ADR-0010 §5.1): shr_ and a ULID |
+| `share_role` | `"terminal.viewer"` \\| `"terminal.typist"` \\| `"app.user"`. a share's role (ADR-0010 §2): Can view, Can type, Can use |
 | `str16` | string `^[\x21-\x7e]{1,255}$`. 1-255 printable ASCII, the ADR-0002 §5 str16 grammar (machine, user, tenant, enrollment IDs, kid, opk) |
 | `target` | one of {kind: `"terminal"`, id: `terminal_id`} \\| {kind: `"app"`, id: `app_id`} \\| {kind: `"machine"`, id: `str16`}. a resource, or the machine itself for *.create |
 | `terminal_id` | string `^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
@@ -260,8 +264,13 @@ engines upgrade apart from the CP. The dashboard and frames are served by the CP
 - No common version: the CP closes with 4003 instead of sending `hello_ack`. An engine given a
   `hello_ack.proto` it did not list also closes with 4003. Neither reconnects faster than the normal
   backoff.
-- A change is a new version. Additive changes go through `hello.capabilities` and a new version
-  number, never through tolerated unknown members.
+- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.
+  A member marked "from vN" exists only in messages of version N and later: in an earlier one it is
+  refused like an unknown member, so an end never sends it on a session that did not choose N.
+- The versions: **1**, everything not marked otherwise; **2**, sharing between Lem users (ADR-0010
+  §6.2): `policy.revoke.grants`, `inventory.snapshot.grants` and `attached_by`, the `share.grant`
+  operation and guest permits (`pv` 2, `grt`, `terminal.view`), which the CP sends and mints only on
+  a session that chose 2.
 
 ## Routing rules (control plane)
 
@@ -339,7 +348,10 @@ takes them; any other value is refused `invalid_argument`; an engine without pro
 older) ignores the member. The engine's SYN reply says what it takes beyond tags 0 to 4:
 `{"scroll":true}` tag 5, `"history":true` tag 6, `"copy":true` it carries program copies (an OSC 52
 set in tag 1, ADR-0003 §7), whatever this attachment asked; an engine that takes none replies empty
-(v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). DAT payloads start with a
+(v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). `"mode":"view"` (control
+version 2, ADR-0010 §7.2) is a read-only attachment: the engine drops tags 0 and 4 and takes no
+tag 5; it opens the attachment at the window's own size, never the SYN's, and its reply carries that
+size, `"cols","rows"`, for the frame to draw at. DAT payloads start with a
 tag byte; integers are little-endian.
 
 | Tag | Direction | Payload |

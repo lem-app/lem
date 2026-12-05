@@ -93,6 +93,16 @@ type hostConn struct {
 	resourceID  string // the resource whose budget this connection holds (newSession)
 	closed      bool
 	early       bool // the peer sent before session.hello: closing
+
+	// asGuest makes a test's connection, which has no lease, a guest's.
+	asGuest bool
+}
+
+// guest reports whether the connection is a guest's: its lease is through
+// a share (Grant.Via).
+func (hc *hostConn) guest() bool {
+	g, _ := hc.lease.Grant()
+	return hc.asGuest || g.Via != ""
 }
 
 // onConnectionRequest is ADR-0002 §9 on the host, up to the offer. The

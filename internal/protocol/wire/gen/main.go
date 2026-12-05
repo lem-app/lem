@@ -108,7 +108,11 @@ func generate() (map[string][]byte, error) {
 				return nil, fmt.Errorf("no example for %s/%s", c.Name, m.Name)
 			}
 			for i, e := range list {
-				b, err := wire.Encode(c.Name, e.v)
+				version := e.version
+				if version == 0 {
+					version = wire.Version
+				}
+				b, err := wire.EncodeV(c.Name, version, e.v)
 				if err != nil {
 					return nil, fmt.Errorf("%s/%s example %d: %w", c.Name, m.Name, i, err)
 				}
@@ -406,10 +410,14 @@ func derivedRejects(c *wire.Channel, m *wire.Message, ok []byte) ([]Case, error)
 		add("case-folded-duplicate", render(append(append([]kv(nil), ms...), kv{strings.ToUpper(f.k[:1]) + f.k[1:], f.v})),
 			"a member duplicated under ASCII case folding")
 	}
+	other := "2" // a version the channel does not define
+	if c.Name == wire.ChanControl {
+		other = fmt.Sprint(wire.MaxVersion + 1)
+	}
 	for i, f := range ms {
 		if f.k == "v" {
 			bad := append([]kv(nil), ms...)
-			bad[i] = kv{"v", json.RawMessage("2")}
+			bad[i] = kv{"v", json.RawMessage(other)}
 			add("other-version", render(bad), "one version per channel")
 		}
 	}
@@ -442,6 +450,8 @@ const (
 	userID    = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB"
 	tenantID  = "t_01JDX5Q0Z8K3M4N5P6R7S8T9CD"
 	termID    = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW"
+	shareID   = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS"
+	guestID   = "u_01JDX5Q0Z8K3M4N5P6R7S8T9GB"
 	appID     = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX"
 	opID      = "op_01JDX5Q0Z8K3M4N5P6R7S8T9QP"
 	cpOrigin  = "https://app.lem.example"
@@ -471,9 +481,13 @@ func uid(n uint32) *wire.ListenerUID { return &wire.ListenerUID{UID: n} }
 type example struct {
 	id, note string
 	v        any
+	version  int // the control channel's v; 0 is wire.Version
 }
 
 func ex(id string, v any) example { return example{id: id, v: v} }
+
+// exV is an example of a later control-channel version.
+func exV(version int, id string, v any) example { return example{id: id, v: v, version: version} }
 
 // The workspace examples: none stored, and a split with a terminal and two
 // tabs of one app, the second app tab in the right pane.
@@ -528,12 +542,15 @@ func examples() map[string][]example {
 		},
 		"control/hello_ack": {ex("ok", wire.HelloAck{Envelope: env(), Proto: 1, ServerTime: now, PolicyEpoch: 4, OriginSuffix: "u.lem.test"}),
 			ex("with-port", wire.HelloAck{Envelope: env(), Proto: 1, ServerTime: now, PolicyEpoch: 4, OriginSuffix: "u.lem.localhost", OriginPort: 8443})},
-		"control/engine.notice":      {{id: "clock-regression", note: "CP time moved back an hour at re-anchoring", v: wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: 3600000}}},
-		"control/continuity.ack":     {ex("ok", wire.ContinuityAck{Envelope: env()})},
-		"control/heartbeat":          {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
-		"control/inventory.snapshot": {ex("ok", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 8, Resources: []wire.InventoryItem{termItem, exited, appItem}}), ex("empty", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 9, Resources: []wire.InventoryItem{}})},
-		"control/inventory.ack":      {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
-		"control/operation.request":  {ex("ok", wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(opDoc)), Permit: permit})},
+		"control/engine.notice":  {{id: "clock-regression", note: "CP time moved back an hour at re-anchoring", v: wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: 3600000}}},
+		"control/continuity.ack": {ex("ok", wire.ContinuityAck{Envelope: env()})},
+		"control/heartbeat":      {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
+		"control/inventory.snapshot": {ex("ok", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 8, Resources: []wire.InventoryItem{termItem, exited, appItem}}), ex("empty", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 9, Resources: []wire.InventoryItem{}}),
+			exV(wire.VersionSharing, "shares-v2", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 10, Resources: []wire.InventoryItem{termItem},
+				Grants:     []wire.ShareItem{{ID: shareID, Resource: termID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}},
+				AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: termID, Sub: guestID, Mode: "view"}}})},
+		"control/inventory.ack":     {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
+		"control/operation.request": {ex("ok", wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(opDoc)), Permit: permit})},
 		"control/operation.result": {
 			ex("running", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-1", OpID: opID, State: "running", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
 			ex("not-found", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-2", State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}}),
@@ -546,7 +563,8 @@ func examples() map[string][]example {
 			ex("name-taken", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
 				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}}),
 		},
-		"control/policy.revoke":      {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}})},
+		"control/policy.revoke": {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}}),
+			exV(wire.VersionSharing, "grants-v2", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, Grants: []string{shareID}})},
 		"control/lease.extend":       {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
 		"control/connection.request": {ex("ok", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: "relay", ICEServers: ice}), ex("no-transport", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}})},
 		"control/connection.offer":   {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
@@ -696,6 +714,10 @@ func examples() map[string][]example {
 			ex("unicode", wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
 		},
 		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
+		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", Target: wire.Ref{Kind: "terminal", ID: termID},
+			Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.typist", NotAfter: now + 86400000, Display: "Bob"}}),
+			ex("no-display", wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
+				Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}})},
 	}
 }
 
@@ -742,6 +764,14 @@ func handRejects(channel string) []Case {
 			rj("error-reason-unknown", "connection.error", `{"type":"connection.error",`+e+`,"cid":"`+cid+`","code":"rejected","reason":"nope"}`, ""),
 			rj("sdp-nul", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0\u0000"}`, "printable ASCII, CR, LF"),
 			rj("sdp-non-ascii", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0 café"}`, ""),
+			rj("grants-at-v1", "policy.revoke", `{"type":"policy.revoke",`+e+`,"epoch":1,"permit_ids":[],"grants":["`+shareID+`"]}`, "a member of version 2 in a version 1 message"),
+			rj("inventory-grants-at-v1", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[]}`, "a member of version 2 in a version 1 message"),
+			rj("attached-by-at-v1", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[],"attached_by":[]}`, "a member of version 2 in a version 1 message"),
+			rj("hello-at-v2", "hello", `{"type":"hello","v":2,"id":"`+msgID+`","engine_version":"0.1.0","proto":[1,2],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, "hello is frozen at version 1"),
+			rj("hello-ack-at-v2", "hello_ack", `{"type":"hello_ack","v":2,"id":"`+msgID+`","proto":2,"server_time":1,"policy_epoch":0,"origin_suffix":"lemhost.example"}`, "hello_ack is frozen at version 1"),
+			rj("revoke-grant-not-share", "policy.revoke", `{"type":"policy.revoke","v":2,"id":"`+msgID+`","epoch":1,"permit_ids":[],"grants":["`+termID+`"]}`, "shr_ IDs only"),
+			rj("share-grantee-link", "inventory.snapshot", `{"type":"inventory.snapshot","v":2,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+shareID+`","resource":"`+termID+`","grantee":{"kind":"link"},"role":"terminal.viewer","not_after":1}]}`, "a Lem user only in this version"),
+			rj("attached-mode-other", "inventory.snapshot", `{"type":"inventory.snapshot","v":2,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"attached_by":[{"resource":"`+termID+`","sub":"u","mode":"admin"}]}`, "control or view"),
 			rj("proto-2", "hello", `{"type":"hello",`+e+`,"engine_version":"0.1.0","proto":[2],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, ""),
 			rj("item-mixed", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"label":"x","created_at":1,"updated_at":1,"state":"running","attached":0,"published":true}]}`, "a terminal item with an app member"),
 			rj("item-label-hash", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a#b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "labels have no #"),
@@ -864,6 +894,10 @@ func handRejects(channel string) []Case {
 		}
 	case wire.ChanOperation:
 		return []Case{
+			rj("share-grantee-public", "share.grant", `{"key":"k","kind":"share.grant","target":{"kind":"terminal","id":"`+termID+`"},"args":{"grant_id":"`+shareID+`","grantee":{"kind":"public"},"role":"terminal.viewer","not_after":1}}`, "a Lem user only in this version (ADR-0010 §6.3)"),
+			rj("share-on-machine", "share.grant", `{"key":"k","kind":"share.grant","target":{"kind":"machine","id":"m"},"args":{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1}}`, "a share names a terminal or an app"),
+			rj("share-role-other", "share.grant", `{"key":"k","kind":"share.grant","target":{"kind":"terminal","id":"`+termID+`"},"args":{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.owner","not_after":1}}`, "roles are fixed"),
+			rj("share-display-bidi", "share.grant", `{"key":"k","kind":"share.grant","target":{"kind":"terminal","id":"`+termID+`"},"args":{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1,"display":"a‮b"}}`, "display text rules"),
 			rj("unknown-kind", "", `{"key":"k","kind":"terminal.exec","target":{"kind":"machine","id":"m"},"args":{"argv":["sh"]}}`, "no argv anywhere"),
 			rj("create-on-terminal", "terminal.create", `{"key":"k","kind":"terminal.create","target":{"kind":"terminal","id":"`+termID+`"},"args":{"label":"x","cols":80,"rows":24}}`, "a create targets the machine"),
 			rj("args-unknown", "terminal.create", `{"key":"k","kind":"terminal.create","target":{"kind":"machine","id":"m"},"args":{"label":"x","cols":80,"rows":24,"env":{}}}`, "no env"),

@@ -178,8 +178,13 @@ func Catalogue() []byte {
 	w("- No common version: the CP closes with 4003 instead of sending `hello_ack`. An engine given a\n")
 	w("  `hello_ack.proto` it did not list also closes with 4003. Neither reconnects faster than the normal\n")
 	w("  backoff.\n")
-	w("- A change is a new version. Additive changes go through `hello.capabilities` and a new version\n")
-	w("  number, never through tolerated unknown members.\n")
+	w("- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.\n")
+	w("  A member marked \"from vN\" exists only in messages of version N and later: in an earlier one it is\n")
+	w("  refused like an unknown member, so an end never sends it on a session that did not choose N.\n")
+	w("- The versions: **1**, everything not marked otherwise; **2**, sharing between Lem users (ADR-0010\n")
+	w("  §6.2): `policy.revoke.grants`, `inventory.snapshot.grants` and `attached_by`, the `share.grant`\n")
+	w("  operation and guest permits (`pv` 2, `grt`, `terminal.view`), which the CP sends and mints only on\n")
+	w("  a session that chose 2.\n")
 
 	w("\n## Routing rules (control plane)\n\n")
 	w("- The CP relays a host's `connection.offer`, `connection.ice`, `connection.error`,\n")
@@ -247,7 +252,10 @@ func Catalogue() []byte {
 	w("older) ignores the member. The engine's SYN reply says what it takes beyond tags 0 to 4:\n")
 	w("`{\"scroll\":true}` tag 5, `\"history\":true` tag 6, `\"copy\":true` it carries program copies (an OSC 52\n")
 	w("set in tag 1, ADR-0003 §7), whatever this attachment asked; an engine that takes none replies empty\n")
-	w("(v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). DAT payloads start with a\n")
+	w("(v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). `\"mode\":\"view\"` (control\n")
+	w("version 2, ADR-0010 §7.2) is a read-only attachment: the engine drops tags 0 and 4 and takes no\n")
+	w("tag 5; it opens the attachment at the window's own size, never the SYN's, and its reply carries that\n")
+	w("size, `\"cols\",\"rows\"`, for the frame to draw at. DAT payloads start with a\n")
 	w("tag byte; integers are little-endian.\n\n")
 	w("| Tag | Direction | Payload |\n|---|---|---|\n")
 	w("| 0 stdin | frame→engine | the bytes typed |\n")
@@ -288,6 +296,9 @@ func esc(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 func describe(sp *Spec) string {
 	if sp.Ref != "" {
 		return "`" + sp.Ref + "`"
+	}
+	if sp.Since > 0 {
+		return describeInline(sp) + fmt.Sprintf(", from v%d", sp.Since)
 	}
 	return describeInline(sp)
 }

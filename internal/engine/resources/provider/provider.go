@@ -65,13 +65,20 @@ type AttachMode string
 
 const (
 	AttachControl AttachMode = "control"
-	AttachView    AttachMode = "view" // refused with unsupported in the alpha
+	// AttachView is a read-only attachment (ADR-0010 §7.2): tmux attaches
+	// it read-only and ignoring its size, and the stream drops its input.
+	AttachView AttachMode = "view"
 )
 
 // AttachCommand is the forced command an attachment runs.
 type AttachCommand struct {
 	Argv []string
 	Env  []string
+	// Cols and Rows, for a view attachment, are the size it must open at:
+	// the window's own, so that a viewer never resizes it (tmux sizes a
+	// window by an ignore-size client when no other is attached). Zero
+	// leaves the size to the caller.
+	Cols, Rows uint16
 }
 
 // TerminalProvider is §4.1. One deliberate difference from the ADR text:
@@ -94,6 +101,25 @@ type TerminalProvider interface {
 	// (§8, the session is adopted as recovered) and when a terminal.create
 	// was interrupted after new-session (§3.4 restart rule).
 	Adopt(ctx context.Context, id string) (resource.TerminalStatus, error)
+}
+
+// TerminalNotifier is an optional TerminalProvider extension: it shows a
+// one-line message to every client attached to a terminal (ADR-0010 §7.3:
+// a guest joined or left), so that a person at the machine sees it too.
+// text is plain text; the provider escapes whatever its multiplexer would
+// interpret.
+type TerminalNotifier interface {
+	Notify(ctx context.Context, id, text string) error
+}
+
+// ViewerGuard is an optional TerminalProvider extension: it checks again,
+// while view attachments are open, what Attach checked before the first
+// one (ADR-0010 §7.2 layer 2): that the multiplexer still gives a
+// read-only client nothing beyond detaching itself, as a binding added
+// since may (ADR-0010 §16 item 17). An error means it does not, or that
+// it could not tell; the engine then ends every view attachment.
+type ViewerGuard interface {
+	CheckViewers(ctx context.Context) error
 }
 
 // TerminalScroller is an optional TerminalProvider extension: it scrolls

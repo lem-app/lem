@@ -103,7 +103,7 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0)})
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true})
 	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.cp}
 }
 
@@ -205,7 +205,7 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0)})
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true})
 	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now}
 }
 
@@ -403,7 +403,7 @@ func TestT35Unsupported(t *testing.T) {
 func TestT29Degraded(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	newer := []byte(`{"schema":2,"resources":"opaque"}`)
+	newer := []byte(`{"schema":3,"resources":"opaque"}`)
 	if err := os.WriteFile(e.dir+"/"+state.FileName, newer, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -56,22 +56,37 @@ var (
 
 	historyEngineGap = 250 * time.Millisecond
 	// historyEngine is the engine's next capture turn.
-	historyEngine struct {
-		sync.Mutex
-		next time.Time
-	}
+	historyEngine captureTurn
+
+	// Guests' streams (a lease through a share, ADR-0010 §7.1) have their
+	// own, smaller pool, apart from the owner's: one capture at a time
+	// across every guest, one each guestHistoryEngineGap, and
+	// guestHistoryBudget bytes held in all, so that guests can neither
+	// queue the owner's history nor take its memory (review finding 8,
+	// #190). Each guest stream keeps historyGap and historyMaxLines.
+	guestHistorySlots     = make(chan struct{}, 1)
+	guestHistoryBudget    = int64(16 << 20)
+	guestHistoryHeld      atomic.Int64
+	guestHistoryEngineGap = time.Second
+	guestHistoryEngine    captureTurn
 )
 
-// historyTurn waits for the engine's next capture turn, one each gap
-// across all streams; false if stop came first.
-func historyTurn(stop <-chan struct{}, gap time.Duration) bool {
-	historyEngine.Lock()
+// captureTurn is a pool's next capture turn.
+type captureTurn struct {
+	sync.Mutex
+	next time.Time
+}
+
+// historyTurn waits for the pool's next capture turn, one each gap across
+// its streams; false if stop came first.
+func historyTurn(turn *captureTurn, stop <-chan struct{}, gap time.Duration) bool {
+	turn.Lock()
 	at := time.Now()
-	if historyEngine.next.After(at) {
-		at = historyEngine.next
+	if turn.next.After(at) {
+		at = turn.next
 	}
-	historyEngine.next = at.Add(gap)
-	historyEngine.Unlock()
+	turn.next = at.Add(gap)
+	turn.Unlock()
 	wait := time.Until(at)
 	if wait <= 0 {
 		return true
@@ -112,6 +127,8 @@ type historyServer struct {
 	budget    int64
 	maxLines  int
 	slots     chan struct{}
+	held      *atomic.Int64
+	turn      *captureTurn
 
 	// Owned by run.
 	snap   *historySnap
@@ -119,9 +136,15 @@ type historyServer struct {
 	last   time.Time // the last capture
 }
 
-func newHistoryServer(ts terminalHistorian, s streamtype.Stream) *historyServer {
+// newHistoryServer serves a stream's tag 6 from the owner's pool, or from
+// the guests' when guest (the stream's lease is through a share).
+func newHistoryServer(ts terminalHistorian, s streamtype.Stream, guest bool) *historyServer {
 	hs := &historyServer{ts: ts, s: s, reqs: make(chan wire.HistoryRequest, historyQueue), stop: make(chan struct{}),
-		gap: historyGap, idle: historyIdle, engineGap: historyEngineGap, budget: historyBudget, maxLines: historyMaxLines, slots: historySlots}
+		gap: historyGap, idle: historyIdle, engineGap: historyEngineGap, budget: historyBudget, maxLines: historyMaxLines,
+		slots: historySlots, held: &historyHeld, turn: &historyEngine}
+	if guest {
+		hs.engineGap, hs.budget, hs.slots, hs.held, hs.turn = guestHistoryEngineGap, guestHistoryBudget, guestHistorySlots, &guestHistoryHeld, &guestHistoryEngine
+	}
 	go hs.run()
 	return hs
 }
@@ -199,7 +222,7 @@ func (hs *historyServer) serve(r wire.HistoryRequest) bool {
 
 func (hs *historyServer) drop() {
 	if hs.snap != nil {
-		historyHeld.Add(-hs.snap.size)
+		hs.held.Add(-hs.snap.size)
 		hs.snap = nil
 	}
 }
@@ -217,7 +240,7 @@ func (hs *historyServer) open(lines uint16) wire.HistoryAnswer {
 		case <-t.C:
 		}
 	}
-	if !historyTurn(hs.stop, hs.engineGap) {
+	if !historyTurn(hs.turn, hs.stop, hs.engineGap) {
 		return none(wire.HistoryUnavailable)
 	}
 	select {
@@ -244,8 +267,8 @@ func (hs *historyServer) open(lines uint16) wire.HistoryAnswer {
 		return none(wire.HistoryAlt)
 	}
 	snap := newHistorySnap(text, cut, hs.maxLines)
-	if historyHeld.Add(snap.size) > hs.budget {
-		historyHeld.Add(-snap.size)
+	if hs.held.Add(snap.size) > hs.budget {
+		hs.held.Add(-snap.size)
 		return none(wire.HistoryUnavailable)
 	}
 	hs.nextID++

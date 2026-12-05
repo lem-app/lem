@@ -104,14 +104,38 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, protocol.Ref{}, "", refuseNotFound
 	}
 	// 1. The lease is live: established, not expired, not revoked, epoch
-	// current.
+	// current, and for a guest its share still admits it (every SYN
+	// re-checks the share, ADR-0010 §6.3).
 	g, live := hc.lease.Grant()
 	if !live {
 		return nil, ref, act, refuseNotFound
 	}
-	// 2. The principal is the enrolled owner.
-	if g.Principal != a.verifier.Owner() {
+	// 2. The principal is the enrolled owner, or a Lem user of the owner's
+	// issuer and tenant whom the verifier admitted through a share (Via).
+	// The resource side checks the share again.
+	owner := a.verifier.Owner()
+	if g.Principal != owner && (g.Via == "" || g.Principal.Issuer != owner.Issuer || g.Principal.Tenant != owner.Tenant) {
 		return nil, ref, act, refuseNotFound
+	}
+	// A terminal SYN's mode must match the action (ADR-0010 §6.3):
+	// terminal.view admits only "view"; terminal.attach admits "control"
+	// or "view".
+	mode := AttachMode(head.mode)
+	if ref.Kind == protocol.KindTerminal {
+		switch mode {
+		case AttachControl:
+		case AttachView:
+			// A view attachment is sharing's (ADR-0010 §7.2): only on a
+			// session that negotiated its version.
+			if !a.verifier.Sharing() {
+				return nil, ref, act, refuseNotFound
+			}
+			if len(g.Scopes) == 1 && hasAction(g.Scopes[0].Actions, protocol.ActTerminalView) {
+				act = protocol.ActTerminalView
+			}
+		default:
+			return nil, ref, act, refuseNotFound
+		}
 	}
 	// 3-4. The resource is the permit's one resource, with the action
 	// this purpose needs.
@@ -123,14 +147,7 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, ref, act, refuseNotFound
 	}
 	if ref.Kind == protocol.KindTerminal {
-		switch AttachMode(head.mode) {
-		case AttachControl:
-		case AttachView:
-			return nil, ref, act, &session.Refusal{Code: "unsupported", Message: stepSixMessages["unsupported"]}
-		default:
-			return nil, ref, act, refuseNotFound
-		}
-		return &terminalHandler{hc: hc, ref: ref}, ref, act, nil
+		return &terminalHandler{hc: hc, ref: ref, mode: mode}, ref, act, nil
 	}
 	if StreamType(head.typ) == StreamWebSocket {
 		return &wsHandler{hc: hc, ref: ref}, ref, act, nil

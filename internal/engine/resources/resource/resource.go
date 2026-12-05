@@ -172,6 +172,9 @@ const (
 	OpAppDelete      OpKind = "app.delete"
 	OpTerminalRename OpKind = "terminal.rename"
 	OpAppRename      OpKind = "app.rename"
+	// OpShareGrant adds or renews a share (ADR-0010 §6.2): the owner's
+	// alone, the only operation that adds or widens access.
+	OpShareGrant OpKind = "share.grant"
 )
 
 // Action is the permit action an operation kind needs (§6.3 step 4).

@@ -245,13 +245,21 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("--keys %q", keys)
 	}
 	_, formats, _ := lem(t, "version", "--formats")
-	if formats != "format enrollment 1\nformat install 1\nformat state 1\n" {
+	// state stays 1, what every engine writes and the consent compares;
+	// statereads is 2, what the rollback floor reads (ADR-0010 §16 item 10).
+	if formats != "format enrollment 1\nformat install 1\nformat state 1\nformat statereads 2\n" {
 		t.Fatalf("--formats %q", formats)
 	}
 	m, err := release.ParseManifest([]byte("lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +
 		"file " + strings.Repeat("0", 64) + " 1 lem_0.1.0_linux_amd64.tar.gz\n"))
-	if err != nil || len(m.Formats) != 3 {
+	if err != nil || len(m.Formats) != 4 {
 		t.Fatalf("the format lines do not parse: %v", err)
+	}
+	if n, _ := m.Schema("state"); n != 1 {
+		t.Fatalf("format state %d", n)
+	}
+	if n, _ := m.Reads("state"); n != 2 {
+		t.Fatalf("reads state %d", n)
 	}
 	if code, _, _ := lem(t, "version", "--bogus"); code != 2 {
 		t.Fatal("version --bogus")

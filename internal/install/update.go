@@ -224,6 +224,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err != nil {
 		return err
 	}
+	downgrade := false
 	switch c := rel.Manifest.Version.Compare(curMan.Version); {
 	case c == 0 && sum(curRaw) == sum(rel.Raw):
 		in.say("version %s is already installed", v)
@@ -245,6 +246,12 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		if !in.Prompt.Interactive() {
 			return refuse(ErrDowngrade, "--allow-downgrade needs an interactive yes", "run it from a terminal")
 		}
+		// As the rollback floor: an older release that cannot read the
+		// files on disk (a state.json that holds a share, for one from
+		// before sharing) would run degraded, so it is not offered.
+		if err := s.readsDisk(ErrDowngrade, rel.Manifest, "the downgrade"); err != nil {
+			return err
+		}
 		ok, err := in.Prompt.Confirm(fmt.Sprintf("Downgrade from %s to the older %s?", cur, v))
 		if err != nil {
 			return err
@@ -252,6 +259,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		if !ok {
 			return refuse(ErrNotConfirmed, "downgrade not confirmed; nothing changed", "")
 		}
+		downgrade = true
 	}
 	if ch := in.formatChanges(curMan, rel.Manifest); len(ch) > 0 {
 		in.say("This update changes a persisted format (%s) and cannot be rolled back automatically; if this machine is reachable only through Lem, make sure you have another way in.", strings.Join(ch, ", "))
@@ -283,6 +291,24 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 			return err
 		}
 		oldConnected, engineOff = in.connected(old), s.legacyOff(old)
+	}
+	if downgrade && !s.legacyPresent() && engine.ActiveState == "active" {
+		// The running engine may have written a share since the check
+		// before the prompt: as the rollback does, stop it, so that nothing
+		// writes, and read the disk again. Refused, it starts again as it
+		// was; the downgrade restarts it onto the older release otherwise.
+		unit := in.Layout.engineUnit()
+		if err := in.Systemd.Stop(s.ctx, unit); err != nil {
+			return fmt.Errorf("install: stopping %s for the downgrade: %w", unit, err)
+		}
+		if err := s.readsDisk(ErrDowngrade, rel.Manifest, "the downgrade"); err != nil {
+			_ = in.Systemd.ResetFailed(s.ctx, unit)
+			s.engineStarting()
+			if serr := in.Systemd.Start(s.ctx, unit); serr != nil {
+				return fmt.Errorf("%w; starting %s again failed: %v", err, unit, serr)
+			}
+			return err
+		}
 	}
 	st, err := s.stage(rel, from)
 	if err != nil {
@@ -646,20 +672,33 @@ func (s *session) floor(target string) error {
 	if err != nil {
 		return err
 	}
+	return s.readsDisk(ErrRollbackFloor, m, "the rollback")
+}
+
+// readsDisk refuses (as kind) a release m that does not read the schema of
+// every persisted file on disk, or install.json's. What m reads of a kind
+// is its `format <kind>` line or, if larger, its `format <kind>reads` line
+// (release.Manifest.Reads): an engine that shares writes state.json
+// schema 2 while its manifest declares `format state 1` and `format
+// statereads 2` (ADR-0010 §16 item 10), so a rollback onto it, or from one
+// sharing release to another, reads a shared state; one onto a release
+// from before sharing (v0.1.6 and older: no statereads line) does not.
+func (s *session) readsDisk(kind error, m *release.Manifest, what string) error {
+	target := m.Version.String()
 	for _, k := range stateKinds {
 		n, present, err := s.in.diskSchema(k.file)
 		if err != nil {
-			return refuse(ErrRollbackFloor, fmt.Sprintf("%s exists but cannot be read for its schema (%v), so the rollback cannot show that version %s reads it", k.file, err, target), "")
+			return refuse(kind, fmt.Sprintf("%s exists but cannot be read for its schema (%v), so %s cannot show that version %s reads it", k.file, err, what, target), "")
 		}
 		if !present {
 			continue
 		}
-		if t, ok := m.Schema(k.kind); !ok || n > t {
-			return refuse(ErrRollbackFloor, fmt.Sprintf("%s on disk has schema %d, which version %s does not read", k.file, n, target), "")
+		if t, ok := m.Reads(k.kind); !ok || n > t {
+			return refuse(kind, fmt.Sprintf("%s on disk has schema %d, which version %s does not read", k.file, n, target), "")
 		}
 	}
-	if t, ok := m.Schema(recordKind); !ok || s.rec.Schema > t {
-		return refuse(ErrRollbackFloor, fmt.Sprintf("install.json has schema %d, which version %s does not read", s.rec.Schema, target), "")
+	if t, ok := m.Reads(recordKind); !ok || s.rec.Schema > t {
+		return refuse(kind, fmt.Sprintf("install.json has schema %d, which version %s does not read", s.rec.Schema, target), "")
 	}
 	return nil
 }

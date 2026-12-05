@@ -90,26 +90,68 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 
 func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*attach.Stream, error) {
 	g, live := l.Grant()
-	r, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
+	// The action the mode needs (ADR-0010 §6.3): control needs
+	// terminal.attach; view is admitted by terminal.view or
+	// terminal.attach. Any other mode is refused here.
+	act := protocol.ActTerminalAttach
+	switch mode {
+	case provider.AttachControl:
+	case provider.AttachView:
+		if inScope(g, ref, protocol.ActTerminalView) {
+			act = protocol.ActTerminalView
+		}
+	default:
+		return nil, resource.Errorf(resource.ErrUnsupported, "unknown attach mode", string(mode))
+	}
+	r, err := m.admit(g, live, act, ref, resource.KindTerminal)
 	if err == nil && !active(*r) {
 		err = resource.NotFound()
 	}
-	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
+	m.logAdmission(g, act, ref, err)
 	if err != nil {
 		return nil, err
 	}
-	if mode != provider.AttachControl {
-		return nil, resource.Errorf(resource.ErrUnsupported, "view mode is not supported", string(mode))
-	}
 	if cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "cols and rows must be 2 to 1000", "")
+	}
+	guest := g.Principal != m.cfg.Owner
+	if guest {
+		// A guest never takes the owner's program copies in phase 1
+		// (ADR-0010 §7.3: off until the grantee allows them, which needs
+		// the dashboard's per-owner prompt; until then, off).
+		copies = false
+	}
+	who := presence{sub: g.Principal.Subject, mode: string(mode), guest: guest}
+	if guest {
+		if sh, ok := m.cfg.Store.Share(g.Via); ok {
+			who.role = sh.Role
+		}
+		who.display = m.shareDisplay(g.Via)
+	}
+	// The attachment cap first (acquire checks it again as it counts): a
+	// SYN it refuses runs no tmux work, so no one can make the engine
+	// harden and read the bindings, or the window's size, at will.
+	if m.capped(ref.ID, who) {
+		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", attachLimitMsg)
 	}
 	// 6. The provider can attach it.
 	cmd, err := m.terminals.Attach(ctx, ref.ID, mode)
 	if err != nil {
 		return nil, resource.AsError(err)
 	}
-	s, err := attach.Open(cmd, cols, rows, m.acquire(ref.ID))
+	if mode == provider.AttachView && cmd.Cols != 0 && cmd.Rows != 0 && !m.hooks.viewAtSYNSize {
+		// A viewer opens at the window's own size, never its SYN's: tmux
+		// sizes the window by it whenever no ordinary client is attached.
+		cols, rows = cmd.Cols, cmd.Rows
+	}
+	open := attach.Open
+	if mode == provider.AttachView && !m.hooks.noViewStream {
+		// Layer 1 of three (ADR-0010 §7.2): the stream drops input,
+		// signals, resizes and scrolls. tmux's read-only client (Attach)
+		// and the host's stream handler are the other two.
+		open = attach.OpenView
+	}
+	s, err := open(cmd, cols, rows, m.acquire(ref.ID, who))
 	if err != nil {
 		var re *attach.RefusedError
 		if errors.As(err, &re) {
@@ -117,7 +159,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		}
 		return nil, resource.AsError(err)
 	}
-	if sc, ok := m.terminals.(provider.TerminalScroller); ok {
+	if sc, ok := m.terminals.(provider.TerminalScroller); ok && mode != provider.AttachView {
 		id := ref.ID
 		s.SetScroll(func(lines int) {
 			// A failed scroll changes nothing the user cannot retry with
@@ -155,11 +197,17 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	if s.WantsCopies() {
 		m.addCopySink(ref.ID, s)
 	}
+	// A view attachment: the bindings are checked again while it is open
+	// (views.go).
+	if mode == provider.AttachView {
+		m.addView(s)
+	}
 	go func() {
 		select {
 		case <-l.Done():
 		case <-s.Done():
 		}
+		m.removeView(s)
 		m.removeCopySink(ref.ID, s)
 		_ = s.Close()
 		unregister()
@@ -167,10 +215,55 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	return s, nil
 }
 
-// acquire is the attachment cap (§4.1.3): at most MaxAttachments per
-// terminal. Each change is reflected in the inventory; Close waits for
-// every release.
-func (m *Manager) acquire(id string) func() (func(), string) {
+// MaxGuestStreams is the attachments one guest, a person whatever their
+// connections, may hold on one terminal at once, and OwnerReserve the
+// attachments of each terminal no guest may take, so that guests, however
+// many, never lock the owner out of the MaxAttachments cap (review finding
+// 2, #190; per person since the second review, as one guest's three
+// connections took all six guest slots).
+const (
+	MaxGuestStreams = 2
+	OwnerReserve    = 2
+)
+
+const attachLimitMsg = "attachment limit reached"
+
+// capped reports whether terminal id is at its attachment cap for who:
+// MaxAttachments in all; for a guest also MaxAttachments less
+// OwnerReserve for all guests together, and MaxGuestStreams for this
+// guest (by subject). openTerminalCopies asks it before any tmux work;
+// acquire asks again (cappedLocked) as it counts.
+func (m *Manager) capped(id string, who presence) bool {
+	m.attMu.Lock()
+	defer m.attMu.Unlock()
+	return m.cappedLocked(id, who)
+}
+
+func (m *Manager) cappedLocked(id string, who presence) bool {
+	if m.attached[id] >= m.cfg.MaxAttachments {
+		return true
+	}
+	if !who.guest {
+		return false
+	}
+	guests, mine := 0, 0
+	for _, p := range m.who[id] {
+		if p.guest {
+			guests++
+			if p.sub == who.sub {
+				mine++
+			}
+		}
+	}
+	return guests >= m.cfg.MaxAttachments-OwnerReserve || mine >= MaxGuestStreams
+}
+
+// acquire is the attachment cap (§4.1.3, capped). Each change is
+// reflected in the inventory, with who attached and how (presence,
+// ADR-0010 §7.3); Close waits for every release. A guest's attach and
+// release are also shown in the session itself, as a tmux message line
+// (announce, coalesced).
+func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	return func() (func(), string) {
 		// The closed check and attWG.Add share the lock under which Close
 		// sets closed before it waits, so no Add can race Close's Wait
@@ -183,16 +276,34 @@ func (m *Manager) acquire(id string) func() (func(), string) {
 		m.attWG.Add(1)
 		m.strMu.Unlock()
 		m.attMu.Lock()
-		if m.attached[id] >= m.cfg.MaxAttachments {
+		if m.cappedLocked(id, who) {
 			m.attMu.Unlock()
 			m.attWG.Done()
-			return nil, "attachment limit reached"
+			return nil, attachLimitMsg
 		}
 		m.attached[id]++
+		m.whoSeq++
+		key := m.whoSeq
+		if m.who[id] == nil {
+			m.who[id] = map[uint64]presence{}
+		}
+		m.who[id][key] = who
 		m.attMu.Unlock()
+		// A guest who can type pauses the terminal's program copy until
+		// the last one detaches (pauseCopies): before this attachment
+		// exists for its holder, so before any of its input.
+		typist := who.guest && who.mode == string(provider.AttachControl)
+		first := typist && m.pauseCopies(id)
 		m.touchAttached(id, true)
+		m.announce(id, who, true)
+		if n, ok := m.terminals.(provider.TerminalNotifier); first && ok {
+			m.note(id, n, copyPausedText)
+		}
 		return func() {
 			defer m.attWG.Done()
+			if typist {
+				m.resumeCopies(id)
+			}
 			if m.hooks.release != nil {
 				m.hooks.release()
 			}
@@ -200,24 +311,36 @@ func (m *Manager) acquire(id string) func() (func(), string) {
 			if m.attached[id]--; m.attached[id] <= 0 {
 				delete(m.attached, id)
 			}
+			delete(m.who[id], key)
+			if len(m.who[id]) == 0 {
+				delete(m.who, id)
+			}
 			m.attMu.Unlock()
 			m.touchAttached(id, false)
+			m.announce(id, who, false)
 		}, ""
 	}
 }
 
 // touchAttached records an attach (last_attached_at) or a detach. Both
-// change the inventory's live attachment count, so update bumps
-// inventory_seq for the snapshot.
+// change the inventory's live attachments (the count and attached_by), so
+// inventory_seq is bumped in the same write and a snapshot scheduled.
 func (m *Manager) touchAttached(id string, attaching bool) {
+	if m.isClosed() {
+		return
+	}
 	now := m.cfg.Now()
-	_ = m.update(func(st *state.State) error {
+	err := m.cfg.Store.Update(func(st *state.State) error {
 		if i := st.Find(id); i >= 0 && st.Resources[i].Terminal != nil && attaching {
 			t := now.UTC()
 			st.Resources[i].Terminal.Status.LastAttachedAt = &t
 		}
+		st.InventorySeq++
 		return nil
 	})
+	if err == nil {
+		m.notify()
+	}
 }
 
 // Attached is the live attachment count of a terminal.

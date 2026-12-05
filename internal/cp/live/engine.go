@@ -288,7 +288,8 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	a.seq = h.acks.Add(1)
 	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
 		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
-	p.keepalive = true // authenticated: its pings keep it open from now on
+	p.proto.Store(int32(proto)) // from here on, both ends speak proto
+	p.keepalive = true          // authenticated: its pings keep it open from now on
 	if f := h.beforeAttach.Load(); f != nil {
 		(*f)()
 	}

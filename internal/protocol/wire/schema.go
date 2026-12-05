@@ -58,6 +58,9 @@ type Spec struct {
 	Contains json.RawMessage // a scalar the array must hold
 	OneOf    []*Spec
 	Doc      string
+	// Since is the channel version that first defines this member (0: the
+	// first). A message of an earlier version that carries it is refused.
+	Since int
 
 	pattern string
 }
@@ -77,6 +80,9 @@ type Message struct {
 	Endpoint string
 	MaxBytes int
 	Empty    bool
+	// Frozen: always version 1, whatever the session negotiates (the
+	// control channel's auth.* and hello exchange, sent before the choice).
+	Frozen   bool
 	Fields   []Field
 	Optional map[string]bool
 	Variants []Variant // if any, exactly one must match, beside Fields
@@ -305,13 +311,14 @@ func parseSpec(raw json.RawMessage) (*Spec, error) {
 		Contains json.RawMessage   `json:"contains"`
 		OneOf    []json.RawMessage `json:"one_of"`
 		Doc      string            `json:"doc"`
+		Since    int               `json:"since"`
 	}
 	if err := json.Unmarshal(raw, &j); err != nil {
 		return nil, err
 	}
 	sp := &Spec{Type: j.Type, Const: j.Const, Enum: j.Enum, Format: j.Format, MinLen: j.MinLen, MaxLen: j.MaxLen,
 		Min: j.Min, Max: j.Max, Except: j.Except, MinItems: j.MinItems, MaxItems: -1, Contains: j.Contains, Doc: j.Doc, pattern: j.Pattern,
-		Optional: map[string]bool{}}
+		Optional: map[string]bool{}, Since: j.Since}
 	if j.MaxItems != nil {
 		sp.MaxItems = *j.MaxItems
 	}
@@ -398,6 +405,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 			Endpoint string          `json:"endpoint"`
 			MaxBytes int             `json:"max_bytes"`
 			Empty    bool            `json:"empty"`
+			Frozen   bool            `json:"frozen"`
 			Fields   json.RawMessage `json:"fields"`
 			Optional []string        `json:"optional"`
 			Variants []struct {
@@ -413,7 +421,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 			return nil, fmt.Errorf("%s: %w", kv.key, err)
 		}
 		m := &Message{Name: kv.key, Dir: mj.Dir, When: mj.When, ADR: mj.ADR, Endpoint: mj.Endpoint,
-			MaxBytes: mj.MaxBytes, Empty: mj.Empty, Fields: f, Optional: map[string]bool{}}
+			MaxBytes: mj.MaxBytes, Empty: mj.Empty, Frozen: mj.Frozen, Fields: f, Optional: map[string]bool{}}
 		for _, o := range mj.Optional {
 			m.Optional[o] = true
 		}
@@ -454,12 +462,12 @@ var canonicalUint = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,15})$`)
 // validate checks raw against sp. Objects have already passed the strict
 // reader (no duplicates under case folding, valid UTF-8, depth cap), so
 // decoding them into maps here loses nothing.
-func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string) error {
+func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string, v int) error {
 	sp = s.Resolve(sp)
 	if len(sp.OneOf) > 0 {
 		n := 0
 		for _, o := range sp.OneOf {
-			if s.validate(o, raw, path) == nil {
+			if s.validate(o, raw, path, v) == nil {
 				n++
 			}
 		}
@@ -516,7 +524,7 @@ func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string) error {
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return errAt(path, "not an object")
 		}
-		return s.checkMembers(sp.Fields, sp.Optional, m, path)
+		return s.checkMembers(sp.Fields, sp.Optional, m, path, v)
 	case "array":
 		if len(raw) == 0 || raw[0] != '[' {
 			return errAt(path, "not an array")
@@ -538,7 +546,7 @@ func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string) error {
 			}
 		}
 		for i, it := range a {
-			if err := s.validate(sp.Items, it, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+			if err := s.validate(sp.Items, it, fmt.Sprintf("%s[%d]", path, i), v); err != nil {
 				return err
 			}
 		}
@@ -569,22 +577,22 @@ func (m *Message) AllFields() []Field {
 // checkMessage requires the message's members, with exactly one variant
 // when it has variants. base holds the envelope members and the
 // discriminator, which every variant shares.
-func (s *Schema) checkMessage(base []Field, m *Message, doc map[string]json.RawMessage, path string) error {
+func (s *Schema) checkMessage(base []Field, m *Message, doc map[string]json.RawMessage, path string, v int) error {
 	fields := append(append([]Field(nil), base...), m.Fields...)
 	if len(m.Variants) == 0 {
-		return s.checkMembers(fields, m.Optional, doc, path)
+		return s.checkMembers(fields, m.Optional, doc, path, v)
 	}
 	n := 0
 	var first error
-	for _, v := range m.Variants {
+	for _, vr := range m.Variants {
 		opt := map[string]bool{}
 		for k := range m.Optional {
 			opt[k] = true
 		}
-		for k := range v.Optional {
+		for k := range vr.Optional {
 			opt[k] = true
 		}
-		if err := s.checkMembers(append(append([]Field(nil), fields...), v.Fields...), opt, doc, path); err != nil {
+		if err := s.checkMembers(append(append([]Field(nil), fields...), vr.Fields...), opt, doc, path, v); err != nil {
 			if first == nil {
 				first = err
 			}
@@ -601,19 +609,24 @@ func (s *Schema) checkMessage(base []Field, m *Message, doc map[string]json.RawM
 	return nil
 }
 
-// checkMembers requires exactly the fields (less absent optional ones).
-func (s *Schema) checkMembers(fields []Field, optional map[string]bool, m map[string]json.RawMessage, path string) error {
+// checkMembers requires exactly the fields (less absent optional ones). v
+// is the message's version: a member defined only from a later one is
+// refused (Spec.Since).
+func (s *Schema) checkMembers(fields []Field, optional map[string]bool, m map[string]json.RawMessage, path string, v int) error {
 	known := make(map[string]bool, len(fields))
 	for _, f := range fields {
 		known[f.Name] = true
-		v, ok := m[f.Name]
+		raw, ok := m[f.Name]
 		if !ok {
 			if optional[f.Name] {
 				continue
 			}
 			return errAt(path+"."+f.Name, "missing")
 		}
-		if err := s.validate(f.Spec, v, path+"."+f.Name); err != nil {
+		if f.Spec.Since > v {
+			return errAt(path+"."+f.Name, "a member of version %d, not %d", f.Spec.Since, v)
+		}
+		if err := s.validate(f.Spec, raw, path+"."+f.Name, v); err != nil {
 			return err
 		}
 	}

@@ -28,8 +28,12 @@
 #   v0.1.0, v0.2.0          ordinary releases
 #   v0.3.0                  its lem-engine.service template differs (I-09)
 #   v0.4.0-crash            lem exits 1 at once (I-11)
-#   v0.5.0-format           declares `format state 2`; lem writes state.json
-#                           in schema 2 and exits 1 (I-10)
+#   v0.4.1-shared           lem sets state.json's schema to the newest the
+#                           tree reads (a share on disk) and exits 1 (H1)
+#   v0.5.0-format           declares `format state N+1`, N being the newest
+#                           state schema the tree's own releases read (their
+#                           `format statereads`, else `format state`); lem
+#                           writes state.json in schema N+1 and exits 1 (I-10)
 #   h-tampered              v0.1.0 with one byte of the tarball changed
 #   h-wrong-key             v0.1.0's manifest signed by test key B
 #   h-truncated             v0.1.0's manifest cut short (signature intact)
@@ -80,33 +84,45 @@ release 0.2.0 v0.2.0
 release 0.3.0 v0.3.0 \
   'printf "%s\n" "# Installer harness: this release changed its engine unit (I-09)." >>internal/engine/resources/internal/tmux/units/lem-engine.service'
 
-# variant NAME VERSION MODE FORMAT-STATE: a release whose lem is fakelem
-# (mode MODE), packed like package.sh packs (same tar flags), with the
-# manifest written by the pipeline's tool.
+# variant NAME VERSION MODE FORMAT-STATE FORMATS: a release whose lem is
+# fakelem (mode MODE, writing state.json in schema FORMAT-STATE), packed
+# like package.sh packs (same tar flags), with the manifest written by the
+# pipeline's tool from the format lines FORMATS.
 variant() {
-  local name="$1" v="$2" mode="$3" fstate="$4" d="$OUT/$1" base="$OUT/v0.2.0"
+  local name="$1" v="$2" mode="$3" fstate="$4" formats="$5" d="$OUT/$1" base="$OUT/v0.2.0"
   mkdir -p "$d"
   for arch in amd64 arm64; do
     local x="$W/x-$name-$arch"
     mkdir -p "$x"
     tar -xzf "$base/lem_0.2.0_linux_${arch}.tar.gz" -C "$x"
     (cd "$SRC" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=vendor -trimpath \
-      -ldflags "-s -w -X main.mode=$mode" -o "$x/lem" ./e2e/installer/fakelem)
+      -ldflags "-s -w -X main.mode=$mode -X main.schema=$fstate" -o "$x/lem" ./e2e/installer/fakelem)
     chmod 0755 "$x/lem"
     (cd "$x" && find . -type f -printf '%P\n' | LC_ALL=C sort >"$W/list-$name-$arch")
     tar --format=gnu --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner --no-recursion \
       -C "$x" -T "$W/list-$name-$arch" -cf - | gzip -n -9 >"$d/lem_${v}_linux_${arch}.tar.gz"
   done
   cp "$base/install.sh" "$d/install.sh"
-  printf 'format enrollment 1\nformat install 1\nformat state %s\n' "$fstate" >"$W/formats-$name"
+  printf '%s\n' "$formats" >"$W/formats-$name"
   "$W/lem-release" manifest -version "$v" -commit "$(printf '%040d' 4)" -date "$DATE" \
     -formats "$W/formats-$name" -units "$SRC/internal/engine/resources/internal/tmux/units" \
     -dir "$d" -o "$d/lem-release.txt" install.sh "lem_${v}_linux_amd64.tar.gz" "lem_${v}_linux_arm64.tar.gz"
   sign "$d" "$v"
 }
 (cd "$SRC" && go build -mod=vendor -trimpath -o "$W/lem-release" ./internal/release/cmd/lem-release)
-variant v0.4.0-crash 0.4.0 crash 1
-variant v0.5.0-format 0.5.0 format 2
+# The crash variant keeps the tree's format lines, so that updating to it
+# is no format change; the format variant declares the state schema after
+# the newest the tree's releases read (`format statereads`, ADR-0010 §16
+# item 10), so that the floor refuses a rollback from it.
+tree_formats="$(grep '^format ' "$OUT/v0.2.0/lem-release.txt")"
+state_format="$(sed -n 's/^format state \([0-9]*\)$/\1/p' <<<"$tree_formats")"
+[ -n "$state_format" ] || { echo "v0.2.0's manifest declares no state format" >&2; exit 1; }
+state_reads="$(sed -n 's/^format statereads \([0-9]*\)$/\1/p' <<<"$tree_formats")"
+state_reads="$((${state_reads:-0} > state_format ? ${state_reads:-0} : state_format))"
+variant v0.4.0-crash 0.4.0 crash "$state_format" "$tree_formats"
+variant v0.4.1-shared 0.4.1 shared "$state_reads" "$tree_formats"
+variant v0.5.0-format 0.5.0 format "$((state_reads + 1))" \
+  "$(printf 'format enrollment 1\nformat install 1\nformat state %s' "$((state_reads + 1))")"
 
 # ---- the last release before the rename (the "legacy" cases) -----------------------
 if [ -n "${3:-}" ]; then

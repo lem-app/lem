@@ -27,7 +27,10 @@ func (m *Manager) Snapshot() (wire.InventorySnapshot, bool) {
 	if st == nil {
 		return wire.InventorySnapshot{}, false
 	}
-	return wire.InventorySnapshot{StateID: st.StateID, Seq: st.InventorySeq, Resources: m.items(st)}, true
+	// grants and attached_by are v2 members: the engine's control session
+	// drops them on a version 1 session.
+	return wire.InventorySnapshot{StateID: st.StateID, Seq: st.InventorySeq, Resources: m.items(st),
+		Grants: shareItems(st), AttachedBy: m.attachedBy()}, true
 }
 
 // items is the §9 InventoryItem allowlist, built field by field: nothing

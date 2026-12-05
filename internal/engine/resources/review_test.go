@@ -296,13 +296,13 @@ func TestS5AppOpenJournalledOncePerLease(t *testing.T) {
 func TestS8DegradedHelloIsStable(t *testing.T) {
 	e := newEnv(t)
 	stored := e.m.cfg.Store.Snapshot().StateID
-	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":2,"state_id":%q,"resources":{}}`, stored)), 0o600)
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":3,"state_id":%q,"resources":{}}`, stored)), 0o600)
 	e.restart()
 	h1, h2 := e.m.Hello(context.Background()), e.m.Hello(context.Background())
 	if h1.StateID != stored || h2.StateID != stored || h1.Degraded != state.DegradedNewerSchema {
 		t.Fatalf("degraded hello: %+v %+v, stored %s", h1, h2, stored)
 	}
-	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(`{"schema":2,"state_id":17}`), 0o600)
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(`{"schema":3,"state_id":17}`), 0o600)
 	e.restart()
 	h1, h2 = e.m.Hello(context.Background()), e.m.Hello(context.Background())
 	if h1.StateID != h2.StateID || h1.StateID != sentinelStateID(machineID) {

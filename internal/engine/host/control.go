@@ -42,7 +42,11 @@ const (
 )
 
 // supportedProto is hello.proto: the control versions this engine speaks.
-var supportedProto = []int{wire.Version}
+// 2 is sharing between Lem users (ADR-0010 §6.2): a control plane that
+// chooses 1 sends no share.grant, no policy.revoke grants and no guest
+// permit, and this engine then holds and admits no one but the owner
+// (the verifier refuses pv 2 without a share in the engine's own list).
+var supportedProto = []int{wire.Version, wire.VersionSharing}
 
 // healthySession is how long a session must stay up after hello_ack before
 // its end resets the reconnect backoff. Shorter sessions, and sessions
@@ -80,6 +84,14 @@ type ctrl struct {
 
 	mu         sync.Mutex
 	disconnect int // the code of a disconnect message the CP sent, if any
+	proto      int // hello_ack.proto once accepted; 0 before
+}
+
+// version is the session's control version: 0 before hello_ack.
+func (c *ctrl) version() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.proto
 }
 
 // runSession dials, authenticates and serves one control session.
@@ -247,6 +259,11 @@ func (c *ctrl) handshake() error {
 	if !slices.Contains(supportedProto, ack.Proto) {
 		return &protoError{code: wire.CloseVersion, reason: "hello_ack.proto was not offered"}
 	}
+	// From here on both ends send only this version's types and members,
+	// with v equal to it (read and send check it).
+	c.mu.Lock()
+	c.proto = ack.Proto
+	c.mu.Unlock()
 	// The resource-origin configuration comes before anything can be
 	// routed to this session, so every app stream it opens has it.
 	if err := a.cfg.Resources.SetOrigins(ack.OriginSuffix, ack.OriginPort); err != nil {
@@ -254,10 +271,18 @@ func (c *ctrl) handshake() error {
 	}
 	a.applyEpoch(ack.PolicyEpoch)
 	// Each session re-anchors CP time, in either direction (§7.3).
+	// Sharing is admitted only on a session that negotiated its version
+	// (ADR-0010 §6.2): on any other, no guest permit, share.grant or view
+	// SYN, and the guest leases end (Session.Sharing).
 	reg := a.verifier.SetSession(protocol.Session{
 		Anchors: set,
 		CPTime:  protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
+		Sharing: ack.Proto >= wire.VersionSharing,
 	})
+	// The new anchor moves CP time, and a session without sharing ends
+	// every guest lease: re-check and re-arm them all (a guest's expiry
+	// timer is set from CP time, ADR-0010 §6.3).
+	a.verifier.PolicyChanged()
 	if reg > 0 {
 		a.logf("control: control-plane clock regression of %v; reported", reg)
 		if err := c.send(&wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
@@ -368,6 +393,9 @@ func (c *ctrl) read(timeout time.Duration) (any, error) {
 		if err != nil {
 			return nil, violation("refused message")
 		}
+		if err := wire.CheckVersion(v, c.version()); err != nil {
+			return nil, violation("message of another version")
+		}
 		switch m := v.(type) {
 		case *wire.Heartbeat:
 			continue
@@ -384,7 +412,11 @@ func (c *ctrl) read(timeout time.Duration) (any, error) {
 // send encodes msg through the contract (a sender cannot emit what a
 // receiver would refuse) and writes it.
 func (c *ctrl) send(msg any) error {
-	b, err := wire.Encode(wire.ChanControl, msg)
+	v := c.version()
+	if v == 0 {
+		v = wire.Version
+	}
+	b, err := wire.EncodeV(wire.ChanControl, v, msg)
 	if err != nil {
 		return err
 	}
@@ -463,7 +495,13 @@ func (c *ctrl) sendSnapshot() {
 	if items == nil {
 		items = []wire.InventoryItem{}
 	}
-	if err := c.send(&wire.InventorySnapshot{Envelope: env(), StateID: inv.StateID, Seq: inv.Seq, Resources: items}); err != nil {
+	snap := &wire.InventorySnapshot{Envelope: env(), StateID: inv.StateID, Seq: inv.Seq, Resources: items}
+	if c.version() >= wire.VersionSharing {
+		// v2: the engine's shares (an empty list is sent as none) and
+		// who is attached to each terminal.
+		snap.Grants, snap.AttachedBy = inv.Grants, inv.AttachedBy
+	}
+	if err := c.send(snap); err != nil {
 		c.a.logf("control: inventory.snapshot: %v", err)
 		return
 	}
@@ -488,6 +526,19 @@ func (a *Engine) onRevoke(m *wire.PolicyRevoke) {
 		a.logf("policy.revoke: persist: %v; closing every connection", err)
 		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
 		return
+	}
+	if len(m.Grants) > 0 {
+		// v2 (the session's version was checked on read): delete the
+		// shares and tombstone their IDs (ADR-0010 §6.2). A failure fails
+		// closed as above.
+		sh, ok := a.cfg.Resources.(Sharer)
+		if ok {
+			if err := sh.RevokeShares(m.Grants, now); err != nil {
+				a.logf("policy.revoke: persist grants: %v; closing every connection", err)
+				a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
+				return
+			}
+		}
 	}
 	a.policyGen.Add(1)
 	a.verifier.PolicyChanged()

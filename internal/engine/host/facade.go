@@ -25,6 +25,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -70,8 +71,9 @@ type Resources interface {
 	PolicyRevoke(epoch uint64, permitIDs []string, cpNow time.Time) error
 
 	// OpenTerminalStream attaches to a terminal for one admitted
-	// "terminal" stream (ADR-0004 §4.1.3). It may block briefly (tmux).
-	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16, copies bool) (TerminalStream, error)
+	// "terminal" stream (ADR-0004 §4.1.3), in the SYN's mode (control, or
+	// view: read-only, ADR-0010 §7.2). It may block briefly (tmux).
+	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies bool) (TerminalStream, error)
 	// OpenAppStream binds one admitted "http" or "websocket" stream to the
 	// app's fixed upstream (ADR-0004 §4.2).
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
@@ -112,15 +114,27 @@ type HelloInfo struct {
 	Capabilities []wire.Capability
 }
 
-// Inventory is one inventory.snapshot.
+// Inventory is one inventory.snapshot. Grants and AttachedBy are sent only
+// on a session that negotiated wire.VersionSharing.
 type Inventory struct {
-	StateID string
-	Seq     uint64
-	Items   []wire.InventoryItem
+	StateID    string
+	Seq        uint64
+	Items      []wire.InventoryItem
+	Grants     []wire.ShareItem
+	AttachedBy []wire.Attachment
 }
 
-// AttachMode is the terminal SYN's mode. The alpha serves control only;
-// view is refused with unsupported (ADR-0004 §6.3).
+// Sharer is the resource side's share list (ADR-0010 §6), when it has
+// one: the verifier reads it (protocol.ShareStore), policy.revoke's grants
+// delete from it, and its changes re-check every lease.
+type Sharer interface {
+	protocol.ShareStore
+	RevokeShares(ids []string, cpNow time.Time) error
+	OnSharesChanged(f func())
+}
+
+// AttachMode is the terminal SYN's mode: control, or view (read-only, a
+// "Can view" guest's and anyone's who asks for it; ADR-0010 §6.3).
 type AttachMode string
 
 const (
@@ -148,7 +162,14 @@ func (r managerResources) Hello(ctx context.Context) HelloInfo {
 
 func (r managerResources) Snapshot() (Inventory, bool) {
 	s, ok := r.m.Snapshot()
-	return Inventory{StateID: s.StateID, Seq: s.Seq, Items: s.Resources}, ok
+	return Inventory{StateID: s.StateID, Seq: s.Seq, Items: s.Resources, Grants: s.Grants, AttachedBy: s.AttachedBy}, ok
+}
+
+func (r managerResources) Share(id string) (protocol.Share, bool) { return r.m.Share(id) }
+func (r managerResources) OnSharesChanged(f func())               { r.m.OnSharesChanged(f) }
+
+func (r managerResources) RevokeShares(ids []string, cpNow time.Time) error {
+	return r.m.RevokeShares(ids, cpNow)
 }
 
 func (r managerResources) Changed() <-chan struct{}     { return r.m.Changes() }
@@ -169,8 +190,8 @@ func (r managerResources) PolicyRevoke(epoch uint64, ids []string, cpNow time.Ti
 	return r.m.PolicyRevoke(epoch, ids, cpNow)
 }
 
-func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, cols, rows uint16, copies bool) (TerminalStream, error) {
-	s, err := r.m.OpenTerminalStream(ctx, l, ref, "control", cols, rows, copies)
+func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies bool) (TerminalStream, error) {
+	s, err := r.m.OpenTerminalStream(ctx, l, ref, provider.AttachMode(mode), cols, rows, copies)
 	if err != nil {
 		return nil, err
 	}

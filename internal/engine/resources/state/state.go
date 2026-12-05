@@ -30,14 +30,79 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
 )
 
-// SchemaVersion is the state.json schema this binary reads and writes.
-const SchemaVersion = 1
+// SchemaVersion is the newest state.json schema this binary reads and
+// writes. Schema 2 adds shares and share tombstones (ADR-0010 §6.1); a
+// state holding neither is still written as schema 1, so an engine that
+// predates sharing reads it as before. One that holds shares stops such an
+// engine (it runs degraded, newer_schema, and rewrites nothing) instead of
+// letting it read a state whose shares it would not enforce or keep.
+const SchemaVersion = SchemaShares
+
+// ReleaseSchema is the state schema a release's manifest declares (format
+// state, ADR-0005 §8.3): the one every engine writes, schema 1. Schema 2
+// is written only once the engine holds a share, which needs a control
+// plane with sharing on and the owner's confirmation; the rollback floor
+// reads the schema on disk, so a rollback across a written share is
+// refused as for any format change, while an update to this release asks
+// no consent for a format most machines never write (and a
+// non-interactive update, curl | sh, still goes through).
+const ReleaseSchema = schemaBase
+
+const (
+	schemaBase   = 1
+	SchemaShares = 2
+)
+
+// MaxShares bounds the shares one engine holds (the inventory's grants).
+const MaxShares = 256
+
+// MaxShareTombstones bounds the revoked share IDs one engine keeps. A
+// tombstone lives protocol.ShareTombstoneRetention (minutes); past the
+// bound, those that expire first go first, so state.json stays small
+// whatever policy.revoke sends (review finding 4, #190).
+const MaxShareTombstones = 4096
+
+// Share is one share the engine holds (ADR-0010 §6.1): the authority for
+// a non-owner's admission. NotAfter and CreatedAt are CP time.
+type Share struct {
+	ID        string        `json:"id"`
+	Resource  resource.Ref  `json:"resource"`
+	Grantee   string        `json:"grantee"` // a Lem user ID
+	Role      protocol.Role `json:"role"`
+	NotAfter  time.Time     `json:"not_after"`
+	Display   string        `json:"display,omitempty"`
+	OpID      string        `json:"op_id"`
+	CreatedAt time.Time     `json:"created_at"`
+}
+
+// Protocol is the share as the verifier reads it.
+func (s Share) Protocol() protocol.Share {
+	return protocol.Share{ID: s.ID, Subject: s.Grantee, Resource: s.Resource, Role: s.Role, NotAfter: s.NotAfter}
+}
+
+// ShareTombstone keeps a revoked share's ID until NotAfter (CP time), so
+// that it is never added again (ADR-0010 §6.2).
+type ShareTombstone struct {
+	ID       string    `json:"id"`
+	NotAfter time.Time `json:"not_after"`
+}
+
+// validShare is the load-time check of one share: a row that fails it is
+// dropped, never served (a share grants access; dropping one only takes
+// access away).
+func validShare(s Share) bool {
+	kind, ok := protocol.RoleKind(s.Role)
+	return protocol.ValidShareID(s.ID) && ok && s.Resource.Kind == kind && resource.ValidRef(s.Resource) &&
+		s.Grantee != "" && len(s.Grantee) <= 255 && !s.NotAfter.IsZero()
+}
 
 // Revoked is one persisted revocation; NotAfter is in CP time.
 type Revoked struct {
@@ -77,6 +142,11 @@ type State struct {
 	Resources      []Resource           // valid rows
 	Quarantined    []json.RawMessage    // rows that failed Validate, kept verbatim
 	Operations     []resource.Operation // the journal of operations, 30 days
+	// Shares and ShareTombstones (schema 2): every write keeps only the
+	// shares whose resource is present and, for a terminal, not ended
+	// (ADR-0010 §8.4: an ended resource's shares end with it).
+	Shares          []Share
+	ShareTombstones []ShareTombstone
 }
 
 // file is the on-disk shape.
@@ -88,6 +158,9 @@ type file struct {
 	Revoked        []Revoked            `json:"revoked"`
 	Resources      []json.RawMessage    `json:"resources"`
 	Operations     []resource.Operation `json:"operations"`
+	// Schema 2 only.
+	Shares          []Share          `json:"shares,omitempty"`
+	ShareTombstones []ShareTombstone `json:"share_tombstones,omitempty"`
 }
 
 // NewStateID returns 128 random bits, base64url (the wire id16 format).
@@ -101,13 +174,19 @@ func NewStateID() string {
 
 // Fresh is a new, empty state with a new state_id.
 func Fresh() *State {
-	return &State{Schema: SchemaVersion, StateID: NewStateID(), Revoked: []Revoked{}, Operations: []resource.Operation{}}
+	return &State{Schema: schemaBase, StateID: NewStateID(), Revoked: []Revoked{}, Operations: []resource.Operation{}}
 }
 
-// Marshal encodes st as state.json.
+// Marshal encodes st as state.json: schema 2 if it holds shares or share
+// tombstones, else schema 1 (SchemaVersion).
 func (st *State) Marshal() ([]byte, error) {
-	f := file{Schema: st.Schema, StateID: st.StateID, InventorySeq: st.InventorySeq, PolicyEpochMax: st.PolicyEpochMax,
-		Revoked: st.Revoked, Operations: st.Operations, Resources: []json.RawMessage{}}
+	schema := schemaBase
+	if len(st.Shares) > 0 || len(st.ShareTombstones) > 0 {
+		schema = SchemaShares
+	}
+	f := file{Schema: schema, StateID: st.StateID, InventorySeq: st.InventorySeq, PolicyEpochMax: st.PolicyEpochMax,
+		Revoked: st.Revoked, Operations: st.Operations, Resources: []json.RawMessage{},
+		Shares: st.Shares, ShareTombstones: st.ShareTombstones}
 	if f.Revoked == nil {
 		f.Revoked = []Revoked{}
 	}
@@ -131,6 +210,8 @@ func (st *State) Marshal() ([]byte, error) {
 func (st *State) Clone() *State {
 	c := *st
 	c.Revoked = append([]Revoked{}, st.Revoked...)
+	c.Shares = append([]Share(nil), st.Shares...)
+	c.ShareTombstones = append([]ShareTombstone(nil), st.ShareTombstones...)
 	c.Quarantined = append([]json.RawMessage(nil), st.Quarantined...)
 	c.Resources = make([]Resource, len(st.Resources))
 	for i, r := range st.Resources {
@@ -197,9 +278,11 @@ func peek(b []byte) (int, string, error) {
 	return *p.Schema, id, nil
 }
 
-// Decode decodes a schema-1 state.json strictly. Rows that fail to decode
-// or Validate are returned in Quarantined with their errors in bad; a file
-// that is not a schema-1 state at all is an error (corrupt).
+// Decode decodes a schema-1 or schema-2 state.json strictly. Rows that
+// fail to decode or Validate are returned in Quarantined with their errors
+// in bad; a share that fails validShare, or repeats an ID, is dropped with
+// its error in bad. A file that is not such a state at all is an error
+// (corrupt), schema-1 with shares included.
 func Decode(b []byte) (*State, []error, error) {
 	var f file
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -210,8 +293,11 @@ func Decode(b []byte) (*State, []error, error) {
 	if dec.More() {
 		return nil, nil, fmt.Errorf("state: trailing data")
 	}
-	if f.Schema != SchemaVersion {
+	if f.Schema != schemaBase && f.Schema != SchemaShares {
 		return nil, nil, fmt.Errorf("state: schema %d", f.Schema)
+	}
+	if f.Schema == schemaBase && (f.Shares != nil || f.ShareTombstones != nil) {
+		return nil, nil, fmt.Errorf("state: shares in a schema-1 state")
 	}
 	if !validStateID(f.StateID) {
 		return nil, nil, fmt.Errorf("state: bad state_id")
@@ -225,6 +311,21 @@ func Decode(b []byte) (*State, []error, error) {
 		st.Operations = []resource.Operation{}
 	}
 	var bad []error
+	shareSeen := map[string]bool{}
+	for _, s := range f.Shares {
+		if !validShare(s) || shareSeen[s.ID] || len(st.Shares) >= MaxShares {
+			bad = append(bad, fmt.Errorf("share %q dropped", s.ID))
+			continue
+		}
+		shareSeen[s.ID] = true
+		st.Shares = append(st.Shares, s)
+	}
+	for _, t := range f.ShareTombstones {
+		if protocol.ValidShareID(t.ID) {
+			st.ShareTombstones = append(st.ShareTombstones, t)
+		}
+	}
+	st.boundTombstones()
 	seen := map[string]bool{}
 	for _, raw := range f.Resources {
 		var r Resource
@@ -301,6 +402,91 @@ func QuarantinedRef(raw json.RawMessage) (resource.Ref, bool) {
 		return resource.Ref{}, false
 	}
 	return r.Ref, true
+}
+
+// FindShare returns the index of the share with id, or -1.
+func (st *State) FindShare(id string) int {
+	for i := range st.Shares {
+		if st.Shares[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// Tombstoned reports whether id is a revoked share's, kept until its
+// tombstone's not_after.
+func (st *State) Tombstoned(id string) bool {
+	for _, t := range st.ShareTombstones {
+		if t.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// PruneExpired drops the shares and tombstones whose not_after has passed
+// at cpNow. Store.Update runs it on every write once CP time is known, so
+// state.json goes back to schema 1 when nothing is held any more (review
+// finding 4, #190).
+func (st *State) PruneExpired(cpNow time.Time) {
+	if len(st.ShareTombstones) > 0 {
+		kept := st.ShareTombstones[:0]
+		for _, t := range st.ShareTombstones {
+			if t.NotAfter.After(cpNow) {
+				kept = append(kept, t)
+			}
+		}
+		st.ShareTombstones = kept
+	}
+	if len(st.Shares) > 0 {
+		kept := st.Shares[:0]
+		for _, s := range st.Shares {
+			if s.NotAfter.After(cpNow) {
+				kept = append(kept, s)
+			}
+		}
+		st.Shares = kept
+	}
+	if len(st.Shares) == 0 {
+		st.Shares = nil
+	}
+	if len(st.ShareTombstones) == 0 {
+		st.ShareTombstones = nil
+	}
+}
+
+// boundTombstones keeps the MaxShareTombstones that expire last.
+func (st *State) boundTombstones() {
+	if len(st.ShareTombstones) <= MaxShareTombstones {
+		return
+	}
+	sort.SliceStable(st.ShareTombstones, func(i, j int) bool {
+		return st.ShareTombstones[i].NotAfter.After(st.ShareTombstones[j].NotAfter)
+	})
+	st.ShareTombstones = st.ShareTombstones[:MaxShareTombstones]
+}
+
+// PruneShares keeps only the shares whose resource is present, of the
+// share's kind and, for a terminal, not ended (ADR-0010 §8.4). Store.Update
+// runs it on every write, so a share never outlives its resource in
+// state.json.
+func (st *State) PruneShares() {
+	if len(st.Shares) == 0 {
+		return
+	}
+	kept := st.Shares[:0]
+	for _, s := range st.Shares {
+		i := st.Find(s.Resource.ID)
+		if i < 0 || st.Resources[i].Ref.Kind != s.Resource.Kind {
+			continue
+		}
+		if t := st.Resources[i].Terminal; t != nil && (t.Status.State.Ended() || t.Status.State == resource.TermStopping) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	st.Shares = kept
 }
 
 // Find returns the index of the row with id, or -1.

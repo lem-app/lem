@@ -90,6 +90,7 @@ type testHost struct {
 	clock  *fakeClock
 	policy *fakePolicy
 	res    map[Ref]bool
+	shares *fakeShares
 }
 
 func newTestHost(t testing.TB, f *permitFile) *testHost {
@@ -99,6 +100,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		clock:  &fakeClock{},
 		policy: &fakePolicy{max: ctx.PolicyEpochMax, revoked: map[string]bool{}},
 		res:    map[Ref]bool{},
+		shares: &fakeShares{m: map[string]Share{}},
 	}
 	for _, id := range ctx.Revoked {
 		h.policy.revoked[id] = true
@@ -113,6 +115,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		Owner:      Principal{Issuer: ctx.Owner["iss"], Subject: ctx.Owner["sub"], Tenant: ctx.Owner["ten"]},
 		Policy:     h.policy,
 		Resources:  func(r Ref) bool { return h.res[r] },
+		Shares:     h.shares,
 		Clock:      h.clock,
 	})
 	if err != nil {
@@ -126,7 +129,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(ctx.CPNow, 0), 0)})
+	v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(ctx.CPNow, 0), 0), Sharing: true})
 	h.v = v
 	return h
 }
