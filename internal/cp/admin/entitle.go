@@ -311,7 +311,7 @@ func (c *run) holdReport(ctx context.Context, args []string) error {
 	if v != "on" && v != "off" {
 		return usagef("hold-report %s: on or off, not %q", id, printable(v))
 	}
-	changed, err := c.db.SetReportHold(ctx, id, v == "on")
+	changed, err := c.db.SetReportHold(ctx, id, v == "on", c.now)
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("no report %s", id)
 	}

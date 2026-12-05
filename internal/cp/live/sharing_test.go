@@ -156,13 +156,30 @@ func failed(code string) func(doc *wire.ShareGrant) *wire.OperationResult {
 	}
 }
 
-// confirm is b's POST /v1/shares/{id}/confirm, the fake engine answering
-// the share.grant it gets with reply (nil: no share.grant is expected;
-// reply returning nil: no answer).
+// terms is the confirm body for the share as it is stored: what the
+// owner's screen shows.
+func (w *sworld) terms(id string) map[string]any {
+	w.t.Helper()
+	s, err := w.h.Core.DB.ShareByID(w.t.Context(), id)
+	if err != nil {
+		return map[string]any{"grantee_id": w.bobID, "role": "terminal.viewer", "lifetime": 3600}
+	}
+	return map[string]any{"grantee_id": s.GranteeUserID, "role": string(s.Role), "lifetime": int64(s.Lifetime / time.Second)}
+}
+
+// confirm is b's POST /v1/shares/{id}/confirm with the share's terms, the
+// fake engine answering the share.grant it gets with reply (nil: no
+// share.grant is expected; reply returning nil: no answer).
 func (w *sworld) confirm(b *cptest.Browser, id string, reply func(*wire.ShareGrant) *wire.OperationResult) (*cptest.Response, *wire.ShareGrant) {
 	w.t.Helper()
+	return w.confirmWith(b, id, w.terms(id), reply)
+}
+
+// confirmWith is confirm with this body.
+func (w *sworld) confirmWith(b *cptest.Browser, id string, body any, reply func(*wire.ShareGrant) *wire.OperationResult) (*cptest.Response, *wire.ShareGrant) {
+	w.t.Helper()
 	done := make(chan *cptest.Response, 1)
-	go func() { done <- b.Do(http.MethodPost, "/v1/shares/"+id+"/confirm", nil) }()
+	go func() { done <- b.Do(http.MethodPost, "/v1/shares/"+id+"/confirm", body) }()
 	var doc *wire.ShareGrant
 	if reply != nil {
 		req := cptest.Expect[wire.OperationRequestMsg](w.t, w.ctl, wait)
@@ -608,13 +625,14 @@ func TestGuestConnectionRefusedUniformly(t *testing.T) {
 }
 
 // S-02. SECURE: holding a share of one of Alice's terminals, Bob lists
-// none of the machine's resources, renames, removes, operates on or reads
-// the presence of nothing: each is the not_found a nonexistent machine
-// gets.
+// none of the machine's resources, renames, removes, operates on, reads
+// the presence of or connects as its owner (POST /v1/connections without
+// share_id) to nothing: each is the not_found a nonexistent machine gets.
 func TestGranteeHasNoMachineActions(t *testing.T) {
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.typist")
 	stop := protocol.EncodeBase64URL([]byte(`{"key":"op-1","kind":"terminal.stop","target":{"kind":"terminal","id":"` + trm + `"},"args":{}}`))
+	fp := protocol.EncodeBase64URL(token.Random(32))
 	for _, c := range []struct {
 		name, method, path string
 		body               func(machine string) any
@@ -625,6 +643,10 @@ func TestGranteeHasNoMachineActions(t *testing.T) {
 		{"remove", http.MethodPost, "/v1/machines/%s/revoke", nil},
 		{"operate", http.MethodPost, "/v1/operations", func(m string) any {
 			return map[string]string{"machine_id": m, "request": stop}
+		}},
+		// The owner's connection path: no share_id, so no share decides it.
+		{"connect as owner", http.MethodPost, "/v1/connections", func(m string) any {
+			return map[string]string{"user_id": w.bobID, "machine_id": m, "resource": trm, "fp_b": fp, "transport": "auto"}
 		}},
 	} {
 		do := func(machine string) *cptest.Response {
@@ -638,7 +660,7 @@ func TestGranteeHasNoMachineActions(t *testing.T) {
 			t.Errorf("SECURE: %s: %d %s; nonexistent: %d %s", c.name, theirs.Status, theirs.Body, none.Status, none.Body)
 		}
 	}
-	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+s.ID+"/confirm", nil); r.Status != http.StatusNotFound {
+	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+s.ID+"/confirm", w.terms(s.ID)); r.Status != http.StatusNotFound {
 		t.Errorf("SECURE: the grantee confirms: %d %s", r.Status, r.Body)
 	}
 	if m, _ := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); m.Status != "active" || m.Alias == "mine" {

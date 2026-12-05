@@ -56,6 +56,27 @@ const (
 	confirmHold = 2 * time.Minute
 )
 
+// beginConfirm marks a confirm of the share in flight, false if one is
+// already: two confirms at once would both send share.grant, and the
+// second's activation, refused, would revoke what the first granted.
+// endConfirm ends it. A confirm that timed out has ended (the owner's
+// retry may begin), though its hold on the grant stays.
+func (h *Hub) beginConfirm(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.granting[id] {
+		return false
+	}
+	h.granting[id] = true
+	return true
+}
+
+func (h *Hub) endConfirm(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.granting, id)
+}
+
 // hold protects a share's grant from reconciliation until until.
 func (h *Hub) hold(id string, until time.Time) {
 	h.mu.Lock()
@@ -315,6 +336,8 @@ var (
 	errOffline        = errors.New("live: the machine is offline")
 	errEngineOutdated = errors.New("live: the machine's engine does not speak sharing")
 	errGrantTimeout   = errors.New("live: no result for share.grant")
+	// errConfirmInFlight: another confirm of the share has not finished.
+	errConfirmInFlight = errors.New("live: a confirm of the share is in flight")
 )
 
 // grantRefused is the engine's refusal of share.grant, with its error code.
@@ -326,13 +349,19 @@ func (e *grantRefused) Error() string { return "live: share.grant refused: " + e
 // an owner operation permit for share.grant over a document built here
 // from the share (never from anything a page sent), sends it to the
 // machine's engine at version 2, waits for the result, and only on
-// success marks the share active, with the not_after the engine was sent.
-// t is the owner's MachineOperate decision for the share's machine. The
-// share is held from reconciliation meanwhile. A refusal by the store
-// after the engine granted (a revoke that won the race) revokes the grant
-// at once.
+// success marks the share active, with the not_after the engine was sent,
+// provided its terms are still those of s (store.Activate). t is the
+// owner's MachineOperate decision for the share's machine. One confirm
+// per share at a time (errConfirmInFlight). The share is held from
+// reconciliation meanwhile. A refusal by the store after the engine
+// granted revokes the grant at once, unless the share, read again, is
+// active on the same terms (then the engine's grant is the share's).
 func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, grantee store.User,
 	from store.From) (store.Share, error) {
+	if !h.beginConfirm(s.ID) {
+		return store.Share{}, errConfirmInFlight
+	}
+	defer h.endConfirm(s.ID)
 	a := h.engine(s.MachineID)
 	if a == nil {
 		return store.Share{}, errOffline
@@ -387,9 +416,15 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		}
 		return store.Share{}, &grantRefused{code: code}
 	}
-	act, err := h.db.Activate(ctx, s.ID, s.OwnerUserID, h.now(), notAfter, from)
+	if f := h.beforeActivate.Load(); f != nil {
+		(*f)(s.ID)
+	}
+	act, err := h.db.Activate(ctx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, from)
 	h.release(s.ID)
 	if err != nil {
+		if now, rerr := h.db.ShareByID(ctx, s.ID); rerr == nil && now.State == store.ShareActive && now.Terms() == s.Terms() {
+			return now, nil // activated by another confirm: the grant is the share's
+		}
 		// The engine holds a grant the control plane does not.
 		h.revokeGrants(s.MachineID, []string{s.ID})
 		return store.Share{}, err
@@ -397,15 +432,39 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	return act, nil
 }
 
-// guestConnections counts the open guest connections to one resource.
-func (h *Hub) guestConnections(machineID, resource string) int64 {
+// guestConnections counts the guest connections to one resource that
+// hold a place under the owner's GuestConnections limit at wall: those
+// opened (connection.open), and those created within GuestOpenGrace that
+// may still be. A connection created and never opened stops counting
+// after the grace, so that a grantee cannot fill the terminal's limit
+// with connections that do nothing; open checks the limit again among
+// the opened ones (guestOpenRefused), so that connections created after
+// the grace cannot all be opened past it.
+func (h *Hub) guestConnections(machineID, resource string, wall time.Time) int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var n int64
 	for _, c := range h.conns {
-		if c.shareID != "" && c.machineID == machineID && c.resource == resource {
+		if c.shareID != "" && c.machineID == machineID && c.resource == resource &&
+			(c.browser != nil || wall.Sub(c.created) < h.t.GuestOpenGrace) {
 			n++
 		}
 	}
 	return n
+}
+
+// guestOpenRefused reports whether opening c would pass its owner's
+// GuestConnections limit among the opened guest connections to its
+// resource. h.mu is held.
+func (h *Hub) guestOpenRefused(c *conn) bool {
+	if c.shareID == "" {
+		return false
+	}
+	var n int64
+	for _, o := range h.conns {
+		if o != c && o.shareID != "" && o.browser != nil && o.machineID == c.machineID && o.resource == c.resource {
+			n++
+		}
+	}
+	return over(c.guestLimit, n)
 }

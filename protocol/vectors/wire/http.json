@@ -1195,34 +1195,72 @@
     {
       "id": "shared.list.response-ok",
       "name": "shared.list.response",
-      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}]}",
+      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}],\"invitations_total\":1}",
       "ok": true
     },
     {
       "id": "shared.list.response-unknown-member",
       "name": "shared.list.response",
-      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}],\"x_unknown\":1}",
+      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}],\"invitations_total\":1,\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
       "id": "shared.list.response-missing-shares",
       "name": "shared.list.response",
-      "json": "{}",
+      "json": "{\"invitations_total\":1}",
+      "ok": false
+    },
+    {
+      "id": "shared.list.response-missing-invitations_total",
+      "name": "shared.list.response",
+      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}]}",
       "ok": false
     },
     {
       "id": "shared.list.response-case-folded-duplicate",
       "name": "shared.list.response",
-      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}],\"Shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}]}",
+      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}],\"invitations_total\":1,\"Invitations_total\":1}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
     },
     {
       "id": "share.confirm.request-ok",
       "name": "share.confirm.request",
-      "json": "",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"role\":\"terminal.viewer\",\"lifetime\":604800}",
       "ok": true
+    },
+    {
+      "id": "share.confirm.request-unknown-member",
+      "name": "share.confirm.request",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"role\":\"terminal.viewer\",\"lifetime\":604800,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "share.confirm.request-missing-grantee_id",
+      "name": "share.confirm.request",
+      "json": "{\"role\":\"terminal.viewer\",\"lifetime\":604800}",
+      "ok": false
+    },
+    {
+      "id": "share.confirm.request-missing-role",
+      "name": "share.confirm.request",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"lifetime\":604800}",
+      "ok": false
+    },
+    {
+      "id": "share.confirm.request-missing-lifetime",
+      "name": "share.confirm.request",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"role\":\"terminal.viewer\"}",
+      "ok": false
+    },
+    {
+      "id": "share.confirm.request-case-folded-duplicate",
+      "name": "share.confirm.request",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"role\":\"terminal.viewer\",\"lifetime\":604800,\"Lifetime\":604800}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
     },
     {
       "id": "share.revoke.request-ok",
@@ -1265,20 +1303,20 @@
     {
       "id": "presence.response-ok",
       "name": "presence.response",
-      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"}]}",
+      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"mode\":\"view\"}]}",
       "ok": true
     },
     {
       "id": "presence.response-unknown-member",
       "name": "presence.response",
-      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"}],\"x_unknown\":1}",
+      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"mode\":\"view\"}],\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
       "id": "presence.response-missing-online",
       "name": "presence.response",
-      "json": "{\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"}]}",
+      "json": "{\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"mode\":\"view\"}]}",
       "ok": false
     },
     {
@@ -1290,7 +1328,7 @@
     {
       "id": "presence.response-case-folded-duplicate",
       "name": "presence.response",
-      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"}],\"Attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"}]}",
+      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"mode\":\"view\"}],\"Attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"control\",\"name\":\"Ada\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"view\",\"name\":\"Bob\"},{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"mode\":\"view\"}]}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
     },
@@ -1770,11 +1808,18 @@
       "note": "the states are fixed"
     },
     {
-      "id": "share-confirm-body",
+      "id": "share-confirm-not-after",
       "name": "share.confirm.request",
-      "json": "{\"not_after\":1}",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"role\":\"terminal.viewer\",\"lifetime\":604800,\"not_after\":1}",
       "ok": false,
-      "note": "the body is empty: the share's lifetime decides"
+      "note": "the body names what the screen showed; the share's lifetime decides not_after"
+    },
+    {
+      "id": "share-confirm-empty",
+      "name": "share.confirm.request",
+      "json": "{}",
+      "ok": false,
+      "note": "the body names the grantee, role and lifetime the owner saw"
     },
     {
       "id": "invitation-short-token",
