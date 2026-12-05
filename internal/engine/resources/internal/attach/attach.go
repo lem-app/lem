@@ -87,6 +87,9 @@ type Stream struct {
 	// input is told of each input before it is written (SetInput), or nil.
 	// Never called for a view attachment: Write returns first.
 	input func(p []byte)
+	// leaving is called before Close hangs up on the attach client
+	// (SetLeaving), or is nil.
+	leaving func()
 
 	closeOnce sync.Once
 }
@@ -174,6 +177,10 @@ func (st *Stream) Scroll(lines int) {
 // handed out.
 func (st *Stream) SetInput(f func(p []byte)) { st.input = f }
 
+// SetLeaving sets what Close calls before it hangs up on the attach
+// client (the provider's ClientFence). Set before the stream is used.
+func (st *Stream) SetLeaving(f func()) { st.leaving = f }
+
 // SetHistory sets what History does: the provider's TerminalHistory for
 // this attachment's terminal. Called once, before the stream is handed out.
 func (st *Stream) SetHistory(f func(ctx context.Context) ([]byte, bool, bool, error)) { st.history = f }
@@ -213,6 +220,9 @@ func (st *Stream) Resize(cols, rows uint16) {
 // call returns once the first has finished.
 func (st *Stream) Close() error {
 	st.closeOnce.Do(func() {
+		if st.leaving != nil {
+			st.leaving()
+		}
 		st.s.close()
 		st.h.OnReset(st.s, "closed", "")
 		st.h.Close()

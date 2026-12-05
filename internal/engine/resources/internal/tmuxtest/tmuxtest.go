@@ -134,6 +134,20 @@ func (s *Server) PID() int {
 	return s.cmd.Process.Pid
 }
 
+// Exited is how the server process ended ("signal: segmentation fault",
+// say), or "" while it runs.
+func (s *Server) Exited() string {
+	if s.cmd == nil || s.done == nil {
+		return ""
+	}
+	select {
+	case <-s.done:
+		return s.cmd.ProcessState.String()
+	default:
+		return ""
+	}
+}
+
 // Run runs a raw tmux client command (-N -u -S sock) in the test env.
 func (s *Server) Run(args ...string) (string, error) {
 	full := append([]string{"-N", "-u", "-S", s.Sock}, args...)

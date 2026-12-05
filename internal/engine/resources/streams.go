@@ -151,13 +151,33 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		// and the host's stream handler are the other two.
 		open = attach.OpenView
 	}
-	s, err := open(cmd, cols, rows, m.acquire(ref.ID, who))
+	acquire := m.acquire(ref.ID, who)
+	var leaving func()
+	if f, ok := m.terminals.(provider.ClientFence); ok {
+		// The attach client's leaving notifies every control client: no
+		// copy watch's client may start until it has gone (tmux 3.2 to
+		// 3.6 crash). The slot's release is the client's exit.
+		id, slot := ref.ID, acquire
+		acquire = func() (func(), string) {
+			release, msg := slot()
+			if release == nil {
+				return nil, msg
+			}
+			var gone func()
+			leaving, gone = f.Client(id)
+			return func() { gone(); release() }, msg
+		}
+	}
+	s, err := open(cmd, cols, rows, acquire)
 	if err != nil {
 		var re *attach.RefusedError
 		if errors.As(err, &re) {
 			return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", re.Msg)
 		}
 		return nil, resource.AsError(err)
+	}
+	if leaving != nil {
+		s.SetLeaving(leaving)
 	}
 	if sc, ok := m.terminals.(provider.TerminalScroller); ok && mode != provider.AttachView {
 		id := ref.ID

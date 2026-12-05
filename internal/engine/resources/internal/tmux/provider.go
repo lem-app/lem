@@ -80,6 +80,10 @@ type Provider struct {
 	mu       sync.Mutex
 	seenDead map[string]bool // panes dead at the last Observe (Classify)
 	version  string          // tmux -V, once read
+
+	// fence keeps a copy client's start apart from the engine's actions
+	// that make tmux notify every control client (fence.go).
+	fence notifyFence
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
@@ -87,6 +91,7 @@ var _ provider.TerminalScroller = (*Provider)(nil)
 var _ provider.TerminalHistory = (*Provider)(nil)
 var _ provider.ViewerGuard = (*Provider)(nil)
 var _ provider.TerminalNotifier = (*Provider)(nil)
+var _ provider.ClientFence = (*Provider)(nil)
 
 // New returns a provider. It does not touch tmux.
 func New(cfg Config) *Provider {
@@ -193,11 +198,13 @@ func (p *Provider) Create(ctx context.Context, id string, spec resource.Terminal
 	}
 	boot, _ := p.cfg.BootID()
 	// argv has two elements after "--", so tmux execs the shell directly
-	// rather than through sh -c.
+	// rather than through sh -c. %sessions-changed: fenced (fence.go).
+	done := p.fence.action()
 	out, err := p.cfg.Runner.Run(ctx, "new-session", "-d", "-P", "-F", createFormat,
 		"-s", SessionName(id),
 		"-x", strconv.Itoa(int(spec.Cols)), "-y", strconv.Itoa(int(spec.Rows)),
 		"-c", cwd, "--", shell, "-l")
+	done()
 	if err != nil {
 		if stderrIs(err, "duplicate session") {
 			return p.Adopt(ctx, id)
@@ -354,11 +361,17 @@ func (p *Provider) Observe(ctx context.Context, recorded map[string]resource.Ter
 	out, acts, orphans := Classify(boot, srv, panes, recorded, seen)
 	for _, a := range acts {
 		var err error
+		// The pane's or the session's end notifies every control client,
+		// and a killed session's clients leave after it (fence.go). A
+		// pane is killed only while another lives: the session stays.
+		done := p.fence.action()
 		if a.KillPane != "" {
 			_, err = p.cfg.Runner.Run(ctx, "kill-pane", "-t", a.KillPane)
 		} else {
+			p.fence.markTerminal(a.KillSession)
 			_, err = p.cfg.Runner.Run(ctx, "kill-session", "-t", exact(a.KillSession))
 		}
+		done()
 		if err != nil {
 			log.Printf("tmux: reconcile %+v: %v", a, err)
 		}
@@ -372,7 +385,12 @@ func (p *Provider) Stop(ctx context.Context, id string) error {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
+	// %sessions-changed, and the session's clients leave after it
+	// (fence.go).
+	done := p.fence.action()
+	p.fence.markTerminal(id)
 	_, err := p.cfg.Runner.Run(ctx, "kill-session", "-t", exact(id))
+	done()
 	switch {
 	case err == nil, stderrIs(err, "can't find session"):
 		return nil
@@ -766,7 +784,10 @@ func (p *Provider) Scroll(ctx context.Context, id string, lines int) error {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
+	// Copy mode's start and end are %pane-mode-changed (fence.go).
+	done := p.fence.action()
 	_, err := p.cfg.Runner.Run(ctx, scrollArgs(exact(id)+":", lines)...)
+	done()
 	if err != nil && Unreachable(err) {
 		return unavailable(err)
 	}

@@ -82,6 +82,32 @@ func TestCloseEndsTheProcess(t *testing.T) {
 	}
 }
 
+// Close calls SetLeaving's function once, before it hangs up on the
+// attach client (the provider then keeps a copy watch's client from
+// starting until the client has gone: tmux 3.2 to 3.6 crash on a client
+// leaving while one identifies).
+func TestCloseCallsLeavingFirst(t *testing.T) {
+	var n atomic.Int32
+	cmd := provider.AttachCommand{Argv: []string{"/bin/sh"}, Env: []string{"PATH=" + os.Getenv("PATH"), "TERM=xterm-256color"}}
+	s, err := Open(cmd, 80, 24, slot(&n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls, atCall atomic.Int32
+	s.SetLeaving(func() {
+		calls.Add(1)
+		atCall.Store(n.Load())
+	})
+	_ = s.Close()
+	_ = s.Close()
+	if calls.Load() != 1 {
+		t.Fatalf("leaving called %d times; want 1", calls.Load())
+	}
+	if atCall.Load() != 1 || n.Load() != 0 {
+		t.Fatalf("clients running at leaving %d, after Close %d; want 1 then 0", atCall.Load(), n.Load())
+	}
+}
+
 func TestRefusedBySlot(t *testing.T) {
 	cmd := provider.AttachCommand{Argv: []string{"/bin/true"}}
 	_, err := Open(cmd, 80, 24, func() (func(), string) { return nil, "attachment limit reached" })

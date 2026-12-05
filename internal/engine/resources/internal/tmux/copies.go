@@ -179,10 +179,23 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 	// not reach them; the life pipe ends them. A service manager's cgroup
 	// kill still does.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	// tmux 3.2 to 3.6 crash on a notification to every control client
+	// while one identifies: the client starts only while the engine does
+	// nothing that sends one and no client it hung up on is still there,
+	// and keeps the others out until it is whole, which its first line
+	// shows (fence.go).
+	release := p.fence.starting(p.barrier)
+	if err := ctx.Err(); err != nil {
+		release()
 		closeAll()
 		return err
 	}
+	if err := cmd.Start(); err != nil {
+		release()
+		closeAll()
+		return err
+	}
+	fc := p.fence.client(id)
 	_ = inR.Close()
 	_ = outW.Close()
 	_ = lifeR.Close()
@@ -199,14 +212,34 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 		}
 		close(exited)
 	}()
+	whole := make(chan struct{})
+	var wholeOnce sync.Once
+	go func() {
+		t := time.NewTimer(fenceIdentifyWait)
+		defer t.Stop()
+		select {
+		case <-whole:
+		case <-exited:
+		case <-ctx.Done():
+		case <-t.C:
+		}
+		release()
+	}()
 	cr := newCtlReader(SessionName(id), emit, func(line string) error {
 		_ = inW.SetWriteDeadline(time.Now().Add(ctlWriteTimeout))
 		_, err := io.WriteString(inW, line+"\n")
 		return err
 	}, p.cfg.CopyInputWindow)
 	var stop sync.Once
+	// The client's leaving is %client-detached to every control client:
+	// it is marked leaving before its kill, and has gone once its stdout
+	// has ended, which is once the server has let it go and queued that
+	// (fence.go).
 	end := func() {
-		stop.Do(func() { _ = lifeW.Close() })
+		stop.Do(func() {
+			fc.leave()
+			_ = lifeW.Close()
+		})
 	}
 	go func() {
 		select {
@@ -221,7 +254,8 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 	}
 	// The client's stdout ends once the keeper has killed it and the
 	// server has let it go.
-	err = cr.run(&rateReader{r: outR, rate: CopyReadRate, burst: CopyReadBurst})
+	first := &firstRead{r: outR, f: func() { wholeOnce.Do(func() { close(whole) }) }}
+	err = cr.run(&rateReader{r: first, rate: CopyReadRate, burst: CopyReadBurst})
 	cr.g.stop()
 	end()
 	// The engine's ends are closed only at the end of the client's
@@ -244,6 +278,7 @@ wait:
 			break wait
 		}
 	}
+	fc.goneNow()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -254,6 +289,22 @@ wait:
 		return fmt.Errorf("tmux: copy client ended")
 	}
 	return err
+}
+
+// firstRead calls f at its first read that returns bytes or an error: for
+// the copy client's stdout, the first line tmux writes it, which it can
+// only once the client is whole (fence.go), or its end.
+type firstRead struct {
+	r io.Reader
+	f func()
+}
+
+func (fr *firstRead) Read(p []byte) (int, error) {
+	n, err := fr.r.Read(p)
+	if n > 0 || err != nil {
+		fr.f()
+	}
+	return n, err
 }
 
 // rateReadMin is the least a rateReader reads at once, when the caller

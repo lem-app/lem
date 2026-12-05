@@ -290,6 +290,50 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     OOM kill) races as the two above do; a `SIGTERM` in the shell's start-up, before its first line,
     takes the keeper before there is a client. On macOS no launchd run was made: that its signal to
     the engine's group misses the keeper is reasoned from `setpgid`, not observed.
+  - *tmux crashes when it notifies a control client that is still identifying* (2026-12-05,
+    v0.1.7). tmux 3.2 to 3.6 mark a client a control client at its first identify message and give
+    it its control state (`control_start`) at its last; the messages carrying its stdin and stdout
+    descriptors end a read each, so the server runs its loop at least twice in between. A
+    notification sent to every control client in that time (`CONTROL_SHOULD_NOTIFY_CLIENT` checks
+    the flag only) dereferences the NULL state: `SIGSEGV` in `control_write`, every session gone.
+    tmux issue 4980, fixed in 3.7 (the macro also checks `control_state`). The notifications that
+    reach every control client, attached to a session or not: `%sessions-changed` (new-session,
+    kill-session), `%client-detached` (any attached client leaving, the engine's attach and copy
+    clients included), `%pane-mode-changed` (copy mode), `%window-pane-changed`,
+    `%session-window-changed` and `%session-renamed`. Seen in the e2e probe (PR #190's CI, tmux
+    3.3a): a terminal's copy watch started as the test created the next terminal, and the server
+    died with `SIGSEGV` during that `new-session`. Reproduced on 3.3a under gdb (`control_write`
+    from `control_notify_session_created`, `control_notify_session_closed` and
+    `control_notify_client_detached`, the client's `control_state` NULL, `CLIENT_IDENTIFIED`
+    unset), and through the engine (`TestTerminalProgramCopyStartsStress`,
+    `LEM_COPY_START_STRESS=<n>`: each round creates two terminals and attaches to each at once,
+    stops two older ones and closes and reopens another attachment): v0.1.6 and main lost the
+    server in 11 of 11 runs, after 0 to 139 rounds (11 typical); with the fence below, 3 runs of
+    1000 rounds did not; with copies off, 150 rounds did not. The window is short (a session-renamed stream
+    at about 100 a second took 282 to 2111 starts), but the engine's own actions come together with
+    a watch's start: a terminal created or stopped, an attachment closed or a watch ended as
+    another opens (a reconnect, a workspace switch). So the provider keeps a fence (`fence.go`). A
+    watch's start holds it exclusively from before its client runs until the client writes its
+    first line (only a whole client can), 3 s at most. `new-session`, `kill-session`, the
+    reconciler's kills and a scroll's copy mode hold it shared while they run: tmux sends a
+    command's notifications before it replies, so a command that has returned is past. A client
+    leaves after the engine's part is done, so the engine counts the tmux clients it runs (attach
+    clients through `provider.ClientFence`, from the slot's acquire to its release at the client's
+    exit, and the watches' own) and marks one leaving, under the shared hold, before it hangs up on
+    it or kills its session; a start waits until each marked client has gone (3 s at most each): an
+    attach client's process has exited, a watch client's stdout has ended (the server holds it
+    until it has let the client go). The server sees a process's end at its next read, which can
+    come after the new client's first message, so after any client has gone the start first runs a
+    tmux command (`list-sessions`): it takes the server several reads, the first of which sees the
+    end. A first fence that waited a fixed 300 ms after such actions, 2 s at most, still lost the
+    server in 4 of 4 runs (rounds 53 to 93; under gdb, `%client-detached` of a stopped terminal's
+    attach client 50 ms after `kill-session` returned, the start let through by the 2 s bound).
+    `TestWatchCopiesFencesNotifyingActions`, `TestWatchCopiesWaitsForLeavingClients`,
+    `TestWatchCopiesBarrierAfterAnyEnd`, `TestNotifyFenceBounded`, `TestCloseCallsLeavingFirst`,
+    `TestAttachClientsAreFenced` (SECURE). Not fenced, because the engine does not do them: the
+    user's own tmux in a terminal (a key that enters copy mode or changes the pane or window, a
+    detach, a split's shell exiting, a tmux command in a pane, a shell ending its terminal), and
+    any other tmux client of the user's, each a hit only within a client's identify.
   - *tmux escapes every byte it sends a control client* with one `printf`, so the watch doubled the
     server's CPU on any output (500 KB/s: 9.7% of a core against 20.5%) and added 1 to 3 ms to
     keystroke echo at p95 under load. The watch now reads the panes only from its start and for

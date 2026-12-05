@@ -161,6 +161,15 @@ type TerminalCopies interface {
 	PaneVisible(ctx context.Context, id, pane string) (bool, error)
 }
 
+// ClientFence is implemented by a provider whose server must not see one
+// of its clients leave while a copy watch's client starts (tmux 3.2 to 3.6
+// crash then: tmux.Provider, fence.go). The engine calls Client as it
+// starts an attach client of terminal id, leaving before it hangs up on
+// the client (an attachment closes), and gone once the client has exited.
+type ClientFence interface {
+	Client(id string) (leaving, gone func())
+}
+
 // CopyInput is a running watch's ear for a user's input to its terminal.
 // Input is called as the input goes to the terminal, before it is written:
 // it returns once the panes' output from then on is read (or after a short
