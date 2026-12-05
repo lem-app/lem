@@ -48,6 +48,10 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_ADMIN_RELAY_BUDGET` | display only: your relay's `LEM_BYTE_STOP_GB` as `900GB`, the admin pages' relay budget line, or empty |
 | `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
 
+Sharing and publishing limits are not set in `lem.env`: the bundle's `control.json` has no `plans`
+block, so they are unlimited, and only relay is limited (`LEM_TURN_ALLOWANCE`). To limit them, the
+block and its keys are in [`deploy.md`](deploy.md), "Limits and abuse reports".
+
 Nothing else in the bundle names `lem.gg`: every name in nginx's template, `control.json`, coturn's
 configuration and lego's is filled in from these variables, and a value that does not check out
 stops the scripts before anything starts.

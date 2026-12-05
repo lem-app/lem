@@ -93,7 +93,7 @@ func TestEnvOnlyAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.SessionIdle != config.DefaultSessionIdle || c.SessionAbsolute != config.DefaultSessionAbsolute ||
-		c.Issuers[0].ClientSecret != "from-env" || c.Issuers[0].EmailVerifiedTrusted {
+		c.Issuers[0].ClientSecret != "from-env" || c.Issuers[0].EmailVerifiedTrusted || c.Plans != nil {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -115,6 +115,12 @@ func TestExampleConfiguration(t *testing.T) {
 	if len(c.Issuers) != 2 || !c.Issuers[0].EmailVerifiedTrusted || c.Issuers[0].URL != "https://accounts.google.com" ||
 		c.Issuers[0].Kind != config.KindOIDC {
 		t.Fatalf("%+v", c.Issuers)
+	}
+	// The plans block: numbers kept as their digits, strings as written
+	// (entitlements reads them: TestExamplePlansAreTheTable).
+	if f := c.Plans[config.PlanFree]; len(c.Plans) != 1 || f["shares"] != "25" || f["visitor_relay"] != "5GB" ||
+		f["warning_page"] != "on" || f["publication_days"] != "30" {
+		t.Fatalf("plans %+v", c.Plans)
 	}
 	gh := c.Issuers[1]
 	if gh.Kind != config.KindGitHub || gh.URL != config.GitHubIssuer || !gh.EmailVerifiedTrusted ||
@@ -287,6 +293,17 @@ func TestRefused(t *testing.T) {
 		"signup unknown":       {file: edit(`"allowlist"`, `"invite"`), want: "signup"},
 		"signup empty":         {file: edit(`"allowlist"`, `""`), want: "signup is required"},
 		"duplicate issuer":     {file: edit(`"email_verified_trusted": true}`, `"email_verified_trusted": true}, {"slug": "corp", "issuer": "https://idp.example.org", "client_id": "lem", "client_secret": "y"}`), want: "twice"},
+		// The plans block's shape (its keys and values are the
+		// entitlements', TestPlansRefused there).
+		"plans without free":  {file: edit(`"signup"`, `"plans": {"pro": {"shares": 1}}, "signup"`), want: `must hold "free"`},
+		"a second plan":       {file: edit(`"signup"`, `"plans": {"free": {"shares": 1}, "pro": {"shares": 1}}, "signup"`), want: "plans.pro"},
+		"empty plans":         {file: edit(`"signup"`, `"plans": {}, "signup"`), want: `must hold "free"`},
+		"plan not an object":  {file: edit(`"signup"`, `"plans": {"free": null}, "signup"`), want: "object of limits"},
+		"plans not an object": {file: edit(`"signup"`, `"plans": [], "signup"`), want: "plans"},
+		"value a fraction":    {file: edit(`"signup"`, `"plans": {"free": {"shares": 2.5}}, "signup"`), want: "whole number"},
+		"value negative":      {file: edit(`"signup"`, `"plans": {"free": {"shares": -1}}, "signup"`), want: "whole number"},
+		"value a boolean":     {file: edit(`"signup"`, `"plans": {"free": {"warning_page": true}}, "signup"`), want: "whole number"},
+		"value an exponent":   {file: edit(`"signup"`, `"plans": {"free": {"shares": 1e3}}, "signup"`), want: "whole number"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -23,14 +23,23 @@
 // A user's limits are the plan's (users.plan; "free" is the only plan this
 // release knows, and a plan it does not know gets the free plan's limits),
 // then each override of entitlement_overrides, one limit for one user,
-// set with `lem-control admin entitle`. The free plan's values are the
-// table's, in code, except the relay allowance, which stays what the
-// deployment configures (control.json turn.allowance, LEM_TURN_ALLOWANCE
-// in the bundle): absent, relay is unlimited and unmetered, as before.
+// set with `lem-control admin entitle`.
+//
+// The free plan's values come from the deployment (ADR-0011 §20 step 2,
+// decided 2026-12-04): control.json's "plans" block names every limit of
+// plans.free (the hosted service sets ADR-0011 §10.1's figures, FreePlan);
+// a deployment with no plans block enforces no sharing or publishing limit
+// (Unconfigured: "self-hosted means unlimited"). With a plans block, a
+// plan this release does not know gets the configured free plan's limits,
+// never unlimited. The relay allowance is never in the plans block: it
+// stays what the deployment configures (control.json turn.allowance,
+// LEM_TURN_ALLOWANCE in the bundle): absent, relay is unlimited and
+// unmetered, as before.
 package entitlements
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -254,9 +263,11 @@ func (k Key) Format(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
 
-// FreePlan is the free plan's limits: ADR-0011 §10.1's Free column, with
+// FreePlan is ADR-0011 §10.1's Free column, the figures the hosted
+// deployment's plans block sets (internal/cp/config/example.json), with
 // the user's own relay at relay (Unlimited when the deployment sets no
-// allowance).
+// allowance). A deployment's own free plan is its plans block's, or
+// Unconfigured without one (New).
 func FreePlan(relay int64) Entitlements {
 	return Entitlements{
 		Plan:               Free,
@@ -281,24 +292,150 @@ func FreePlan(relay int64) Entitlements {
 	}
 }
 
+// Unconfigured is the free plan of a deployment with no plans block
+// ("self-hosted means unlimited", ADR-0011 §10.3): every count and byte
+// limit of sharing and publishing Unlimited, a publication's lifetime the
+// engine's longest grant (MaxGrantDays, a fixed rule no plan lifts), and
+// the two switches as on the hosted plan (the warning page on, API access
+// off: they are safety defaults, not quantities). relay is the user's own
+// relay allowance, as for FreePlan.
+func Unconfigured(relay int64) Entitlements {
+	return Entitlements{
+		Plan:               Free,
+		InvitationsPerDay:  Unlimited,
+		PendingInvitations: Unlimited,
+		ActiveShares:       Unlimited,
+		PeoplePerResource:  Unlimited,
+		GuestConnections:   Unlimited,
+
+		Publications:             Unlimited,
+		PublicationCreatesPerDay: Unlimited,
+		PublicationMaxLifetime:   MaxGrantDays * 24 * time.Hour,
+		VisitorsPerPublication:   Unlimited,
+		VisitorsPerEngine:        Unlimited,
+		VisitorRelayBytes:        Unlimited,
+		PeoplePerPublication:     Unlimited,
+		WarningPage:              true,
+		CustomHostnames:          Unlimited,
+		APIAccess:                false,
+
+		RelayBytes: relay,
+	}
+}
+
+// PlanValues is e written as a plans block's plan: every key but relay,
+// each value as the block takes it ("20", "unlimited", "5GB", "30", "on").
+func (e Entitlements) PlanValues() map[string]string {
+	out := make(map[string]string, len(Keys)-1)
+	for _, k := range Keys {
+		switch {
+		case k.Name == relayKey:
+		case k.Kind == Days:
+			out[k.Name] = strconv.FormatInt(k.Get(e), 10) // Format's "30d" is for people
+		default:
+			out[k.Name] = k.Format(k.Get(e))
+		}
+	}
+	return out
+}
+
 // KnownPlan reports whether this release knows plan.
 func KnownPlan(plan string) bool { return plan == Free }
 
-// Lookup reads users' entitlements.
-type Lookup struct {
-	db   *store.DB
-	free Entitlements
+// relayKey is the one key a plans block may not name: the relay allowance
+// stays turn.allowance (ADR-0006 Appendix C), with its own fail-closed
+// meter.
+const relayKey = "relay"
+
+// parsePlan reads one plan of the plans block onto relay's free plan:
+// every key but relay named, each value one its key takes, nothing else.
+func parsePlan(name string, values map[string]string, relay int64) (Entitlements, error) {
+	e := Unconfigured(relay)
+	e.Plan = name
+	var errs []error
+	for k := range values {
+		if k == relayKey {
+			errs = append(errs, fmt.Errorf("plans.%s.relay: the relay allowance is turn.allowance, not a plan's", name))
+		} else if _, ok := KeyByName(k); !ok {
+			errs = append(errs, fmt.Errorf("plans.%s.%s: no such limit (keys: %s)", name, k, KeyNames()))
+		}
+	}
+	for _, k := range Keys {
+		if k.Name == relayKey {
+			continue
+		}
+		s, ok := values[k.Name]
+		if !ok {
+			errs = append(errs, fmt.Errorf("plans.%s.%s is missing: a plan names every limit but relay", name, k.Name))
+			continue
+		}
+		v, err := k.Parse(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("plans.%s.%w", name, err))
+			continue
+		}
+		k.set(&e, v)
+	}
+	if len(errs) > 0 {
+		return Entitlements{}, fmt.Errorf("config: %w", errors.Join(errs...))
+	}
+	return e, nil
 }
 
-// New returns the lookup of a deployment: the free plan's relay allowance
-// is the configured turn.allowance, Unlimited when it is absent.
-func New(db *store.DB, cfg *config.Config) *Lookup {
+// freeOf is the deployment's free plan: the plans block's, or
+// Unconfigured without one.
+func freeOf(cfg *config.Config) (Entitlements, error) {
 	relay := Unlimited
 	if cfg != nil && cfg.TURN.Allowance > 0 {
 		relay = cfg.TURN.Allowance
 	}
-	return &Lookup{db: db, free: FreePlan(relay)}
+	if cfg == nil || cfg.Plans == nil {
+		return Unconfigured(relay), nil
+	}
+	for name := range cfg.Plans {
+		if name != Free {
+			return Entitlements{}, fmt.Errorf("config: plans.%s: this release knows one plan, %q", name, Free)
+		}
+	}
+	free, ok := cfg.Plans[Free]
+	if !ok {
+		return Entitlements{}, fmt.Errorf("config: plans must hold %q", Free)
+	}
+	return parsePlan(Free, free, relay)
 }
+
+// CheckConfig refuses a plans block this release cannot apply (a key it
+// does not know or that is missing, relay, a value its key does not take,
+// a plan other than free): the control plane, and every admin command,
+// stop on it at start-up rather than run with limits other than those
+// written.
+func CheckConfig(cfg *config.Config) error {
+	_, err := freeOf(cfg)
+	return err
+}
+
+// Lookup reads users' entitlements.
+type Lookup struct {
+	db         *store.DB
+	free       Entitlements
+	configured bool
+}
+
+// New returns the lookup of a deployment: the free plan is the plans
+// block's, or Unconfigured without one; its relay allowance is the
+// configured turn.allowance, Unlimited when that is absent. An error is
+// CheckConfig's.
+func New(db *store.DB, cfg *config.Config) (*Lookup, error) {
+	free, err := freeOf(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Lookup{db: db, free: free, configured: cfg != nil && cfg.Plans != nil}, nil
+}
+
+// Configured reports whether the deployment configures plans; without,
+// sharing and publishing are not limited.
+func (l *Lookup) Configured() bool { return l.configured }
 
 // Plan returns the limits of plan, before any override: the free plan's
 // for a plan this release does not know.

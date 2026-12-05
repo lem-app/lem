@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -49,7 +50,10 @@ func (c *run) entitle(ctx context.Context, args []string) error {
 	if !userIDRE.MatchString(uid) {
 		return usagef("%q is not a user id (u_ and 26 characters; list shows them)", uid)
 	}
-	ents := entitlements.New(c.db, c.cfg)
+	ents, err := entitlements.New(c.db, c.cfg)
+	if err != nil {
+		return err
+	}
 	if len(args) == 1 {
 		return c.showEntitlements(ctx, ents, uid)
 	}
@@ -174,6 +178,9 @@ func (c *run) showEntitlements(ctx context.Context, ents *entitlements.Lookup, u
 	if !entitlements.KnownPlan(e.Plan) {
 		plan += " (not a plan this release knows: the free plan's limits)"
 	}
+	if !ents.Configured() {
+		plan += " (this deployment configures no plans: sharing and publishing are not limited)"
+	}
 	fmt.Fprintf(c.out, "user %s, plan %s\n\n", uid, plan)
 	tw := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(tw, "KEY\tVALUE\tFROM\tLIMIT\n")
@@ -201,11 +208,62 @@ func printable(s string) string {
 	return wire.SanitizeText(s, len(s))
 }
 
-// reports lists the abuse reports, oldest first (ADR-0010 §9). A report's
-// text comes from anyone, an anonymous visitor included: it is printed
-// only through printable, so that it cannot drive the operator's terminal.
-func (c *run) reports(ctx context.Context, _ []string) error {
-	rs, err := c.db.Reports(ctx)
+// DefaultReportsListed is how many reports `admin reports` lists without
+// --limit.
+const DefaultReportsListed = 100
+
+// reportsArgs reads `reports [--since <when>] [--limit <n>]`: when is an
+// RFC 3339 time or a whole number of days back ("7d"); n is 1 to
+// store.MaxReportsListed.
+func (c *run) reportsArgs(args []string) (since time.Time, limit int, err error) {
+	limit = DefaultReportsListed
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i += 2 {
+		flag, v := args[i], args[i+1]
+		if seen[flag] {
+			return since, 0, usagef("%s given twice", flag)
+		}
+		seen[flag] = true
+		switch flag {
+		case "--since":
+			if d, ok := strings.CutSuffix(v, "d"); ok {
+				n, err := strconv.Atoi(d)
+				if err != nil || n < 0 || n > 3650 || d != strconv.Itoa(n) {
+					return since, 0, usagef("--since %q: a whole number of days (as 7d) or an RFC 3339 time", v)
+				}
+				since = c.now.Add(-time.Duration(n) * 24 * time.Hour)
+				continue
+			}
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return since, 0, usagef("--since %q: a whole number of days (as 7d) or an RFC 3339 time", v)
+			}
+			since = t
+		case "--limit":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > store.MaxReportsListed || v != strconv.Itoa(n) {
+				return since, 0, usagef("--limit %q: a whole number from 1 to %d", v, store.MaxReportsListed)
+			}
+			limit = n
+		default:
+			return since, 0, usagef("reports takes --since <when> and --limit <n>, not %q", flag)
+		}
+	}
+	return since, limit, nil
+}
+
+// reports lists abuse reports (ADR-0010 §9): the newest --limit (default
+// DefaultReportsListed) made since --since (default: all), printed oldest
+// first, so the newest are never the ones cut and the list reads in time
+// order. A report's text comes from anyone, an anonymous visitor included:
+// it is printed only through printable, so that it cannot drive the
+// operator's terminal.
+func (c *run) reports(ctx context.Context, args []string) error {
+	since, limit, err := c.reportsArgs(args)
+	if err != nil {
+		return err
+	}
+	rs, matching, err := c.db.ReportsPage(ctx, since, limit)
 	if err != nil {
 		return err
 	}
@@ -226,6 +284,10 @@ func (c *run) reports(ctx context.Context, _ []string) error {
 		if t := printable(r.Text); t != "" {
 			fmt.Fprintf(c.out, "  %s\n", t)
 		}
+	}
+	if matching > len(rs) {
+		fmt.Fprintf(c.out, "\n%d reports, the newest %d of %d: --since or --limit for the others\n", len(rs), len(rs), matching)
+		return nil
 	}
 	fmt.Fprintf(c.out, "\n%d reports\n", len(rs))
 	return nil

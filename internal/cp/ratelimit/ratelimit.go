@@ -82,6 +82,20 @@ func (w *Window) Add(key string, now time.Time) int {
 	return len(ev)
 }
 
+// Keys are the keys with events in the window: what the Window holds in
+// memory (tests assert that no address is among them).
+func (w *Window) Keys(now time.Time) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	for k := range w.events {
+		if len(w.live(k, now)) > 0 {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // Allow records an event and returns true unless key is at the limit, in
 // which case nothing is recorded.
 func (w *Window) Allow(key string, now time.Time) bool {
