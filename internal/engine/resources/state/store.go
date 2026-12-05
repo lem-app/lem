@@ -106,7 +106,14 @@ type Store struct {
 
 	// rename is os.Rename; tests replace it to fail.
 	rename func(oldpath, newpath string) error
+	// cpNow is control-plane time (SetCPClock), or nil.
+	cpNow atomic.Pointer[func() (time.Time, bool)]
 }
+
+// SetCPClock gives the store control-plane time (PermitVerifier.CPNow):
+// with it, every write drops the shares and tombstones past their
+// not_after (State.PruneExpired).
+func (s *Store) SetCPClock(now func() (time.Time, bool)) { s.cpNow.Store(&now) }
 
 // Open reads dir/state.json (§8). dir must have passed CheckDir.
 // keyMaterial says whether enrollment key material exists: a missing or
@@ -187,6 +194,12 @@ func (s *Store) Update(fn func(*State) error) error {
 		return err
 	}
 	next.PruneShares()
+	if f := s.cpNow.Load(); f != nil {
+		if now, ok := (*f)(); ok {
+			next.PruneExpired(now)
+		}
+	}
+	next.boundTombstones()
 	if err := s.write(next); err != nil {
 		return err
 	}

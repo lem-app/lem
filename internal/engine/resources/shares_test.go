@@ -449,7 +449,7 @@ func TestPresence(t *testing.T) {
 	}
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		for _, m := range rec.seen() {
-			if m == "Lem: A ##(Guest) joined (viewing)" {
+			if m == "Lem: A (Guest) joined (viewing)" {
 				return true
 			}
 		}
@@ -467,7 +467,7 @@ func TestPresence(t *testing.T) {
 	}
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		for _, m := range rec.seen() {
-			if m == "Lem: A ##(Guest) left" {
+			if m == "Lem: A (Guest) left" {
 				return true
 			}
 		}
@@ -481,4 +481,230 @@ func TestPresence(t *testing.T) {
 		}
 	}
 	_ = own.Close()
+}
+
+// S-06, review finding 1 (#190): a viewer alone (the owner detached; the
+// engine's control-mode client does not count) never sizes the window.
+// tmux ignores an ignore-size client only while an ordinary one is
+// attached, so the view attachment opens at the window's own size,
+// whatever its SYN asked; its resize is dropped; a second viewer opens at
+// the same size.
+func TestS06ViewerAloneKeepsWindowSize(t *testing.T) {
+	e := newEnv(t)
+	a := e.createTerminal("a")
+	sa := tmux.SessionName(a)
+	winSize := func() string {
+		return e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_width}x#{window_height}")
+	}
+	// The owner sizes the window, then leaves: no ordinary client remains.
+	own, _ := e.attach(a)
+	go func() { _, _ = drain(own) }()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 1 }) {
+		t.Fatal("the owner never attached")
+	}
+	own.Resize(97, 31)
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return winSize() == "97x31" }) {
+		t.Fatalf("the owner's size never applied: %s", winSize())
+	}
+	_ = own.Close()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 0 }) {
+		t.Fatal("the owner never left")
+	}
+	before := winSize()
+	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	view := func(cols, rows uint16) *attach.Stream {
+		v, err := e.m.openTerminal(context.Background(), e.guestLease(guest, shrA, trm(a), protocol.ActTerminalView), trm(a), provider.AttachView, cols, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = v.Close() })
+		go func() { _, _ = drain(v) }()
+		return v
+	}
+	v := view(200, 60)
+	if c, r := v.Size(); c != 97 || r != 31 {
+		t.Errorf("SECURE: the view attachment opened at %dx%d, not the window's 97x31", c, r)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 1 }) {
+		t.Fatal("the viewer never attached")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := winSize(); got != before {
+		t.Errorf("SECURE: a viewer alone resized the window to %s, was %s", got, before)
+	}
+	v.Resize(30, 10)
+	time.Sleep(500 * time.Millisecond)
+	if got := winSize(); got != before {
+		t.Errorf("SECURE: a viewer's resize changed the window to %s, was %s", got, before)
+	}
+	view(40, 12)
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 2 }) {
+		t.Fatal("the second viewer never attached")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := winSize(); got != before {
+		t.Errorf("SECURE: a second viewer resized the window to %s, was %s", got, before)
+	}
+}
+
+// Review finding 2 (#190): guests cannot lock the owner out of the
+// attachment cap. One guest connection holds at most MaxGuestStreams
+// terminal streams; all guests together at most MaxAttachments less
+// OwnerReserve; the owner can still attach.
+func TestGuestsCannotLockOutOwner(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	open := func(l *fakeLease) (*attach.Stream, error) {
+		s, err := e.m.openTerminal(context.Background(), l, trm(id), provider.AttachView, 80, 24)
+		if err == nil {
+			t.Cleanup(func() { _ = s.Close() })
+			go func() { _, _ = drain(s) }()
+		}
+		return s, err
+	}
+	lease := func() *fakeLease { return e.guestLease(guest, shrA, trm(id), protocol.ActTerminalView) }
+	l1 := lease()
+	var first *attach.Stream
+	for i := range MaxGuestStreams {
+		s, err := open(l1)
+		if err != nil {
+			t.Fatalf("guest stream %d: %v", i, err)
+		}
+		if first == nil {
+			first = s
+		}
+	}
+	if _, err := open(l1); resource.CodeOf(err) != resource.ErrUnavailable {
+		t.Fatalf("SECURE: a guest connection's stream %d: %v", MaxGuestStreams+1, err)
+	}
+	guests := MaxGuestStreams
+	for guests < e.m.cfg.MaxAttachments-OwnerReserve {
+		l := lease()
+		for range MaxGuestStreams {
+			if guests == e.m.cfg.MaxAttachments-OwnerReserve {
+				break
+			}
+			if _, err := open(l); err != nil {
+				t.Fatalf("guest stream %d: %v", guests, err)
+			}
+			guests++
+		}
+	}
+	if _, err := open(lease()); resource.CodeOf(err) != resource.ErrUnavailable {
+		t.Fatalf("SECURE: guests took more than MaxAttachments - OwnerReserve: %v", err)
+	}
+	for range OwnerReserve {
+		s, _ := e.attach(id) // fails the test if refused
+		t.Cleanup(func() { _ = s.Close() })
+		go func() { _, _ = drain(s) }()
+	}
+	// A closed stream gives its connection its slot back.
+	_ = first.Close()
+	_, _ = drain(first)
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		e.m.attMu.Lock()
+		defer e.m.attMu.Unlock()
+		return e.m.guestStreams[l1] == MaxGuestStreams-1
+	}) {
+		t.Fatal("the closed stream was not released")
+	}
+}
+
+// Review finding 2 (#190): join and leave lines are coalesced, at most one
+// per terminal every announceGap, so a guest who opens and closes streams
+// in a loop cannot flood the owner's screen.
+func TestJoinLinesCoalesced(t *testing.T) {
+	e := newEnv(t)
+	rec := &countingRunner{Runner: e.runner}
+	e.runner = rec
+	e.restart()
+	id := e.createTerminal("t")
+	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "Mallory").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	own, _ := e.attach(id)
+	defer own.Close()
+	go func() { _, _ = drain(own) }()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, tmux.SessionName(id)) == 1 }) {
+		t.Fatal("the owner never attached")
+	}
+	start := time.Now()
+	for range 20 {
+		v, err := e.m.openTerminal(context.Background(), e.guestLease(guest, shrA, trm(id), protocol.ActTerminalView), trm(id), provider.AttachView, 80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = v.Close()
+		_, _ = drain(v)
+	}
+	time.Sleep(announceGap + time.Second)
+	elapsed := time.Since(start)
+	msgs := rec.seen()
+	if limit := int(elapsed/announceGap) + 2; len(msgs) > limit {
+		t.Fatalf("SECURE: %d join lines in %v (at most %d): %q", len(msgs), elapsed, limit, msgs)
+	}
+	more := false
+	for _, m := range msgs {
+		more = more || strings.HasSuffix(m, " more")
+	}
+	if !more {
+		t.Fatalf("no coalesced line: %q", msgs)
+	}
+}
+
+// Review finding 4 (#190): tombstones and shares past their not_after are
+// pruned on the next write, and the engine writes once one is due, so
+// state.json returns to schema 1 when nothing is held; the tombstones are
+// bounded whatever policy.revoke sends.
+func TestTombstonesPrunedAndBounded(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	if err := e.m.RevokeShares([]string{shrA}, e.cp); err != nil {
+		t.Fatal(err)
+	}
+	if s := stateSchema(t, e.dir); s != "2" {
+		t.Fatalf("schema with a tombstone: %s", s)
+	}
+	e.cp = e.cp.Add(protocol.ShareTombstoneRetention + time.Second)
+	e.m.pruneExpiredShares()
+	if s := stateSchema(t, e.dir); s != "1" {
+		t.Fatalf("SECURE: schema after the tombstone expired: %s", s)
+	}
+	// Any other write prunes too.
+	if err := e.m.RevokeShares([]string{shrB}, e.cp); err != nil {
+		t.Fatal(err)
+	}
+	e.cp = e.cp.Add(protocol.ShareTombstoneRetention + time.Second)
+	if err := e.m.cfg.Store.Update(func(*state.State) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if s := stateSchema(t, e.dir); s != "1" {
+		t.Fatalf("SECURE: schema after a write past the tombstone: %s", s)
+	}
+	// A flood of revocations keeps at most MaxShareTombstones.
+	var ids []string
+	for i := range state.MaxShareTombstones + 100 {
+		ids = append(ids, fmt.Sprintf("shr_01JDX5Q0Z8K3M4N5P6R7S%05d", i))
+	}
+	for i := 0; i < len(ids); i += 1000 {
+		if err := e.m.RevokeShares(ids[i:min(i+1000, len(ids))], e.cp); err != nil {
+			t.Fatal(err)
+		}
+		e.cp = e.cp.Add(time.Millisecond)
+	}
+	if n := len(e.m.cfg.Store.Snapshot().ShareTombstones); n > state.MaxShareTombstones {
+		t.Fatalf("SECURE: %d tombstones kept", n)
+	}
+	// The newest are kept: the last revoked ID is still tombstoned.
+	if !e.m.cfg.Store.Snapshot().Tombstoned(ids[len(ids)-1]) {
+		t.Fatal("the newest tombstone was dropped")
+	}
 }

@@ -125,6 +125,11 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		switch mode {
 		case AttachControl:
 		case AttachView:
+			// A view attachment is sharing's (ADR-0010 §7.2): only on a
+			// session that negotiated its version.
+			if !a.verifier.Sharing() {
+				return nil, ref, act, refuseNotFound
+			}
 			if len(g.Scopes) == 1 && hasAction(g.Scopes[0].Actions, protocol.ActTerminalView) {
 				act = protocol.ActTerminalView
 			}

@@ -71,7 +71,7 @@ func (b *browser) quiet(stream uint32, d time.Duration) *swsp.Frame {
 // S-03: a guest permit the CP signed, for a share the engine does not
 // hold, admits nothing: the engine is the authority for its shares.
 func TestS03GuestPermitWithoutShareRefused(t *testing.T) {
-	h := newHarness(t, harnessOpts{})
+	h := newHarness(t, harnessOpts{cp: sharingCP})
 	b := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	h.expectConnError(b.cid)
 	for _, s := range h.sent(b.cid) {
@@ -92,7 +92,7 @@ func TestS03GuestPermitWithoutShareRefused(t *testing.T) {
 // terminal. A guest is never admitted to an operation (ops_test covers the
 // owner-only operation path).
 func TestS04GuestStreamAdmission(t *testing.T) {
-	h := newHarness(t, harnessOpts{})
+	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	if _, reset := g.open(1, terminalSYN(trmA)); reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
@@ -142,7 +142,7 @@ func TestS06ViewStreamFilterAlone(t *testing.T) {
 		{"planted: no filter", false, true, guestPermit(protocol.ActTerminalView), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t, harnessOpts{hooks: hooks{noViewFilter: !tc.filter}})
+			h := newHarness(t, harnessOpts{cp: sharingCP, hooks: hooks{noViewFilter: !tc.filter}})
 			if tc.withShare {
 				h.share(protocol.RoleTerminalViewer, time.Hour)
 			}
@@ -167,7 +167,7 @@ func TestS06ViewStreamFilterAlone(t *testing.T) {
 // delete the share and close the guest's connection at once; the owner's
 // stays.
 func TestS07RevokeGrantsClosesGuest(t *testing.T) {
-	h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }})
+	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	owner := h.establish(browserOpts{res: trmA})
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
@@ -196,7 +196,7 @@ func TestS07RevokeGrantsClosesGuest(t *testing.T) {
 // ends the guest's connection through OnSharesChanged, with no word from
 // the control plane.
 func TestShareRemovedEndsGuest(t *testing.T) {
-	h := newHarness(t, harnessOpts{})
+	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
@@ -219,7 +219,7 @@ func TestControlVersionTwo(t *testing.T) {
 	attached := []wire.Attachment{{Resource: trmA, Sub: guestSub, Mode: "view"}}
 	setRes := func(r *fakeResources) { r.grants, r.attached = grants, attached }
 
-	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }})
+	h := newHarness(t, harnessOpts{res: setRes, cp: sharingCP})
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
@@ -255,5 +255,63 @@ func TestControlVersionTwo(t *testing.T) {
 	case <-s.closed:
 	case <-time.After(waitLong):
 		t.Fatal("SECURE: a v2 message on a v1 session was accepted")
+	}
+}
+
+// sharingCP has the fake control plane answer hello with sharing's
+// version.
+func sharingCP(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }
+
+// Review finding 5 (#190): on a session at version 1 sharing is dark on
+// the engine too: a guest permit for a share the engine holds is refused,
+// and so is the owner's view SYN; a session that drops to version 1 ends
+// the guest's connection and not the owner's.
+func TestSharingDarkOnVersionOneSession(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	b := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	h.expectConnError(b.cid)
+	owner := h.establish(browserOpts{res: trmA})
+	if _, reset := owner.open(1, viewSYN(trmA)); reset == nil || reset.Code != "not_found" {
+		t.Fatalf("SECURE: a view SYN on a version-1 session: %+v", reset)
+	}
+
+	h = newHarness(t, harnessOpts{cp: sharingCP})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	owner = h.establish(browserOpts{res: trmA})
+	h.cp.mu.Lock()
+	h.cp.helloAckProto = wire.Version
+	h.cp.mu.Unlock()
+	h.session().close(wire.CloseReauth)
+	h.nextSession()
+	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("SECURE: the guest's connection after a version-1 session: %s", got)
+	}
+	time.Sleep(200 * time.Millisecond)
+	for _, s := range h.sent(owner.cid) {
+		if strings.HasPrefix(s, "closed:") || strings.HasPrefix(s, "error:") {
+			t.Fatalf("the owner's connection ended: %s", s)
+		}
+	}
+}
+
+// Review finding 6 (#190): a new session re-anchors CP time; a guest's
+// expiry timer follows it. The CP's clock moves an hour less two seconds
+// ahead across a reconnect: the hour-long share now ends in two seconds.
+func TestGuestExpiryFollowsReanchor(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: sharingCP})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
+		t.Fatalf("view: %+v", reset)
+	}
+	h.cp.mu.Lock()
+	h.cp.serverSkew = time.Hour - 2*time.Second
+	h.cp.mu.Unlock()
+	h.session().close(wire.CloseReauth)
+	h.nextSession()
+	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("SECURE: the guest outlived its share's not_after in re-anchored CP time: %s", got)
 	}
 }

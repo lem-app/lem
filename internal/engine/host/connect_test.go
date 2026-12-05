@@ -299,7 +299,7 @@ func TestN19SubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
 // action; anything else gets the same not_found reset bytes. view mode is
 // unsupported in the alpha, and a provider's step-6 code passes through.
 func TestN18StreamAdmission(t *testing.T) {
-	h := newHarness(t, harnessOpts{})
+	h := newHarness(t, harnessOpts{cp: sharingCP}) // view mode needs version 2 (TestSharingDarkOnVersionOneSession)
 	b := h.establish(browserOpts{res: trmA})
 	refused := []string{
 		terminalSYN(trmB), // another terminal that exists

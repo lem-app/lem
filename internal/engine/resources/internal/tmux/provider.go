@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -376,11 +377,13 @@ func (p *Provider) Stop(ctx context.Context, id string) error {
 // its explicit environment (§4.1.1).
 //
 // A view attachment (ADR-0010 §7.2 layer 2) is attach-session -f
-// read-only,ignore-size: tmux then runs no key binding for it but those
-// whose commands are all switch-client or detach-client, and its size
-// never sizes the window. Before each one, the server's bindings are
-// hardened (viewerKeys) and checked (viewerSafe): no binding the client
-// could still run may move it to another session or detach anyone else.
+// read-only,ignore-size: tmux then runs a key binding for it only if every
+// command in it is marked CMD_READONLY (detach-client, list-clients,
+// switch-client and, from 3.3a, attach-session; ADR-0010 §16 has the
+// table), and its size never sizes the window. Before each one, the
+// server's bindings are hardened (viewerKeys) and checked (viewerUnsafe):
+// no binding in any key table may run one of those commands in a form that
+// moves the client, clears its read-only flag or touches another client.
 // A server whose bindings fail the check gets no view attachment.
 func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMode) (provider.AttachCommand, error) {
 	if mode != provider.AttachControl && mode != provider.AttachView {
@@ -400,14 +403,68 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 	}
 	argv := append([]string{p.cfg.Bin}, ClientArgs(p.cfg.Sock)...)
 	argv = append(argv, "attach-session")
+	var cols, rows uint16
 	if mode == provider.AttachView {
 		if err := p.hardenViewers(ctx); err != nil {
+			return provider.AttachCommand{}, err
+		}
+		var err error
+		if cols, rows, err = p.viewSize(ctx, id); err != nil {
 			return provider.AttachCommand{}, err
 		}
 		argv = append(argv, "-f", "read-only,ignore-size")
 	}
 	argv = append(argv, "-t", exact(id))
-	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env)}, nil
+	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows}, nil
+}
+
+// viewSize is the PTY size a view attachment opens at: the session's
+// window, plus the status lines tmux takes from a client's height. tmux
+// ignores an ignore-size client only while an ordinary client is attached
+// (resize.c, ignore_client_size; the engine's control-mode client does not
+// count), so a viewer alone would otherwise size the owner's window to the
+// guest's browser. Out of 2..1000 it is refused: no attachment is better
+// than one that resizes the window.
+func (p *Provider) viewSize(ctx context.Context, id string) (uint16, uint16, error) {
+	out, err := p.cfg.Runner.Run(ctx, "display-message", "-p", "-t", exact(id)+":", "#{window_width} #{window_height} #{status}")
+	if err != nil {
+		if Unreachable(err) {
+			return 0, 0, unavailable(err)
+		}
+		return 0, 0, resource.Errorf(resource.ErrUnavailable, "view attachment not possible", err.Error())
+	}
+	cols, rows, ok := parseViewSize(out)
+	if !ok {
+		return 0, 0, resource.Errorf(resource.ErrUnavailable, "view attachment not possible", "window size: "+strings.TrimSpace(out))
+	}
+	return cols, rows, nil
+}
+
+// parseViewSize reads "width height status" (status off, on or 2 to 5
+// lines) into the PTY's columns and rows, each within 2..1000.
+func parseViewSize(out string) (uint16, uint16, bool) {
+	f := strings.Fields(out)
+	if len(f) != 3 {
+		return 0, 0, false
+	}
+	w, errW := strconv.Atoi(f[0])
+	h, errH := strconv.Atoi(f[1])
+	if errW != nil || errH != nil {
+		return 0, 0, false
+	}
+	switch f[2] {
+	case "off":
+	case "on":
+		h++
+	case "2", "3", "4", "5":
+		h += int(f[2][0] - '0')
+	default:
+		return 0, 0, false
+	}
+	if w < 2 || w > 1000 || h < 2 || h > 1000 {
+		return 0, 0, false
+	}
+	return uint16(w), uint16(h), true
 }
 
 // viewerKeys rebinds the default key bindings a read-only client could
@@ -423,10 +480,8 @@ var viewerKeys = []string{
 }
 
 // hardenViewers applies viewerKeys and then refuses (unavailable) if any
-// binding in the root or prefix table still runs switch-client, or
-// detach-client with arguments (which could detach other clients), as its
-// command: a binding added at run time, say. Two tmux calls per view
-// attachment.
+// binding in any key table still runs a command viewerUnsafe names: a
+// binding added at run time, say. Two tmux calls per view attachment.
 func (p *Provider) hardenViewers(ctx context.Context) error {
 	if _, err := p.cfg.Runner.Run(ctx, viewerKeys...); err != nil {
 		if Unreachable(err) {
@@ -447,33 +502,81 @@ func (p *Provider) hardenViewers(ctx context.Context) error {
 	return nil
 }
 
-// viewerUnsafe returns the first list-keys line, in the root or prefix
-// table, whose command a read-only client could run to leave its session
-// or detach another client; "" if there is none.
+// viewerUnsafe returns the first list-keys line, in any key table, of a
+// binding that runs, as any of its commands, one that a read-only client
+// may run (CMD_READONLY) in a form that is not harmless; "" if there is
+// none. Every table is read, whatever the key-table and prefix options
+// name, since either may change at run time.
+//
+// tmux runs a binding for a read-only client only if all its commands are
+// CMD_READONLY; this refuses if any one is, which is stricter. Unsafe:
+//
+//   - switch-client: moves the client to another session, and -r clears
+//     its read-only flag;
+//   - attach-session: CMD_READONLY from 3.3a, sets the client's flags
+//     (!read-only) or moves it;
+//   - list-clients: its -F and -f are formats, which can run #(...), and
+//     its output names other clients and their sessions;
+//   - detach-client with any argument: -E runs a shell command in the
+//     owner's account, -P hangs up the client's parent, -a and -s detach
+//     other clients.
+//
+// detach-client alone (tmux's d) detaches the viewer itself, which is its
+// own to end. Commands nested in another's argument (if-shell, display-menu)
+// are not commands of the binding: tmux runs them only when that command
+// runs, and none of those is CMD_READONLY.
+//
+// list-keys prints a binding as "bind-key [-r] -T table key cmd args" with
+// its commands separated by a lone \; (or \;\; between groups). A lone \;
+// that is an argument only makes the next word read as a command, which
+// can refuse a safe server but never admit an unsafe one.
 func viewerUnsafe(listKeys string) string {
 	for _, line := range strings.Split(listKeys, "\n") {
 		f := strings.Fields(line)
-		i := slices.Index(f, "-T")
-		if i < 0 || i+3 >= len(f) || (f[i+1] != "root" && f[i+1] != "prefix") {
+		if len(f) == 0 {
 			continue
 		}
-		switch cmd, args := f[i+3], f[i+4:]; cmd {
-		case "switch-client", "switchc":
+		i := slices.Index(f, "-T")
+		if f[0] != "bind-key" || i < 0 || i+3 > len(f) {
+			// Not a binding line: refuse rather than skip what was not
+			// understood.
 			return line
-		case "detach-client", "detach":
-			if len(args) > 0 {
+		}
+		cmds := f[i+3:]
+		for len(cmds) > 0 {
+			end := slices.IndexFunc(cmds, func(s string) bool { return s == `\;` || s == `\;\;` })
+			if end < 0 {
+				end = len(cmds)
+			}
+			if end > 0 && viewerCommandUnsafe(cmds[0], cmds[1:end]) {
 				return line
 			}
+			if end == len(cmds) {
+				break
+			}
+			cmds = cmds[end+1:]
 		}
 	}
 	return ""
 }
 
+// viewerCommandUnsafe is viewerUnsafe's rule for one command, by its name
+// or alias.
+func viewerCommandUnsafe(name string, args []string) bool {
+	switch name {
+	case "switch-client", "switchc", "attach-session", "attach", "list-clients", "lsc":
+		return true
+	case "detach-client", "detach":
+		return len(args) > 0
+	}
+	return false
+}
+
 // Notify implements provider.TerminalNotifier: display-message on every
-// client attached to the session, for a few seconds. The text is shown
-// literally: every # is doubled, so that nothing in it is a tmux format
-// (#{...}, #(...) would otherwise run). It is prefixed, so that it never
-// reads as a flag.
+// client attached to the session, for a few seconds. The text is reduced
+// to notifyText's safe subset, so that nothing in it is a tmux format,
+// style or strftime conversion, and it is prefixed, so that it never reads
+// as a flag.
 func (p *Provider) Notify(ctx context.Context, id, text string) error {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
@@ -482,7 +585,7 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	msg := "Lem: " + strings.ReplaceAll(text, "#", "##")
+	msg := "Lem: " + notifyText(text)
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		// Not the engine's own control-mode client (program copies).
 		c, ok := strings.CutPrefix(line, "0 ")
@@ -494,6 +597,31 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 		}
 	}
 	return nil
+}
+
+// notifyText keeps of text only what display-message shows as itself:
+// letters, digits and combining marks, the space, and . , ' - _ ( ) @ + & :
+// ! ? / ; anything else is dropped. display-message's template passes
+// through format_expand_time (strftime: %) and format_expand (#{...},
+// #(...) runs a shell command), and the status line through format_draw
+// (#[...] styles); without # and % none applies, in any tmux version, and
+// no doubling rule has to hold. Control characters, bidi overrides and
+// other format characters (Unicode Cf), line and paragraph separators go
+// too, so the line cannot reorder or hide the text around it (review
+// finding 7, #190).
+func notifyText(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		switch {
+		case unicode.IsLetter(r), unicode.IsDigit(r), unicode.Is(unicode.Mn, r), unicode.Is(unicode.Mc, r):
+		case strings.ContainsRune(" .,'-_()@+&:!?/", r):
+		case r == '…':
+		default:
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // MaxScroll bounds one Scroll, in lines either way (a terminal has at most

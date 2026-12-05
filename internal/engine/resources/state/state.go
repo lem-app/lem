@@ -30,6 +30,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -62,6 +63,12 @@ const (
 
 // MaxShares bounds the shares one engine holds (the inventory's grants).
 const MaxShares = 256
+
+// MaxShareTombstones bounds the revoked share IDs one engine keeps. A
+// tombstone lives protocol.ShareTombstoneRetention (minutes); past the
+// bound, those that expire first go first, so state.json stays small
+// whatever policy.revoke sends (review finding 4, #190).
+const MaxShareTombstones = 4096
 
 // Share is one share the engine holds (ADR-0010 §6.1): the authority for
 // a non-owner's admission. NotAfter and CreatedAt are CP time.
@@ -318,6 +325,7 @@ func Decode(b []byte) (*State, []error, error) {
 			st.ShareTombstones = append(st.ShareTombstones, t)
 		}
 	}
+	st.boundTombstones()
 	seen := map[string]bool{}
 	for _, raw := range f.Resources {
 		var r Resource
@@ -415,6 +423,48 @@ func (st *State) Tombstoned(id string) bool {
 		}
 	}
 	return false
+}
+
+// PruneExpired drops the shares and tombstones whose not_after has passed
+// at cpNow. Store.Update runs it on every write once CP time is known, so
+// state.json goes back to schema 1 when nothing is held any more (review
+// finding 4, #190).
+func (st *State) PruneExpired(cpNow time.Time) {
+	if len(st.ShareTombstones) > 0 {
+		kept := st.ShareTombstones[:0]
+		for _, t := range st.ShareTombstones {
+			if t.NotAfter.After(cpNow) {
+				kept = append(kept, t)
+			}
+		}
+		st.ShareTombstones = kept
+	}
+	if len(st.Shares) > 0 {
+		kept := st.Shares[:0]
+		for _, s := range st.Shares {
+			if s.NotAfter.After(cpNow) {
+				kept = append(kept, s)
+			}
+		}
+		st.Shares = kept
+	}
+	if len(st.Shares) == 0 {
+		st.Shares = nil
+	}
+	if len(st.ShareTombstones) == 0 {
+		st.ShareTombstones = nil
+	}
+}
+
+// boundTombstones keeps the MaxShareTombstones that expire last.
+func (st *State) boundTombstones() {
+	if len(st.ShareTombstones) <= MaxShareTombstones {
+		return
+	}
+	sort.SliceStable(st.ShareTombstones, func(i, j int) bool {
+		return st.ShareTombstones[i].NotAfter.After(st.ShareTombstones[j].NotAfter)
+	})
+	st.ShareTombstones = st.ShareTombstones[:MaxShareTombstones]
 }
 
 // PruneShares keeps only the shares whose resource is present, of the

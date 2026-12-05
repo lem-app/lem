@@ -271,10 +271,18 @@ func (c *ctrl) handshake() error {
 	}
 	a.applyEpoch(ack.PolicyEpoch)
 	// Each session re-anchors CP time, in either direction (§7.3).
+	// Sharing is admitted only on a session that negotiated its version
+	// (ADR-0010 §6.2): on any other, no guest permit, share.grant or view
+	// SYN, and the guest leases end (Session.Sharing).
 	reg := a.verifier.SetSession(protocol.Session{
 		Anchors: set,
 		CPTime:  protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
+		Sharing: ack.Proto >= wire.VersionSharing,
 	})
+	// The new anchor moves CP time, and a session without sharing ends
+	// every guest lease: re-check and re-arm them all (a guest's expiry
+	// timer is set from CP time, ADR-0010 §6.3).
+	a.verifier.PolicyChanged()
 	if reg > 0 {
 		a.logf("control: control-plane clock regression of %v; reported", reg)
 		if err := c.send(&wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {

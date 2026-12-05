@@ -137,6 +137,14 @@ type Manager struct {
 	// under attMu: terminal id -> attachment -> who and how.
 	who    map[string]map[uint64]presence
 	whoSeq uint64
+	// guestStreams is each guest lease's live terminal streams, under
+	// attMu (MaxGuestStreams).
+	guestStreams map[any]int
+
+	// notes is each terminal's join and leave lines waiting to be shown,
+	// under noteMu (announce).
+	noteMu sync.Mutex
+	notes  map[string]*noteQueue
 
 	hooks hooks
 }
@@ -151,6 +159,7 @@ type hooks struct {
 	release          func()                // at the start of an attachment's release
 	copied           func(id string)       // after a program copy was handed to a terminal's attachments
 	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
+	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -173,6 +182,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.Store == nil || cfg.CPNow == nil || cfg.MachineID == "" {
 		return nil, fmt.Errorf("resources: Store, CPNow and MachineID are required")
 	}
+	cfg.Store.SetCPClock(cfg.CPNow)
 	if err := cfg.Origins.validate(); err != nil {
 		return nil, err
 	}
@@ -195,23 +205,25 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		cfg.maxResources = resource.MaxResources
 	}
 	m := &Manager{
-		cfg:       cfg,
-		terminals: cfg.terminals,
-		apps:      cfg.apps,
-		active:    map[string]string{},
-		creating:  map[string]string{},
-		attached:  map[string]int{},
-		who:       map[string]map[uint64]presence{},
-		streams:   map[string]map[*liveStream]struct{}{},
-		trans:     map[string]*http.Transport{},
-		gone:      map[string]bool{},
-		seenOpens: map[string]bool{},
-		copies:    map[string]*copyWatch{},
-		changes:   make(chan struct{}, 1),
-		kick:      make(chan struct{}, 1),
-		adopt:     cfg.Opened.Lost,
-		origins:   cfg.Origins,
-		closeWait: closeWait,
+		cfg:          cfg,
+		terminals:    cfg.terminals,
+		apps:         cfg.apps,
+		active:       map[string]string{},
+		creating:     map[string]string{},
+		attached:     map[string]int{},
+		who:          map[string]map[uint64]presence{},
+		guestStreams: map[any]int{},
+		notes:        map[string]*noteQueue{},
+		streams:      map[string]map[*liveStream]struct{}{},
+		trans:        map[string]*http.Transport{},
+		gone:         map[string]bool{},
+		seenOpens:    map[string]bool{},
+		copies:       map[string]*copyWatch{},
+		changes:      make(chan struct{}, 1),
+		kick:         make(chan struct{}, 1),
+		adopt:        cfg.Opened.Lost,
+		origins:      cfg.Origins,
+		closeWait:    closeWait,
 	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
@@ -271,7 +283,34 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-m.kick:
 		}
 		m.Reconcile(ctx)
+		m.pruneExpiredShares()
 	}
+}
+
+// pruneExpiredShares writes the state once a share or tombstone it holds
+// has passed its not_after, so that the write drops it (Store.Update,
+// State.PruneExpired) with no other change to wait for.
+func (m *Manager) pruneExpiredShares() {
+	now, ok := m.cfg.CPNow()
+	st := m.cfg.Store.Snapshot()
+	if !ok || st == nil {
+		return
+	}
+	due := false
+	for _, s := range st.Shares {
+		due = due || !s.NotAfter.After(now)
+	}
+	for _, t := range st.ShareTombstones {
+		due = due || !t.NotAfter.After(now)
+	}
+	if !due {
+		return
+	}
+	if err := m.cfg.Store.Update(func(*state.State) error { return nil }); err != nil {
+		log.Printf("resources: prune expired shares: %v", err)
+		return
+	}
+	m.notify()
 }
 
 // Changes fires (debounced) when the inventory changed; send Snapshot.

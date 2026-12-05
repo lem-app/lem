@@ -19,6 +19,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -276,5 +277,56 @@ func TestTypistShareAdmitsViewAndAttach(t *testing.T) {
 	c.Action, c.Resource = ActAppOpen, "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX"
 	if _, err := g.verify(t, c); err == nil {
 		t.Error("SECURE: a terminal share admitted app.open")
+	}
+}
+
+// Review finding 5 (#190): a session that did not negotiate sharing's
+// version admits no guest permit and no share.grant, and ends the guest
+// leases admitted before it; the owner's are unchanged.
+func TestSharingDarkOnVersionOne(t *testing.T) {
+	g := newGuestFixture(t)
+	l := g.connectAs(t, g.claims())
+	owner := g.connectAs(t, g.base)
+	g.h.v.mu.Lock()
+	s := *g.h.v.session
+	g.h.v.mu.Unlock()
+	s.Sharing = false
+	g.h.v.SetSession(s)
+	g.h.v.PolicyChanged()
+	if !isClosed(l.Done()) {
+		t.Fatal("SECURE: a guest lease survived a session without sharing")
+	}
+	if isClosed(owner.Done()) {
+		t.Fatal("the owner's lease ended with the version")
+	}
+	if _, err := g.verify(t, g.claims()); err == nil {
+		t.Fatal("SECURE: a guest permit admitted on a session without sharing")
+	}
+	op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
+	op.Resource, op.Action = g.trm.ID, ActShareGrant
+	doc := []byte(`{"key":"k1","kind":"share.grant","target":{"kind":"terminal","id":"` + g.trm.ID + `"},"args":{}}`)
+	h := RequestHash(doc)
+	op.RequestHash = EncodeBase64URL(h[:])
+	jti := make([]byte, 16)
+	_, _ = rand.Read(jti)
+	op.PermitID = EncodeBase64URL(jti)
+	op.PermitClaims.setTimes(g.now, OpPermitLifetime)
+	tok, err := signJWS(TypOperation, g.kid, g.key, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = g.h.v.VerifyOperationRequest([]byte(tok), doc)
+	var re *RejectError
+	if !errors.As(err, &re) || re.Reason != ReasonScope {
+		t.Fatalf("SECURE: share.grant on a session without sharing: %v", err)
+	}
+	s.Sharing = true
+	g.h.v.SetSession(s)
+	jti2 := make([]byte, 16)
+	_, _ = rand.Read(jti2)
+	op.PermitID = EncodeBase64URL(jti2)
+	tok, _ = signJWS(TypOperation, g.kid, g.key, op)
+	if _, err := g.h.v.VerifyOperationRequest([]byte(tok), doc); errors.As(err, &re) && re.Reason == ReasonScope {
+		t.Fatalf("share.grant refused on a sharing session: %v", err)
 	}
 }

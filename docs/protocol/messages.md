@@ -348,7 +348,10 @@ takes them; any other value is refused `invalid_argument`; an engine without pro
 older) ignores the member. The engine's SYN reply says what it takes beyond tags 0 to 4:
 `{"scroll":true}` tag 5, `"history":true` tag 6, `"copy":true` it carries program copies (an OSC 52
 set in tag 1, ADR-0003 §7), whatever this attachment asked; an engine that takes none replies empty
-(v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). DAT payloads start with a
+(v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). `"mode":"view"` (control
+version 2, ADR-0010 §7.2) is a read-only attachment: the engine drops tags 0 and 4 and takes no
+tag 5; it opens the attachment at the window's own size, never the SYN's, and its reply carries that
+size, `"cols","rows"`, for the frame to draw at. DAT payloads start with a
 tag byte; integers are little-endian.
 
 | Tag | Direction | Payload |

@@ -93,6 +93,16 @@ type synReply struct {
 	Scroll  bool `json:"scroll,omitempty"`
 	History bool `json:"history,omitempty"`
 	Copy    bool `json:"copy,omitempty"`
+	// Cols and Rows, on a view stream, are the size the attachment opened
+	// at (the window's, never the SYN's), for the frame to draw at.
+	Cols uint16 `json:"cols,omitempty"`
+	Rows uint16 `json:"rows,omitempty"`
+}
+
+// terminalSizer is a TerminalStream that knows its PTY's size at open
+// (resources.TerminalStream does).
+type terminalSizer interface {
+	Size() (cols, rows uint16)
 }
 
 func (r synReply) bytes() []byte {
@@ -189,11 +199,14 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if _, ok := ts.(terminalScroller); ok {
 		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
 			reply.History = true
-			hist = newHistoryServer(hi, s)
+			hist = newHistoryServer(hi, s, h.hc.guest())
 		}
 	}
 	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
 		reply.Copy = true
+	}
+	if sz, ok := ts.(terminalSizer); ok && h.mode == AttachView {
+		reply.Cols, reply.Rows = sz.Size()
 	}
 	h.mu.Lock()
 	h.ts = ts

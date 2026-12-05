@@ -82,6 +82,8 @@ type Stream struct {
 	// view: a view attachment (OpenView). Write, Resize and Scroll do
 	// nothing.
 	view bool
+	// cols, rows: the PTY's size at open (Size).
+	cols, rows uint16
 
 	closeOnce sync.Once
 }
@@ -122,8 +124,12 @@ func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 		h.Close()
 		return nil, &RefusedError{Msg: msg}
 	}
-	return &Stream{h: h, s: ms, view: view}, nil
+	return &Stream{h: h, s: ms, view: view, cols: cols, rows: rows}, nil
 }
+
+// Size is the PTY's size at open: for a view attachment, which never
+// resizes, its size for good.
+func (st *Stream) Size() (cols, rows uint16) { return st.cols, st.rows }
 
 // Read returns terminal output. It returns io.EOF once the attach client
 // has exited and its output is drained, or after Close.

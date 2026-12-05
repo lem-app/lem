@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -266,6 +267,9 @@ func (m *Manager) announce(id string, who presence, joined bool) {
 	if name == "" {
 		name = "A guest"
 	}
+	if r := []rune(name); len(r) > maxAnnounceName {
+		name = string(r[:maxAnnounceName]) + "…"
+	}
 	text := name + " left"
 	if joined {
 		how := "viewing"
@@ -274,11 +278,64 @@ func (m *Manager) announce(id string, who presence, joined bool) {
 		}
 		text = name + " joined (" + how + ")"
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), announceTimeout)
-		defer cancel()
-		if err := n.Notify(ctx, id, strings.ToValidUTF8(text, "")); err != nil {
-			log.Printf("resources: %s: join line: %v", id, err)
-		}
-	}()
+	// Coalesced (review finding 2, #190): at most one line per terminal
+	// every announceGap, carrying what happened since, so a guest who
+	// opens and closes streams in a loop cannot flood the owner's screen.
+	m.noteMu.Lock()
+	q := m.notes[id]
+	if q == nil {
+		q = &noteQueue{}
+		m.notes[id] = q
+	}
+	if len(q.lines) < maxAnnounceLines {
+		q.lines = append(q.lines, text)
+	} else {
+		q.more++
+	}
+	if q.armed {
+		m.noteMu.Unlock()
+		return
+	}
+	q.armed = true
+	wait := announceGap - time.Since(q.last)
+	m.noteMu.Unlock()
+	time.AfterFunc(max(wait, 0), func() { m.flushNotes(id, n) })
+}
+
+// announceGap is the least time between two join lines in one terminal;
+// maxAnnounceLines the events one line names (the rest are counted), and
+// maxAnnounceName the characters of a name it shows.
+var announceGap = 2 * time.Second
+
+const (
+	maxAnnounceLines = 3
+	maxAnnounceName  = 40
+)
+
+// noteQueue is one terminal's join and leave lines not yet shown.
+type noteQueue struct {
+	lines []string
+	more  int
+	armed bool      // a flush is scheduled
+	last  time.Time // the last flush
+}
+
+// flushNotes shows a terminal's pending join and leave lines as one line.
+func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
+	m.noteMu.Lock()
+	q := m.notes[id]
+	text := strings.Join(q.lines, ", ")
+	if q.more > 0 {
+		text += ", " + strconv.Itoa(q.more) + " more"
+	}
+	q.lines, q.more, q.armed, q.last = nil, 0, false, time.Now()
+	m.noteMu.Unlock()
+	if text == "" || m.isClosed() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), announceTimeout)
+	defer cancel()
+	if err := n.Notify(ctx, id, strings.ToValidUTF8(text, "")); err != nil {
+		log.Printf("resources: %s: join line: %v", id, err)
+	}
 }

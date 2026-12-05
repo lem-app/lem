@@ -74,6 +74,11 @@ const (
 type AttachCommand struct {
 	Argv []string
 	Env  []string
+	// Cols and Rows, for a view attachment, are the size it must open at:
+	// the window's own, so that a viewer never resizes it (tmux sizes a
+	// window by an ignore-size client when no other is attached). Zero
+	// leaves the size to the caller.
+	Cols, Rows uint16
 }
 
 // TerminalProvider is §4.1. One deliberate difference from the ADR text:

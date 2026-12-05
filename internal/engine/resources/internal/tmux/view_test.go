@@ -87,6 +87,17 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 		{[]string{"-T", "prefix", "N", "switchc", "-t", "=other"}, []string{"-T", "prefix", "N"}},
 		{[]string{"-n", "F11", "detach-client", "-a"}, []string{"-n", "F11"}},
 		{[]string{"-r", "-T", "prefix", "M", "detach", "-s", "=other"}, []string{"-T", "prefix", "M"}},
+		// Review finding 3 (#190): every table, every command, and the
+		// rest of CMD_READONLY.
+		{[]string{"-T", "lemtest", "x", "switch-client", "-r"}, []string{"-T", "lemtest", "x"}},
+		{[]string{"-T", "copy-mode", "F10", "switch-client", "-n"}, []string{"-T", "copy-mode", "F10"}},
+		{[]string{"-n", "F9", "detach-client", "-E", "id"}, []string{"-n", "F9"}},
+		{[]string{"-n", "F8", "detach-client", "-P"}, []string{"-n", "F8"}},
+		{[]string{"-n", "F7", "attach-session", "-f", "!read-only"}, []string{"-n", "F7"}},
+		{[]string{"-n", "F6", "list-clients", "-F", "#(id)"}, []string{"-n", "F6"}},
+		{[]string{"-n", "F5", "lsc"}, []string{"-n", "F5"}},
+		{[]string{"-n", "F4", "detach-client", `\;`, "switch-client", "-n"}, []string{"-n", "F4"}},
+		{[]string{"-n", "F3", "detach-client", `\;`, "list-clients"}, []string{"-n", "F3"}},
 	} {
 		s.Must(t, append([]string{"bind-key"}, tc.bind...)...)
 		_, err := p.Attach(context.Background(), id, provider.AttachView)
@@ -103,19 +114,50 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	if got := keyCommand(t, s, "prefix", "d"); got != "detach-client" {
 		t.Fatalf("prefix d: %q", got)
 	}
+	// The key-table option may name any table; with a custom one holding
+	// switch-client, and the session pointed at it, the attach is refused.
+	s.Must(t, "bind-key", "-T", "lemviewer", "n", "switch-client", "-n")
+	s.Must(t, "set-option", "-t", "="+SessionName(id)+":", "key-table", "lemviewer")
+	if _, err := p.Attach(context.Background(), id, provider.AttachView); resource.CodeOf(err) != resource.ErrUnavailable {
+		t.Errorf("SECURE: view attach with a key-table holding switch-client: %v", err)
+	}
+	s.Must(t, "unbind-key", "-T", "lemviewer", "n")
+	s.Must(t, "set-option", "-u", "-t", "="+SessionName(id)+":", "key-table")
+	// tmux's menus carry switch-client inside display-menu's argument,
+	// which a read-only client never runs: no refusal.
+	s.Must(t, "bind-key", "-n", "F2", "display-menu", "Next", "n", "switch-client -n")
+	s.Must(t, "bind-key", "-n", "F1", "if-shell", "-F", "1", "switch-client -n", "detach-client -a")
+	if _, err := p.Attach(context.Background(), id, provider.AttachView); err != nil {
+		t.Fatalf("view attach with switch-client nested in an argument: %v", err)
+	}
 }
 
 func TestViewerUnsafe(t *testing.T) {
 	for line, bad := range map[string]bool{
-		`bind-key    -T prefix       (                    if-shell -F 1 "switch-client -p"`:  false,
-		`bind-key    -T prefix       d                    detach-client`:                     false,
-		`bind-key    -T prefix       s                    choose-tree -Zs`:                   false,
-		`bind-key    -T prefix       (                    switch-client -p`:                  true,
-		`bind-key -r -T prefix       N                    switchc -n`:                        true,
-		`bind-key    -T root         F1                   detach-client -a`:                  true,
-		`bind-key    -T root         F2                   detach -s x`:                       true,
-		`bind-key    -T copy-mode    q                    switch-client -n`:                  false,
-		`bind-key    -T prefix       X                    detach-client \; switch-client -n`: true,
+		`bind-key    -T prefix       (                    if-shell -F 1 "switch-client -p"`:               false,
+		`bind-key    -T prefix       d                    detach-client`:                                  false,
+		`bind-key    -T prefix       s                    choose-tree -Zs`:                                false,
+		`bind-key    -T prefix       (                    switch-client -p`:                               true,
+		`bind-key -r -T prefix       N                    switchc -n`:                                     true,
+		`bind-key    -T root         F1                   detach-client -a`:                               true,
+		`bind-key    -T root         F2                   detach -s x`:                                    true,
+		`bind-key    -T copy-mode    q                    switch-client -n`:                               true,
+		`bind-key    -T prefix       X                    detach-client \; switch-client -n`:              true,
+		`bind-key    -T prefix       X                    detach-client \;\; switch-client`:               true,
+		`bind-key    -T mine         x                    switch-client -r`:                               true,
+		`bind-key    -T root         F3                   attach-session -f !read-only`:                   true,
+		`bind-key    -T root         F3                   attach -t x`:                                    true,
+		`bind-key    -T root         F4                   list-clients`:                                   true,
+		`bind-key    -T root         F4                   lsc -F "#(id)"`:                                 true,
+		`bind-key    -T root         F5                   detach-client -E id`:                            true,
+		`bind-key    -T root         F5                   detach-client -P`:                               true,
+		`bind-key    -T prefix       \;                   last-pane`:                                      false,
+		`bind-key    -T prefix       C-z                  suspend-client`:                                 false,
+		`bind-key    -T root         F6                   display-menu -x M Next n { switch-client -n }`:  false,
+		`bind-key    -T root         F7                   if-shell -F 1 { switch-client -n ; detach -a }`: false,
+		`bind-key    -T root         F8                   send-keys \; \; switch-client -n`:               true,
+		`not a binding`: true,
+		``:              false,
 	} {
 		if got := viewerUnsafe(line) != ""; got != bad {
 			t.Errorf("SECURE: %s: unsafe %v", line, got)
@@ -151,10 +193,54 @@ func TestNotifyIsLiteral(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := p.rec.find("display-message")
-	if a == nil || a[len(a)-1] != "Lem: ##(touch /tmp/x) joined" {
+	if a == nil || a[len(a)-1] != "Lem: (touch /tmp/x) joined" {
 		t.Fatalf("SECURE: display-message %q", a)
+	}
+	// Review finding 7 (#190): what Notify sends, expanded by this tmux as
+	// display-message expands it (strftime, then formats), shows exactly
+	// itself, with no style, command, time, control or bidi character.
+	for _, evil := range []string{
+		"#[fg=red]Mallory", "#(id)", "##(id)", "#{session_name}", "%H:%M %%", "Mal‮lory", "a\x1b[31mb\x07c",
+		"x y", "#[push-default]#[align=right]", "Zoë Ñandú 李", "‏RTL⁦", "#{?#{==:1,1},yes,no}",
+	} {
+		if err := p.Notify(context.Background(), id, evil); err != nil {
+			t.Fatal(err)
+		}
+		var sent string
+		p.rec.mu.Lock()
+		for _, a := range p.rec.args {
+			if len(a) > 0 && a[0] == "display-message" {
+				sent = a[len(a)-1]
+			}
+		}
+		p.rec.mu.Unlock()
+		if strings.ContainsAny(sent, "#%\x1b\x07‮ ‏⁦") {
+			t.Errorf("SECURE: %q sent as %q", evil, sent)
+		}
+		got := strings.TrimRight(s.Must(t, "display-message", "-p", "-t", "="+SessionName(id), sent), "\n")
+		if got != sent {
+			t.Errorf("SECURE: %q: tmux shows %q for %q", evil, got, sent)
+		}
+	}
+	if got := notifyText("Zoë Ñandú 李 (can type)"); got != "Zoë Ñandú 李 (can type)" {
+		t.Errorf("a plain name changed: %q", got)
 	}
 	if err := p.Notify(context.Background(), "trm_x", "x"); resource.CodeOf(err) != resource.ErrInvalidArgument {
 		t.Fatalf("bad id: %v", err)
+	}
+}
+
+// A view attachment opens at the window's size plus the status lines tmux
+// takes from a client; anything it cannot read, or out of 2..1000, is no
+// attachment.
+func TestParseViewSize(t *testing.T) {
+	for in, want := range map[string][2]uint16{
+		"80 24 off\n": {80, 24}, "97 30 on": {97, 31}, "120 40 3": {120, 43},
+		"80 24 6": {}, "80 24": {}, "80 x off": {}, "1001 24 off": {}, "80 999 2": {}, "1 24 off": {}, "": {},
+	} {
+		c, r, ok := parseViewSize(in)
+		if ok != (want != [2]uint16{}) || c != want[0] || r != want[1] {
+			t.Errorf("%q: %d %d %v", in, c, r, ok)
+		}
 	}
 }
