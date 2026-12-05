@@ -16,6 +16,7 @@
 package live_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"net/http"
@@ -226,6 +227,9 @@ func TestSessionOrderIsTheHandshakes(t *testing.T) {
 					<-release
 				}
 			})
+			// The earlier engine runs an older version; it must not
+			// overwrite the later one's in the machine's record.
+			w.m.EngineVersion = "lem-0.1.3"
 			earlier := w.m.Connect(t, w.h)
 			select {
 			case <-entered:
@@ -235,8 +239,10 @@ func TestSessionOrderIsTheHandshakes(t *testing.T) {
 			if halfOpen {
 				earlier.Freeze()
 			}
+			w.m.EngineVersion = "lem-0.1.4"
 			later := w.m.Connect(t, w.h)
 			eventually(t, "the later session routable", func() bool { return w.h.Core.Hub.Online(w.m.ID) })
+			eventually(t, "the later version recorded", func() bool { return engineVersion(t, w) == "lem-0.1.4" })
 			free()
 
 			if code := earlier.CloseCode(wait); code != wire.CloseSuperseded {
@@ -255,8 +261,23 @@ func TestSessionOrderIsTheHandshakes(t *testing.T) {
 			if n := audits(t, w, audit.MachineDuplicate); n != want {
 				t.Errorf("SECURE: %d duplicate alerts, want %d (half-open earlier session: %v)", n, want, halfOpen)
 			}
+			// Once the earlier session's handler has ended, anything it
+			// would write has been written.
+			eventually(t, "the earlier handler ended", func() bool { return w.h.Core.Hub.LiveSockets() == 1 })
+			if v := engineVersion(t, w); v != "lem-0.1.4" {
+				t.Errorf("SECURE: the superseded session overwrote the engine version: %q", v)
+			}
 		})
 	}
+}
+
+func engineVersion(t *testing.T, w *world) string {
+	t.Helper()
+	m, err := w.h.Core.DB.MachineByID(context.Background(), w.m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.EngineVersion
 }
 
 // Oversized, unknown, wrong-version and out-of-place messages close the

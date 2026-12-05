@@ -292,12 +292,14 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if f := h.beforeAttach.Load(); f != nil {
 		(*f)()
 	}
-	h.attach(ctx, a)
 	// The engine's version, display text only (the dashboard shows it).
 	// Written after attach, so a slow write does not hold the session
-	// unroutable after its hello_ack.
-	if err := h.db.RecordHello(ctx, m.ID, hello.EngineVersion, h.now()); err != nil {
-		slog.Warn("cp: presence", "err", err)
+	// unroutable after its hello_ack, and only by a session attach
+	// registered: a superseded, older engine must not overwrite it.
+	if h.attach(ctx, a) {
+		if err := h.db.RecordHello(ctx, m.ID, hello.EngineVersion, h.now()); err != nil {
+			slog.Warn("cp: presence", "err", err)
+		}
 	}
 	return a, nil
 }
@@ -309,14 +311,15 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 // machine, the newer is the one whose hello_ack came later (seq), not
 // the one that reaches attach later: if a newer session is already
 // attached, a is the superseded one and never becomes routable. The
-// superseded session is pinged and closed with 4009 (supersede).
-func (h *Hub) attach(ctx context.Context, a *engineSession) {
+// superseded session is pinged and closed with 4009 (supersede). It
+// reports whether a was registered.
+func (h *Hub) attach(ctx context.Context, a *engineSession) bool {
 	h.mu.Lock()
 	old := h.engines[a.machineID]
 	if old != nil && old.seq > a.seq {
 		h.mu.Unlock()
 		h.supersede(ctx, a) // it takes none of the queued revocations
-		return
+		return false
 	}
 	h.engines[a.machineID] = a
 	a.setRouted()
@@ -329,6 +332,7 @@ func (h *Hub) attach(ctx context.Context, a *engineSession) {
 	h.revokePermits(a.machineID, ids)
 	h.extendLeases(ctx, a.machineID)
 	h.supersede(ctx, old)
+	return true
 }
 
 // supersede pings the older of a machine's two sessions and closes it with
