@@ -106,9 +106,9 @@ run's /24.
 | `dns-engine` | the same for the machines, but `*.lem.test` → `edge-engine` | .3 |
 | `edge` | nginx: TLS for the dashboard origin, the resource origins and the fake issuer; serves the hostile `evil.test` | .10 |
 | `edge-engine` | the same nginx, the engines' only way to the control plane, so their control channel can be cut alone | .9 |
-| `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, `stun:` and `turn:` on UDP 3478 and `turns:` on TCP 443 (coturn REST credentials for the last two), as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min) | .11 |
+| `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, `stun:` and `turn:` on UDP 3478 and `turns:` on TCP 443 (coturn REST credentials for the last two), as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min); sharing on, with the free plan's limits written out (`TestSharing` reaches `guest_connections`, 8) and an abuse contact | .11 |
 | `coturn` | coturn as [`deploy/pins.env`](../deploy/pins.env) pins it (4.19.2), from the shipped template [`deploy/coturn/turnserver.conf`](../deploy/coturn/turnserver.conf), only its `CHANGE` lines filled in ([`config/coturn.sh`](config/coturn.sh)), the run's /24 allowed as a peer, and its log also in the `logs` volume (`coturn.log`) | .12 |
-| `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice`, `bob` and `carol` (not allowed: below) | .14 |
+| `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice` (owns the machines), `bob` (the person sharing invites), `dave` (a stranger to every share), `erin` (claims bob's address, unverified) and `carol` (not allowed: below) | .14 |
 | `github` | the fake GitHub (the same binary, `FAKE_KIND=github`, at `https://github.lem.test`): accounts `alice-gh` (Alice's email, verified) and `bob-gh` | .15 |
 | `a-tmux`, `a-engine`, `a-app` | machine a (below), enrolled **interactively** | .21 |
 | `b-tmux`, `b-engine`, `b-app` | machine b, enrolled **unattended** (`--expect-issuer https://idp.lem.test --expect-account alice@lem.test`) | .22 |
@@ -163,8 +163,10 @@ phase, the probe enrols the same way through the API.)
 the hosted service does. Once the topology is up and before the first phase,
 `scripts/e2e.sh` allows the harness's users the way an operator does, with
 `lem-control admin allow` run in the control container beside the server:
-`idp alice@lem.test`, `idp bob@lem.test`, `github alice@lem.test` and
-`github bob@lem.test`. carol has no entry, and bob-gh's address is unverified
+`idp alice@lem.test`, `idp bob@lem.test`, `github alice@lem.test`,
+`github bob@lem.test`, `idp dave@lem.test`, and erin by subject
+(`idp https://idp.lem.test erin`: her address is unverified, so an email
+entry would not admit her). carol has no entry, and bob-gh's address is unverified
 at the fake GitHub, so the last entry admits nobody; the `signup` spec checks
 both refusals.
 
@@ -222,6 +224,7 @@ message starts with `SECURE:`.
 | `TestBehindNAT` | machine c, behind NAT and out of the probe's reach (`probe_vm_nat_test.go`, after the rest): with its UDP open, `auto` connects through the probe's relay (about 8 s, the host's relay wait); with its UDP blocked (TCP out only), `auto` fails (connection.error after 30 s: the host has no relay of its own on `auto`, ADR-0006 §3.6) and relay only connects at once. The dashboard's fallback (below, `nat`) is what makes `auto` work there |
 | `TestTURNCredentials` | ADR-0001 #3: no credential without an authorised connection; each lives ≤ 600 s; the username is `<expiry>:<h>` with one relay handle for all of the user's connections, not the user ID (ADR-0006 §3.6); connection requests are rate limited |
 | `TestSignOutClosesLiveTerminals` | sign-out: the live terminal closes within seconds, the signaling socket gets 4001, the cookie is dead |
+| `TestSharing` | ADR-0010 phase 1 between three people (`probe_sharing_test.go`, one world, steps in order): an invitation bound to bob's address is `invitation_mismatch` with its link and the uniform not_found by ID to dave (verified, another address) and erin (bob's address, unverified); bob accepts, which grants nothing until alice confirms with a fresh step-up (a page built for bob cannot), then machine a's engine logs the grant. **Can view**: the connection's mode is view and a control SYN is refused; the view opens at the owner's window size, no scroll, no program copies; the owner's presence lists bob within 2 s and her terminal shows "Lem: Bob joined (viewing)"; her output reaches him live; his line, signals, resize, scroll, odd tags and tmux keys (`(` `)` `L` `s` `w` `D` `[`) change nothing (her shell reads her line, the pane's history and `stty size` unchanged, no session switch); with her detached his view alone never sizes the window; he reaches nothing else (other terminals, machine b, apps, shell/tcp/file streams, machine actions, re-sharing, the owner's share calls: each the uniform not_found), nor does dave. **Can type**: needs a step-up to invite; bob's input arrives, "(can type)" shown; he leaves and his connection closes within 5 s. **Caps**: two streams per guest connection, six guest attachments per terminal (the owner can still attach), 8 guest connections per terminal (the plan's) then `limit_reached`; **Stop sharing** closes his four connections within 5 s, a permit minted before is useless, a new one refused, "Bob left" shown. Stop sharing while machine b's engine is offline: no guest connection is admitted when it is back. A link invitation is anyone's once and grants nothing unconfirmed. Ten refusals, then a valid link is `rate_limited`. A 5-minute share expires with the control plane stopped: the engine ends the view at its not_after (± 1.5 s / 5 s). Confirm and a Can type invitation without a fresh step-up: `reauth_required` |
 | `TestZZEgress` | no route out; no out-of-topology DNS lookup by any container of the topology, over the whole lane (its own `egress` phase, last) |
 
 **Browser (`e2e/tests`, Playwright 1.65, `--project` chromium, firefox,
@@ -246,6 +249,7 @@ those listed under *Skips*.
 | `signout` | the host closes the live terminal within seconds; a terminal kept through a signaling blip ends within seconds when the session ends elsewhere, and nothing reconnects; O-15 (strict on every engine), O-15c (IndexedDB opens in flight: on Firefox only, pending and told, then cleared once T2 closes), O-15b, O-16; the clear frame obeys only the dashboard; a logout held back while the same user signs in again from a fresh navigation ends the old session, never the new one (`session_id`) |
 | `workspace` | the workspace is the control plane's: made in one browser, it is in a fresh one of the same user, where restoring it (and reloading) connects only the tab shown; another user's browser never sees it. The sign-in helper empties the user's workspace (`PUT /v1/workspace`) once per test, so each test starts from an empty one |
 | `long` | O-18: a 10-minute SSE stream (90 s unless `E2E_FULL=1`) and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
+| `sharing` | Chromium: three people signed in at once in contexts of their own (`lib/people.ts`: owner alice, grantee bob, stranger dave), sharing's lists answer each, and the owner's machine presence is hers only. The flows are the probe's `TestSharing` until the dashboard has sharing's pages |
 | `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the engine exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
 
 ### What the browser suite does not prove

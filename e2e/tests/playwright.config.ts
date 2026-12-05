@@ -73,7 +73,7 @@ export default defineConfig({
       name: 'chromium',
       // mobile: touch is driven through CDP, so Chromium only. admin: the
       // operator's dashboard (ADR-0012), one browser's look is enough.
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {
