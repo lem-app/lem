@@ -77,6 +77,16 @@ const (
 	EpochRaised      Type = "machine.epoch_raised" // `admin raise-epochs`, one per machine
 
 	NoticesAcknowledged Type = "user.notices_acknowledged" // the machine-notices banner dismissed (ADR-0007 §3.4)
+
+	// ADR-0010 §8.5's vocabulary, the part ADR-0011 §20 step 1 records.
+	// The user whose limits changed is ActorID, as for user.disabled; the
+	// Reason is what was set, as code formatted it: "<key>=<value>" for an
+	// override ("relay=20GB"), "<key>.cleared" when one is removed,
+	// "plan=<plan>" for a plan. The operator's note stays in the row.
+	EntitlementSet Type = "entitlement.set" // `admin entitle` (ADR-0011 §10.3)
+	// A report stored: its reporter, if a user, is ActorID; its category
+	// the Reason. Its text never reaches the audit table.
+	ReportReceived Type = "report.received" // ADR-0010 §9, ADR-0011 §12.3
 )
 
 // MaxSignUpRefusals is how many signup.refused events the store keeps: any
@@ -93,6 +103,7 @@ var known = map[Type]bool{
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
 	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
 	UserDisabled: true, UserEnabled: true, EpochRaised: true, NoticesAcknowledged: true,
+	EntitlementSet: true, ReportReceived: true,
 }
 
 // Event is one audit record. Every field but Type is optional. IDs are the
@@ -117,8 +128,11 @@ type Event struct {
 }
 
 var (
-	idRE     = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
-	reasonRE = regexp.MustCompile(`^[a-z0-9_.]{1,64}$`)
+	idRE = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
+	// A reason is a fixed code, optionally with one setting's value the
+	// code formatted (entitlement.set's "relay=20GB"): letters and digits
+	// only after the "=", so no request text fits. At most 64 bytes.
+	reasonRE = regexp.MustCompile(`^[a-z0-9_.]+(=[A-Za-z0-9]+)?$`)
 	ipRE     = regexp.MustCompile(`^[0-9a-fA-F:.]{1,45}(/[0-9]{1,3})?$`)
 )
 
@@ -135,7 +149,7 @@ func (e Event) Validate() error {
 			return fmt.Errorf("audit: %s is not an identifier", name)
 		}
 	}
-	if e.Reason != "" && !reasonRE.MatchString(e.Reason) {
+	if e.Reason != "" && (len(e.Reason) > 64 || !reasonRE.MatchString(e.Reason)) {
 		return fmt.Errorf("audit: reason %q is not a fixed code", e.Reason)
 	}
 	if e.ClientIP != "" && !ipRE.MatchString(e.ClientIP) {

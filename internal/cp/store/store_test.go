@@ -131,9 +131,9 @@ func TestMigrationsFreshDatabase(t *testing.T) {
 	if err != nil || v != len(store.Migrations()) {
 		t.Fatalf("version %d %v", v, err)
 	}
-	want := []string{"allowlist", "audit_events", "enrollments", "inventories", "login_attempts", "machine_keys", "machines",
-		"memberships", "relay_handles", "relay_meter", "relay_usage", "schema_migrations", "sessions", "signing_keys", "tenants", "users",
-		"workspaces"}
+	want := []string{"allowlist", "audit_events", "enrollments", "entitlement_overrides", "inventories", "login_attempts",
+		"machine_keys", "machines", "memberships", "relay_handles", "relay_meter", "relay_usage", "reports", "schema_migrations",
+		"sessions", "signing_keys", "tenants", "users", "workspaces"}
 	if got := tables(t, db); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tables %v", got)
 	}
@@ -449,6 +449,13 @@ func TestAuditRefusesFreeText(t *testing.T) {
 		"id with space":    {Type: audit.SignInFailed, ActorID: "alice smith"},
 		"ip with payload":  {Type: audit.SignInFailed, ClientIP: "1.2.3.4; DROP"},
 		"reason too large": {Type: audit.SignInFailed, Reason: string(make([]byte, 65))},
+		"value too large":  {Type: audit.EntitlementSet, Reason: "relay=" + strings.Repeat("9", 59)},
+		"value with space": {Type: audit.EntitlementSet, Reason: "relay=7 GB"},
+		"value with text":  {Type: audit.EntitlementSet, Reason: "relay=7GB;rm"},
+		"two values":       {Type: audit.EntitlementSet, Reason: "relay=7=GB"},
+		"value alone":      {Type: audit.EntitlementSet, Reason: "=7GB"},
+		"empty value":      {Type: audit.EntitlementSet, Reason: "relay="},
+		"capital code":     {Type: audit.EntitlementSet, Reason: "Relay=7GB"},
 	} {
 		if err := db.Record(ctx, e); err == nil {
 			t.Errorf("%s recorded", name)
@@ -457,8 +464,11 @@ func TestAuditRefusesFreeText(t *testing.T) {
 	if err := db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "id_token.nonce", ClientIP: "2001:db8::1"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Record(ctx, audit.Event{Type: audit.EntitlementSet, Reason: "relay=20GB"}); err != nil {
+		t.Fatal(err)
+	}
 	evs, err := db.AuditEvents(ctx, "")
-	if err != nil || len(evs) != 1 {
+	if err != nil || len(evs) != 2 {
 		t.Fatalf("%v %v", evs, err)
 	}
 }

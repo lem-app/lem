@@ -19,7 +19,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"sort"
 	"time"
 )
 
@@ -76,18 +75,16 @@ type RelayApplied struct {
 	Clamped map[string]int64
 	// Unknown is the bytes of handles no mint recorded, charged to no one.
 	Unknown int64
-	// Over lists every handle of every user at or over the allowance in
-	// the month, sorted.
-	Over []string
 }
 
 // ApplyRelayReport counts a report once, in the UTC month of now: each
 // handle's bytes go to its user, at most rate × the longest of the time
 // since the previous counted report, the span the report covers, and
-// minElapsed, per user; the rest is refused (ADR-0006 Appendix C.5). It answers with the handles of the users at or over
-// allowance, duplicate or not.
+// minElapsed, per user; the rest is refused (ADR-0006 Appendix C.5). Who is
+// over their allowance is the caller's to say, from RelayHandleUsage and
+// each user's entitlements.
 func (d *DB) ApplyRelayReport(ctx context.Context, rep RelayReport, now time.Time, rate int64,
-	minElapsed time.Duration, allowance int64) (RelayApplied, error) {
+	minElapsed time.Duration) (RelayApplied, error) {
 	out := RelayApplied{Charged: map[string]int64{}, Clamped: map[string]int64{}}
 	month := Month(now)
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -144,23 +141,39 @@ func (d *DB) ApplyRelayReport(ctx context.Context, rep RelayReport, now time.Tim
 				out.Charged[uid] = n
 			}
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT h.handle FROM relay_handles h
-			JOIN relay_usage u ON u.user_id = h.user_id WHERE u.month = ? AND u.bytes >= ?`, month, allowance)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var h string
-			if err := rows.Scan(&h); err != nil {
-				return err
-			}
-			out.Over = append(out.Over, h)
-		}
-		return rows.Err()
+		return nil
 	})
-	sort.Strings(out.Over)
 	return out, err
+}
+
+// RelayHandle is a recorded relay handle, its user and the user's relayed
+// bytes in a month (0 when none).
+type RelayHandle struct {
+	Handle string
+	UserID string
+	Bytes  int64
+}
+
+// RelayHandleUsage is every recorded handle with its user's relayed bytes
+// in month ('YYYY-MM'), sorted by handle. A handle is one per user (an HMAC
+// of the user's ID), so this is bounded by the users who ever relayed;
+// users with no usage are included, for an allowance of 0.
+func (d *DB) RelayHandleUsage(ctx context.Context, month string) ([]RelayHandle, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT h.handle, h.user_id, coalesce(u.bytes, 0) FROM relay_handles h
+		LEFT JOIN relay_usage u ON u.user_id = h.user_id AND u.month = ? ORDER BY h.handle`, month)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RelayHandle
+	for rows.Next() {
+		var h RelayHandle
+		if err := rows.Scan(&h.Handle, &h.UserID, &h.Bytes); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 // Month is the UTC month of t, as relay_usage keys it.

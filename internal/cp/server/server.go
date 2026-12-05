@@ -49,6 +49,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/enroll"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
@@ -75,6 +76,8 @@ type Core struct {
 	Hub    *live.Hub
 	Relay  *relay.Ledger
 	Serve  *serve.Server
+	// Entitlements is every user's limits (ADR-0011 §10.3).
+	Entitlements *entitlements.Lookup
 	// Workspace serves the user's workspace document.
 	Workspace *workspace.Service
 
@@ -155,7 +158,9 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		return nil, err
 	}
 	az := authz.Owner{DB: db}
-	ledger, err := relay.New(ctx, relay.Options{Allowance: cfg.TURN.Allowance, Secret: cfg.TURN.Secret, DB: db, Now: now})
+	ents := entitlements.New(db, cfg)
+	ledger, err := relay.New(ctx, relay.Options{Metered: cfg.TURN.Allowance > 0, Entitlements: ents,
+		Secret: cfg.TURN.Secret, DB: db, Now: now})
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -178,13 +183,14 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	eo.OnMachineChanged = hub.MachineChanged
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
-		Enroll:    enroll.New(cfg, db, az, a, signer, now, eo),
-		Hub:       hub,
-		Relay:     ledger,
-		Workspace: workspace.New(db, now),
-		Serve:     srv,
-		now:       now,
-		mux:       http.NewServeMux(),
+		Enroll:       enroll.New(cfg, db, az, a, signer, now, eo),
+		Hub:          hub,
+		Relay:        ledger,
+		Entitlements: ents,
+		Workspace:    workspace.New(db, now),
+		Serve:        srv,
+		now:          now,
+		mux:          http.NewServeMux(),
 	}
 	c.routes()
 	hub.Mount(c)

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/lem-app/lem/internal/cp/admin"
 	"github.com/lem-app/lem/internal/cp/config"
@@ -60,12 +61,16 @@ func (h *Harness) ConfigFile() string {
 		}
 		issuers = append(issuers, is)
 	}
+	turn := map[string]any{"urls": c.TURN.URLs, "secret": c.TURN.Secret, "ttl": c.TURN.TTL.String()}
+	if c.TURN.Allowance > 0 {
+		turn["allowance"] = strconv.FormatInt(c.TURN.Allowance, 10)
+	}
 	raw, err := json.Marshal(map[string]any{
 		"public_origin": c.PublicOrigin, "origin_suffix": c.OriginSuffix, "database_path": c.DatabasePath,
 		"permit_key_file": c.PermitKeyFile, "signup": c.SignUp, "trust_proxy_headers": c.TrustProxyHeaders,
 		"session": map[string]string{"idle": c.SessionIdle.String(), "absolute": c.SessionAbsolute.String(),
 			"reauth_window": c.ReauthWindow.String()},
-		"turn":    map[string]any{"urls": c.TURN.URLs, "secret": c.TURN.Secret, "ttl": c.TURN.TTL.String()},
+		"turn":    turn,
 		"issuers": issuers,
 	})
 	if err != nil {

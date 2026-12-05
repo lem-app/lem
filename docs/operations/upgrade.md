@@ -230,6 +230,17 @@ of an upgrade, say): that works, and the engine's log says to run the installer 
 - macOS: `launchctl print gui/$(id -u)/gg.lem.engine`; the log is
   `~/.local/state/lem/engine.log`, which `lem status` prints as `engine log:`.
 
+## Migration 13: entitlements and abuse reports
+
+The first release with ADR-0011 §20 step 1 runs **migration 13** when `lem-control` starts. It adds
+`users.plan` (every existing user gets `free`), the `entitlement_overrides` table and the `reports`
+table; it changes no existing row. Take the snapshot of step 2 ("Upgrading lem-control") before
+deploying it: **a control plane from before migration 13 refuses the migrated database**
+(`ErrNewerSchema`), so rolling back means restoring that pre-upgrade snapshot ("Rolling back",
+after a new migration ran), and the limits set and reports kept since are lost with it. Nothing to
+change in `lem.env`, `control.json` or nginx; users see no change (the relay allowance stays
+`LEM_TURN_ALLOWANCE`). The new commands are in [`deploy.md`](deploy.md), "Limits and abuse reports".
+
 ## The monthly image bumps (pins.env)
 
 Every month, and within 7 days of a CVE in coturn, nginx or the Go toolchain:

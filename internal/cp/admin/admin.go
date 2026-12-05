@@ -32,6 +32,9 @@
 //	revoke-machine <machine-id>           remove a machine for good (restore)
 //	new-permit-key                        replace the permit-signing key file (restore)
 //	check                                 the database's integrity check (restore, drill)
+//	entitle <user-id> [<key>=<value> --note <why> | <key>=default | plan=<plan>]
+//	                                      show a user's limits, or change one (ADR-0011 §10.3)
+//	reports                               the abuse reports (ADR-0010 §9)
 //
 // <provider> is an issuer's slug in the configuration.
 package admin
@@ -55,13 +58,14 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 )
 
 // Usage is the commands' synopsis.
-const Usage = `usage: lem-control admin <command>
+var Usage = `usage: lem-control admin <command>
 
   allow <provider> <email>              admit the account that signs in at <provider> with this
                                         verified email (the provider must be email_verified_trusted)
@@ -77,8 +81,16 @@ const Usage = `usage: lem-control admin <command>
   new-permit-key                        replace the permit-signing key file; the next start
                                         withdraws the old key (a restore step)
   check                                 run the database's integrity check (a restore step)
+  entitle <user-id>                     show the user's plan and every limit, and where each comes from
+  entitle <user-id> <key>=<value> --note <why>
+                                        override one limit for the user: a whole number, unlimited,
+                                        bytes as 7GB, days, or on|off, as the key takes
+  entitle <user-id> <key>=default       remove the user's override of <key>: the plan's value applies
+  entitle <user-id> plan=<plan>         set the user's plan (this release knows one: free)
+  reports                               list the abuse reports, oldest first
 
-<provider> is an issuer's slug in the configuration (LEM_CONFIG).
+<provider> is an issuer's slug in the configuration (LEM_CONFIG). <user-id> is a user's id
+(u_…), as list shows it. The keys: ` + entitlements.KeyNames() + `.
 `
 
 // MaxEpochRaise bounds raise-epochs --by: ADR-0006 §9.1 uses 1000.
@@ -174,6 +186,8 @@ var commands = map[string]command{
 	"revoke-machine":  {func(n int) bool { return n == 1 }, (*run).revokeMachine, false},
 	"new-permit-key":  {func(n int) bool { return n == 0 }, (*run).newPermitKey, false},
 	"check":           {func(n int) bool { return n == 0 }, (*run).check, true},
+	"entitle":         {func(n int) bool { return n == 1 || n == 2 || n == 4 }, (*run).entitle, false},
+	"reports":         {func(n int) bool { return n == 0 }, (*run).reports, false},
 }
 
 var (
@@ -184,6 +198,7 @@ var (
 	// else (an internationalised address, say) takes the (iss, sub) form.
 	emailRE     = regexp.MustCompile(`^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 	machineIDRE = regexp.MustCompile(`^m_[0-9A-Z]{26}$`)
+	userIDRE    = regexp.MustCompile(`^u_[0-9A-Z]{26}$`)
 )
 
 // identity is the <provider> <email> or <provider> <issuer> <subject> of

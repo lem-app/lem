@@ -24,6 +24,8 @@
 #   lem-admin allow github https://github.com 1234567
 #   lem-admin disallow google someone@example.org
 #   lem-admin list
+#   lem-admin entitle u_... relay=20GB --note "why"   (a user's limits, ADR-0011 §10.3)
+#   lem-admin reports                                  (abuse reports, ADR-0010 §9)
 #   lem-admin check | new-permit-key | revoke-sessions --all |
 #             raise-epochs --by 1000 | revoke-machine m_...   (restore steps)
 # ---------------------------------------------------------------------------

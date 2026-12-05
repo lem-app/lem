@@ -19,8 +19,11 @@
 // their allowance, and decides at every mint whether a user may relay:
 // yes, no because the allowance is used up ("exhausted"), or no for
 // everyone because the meter cannot be trusted now ("unavailable", fail
-// closed). The meter itself, which reads coturn's log beside coturn and
-// ends over users' sessions, is internal/cp/relaymeter.
+// closed). Each user's allowance is their entitlement (ADR-0011 §10.3,
+// internal/cp/entitlements): the deployment's configured allowance for the
+// free plan, unless the operator overrode it. The meter itself, which
+// reads coturn's log beside coturn and ends over users' sessions, is
+// internal/cp/relaymeter.
 package relay
 
 import (
@@ -31,10 +34,12 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/turn"
@@ -85,21 +90,29 @@ const (
 
 // Options are New's inputs.
 type Options struct {
-	Allowance int64  // bytes per user per UTC month; 0 = unlimited, no meter
-	Secret    string // the TURN secret, which K_m and handles derive from
-	DB        *store.DB
-	Now       func() time.Time // nil = time.Now
+	// Metered: the deployment sets an allowance (turn.allowance), so the
+	// meter runs and each user's allowance is enforced. Without it every
+	// user relays without limit, whatever their entitlements say: there is
+	// no meter to count with.
+	Metered bool
+	// Entitlements gives each user's allowance (RelayBytes, bytes per UTC
+	// month; Unlimited, or at least 0). Required when Metered.
+	Entitlements *entitlements.Lookup
+	Secret       string // the TURN secret, which K_m and handles derive from
+	DB           *store.DB
+	Now          func() time.Time // nil = time.Now
 }
 
-// Ledger counts reports and decides mints. A nil *Ledger, or one without
-// an allowance, allows every user and serves no route.
+// Ledger counts reports and decides mints. A nil *Ledger, or one not
+// metered, allows every user and serves no route.
 type Ledger struct {
-	allowance int64
-	secret    string
-	key       []byte
-	db        *store.DB
-	now       func() time.Time
-	started   time.Time
+	metered bool
+	ents    *entitlements.Lookup
+	secret  string
+	key     []byte
+	db      *store.DB
+	now     func() time.Time
+	started time.Time
 
 	mu      sync.Mutex
 	seen    time.Time // the last counted report's arrival
@@ -121,9 +134,12 @@ func New(ctx context.Context, o Options) (*Ledger, error) {
 	if now == nil {
 		now = time.Now
 	}
-	l := &Ledger{allowance: o.Allowance, secret: o.Secret, db: o.DB, now: now, started: now()}
+	l := &Ledger{metered: o.Metered, ents: o.Entitlements, secret: o.Secret, db: o.DB, now: now, started: now()}
 	if !l.Enabled() {
 		return l, nil
+	}
+	if o.Entitlements == nil {
+		return nil, errors.New("relay: a metered ledger needs the entitlements lookup")
 	}
 	l.key = turn.MeterKey(o.Secret)
 	seen, err := o.DB.RelayMeterSeen(ctx)
@@ -134,11 +150,14 @@ func New(ctx context.Context, o Options) (*Ledger, error) {
 	return l, nil
 }
 
-// Enabled reports whether an allowance is configured.
-func (l *Ledger) Enabled() bool { return l != nil && l.allowance > 0 }
+// Enabled reports whether the deployment meters relay (an allowance is
+// configured).
+func (l *Ledger) Enabled() bool { return l != nil && l.metered }
 
 // Decide is what userID may do with the relay now. Fail closed first: a
 // meter that cannot be trusted cannot say who is under the allowance.
+// The allowance is the user's entitlement, read at every decision, so an
+// operator's override takes effect at the user's next connection.
 func (l *Ledger) Decide(ctx context.Context, userID string) (State, error) {
 	if !l.Enabled() {
 		return OK, nil
@@ -147,14 +166,59 @@ func (l *Ledger) Decide(ctx context.Context, userID string) (State, error) {
 	if l.FailClosed(now) != "" {
 		return Unavailable, nil
 	}
+	e, err := l.ents.For(ctx, userID)
+	if err != nil {
+		return Unavailable, err
+	}
+	if e.RelayBytes == entitlements.Unlimited {
+		return OK, nil
+	}
 	used, err := l.db.RelayUsage(ctx, userID, store.Month(now))
 	if err != nil {
 		return Unavailable, err
 	}
-	if used >= l.allowance {
+	if used >= e.RelayBytes {
 		return Exhausted, nil
 	}
 	return OK, nil
+}
+
+// Over is the handles of every user at or over their allowance in now's
+// UTC month, sorted: what the meter is told to end. Each user's allowance
+// is their entitlement, so a user whose override is lower than the plan's
+// is ended at it, and one whose allowance is 0 is ended whatever they used.
+func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
+	handles, err := l.db.RelayHandleUsage(ctx, store.Month(now))
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(handles))
+	seen := map[string]bool{}
+	for _, h := range handles {
+		if !seen[h.UserID] {
+			seen[h.UserID] = true
+			ids = append(ids, h.UserID)
+		}
+	}
+	ents, err := l.ents.ForUsers(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	over := []string{}
+	for _, h := range handles {
+		e, ok := ents[h.UserID]
+		if !ok {
+			// A handle's user always exists (a foreign key); were one
+			// missing, nothing of theirs may relay.
+			over = append(over, h.Handle)
+			continue
+		}
+		if e.RelayBytes != entitlements.Unlimited && h.Bytes >= e.RelayBytes {
+			over = append(over, h.Handle)
+		}
+	}
+	sort.Strings(over)
+	return over, nil
 }
 
 // Minted records a relay credential minted for userID: its handle, so the
@@ -338,11 +402,16 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 	}
 	got, err := l.db.ApplyRelayReport(r.Context(), store.RelayReport{Boot: rep.CoturnBoot, Seq: rep.Seq, Usage: usage,
 		Span: time.Duration(rep.SpanMS) * time.Millisecond},
-		now, Rate, Interval, l.allowance)
+		now, Rate, Interval)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
+	// A counted report is the meter's sign of life, and its allocations and
+	// unmapped bytes join the window, as soon as it is counted: if what
+	// follows fails, the meter sends the same report again, which is then
+	// a duplicate and would carry neither (an unmapped flood would never
+	// reach the trigger).
 	if !got.Duplicate {
 		l.mu.Lock()
 		if now.After(l.seen) {
@@ -351,6 +420,12 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 		l.samples = append(l.samples, sample{at: now, allocs: rep.Allocs, unmapped: rep.Unmapped})
 		l.mu.Unlock()
 	}
+	// Answered duplicate or not: a replayed report still learns who is over.
+	over, err := l.Over(r.Context(), now)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
 	for uid, n := range got.Clamped {
 		slog.Warn("relay: a report charged a user more than the relay can carry; the excess was not counted",
 			"user_id", uid, "excess_bytes", n)
@@ -358,11 +433,7 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 	if got.Unknown > 0 {
 		slog.Warn("relay: usage of handles no mint recorded was charged to no one", "bytes", got.Unknown)
 	}
-	ans := Answer{Over: got.Over, FailClosed: l.FailClosed(now), Alert: l.Alert(now)}
-	if ans.Over == nil {
-		ans.Over = []string{}
-	}
-	writeJSON(w, ans)
+	writeJSON(w, Answer{Over: over, FailClosed: l.FailClosed(now), Alert: l.Alert(now)})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -377,16 +448,27 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 // Usage is GET /v1/relay/usage: the signed-in user's relayed bytes this
-// UTC month, the allowance, and when it resets (Appendix C, Numbers).
+// UTC month, their allowance, and when it resets (Appendix C, Numbers). A
+// user whose allowance is unlimited is answered as a deployment without an
+// allowance is: not_found.
 func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	now := l.now().UTC()
+	e, err := l.ents.For(r.Context(), p.User.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	if e.RelayBytes == entitlements.Unlimited {
+		httpx.NotFound(w)
+		return
+	}
 	used, err := l.db.RelayUsage(r.Context(), p.User.ID, store.Month(now))
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
 	httpx.Reply(w, r, http.StatusOK, "relay.usage.response", wire.RelayUsageResponse{
-		Used: used, Allowance: l.allowance, ResetsAt: NextMonth(now).UnixMilli(),
+		Used: used, Allowance: e.RelayBytes, ResetsAt: NextMonth(now).UnixMilli(),
 	})
 }
 
