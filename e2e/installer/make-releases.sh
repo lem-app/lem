@@ -28,6 +28,8 @@
 #   v0.1.0, v0.2.0          ordinary releases
 #   v0.3.0                  its lem-engine.service template differs (I-09)
 #   v0.4.0-crash            lem exits 1 at once (I-11)
+#   v0.4.1-shared           lem sets state.json's schema to the newest the
+#                           tree reads (a share on disk) and exits 1 (H1)
 #   v0.5.0-format           declares `format state N+1`, N being the newest
 #                           state schema the tree's own releases read (their
 #                           `format statereads`, else `format state`); lem
@@ -118,6 +120,7 @@ state_format="$(sed -n 's/^format state \([0-9]*\)$/\1/p' <<<"$tree_formats")"
 state_reads="$(sed -n 's/^format statereads \([0-9]*\)$/\1/p' <<<"$tree_formats")"
 state_reads="$((${state_reads:-0} > state_format ? ${state_reads:-0} : state_format))"
 variant v0.4.0-crash 0.4.0 crash "$state_format" "$tree_formats"
+variant v0.4.1-shared 0.4.1 shared "$state_reads" "$tree_formats"
 variant v0.5.0-format 0.5.0 format "$((state_reads + 1))" \
   "$(printf 'format enrollment 1\nformat install 1\nformat state %s' "$((state_reads + 1))")"
 
