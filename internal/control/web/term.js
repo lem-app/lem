@@ -193,6 +193,15 @@
  *     history cannot take (a full-screen program) does nothing, since a
  *     viewer has no tag 5. Over a program that tracks the mouse, a drag is
  *     a report xterm drops, so Shift-drag (Option-drag on a Mac) selects.
+ *   - it tells the dashboard, for display only: view_size {cid, cols, rows}
+ *     on the SYN reply and on each tag 7, and stream_end {cid, reason}
+ *     ('refused' before the SYN reply, 'ended' after) once. Numbers and an
+ *     enum only (viewSizeMessage, streamEndMessage): none of the engine's or
+ *     the pane's words reach the dashboard through them.
+ *   - tag 7 is coalesced: one with a later one behind it is skipped, a
+ *     stream's frames wait behind a tag 7 that comes within VIEW_SIZE_GAP
+ *     of the last, and a size applies only to the stream it came on.
+ *   - an OSC 8 link asks before it opens, showing its target (offerLink).
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control"|"view",
@@ -428,6 +437,27 @@ export function sizeMessage(p) {
     const rows = v.getUint16(3, true);
     return cells(cols) && cells(rows) ? { cols, rows } : null;
 }
+
+/** view_size for the dashboard (ADR-0010 §16 item 19): the frame's own cid
+ * and a size the frame draws at, each 2 to 1000; else null, and nothing is
+ * sent. */
+export function viewSizeMessage(cid, size) {
+    if (typeof cid !== 'string' || size === null || typeof size !== 'object' || !cells(size.cols) || !cells(size.rows)) return null;
+    return { v: 1, t: 'view_size', cid, cols: size.cols, rows: size.rows };
+}
+
+/** stream_end for the dashboard: 'refused' when the stream never had its
+ * SYN reply, 'ended' when it had. Nothing the engine said is carried. */
+export function streamEndMessage(cid, opened) {
+    if (typeof cid !== 'string') return null;
+    return { v: 1, t: 'stream_end', cid, reason: opened === true ? 'ended' : 'refused' };
+}
+
+/** A tag 7 that arrives within this many ms of the last one is held, with
+ * everything after it, until the time is up (holdSizes). The engine sends
+ * one every 250 ms at most, so only a flood (a hostile engine), or two
+ * bunched by the network, waits; nothing is reordered. */
+const VIEW_SIZE_GAP = 100;
 
 /** The smallest font a view is drawn in before it is scaled instead. */
 export const VIEW_FONT_MIN = 4;
@@ -899,10 +929,23 @@ function main() {
             getWinSizeChars: false, getScreenSizeChars: false, getIconTitle: false,
             getWinTitle: false, pushTitle: false, popTitle: false, setWinLines: false,
         },
+        // OSC 8 links: http(s) only, opened with no opener and no referrer,
+        // by a click. The pointer shows where one goes; in a view (another
+        // user's terminal, whose text a program there chooses) a click asks
+        // first, showing the target (linkOffer).
         linkHandler: {
             activate(event, uri) {
                 const href = safeLink(uri);
-                if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+                if (href === null) return;
+                if (viewMode) offerLink(href);
+                else window.open(href, '_blank', 'noopener,noreferrer');
+            },
+            hover(event, uri) {
+                const href = safeLink(uri);
+                if (href !== null) el.title = href;
+            },
+            leave() {
+                el.removeAttribute('title');
             },
         },
     });
@@ -1167,6 +1210,48 @@ function main() {
         clearTimeout(offerTimer);
         offerTimer = setTimeout(hideOffer, PROGRAM_COPY.offerFor);
     };
+    // A link in a view (linkHandler): its target, in full, and Open, whose
+    // click opens it. The target is text (textContent), never markup.
+    const linkOffer = document.createElement('div');
+    linkOffer.className = 'lem-copy-offer lem-link-offer';
+    linkOffer.setAttribute('role', 'dialog');
+    linkOffer.setAttribute('aria-label', 'Open link');
+    linkOffer.hidden = true;
+    const linkLine = document.createElement('span');
+    const linkTarget = document.createElement('span');
+    linkTarget.className = 'lem-link-target';
+    linkLine.append('Open ', linkTarget, '?');
+    const linkOpen = document.createElement('button');
+    linkOpen.type = 'button';
+    linkOpen.textContent = 'Open';
+    const linkCancel = document.createElement('button');
+    linkCancel.type = 'button';
+    linkCancel.className = 'lem-quiet';
+    linkCancel.textContent = 'Cancel';
+    const linkButtons = document.createElement('span');
+    linkButtons.append(linkCancel, linkOpen);
+    linkOffer.append(linkLine, linkButtons);
+    document.body.append(linkOffer);
+    let linkHref = null;
+    let linkTimer = 0;
+    const hideLink = () => {
+        linkHref = null;
+        linkOffer.hidden = true;
+        clearTimeout(linkTimer);
+    };
+    const offerLink = (href) => {
+        linkHref = href;
+        linkTarget.textContent = href;
+        linkOffer.hidden = false;
+        clearTimeout(linkTimer);
+        linkTimer = setTimeout(hideLink, 15000);
+    };
+    linkOpen.addEventListener('click', () => {
+        const href = linkHref;
+        hideLink();
+        if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+    });
+    linkCancel.addEventListener('click', hideLink);
     offerButton.addEventListener('mousedown', (e) => e.preventDefault());
     offerButton.addEventListener('click', () => {
         const text = offered;
@@ -2128,12 +2213,100 @@ function main() {
     // full screen or comes back: they go to the grid, not to the body.
     window.addEventListener('focus', () => term.focus());
 
+    // view_size and stream_end, built by their own functions (numbers and
+    // an enum), go to the dashboard only from a view.
+    const postView = (m) => {
+        if (viewMode && m !== null) frame.post(m);
+    };
+    // The owner's size from tag 7 (the security review's L1, L2), applied
+    // as xterm reaches it in the output (term.write's callback), so the
+    // redraw after it is drawn at it. A tag 7 with a later one already
+    // received behind it is skipped (a flood arriving at once costs one
+    // resize). A tag 7 that arrives within VIEW_SIZE_GAP of the last is
+    // held, and the stream's frames after it too, until the gap is up; then
+    // they go on in order, together, so a flood costs one resize per gap
+    // and the redraw after the last size is still drawn at it. A size
+    // applies only to the stream it came on, in a view, so one parsed after
+    // that stream ended (behind a backlog) never resizes the next
+    // connection's grid (a control connection would send that size on).
+    // The same size again changes nothing and says nothing.
+    let sizeSeq = 0; // tag 7s passed to xterm
+    let sizeAt = -Infinity; // when the last one was
+    let sizeHeld = null; // the stream's frames held behind a tag 7
+    let sizeTimer = 0;
+    const isSize = (f) => {
+        const b = new Uint8Array(f.payload);
+        return b.byteLength > 0 && b[0] === TAG_SIZE;
+    };
+    const dropSize = () => {
+        sizeHeld = null;
+        clearTimeout(sizeTimer);
+        sizeTimer = 0;
+    };
+    const applySize = (s, z, n) => {
+        if (!viewMode || stream !== s || n !== sizeSeq) return;
+        if (viewSize !== null && viewSize.cols === z.cols && viewSize.rows === z.rows) return;
+        viewSize = z;
+        layoutView();
+        postView(viewSizeMessage(s.cid, z));
+    };
+    const releaseSizes = () => {
+        sizeTimer = 0;
+        const q = sizeHeld;
+        sizeHeld = null;
+        if (q === null) return;
+        for (const g of q) {
+            if (stream === null || g.streamId !== stream.id) return;
+            streamData(g);
+        }
+    };
+    const holdSizes = (f) => {
+        sizeHeld = [f];
+        sizeTimer = setTimeout(releaseSizes, Math.max(0, sizeAt + VIEW_SIZE_GAP - performance.now()));
+    };
+    // A DAT (or FIN) of the open stream, in order (onStreamFrame, or held
+    // behind a tag 7 and released by releaseSizes).
+    const streamData = (f) => {
+        const view = new Uint8Array(f.payload);
+        if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
+            term.write(view.subarray(1));
+            if (scrollWait !== 0) scrollAnswered();
+            if (hist !== null) newOutput();
+        }
+        if (view.byteLength > 0 && view[0] === TAG_HISTORY) {
+            const a = historyAnswer(view);
+            if (a !== null) onHistory(a);
+        }
+        // The owner's window changed size: the grid follows once the
+        // output before it is drawn (xterm parses writes in order,
+        // and the redraw at the new size comes after), and nothing
+        // goes back.
+        const z = viewMode && view.byteLength > 0 && view[0] === TAG_SIZE ? sizeMessage(view) : null;
+        if (z !== null) {
+            const s = stream;
+            const n = ++sizeSeq;
+            sizeAt = performance.now();
+            term.write(new Uint8Array(0), () => applySize(s, z, n));
+        }
+        if (f.flags & FLAG_FIN) {
+            closeHistory();
+            stream.swsp.dropCredit(f.streamId);
+            if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
+            stream = null;
+            term.write('\r\n[session ended]\r\n');
+        }
+    };
     // This connection's mode, before its stream opens (header comment). A
     // later connection may be offered the other mode (the dashboard's, by
     // its permit), so each undoes the other.
     const setView = (on) => {
+        const was = viewMode;
         viewMode = on;
         viewSize = null;
+        dropSize();
+        hideLink();
+        // A view keeps less of its own scrollback: each resize reflows it.
+        term.options.scrollback = on ? 1000 : 5000;
         copyAllowed = on ? false : dCopyAllowed;
         copyOff = on ? true : dCopyOff;
         copyPending = null;
@@ -2147,6 +2320,12 @@ function main() {
         pasteField.hidden = on;
         document.body.classList.toggle('lem-view', on);
         if (!on) term.element.style.transform = '';
+        if (was && !on) {
+            // Back from a view: the usual font (a pinched size, else the
+            // desktop's, else refit's automatic one), not the fitted one.
+            term.options.fontSize = chosen ?? FONT.desktop;
+            autoWidth = -1;
+        }
         refit();
     };
     const frame = new ResourceFrame({
@@ -2186,7 +2365,9 @@ function main() {
                 setView(sessionMode(session) === 'view');
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
-                stream = { id, swsp };
+                // cid: the connection's, from D's own offer (never the
+                // engine's); opened: the SYN reply came.
+                stream = { id, swsp, cid: session.cid, opened: false };
                 canScroll = null;
                 closeHistory();
                 canHistory = false;
@@ -2211,6 +2392,7 @@ function main() {
                 if (stream === null || f.streamId !== stream.id) return;
                 stream.swsp.onArrived(f, true);
                 if (f.flags & FLAG_SYN) {
+                    stream.opened = true;
                     canScroll = viewMode ? false : touchScroll(synScroll(f.payload), byVersion);
                     canHistory = synHistory(f.payload, viewMode);
                     // The dashboard shows the machine's setting once an
@@ -2222,46 +2404,34 @@ function main() {
                         if (z !== null) {
                             viewSize = z;
                             layoutView();
+                            postView(viewSizeMessage(stream.cid, z));
                         }
                     }
                     return;
                 }
-                const view = new Uint8Array(f.payload);
-                if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
-                    term.write(view.subarray(1));
-                    if (scrollWait !== 0) scrollAnswered();
-                    if (hist !== null) newOutput();
+                if (sizeHeld !== null) {
+                    sizeHeld.push(f);
+                    return;
                 }
-                if (view.byteLength > 0 && view[0] === TAG_HISTORY) {
-                    const a = historyAnswer(view);
-                    if (a !== null) onHistory(a);
+                if (viewMode && isSize(f) && performance.now() - sizeAt < VIEW_SIZE_GAP) {
+                    holdSizes(f);
+                    return;
                 }
-                // The owner's window changed size: the grid follows once the
-                // output before it is drawn (xterm parses writes in order,
-                // and the redraw at the new size comes after), and nothing
-                // goes back.
-                const z = viewMode && view.byteLength > 0 && view[0] === TAG_SIZE ? sizeMessage(view) : null;
-                if (z !== null) {
-                    term.write(new Uint8Array(0), () => {
-                        viewSize = z;
-                        layoutView();
-                    });
-                }
-                if (f.flags & FLAG_FIN) {
-                    closeHistory();
-                    stream.swsp.dropCredit(f.streamId);
-                    stream = null;
-                    term.write('\r\n[session ended]\r\n');
-                }
+                streamData(f);
             },
+            // why (the engine's words) goes nowhere: the dashboard is told
+            // refused or ended, by whether the SYN reply came.
             onStreamReset(id) {
                 if (stream !== null && id === stream.id) {
+                    dropSize();
                     closeHistory();
+                    if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
                     stream = null;
                     term.write('\r\n[session ended]\r\n');
                 }
             },
             onSessionEnd() {
+                dropSize();
                 closeHistory();
                 if (stream !== null) term.write('\r\n[disconnected]\r\n');
                 stream = null;

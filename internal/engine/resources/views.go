@@ -50,10 +50,13 @@ const viewEndedText = "\x18\r\n[Lem: viewing ended: a key binding in this termin
 func (m *Manager) addView(id string, s *attach.Stream) {
 	m.viewMu.Lock()
 	defer m.viewMu.Unlock()
+	if m.viewDone {
+		return // Close: no guard or follower starts
+	}
 	if vs, ok := m.terminals.(provider.ViewSizer); ok && !m.hooks.noViewFollow {
 		if m.viewTerms[id] == nil {
 			m.viewTerms[id] = map[*attach.Stream]struct{}{}
-			go m.followViews(vs, id, viewFollowEvery)
+			m.goViewLocked(func() { m.followViews(vs, id, viewFollowEvery) })
 		}
 		m.viewTerms[id][s] = struct{}{}
 	}
@@ -64,8 +67,29 @@ func (m *Manager) addView(id string, s *attach.Stream) {
 	m.views[s] = struct{}{}
 	if !m.viewGuard {
 		m.viewGuard = true
-		go m.guardViews(g, viewGuardEvery)
+		m.goViewLocked(func() { m.guardViews(g, viewGuardEvery) })
 	}
+}
+
+// goViewLocked runs f, a guard or a follower, so that Close can stop it
+// and wait for it (stopViews). viewMu is held, and viewDone is not set.
+func (m *Manager) goViewLocked(f func()) {
+	m.viewWG.Add(1)
+	go func() {
+		defer m.viewWG.Done()
+		f()
+	}()
+}
+
+// stopViews, from Close: no guard or follower starts from now on, those
+// running stop at once (a tmux call in flight is cancelled), and it
+// returns once they have, so that none runs a tmux command after Close.
+func (m *Manager) stopViews() {
+	m.viewMu.Lock()
+	m.viewDone = true
+	m.viewMu.Unlock()
+	m.viewCancel()
+	m.viewWG.Wait()
 }
 
 // removeView is called as a view attachment of terminal id ends.
@@ -100,7 +124,12 @@ const viewFollowTimeout = 2 * time.Second
 func (m *Manager) followViews(vs provider.ViewSizer, id string, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
-	for range t.C {
+	for {
+		select {
+		case <-m.viewCtx.Done():
+			return
+		case <-t.C:
+		}
 		closed := m.isClosed()
 		m.viewMu.Lock()
 		ss := m.viewTerms[id]
@@ -114,7 +143,7 @@ func (m *Manager) followViews(vs provider.ViewSizer, id string, every time.Durat
 			list = append(list, s)
 		}
 		m.viewMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), viewFollowTimeout)
+		ctx, cancel := context.WithTimeout(m.viewCtx, viewFollowTimeout)
 		cols, rows, err := vs.ViewSize(ctx, id)
 		cancel()
 		if err != nil {
@@ -133,7 +162,12 @@ func (m *Manager) followViews(vs provider.ViewSizer, id string, every time.Durat
 func (m *Manager) guardViews(g provider.ViewerGuard, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
-	for range t.C {
+	for {
+		select {
+		case <-m.viewCtx.Done():
+			return
+		case <-t.C:
+		}
 		closed := m.isClosed()
 		m.viewMu.Lock()
 		if len(m.views) == 0 || closed {
@@ -142,11 +176,14 @@ func (m *Manager) guardViews(g provider.ViewerGuard, every time.Duration) {
 			return
 		}
 		m.viewMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), viewGuardTimeout)
+		ctx, cancel := context.WithTimeout(m.viewCtx, viewGuardTimeout)
 		err := g.CheckViewers(ctx)
 		cancel()
 		if err == nil {
 			continue
+		}
+		if m.viewCtx.Err() != nil {
+			return // Close cancelled the check; it closes the views itself
 		}
 		m.viewMu.Lock()
 		ended := make([]*attach.Stream, 0, len(m.views))

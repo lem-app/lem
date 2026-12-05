@@ -36,6 +36,8 @@
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
  *           copy_supported  a terminal: its engine carries program copies
  *                    (the SYN reply said so); D shows the machine's setting
+ *           view_size  a view (term.js): the size it draws at, display only
+ *           stream_end a view: its stream was refused or ended, display only
  *
  * Every message is admitted by acceptFrameEvent (lem-wire.js): source is
  * exactly window.parent, origin exactly the configured dashboard origin, no

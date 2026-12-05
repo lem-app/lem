@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,11 +48,24 @@ type viewRef struct {
 }
 
 var (
-	viewMu  sync.Mutex
-	viewAll []viewRef
+	viewMu     sync.Mutex
+	viewAll    []viewRef
+	viewRefuse bool // the next view SYN is reset (/view?do=refuse-next)
 )
 
+// hostileWords is what a hostile engine says when it resets a view or
+// ends it: none of it may reach the dashboard (stream_end is an enum).
+const hostileWords = `<img src=x onerror="parent.postMessage('owned','*')"> viewing ended`
+
 func (s *session) openView(id uint32, st *stream) {
+	viewMu.Lock()
+	refuse := viewRefuse
+	viewRefuse = false
+	viewMu.Unlock()
+	if refuse {
+		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": hostileWords})
+		return
+	}
 	b := fmt.Appendf(nil, `{"history":true,"copy":true,"cols":%d,"rows":%d}`, viewCols, viewRows)
 	historyResized(st, viewRows)
 	s.send(id, flagSYN, b)
@@ -90,10 +104,14 @@ func liveViews() []viewRef {
 
 // probeOutput asks the terminal for every answer a program can: the
 // device attributes (primary, secondary), a cursor and a status report,
-// focus and mouse reports on (SGR), bracketed paste, a title report, and a
+// focus and mouse reports on (SGR), bracketed paste, a title report,
+// colour queries, mode (DECRQM) and setting (DECRQSS) requests, and a
 // program copy (OSC 52). An xterm that answers any of them sends it as
 // input.
 const probeOutput = "\x1b[c\x1b[>c\x1b[6n\x1b[5n\x1b[?1004h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[21t" +
+	"\x1b]4;1;?\x07\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07" + // colour queries (OSC 4, 10, 11, 12)
+	"\x1b[?1$p\x1b[4$p" + // DECRQM, private and ANSI
+	"\x1bP$qm\x1b\\\x1bP$q\"p\x1b\\" + // DECRQSS (SGR, DECSCL)
 	"\x1b]52;c;dmlld2VyIGNvcHk=\x07probe done\r\n$ "
 
 // viewRedraw is what tmux sends a client whose size changed: the screen
@@ -125,9 +143,18 @@ func viewRedraw(cols, rows int) string {
 // viewAPI drives every open view stream:
 //
 //	/view?do=size&cols=C&rows=R  the window is now C x R: tag 7, then the redraw
-//	/view?do=burst               40 sizes at once, ending at 90 x 28
+//	/view?do=burst               40 sizes at once, then 90 x 28 a poll later
 //	/view?do=probe               probeOutput
 //	/view?do=alt                 the alternate screen, a shell in it (history.go)
+//	/view?do=badsize             tag 7s outside the rules (sizes out of range,
+//	                             short, long), then output naming itself
+//	/view?do=end                 the engine's words, then FIN
+//	/view?do=refuse-next         the next view SYN is reset, with words
+//	/view?do=storm               3000 tag 7s alternating 1000 x 1000 and 2 x 2,
+//	                             then 90 x 28
+//	/view?do=lag-end             1 MiB of output, a tag 7 (61 x 21), then FIN:
+//	                             the size is parsed after the stream ended
+//	/view?do=link                an OSC 8 link whose text is not its target
 func viewAPI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	views := liveViews()
@@ -147,7 +174,8 @@ func viewAPI(w http.ResponseWriter, r *http.Request) {
 		for i := range 40 {
 			size(60+i%30, 20+i%10)
 		}
-		time.Sleep(10 * time.Millisecond)
+		// The engine's next poll, 250 ms on: past the frame's gap.
+		time.Sleep(250 * time.Millisecond)
 		size(90, 28)
 	case "probe":
 		for _, v := range views {
@@ -157,6 +185,49 @@ func viewAPI(w http.ResponseWriter, r *http.Request) {
 		for _, v := range views {
 			v.s.termWrite(v.id, altOutput)
 		}
+	case "badsize":
+		for _, v := range views {
+			for _, p := range [][]byte{
+				// The last whole one is what a view would take, the others
+				// coalescing behind it.
+				wire.EncodeSize(0, 0), wire.EncodeSize(1, 24), wire.EncodeSize(80, 65535),
+				{wire.TagSize, 80, 0, 24}, {wire.TagSize, 80, 0, 24, 0, 0}, wire.EncodeSize(1001, 24),
+			} {
+				v.s.send(v.id, 0, p)
+			}
+			v.s.termWrite(v.id, "bad sizes sent\r\n$ ")
+		}
+	case "end":
+		for _, v := range views {
+			v.s.termWrite(v.id, "\r\n"+hostileWords+"\r\n")
+			v.s.send(v.id, flagFIN, nil)
+		}
+	case "storm":
+		for _, v := range views {
+			for i := range 3000 {
+				n := uint16(1000)
+				if i%2 == 1 {
+					n = 2
+				}
+				v.s.send(v.id, 0, wire.EncodeSize(n, n))
+			}
+		}
+		size(90, 28)
+	case "lag-end":
+		line := strings.Repeat("lag ", 19) + "\r\n"
+		for _, v := range views {
+			v.s.termWrite(v.id, strings.Repeat(line, 1<<20/len(line)))
+			v.s.send(v.id, 0, wire.EncodeSize(61, 21))
+			v.s.send(v.id, flagFIN, nil)
+		}
+	case "link":
+		for _, v := range views {
+			v.s.termWrite(v.id, "\x1b]8;;https://evil.test/landing\x07docs.example.com\x1b]8;;\x07\r\nlink shown\r\n$ ")
+		}
+	case "refuse-next":
+		viewMu.Lock()
+		viewRefuse = true
+		viewMu.Unlock()
 	default:
 		http.Error(w, "unknown", http.StatusBadRequest)
 		return

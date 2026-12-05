@@ -161,7 +161,11 @@ the engine refuses any other. The dashboard tells the frame on that connection's
   anyway; history (tag 6) works;
 - when the window's size changes while viewing, the engine resizes the view itself and sends the
   frame terminal tag 7 (`cols`, `rows`); the frame draws at the new size and sends nothing back
-  (ADR-0010 §16 item 18).
+  (ADR-0010 §16 item 18);
+- the frame tells the dashboard, for display only, `view_size` `{cid, cols, rows}` (on the SYN
+  reply and each tag 7) and, once, `stream_end` `{cid, reason}` with `reason` `refused` (reset
+  before the SYN reply) or `ended` (after). Numbers and that enum only; none of the engine's words
+  (ADR-0010 §16 item 19).
 
 Program copies (OSC 52) are off for every guest attachment, and the owner's are paused while a
 typist is attached, and for 3 s after the last one leaves (ADR-0010 §16 item 5). When a guest

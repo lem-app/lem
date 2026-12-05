@@ -23,7 +23,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { VIEW_FONT_MIN, fitFont, sessionMode, sizeMessage, synHistory, synSize, viewSends } from '../term.js';
+import {
+    VIEW_FONT_MIN, fitFont, sessionMode, sizeMessage, streamEndMessage, synHistory, synSize, viewSends, viewSizeMessage,
+} from '../term.js';
+import { validateFrameMessage } from '../lem-wire.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
 const vectors = JSON.parse(readFileSync(new URL('protocol/vectors/wire/terminal-size.json', ROOT), 'utf8'));
@@ -87,4 +90,31 @@ test('fitFont: the largest half pixel that fits, or null when the floor does not
     const asked = [];
     assert.equal(fitFont((s) => { asked.push(s); return s <= 9.5; }, 4, 28), 9.5);
     assert.ok(asked.every((s) => s >= 4 && s <= 28 && Number.isInteger(s * 2)));
+});
+
+test('[secure] view_size: the frame\'s cid and a size in 2..1000, numbers only, valid on the frame channel; else nothing', () => {
+    const cid = 'BwcHBwcHBwcHBwcHBwcHBw';
+    const m = viewSizeMessage(cid, { cols: 120, rows: 40 });
+    assert.deepEqual(m, { v: 1, t: 'view_size', cid, cols: 120, rows: 40 });
+    assert.equal(validateFrameMessage(m), 'view_size');
+    for (const bad of [{ cols: 1, rows: 24 }, { cols: 1001, rows: 24 }, { cols: 80, rows: 65535 }, { cols: 80.5, rows: 24 },
+        { cols: '80', rows: 24 }, { cols: 80 }, null, undefined]) {
+        assert.equal(viewSizeMessage(cid, bad), null, JSON.stringify(bad));
+    }
+    assert.equal(viewSizeMessage(undefined, { cols: 80, rows: 24 }), null);
+    // Whatever else the size carries stays behind.
+    assert.deepEqual(Object.keys(viewSizeMessage(cid, { cols: 80, rows: 24, note: '<b>x</b>' })), ['v', 't', 'cid', 'cols', 'rows']);
+    // Every tag 7 the frame accepts makes a valid view_size.
+    for (const c of vectors.cases.filter((x) => x.ok)) {
+        assert.equal(validateFrameMessage(viewSizeMessage(cid, sizeMessage(bytes(c.hex)))), 'view_size', c.id);
+    }
+});
+
+test('[secure] stream_end: refused before the SYN reply, ended after; an enum, never the engine\'s words', () => {
+    const cid = 'BwcHBwcHBwcHBwcHBwcHBw';
+    assert.deepEqual(streamEndMessage(cid, false), { v: 1, t: 'stream_end', cid, reason: 'refused' });
+    assert.deepEqual(streamEndMessage(cid, true), { v: 1, t: 'stream_end', cid, reason: 'ended' });
+    assert.deepEqual(streamEndMessage(cid, 'viewing ended: a key binding'), { v: 1, t: 'stream_end', cid, reason: 'refused' });
+    assert.equal(validateFrameMessage(streamEndMessage(cid, true)), 'stream_end');
+    assert.equal(streamEndMessage(null, true), null);
 });

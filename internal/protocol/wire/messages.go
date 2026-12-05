@@ -836,6 +836,23 @@ type FrameCopy struct {
 // program copies (its SYN reply said so).
 type FrameCopySupported struct{ FrameEnvelope }
 
+// FrameViewSize is a view frame's word of the size it draws the owner's
+// window at (ADR-0010 §16 item 19): display only.
+type FrameViewSize struct {
+	FrameEnvelope
+	CID  string `json:"cid"`
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+}
+
+// FrameStreamEnd is a view frame's word that its terminal stream ended:
+// "refused" before the engine's SYN reply, "ended" after.
+type FrameStreamEnd struct {
+	FrameEnvelope
+	CID    string `json:"cid"`
+	Reason string `json:"reason"`
+}
+
 // FrameCopyAsk is a terminal frame's request that D ask the user.
 type FrameCopyAsk struct{ FrameEnvelope }
 

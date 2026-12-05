@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -230,5 +231,74 @@ func TestFollowCoalesces(t *testing.T) {
 	}
 	if c, r := v.Size(); c != 91 || r != 29 {
 		t.Fatalf("PTY %dx%d", c, r)
+	}
+}
+
+// blockedSizer is a ViewSize that waits for its context: a tmux that does
+// not answer.
+type blockedSizer struct {
+	mu      sync.Mutex
+	entered chan struct{}
+	calls   int
+	active  int
+}
+
+func (b *blockedSizer) ViewSize(ctx context.Context, _ string) (uint16, uint16, error) {
+	b.mu.Lock()
+	b.calls++
+	b.active++
+	if b.calls == 1 {
+		close(b.entered)
+	}
+	b.mu.Unlock()
+	<-ctx.Done()
+	b.mu.Lock()
+	b.active--
+	b.mu.Unlock()
+	return 0, 0, ctx.Err()
+}
+
+func (b *blockedSizer) state() (int, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls, b.active
+}
+
+// Close stops the size followers and waits for them (the security review's
+// I3): a follower's tmux call in flight is cancelled and returns before
+// Close does, none runs after, and none starts once Close began.
+func TestCloseStopsViewFollowers(t *testing.T) {
+	e := newEnv(t)
+	vs := &blockedSizer{entered: make(chan struct{})}
+	const id = "trm_closefollowtest0000000"
+	e.m.viewMu.Lock()
+	e.m.viewTerms[id] = map[*attach.Stream]struct{}{nil: {}}
+	e.m.goViewLocked(func() { e.m.followViews(vs, id, 5*time.Millisecond) })
+	e.m.viewMu.Unlock()
+	select {
+	case <-vs.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the follower never asked for the size")
+	}
+	start := time.Now()
+	e.m.Close()
+	if took := time.Since(start); took >= viewFollowTimeout {
+		t.Fatalf("Close waited out the size call (%v) instead of cancelling it", took)
+	}
+	calls, active := vs.state()
+	if active != 0 {
+		t.Fatalf("a size call was still running after Close returned")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if c, _ := vs.state(); c != calls {
+		t.Fatalf("the follower asked again after Close: %d calls, %d at Close", c, calls)
+	}
+	// None starts after Close.
+	e.m.addView("trm_closefollowtest0000001", nil)
+	e.m.viewMu.Lock()
+	n := len(e.m.viewTerms["trm_closefollowtest0000001"])
+	e.m.viewMu.Unlock()
+	if n != 0 {
+		t.Fatal("a view registered for following after Close")
 	}
 }

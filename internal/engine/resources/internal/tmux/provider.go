@@ -431,11 +431,15 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 
 // viewSize is the PTY size a view attachment opens at: the session's
 // window, plus the status lines tmux takes from a client's height. tmux
-// ignores an ignore-size client only while an ordinary client is attached
-// (resize.c, ignore_client_size; the engine's control-mode client does not
-// count), so a viewer alone would otherwise size the owner's window to the
-// guest's browser. Out of 2..1000 it is refused: no attachment is better
-// than one that resizes the window.
+// ignores an ignore-size client only while some client without
+// ignore-size is attached to the session (resize.c, ignore_client_size).
+// A control-mode client without ignore-size (the engine's copy watch)
+// counts for that, so the viewer is then ignored, while the control
+// client is itself left out of the size (it set none); with no client of
+// either kind, the viewer alone sizes the window. So a viewer could
+// otherwise size the owner's window to the guest's browser. Out of
+// 2..1000 it is refused: no attachment is better than one that resizes
+// the window.
 func (p *Provider) viewSize(ctx context.Context, id string) (uint16, uint16, error) {
 	out, err := p.cfg.Runner.Run(ctx, "display-message", "-p", "-t", exact(id)+":", "#{window_width} #{window_height} #{status}")
 	if err != nil {

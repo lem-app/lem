@@ -229,6 +229,39 @@ export const FRAME_CONTRACT = Object.freeze({
             "path"
           ],
           "when": "display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate)"
+        },
+        "stream_end": {
+          "adr": "ADR-0010 §16 item 19",
+          "dir": "frame→D",
+          "fields": {
+            "cid": "id16",
+            "reason": {
+              "enum": [
+                "refused",
+                "ended"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal"
+        },
+        "view_size": {
+          "adr": "ADR-0010 §16 item 19",
+          "dir": "frame→D",
+          "fields": {
+            "cid": "id16",
+            "cols": {
+              "max": 1000,
+              "min": 2,
+              "type": "integer"
+            },
+            "rows": {
+              "max": 1000,
+              "min": 2,
+              "type": "integer"
+            }
+          },
+          "when": "a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7 (ADR-0010 §16 item 18). Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them"
         }
       },
       "title": "Dashboard (D) ↔ resource frame postMessage",

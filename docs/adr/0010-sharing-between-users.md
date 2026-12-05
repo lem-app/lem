@@ -1021,6 +1021,15 @@ readings, the code takes the stricter one; each is listed here.
       own size, and the viewer's own (a tag 4) is dropped as before. With the owner gone, tmux
       sizes the window by the viewer (item 12), and the viewer is at the owner's last size, so
       the window keeps it.
+    - **The viewer becomes tmux's latest client.** The engine's resize of a view PTY is activity
+      of that tmux client, so with `window-size latest` tmux may count the viewer as the latest
+      client. Its own size is ignored while the owner is attached (`ignore-size`), and it is the
+      owner's size, so the window's size does not change; what can change is only what tmux
+      decides by the latest client for the owner's own display (with several owner clients at
+      different sizes, which of theirs the window takes next).
+    - **Stopped with the engine.** The followers and the guard (item 17) run under the manager:
+      `Close` stops them, cancels a tmux call in flight and waits for them, so none runs a tmux
+      command after `Close` (`TestCloseStopsViewFollowers`).
     - Tests (real tmux): `TestS06ViewerFollowsOwnerSize` (the owner resizes; the viewer's PTY,
       tmux client and frame follow; a hostile view's resize and stdin change nothing; a burst
       ends at its last size within a bounded number of resizes; the owner leaves and the window
@@ -1049,7 +1058,23 @@ readings, the code takes the stricter one; each is listed here.
       (OSC 52 dropped, the dashboard is never asked, `copy_supported` never sent), no blinking
       cursor, and no "Scrolling back here needs Lem Engine v0.1.4" note (a viewer has no tag 5);
     - keeps its own selection and Copy, and the history view (tag 6). Over a program that tracks
-      the mouse, Shift-drag (Option-drag on a Mac) selects, as for anyone.
+      the mouse, Shift-drag (Option-drag on a Mac) selects, as for anyone;
+    - applies tag 7 as xterm reaches it in the output, so the redraw after it is drawn at it, and
+      coalesced: a tag 7 with a later one already received behind it is skipped; a tag 7 that
+      arrives within 100 ms of the last is held, with the stream's frames after it, until the
+      100 ms are up, and then they go on in order (the engine sends one per 250 ms at most, so
+      only a flood, or two bunched by the network, waits, and nothing is reordered); a size
+      applies only to the stream it came on, while that stream is open; and the same size again
+      changes nothing. A flood of sizes (a hostile engine: 1000 x
+      1000 and 2 x 2 in turn) costs a few resizes, not one each, and a size parsed after its
+      stream ended (behind a backlog) never resizes the next connection's grid, which a control
+      connection would send on as its tag 4. A view keeps 1000 lines of xterm scrollback
+      (5000 otherwise), as each resize reflows it. A frame back from a view to control takes its
+      usual font again;
+    - shows an OSC 8 link's target as the pointer is over it, and on a click asks first: "Open
+      <target>?", the whole target as text, with Cancel and Open; Open opens it (http and https
+      only, `noopener,noreferrer`, as for anyone). The text of a link is the program's and need not
+      be its target; a viewer's terminal is someone else's.
 
     **What the dashboard passes to a view frame:** on the frame's `offer` for that connection,
     exactly `mode: "view"`: `{v:1, t:'offer', cid, sdp, ice_servers, transport, mode:'view'}`,
@@ -1068,6 +1093,27 @@ readings, the code takes the stricter one; each is listed here.
     | anything else (`"control"`, `"View"`, `""`, `true`) | any | any | the schema refuses the `offer` (`lem-wire-frame.js`: an unknown enum value), so the frame never applies it: no peer connection and no answer, and the dashboard's attempt fails as for an offer never answered. It fails closed |
     | `"view"` to an app frame | any | any | no connection; `state` `failed` |
 
+    **What a view frame tells the dashboard** (display only; D's tab: "View only", "Sized to
+    <owner>'s window"):
+    - `{v:1, t:'view_size', cid, cols, rows}`, on the view SYN reply and on each tag 7, after the
+      grid takes the size. `cols` and `rows` are integers in 2..1000: a tag 7 outside the rules
+      makes none (`sizeMessage`), and the message is checked again as it is built
+      (`viewSizeMessage`);
+    - `{v:1, t:'stream_end', cid, reason}`, once per view stream: `refused` when the engine reset it
+      before its SYN reply (an engine from before sharing, a version-1 session, a permit that
+      does not view), `ended` when it ended after (a FIN, or a reset: the view guard of item 17,
+      the owner, the terminal gone).
+
+    `cid` is the connection's, from D's own offer. Nothing the engine or the pane says crosses:
+    no reset message, no output, no title. What the engine printed stays in the terminal. A
+    hostile engine can choose only which of these numbers and reasons D sees, within those rules
+    (`view.spec.ts`: out-of-range and malformed tag 7s, a reset and a FIN with markup in their
+    words; mutations `term-view-size-bounds` and `term-view-end-words`). `view_size` feeds
+    nothing the frame sends upstream (the grid's size is the engine's; nothing in the frame reads
+    the message back). `stream_end` cannot be made into a storm: the frame opens a stream only on
+    a new connection (the dashboard's offer), never on a reset or a FIN, so a stream ends once and
+    says so once; what D does then is D's, and a reconnect is the user's.
+
     The frame channel is not versioned (its `v` is 1, and the frame and the dashboard are one
     build, checked by `ready`'s build), so `mode` carries no `since`; an older frame refuses an
     `offer` with `mode` as an unknown member, and never sees one from its own build.
@@ -1078,8 +1124,9 @@ readings, the code takes the stricter one; each is listed here.
     (typing, paste, clicks, the wheel, a program's DA, cursor, focus and mouse requests, OSC 52,
     pane resizes and tag 7: nothing upstream but tag 6, the grid whole and centred at the
     engine's size), with the mutations `term-view-send`, `term-view-input`, `term-view-answers`,
-    `term-view-syn`, `term-view-copy` and `frame-view-offer`, each of which a `[secure]` assertion
-    catches.
+    `term-view-syn`, `term-view-copy`, `frame-view-offer`, `term-view-size-bounds`,
+    `term-view-end-words`, `term-view-size-flood`, `term-view-size-stale` and
+    `term-view-link-ask`, each of which a `[secure]` assertion catches.
 
 ## 17. Implementation notes: phase 1, the control plane (2026-12-04)
 

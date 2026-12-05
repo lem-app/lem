@@ -18,13 +18,16 @@ package resources
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
@@ -351,10 +354,19 @@ func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), announceTimeout)
 	defer cancel()
-	if err := n.Notify(ctx, id, strings.ToValidUTF8(text, "")); err != nil {
+	err := n.Notify(ctx, id, strings.ToValidUTF8(text, ""))
+	switch {
+	case err == nil:
+	case errors.Is(err, tmux.ErrNoNotify):
+		// The same on every join on this tmux: said once a process.
+		noNotifyOnce.Do(func() { log.Printf("resources: no join lines: %v", err) })
+	default:
 		log.Printf("resources: %s: join line: %v", id, err)
 	}
 }
+
+// noNotifyOnce: a tmux with no display-message -c is logged once.
+var noNotifyOnce sync.Once
 
 // isLetterOrDigit: what every provider shows of a display name.
 func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

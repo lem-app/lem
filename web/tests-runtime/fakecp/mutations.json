@@ -972,5 +972,68 @@
         "replace": "swsp: this.swsp }"
       }
     ]
+  },
+  "term-view-size-bounds": {
+    "control": "ADR-0010 §16 item 19: view_size carries only sizes in 2..1000 (sizeMessage refuses a tag 7 outside the rules, and viewSizeMessage checks again): both checks removed",
+    "spec": "view_size and stream_end carry numbers",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    return cells(cols) && cells(rows) ? { cols, rows } : null;",
+        "replace": "    return { cols, rows };"
+      },
+      {
+        "find": "size === null || typeof size !== 'object' || !cells(size.cols) || !cells(size.rows)) return null;",
+        "replace": "size === null || typeof size !== 'object') return null;"
+      }
+    ]
+  },
+  "term-view-end-words": {
+    "control": "ADR-0010 §16 item 19: stream_end is an enum, and the engine's reset words go nowhere (planted: a frame that forwards them as the reason)",
+    "spec": "a refused view says refused",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "            onStreamReset(id) {\n                if (stream !== null && id === stream.id) {\n",
+        "replace": "            onStreamReset(id, why) {\n                if (stream !== null && id === stream.id) {\n                    if (viewMode) frame.post({ v: 1, t: 'stream_end', cid: stream.cid, reason: why });\n"
+      }
+    ]
+  },
+  "term-view-size-flood": {
+    "control": "security review L2: a view skips a tag 7 with a later one behind it and holds a stream's frames behind a tag 7 that comes within VIEW_SIZE_GAP of the last: both removed, each tag 7 applied (and told) on its own",
+    "spec": "a flood of sizes costs a few resizes",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "if (viewMode && isSize(f) && performance.now() - sizeAt < VIEW_SIZE_GAP) {",
+        "replace": "if (false) {"
+      },
+      {
+        "find": "if (!viewMode || stream !== s || n !== sizeSeq) return;",
+        "replace": "if (!viewMode || stream !== s) return;"
+      }
+    ]
+  },
+  "term-view-size-stale": {
+    "control": "security review L1: a tag 7 is applied only to the stream it came on, while it is open: the stream checks removed",
+    "spec": "a size parsed after its stream ended",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "if (!viewMode || stream !== s || n !== sizeSeq) return;",
+        "replace": "if (!viewMode || n !== sizeSeq) return;"
+      }
+    ]
+  },
+  "term-view-link-ask": {
+    "control": "security review L3: a link in a view opens only after its target is shown and Open is clicked: removed, a click opens it",
+    "spec": "a link in a view shows its target",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "if (viewMode) offerLink(href);",
+        "replace": "if (false) offerLink(href);"
+      }
+    ]
   }
 }

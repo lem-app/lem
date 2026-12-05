@@ -797,6 +797,8 @@ func examples() map[string][]example {
 		"frame/copy":           {ex("allow", wire.FrameCopy{FrameEnvelope: fenv(), Allow: true}), ex("ask", wire.FrameCopy{FrameEnvelope: fenv()}), ex("off", wire.FrameCopy{FrameEnvelope: fenv(), Off: ptr(true)})},
 		"frame/copy_ask":       {ex("ok", wire.FrameCopyAsk{FrameEnvelope: fenv()})},
 		"frame/copy_supported": {ex("ok", wire.FrameCopySupported{FrameEnvelope: fenv()})},
+		"frame/view_size":      {ex("ok", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 120, Rows: 40}), ex("smallest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 2, Rows: 2}), ex("largest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 1000, Rows: 1000})},
+		"frame/stream_end":     {ex("refused", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "refused"}), ex("ended", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "ended"})},
 
 		// operation documents
 		"operation/terminal.create": {
@@ -999,6 +1001,13 @@ func handRejects(channel string) []Case {
 			rj("offer-mode-unknown", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"v=0","ice_servers":[],"transport":"auto","mode":"View"}`, "mode is view or absent"),
 			rj("offer-mode-empty", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"v=0","ice_servers":[],"transport":"auto","mode":""}`, "mode is view or absent"),
 			rj("offer-mode-bool", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"v=0","ice_servers":[],"transport":"auto","mode":true}`, "mode is a string"),
+			rj("view_size-cols-1", "view_size", `{"v":1,"t":"view_size","cid":"`+cid+`","cols":1,"rows":24}`, "cols is 2..1000"),
+			rj("view_size-cols-1001", "view_size", `{"v":1,"t":"view_size","cid":"`+cid+`","cols":1001,"rows":24}`, "cols is 2..1000"),
+			rj("view_size-rows-65535", "view_size", `{"v":1,"t":"view_size","cid":"`+cid+`","cols":80,"rows":65535}`, "rows is 2..1000"),
+			rj("view_size-fraction", "view_size", `{"v":1,"t":"view_size","cid":"`+cid+`","cols":80.5,"rows":24}`, "cols is an integer"),
+			rj("view_size-string", "view_size", `{"v":1,"t":"view_size","cid":"`+cid+`","cols":"80","rows":24}`, "cols is a number"),
+			rj("stream_end-reason-other", "stream_end", `{"v":1,"t":"stream_end","cid":"`+cid+`","reason":"view guard"}`, "reason is refused or ended"),
+			rj("stream_end-message", "stream_end", `{"v":1,"t":"stream_end","cid":"`+cid+`","reason":"ended","message":"from the engine"}`, "no text from the engine"),
 			rj("offer-sdp-oversize", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"`+strings.Repeat("a", 65537)+`","ice_servers":[],"transport":"auto"}`, "SDP over 64 KiB"),
 			rj("ice-servers-9", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"v=0","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:s"]},`, 9), ",")+`],"transport":"auto"}`, "at most 8 ICE servers"),
 			rj("state-reconnect", "state", `{"v":1,"t":"state","cid":"`+cid+`","s":"reconnect"}`, ""),

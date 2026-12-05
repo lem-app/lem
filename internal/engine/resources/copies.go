@@ -64,6 +64,9 @@ const (
 // typist of a terminal detached (resumeCopies): a typist who reconnects
 // (a page reload, a network change) within it costs no control-client
 // start and stop. A typist who comes back within it keeps the pause.
+// It only decides when startWatchLocked runs again, whatever the watch
+// reads with (a control-mode client today): the pause itself, and that it
+// is no boundary once the typist has left, are ADR-0010 §7.3's.
 var copyResumeDelay = 3 * time.Second
 
 // copyWatch is one terminal's watch and the attachments it hands to.

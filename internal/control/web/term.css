@@ -81,6 +81,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     font: 600 13px -apple-system, system-ui, sans-serif; color: #fff; background: #3d6fd6;
     border: 0; border-radius: 4px; padding: 8px 14px; min-height: 36px; cursor: pointer;
 }
+/* A link in a view (term.js): its whole target, and Cancel or Open. */
+.lem-link-offer .lem-link-target { word-break: break-all; font-family: Menlo, Monaco, "DejaVu Sans Mono", monospace; }
+.lem-link-offer > span:last-child { display: flex; flex: none; gap: 4px; }
+.lem-copy-offer button.lem-quiet { background: transparent; border: 1px solid #555; }
 
 /* The history view (term.js): the pane's history as text over the grid, in
    its box and type (term.js sets them), scrolling natively. column-reverse

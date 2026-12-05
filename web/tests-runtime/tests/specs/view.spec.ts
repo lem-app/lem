@@ -49,7 +49,7 @@ async function asViewer(page: Page): Promise<() => number> {
 /** Signs in as the viewer, opens termA, checks that the frame opened a view
  * stream (every test: the frame offered a view opens nothing else), and
  * waits for the view's first output. */
-async function viewer(page: Page): Promise<Frame> {
+async function viewer(page: Page, { output = true } = {}): Promise<Frame> {
   const t0 = Date.now();
   const replaced = await asViewer(page);
   await signIn(page);
@@ -61,7 +61,7 @@ async function viewer(page: Page): Promise<Frame> {
   expect(s.map((l) => [l.mode, l.copy]), `${SECURE} the frame opened something other than a view stream, or took copies`)
     .toEqual(s.map(() => ['view', false]));
   const f = await resourceFrame(page, T);
-  await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+  if (output) await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
   return f;
 }
 
@@ -225,4 +225,143 @@ test('a view keeps its own selection and copy, and the history view', async ({ p
   const opens = (await hostLog('history')).filter((l) => l.at >= t0 && l.terminal === T.id && l.op === 1);
   expect(opens.length).toBe(1);
   expect(await sentSince(t0)).toEqual([]);
+});
+
+interface Post {
+  origin: string;
+  data: Record<string, unknown>;
+}
+
+/** Records every message D's page is posted from a frame, whole. */
+async function watchPosts(page: Page): Promise<() => Promise<Post[]>> {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const w = window as unknown as { __all: Post[] };
+    w.__all = [];
+    addEventListener('message', (e: MessageEvent) => {
+      if (e.origin === location.origin) return;
+      w.__all.push({ origin: e.origin, data: JSON.parse(JSON.stringify(e.data)) as Record<string, unknown> });
+    }, true);
+  });
+  return () => page.evaluate(() => (window as unknown as { __all: Post[] }).__all);
+}
+
+const ID16 = /^[A-Za-z0-9_-]{22}$/;
+const cells = (n: unknown) => Number.isInteger(n) && (n as number) >= 2 && (n as number) <= 1000;
+
+/** Every view_size and stream_end is exactly its members: the frame's cid,
+ * numbers in 2..1000, or an enum. */
+function checkShapes(posts: Post[]): { sizes: [number, number][]; ends: string[] } {
+  const sizes: [number, number][] = [];
+  const ends: string[] = [];
+  for (const { data: m } of posts) {
+    if (m.t === 'view_size') {
+      expect(Object.keys(m).sort(), `${SECURE} view_size carries more than its members`).toEqual(['cid', 'cols', 'rows', 't', 'v']);
+      expect(ID16.test(String(m.cid)) && cells(m.cols) && cells(m.rows), `${SECURE} view_size out of its rules: ${JSON.stringify(m)}`).toBe(true);
+      sizes.push([m.cols as number, m.rows as number]);
+    } else if (m.t === 'stream_end') {
+      expect(Object.keys(m).sort(), `${SECURE} stream_end carries more than its members`).toEqual(['cid', 'reason', 't', 'v']);
+      expect(ID16.test(String(m.cid)) && (m.reason === 'refused' || m.reason === 'ended'), `${SECURE} stream_end out of its rules: ${JSON.stringify(m)}`).toBe(true);
+      ends.push(m.reason as string);
+    }
+  }
+  return { sizes, ends };
+}
+
+test('[secure] view_size and stream_end carry numbers and an enum only, whatever the engine and the pane send', async ({ page }) => {
+  const posts = await watchPosts(page);
+  const f = await viewer(page);
+  await expect.poll(async () => checkShapes(await posts()).sizes, { message: 'the SYN reply\'s size' }).toEqual([[100, 30]]);
+  await owner('do=size&cols=120&rows=40');
+  await expect(f.locator('.xterm-rows')).toContainText('window 120x40');
+  // Tag 7s outside the rules: no view_size, and the grid stays.
+  await owner('do=badsize');
+  await expect(f.locator('.xterm-rows')).toContainText('bad sizes sent');
+  await page.waitForTimeout(300); // past VIEW_SIZE_GAP: nothing waiting is replaced
+  expect(checkShapes(await posts()).sizes, `${SECURE} a tag 7 outside the rules made a view_size`).toEqual([[100, 30], [120, 40]]);
+  await owner('do=size&cols=90&rows=28');
+  await expect(f.locator('.xterm-rows')).toContainText('window 90x28');
+  await expect.poll(async () => checkShapes(await posts()).sizes, { message: `${SECURE} a tag 7 outside the rules made a view_size` })
+    .toEqual([[100, 30], [120, 40], [90, 28]]);
+  // The engine's words, then the end: stream_end says ended, and nothing more.
+  await owner('do=end');
+  await expect(f.locator('.xterm-rows')).toContainText('[session ended]');
+  await expect.poll(async () => checkShapes(await posts()).ends, { message: 'stream_end' }).toEqual(['ended']);
+  const all = await posts();
+  const types = [...new Set(all.map((p) => String(p.data.t)))].sort();
+  expect(types.filter((t) => !['answer', 'fp', 'ice', 'ready', 'state', 'stream_end', 'view_size'].includes(t)),
+    `${SECURE} the view frame posted a message it has no reason to`).toEqual([]);
+  expect(JSON.stringify(all), `${SECURE} the engine's words reached the dashboard`).not.toMatch(/onerror|viewing ended|owned/);
+});
+
+test('[secure] a refused view says refused, and none of the engine\'s words', async ({ page }) => {
+  const posts = await watchPosts(page);
+  await owner('do=refuse-next');
+  const f = await viewer(page, { output: false });
+  await expect(f.locator('.xterm-rows')).toContainText('[session ended]');
+  await expect.poll(async () => checkShapes(await posts()).ends, { message: 'stream_end' }).toEqual(['refused']);
+  const all = await posts();
+  expect(checkShapes(all).sizes, 'a refused view has no size').toEqual([]);
+  expect(JSON.stringify(all), `${SECURE} the engine's words reached the dashboard`).not.toMatch(/onerror|viewing ended|owned/);
+});
+
+test('[secure] a flood of sizes costs a few resizes, not one each, and the view ends at the last', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const posts = await watchPosts(page);
+  const f = await viewer(page);
+  await expect.poll(async () => checkShapes(await posts()).sizes.length).toBe(1);
+  // 3000 tag 7s, 1000 x 1000 and 2 x 2 in turn, then 90 x 28.
+  const t0 = Date.now();
+  await owner('do=storm');
+  await expect(f.locator('.xterm-rows'), `${SECURE} the view never drew the size after a flood`).toContainText('window 90x28', { timeout: 15_000 });
+  await expect.poll(() => box(f), { message: 'the view at 90x28' }).toEqual({ rows: 28, inside: true, centred: true, hatched: true });
+  const { sizes } = checkShapes(await posts());
+  expect(sizes.at(-1), 'the last size wins').toEqual([90, 28]);
+  expect(sizes.length, `${SECURE} each tag 7 of a flood was drawn (and told) on its own`).toBeLessThan(40);
+  // The tab still answers at once.
+  const t1 = Date.now();
+  await f.evaluate(() => 1);
+  expect(Date.now() - t1, 'the frame is responsive').toBeLessThan(1000);
+  expect(Date.now() - t0, 'the flood was drawn in time').toBeLessThan(15_000);
+});
+
+test('[secure] a size parsed after its stream ended is not applied', async ({ page }) => {
+  const posts = await watchPosts(page);
+  const f = await viewer(page);
+  await expect.poll(async () => checkShapes(await posts()).sizes).toEqual([[100, 30]]);
+  // A backlog, then a tag 7, then FIN: the size is reached after the end.
+  await owner('do=lag-end');
+  await expect(f.locator('.xterm-rows')).toContainText('[session ended]', { timeout: 20_000 });
+  await expect.poll(async () => checkShapes(await posts()).ends).toEqual(['ended']);
+  await page.waitForTimeout(500);
+  expect(checkShapes(await posts()).sizes, `${SECURE} a size from an ended stream was applied`).toEqual([[100, 30]]);
+  expect(await f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length), `${SECURE} the grid took an ended stream's size`).toBe(30);
+});
+
+test('[secure] a link in a view shows its target and opens only when asked', async ({ page, context }) => {
+  const f = await viewer(page);
+  await owner('do=link');
+  await expect(f.locator('.xterm-rows')).toContainText('link shown');
+  const link = f.locator('.xterm-rows span', { hasText: 'docs.example.com' }).first();
+  await link.hover();
+  await expect(f.locator('#terminal'), 'the target on hover').toHaveAttribute('title', 'https://evil.test/landing');
+  const opened = context.waitForEvent('page', { timeout: 1500 }).then(() => true, () => false);
+  await link.click();
+  expect(await opened, `${SECURE} a click on a link in a view opened it without asking`).toBe(false);
+  const ask = f.getByRole('dialog', { name: 'Open link' });
+  await expect(ask, 'the question shows the target').toContainText('https://evil.test/landing');
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toBeHidden();
+  // xterm finds the link under the pointer as it moves: over it again first.
+  await f.locator('.xterm-rows').hover({ position: { x: 2, y: 2 } });
+  await link.hover();
+  await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/landing');
+  await link.click();
+  await expect(ask).toBeVisible();
+  const popup = context.waitForEvent('page');
+  await ask.getByRole('button', { name: 'Open' }).click();
+  const p = await popup;
+  await p.waitForLoadState();
+  expect(p.url()).toBe('https://evil.test/landing');
+  expect(await p.evaluate(() => window.opener), SECURE).toBeNull();
 });
