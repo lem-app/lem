@@ -949,6 +949,29 @@ func TestReconcileWithEngine(t *testing.T) {
 	}
 }
 
+// A share past its not_after, which the engine no longer lists (it drops
+// expired grants itself), expired: a snapshot reconciled before the sweep
+// runs does not end it as lost_on_machine. (Found by the e2e probe's
+// TestSharing: with the control plane restarted across an expiry, the
+// engine's first snapshot came before the first sweep.)
+func TestReconcileLeavesExpiryToTheSweep(t *testing.T) {
+	w := sharingSetup(t, false, func(s *cptest.Setup) {
+		tm := *s.Server.Timing
+		tm.ShareSweep = time.Hour // the snapshot comes first
+		s.Server.Timing = &tm
+	})
+	s := w.shareFor(trm, "terminal.viewer", 5*time.Minute)
+	w.snap(item(s))
+	w.h.Clock.Advance(6 * time.Minute)
+	w.snap()
+	if st := w.stored(s.ID); st.State != store.ShareActive {
+		t.Fatalf("an expired share the engine no longer lists, before the sweep: %s %s, want it left to the sweep", st.State, st.EndReason)
+	}
+	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound {
+		t.Fatalf("SECURE: Bob under an expired share: %d %s", r.Status, r.Body)
+	}
+}
+
 // ---- S-17 and the other limits ----------------------------------------------------------
 
 func plan(over map[string]string) map[string]string {
