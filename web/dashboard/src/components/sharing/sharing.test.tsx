@@ -80,8 +80,9 @@ function fakeApi(over: Partial<Api> & { owned?: ShareItem[]; mine?: ShareItem[] 
   return Object.assign(fake, rest);
 }
 
-async function render(ui: React.ReactNode, api: ReturnType<typeof fakeApi>, lem = {}) {
-  const sharing = new SharingStore(api as unknown as Api);
+async function render(ui: React.ReactNode, api: ReturnType<typeof fakeApi>, lem = {}, on = true) {
+  // On or off, as GET /v1/me says.
+  const sharing = new SharingStore(api as unknown as Api, { on });
   await sharing.refresh('owned');
   const presence = new PresenceStore(api as unknown as Api, 'u_1');
   const toasts = new ToastStore();
@@ -644,7 +645,8 @@ describe('Confirm: giving access to the account that accepted', () => {
     const offline = fakeApi({ confirmShare: vi.fn(async () => Promise.reject(refused(503, 'unavailable'))) });
     d = await confirmDialog(offline);
     fireEvent.click(within(d).getByRole('button', { name: 'Give access' }));
-    expect(await within(d).findByText(/is offline or did not answer/)).toBeTruthy();
+    // Safe to retry with the same body (sharing-api.md §3).
+    expect(await within(d).findByText("Couldn't finish. Try again.")).toBeTruthy();
     expect((within(d).getByRole('button', { name: 'Try again' }) as HTMLButtonElement).disabled).toBe(false);
     cleanup();
     const full = fakeApi({ confirmShare: vi.fn(async () => Promise.reject(refused(429, 'limit_reached'))) });
@@ -937,8 +939,7 @@ describe('Shared with me', () => {
       not_after: Date.now() + 86400_000 - 60_000,
     });
     const api = fakeApi({ mine: [given] });
-    const sharing = new SharingStore(api as unknown as Api);
-    await sharing.refresh('owned');
+    const sharing = new SharingStore(api as unknown as Api, { on: true });
     await sharing.refresh('shared');
     expect(sharedBadge(sharing.getSnapshot())).toBe(1);
     const { sharing: store } = await render(<SharedPage />, api);
@@ -1402,20 +1403,22 @@ describe("the owner's notes and lists", () => {
 });
 
 describe('sharing off', () => {
-  it('no Share entry, no Sharing section, and one request in all', async () => {
-    const api = fakeApi({ shares: vi.fn(async () => Promise.reject(refused(404, 'not_found'))) });
+  it('off, as GET /v1/me says: no Share entry, no Sharing section, and no sharing request', async () => {
+    const api = fakeApi();
     const { container } = await render(
       <>
         <SharingSection />
         <OpenDialog request={{ kind: 'resource', machineId: 'm_1', ref: BUILD.ref }} />
       </>,
       api,
+      {},
+      false,
     );
     const d = await screen.findByRole('dialog', { name: 'build' });
     await within(d).findByText('Terminal session');
     expect(within(d).queryByRole('button', { name: 'Share…' })).toBeNull();
     expect(container.textContent).not.toContain('Sharing');
-    expect(api.shares).toHaveBeenCalledTimes(1);
+    expect(api.shares).not.toHaveBeenCalled();
     expect(api.shared).not.toHaveBeenCalled();
   });
 

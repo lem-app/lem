@@ -196,7 +196,7 @@ export const GUEST_TEXT = {
   ended: 'Your access to this terminal ended.',
   reauth: 'Sign in again to type in this terminal.',
   limit: 'This terminal has as many people connected as its owner allows. Try again later.',
-  perPerson: 'You already have this terminal open in 2 places. Close one, then open it here.',
+  perPerson: 'You already have this terminal open in two places.',
   view: 'View-only terminals cannot be opened here yet.',
   mode: 'Lem did not say how to open this terminal.',
 } as const;

@@ -22,13 +22,15 @@ import { SHARE_POLL_MS } from './sharing';
 const notFound = () =>
   new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
 
+const ON = { on: true };
+
 afterEach(() => vi.useRealTimers());
 
 describe('SharingStore', () => {
-  it('sharing off: one request, then none, whatever polls', async () => {
+  it('turned off since (not_found while on): then nothing more, whatever polls', async () => {
     vi.useFakeTimers();
     const api = { shares: vi.fn(async () => Promise.reject(notFound())), shared: vi.fn() };
-    const s = new SharingStore(api);
+    const s = new SharingStore(api, ON);
     await s.refresh('owned');
     expect(s.getSnapshot().state).toBe('off');
     const stop1 = s.poll('owned');
@@ -47,7 +49,7 @@ describe('SharingStore', () => {
       shares: vi.fn(async () => ({ shares: [share()] })),
       shared: vi.fn(async () => ({ shares: [], invitations_total: 0 })),
     };
-    const s = new SharingStore(api);
+    const s = new SharingStore(api, ON);
     await s.refresh('owned');
     expect(s.getSnapshot().state).toBe('on');
     expect(s.getSnapshot().owned).toEqual({ state: 'ok', value: [share()] });
@@ -59,17 +61,17 @@ describe('SharingStore', () => {
     expect(api.shared).toHaveBeenCalledTimes(3);
   });
 
-  it('another failure leaves it unknown, and the next read asks again', async () => {
+  it('another failure: the list says so, sharing stays on, and the next read asks again', async () => {
     const api = {
       shares: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ shares: [] }),
       shared: vi.fn(),
     };
-    const s = new SharingStore(api);
-    await s.refresh('owned');
-    expect(s.getSnapshot().state).toBe('unknown');
-    expect(s.getSnapshot().owned.state).toBe('error');
+    const s = new SharingStore(api, ON);
     await s.refresh('owned');
     expect(s.getSnapshot().state).toBe('on');
+    expect(s.getSnapshot().owned.state).toBe('error');
+    await s.refresh('owned');
+    expect(s.getSnapshot().owned.state).toBe('ok');
   });
 
   it('Shared with me: invitations past those listed are counted', async () => {
@@ -77,23 +79,10 @@ describe('SharingStore', () => {
       shares: vi.fn(async () => ({ shares: [] })),
       shared: vi.fn(async () => ({ shares: [share(), share({ state: 'active' })], invitations_total: 13 })),
     };
-    const s = new SharingStore(api);
+    const s = new SharingStore(api, ON);
     await s.refresh('owned');
     await s.refresh('shared');
     expect(s.getSnapshot().sharedMore).toBe(12);
-  });
-
-  it('Shared with me is read only once sharing is known to be on', async () => {
-    const api = {
-      shares: vi.fn(async () => ({ shares: [] })),
-      shared: vi.fn(async () => ({ shares: [share({ state: 'active' })], invitations_total: 0 })),
-    };
-    const s = new SharingStore(api);
-    await s.refresh('shared');
-    expect(api.shares).toHaveBeenCalledTimes(1);
-    expect(api.shared).not.toHaveBeenCalled();
-    await s.refresh('shared');
-    expect(s.getSnapshot().shared.state).toBe('ok');
   });
 
   it('what changed for the user: accepted (owner); invited and given (Shared with me)', () => {
@@ -115,7 +104,7 @@ describe('SharingStore', () => {
       shares: vi.fn(async () => ({ shares: [inv] })),
       shared: vi.fn(async () => ({ shares: [], invitations_total: 0 })),
     };
-    const s = new SharingStore(api);
+    const s = new SharingStore(api, ON);
     const seen: SharingEvent[] = [];
     s.onEvent((e) => seen.push(e));
     await s.refresh('owned');
@@ -136,7 +125,7 @@ describe('SharingStore', () => {
       shares: vi.fn(async () => ({ shares: [] })),
       shared: vi.fn(async () => ({ shares: [share({ state: 'invited' }), given], invitations_total: 3 })),
     };
-    const s = new SharingStore(api, { storage: kept, key: 'seen' });
+    const s = new SharingStore(api, { on: true, storage: kept, key: 'seen' });
     await s.refresh('owned');
     await s.refresh('shared');
     // 3 invitations (1 listed, 2 more) and 1 share given.
@@ -144,7 +133,7 @@ describe('SharingStore', () => {
     s.markSeen();
     expect(sharedBadge(s.getSnapshot())).toBe(3);
     // Kept across pages.
-    const again = new SharingStore(api, { storage: kept, key: 'seen' });
+    const again = new SharingStore(api, { on: true, storage: kept, key: 'seen' });
     await again.refresh('owned');
     await again.refresh('shared');
     expect(sharedBadge(again.getSnapshot())).toBe(3);
@@ -159,7 +148,7 @@ describe('SharingStore', () => {
         shares: vi.fn(async () => ({ shares: [] })),
         shared: vi.fn(async () => ({ shares: [], invitations_total: 0 })),
       };
-      const s = new SharingStore(api);
+      const s = new SharingStore(api, ON);
       await s.refresh('owned');
       const stop = s.poll('owned');
       await vi.advanceTimersByTimeAsync(0);
@@ -181,7 +170,7 @@ describe('SharingStore', () => {
   it('off, as GET /v1/me says: nothing is ever asked', async () => {
     vi.useFakeTimers();
     const api = { shares: vi.fn(), shared: vi.fn() };
-    const s = new SharingStore(api, { storage: null, key: '', on: false });
+    const s = new SharingStore(api, { on: false });
     expect(s.getSnapshot().state).toBe('off');
     const stop = s.poll('owned');
     await s.refresh('shared');
@@ -196,7 +185,7 @@ describe('SharingStore', () => {
       shares: vi.fn(async () => ({ shares: [] })),
       shared: vi.fn(async () => ({ shares: [share({ state: 'active' })], invitations_total: 0 })),
     };
-    const s = new SharingStore(api, { storage: null, key: '', on: true });
+    const s = new SharingStore(api, ON);
     expect(s.getSnapshot().state).toBe('on');
     await s.refresh('shared');
     expect(api.shared).toHaveBeenCalledTimes(1);

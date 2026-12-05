@@ -568,11 +568,7 @@ function ConfirmFailure({
         <EngineOutdated alias={alias} engineVersion={machine?.engine_version} cfg={cfg} then="give access" />
       );
     case 'offline':
-      return (
-        <Alert variant="warning">
-          <Text value={alias} /> is offline or did not answer. Try again once it is online.
-        </Alert>
-      );
+      return <Alert variant="warning">Couldn&apos;t finish. Try again.</Alert>;
     case 'limit':
       return (
         <Alert variant="destructive">

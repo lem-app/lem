@@ -19,11 +19,9 @@
  * Sharing is off by default on a control plane, and then every sharing
  * route is the uniform not_found an unknown path gets (sharing-api.md §1).
  * GET /v1/me says which (`sharing`, the shell passes it as `on`): off, and
- * nothing about sharing shows and no sharing request is ever made. A store
- * not told asks once (GET /v1/shares, which the owner's list needs
- * anyway): not_found means off; any other failure leaves it unknown
- * (nothing shows), and the next read asks again. A not_found while on (a
- * control plane that turned sharing off since) turns it off too.
+ * nothing about sharing shows and no sharing request is ever made. A
+ * not_found while on (a control plane that turned sharing off since) turns
+ * it off too.
  *
  * While anything polls a list (usePoll: the shell does, for its notices
  * and badges), that list is read every SHARE_POLL_MS (there is no push in
@@ -41,7 +39,7 @@ import type { ShareItem, SharedListResponse } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import { activatedAt, SHARE_POLL_MS } from './sharing';
 
-export type SharingState = 'unknown' | 'on' | 'off';
+export type SharingState = 'on' | 'off';
 export type ListKind = 'owned' | 'shared';
 
 export interface SharingSnapshot {
@@ -127,33 +125,23 @@ export class SharingStore {
 
   constructor(
     private readonly api: Pick<Api, 'shares' | 'shared'>,
-    /** Where the time the user last looked at Shared with me is kept; and
-     * whether sharing is on, as GET /v1/me said (undefined: ask). */
+    /** Whether sharing is on, as GET /v1/me said; and where the time the
+     * user last looked at Shared with me is kept. */
     private readonly seen: {
-      storage: Pick<Storage, 'getItem' | 'setItem'> | null;
-      key: string;
-      on?: boolean;
-    } = {
-      storage: null,
-      key: '',
+      on: boolean;
+      storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+      key?: string;
     },
   ) {
     let seenAt = 0;
     try {
-      seenAt = Number(seen.storage?.getItem(seen.key) ?? 0) || 0;
+      seenAt = Number(seen.storage?.getItem(seen.key ?? '') ?? 0) || 0;
     } catch {
       // No storage: every given share counts until looked at.
     }
-    this.snap =
-      seen.on === false
-        ? OFF
-        : {
-            state: seen.on === true ? 'on' : 'unknown',
-            owned: { state: 'loading' },
-            shared: { state: 'loading' },
-            sharedMore: 0,
-            seenAt,
-          };
+    this.snap = seen.on
+      ? { state: 'on', owned: { state: 'loading' }, shared: { state: 'loading' }, sharedMore: 0, seenAt }
+      : OFF;
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisible);
   }
 
@@ -167,7 +155,7 @@ export class SharingStore {
   markSeen(): void {
     const now = Date.now();
     try {
-      this.seen.storage?.setItem(this.seen.key, String(now));
+      this.seen.storage?.setItem(this.seen.key ?? '', String(now));
     } catch {
       // Kept for this page only.
     }
@@ -186,11 +174,9 @@ export class SharingStore {
     for (const fn of this.listeners) fn();
   }
 
-  /** Reads a list again (the owner's list is also the probe). Once sharing
-   * is known to be off, nothing is sent. */
+  /** Reads a list again. While sharing is off, nothing is sent. */
   refresh = (kind: ListKind): Promise<void> => {
     if (this.stopped || this.snap.state === 'off') return Promise.resolve();
-    if (kind === 'shared' && this.snap.state !== 'on') return this.refresh('owned');
     const running = this.inflight[kind];
     if (running !== null) return running;
     const p = (kind === 'owned' ? this.api.shares() : this.api.shared())

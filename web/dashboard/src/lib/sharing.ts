@@ -332,7 +332,7 @@ export function limitText(
     case 'connections':
       return 'This terminal has as many people connected as its owner allows. Try again later.';
     case 'per_person':
-      return 'You already have this terminal open in 2 places. Close one, then open it here.';
+      return 'You already have this terminal open in two places.';
   }
 }
 

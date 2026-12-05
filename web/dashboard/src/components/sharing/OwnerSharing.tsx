@@ -210,7 +210,7 @@ export function ShareResume() {
   // Read once, as the page loaded.
   const resume = useRef(readResume(location.search)).current;
   useEffect(() => {
-    if (done.current || resume === null || state === 'unknown') return;
+    if (done.current || resume === null) return;
     if ('confirm' in resume && owned.state === 'loading') return;
     done.current = true;
     history.replaceState(null, '', location.pathname);
