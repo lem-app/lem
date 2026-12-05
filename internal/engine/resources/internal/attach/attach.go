@@ -109,6 +109,7 @@ func OpenView(cmd provider.AttachCommand, cols, rows uint16, acquire func() (rel
 func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release func(), errMsg string), view bool) (*Stream, error) {
 	h := streamtype.NewShell(cmd.Argv, false)
 	h.ViewOnly = view
+	h.RawPTY = cmd.Raw
 	h.ForcedEnv = cmd.Env
 	h.StdoutMirror, h.StderrMirror = nil, nil
 	h.MaxConcurrent = 0
