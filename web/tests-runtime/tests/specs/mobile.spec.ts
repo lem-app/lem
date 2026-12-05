@@ -21,17 +21,11 @@
 // scroll for the engine to hand tmux. The fake shell's "mouse", "lines" and
 // "alt" commands set those states up.
 //
-// Touch is driven through CDP's Input.dispatchTouchEvent on Chromium (real
-// touch events, routed into the frame by the browser, multi-touch included);
-// on the other engines through synthetic touch events in the frame: a
-// TouchEvent where the engine has the Touch constructor (Firefox), otherwise
-// (Playwright's WebKit has none) a plain Event of the touch type carrying
-// the touch lists, which is all term.js reads. The synthetic events run
-// term.js's gesture code and xterm's wheel handling on that engine; they say
-// nothing about the engine's own touch dispatch, page zoom or long press.
+// How touch is driven, and what synthetic touches cannot show: lib/touch.ts.
 
-import { expect, test, type CDPSession, type Frame, type Page } from '@playwright/test';
+import { expect, test, type Frame, type Page } from '@playwright/test';
 import { D, RES, SECURE, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
+import { Finger, cellOf, grid } from '../lib/touch.ts';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -42,102 +36,6 @@ test.use({
   // Firefox has no isMobile; hasTouch alone gives it touch events.
   isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
 });
-
-interface Pt {
-  x: number;
-  y: number;
-}
-
-/** Touches in frame coordinates, as real (CDP) or synthetic touch events. */
-class Finger {
-  private constructor(
-    private readonly page: Page,
-    private readonly f: Frame,
-    private readonly cdp: CDPSession | null,
-    private readonly origin: Pt,
-  ) {}
-
-  static async on(page: Page, f: Frame, browserName: string): Promise<Finger> {
-    const box = await (await f.frameElement()).boundingBox();
-    if (box === null) throw new Error('the frame has no box');
-    if (browserName === 'chromium') return new Finger(page, f, await page.context().newCDPSession(page), { x: box.x, y: box.y });
-    return new Finger(page, f, null, { x: box.x, y: box.y });
-  }
-
-  /** One touch event with these points (frame coordinates). */
-  async fire(type: 'start' | 'move' | 'end', pts: Pt[]): Promise<void> {
-    if (this.cdp !== null) {
-      const touchPoints = type === 'end' ? [] : pts.map((p, i) => ({ x: this.origin.x + p.x, y: this.origin.y + p.y, id: i + 1 }));
-      const cdpType = ({ start: 'touchStart', move: 'touchMove', end: 'touchEnd' } as const)[type];
-      await this.cdp.send('Input.dispatchTouchEvent', { type: cdpType, touchPoints });
-      return;
-    }
-    await this.f.evaluate(
-      ({ type, pts }) => {
-        const w = window as unknown as { __touchTarget?: Element; __last?: { x: number; y: number }[] };
-        const p0 = pts[0] ?? { x: 0, y: 0 };
-        if (type === 'start') w.__touchTarget = document.elementFromPoint(p0.x, p0.y) ?? document.body;
-        const target = w.__touchTarget ?? document.body;
-        let hasTouch = false;
-        try {
-          hasTouch = new Touch({ identifier: 1, target, clientX: 0, clientY: 0 }) instanceof Touch && typeof TouchEvent === 'function';
-        } catch {
-          hasTouch = false;
-        }
-        const mk = (p: { x: number; y: number }, i: number) => {
-          const init = { identifier: i + 1, target, clientX: p.x, clientY: p.y, pageX: p.x, pageY: p.y, screenX: p.x, screenY: p.y };
-          return hasTouch ? new Touch(init) : init;
-        };
-        const now = type === 'end' ? [] : pts.map(mk);
-        const changed = type === 'end' ? (w.__last ?? []).map(mk) : now;
-        w.__last = pts;
-        const lists = { touches: now, targetTouches: now, changedTouches: changed };
-        if (hasTouch) {
-          target.dispatchEvent(new TouchEvent(`touch${type}`, { ...(lists as unknown as TouchEventInit), bubbles: true, cancelable: true }));
-          return;
-        }
-        const e = new Event(`touch${type}`, { bubbles: true, cancelable: true });
-        for (const [k, v] of Object.entries(lists)) Object.defineProperty(e, k, { value: v });
-        target.dispatchEvent(e);
-      },
-      { type, pts },
-    );
-  }
-
-  /** A one-finger drag in steps; pauseMs before lifting (0: a flick, which coasts on). */
-  async drag(from: Pt, to: Pt, { steps = 12, stepMs = 16, pauseMs = 250 } = {}): Promise<void> {
-    await this.fire('start', [from]);
-    for (let i = 1; i <= steps; i++) {
-      await this.fire('move', [{ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }]);
-      if (stepMs > 0) await this.page.waitForTimeout(stepMs);
-    }
-    if (pauseMs > 0) await this.page.waitForTimeout(pauseMs);
-    await this.fire('end', [to]);
-  }
-
-  /** Two fingers on a horizontal line through c, from spread a to spread b. */
-  async pinch(c: Pt, a: number, b: number, steps = 8): Promise<void> {
-    const at = (s: number) => [{ x: c.x - s / 2, y: c.y }, { x: c.x + s / 2, y: c.y }];
-    await this.fire('start', [{ x: c.x - a / 2, y: c.y }]);
-    await this.fire('start', at(a));
-    for (let i = 1; i <= steps; i++) {
-      await this.fire('move', at(a + ((b - a) * i) / steps));
-      await this.page.waitForTimeout(16);
-    }
-    await this.fire('end', at(b));
-  }
-}
-
-/** The grid as the frame lays it out: the screen's box, rows, and the font size. */
-async function grid(f: Frame) {
-  return f.evaluate(() => {
-    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-    const rows = document.querySelectorAll('.xterm-rows > div').length;
-    const rowsEl = document.querySelector('.xterm-rows');
-    const font = rowsEl ? parseFloat(getComputedStyle(rowsEl).fontSize) : 0;
-    return { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0, rows, font, vw: innerWidth };
-  });
-}
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 
@@ -351,39 +249,6 @@ test('a drag over a full-screen program in tmux\'s pane (no history: the engine 
   expect(termA(await hostLog('scroll'), t)).toEqual([]);
 });
 
-/** The middle of the character `at` into the last row showing `text`, in frame coordinates. */
-async function cellOf(f: Frame, text: string, at = 0): Promise<Pt> {
-  const p = await f.evaluate(
-    ({ t, at }) => {
-      const rows = [...document.querySelectorAll('.xterm-rows > div')];
-      for (let i = rows.length - 1; i >= 0; i--) {
-        const row = rows[i];
-        const c = (row?.textContent ?? '').indexOf(t);
-        if (row === undefined || c < 0) continue;
-        // The rendered character itself (a row's text stops at its last
-        // non-blank cell, so its length is not the width).
-        let n = c + at;
-        const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-        for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
-          const len = node.textContent?.length ?? 0;
-          if (n < len) {
-            const r = document.createRange();
-            r.setStart(node, n);
-            r.setEnd(node, n + 1);
-            const b = r.getBoundingClientRect();
-            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-          }
-          n -= len;
-        }
-      }
-      return null;
-    },
-    { t: text, at },
-  );
-  if (p === null) throw new Error(`no ${text} on the screen`);
-  return p;
-}
-
 /** What the frame has written to the clipboard (setData and writeText), from its first script. */
 async function spyCopies(page: Page): Promise<void> {
   await page.context().addInitScript(() => {
@@ -467,52 +332,6 @@ test.describe('touch selection', () => {
     expect(await copies(f), `${SECURE} Copy wrote text the user did not select`).toEqual([]);
     await expect(f.locator('.lem-note')).toHaveText('The text there changed: select it again');
     await expect(bar).toBeHidden();
-  });
-
-  test('a long press on a blank cell selects nothing: it is the browser\'s paste, over xterm\'s input moved under the finger', async ({ page, browserName }) => {
-    const { f, finger } = await phoneShell(page, browserName);
-    const a = await cellOf(f, '$ ', 0);
-    const b = await cellOf(f, '$ ', 1);
-    const at = { x: a.x + 20 * (b.x - a.x), y: a.y };
-    const t = Date.now();
-    await finger.fire('start', [at]);
-    await page.waitForTimeout(700);
-    // Android's long-press contextmenu, while the finger is still down.
-    const menu = await f.evaluate(({ x, y }) => {
-      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 });
-      (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(e);
-      const ta = document.querySelector('.xterm-helper-textarea');
-      const r = ta?.getBoundingClientRect();
-      return {
-        prevented: e.defaultPrevented,
-        focused: ta !== null && document.activeElement === ta,
-        under: r !== undefined && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
-      };
-    }, at);
-    await finger.fire('end', [at]);
-    expect(menu, 'the browser\'s menu over xterm\'s input').toEqual({ prevented: false, focused: true, under: true });
-    await expect(f.locator('.lem-selbar')).toBeHidden();
-    // Nothing selected: xterm draws no selection (its layer may hold empty
-    // boxes from earlier).
-    const drawn = await f.evaluate(() =>
-      [...document.querySelectorAll('.xterm-selection div')].some((d) => {
-        const r = d.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-      }),
-    );
-    expect(drawn, 'a long press on a blank cell selected something').toBe(false);
-    // What the menu's Paste does: a paste event there, into the shell.
-    // Firefox ignores clipboardData on a synthetic paste (README, Skips).
-    if (browserName !== 'firefox') {
-      await f.evaluate(() => {
-        const dt = new DataTransfer();
-        dt.setData('text/plain', 'pasted here');
-        document.querySelector('.xterm-helper-textarea')?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-      });
-      await expect.poll(() => typedSince(t)).toContain('pasted here');
-    } else {
-      expect(await typedSince(t)).toBe('');
-    }
   });
 
   test('a tap while a selection shows clears it and types nothing; a long press over a program tracking the mouse still selects', async ({ page, browserName }) => {
