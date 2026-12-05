@@ -53,11 +53,16 @@ func (b *Browser) Invitation(what string, req wire.InvitationRequest) (int, stri
 }
 
 // Confirm is POST /v1/shares/{id}/confirm.
-func (b *Browser) Confirm(id string) (int, string, wire.ShareView) {
+func (b *Browser) Confirm(id string, terms wire.ShareConfirmRequest) (int, string, wire.ShareView) {
 	b.T.Helper()
 	var out wire.ShareResponse
-	st, code := b.API(http.MethodPost, "/v1/shares/"+url.PathEscape(id)+"/confirm", nil, "share.response", &out)
+	st, code := b.API(http.MethodPost, "/v1/shares/"+url.PathEscape(id)+"/confirm", &terms, "share.response", &out)
 	return st, code, out.Share
+}
+
+// Terms is the confirm body for s as the owner's list showed it.
+func Terms(s wire.ShareView) wire.ShareConfirmRequest {
+	return wire.ShareConfirmRequest{GranteeID: s.GranteeID, Role: s.Role, Lifetime: s.Lifetime}
 }
 
 // EndShare is POST /v1/shares/{id}/revoke (the owner) or leave (the
