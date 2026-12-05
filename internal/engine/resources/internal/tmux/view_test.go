@@ -18,7 +18,9 @@ package tmux
 import (
 	"context"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +100,11 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 		{[]string{"-n", "F5", "lsc"}, []string{"-n", "F5"}},
 		{[]string{"-n", "F4", "detach-client", `\;`, "switch-client", "-n"}, []string{"-n", "F4"}},
 		{[]string{"-n", "F3", "detach-client", `\;`, "list-clients"}, []string{"-n", "F3"}},
+		// A table name with a space, printed unescaped by list-keys
+		// (review of #190, low (b)), and one with a quote.
+		{[]string{"-T", "my table", "x", "switch-client", "-n"}, []string{"-T", "my table", "x"}},
+		{[]string{"-T", "a b c", "x", "detach-client", "-a"}, []string{"-T", "a b c", "x"}},
+		{[]string{"-T", `a"b`, "y", "switch-client", "-n"}, []string{"-T", `a"b`, "y"}},
 	} {
 		s.Must(t, append([]string{"bind-key"}, tc.bind...)...)
 		_, err := p.Attach(context.Background(), id, provider.AttachView)
@@ -132,6 +139,39 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	}
 }
 
+// The stock bindings of every tmux Lem supports pass viewerUnsafe: a hit
+// would make "Can view" unusable on that version. testdata/list-keys-*.txt
+// is list-keys of the distribution's tmux with units/tmux.conf loaded and
+// viewerKeys applied (testdata/list-keys.Dockerfile: 3.2a Ubuntu 22.04,
+// 3.3a Debian 12, 3.4 Ubuntu 24.04, 3.5a Debian 13). Each with one unsafe
+// binding added is refused. 3.2a quotes a menu's commands ("switch-client
+// -n") where 3.3a and later print { switch-client -n }; neither is bare,
+// and the only bare detach-client in any of them is prefix d's, alone.
+func TestViewerUnsafeStockBindings(t *testing.T) {
+	files, err := filepath.Glob("testdata/list-keys-*.txt")
+	if err != nil || len(files) < 4 {
+		t.Fatalf("fixtures: %v %v", files, err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad := viewerUnsafe(string(b)); bad != "" {
+			t.Errorf("%s: a stock binding is refused: %q", f, bad)
+		}
+		for _, extra := range []string{
+			"bind-key    -T root         F12                  switch-client -n",
+			"bind-key    -T root         MouseDown3StatusLeft display-menu -T x -x M -y W Detach d detach-client -a",
+			"bind-key    -T my table     x                    detach-client -P",
+		} {
+			if viewerUnsafe(string(b)+extra+"\n") == "" {
+				t.Errorf("SECURE: %s with %q: not refused", f, extra)
+			}
+		}
+	}
+}
+
 func TestViewerUnsafe(t *testing.T) {
 	for line, bad := range map[string]bool{
 		`bind-key    -T prefix       (                    if-shell -F 1 "switch-client -p"`:               false,
@@ -156,6 +196,23 @@ func TestViewerUnsafe(t *testing.T) {
 		`bind-key    -T root         F6                   display-menu -x M Next n { switch-client -n }`:  false,
 		`bind-key    -T root         F7                   if-shell -F 1 { switch-client -n ; detach -a }`: false,
 		`bind-key    -T root         F8                   send-keys \; \; switch-client -n`:               true,
+		// list-keys prints a table's name unescaped (review of #190, low
+		// (b)): a space shifts the words, a quote or brace may not close.
+		`bind-key    -T my table     x                    switch-client -n`:    true,
+		`bind-key    -T my table     x                    lsc`:                 true,
+		`bind-key    -T a b c        x                    detach-client -a`:    true,
+		`bind-key    -T my table     x                    detach-client`:       false,
+		`bind-key    -T my table     x                    send-keys detach`:    false,
+		`bind-key    -T a"b          y                    send-keys`:           true,
+		`bind-key    -T a'b          y                    send-keys`:           true,
+		`bind-key    -T {            y                    send-keys`:           true,
+		`bind-key    -T }            y                    send-keys`:           true,
+		`bind-key    -T a\           y                    send-keys "a b"`:     false,
+		`bind-key    -T x            y                    send-keys "a \" b"`:  false,
+		`bind-key    -T x            y                    send-keys 'a " b'`:   false,
+		`bind-key    -T x            y                    send-keys \"`:        false,
+		`bind-key    -T x            y                    send-keys trailing\`: true,
+		`bind-key    -T root         MouseDown3StatusLeft display-menu -T "#[align=centre]#{session_name}" -t = -x M -y W Next n { switch-client -n } Previous p { switch-client -p } '' Renumber N { move-window -r } Rename n { command-prompt -I "#S" { rename-session "%%" } } '' "New Session" s { new-session } "New Window" w { new-window }`: false,
 		`not a binding`: true,
 		``:              false,
 	} {
@@ -202,6 +259,8 @@ func TestNotifyIsLiteral(t *testing.T) {
 	for _, evil := range []string{
 		"#[fg=red]Mallory", "#(id)", "##(id)", "#{session_name}", "%H:%M %%", "Mal‮lory", "a\x1b[31mb\x07c",
 		"x y", "#[push-default]#[align=right]", "Zoë Ñandú 李", "‏RTL⁦", "#{?#{==:1,1},yes,no}",
+		// The quote marks a guest's name (review of #190, low (c)).
+		`"Bob left, Carol" joined (viewing)`, `"#{q:x}"`,
 	} {
 		if err := p.Notify(context.Background(), id, evil); err != nil {
 			t.Fatal(err)
@@ -227,6 +286,53 @@ func TestNotifyIsLiteral(t *testing.T) {
 	}
 	if err := p.Notify(context.Background(), "trm_x", "x"); resource.CodeOf(err) != resource.ErrInvalidArgument {
 		t.Fatalf("bad id: %v", err)
+	}
+}
+
+// tmux32a answers display-message -c as tmux 3.2a does: its -c takes no
+// argument, so a client name then a message is a usage error.
+type tmux32a struct{ Runner }
+
+func (r tmux32a) Run(ctx context.Context, args ...string) (string, error) {
+	if len(args) > 1 && args[0] == "display-message" && args[1] == "-c" {
+		return "", &CmdError{Args: args, Stderr: "usage: display-message [-aINpv] [-c target-client] [-d delay] [-F format] [-t target-pane] [message]", Exit: 1}
+	}
+	return r.Runner.Run(ctx, args...)
+}
+
+// On tmux 3.2a the join line goes once to the session's client.
+func TestNotifyOnTmux32a(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	p.rec.Runner = tmux32a{p.rec.Runner}
+	id := newID()
+	create(t, p, id)
+	for range 2 {
+		cmd := exec.Command(s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-t", "="+SessionName(id))
+		cmd.Env = s.Env()
+		tty, err := pty.Start(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = tty.Close() })
+		go func() { _, _ = io.Copy(io.Discard, tty) }()
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, SessionName(id)) == 2 }) {
+		t.Fatal("no clients")
+	}
+	if err := p.Notify(context.Background(), id, "Bob joined"); err != nil {
+		t.Fatalf("notify: %v", err)
+	}
+	var to []string
+	p.rec.mu.Lock()
+	for _, a := range p.rec.args {
+		if a[0] == "display-message" && a[1] == "-t" {
+			to = append(to, a[2])
+		}
+	}
+	p.rec.mu.Unlock()
+	if len(to) != 1 || to[0] != "="+SessionName(id)+":" {
+		t.Fatalf("display-message -t: %q", to)
 	}
 }
 

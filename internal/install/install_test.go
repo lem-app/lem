@@ -834,23 +834,149 @@ func TestRollbackFloor(t *testing.T) {
 	}
 }
 
-// ADR-0010 §16 item 10: a release that shares keeps `format state 1` in
-// its manifest and writes schema 2 only once it holds a share. The update
-// asks no consent; a rollback after the share was written is refused by
-// the floor, which reads the schema on disk, not the manifests.
+// sharing is a release that shares (ADR-0010 §16 item 10): its manifest
+// keeps `format state 1`, what every engine writes and the consent
+// compares, and declares `format statereads 2`, what the rollback floor
+// reads; it writes state.json schema 2 once it holds a share. A release
+// from before sharing (v0.1.6 and older) is spec's: `format state 1` alone.
+func sharing(v string) releasetest.Spec {
+	return releasetest.Spec{Version: v, Formats: []release.Format{
+		{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 1}, {Kind: "statereads", Schema: 2},
+	}}
+}
+
+// ADR-0010 §16 item 10: the update to a sharing release asks no consent;
+// once a share is written (state.json schema 2), a rollback to a release
+// from before sharing is refused by the floor, which reads the schema on
+// disk, and one to another sharing release goes through.
 func TestRollbackFloorReadsASharedState(t *testing.T) {
-	m := installed(t, "0.1.0")
+	m := installed(t, "0.1.0") // from before sharing
 	m.StateSchema(1)
-	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(releasetest.Spec{Version: "0.2.0"})}); err != nil {
-		t.Fatalf("an update with the same declared formats asked for consent or failed: %v", err)
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.2.0"))}); err != nil {
+		t.Fatalf("the update to a sharing release asked for consent or failed: %v", err)
 	}
 	m.StateSchema(2) // 0.2.0 now holds a share
 	err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true})
-	if !errors.Is(err, install.ErrRollbackFloor) {
-		t.Fatalf("SECURE: a rollback across a written share was not refused by the floor: %v", err)
+	if !errors.Is(err, install.ErrRollbackFloor) || !strings.Contains(err.Error(), "schema 2, which version 0.1.0 does not read") {
+		t.Fatalf("SECURE: a rollback across a written share to a release that cannot read it was not refused by the floor: %v", err)
 	}
 	if link(t, lib(m, "current")) != "0.2.0" {
 		t.Fatal("SECURE: rolled back across a written share")
+	}
+	// One sharing release to another: no consent, and the rollback reads
+	// the shared state.
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.3.0"))}); err != nil {
+		t.Fatalf("the update between sharing releases: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
+		t.Fatalf("a rollback to a sharing release with a share written was refused: %v", err)
+	}
+	if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" {
+		t.Fatal("not rolled back to the sharing release 0.2.0")
+	}
+	// With schema 1 on disk (no share), a rollback to a release from
+	// before sharing goes through, as before.
+	m2 := installed(t, "0.1.0")
+	m2.StateSchema(1)
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(sharing("0.2.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil || link(t, lib(m2, "current")) != "0.1.0" {
+		t.Fatalf("a rollback with no share written: %v", err)
+	}
+}
+
+// ADR-0010 §16 item 10, I-11: the automatic rollback of an update that
+// never stays up follows the same floor. From one sharing release to
+// another that crash-loops, with a share written, it rolls back (the
+// machine is not left on a crash-looping engine); onto a release from
+// before sharing, with a share written by the failed one, it is refused,
+// as that engine cannot read it.
+func TestCrashRollbackReadsASharedState(t *testing.T) {
+	crash := func(bad string) func(string) installtest.Engine {
+		return func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == bad} }
+	}
+	m := installed(t, "0.1.0")
+	m.StateSchema(1)
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.2.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	m.StateSchema(2) // 0.2.0 holds a share
+	m.Sys.Behave = crash("0.3.0")
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.3.0"))})
+	if !errors.Is(err, install.ErrUnhealthy) || !strings.Contains(err.Error(), "rolled back to 0.2.0") {
+		t.Fatalf("the crash rollback between sharing releases with a share written: %v\n%s", err, m.Lines())
+	}
+	if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" {
+		t.Fatal("not rolled back to the sharing release 0.2.0")
+	}
+	// Onto a release from before sharing: refused once a share is on disk.
+	m2 := installed(t, "0.1.0")
+	m2.StateSchema(1)
+	m2.Sys.Behave = behave(func(v string) installtest.Engine {
+		return installtest.Engine{Connects: v != "0.2.0", CrashLoop: v == "0.2.0"}
+	})
+	m2.Sys.OnStop = func(version string) {
+		if version == "0.2.0" {
+			m2.StateSchema(2) // the failed release wrote a share before it failed
+		}
+	}
+	err = m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(sharing("0.2.0"))})
+	if !errors.Is(err, install.ErrRollbackFloor) {
+		t.Fatalf("SECURE: a crash rollback onto a release that cannot read the shared state: %v", err)
+	}
+	if link(t, lib(m2, "current")) != "0.2.0" {
+		t.Fatal("SECURE: rolled back onto a release that cannot read the shared state")
+	}
+	// With no share written, the same crash rolls back as before.
+	m3 := installed(t, "0.1.0")
+	m3.StateSchema(1)
+	m3.Sys.Behave = crash("0.2.0")
+	err = m3.Installer().Update(ctx, install.UpdateOptions{From: m3.Release(sharing("0.2.0"))})
+	if !errors.Is(err, install.ErrUnhealthy) || link(t, lib(m3, "current")) != "0.1.0" {
+		t.Fatalf("a crash rollback with no share written: %v", err)
+	}
+}
+
+// ADR-0010 §16 item 10: an explicit downgrade to a release that cannot
+// read the state on disk (a share written, a release from before sharing)
+// is refused before anything changes; to one that can, it goes through.
+func TestDowngradeReadsTheDisk(t *testing.T) {
+	m := installed(t, "0.1.0")
+	m.StateSchema(1)
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.3.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	m.StateSchema(2)
+	before := m.Snapshot()
+	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0")), AllowDowngrade: true})
+	if !errors.Is(err, install.ErrDowngrade) || !strings.Contains(err.Error(), "does not read") {
+		t.Fatalf("a downgrade onto a release that cannot read the shared state: %v", err)
+	}
+	if !maps.Equal(before, m.Snapshot()) {
+		t.Fatal("a refused downgrade changed the installation")
+	}
+	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.2.0")), AllowDowngrade: true}); err != nil || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("a downgrade to a sharing release: %v", err)
+	}
+
+	// R1 (second review of #190): a share confirmed between the prompt and
+	// the switch, written by the engine as it stops, is read too.
+	m2 := installed(t, "0.1.0")
+	m2.StateSchema(1)
+	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(sharing("0.3.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	m2.Sys.OnStop = func(string) { m2.StateSchema(2) }
+	m2.Prompt.Tty, m2.Prompt.Answers = true, []bool{true}
+	err = m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0")), AllowDowngrade: true})
+	if !errors.Is(err, install.ErrDowngrade) || !strings.Contains(err.Error(), "does not read") {
+		t.Fatalf("a downgrade with a share written as the engine stopped: %v", err)
+	}
+	if link(t, lib(m2, "current")) != "0.3.0" || m2.Sys.Running() != "0.3.0" {
+		t.Fatalf("a refused downgrade: current %s, running %q", link(t, lib(m2, "current")), m2.Sys.Running())
 	}
 }
 

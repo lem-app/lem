@@ -36,7 +36,8 @@ import (
 // anything is written. With no such attachment there is no watch, so a
 // copy made then goes nowhere: nothing is kept for later. The watch reads
 // the panes only around those attachments' input (copyInput,
-// provider.CopyInput), as the frame takes a copy only then.
+// provider.CopyInput), as the frame takes a copy only then. No watch runs
+// while a guest who can type is attached (pauseCopies).
 const (
 	// CopyRate and CopyBurst bound the copies handed on per terminal: a
 	// token bucket of CopyBurst, refilled at CopyRate a second. The frame
@@ -61,7 +62,9 @@ const (
 
 // copyWatch is one terminal's watch and the attachments it hands to.
 type copyWatch struct {
-	sinks  map[*attach.Stream]struct{}
+	sinks map[*attach.Stream]struct{}
+	// cancel ends the running watch; nil while none runs (paused: a
+	// guest who can type is attached, pauseCopies).
 	cancel context.CancelFunc
 	tokens float64
 	last   time.Time
@@ -226,18 +229,39 @@ func (m *Manager) addCopySink(id string, s *attach.Stream) {
 	if m.cpClosed {
 		return
 	}
-	if w := m.copies[id]; w != nil {
-		w.sinks[s] = struct{}{}
+	w := m.copies[id]
+	if w == nil {
+		w = &copyWatch{sinks: map[*attach.Stream]struct{}{}, tokens: CopyBurst}
+		m.copies[id] = w
+	}
+	w.sinks[s] = struct{}{}
+	m.startWatchLocked(tc, id, w)
+}
+
+// startWatchLocked starts terminal id's watch unless it runs, the
+// terminal has a typist (pauseCopies), or the manager is closing. cpMu is
+// held.
+func (m *Manager) startWatchLocked(tc provider.TerminalCopies, id string, w *copyWatch) {
+	if w.cancel != nil || m.typists[id] > 0 || m.cpClosed {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &copyWatch{sinks: map[*attach.Stream]struct{}{s: {}}, cancel: cancel, tokens: CopyBurst}
-	m.copies[id] = w
+	w.cancel = cancel
 	m.cpWG.Add(1)
 	go func() {
 		defer m.cpWG.Done()
 		m.runCopyWatch(ctx, tc, id, w)
 	}()
+}
+
+// stopWatchLocked ends terminal id's running watch, if any. cpMu is held:
+// a copy is handed on only under cpMu with its run's context live
+// (deliverCopy), so none of this run's is handed on after this.
+func stopWatchLocked(w *copyWatch) {
+	if w.cancel != nil {
+		w.cancel()
+		w.cancel, w.in = nil, nil
+	}
 }
 
 // removeCopySink removes an attachment; the last one ends the watch.
@@ -250,8 +274,43 @@ func (m *Manager) removeCopySink(id string, s *attach.Stream) {
 	}
 	delete(w.sinks, s)
 	if len(w.sinks) == 0 {
-		w.cancel()
+		stopWatchLocked(w)
 		delete(m.copies, id)
+	}
+}
+
+// pauseCopies counts a guest attachment that can type in terminal id and
+// ends its watch while there is one (ADR-0010 §7.3, G1 of the second
+// review of #190): the typist's input is not the owner's, and the watch
+// reads the panes around every input of the owner's, so with someone else
+// typing, a copy the owner's keystroke let through could be the typist's
+// program's. It reports whether this is the first typist. resumeCopies
+// undoes it.
+func (m *Manager) pauseCopies(id string) bool {
+	m.cpMu.Lock()
+	defer m.cpMu.Unlock()
+	m.typists[id]++
+	if m.typists[id] > 1 {
+		return false
+	}
+	if w := m.copies[id]; w != nil {
+		stopWatchLocked(w)
+	}
+	return true
+}
+
+// resumeCopies: a typist of terminal id has detached; the last one starts
+// the watch again if any attachment takes copies.
+func (m *Manager) resumeCopies(id string) {
+	m.cpMu.Lock()
+	defer m.cpMu.Unlock()
+	if m.typists[id]--; m.typists[id] > 0 {
+		return
+	}
+	delete(m.typists, id)
+	tc, ok := m.terminals.(provider.TerminalCopies)
+	if w := m.copies[id]; ok && w != nil {
+		m.startWatchLocked(tc, id, w)
 	}
 }
 
@@ -263,11 +322,15 @@ func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, 
 		t0 := time.Now()
 		err := tc.WatchCopies(ctx, id, func(in provider.CopyInput) {
 			m.cpMu.Lock()
-			w.in = in
+			if ctx.Err() == nil { // not a run that was stopped
+				w.in = in
+			}
 			m.cpMu.Unlock()
 		}, func(pane string, b64 []byte) { m.deliverCopy(ctx, tc, id, w, pane, b64) })
 		m.cpMu.Lock()
-		w.in = nil
+		if ctx.Err() == nil {
+			w.in = nil
+		}
 		m.cpMu.Unlock()
 		if ctx.Err() != nil || errors.Is(err, provider.ErrCopiesUnsupported) {
 			return
@@ -304,7 +367,7 @@ func (m *Manager) deliverCopy(ctx context.Context, tc provider.TerminalCopies, i
 	}
 	now := time.Now()
 	m.cpMu.Lock()
-	if m.copies[id] != w {
+	if m.copies[id] != w || ctx.Err() != nil {
 		m.cpMu.Unlock()
 		return
 	}
@@ -327,20 +390,19 @@ func (m *Manager) deliverCopy(ctx context.Context, tc provider.TerminalCopies, i
 	if err != nil || !visible {
 		return
 	}
+	// Handed on under cpMu, with this run live: once pauseCopies has
+	// stopped it (a typist attached), nothing of it reaches anyone. Copy
+	// only appends to what the attachment's reader reads.
+	seq := osc52.Set(b64)
 	m.cpMu.Lock()
-	if m.copies[id] != w {
+	if m.copies[id] != w || ctx.Err() != nil {
 		m.cpMu.Unlock()
 		return
 	}
-	sinks := make([]*attach.Stream, 0, len(w.sinks))
 	for s := range w.sinks {
-		sinks = append(sinks, s)
-	}
-	m.cpMu.Unlock()
-	seq := osc52.Set(b64)
-	for _, s := range sinks {
 		s.Copy(seq)
 	}
+	m.cpMu.Unlock()
 	if m.hooks.copied != nil {
 		m.hooks.copied(id)
 	}
@@ -351,7 +413,7 @@ func (m *Manager) closeCopies(d time.Duration) {
 	m.cpMu.Lock()
 	m.cpClosed = true
 	for id, w := range m.copies {
-		w.cancel()
+		stopWatchLocked(w)
 		delete(m.copies, id)
 	}
 	m.cpMu.Unlock()
@@ -368,5 +430,11 @@ func (m *Manager) closeCopies(d time.Duration) {
 func (m *Manager) CopyWatches() int {
 	m.cpMu.Lock()
 	defer m.cpMu.Unlock()
-	return len(m.copies)
+	n := 0
+	for _, w := range m.copies {
+		if w.cancel != nil {
+			n++
+		}
+	}
+	return n
 }
