@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
@@ -173,6 +174,11 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 	}
 	cmd.Stdin, cmd.Stdout = inR, outW             // stderr: /dev/null
 	cmd.ExtraFiles = []*os.File{inW, outR, lifeR} // the keeper's 3, 4 and 5
+	// Its own process group, the client's too: a signal to the engine's
+	// group (launchd's when the engine exits, a terminal's Ctrl-C) does
+	// not reach them; the life pipe ends them. A service manager's cgroup
+	// kill still does.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		closeAll()
 		return err
@@ -181,7 +187,18 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 	_ = outW.Close()
 	_ = lifeR.Close()
 	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
+	go func() {
+		_ = cmd.Wait()
+		if ps := cmd.ProcessState; ps != nil && !ps.Exited() {
+			// The keeper was killed (the OOM killer, a stray kill): its
+			// client may live on, and the engine's ends are now the only
+			// ones. The engine kills the client (the keeper's group,
+			// which cannot be another's while the client is in it) and
+			// reads its stdout to the end, as the keeper would have.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		close(exited)
+	}()
 	cr := newCtlReader(SessionName(id), emit, func(line string) error {
 		_ = inW.SetWriteDeadline(time.Now().Add(ctlWriteTimeout))
 		_, err := io.WriteString(inW, line+"\n")
@@ -207,11 +224,25 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 	err = cr.run(&rateReader{r: outR, rate: CopyReadRate, burst: CopyReadBurst})
 	cr.g.stop()
 	end()
-	_ = outR.Close() // the keeper holds copies of both until the end
-	_ = inW.Close()
-	select {
-	case <-exited:
-	case <-time.After(copyDrainWait):
+	// The engine's ends are closed only at the end of the client's
+	// stdout, never before (should the keeper be gone, they are the last
+	// ones), however long that takes.
+	drained := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, outR)
+		_ = outR.Close()
+		_ = inW.Close()
+		close(drained)
+	}()
+	deadline := time.NewTimer(copyDrainWait)
+	defer deadline.Stop()
+wait:
+	for _, c := range []chan struct{}{drained, exited} {
+		select {
+		case <-c:
+		case <-deadline.C:
+			break wait
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -275,13 +306,14 @@ const copyShell = "/bin/sh"
 // ends the engine's read; 3 and 4 are the engine's ends of them, which it
 // holds and does not pass on; 5 is the engine's life pipe, which ends
 // when the watch ends or the engine dies. It ignores the signals a
-// service manager stops the engine's processes with: it must outlive the
-// client (which takes them, and leaves cleanly), and goes once the server
-// lets the client go.
-const copyKeeper = `exec 6<&0
-"$@" <&6 3>&- 4>&- 5<&- 6<&- &
+// service manager stops the engine's processes with, from its first line:
+// it must outlive the client (which takes them again, in a subshell that
+// then becomes the client, so $! is the client, and leaves cleanly), and
+// goes once the server lets the client go.
+const copyKeeper = `trap '' HUP INT TERM
+exec 6<&0
+(trap - HUP INT TERM; exec "$@" <&6 3>&- 4>&- 5<&- 6<&-) &
 c=$!
-trap '' HUP INT TERM
 exec 0<&- 1>&- 6<&-
 read -r _ <&5
 kill -9 "$c" 2>/dev/null

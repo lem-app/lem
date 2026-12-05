@@ -519,8 +519,9 @@ engine"):
   them). It sends that client nothing but `refresh-client -A '%N:pause'` and `'%N:continue'` for a
   pane tmux itself named in a `%output` or `%pause`, and ends it when the last such attachment
   goes or tmux reports it moved to another session. The client runs under a keeper (`/bin/sh`
-  with a fixed script) that holds the engine's ends of its pipes and, when the watch ends or the
-  engine dies, kills it and closes them only after tmux has let it go: a control client that sees
+  with a fixed script, in a process group of its own) that holds the engine's ends of its pipes
+  and, when the watch ends or the engine dies, kills it and closes them only after tmux has let it
+  go (and should the keeper die first, the engine does the same): a control client that sees
   its stdin end or its stdout break can make tmux 3.2 to 3.5 abort (implementation notes);
 - it reads the panes only around a user's input: from the watch's start, and for 4 s after each
   input an attachment that takes copies writes (the frame's 3 s and a second for the network; a

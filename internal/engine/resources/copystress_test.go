@@ -60,21 +60,117 @@ func copyWatcher(spec string) int {
 	return 1
 }
 
+// controlClient is the PID of a control client of session, or 0.
+func controlClient(e *env, session string) int {
+	out, _ := e.srv.Run("list-clients", "-t", "="+session, "-F", "#{client_control_mode} #{client_pid}")
+	for _, l := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(l, "1 "); ok {
+			if pid, err := strconv.Atoi(v); err == nil {
+				return pid
+			}
+		}
+	}
+	return 0
+}
+
+// procStat is field i (from 1, after the command) of /proc/<pid>/stat:
+// 2 is the parent, 3 the process group.
+func procStat(pid, i int) int {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+	if len(f) < i {
+		return 0
+	}
+	v, _ := strconv.Atoi(f[i-1])
+	return v
+}
+
+// standIn runs an engine stand-in (copyWatcher) with its watch on
+// terminal a, and ends it after delay: "kill", SIGKILL to the engine alone
+// (a crash, the OOM killer); "stop", SIGTERM to the engine's process group
+// and to its keeper's and client's (a service manager's stop reaches the
+// whole cgroup); "group", SIGINT to the engine's process group alone (Ctrl-C
+// at a foreground engine; launchd's group kill as the engine's job ends).
+// It reports whether the client outlived the engine for 3 s
+// (then it is killed).
+func standIn(t *testing.T, e *env, exe, a, way string, delay time.Duration) (orphan bool) {
+	t.Helper()
+	session := "lem-" + a
+	cmd := exec.Command(exe, "-test.run=^$")
+	cmd.Env = append(e.srv.Env(), "LEM_TEST_COPYWATCH="+e.srv.Bin+"|"+e.srv.Sock+"|"+a)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	defer func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }()
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 1 }) {
+		t.Fatalf("%s: no control client", way)
+	}
+	time.Sleep(delay)
+	switch way {
+	case "kill":
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	case "group":
+		_ = syscall.Kill(-pid, syscall.SIGINT)
+	default:
+		if pg := procStat(controlClient(e, session), 3); pg > 1 {
+			_ = syscall.Kill(-pg, syscall.SIGTERM)
+		}
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+	}
+	_ = cmd.Wait()
+	if tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 0 }) {
+		return false
+	}
+	if c := controlClient(e, session); c > 0 {
+		_ = syscall.Kill(c, syscall.SIGKILL)
+	}
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 0 }) {
+		t.Fatalf("%s: the control client lives on, killed", way)
+	}
+	return true
+}
+
+// The engine dies (SIGKILL) with its watch running: its client goes, and
+// the tmux server lives (the keeper ends the client as the watch's end
+// would).
+func TestTerminalProgramCopyEngineKilled(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	b := e.createTerminal("killed")
+	for i := range 3 {
+		if standIn(t, e, exe, b, "kill", 200*time.Millisecond) {
+			t.Fatalf("round %d: the client outlived its engine by 3 s", i)
+		}
+		if _, err := e.srv.Run("has-session", "-t", "=lem-"+b); err != nil {
+			t.Fatalf("SECURE: round %d: the tmux server is gone: %v", i, err)
+		}
+	}
+}
+
 // The tmux server outlives every way a watch ends while a pane it reads
 // redraws heavily and a browser's attach client is attached (tmux 3.2 to
 // 3.5 abort, taking every session, when a control client holding output it
 // has not written sees its stdin end or its stdout break: implementation
 // notes, "Program copy"). "end": the watch's context ends (the last
-// attachment left, the engine stops). "kill": the engine is killed
-// (SIGKILL: a crash, the OOM killer), by an engine stand-in running the
-// watch. "stop": the stand-in's processes, the client and its keeper
-// included, are sent SIGTERM together, as a service manager stops them.
-// A client that outlives its engine fails it too. Opt-in (LEM_COPY_STRESS=<ends per way>, 200 at least for a
-// verdict): each end takes about half a second.
+// attachment left, the engine stops). "keeper": the client's keeper is
+// killed alone (SIGKILL) while the watch runs, which then ends. "kill",
+// "stop" and "group": an engine stand-in running a watch is killed,
+// stopped as a service manager stops it, or its process group signalled
+// (standIn). A client that outlives its engine
+// fails it too. Opt-in (LEM_COPY_STRESS=<rounds>, 300 at least for a
+// verdict): each round takes about a second.
 func TestTerminalProgramCopyEndsStress(t *testing.T) {
 	n, _ := strconv.Atoi(os.Getenv("LEM_COPY_STRESS"))
 	if n <= 0 {
-		t.Skip("LEM_COPY_STRESS=<ends per way> runs it")
+		t.Skip("LEM_COPY_STRESS=<rounds> runs it")
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -125,78 +221,54 @@ func TestTerminalProgramCopyEndsStress(t *testing.T) {
 		}
 	}
 	rng := mrand.New(mrand.NewPCG(3, 4))
+	delay := func() time.Duration { return time.Duration(50+rng.IntN(350)) * time.Millisecond }
 	orphans := 0
-	// standIn runs an engine stand-in with its watch, and ends it: "kill",
-	// SIGKILL to the engine alone (a crash, the OOM killer); "stop",
-	// SIGTERM to its process group, the client and its keeper included
-	// (a service manager's stop).
-	standIn := func(i int, way string) {
-		t.Helper()
-		cmd := exec.Command(exe, "-test.run=^$")
-		cmd.Env = append(e.srv.Env(), "LEM_TEST_COPYWATCH="+e.srv.Bin+"|"+e.srv.Sock+"|"+a)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		pid := cmd.Process.Pid
-		defer func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }()
-		if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 1 }) {
-			t.Fatalf("%s %d: no control client", way, i)
-		}
-		time.Sleep(time.Duration(50+rng.IntN(350)) * time.Millisecond)
-		if way == "kill" {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		} else {
-			_ = syscall.Kill(-pid, syscall.SIGTERM)
-		}
-		_ = cmd.Wait()
-		if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 0 }) {
-			// Left behind: counted, then killed.
-			orphans++
-			out, _ := e.srv.Run("list-clients", "-t", "="+session, "-F", "#{client_control_mode} #{client_pid}")
-			for _, l := range strings.Split(out, "\n") {
-				if pid, ok := strings.CutPrefix(l, "1 "); ok {
-					if n, err := strconv.Atoi(pid); err == nil {
-						_ = syscall.Kill(n, syscall.SIGKILL)
-					}
-				}
-			}
-			if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 0 }) {
-				t.Fatalf("%s %d: the control client lives on, killed", way, i)
-			}
-		}
-		alive(way, i)
-	}
 	p := e.provider()
-	for i := range n {
-		// end: the engine's own end of a watch.
+	inProcess := func(i int, way string) {
+		t.Helper()
 		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		done := make(chan error, 1)
 		ins := make(chan provider.CopyInput, 1)
 		go func() {
 			done <- p.WatchCopies(ctx, a, func(in provider.CopyInput) { ins <- in }, func(string, []byte) {})
 		}()
 		if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 1 }) {
-			t.Fatalf("end %d: no control client", i)
+			t.Fatalf("%s %d: no control client", way, i)
 		}
 		(<-ins).Input()
-		time.Sleep(time.Duration(50+rng.IntN(350)) * time.Millisecond)
+		time.Sleep(delay())
+		if way == "keeper" {
+			keeper := procStat(controlClient(e, session), 2)
+			if keeper <= 1 || keeper == os.Getpid() {
+				t.Fatalf("keeper %d: the client's parent is %d", i, keeper)
+			}
+			_ = syscall.Kill(keeper, syscall.SIGKILL)
+			time.Sleep(delay())
+		}
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
-			t.Fatalf("end %d: the watch did not end", i)
+			t.Fatalf("%s %d: the watch did not end", way, i)
 		}
 		if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, session) == 0 }) {
-			t.Fatalf("end %d: the control client outlived the watch", i)
+			t.Fatalf("%s %d: the control client outlived the watch", way, i)
 		}
-		alive("end", i)
-
-		standIn(i, "kill")
-		standIn(i, "stop")
+		alive(way, i)
 	}
-	t.Logf("%d ends, %d engine kills and %d engine stops under load: the tmux server lived; %d control clients outlived their engine", n, n, n, orphans)
+	for i := range n {
+		inProcess(i, "end")
+		inProcess(i, "keeper")
+		for _, way := range []string{"kill", "stop", "group"} {
+			if standIn(t, e, exe, a, way, delay()) {
+				orphans++
+			}
+			alive(way, i)
+		}
+	}
+	t.Logf("%d rounds of an end, a keeper killed, an engine killed, an engine stopped and an engine's group signalled, under load: the tmux server lived; %d control clients outlived their engine", n, orphans)
 	if orphans > 0 {
-		t.Errorf("%d of %d control clients outlived their engine", orphans, 2*n)
+		t.Errorf("%d of %d control clients outlived their engine", orphans, 3*n)
 	}
 }

@@ -498,14 +498,15 @@ func (t *tail) has(w string) bool { t.mu.Lock(); defer t.mu.Unlock(); return t.f
 // rate-limited (tmux pauses the pane for the watch's client instead, and
 // the watch continues it); copies flow again after the flood. Output in
 // about the second after a flood that outran the watch is queued behind
-// what tmux still holds for it and discarded with it, so the copy comes 2 s
-// after the flood, with output between.
+// what tmux still holds for it and discarded with it, so the copy comes
+// once the pane has settled (a second after the flood), on an input of
+// its own.
 func TestTerminalProgramCopyUnderFlood(t *testing.T) {
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	s, _ := e.attach(a)
 	defer s.Close()
-	out := watchTail(s, "flood-42", "after-42", osc("after the flood"))
+	out := watchTail(s, "flood-42", "settle-42", "after-42", osc("after the flood"))
 	waitClients(t, e, a, 1, 3*time.Second)
 	waitWatch(t, e, a, 1)
 	const size = 60 << 20
@@ -519,7 +520,14 @@ func TestTerminalProgramCopyUnderFlood(t *testing.T) {
 	}
 	el := time.Since(t0)
 	t.Logf("%d MB printed in %v with the watch", size>>20, el.Round(time.Millisecond))
-	if _, err := s.Write([]byte(`sleep 1; echo settle; sleep 1; ` + strings.TrimSuffix(printfSet("after the flood", "after"), "\r") + "\r")); err != nil {
+	if _, err := s.Write([]byte("sleep 1; echo settle-$((40+2))\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(10*time.Second, func() bool { return out.has("settle-42") }) {
+		t.Fatal("the pane did not settle")
+	}
+	// The copy is made on an input of its own, as a user's would be.
+	if _, err := s.Write([]byte(printfSet("after the flood", "after"))); err != nil {
 		t.Fatal(err)
 	}
 	if !tmuxtest.Eventually(10*time.Second, func() bool { return out.has("after-42") && out.has(osc("after the flood")) }) {

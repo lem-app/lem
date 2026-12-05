@@ -260,21 +260,36 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     starts the client with the pipes as its stdin and stdout, holds a copy of the engine's end of
     each, and waits on a life pipe from the engine; when that ends (the watch ends, or the engine
     dies however it dies) it kills the client, reads its stdout to EOF (the server's copy closed),
-    and only then exits, closing the last of them. It ignores SIGHUP, SIGINT and SIGTERM, so a
-    service manager's stop (SIGTERM to the whole group; the client leaves by its own clean
-    `MSG_EXITING`) does not take it before the client. `TestWatchCopiesEndsClientByKill` (a stand-in
-    client records whether its stdin ended), `TestWatchCopiesKeeperHoldsPipes`.
+    and only then exits, closing the last of them. It ignores SIGHUP, SIGINT and SIGTERM from its
+    first line, so a service manager's stop (SIGTERM to the whole cgroup; the client leaves by its
+    own clean `MSG_EXITING`) does not take it before the client; the client is started from a
+    subshell that takes HUP and TERM again and then becomes the client, so `$!` is the client
+    (`TestCopyKeeper`, under dash and bash; a shell without job control starts it with INT ignored,
+    which tmux sets a handler for anyway). The keeper is the leader of its own process group, the
+    client in it, so a signal to the engine's group (launchd's when the engine's job ends, Ctrl-C at
+    a foreground `lem engine run`) reaches neither, and the life pipe ends them. Should the keeper
+    be killed alone (the OOM killer, a stray `SIGKILL`), the engine kills its group, the client, and
+    keeps its own ends open, reading the client's stdout, until it ends, however long that takes;
+    it never closes them first (the watch returns after 5 s at most, the read left to a goroutine: `TestWatchCopiesEndBounded`). `TestWatchCopiesEndsClientByKill` (a stand-in client records
+    whether its stdin ended), `TestWatchCopiesKeeperHoldsPipes`, `TestTerminalProgramCopyEngineKilled`
+    (by default: an engine stand-in killed three times, its client gone and the server up within
+    3 s).
   - *Measured* (`TestTerminalProgramCopyEndsStress`, `LEM_COPY_STRESS=<n>`: a 1 MB/s redraw and a
     500 KB/s split, a browser attached; each round ends a watch, kills an engine stand-in running
-    one with SIGKILL, and stops another with SIGTERM to its process group; it fails if the server
-    goes or a client outlives its engine). With the engine holding the pipes alone (v0.1.5's way
-    once the engine dies): no abort in 200 kills, but 124 clients left attached for good (tmux
-    never finishes the exit of a control client whose stdout broke). With the client holding copies
-    of the pipes and `PR_SET_PDEATHSIG` `SIGKILL`: the server aborted once in about 800 kills (the
-    pipes break as the client dies, racing its socket). With `PR_SET_PDEATHSIG` alone: once in
-    about 300. With the keeper: no abort and no client left in 900 ends, 900 kills and 900 stops. Left: a `SIGKILL` of the keeper and the client
-    together (a whole-group kill: systemd's after 90 s of a stop that hangs, a group OOM kill)
-    races as the two above do.
+    one with SIGKILL, and stops another with SIGTERM to its process group and its keeper's; since
+    v0.1.6's hardening it also kills a watch's keeper alone and sends SIGINT to a stand-in's
+    process group alone; it fails if the server goes or a client outlives its engine by 3 s). With
+    the engine holding the pipes alone (v0.1.5's way once the engine dies): no abort in 200 kills,
+    but 124 clients left attached for good (tmux never finishes the exit of a control client whose
+    stdout broke). With the client holding copies of the pipes and `PR_SET_PDEATHSIG` `SIGKILL`:
+    the server aborted once in about 800 kills (the pipes break as the client dies, racing its
+    socket). With `PR_SET_PDEATHSIG` alone: once in about 300. With the keeper: no abort and no
+    client left in 900 ends, 900 kills and 900 stops; with its trap first, its own process group
+    and the engine's drain, none in 620 rounds of all five ways (two runs of 310). Left: a `SIGKILL` of the keeper
+    and the client together (a whole-group kill: systemd's after 90 s of a stop that hangs, a group
+    OOM kill) races as the two above do; a `SIGTERM` in the shell's start-up, before its first line,
+    takes the keeper before there is a client. On macOS no launchd run was made: that its signal to
+    the engine's group misses the keeper is reasoned from `setpgid`, not observed.
   - *tmux escapes every byte it sends a control client* with one `printf`, so the watch doubled the
     server's CPU on any output (500 KB/s: 9.7% of a core against 20.5%) and added 1 to 3 ms to
     keystroke echo at p95 under load. The watch now reads the panes only from its start and for

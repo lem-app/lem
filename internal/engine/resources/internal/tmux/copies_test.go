@@ -24,11 +24,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -453,6 +455,42 @@ func TestWatchCopiesEndsClientByKill(t *testing.T) {
 	}
 }
 
+// A client whose stdout outlives it (here a child of its holds it) does
+// not hold a watch that has ended (its client moved to another session)
+// past copyDrainWait: the engine's ends are left to a reader that closes
+// them at the stdout's end.
+func TestWatchCopiesEndBounded(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child")
+	bin := filepath.Join(dir, "tmux")
+	script := "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\n" +
+		"echo '%begin 1 1 0'; echo '%end 1 1 0'; echo \"%session-changed \\$1 ${last#=}\"\n" +
+		"sleep 30 & echo $! > " + pidFile + "\necho '%session-changed $2 other'\nwhile read -r line; do :; done\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	}()
+	p := New(Config{Runner: fixedVersion("tmux 3.3a"), Bin: bin, Sock: filepath.Join(dir, "sock"), Supervisor: func() error { return nil }, Env: []string{"PATH=" + os.Getenv("PATH")}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- p.WatchCopies(ctx, newID(), nil, func(string, []byte) {}) }()
+	defer cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errWrongSession) {
+			t.Fatalf("the watch ended with %v", err)
+		}
+	case <-time.After(copyDrainWait + 3*time.Second):
+		t.Fatal("the watch's end waited on a stdout that does not end")
+	}
+}
+
 // An input waits for tmux's reply to the continues of the opening that
 // came before it, whoever's input that was: a second attachment's
 // keystroke does not outrun them.
@@ -598,6 +636,111 @@ func TestWatchCopiesKeeperHoldsPipes(t *testing.T) {
 		if l := link(pid, fd); fd > 2 && (l == in || l == out || l == link(keeper, 5)) {
 			t.Fatalf("the client holds fd %d: %q", fd, l)
 		}
+	}
+	// The client takes HUP and TERM (it leaves cleanly on a service
+	// manager's stop), though its keeper ignores them; and it is in the
+	// keeper's process group, not the engine's.
+	status, _ := os.ReadFile("/proc/" + pid + "/status")
+	var ign, cgt uint64
+	for _, l := range strings.Split(string(status), "\n") {
+		if v, ok := strings.CutPrefix(l, "SigIgn:"); ok {
+			ign, _ = strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+		}
+		if v, ok := strings.CutPrefix(l, "SigCgt:"); ok {
+			cgt, _ = strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+		}
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+		if ign&(1<<(sig-1)) != 0 || cgt&(1<<(sig-1)) == 0 {
+			t.Errorf("the client does not take %v (SigIgn %x, SigCgt %x)", sig, ign, cgt)
+		}
+	}
+	if pg := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))[2]; pg != keeper || pg == strconv.Itoa(syscall.Getpgrp()) {
+		t.Fatalf("the client's process group is %s; the keeper is %s, the engine's group %d", pg, keeper, syscall.Getpgrp())
+	}
+}
+
+// The keeper, under dash and under bash as sh: it ignores SIGTERM (a
+// service manager's stop) from its first line, while the client it starts
+// takes HUP and TERM again and is the keeper's one child, $! (the
+// subshell becomes it), so the kill at the life pipe's end reaches it; and
+// the keeper goes once the client's stdout has ended.
+func TestCopyKeeper(t *testing.T) {
+	if _, err := os.Stat("/proc/self/status"); err != nil {
+		t.Skip("no /proc")
+	}
+	for _, sh := range []string{copyShell, "/bin/bash"} {
+		t.Run(sh, func(t *testing.T) {
+			if _, err := os.Stat(sh); err != nil {
+				t.Skip(err)
+			}
+			inR, inW, _ := os.Pipe()
+			outR, outW, _ := os.Pipe()
+			lifeR, lifeW, _ := os.Pipe()
+			defer func() {
+				for _, f := range []*os.File{inW, outR, lifeW} {
+					_ = f.Close()
+				}
+			}()
+			cmd := &exec.Cmd{Path: sh, Args: []string{"sh", "-c", copyKeeper, "lem-copy",
+				"/bin/sh", "-c", `echo $$; grep '^SigIgn:' /proc/self/status; exec sleep 60`}}
+			cmd.Stdin, cmd.Stdout = inR, outW
+			cmd.ExtraFiles = []*os.File{inW, outR, lifeR}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = inR.Close(), outW.Close()
+			_ = lifeR.Close()
+			exited := make(chan struct{})
+			go func() { _ = cmd.Wait(); close(exited) }()
+			br := bufio.NewReader(outR)
+			pidLine, _ := br.ReadString('\n')
+			ignLine, _ := br.ReadString('\n')
+			child := strings.TrimSpace(pidLine)
+			mask, err := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(ignLine, "SigIgn:")), 16, 64)
+			if err != nil {
+				t.Fatalf("SigIgn %q: %v", ignLine, err)
+			}
+			// INT is not asked: a shell without job control starts an asynchronous
+			// command with INT and QUIT ignored (POSIX; dash does), which no
+			// trap undoes; tmux sets its own INT handler, and the client is in no
+			// terminal's group to be sent one.
+			for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+				if mask&(1<<(sig-1)) != 0 {
+					t.Errorf("the client ignores %v", sig)
+				}
+			}
+			var children []string
+			ents, _ := os.ReadDir("/proc")
+			for _, e := range ents {
+				b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+				if err != nil {
+					continue
+				}
+				if f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:])); len(f) > 1 && f[1] == strconv.Itoa(cmd.Process.Pid) {
+					children = append(children, e.Name())
+				}
+			}
+			if len(children) != 1 || children[0] != child {
+				t.Fatalf("the keeper's children %v; the client is %s", children, child)
+			}
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-exited:
+				t.Fatal("the keeper went on SIGTERM")
+			default:
+			}
+			_ = lifeW.Close()
+			select {
+			case <-exited:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the keeper did not go after the life pipe ended")
+			}
+			if _, err := os.Stat("/proc/" + child); err == nil {
+				t.Fatal("the client outlived its keeper")
+			}
+		})
 	}
 }
 
