@@ -98,7 +98,7 @@ async function settingsAnswers(page: Page): Promise<void> {
   await page.route(`${D}/v1/sessions`, (r) =>
     json(r, 200, {
       provider: 'Google',
-      sessions: [{ session_id: 'sd_AAAAAAAAAAAAAAAAAAAA', signed_in_at: Date.now() - 4 * min, agent: 'Chrome on Linux', current: true }],
+      sessions: [{ session_id: 'sd_AAAAAAAAAAAAAAAAAAAA', signed_in_at: Date.now() - 4 * min, current: true }],
       machine_changes: [],
     }),
   );
