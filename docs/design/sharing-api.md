@@ -161,10 +161,13 @@ the engine refuses any other. In **view** mode:
 - the window's size can change while viewing; phase 1 has no message for it, so the view keeps
   the size it opened at until reopened (ADR-0010 §17 follow-up).
 
-Program copies (OSC 52) are off for every guest attachment. When a guest attaches, every other
-client of that terminal sees a tmux status line `Lem: Bob joined (view)`; the engine reduces the
-name to letters, digits, combining marks, space and `. , ' - _ ( ) @ + & : ! ? /` and cuts it at
-40 characters, so what the dashboard shows as the name may be longer than what tmux shows.
+Program copies (OSC 52) are off for every guest attachment, and the owner's are paused while a
+typist is attached (ADR-0010 §16 item 5). When a guest attaches, every other client of that
+terminal sees a tmux status line such as `Lem: "Bob" joined (viewing)` or `(can type)`; the
+engine quotes the name, reduces it to letters, digits, combining marks, space and
+`. , ' " - _ ( ) @ + & : ! ? /` (dropping the name's own `"`), cuts it at 40 characters, and
+shows `Someone` for no name or one with no letter or digit (ADR-0010 §16 item 9). What the dashboard shows
+as the name may therefore be longer than what tmux shows.
 
 ## 6. Presence
 

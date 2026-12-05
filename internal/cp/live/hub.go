@@ -192,8 +192,9 @@ type Hub struct {
 	closing  bool                 // Close has run: no new socket is served
 	// confirming holds the shares whose share.grant is in flight, until
 	// the time given: reconciliation neither revokes their grant nor marks
-	// them lost meanwhile (ADR-0010 §6.4).
-	confirming map[string]time.Time
+	// them lost meanwhile (ADR-0010 §6.4). The share sweep ends a hold
+	// past its time (endedHolds).
+	confirming map[string]confirmHold
 	// granting is the shares a confirm is in flight for (beginConfirm).
 	granting map[string]bool
 	// presence is each online machine's attached_by, as its engine last
@@ -287,7 +288,7 @@ func New(o Options) *Hub {
 		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, relay: o.Relay, now: now, t: t,
 		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh,
 		inviteFails:      ratelimit.New(InvitationFailures, InvitationFailureWindow),
-		confirming:       map[string]time.Time{},
+		confirming:       map[string]confirmHold{},
 		granting:         map[string]bool{},
 		presence:         map[string][]wire.Attachment{},
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),

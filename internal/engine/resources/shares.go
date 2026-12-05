@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -263,12 +264,18 @@ func (m *Manager) announce(id string, who presence, joined bool) {
 	if !ok || !who.guest {
 		return
 	}
-	name := who.display
-	if name == "" {
-		name = "A guest"
-	}
-	if r := []rune(name); len(r) > maxAnnounceName {
-		name = string(r[:maxAnnounceName]) + "…"
+	// A display name is the guest's own words: it is quoted, with no quote
+	// of its own, so that a name such as `Bob left, Carol joined (can
+	// type)` cannot pass for the line's own text (review of #190, low (c)).
+	// The provider keeps every letter and digit and may drop the rest
+	// (tmux's notifyText), so a name with neither would show as "": it is
+	// Someone, as is no name.
+	name := "Someone"
+	if d := strings.ReplaceAll(who.display, `"`, ""); strings.ContainsFunc(d, isLetterOrDigit) {
+		if r := []rune(d); len(r) > maxAnnounceName {
+			d = string(r[:maxAnnounceName]) + "…"
+		}
+		name = `"` + d + `"`
 	}
 	text := name + " left"
 	if joined {
@@ -278,6 +285,15 @@ func (m *Manager) announce(id string, who presence, joined bool) {
 		}
 		text = name + " joined (" + how + ")"
 	}
+	m.note(id, n, text)
+}
+
+// copyPausedText is the line a terminal shows as its first typist joins
+// (pauseCopies), after the join.
+const copyPausedText = "program copy is paused while someone else can type here"
+
+// note queues one event of terminal id's next line.
+func (m *Manager) note(id string, n provider.TerminalNotifier, text string) {
 	// Coalesced (review finding 2, #190): at most one line per terminal
 	// every announceGap, carrying what happened since, so a guest who
 	// opens and closes streams in a loop cannot flood the owner's screen.
@@ -339,3 +355,6 @@ func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
 		log.Printf("resources: %s: join line: %v", id, err)
 	}
 }
+
+// isLetterOrDigit: what every provider shows of a display name.
+func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

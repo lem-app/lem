@@ -576,7 +576,8 @@ func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
 // N1. SECURE: an activation that fails for no refusal (a database error)
 // leaves the engine's grant alone and answers unavailable; the owner's
 // retry then activates the share. A grant the control plane never
-// activates is revoked by reconciliation once the hold ends.
+// activates is revoked by the share sweep once the hold ends, without
+// waiting for the engine's next snapshot.
 func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	w := sharingSetup(t, false)
 	trigger := func(on bool) {
@@ -619,9 +620,13 @@ func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	if g := w.snap(item(active), held); slices.Contains(g, sv2.ID) {
 		t.Fatalf("SECURE: a held grant was revoked during the hold: %v", g)
 	}
-	time.Sleep(cptest.FastTiming.ConfirmHold + 200*time.Millisecond)
-	if g := w.snap(item(active), held); !slices.Contains(g, sv2.ID) {
-		t.Fatalf("SECURE: a grant the control plane never activated is not revoked after the hold: %v", g)
+	// The share sweep revokes it when the hold ends, without waiting for
+	// the engine's next snapshot.
+	if g, _ := revocations(w.ctl, cptest.FastTiming.ConfirmHold+500*time.Millisecond); !slices.Contains(g, sv2.ID) {
+		t.Fatalf("SECURE: a grant the control plane never activated is not revoked when the hold ends: %v", g)
+	}
+	if s := w.stored(sv2.ID); s.State != store.ShareAccepted {
+		t.Fatalf("after the hold %+v", s)
 	}
 }
 

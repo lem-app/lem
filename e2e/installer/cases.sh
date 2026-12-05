@@ -416,6 +416,24 @@ check "chain: lem status reports the failed update" bash -c \
   "su -l $U -c '~/.local/bin/lem status' </dev/null | grep -q 'update to 0.4.0 failed'"
 check "chain: the shell survived the crash and the rollback (I-12)" alive
 
+# H1 (second review of #190): 0.4.1 crashes after leaving state.json in the
+# newest schema this tree reads (a share confirmed in the health window).
+# The crash rollback onto 0.2.0, which reads it (`format statereads`), goes
+# through; the floor once refused it and left the failed release current.
+shared="$(sed -n 's/^format statereads \([0-9]*\)$/\1/p' "$REL/v0.4.1-shared/lem-release.txt")"
+if [ -z "$shared" ]; then
+  ok "chain: H1 skipped: this tree declares no format statereads"
+elif as_user "$H/.local/bin/lem" update --from "$REL/v0.4.1-shared"; then
+  bad "chain: a 0.4.1 that crashes with a share on disk is rolled back (H1)  [the update reported success]"
+else
+  check "chain: a 0.4.1 that crashes with a share on disk is rolled back (H1)" said "rolled back to 0.2.0"
+  # 0.2.0's engine rewrites the file in schema 1 once it holds no share,
+  # so the schema it found is not checked after the start.
+  check "chain: ... current 0.2.0 (schema $shared on disk was read)" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" &&
+    check "chain: ... running 0.2.0" engine_on 0.2.0
+  check "chain: the shell survived (I-12)" alive
+fi
+
 s0="$(tree_sum)" a0="$(engine_pid)"
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.1.0"; then bad "chain: an older release is refused (I-08)"; else check "chain: an older release is refused (I-08)" said "older"; fi
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.1.0" --allow-downgrade; then bad "chain: --allow-downgrade without a terminal is refused (I-08)"; else ok "chain: --allow-downgrade without a terminal is refused (I-08)"; fi

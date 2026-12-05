@@ -112,6 +112,16 @@ type TerminalNotifier interface {
 	Notify(ctx context.Context, id, text string) error
 }
 
+// ViewerGuard is an optional TerminalProvider extension: it checks again,
+// while view attachments are open, what Attach checked before the first
+// one (ADR-0010 §7.2 layer 2): that the multiplexer still gives a
+// read-only client nothing beyond detaching itself, as a binding added
+// since may (ADR-0010 §16 item 17). An error means it does not, or that
+// it could not tell; the engine then ends every view attachment.
+type ViewerGuard interface {
+	CheckViewers(ctx context.Context) error
+}
+
 // TerminalScroller is an optional TerminalProvider extension: it scrolls
 // what a terminal's active pane shows, for a touch screen's drag (term.js,
 // terminal stream tag 5, ADR-0004 §4.1.3). lines > 0 goes back into the

@@ -38,7 +38,8 @@ import (
 // ASCII, LF line ends (the last line too), single spaces, at most 16 KiB.
 // The first four lines appear once each, in this order; every format line
 // comes before the first file line. Kinds are any [a-z]+, unique: a binary
-// applies the rollback floor only to kinds it knows. File names match
+// applies the rollback floor only to kinds it knows (a kind ending in
+// ReadsSuffix is what a release reads of another, Reads). File names match
 // fileNameRE and are unique. Any other line type is a new manifest
 // version, lem-release v3, which this parser refuses (ErrManifestVersion).
 //
@@ -207,6 +208,29 @@ func (m *Manifest) Schema(kind string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// ReadsSuffix makes a format kind that states what a release reads beyond
+// what it declares (ADR-0005 implementation notes, "What a release reads";
+// ADR-0010 §16 item 10): `format statereads 2` says this release also reads
+// state.json up to schema 2, while `format state 1` stays the schema it
+// writes on a machine that uses nothing newer, the one the format-change
+// consent compares. It is a format line with a kind of its own, so the
+// signature covers it, and an updater from before it (v0.1.4 to v0.1.6),
+// which applies the floor and the consent only to kinds it knows, ignores
+// it: such an updater still refuses a rollback onto a release that does
+// not declare the schema on disk, and still updates forward.
+const ReadsSuffix = "reads"
+
+// Reads returns the newest schema of kind this release reads: its
+// `format <kind>` line's or, if larger, its `format <kind>reads` line's.
+// The rollback floor compares the schema on disk with it.
+func (m *Manifest) Reads(kind string) (int, bool) {
+	n, ok := m.Schema(kind)
+	if r, rok := m.Schema(kind + ReadsSuffix); rok && (!ok || r > n) {
+		n, ok = r, true
+	}
+	return n, ok
 }
 
 // File returns the file line for name.
