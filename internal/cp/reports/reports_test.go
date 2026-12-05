@@ -44,7 +44,7 @@ func (c *clock) add(d time.Duration) { c.t = c.t.Add(d) }
 func net(i int) string { return fmt.Sprintf("10.%d.%d.0/24", i/256, i%256) }
 
 func grants(ids ...string) reports.GrantCheck {
-	return func(_ context.Context, id, _ string) (bool, error) {
+	return func(_ context.Context, id, _ string, _ []byte) (bool, error) {
 		for _, x := range ids {
 			if x == id {
 				return true, nil
@@ -54,7 +54,7 @@ func grants(ids ...string) reports.GrantCheck {
 	}
 }
 
-func anyGrant(context.Context, string, string) (bool, error) { return true, nil }
+func anyGrant(context.Context, string, string, []byte) (bool, error) { return true, nil }
 
 func setup(t *testing.T, exists reports.GrantCheck) (*reports.Intake, *store.DB, *clock) {
 	t.Helper()
@@ -331,7 +331,7 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 // stop), and a signed-in reporter's are held by its own limit.
 func TestNetworkTableBounded(t *testing.T) {
 	ctx := context.Background()
-	in, db, c := setup(t, func(_ context.Context, id, _ string) (bool, error) { return strings.HasPrefix(id, "shr_ok"), nil })
+	in, db, c := setup(t, func(_ context.Context, id, _ string, _ []byte) (bool, error) { return strings.HasPrefix(id, "shr_ok"), nil })
 	mine := "2001:db8:ffff::/48"
 	for i := 0; i < reports.PerNetwork; i++ { // no such grant: refused, but the network is charged
 		if _, err := in.Submit(ctx, reports.Submission{Network: mine, SubjectGrantID: "shr_x", Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
@@ -432,7 +432,7 @@ func TestGrantMustExist(t *testing.T) {
 		t.Fatalf("a user report without GrantExists: %v", err)
 	}
 	boom := errors.New("boom")
-	failing, _, _ := setup(t, func(context.Context, string, string) (bool, error) { return false, boom })
+	failing, _, _ := setup(t, func(context.Context, string, string, []byte) (bool, error) { return false, boom })
 	if _, err := failing.Submit(ctx, reports.Submission{Network: net(1), SubjectGrantID: "shr_real", Reason: "spam"}); !errors.Is(err, boom) {
 		t.Fatalf("a lookup error: %v", err)
 	}
@@ -441,25 +441,45 @@ func TestGrantMustExist(t *testing.T) {
 	}
 }
 
-// SECURE: the grant check is asked about the reporter, and a grant the
-// reporter is not a party to is refused as one that does not exist.
+// SECURE: the grant check is asked about the reporter and the link they
+// presented, and a grant the reporter is not a party to is refused as one
+// that does not exist. The link reaches the check only: the stored report
+// does not hold it.
 func TestGrantCheckNamesReporter(t *testing.T) {
 	ctx := context.Background()
 	var asked []string
-	in, db, _ := setup(t, func(_ context.Context, id, reporter string) (bool, error) {
-		asked = append(asked, id+"/"+reporter)
-		return id == "shr_real" && reporter == "u_A", nil
+	link := []byte("the link's hash, thirty-two byte")
+	in, db, _ := setup(t, func(_ context.Context, id, reporter string, linkHash []byte) (bool, error) {
+		asked = append(asked, fmt.Sprintf("%s/%s/%t", id, reporter, linkHash != nil))
+		return id == "shr_real" && (reporter == "u_A" || (reporter == "u_C" && bytes.Equal(linkHash, link))), nil
 	})
 	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_B", Network: net(1), SubjectGrantID: "shr_real",
 		Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
 		t.Fatalf("SECURE: a grant the reporter is not a party to: %v", err)
 	}
+	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_C", Network: net(1), SubjectGrantID: "shr_real",
+		Reason: "spam", LinkTokenHash: []byte("another link's hash, 32 bytes...")}); !errors.Is(err, reports.ErrNoSuchGrant) {
+		t.Fatalf("SECURE: a link that proves nothing: %v", err)
+	}
 	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(2), SubjectGrantID: "shr_real",
 		Reason: "spam"}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(asked, " ") != "shr_real/u_B shr_real/u_A" || stored(t, db) != 1 {
+	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_C", Network: net(3), SubjectGrantID: "shr_real",
+		Reason: "spam", Text: "a scam", LinkTokenHash: link}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(asked, " ") != "shr_real/u_B/false shr_real/u_C/true shr_real/u_A/false shr_real/u_C/true" || stored(t, db) != 2 {
 		t.Fatalf("asked %q, stored %d", asked, stored(t, db))
+	}
+	rs, err := db.Reports(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs {
+		if strings.Contains(fmt.Sprintf("%+v", r), string(link)) {
+			t.Fatalf("SECURE: the report holds the link: %+v", r)
+		}
 	}
 }
 

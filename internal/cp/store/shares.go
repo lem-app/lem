@@ -519,10 +519,11 @@ func invitationProof(s Share, withLink bool, user, verifiedEmail string) error {
 	return nil
 }
 
-// tokenMatches reports whether the invitation row id holds tokenHash.
-func tokenMatches(ctx context.Context, tx *sql.Tx, id string, tokenHash []byte) (bool, error) {
+// tokenMatches reports whether the invitation row id holds tokenHash
+// (compared in constant time; a spent link holds none).
+func tokenMatches(ctx context.Context, q queryer, id string, tokenHash []byte) (bool, error) {
 	var stored []byte
-	err := tx.QueryRowContext(ctx, `SELECT token_hash FROM shares WHERE id = ?`, id).Scan(&stored)
+	err := q.QueryRowContext(ctx, `SELECT token_hash FROM shares WHERE id = ?`, id).Scan(&stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1037,10 +1038,15 @@ func (d *DB) ShareCountsForUser(ctx context.Context, user string) (ShareCounts, 
 // ShareReportable reports whether user may report the share grantID
 // (ADR-0010 §9: a report on an invitation or a share): it exists and the
 // user is its owner, its grantee (who accepted or declined it), or, while
-// it is invited, the invitee it is addressed to (verifiedEmail, as for
-// Accept; "" for none). Anyone else gets false, exactly as for a share
-// that does not exist.
-func (d *DB) ShareReportable(ctx context.Context, grantID, user, verifiedEmail string) (bool, error) {
+// it is invited, its invitee: the one it is addressed to (verifiedEmail,
+// as for Accept; "" for none), or, while it is also unexpired at now, one
+// holding its link (tokenHash, the link token's hash; nil for none) who
+// could accept it with that link (invitationProof: never its owner, and
+// for an invitation bound to an address only that address). Anyone else,
+// and a link that is wrong, spent, expired or another invitation's, gets
+// false, exactly as for a share that does not exist. The link is compared
+// with the stored hash in constant time, and nothing is spent.
+func (d *DB) ShareReportable(ctx context.Context, grantID, user, verifiedEmail string, tokenHash []byte, now time.Time) (bool, error) {
 	if user == "" || !protocol.ValidShareID(grantID) {
 		return false, nil
 	}
@@ -1052,6 +1058,19 @@ func (d *DB) ShareReportable(ctx context.Context, grantID, user, verifiedEmail s
 		return false, err
 	}
 	email := NormalizeEmail(verifiedEmail)
-	return s.OwnerUserID == user || s.GranteeUserID == user ||
-		(s.State == ShareInvited && s.InviteEmail != "" && email == s.InviteEmail), nil
+	switch {
+	case s.OwnerUserID == user || s.GranteeUserID == user:
+		return true, nil
+	case s.State != ShareInvited:
+		return false, nil
+	case s.InviteEmail != "" && email == s.InviteEmail:
+		return true, nil
+	case tokenHash == nil || !now.Before(s.InviteExpiresAt):
+		return false, nil
+	}
+	ok, err := tokenMatches(ctx, d.db, s.ID, tokenHash)
+	if err != nil || !ok {
+		return false, err
+	}
+	return invitationProof(s, true, user, verifiedEmail) == nil, nil
 }

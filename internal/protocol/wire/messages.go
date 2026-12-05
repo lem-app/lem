@@ -596,10 +596,14 @@ type PresenceResponse struct {
 }
 
 // ReportCreateRequest is POST /v1/reports: a party to a share reports it.
+// Token is an invitation's link token, as InvitationRequest's: the
+// standing of someone who opened a link invitation and has not accepted
+// or declined it.
 type ReportCreateRequest struct {
 	ShareID string `json:"share_id"`
 	Reason  string `json:"reason"`
 	Text    string `json:"text,omitempty"`
+	Token   string `json:"token,omitempty"`
 }
 
 // ReportCreateResponse is POST /v1/reports's 201: the stored report's ID.

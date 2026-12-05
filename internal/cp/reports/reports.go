@@ -22,7 +22,8 @@
 //   - its reporter (a user) and its source network are within their
 //     hourly limits;
 //   - the grant it names, if any, exists and the reporter is a party to
-//     it (Options.GrantExists);
+//     it (Options.GrantExists), by their account or by the link of an
+//     invitation they hold (Submission.LinkTokenHash);
 //   - its subjects (the user and the grant it names) are within their
 //     daily limit, and the deployment within its daily cap;
 //   - a csam report is refused by neither of those, nor by any limit
@@ -127,10 +128,12 @@ var ErrNoSuchGrant = errors.New("reports: no such grant")
 
 // GrantCheck reports whether a grant (a share or a publication) with this
 // ID exists and the reporter (a user ID, "" for an anonymous visitor) may
-// report it: for a share, its owner, its grantee, or the invitee it is
-// addressed to (store.DB.ShareReportable). false for any other reporter,
-// exactly as for a grant that does not exist.
-type GrantCheck func(ctx context.Context, grantID, reporterUserID string) (bool, error)
+// report it: for a share, its owner, its grantee, the invitee it is
+// addressed to, or one who holds its link (linkTokenHash, the hash of the
+// invitation's link token the reporter presented; nil for none)
+// (store.DB.ShareReportable). false for any other reporter, and for a
+// link that proves nothing, exactly as for a grant that does not exist.
+type GrantCheck func(ctx context.Context, grantID, reporterUserID string, linkTokenHash []byte) (bool, error)
 
 // Refused is every error Submit returns: the reason (ErrLimited,
 // ErrNoSuchGrant, store.ErrBadReport, or the database's error), which
@@ -172,6 +175,10 @@ type Submission struct {
 	SubjectGrantID string
 	Reason         string // one of store.ReportReasons
 	Text           string
+	// LinkTokenHash is the hash of an invitation's link token the reporter
+	// presented as their standing to report SubjectGrantID (ADR-0010
+	// §17): only the grant check sees it, and it is never stored.
+	LinkTokenHash []byte
 }
 
 // Intake files reports within the limits.
@@ -282,7 +289,7 @@ func (in *Intake) submit(ctx context.Context, s Submission) (string, error) {
 		if in.grantExists == nil {
 			return "", ErrNoSuchGrant
 		}
-		ok, err := in.grantExists(ctx, s.SubjectGrantID, s.ReporterUserID)
+		ok, err := in.grantExists(ctx, s.SubjectGrantID, s.ReporterUserID, s.LinkTokenHash)
 		if err != nil {
 			return "", err
 		}
