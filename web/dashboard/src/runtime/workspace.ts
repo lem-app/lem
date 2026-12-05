@@ -95,6 +95,10 @@ export interface GuestInfo {
   ownerName: string;
   /** The owner's account: presence calls them "owner". */
   ownerId: string;
+  /** How the owner signed in, and their email when the provider verified
+   * it (display text): who this is, beside the owner's chosen name. */
+  ownerProvider?: string;
+  ownerEmail?: string;
 }
 
 /** A tab with its frame and connection. */
@@ -339,6 +343,8 @@ export class Workspace {
       role: share.role,
       ownerName: names.owner,
       ownerId: share.owner_id,
+      ...(share.owner_provider !== undefined ? { ownerProvider: share.owner_provider } : {}),
+      ...(share.owner_email !== undefined ? { ownerEmail: share.owner_email } : {}),
     };
     const p = this.openNew(share.machine_id, names.machine, item, 'auto', undefined, guest).finally(() =>
       this.opening.delete(key),

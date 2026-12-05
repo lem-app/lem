@@ -25,7 +25,8 @@ import {
   type Fetch,
 } from './client';
 import type { WorkspaceState } from './types';
-import { WireError } from './wire';
+import { reportTokenField, SCHEMA, WireError } from './wire';
+import type { WireContract } from '@lem/runtime/lem-wire.js';
 
 function fake(
   status: number,
@@ -256,6 +257,30 @@ describe('HttpApi', () => {
     expect(seen[0]?.init?.method).toBe('PUT');
     expect(seen[0]?.init?.keepalive).toBe(true);
     expect(JSON.parse(String(seen[0]?.init?.body))).toMatchObject({ user_id: 'u_1', revision: 3 });
+  });
+});
+
+describe('a report from an invitation link (P3)', () => {
+  it('sends the link only once the contract names a field for it; until then, the report as before', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const api = bound(fake(201, '{"id":"rpt01JDX5Q0Z8K3M4N5P6R7S8T9VW"}', seen));
+    await api.report({ share_id: SHR, reason: 'spam' }, { invitationToken: TOKEN });
+    const body = JSON.parse(String(seen[0]?.init?.body)) as Record<string, unknown>;
+    const field = reportTokenField(SCHEMA);
+    if (field === null) expect(body).toEqual({ share_id: SHR, reason: 'spam' });
+    else expect(body).toEqual({ share_id: SHR, reason: 'spam', [field]: TOKEN });
+  });
+
+  it('the field is found by its name in the contract', () => {
+    const contract = (fields: string[]) =>
+      ({
+        channels: {
+          http: { 'report.create.request': { fields: Object.fromEntries(fields.map((f) => [f, 'x'])) } },
+        },
+      }) as unknown as WireContract;
+    expect(reportTokenField(contract(['share_id', 'reason', 'text']))).toBeNull();
+    expect(reportTokenField(contract(['share_id', 'reason', 'text', 'token']))).toBe('token');
+    expect(reportTokenField(contract(['share_id', 'reason', 'invitation_token']))).toBe('invitation_token');
   });
 });
 

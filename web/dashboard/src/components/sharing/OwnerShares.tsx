@@ -251,18 +251,28 @@ function createdText(since: number, now: number): string {
  */
 export function riskyAcceptance(s: ShareItem, now: number = Date.now()): boolean {
   if (s.role !== 'terminal.typist') return false;
-  const fresh = s.grantee_since !== undefined && now - s.grantee_since < WEEK_MS;
+  // An age not given counts as new: nothing says otherwise.
+  const fresh = s.grantee_since === undefined || now - s.grantee_since < WEEK_MS;
   return s.grantee_email === undefined || fresh;
 }
 
 /** The warning's facts, as they are for this account. */
 function riskFacts(s: ShareItem, now: number): string {
   const noEmail = s.grantee_email === undefined;
-  const fresh = s.grantee_since !== undefined && now - s.grantee_since < WEEK_MS;
-  const made = s.grantee_since === undefined ? '' : createdText(s.grantee_since, now);
-  if (noEmail && fresh) return `This account has no verified email and was created ${made}.`;
-  if (noEmail) return 'This account has no verified email.';
-  return `This account was created ${made}.`;
+  const age =
+    s.grantee_since === undefined
+      ? null
+      : now - s.grantee_since < WEEK_MS
+        ? `was created ${createdText(s.grantee_since, now)}`
+        : '';
+  const unknown = "Lem doesn't know when this account was created.";
+  if (noEmail)
+    return age === null
+      ? `This account has no verified email. ${unknown}`
+      : age !== ''
+        ? `This account has no verified email and ${age}.`
+        : 'This account has no verified email.';
+  return age === null ? unknown : `This account ${age}.`;
 }
 
 /**

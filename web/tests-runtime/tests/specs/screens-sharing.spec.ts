@@ -362,7 +362,7 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Carol Nguyen');
-  await expect(page.getByTestId('toast').filter({ hasText: 'Bob Smith joined' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('toast').filter({ hasText: '"Bob Smith" joined' })).toBeVisible({ timeout: 15_000 });
   await shot(page, '30-workspace-owner-presence', { full: false });
   await expect(tab(page, RES.termA).getByTestId('tab-presence')).toBeVisible();
   await page.getByTestId('toasts').getByRole('button', { name: 'Dismiss' }).first().click();

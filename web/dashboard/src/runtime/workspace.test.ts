@@ -249,6 +249,7 @@ describe('Workspace: a terminal shared with the user', () => {
       role: 'terminal.typist',
       ownerName: 'Alice',
       ownerId: 'u_owner',
+      ownerProvider: 'Google',
     });
     expect(t?.machineAlias).toBe("Alice's laptop");
     const d = (conn(t) as unknown as { d: Record<string, unknown> }).d;

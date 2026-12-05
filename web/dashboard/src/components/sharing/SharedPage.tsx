@@ -44,6 +44,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card, Skeleton } from '@/components/ui/card';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { navigate } from '@/lib/router';
+import { cn } from '@/lib/utils';
 import { usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {
   endText,
@@ -55,6 +56,8 @@ import {
   ownersMachine,
   plain,
   stateText,
+  tabStorage,
+  takePendingOpen,
   terminalName,
 } from '@/lib/sharing';
 import type { Workspace } from '@/runtime/workspace';
@@ -71,8 +74,17 @@ export async function openShared(workspace: Pick<Workspace, 'openShared'>, s: Sh
   await workspace.openShared(s, { label: terminalName(s), machine: ownersMachine(s), owner: ownerName(s) });
 }
 
-function GranteeRow({ share }: { share: ShareItem }) {
+function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolean }) {
   const { api, workspace } = useLem();
+  // Linked to (?open= without this tab's marker): shown, and its Open
+  // focused, for the user to click.
+  const row = useRef<HTMLLIElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!shown) return;
+    row.current?.scrollIntoView?.({ block: 'center' });
+    openButton.current?.focus();
+  }, [shown]);
   const dialogs = useDialogs();
   const store = useSharingStore();
   const live = useLive();
@@ -108,7 +120,15 @@ function GranteeRow({ share }: { share: ShareItem }) {
   });
 
   return (
-    <li className="flex items-center gap-3 py-3" data-testid={`shared-${share.id}`}>
+    <li
+      ref={row}
+      className={cn(
+        'flex items-center gap-3 py-3',
+        shown && '-mx-2 rounded-lg px-2 ring-2 ring-ring ring-offset-2 ring-offset-background',
+      )}
+      data-testid={`shared-${share.id}`}
+      data-highlighted={shown ? 'true' : undefined}
+    >
       <span
         aria-hidden="true"
         className="hidden size-9 shrink-0 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground sm:grid"
@@ -151,6 +171,7 @@ function GranteeRow({ share }: { share: ShareItem }) {
           <Button
             size="sm"
             className="max-md:h-11"
+            ref={openButton}
             disabled={!canOpenShared(share)}
             aria-label={`Open ${plain(terminalName(share))}`}
             onClick={() => {
@@ -201,7 +222,10 @@ export function SharedPage() {
   const opened = useRef(false);
   const list = shared.state === 'ok' ? shared.value : [];
 
-  // Back from a sign-in for a "Can type" terminal: open it.
+  // Back from a sign-in for a "Can type" terminal: open it, but only when
+  // this tab asked (its marker, used up here). Any page can link to
+  // ?open=: without the marker the share is only shown, its Open to click.
+  const [shown, setShown] = useState<string | null>(null);
   useEffect(() => {
     if (opened.current || shared.state !== 'ok') return;
     const id = new URLSearchParams(location.search).get('open');
@@ -209,7 +233,10 @@ export function SharedPage() {
     opened.current = true;
     history.replaceState(null, '', location.pathname);
     const s = isShareId(id) ? shared.value.find((x) => x.id === id) : undefined;
-    if (s !== undefined && canOpenShared(s)) void openShared(workspace, s).catch(() => {});
+    if (s === undefined) return;
+    if (takePendingOpen(tabStorage(), s.id) && canOpenShared(s))
+      void openShared(workspace, s).catch(() => {});
+    else setShown(s.id);
   }, [shared, workspace]);
 
   const invited = list.filter((s) => s.state === 'invited');
@@ -247,7 +274,7 @@ export function SharedPage() {
       )}
       <Group title="Invitations" count={invited.length}>
         {invited.map((s) => (
-          <GranteeRow key={s.id} share={s} />
+          <GranteeRow key={s.id} share={s} shown={shown === s.id} />
         ))}
       </Group>
       {sharedMore > 0 && invited.length > 0 && (
@@ -257,17 +284,17 @@ export function SharedPage() {
       )}
       <Group title="Waiting for the owner" count={waiting.length}>
         {waiting.map((s) => (
-          <GranteeRow key={s.id} share={s} />
+          <GranteeRow key={s.id} share={s} shown={shown === s.id} />
         ))}
       </Group>
       <Group title="Shared with you" count={active.length}>
         {active.map((s) => (
-          <GranteeRow key={s.id} share={s} />
+          <GranteeRow key={s.id} share={s} shown={shown === s.id} />
         ))}
       </Group>
       <Group title="Ended" count={ended.length}>
         {ended.map((s) => (
-          <GranteeRow key={s.id} share={s} />
+          <GranteeRow key={s.id} share={s} shown={shown === s.id} />
         ))}
       </Group>
     </div>

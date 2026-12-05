@@ -31,7 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
-import { INVITATION_PATH } from '@/lib/sharing';
+import { forgetOnSignOut, INVITATION_PATH, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import { forgetWorkspaces } from '@/runtime/persist';
 import type { Workspace } from '@/runtime/workspace';
@@ -388,6 +388,9 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     const doSignOut = (then?: string) => {
       if (signingOut.current) return;
       signingOut.current = true;
+      // What this tab kept for sharing goes; the invitation's link only
+      // stays for the switch of account made for it.
+      forgetOnSignOut(tabStorage(), then === INVITATION_PATH);
       void signOut(deps(channel), sessionId.current)
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
         .then((o) => {

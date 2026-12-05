@@ -23,6 +23,7 @@ import {
   durationText,
   endText,
   forgetInvitation,
+  forgetOnSignOut,
   granteeName,
   invitationLink,
   invitationToken,
@@ -30,12 +31,15 @@ import {
   limitKind,
   limitText,
   mailtoHref,
+  markPendingOpen,
   plain,
   readResume,
   resumePath,
   saveDraft,
   stateText,
   takeDraft,
+  takePendingOpen,
+  toastName,
   timeLeft,
 } from './sharing';
 
@@ -217,5 +221,42 @@ describe('across a sign-in', () => {
     expect(readResume('?confirm=shr_<x>')).toBeNull();
     expect(readResume('?share=resume')).toEqual({ share: 'resume' });
     expect(readResume('')).toBeNull();
+  });
+});
+
+describe('security review: what a tab keeps', () => {
+  it('[secure] L1: every sign-out forgets the share draft and open markers; the invitation only by the deliberate switch', () => {
+    const kept = () => {
+      sessionStorage.clear();
+      sessionStorage.setItem('lem-share-draft', '{}');
+      sessionStorage.setItem('lem-invitation', TOKEN);
+      sessionStorage.setItem(`lem-pending-open:${SHR}`, '1');
+      sessionStorage.setItem('other', 'x');
+    };
+    kept();
+    forgetOnSignOut(sessionStorage, false);
+    expect(sessionStorage.getItem('lem-share-draft')).toBeNull();
+    expect(sessionStorage.getItem('lem-invitation')).toBeNull();
+    expect(sessionStorage.getItem(`lem-pending-open:${SHR}`)).toBeNull();
+    expect(sessionStorage.getItem('other')).toBe('x');
+    kept();
+    forgetOnSignOut(sessionStorage, true);
+    expect(sessionStorage.getItem('lem-share-draft')).toBeNull();
+    expect(sessionStorage.getItem('lem-invitation')).toBe(TOKEN);
+    sessionStorage.clear();
+  });
+
+  it('[secure] P1: an open marker is for one share, and used once', () => {
+    sessionStorage.clear();
+    markPendingOpen(sessionStorage, SHR);
+    expect(takePendingOpen(sessionStorage, shareN(2).id)).toBe(false);
+    expect(takePendingOpen(sessionStorage, SHR)).toBe(true);
+    expect(takePendingOpen(sessionStorage, SHR)).toBe(false);
+  });
+
+  it('[secure] L3: a name in a note: quoted, plain, at most 48 characters', () => {
+    expect(toastName('Bob')).toBe('"Bob"');
+    expect(toastName(`${'a'.repeat(60)}`)).toBe(`"${'a'.repeat(47)}…"`);
+    expect(toastName('Bob\u202Efdp.exe')).not.toContain('\u202E');
   });
 });

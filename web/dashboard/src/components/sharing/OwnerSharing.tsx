@@ -33,6 +33,7 @@ import { navigate } from '@/lib/router';
 import { usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {
   granteeName,
+  granteeQuoted,
   isOver,
   machineName,
   ownerName,
@@ -41,6 +42,7 @@ import {
   tabStorage,
   takeDraft,
   terminalName,
+  toastName,
 } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
 import { Group, Text } from './bits';
@@ -76,7 +78,7 @@ export function SharingSignals() {
       switch (ev.kind) {
         case 'accepted':
           toast({
-            text: `${granteeName(s)} accepted your invitation to ${terminalName(s)} on ${machineName(s)} (${ROLE_LABEL[s.role]}).`,
+            text: `Invitation accepted by ${granteeQuoted(s)}: ${toastName(terminalName(s))} on ${toastName(machineName(s))} (${ROLE_LABEL[s.role]}).`,
             action: {
               label: 'Review',
               run: () =>
@@ -91,13 +93,13 @@ export function SharingSignals() {
           return;
         case 'invited':
           toast({
-            text: `${ownerName(s)} invited you to ${terminalName(s)}.`,
+            text: `New invitation from ${toastName(ownerName(s))}: ${toastName(terminalName(s))}.`,
             action: { label: 'Review', run: () => dialogs.open({ kind: 'invitation', share: s }) },
           });
           return;
         case 'given':
           toast({
-            text: `${ownerName(s)} gave you access to ${terminalName(s)}.`,
+            text: `Access given by ${toastName(ownerName(s))}: ${toastName(terminalName(s))}.`,
             action: canOpenShared(s)
               ? { label: 'Open', run: () => void openShared(workspace, s).catch(() => {}) }
               : { label: 'Shared with me', run: () => navigate('/shared') },

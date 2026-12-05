@@ -23,7 +23,7 @@
  * hidden; an unshared terminal costs no request.
  */
 
-import { EyeIcon, KeyboardIcon, ProhibitIcon, UsersIcon } from '@phosphor-icons/react';
+import { EyeIcon, KeyboardIcon, ProhibitIcon, UsersIcon, UsersThreeIcon } from '@phosphor-icons/react';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { PresenceEntry, ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -33,7 +33,7 @@ import { Badge } from '@/components/ui/card';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { usePresenceOf, usePresenceStore, type PresenceSource } from '@/lib/presence-store';
 import { useSharing } from '@/lib/share-store';
-import { granteeName, plain } from '@/lib/sharing';
+import { granteeName, plain, toastName } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import type { Tab } from '@/runtime/workspace';
@@ -174,9 +174,19 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
     >
       {g !== undefined ? (
         <>
+          <GuestMarker />
           <span className="flex min-w-0 shrink items-center gap-1 whitespace-nowrap">
             Shared by <Text value={g.ownerName} className="max-w-32 font-medium" />
+            {g.ownerProvider !== undefined && (
+              <span className="whitespace-pre text-muted-foreground">
+                {' ('}
+                <Text value={g.ownerProvider} className="max-w-24" />)
+              </span>
+            )}
           </span>
+          {g.ownerEmail !== undefined && (
+            <Text value={g.ownerEmail} className="max-w-48 text-muted-foreground" />
+          )}
           {g.role === 'terminal.viewer' || conn.view === true ? (
             <Badge variant="warning" className="shrink-0" data-testid="view-only">
               <EyeIcon className="size-3" aria-hidden="true" />
@@ -326,8 +336,10 @@ export function PresenceAnnouncer() {
       );
       if (tab === undefined) return;
       const ownerId = tab.guest === undefined ? session.user.id : tab.guest.ownerId;
-      const where = plain(tab.label) || 'a terminal';
-      const who = personName(c.entry);
+      const where = plain(tab.label) === '' ? 'a terminal' : toastName(tab.label);
+      // A name is quoted (another person chose it); Lem's own word is not.
+      const who =
+        c.entry.name !== undefined && plain(c.entry.name) !== '' ? toastName(c.entry.name) : 'Someone';
       const role = roleWord(c.entry, ownerId);
       if (c.change === 'joined')
         toast({
@@ -343,5 +355,29 @@ export function PresenceAnnouncer() {
 /** The pill's place beside Exit full screen, for any shared tab. */
 export function FullPresence({ tab }: { tab: Tab | null }) {
   if (tab === null || tab.ref.kind !== 'terminal') return null;
-  return <PresencePill tab={tab} />;
+  if (tab.guest === undefined) return <PresencePill tab={tab} />;
+  // A guest's full screen keeps Lem's mark: someone else's terminal.
+  return (
+    <div className="flex items-start gap-1.5">
+      <GuestMarker className="h-8 shadow-sm max-md:h-11" />
+      <PresencePill tab={tab} />
+    </div>
+  );
+}
+
+/** Lem's own mark of a terminal shared with the user: fixed words, never
+ * the owner's (their name or the terminal's can say anything). */
+export function GuestMarker({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-950',
+        className,
+      )}
+      data-testid="guest-marker"
+    >
+      <UsersThreeIcon className="size-3" aria-hidden="true" />
+      Someone else&apos;s terminal
+    </span>
+  );
 }

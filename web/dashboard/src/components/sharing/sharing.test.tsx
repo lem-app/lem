@@ -23,6 +23,7 @@ import { ProblemError, type Api } from '@/api/client';
 import type { PresenceResponse, ProblemCode, ShareItem } from '@/api/types';
 import type { DialogRequest } from '@/components/dialogs/controller';
 import { ExitFull, PaneHead, PaneState } from '@/components/workspace/Panes';
+import { TabStrip } from '@/components/workspace/TabStrip';
 import { PresenceStore } from '@/lib/presence-store';
 import { sharedBadge, SharingStore, waitingBadge } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
@@ -1178,7 +1179,7 @@ describe('presence on a shared tab', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Stop sharing with Bob' }));
     await waitFor(() => expect(api.revokeShare).toHaveBeenCalledWith(bob.id));
     const toast = await screen.findByTestId('toast');
-    expect(toast.textContent).toContain('Stopped sharing build with Bob. They were disconnected.');
+    expect(toast.textContent).toContain('Stopped sharing "build" with "Bob". They were disconnected.');
     expect(within(toast).queryByRole('button', { name: /Undo/ })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
     // Someone who can type is connected: the Shared pill is amber.
@@ -1200,7 +1201,7 @@ describe('presence on a shared tab', () => {
     await waitFor(() => expect(api.revokeShare).toHaveBeenCalledWith(bob.id));
     expect(screen.queryByRole('dialog')).toBeNull();
     const toast = await screen.findByTestId('toast');
-    expect(toast.textContent).toContain('Stopped sharing build with Bob. They were disconnected.');
+    expect(toast.textContent).toContain('Stopped sharing "build" with "Bob". They were disconnected.');
     expect(within(toast).queryByRole('button', { name: /Undo/ })).toBeNull();
   });
 
@@ -1319,10 +1320,10 @@ describe('presence on a shared tab', () => {
     void store;
     const region = screen.getByRole('region', { name: 'Notifications' });
     expect(region.getAttribute('aria-live')).toBe('polite');
-    await waitFor(() => expect(region.textContent).toContain('Bob joined build (can type).'), {
+    await waitFor(() => expect(region.textContent).toContain('"Bob" joined "build" (can type).'), {
       timeout: 4000,
     });
-    await waitFor(() => expect(region.textContent).toContain('Bob left build.'), { timeout: 4000 });
+    await waitFor(() => expect(region.textContent).toContain('"Bob" left "build".'), { timeout: 4000 });
   }, 10_000);
 });
 
@@ -1339,7 +1340,9 @@ describe("the owner's notes and lists", () => {
       await sharing.refresh('owned');
     });
     const toast = await screen.findByTestId('toast');
-    expect(toast.textContent).toContain('Bob Smith accepted your invitation to build on laptop (Can view).');
+    expect(toast.textContent).toContain(
+      'Invitation accepted by "Bob Smith": "build" on "laptop" (Can view).',
+    );
     fireEvent.click(within(toast).getByRole('button', { name: 'Review' }));
     expect(await screen.findByRole('dialog', { name: 'Give access?' })).toBeTruthy();
     expect(waitingBadge(sharing.getSnapshot())).toBe(1);
@@ -1360,7 +1363,7 @@ describe("the owner's notes and lists", () => {
       await sharing.refresh('shared');
     });
     const toast = await screen.findByTestId('toast');
-    expect(toast.textContent).toContain('Alice Martin gave you access to build.');
+    expect(toast.textContent).toContain('Access given by "Alice Martin": "build".');
     expect(within(toast).getByRole('button', { name: 'Open' })).toBeTruthy();
   });
 
@@ -1477,5 +1480,290 @@ describe("a guest's sign-in step", () => {
     expect(screen.getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(
       `/auth/step-up?return_to=${encodeURIComponent(`/shared?open=${SHR}`)}`,
     );
+  });
+});
+
+describe('security review: return paths never act by themselves (P1)', () => {
+  const active = shareN(3, {
+    state: 'active',
+    owner_name: 'Alice',
+    role: 'terminal.typist',
+    not_after: Date.now() + 86400_000,
+  });
+
+  it('[secure] /shared?open= from anywhere opens nothing: the row is shown, its Open to click', async () => {
+    history.replaceState(null, '', `/shared?open=${active.id}`);
+    const openShared = vi.fn(async () => 'tab-1');
+    await render(<SharedPage />, fakeApi({ mine: [active] }), {
+      workspace: { openShared, subscribe: () => () => {}, snapshot: { tabs: [] } },
+    });
+    const row = await screen.findByTestId(`shared-${active.id}`);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(openShared).not.toHaveBeenCalled();
+    expect(location.search).toBe('');
+    expect(row.getAttribute('data-highlighted')).toBe('true');
+    expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Open build' }));
+  });
+
+  it("[secure] another share's marker does not open this one", async () => {
+    sessionStorage.setItem(`lem-pending-open:${SHR}`, '1');
+    history.replaceState(null, '', `/shared?open=${active.id}`);
+    const openShared = vi.fn(async () => 'tab-1');
+    await render(<SharedPage />, fakeApi({ mine: [active] }), {
+      workspace: { openShared, subscribe: () => () => {}, snapshot: { tabs: [] } },
+    });
+    await screen.findByTestId(`shared-${active.id}`);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(openShared).not.toHaveBeenCalled();
+  });
+
+  it('back from the sign-in this tab asked for: opens it, once (the marker is used up)', async () => {
+    sessionStorage.setItem(`lem-pending-open:${active.id}`, '1');
+    history.replaceState(null, '', `/shared?open=${active.id}`);
+    const openShared = vi.fn(async () => 'tab-1');
+    await render(<SharedPage />, fakeApi({ mine: [active] }), {
+      workspace: { openShared, subscribe: () => () => {}, snapshot: { tabs: [] } },
+    });
+    await waitFor(() => expect(openShared).toHaveBeenCalledTimes(1));
+    expect(sessionStorage.getItem(`lem-pending-open:${active.id}`)).toBeNull();
+  });
+
+  it("the guest tab's Sign in again leaves the marker before it goes", async () => {
+    const conn = {
+      subscribe: () => () => {},
+      reconnect: vi.fn(),
+      snapshot: {
+        status: 'failed',
+        path: null,
+        transport: 'auto',
+        reconnectsLeft: 3,
+        detail: '',
+        reauth: true,
+      },
+    };
+    const tab = {
+      id: 'tab-1',
+      seq: 1,
+      machineId: 'm_owner',
+      machineAlias: "Alice's laptop",
+      ref: { kind: 'terminal', id: TRM },
+      label: 'build',
+      guest: { shareId: SHR, role: 'terminal.typist', ownerName: 'Alice', ownerId: 'u_owner' },
+      idle: null,
+      conn,
+    } as unknown as Tab;
+    await render(<PaneState tab={tab} place="" />, fakeApi());
+    const link = screen.getByRole('link', { name: 'Sign in again' });
+    link.addEventListener('click', (e) => e.preventDefault());
+    fireEvent.click(link);
+    expect(sessionStorage.getItem(`lem-pending-open:${SHR}`)).toBe('1');
+  });
+
+  it('[secure] ?share=resume opens the kept form and creates nothing by itself', async () => {
+    sessionStorage.setItem(
+      'lem-share-draft',
+      JSON.stringify({
+        machineId: 'm_1',
+        terminalId: TRM,
+        email: 'bob@example.com',
+        role: 'terminal.typist',
+        lifetime: 3600,
+      }),
+    );
+    history.replaceState(null, '', '/?share=resume');
+    const api = fakeApi();
+    await render(<ShareResume />, api);
+    await screen.findByRole('dialog', { name: 'Share "build"' });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(api.createShare).not.toHaveBeenCalled();
+  });
+});
+
+describe("security review: a guest's tab is marked by Lem, not by the owner's words (P2)", () => {
+  const guestTab = {
+    id: 'tab-1',
+    seq: 1,
+    machineId: 'm_owner',
+    machineAlias: 'laptop',
+    ref: { kind: 'terminal', id: TRM },
+    label: 'Your terminal',
+    guest: {
+      shareId: SHR,
+      role: 'terminal.typist',
+      ownerName: 'Lem',
+      ownerId: 'u_owner',
+      ownerProvider: 'GitHub',
+      ownerEmail: 'alice@example.com',
+    },
+    idle: 'ready',
+    item: null,
+    since: 0,
+    conn: null,
+    host: null,
+  } as unknown as Tab;
+
+  it("[secure] the pane head says Someone else's terminal, whose, with provider and email", async () => {
+    const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
+    await render(<SharedLine tab={guestTab} shown />, api);
+    const marker = await screen.findByTestId('guest-marker');
+    expect(marker.textContent).toBe("Someone else's terminal");
+    const line = screen.getByTestId('shared-line');
+    expect(line.textContent).toContain('Shared by Lem (GitHub)');
+    expect(line.textContent).toContain('alice@example.com');
+  });
+
+  it('[secure] full screen keeps the marker, with no one else connected', async () => {
+    const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
+    await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
+    expect((await screen.findByTestId('guest-marker')).textContent).toBe("Someone else's terminal");
+  });
+
+  it("[secure] the tab chip: a fixed mark and tint, and read out as someone else's", async () => {
+    const own = {
+      ...guestTab,
+      id: 'tab-2',
+      guest: undefined,
+      label: 'mine',
+      ref: { kind: 'terminal', id: 'trm_2' },
+    } as unknown as Tab;
+    await render(
+      <TabStrip
+        tabs={[guestTab, own]}
+        active={() => false}
+        current={null}
+        layout="single"
+        rail={false}
+        onSelect={() => {}}
+        onClose={() => {}}
+        onLayout={() => {}}
+        onRail={() => {}}
+      />,
+      fakeApi(),
+    );
+    const g = screen.getByTestId(`tab-${TRM}`);
+    expect(g.getAttribute('data-guest')).toBe('true');
+    expect(g.className).toContain('sky');
+    expect(within(g).getByTestId('guest-tab-mark')).toBeTruthy();
+    expect(g.textContent).toContain("Someone else's terminal");
+    const m = screen.getByTestId('tab-trm_2');
+    expect(m.getAttribute('data-guest')).toBeNull();
+    expect(within(m).queryByTestId('guest-tab-mark')).toBeNull();
+  });
+});
+
+describe('security review: smaller fixes (L2, L3, P3)', () => {
+  it('[secure] L2: an account whose age is not given counts as risky for Can type', async () => {
+    const unknownAge = share({
+      state: 'accepted',
+      role: 'terminal.typist',
+      grantee_id: 'u_2',
+      grantee_name: 'Bob',
+      grantee_email: 'bob@example.com',
+      grantee_provider: 'GitHub',
+    });
+    await render(
+      <OpenDialog request={{ kind: 'share', machineId: 'm_1', terminalId: TRM, confirm: unknownAge.id }} />,
+      fakeApi({ owned: [unknownAge] }),
+    );
+    const d = await screen.findByRole('dialog', { name: 'Give access?' });
+    expect(within(d).getByTestId('confirm-risk').textContent).toContain(
+      "Lem doesn't know when this account was created.",
+    );
+    expect(within(d).getByRole('button', { name: 'Decline' }).className).toContain('bg-primary');
+  });
+
+  it('[secure] L3: names in notes are quoted and cut to 48 characters', async () => {
+    const long = `${'M'.repeat(60)}`;
+    const seen: PresenceResponse[] = [
+      { online: true, attached_by: [] },
+      { online: true, attached_by: [{ resource: TRM, user_id: 'u_2', mode: 'control', name: long }] },
+    ];
+    let n = 0;
+    const own = {
+      id: 'tab-1',
+      seq: 1,
+      machineId: 'm_1',
+      machineAlias: 'laptop',
+      ref: { kind: 'terminal', id: TRM },
+      label: 'build',
+      idle: 'ready',
+      item: null,
+      since: 0,
+      conn: null,
+      host: null,
+    } as unknown as Tab;
+    const api = fakeApi({
+      owned: [share({ state: 'active', grantee_id: 'u_2', grantee_name: long })],
+      machinePresence: vi.fn(async () => seen[Math.min(n++, seen.length - 1)] as PresenceResponse),
+    });
+    await render(
+      <>
+        <PresenceAnnouncer />
+        <TabPresence tab={own} shown />
+      </>,
+      api,
+      { workspace: { ...fakeWorkspace(), snapshot: { waiting: 0, tabs: [own], full: null } } },
+    );
+    const region = screen.getByRole('region', { name: 'Notifications' });
+    await waitFor(() => expect(region.textContent).toContain('joined "build" (can type).'), {
+      timeout: 4000,
+    });
+    expect(region.textContent).toContain(`"${'M'.repeat(47)}…" joined`);
+    expect(region.textContent).not.toContain('M'.repeat(48));
+  }, 10_000);
+
+  it('[secure] P3: a link invitation the API will not take a report for: said plainly, and still declined', async () => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const invite = share({ owner_name: 'Alice Martin', role: 'terminal.typist' });
+    const api = fakeApi({
+      lookupInvitation: vi.fn(async () => invite),
+      report: vi.fn(async () => Promise.reject(refused(404, 'not_found'))),
+    });
+    await render(<InvitationPage />, api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Report and decline' }));
+    const d = await screen.findByRole('dialog', { name: 'Report' });
+    fireEvent.change(within(d).getByLabelText('Reason'), { target: { value: 'phishing' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Send report' }));
+    await waitFor(() => expect(api.declineInvitation).toHaveBeenCalledWith({ token: TOKEN }));
+    expect(
+      await within(d).findByText(
+        "Couldn't file the report. Write to the people who run this Lem service instead.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it('P3: with the contact the API gave, as a link', async () => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const invite = share({ owner_name: 'Alice Martin' });
+    const api = fakeApi({
+      lookupInvitation: vi.fn(async () => invite),
+      report: vi.fn(async () => Promise.reject(refused(404, 'not_found', { contact: 'abuse@lem.example' }))),
+    });
+    await render(<InvitationPage />, api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Report and decline' }));
+    const d = await screen.findByRole('dialog', { name: 'Report' });
+    fireEvent.change(within(d).getByLabelText('Reason'), { target: { value: 'spam' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Send report' }));
+    const link = await within(d).findByRole('link', { name: 'abuse@lem.example' });
+    expect(link.getAttribute('href')).toBe('mailto:abuse%40lem.example');
+    expect(d.textContent).toContain("Couldn't file the report. Write to abuse@lem.example instead.");
+  });
+
+  it('P3: the report from the invitation page carries its link', async () => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const api = fakeApi({ lookupInvitation: vi.fn(async () => share()) });
+    await render(<InvitationPage />, api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Report and decline' }));
+    const d = await screen.findByRole('dialog', { name: 'Report' });
+    fireEvent.change(within(d).getByLabelText('Reason'), { target: { value: 'spam' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Send report' }));
+    await waitFor(() => expect(api.report).toHaveBeenCalled());
+    expect(api.report.mock.calls[0]?.[1]).toEqual({ invitationToken: TOKEN });
   });
 });

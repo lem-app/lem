@@ -60,6 +60,13 @@ export function plain(s: string, max = 256): string {
   return out.length > max ? `${out.slice(0, max)}…` : out;
 }
 
+/** A name another person chose, in a note: quoted, plain, at most 48
+ * characters, so the note's own words stay Lem's. */
+export function toastName(s: string): string {
+  const p = plain(s);
+  return `"${p.length > 48 ? `${p.slice(0, 47)}…` : p}"`;
+}
+
 export const ROLE_LABEL: Record<ShareRole, string> = {
   'terminal.viewer': 'Can view',
   'terminal.typist': 'Can type',
@@ -521,4 +528,59 @@ export function readResume(search: string): Resume | null {
 /** Settings & security, at its Sharing section (every invitation). */
 export function openSharingSettings(): void {
   navigate('/settings?section=sharing');
+}
+
+/** Who a share is with, for a note: their name or address quoted, or
+ * Lem's own words for a link no one has used. */
+export function granteeQuoted(s: ShareItem): string {
+  if (s.grantee_name !== undefined) return toastName(s.grantee_name);
+  if (s.email !== undefined) return toastName(s.email);
+  return granteeName(s);
+}
+
+/** A guest's sign-in step, in this tab: which share to open when the
+ * step-up comes back to /shared?open=. Without it, ?open= only shows the
+ * share (any page can link there). */
+const PENDING_OPEN = 'lem-pending-open:';
+
+export function markPendingOpen(store: Pick<Storage, 'setItem'> | null, shareId: string): void {
+  try {
+    store?.setItem(PENDING_OPEN + shareId, '1');
+  } catch {
+    // Without storage, the user opens it again by hand.
+  }
+}
+
+/** Whether this tab asked to open the share; the marker is used up. */
+export function takePendingOpen(
+  store: Pick<Storage, 'getItem' | 'removeItem'> | null,
+  shareId: string,
+): boolean {
+  try {
+    const key = PENDING_OPEN + shareId;
+    const asked = store?.getItem(key) === '1';
+    store?.removeItem(key);
+    return asked;
+  } catch {
+    return false;
+  }
+}
+
+/** A sign-out forgets what this tab kept for sharing: the share being
+ * made, the open markers and, unless the user is switching accounts for
+ * it (signOutTo the invitation), the invitation's link. */
+export function forgetOnSignOut(store: Storage | null, keepInvitation: boolean): void {
+  try {
+    if (store === null) return;
+    store.removeItem(DRAFT_KEY);
+    if (!keepInvitation) store.removeItem(TOKEN_KEY);
+    const marks: string[] = [];
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k?.startsWith(PENDING_OPEN)) marks.push(k);
+    }
+    for (const k of marks) store.removeItem(k);
+  } catch {
+    // Nothing kept.
+  }
 }

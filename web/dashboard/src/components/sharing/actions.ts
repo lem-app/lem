@@ -23,7 +23,7 @@
 import { useLem } from '@/app-context';
 import type { ShareItem } from '@/api/types';
 import { useSharing, useSharingStore } from '@/lib/share-store';
-import { failText, granteeName, terminalName } from '@/lib/sharing';
+import { failText, granteeQuoted, terminalName, toastName } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
 
 /** The owner's active shares of one terminal. */
@@ -41,14 +41,14 @@ export function useStopSharing(): (s: ShareItem) => Promise<boolean> {
   const store = useSharingStore();
   const toast = useToast();
   return async (s) => {
-    const who = granteeName(s);
+    const who = granteeQuoted(s);
     try {
       await api.revokeShare(s.id);
     } catch (e) {
       toast({ text: `Couldn't stop sharing with ${who}. ${failText(e)}`, tone: 'warning' });
       return false;
     }
-    toast({ text: `Stopped sharing ${terminalName(s)} with ${who}. They were disconnected.` });
+    toast({ text: `Stopped sharing ${toastName(terminalName(s))} with ${who}. They were disconnected.` });
     void store?.refresh('owned');
     return true;
   };

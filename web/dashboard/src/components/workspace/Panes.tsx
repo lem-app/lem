@@ -50,7 +50,7 @@ import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useSharing } from '@/lib/share-store';
-import { granteeName, plain } from '@/lib/sharing';
+import { granteeName, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, type TabStatus } from './conn';
@@ -355,7 +355,11 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
           again
         ) : s.reauth === true && tab.guest !== undefined ? (
           <Button size="sm" className="max-md:h-11" asChild>
-            <a href={stepUpUrl(`/shared?open=${encodeURIComponent(tab.guest.shareId)}`)}>
+            <a
+              href={stepUpUrl(`/shared?open=${encodeURIComponent(tab.guest.shareId)}`)}
+              // This tab asked: the way back may open it (SharedPage).
+              onClick={() => tab.guest !== undefined && markPendingOpen(tabStorage(), tab.guest.shareId)}
+            >
               <SignInIcon aria-hidden="true" />
               Sign in again
             </a>

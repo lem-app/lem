@@ -21,7 +21,7 @@
  * against the wire schema (api/wire.ts).
  */
 
-import { decodeHttp, encodeHttp } from './wire';
+import { decodeHttp, encodeHttp, reportTokenField, SCHEMA } from './wire';
 import type {
   ConnectionCreateRequest,
   ConnectionCreateResponse,
@@ -116,8 +116,9 @@ export interface Api {
   machinePresence(machineId: string): Promise<PresenceResponse>;
   /** Who is attached to a terminal shared with the user now. */
   sharedPresence(shareId: string): Promise<PresenceResponse>;
-  /** POST /v1/reports: the report's ID. */
-  report(req: ReportCreateRequest): Promise<string>;
+  /** POST /v1/reports: the report's ID. From the invitation page, the
+   * link's token goes along once the contract takes it (reportTokenField). */
+  report(req: ReportCreateRequest, from?: { invitationToken?: string }): Promise<string>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -444,11 +445,13 @@ export class HttpApi implements Api {
     );
   }
 
-  async report(req: ReportCreateRequest): Promise<string> {
+  async report(req: ReportCreateRequest, from?: { invitationToken?: string }): Promise<string> {
+    const field = from?.invitationToken === undefined ? null : reportTokenField(SCHEMA);
+    const value = field === null ? req : { ...req, [field]: from?.invitationToken };
     return must(
       await this.call('POST', '/v1/reports', 'report.create.response', 201, {
         name: 'report.create.request',
-        value: req,
+        value,
       }),
     ).id;
   }

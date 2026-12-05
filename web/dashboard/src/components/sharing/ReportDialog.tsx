@@ -59,7 +59,19 @@ import { Text, useStepFocus } from './bits';
 
 const MAX_TEXT = 4000;
 
-type Refused = { contact: string | null } | { text: string };
+/** Why a report did not go: too many (rate_limited), not taken for a link
+ * invitation (not_found: the invitee is not a party until the API takes
+ * the link as proof), or another failure. */
+type Refused =
+  | { busy: true; contact: string | null }
+  | { unfiled: true; contact: string | null }
+  | { text: string };
+
+/** An invitation by link the user has not accepted: the API does not take
+ * a report for it yet (the user is no party to it). */
+function linkInvitation(share: ShareItem, side: 'owner' | 'grantee'): boolean {
+  return side === 'grantee' && share.state === 'invited' && share.email === undefined;
+}
 
 /** What the report can also do to the share, and what that is called. */
 export interface Also {
@@ -144,12 +156,21 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
     setBusy(true);
     setRefused(null);
     try {
-      await api.report({ share_id: share.id, reason, ...(text.trim() === '' ? {} : { text }) });
+      const req = { share_id: share.id, reason, ...(text.trim() === '' ? {} : { text }) };
+      await (request.token !== undefined
+        ? api.report(req, { invitationToken: request.token })
+        : api.report(req));
       if (live.current) setSent(true);
     } catch (err) {
       if (live.current) {
         if (err instanceof ProblemError && err.problem.code === 'rate_limited')
-          setRefused({ contact: err.problem.contact ?? null });
+          setRefused({ busy: true, contact: err.problem.contact ?? null });
+        else if (
+          err instanceof ProblemError &&
+          err.problem.code === 'not_found' &&
+          linkInvitation(share, side)
+        )
+          setRefused({ unfiled: true, contact: err.problem.contact ?? null });
         else setRefused({ text: failText(err) });
       }
     }
@@ -183,7 +204,12 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
               {sent ? (
                 <Alert variant="success">Report sent.</Alert>
               ) : (
-                refused !== null && <RefusedNote refused={refused} prefix="Your report was not sent." />
+                refused !== null && (
+                  <RefusedNote
+                    refused={refused}
+                    prefix={'unfiled' in refused ? undefined : 'Your report was not sent.'}
+                  />
+                )
               )}
               {ended?.ok === true && also !== null && <Alert variant="success">{also.done}</Alert>}
               {ended?.ok === false && <Alert variant="destructive">{ended.text}</Alert>}
@@ -281,6 +307,27 @@ function RefusedNote({ refused, prefix }: { refused: Refused; prefix?: string })
       </Alert>
     );
   const href = refused.contact === null ? null : mailtoHref(refused.contact);
+  if ('unfiled' in refused)
+    return (
+      <Alert variant="destructive">
+        Couldn&apos;t file the report.{' '}
+        {refused.contact !== null && href !== null ? (
+          <>
+            Write to{' '}
+            <a href={href} className="font-medium underline underline-offset-4">
+              {plain(refused.contact)}
+            </a>{' '}
+            instead.
+          </>
+        ) : refused.contact !== null ? (
+          <>
+            Write to <Text value={refused.contact} className="font-medium" /> instead.
+          </>
+        ) : (
+          'Write to the people who run this Lem service instead.'
+        )}
+      </Alert>
+    );
   return (
     <Alert variant="destructive">
       {prefix !== undefined && `${prefix} `}
