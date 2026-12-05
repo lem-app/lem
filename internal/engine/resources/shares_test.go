@@ -449,7 +449,7 @@ func TestPresence(t *testing.T) {
 	}
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		for _, m := range rec.seen() {
-			if m == "Lem: A (Guest) joined (viewing)" {
+			if m == `Lem: "A (Guest)" joined (viewing)` {
 				return true
 			}
 		}
@@ -467,7 +467,7 @@ func TestPresence(t *testing.T) {
 	}
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		for _, m := range rec.seen() {
-			if m == "Lem: A (Guest) left" {
+			if m == `Lem: "A (Guest)" left` {
 				return true
 			}
 		}
@@ -549,69 +549,95 @@ func TestS06ViewerAloneKeepsWindowSize(t *testing.T) {
 	}
 }
 
-// Review finding 2 (#190): guests cannot lock the owner out of the
-// attachment cap. One guest connection holds at most MaxGuestStreams
-// terminal streams; all guests together at most MaxAttachments less
-// OwnerReserve; the owner can still attach.
+// listKeysRunner counts list-keys calls (the view attachment's tmux work).
+type listKeysRunner struct {
+	tmux.Runner
+	n atomic.Int32
+}
+
+func (r *listKeysRunner) Run(ctx context.Context, args ...string) (string, error) {
+	if len(args) > 0 && args[0] == "list-keys" {
+		r.n.Add(1)
+	}
+	return r.Runner.Run(ctx, args...)
+}
+
+// Review finding 2 (#190) and its second review: guests cannot lock the
+// owner out of the attachment cap. One guest, however many connections,
+// holds at most MaxGuestStreams attachments of a terminal; all guests
+// together at most MaxAttachments less OwnerReserve; the owner can still
+// attach. A refused SYN runs no tmux work (no list-keys).
 func TestGuestsCannotLockOutOwner(t *testing.T) {
 	e := newEnv(t)
+	rec := &listKeysRunner{Runner: e.runner}
+	e.runner = rec
+	e.restart()
+	e.m.hooks.noViewGuard = true // its list-keys would be counted too
 	id := e.createTerminal("t")
-	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
-		t.Fatal("share.grant")
+	people := []string{shrA, shrB, "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC", "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SD"}
+	person := func(i int) protocol.Principal {
+		p := guest
+		p.Subject = fmt.Sprintf("u_guest%d", i)
+		return p
 	}
-	open := func(l *fakeLease) (*attach.Stream, error) {
-		s, err := e.m.openTerminal(context.Background(), l, trm(id), provider.AttachView, 80, 24)
+	for i, shr := range people {
+		if e.grantShare(shr, id, person(i).Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
+			t.Fatal("share.grant")
+		}
+	}
+	// open opens a view attachment for person i on a new connection.
+	open := func(i int) (*attach.Stream, error) {
+		s, err := e.m.openTerminal(context.Background(), e.guestLease(person(i), people[i], trm(id), protocol.ActTerminalView), trm(id), provider.AttachView, 80, 24)
 		if err == nil {
 			t.Cleanup(func() { _ = s.Close() })
 			go func() { _, _ = drain(s) }()
 		}
 		return s, err
 	}
-	lease := func() *fakeLease { return e.guestLease(guest, shrA, trm(id), protocol.ActTerminalView) }
-	l1 := lease()
+	refused := func(i int, what string) {
+		t.Helper()
+		before := rec.n.Load()
+		if _, err := open(i); resource.CodeOf(err) != resource.ErrUnavailable {
+			t.Fatalf("SECURE: %s: %v", what, err)
+		}
+		if n := rec.n.Load(); n != before {
+			t.Errorf("a refused SYN ran tmux's list-keys (%d times)", n-before)
+		}
+	}
 	var first *attach.Stream
-	for i := range MaxGuestStreams {
-		s, err := open(l1)
+	for c := range MaxGuestStreams {
+		s, err := open(0)
 		if err != nil {
-			t.Fatalf("guest stream %d: %v", i, err)
+			t.Fatalf("guest 0, connection %d: %v", c, err)
 		}
 		if first == nil {
 			first = s
 		}
 	}
-	if _, err := open(l1); resource.CodeOf(err) != resource.ErrUnavailable {
-		t.Fatalf("SECURE: a guest connection's stream %d: %v", MaxGuestStreams+1, err)
-	}
+	refused(0, "one guest's third attachment, on a third connection")
 	guests := MaxGuestStreams
-	for guests < e.m.cfg.MaxAttachments-OwnerReserve {
-		l := lease()
+	for i := 1; guests < e.m.cfg.MaxAttachments-OwnerReserve; i++ {
 		for range MaxGuestStreams {
-			if guests == e.m.cfg.MaxAttachments-OwnerReserve {
-				break
-			}
-			if _, err := open(l); err != nil {
-				t.Fatalf("guest stream %d: %v", guests, err)
+			if _, err := open(i); err != nil {
+				t.Fatalf("guest %d: %v", i, err)
 			}
 			guests++
 		}
 	}
-	if _, err := open(lease()); resource.CodeOf(err) != resource.ErrUnavailable {
-		t.Fatalf("SECURE: guests took more than MaxAttachments - OwnerReserve: %v", err)
-	}
+	refused(len(people)-1, "guests took more than MaxAttachments - OwnerReserve")
 	for range OwnerReserve {
 		s, _ := e.attach(id) // fails the test if refused
 		t.Cleanup(func() { _ = s.Close() })
 		go func() { _, _ = drain(s) }()
 	}
-	// A closed stream gives its connection its slot back.
+	// A closed attachment gives its person the slot back.
 	_ = first.Close()
 	_, _ = drain(first)
-	if !tmuxtest.Eventually(5*time.Second, func() bool {
-		e.m.attMu.Lock()
-		defer e.m.attMu.Unlock()
-		return e.m.guestStreams[l1] == MaxGuestStreams-1
-	}) {
-		t.Fatal("the closed stream was not released")
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return !e.m.capped(id, presence{sub: person(0).Subject, guest: true}) }) {
+		t.Fatal("the closed attachment was not released")
+	}
+	if _, err := open(0); err != nil {
+		t.Fatalf("guest 0 after a release: %v", err)
 	}
 }
 

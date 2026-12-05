@@ -85,6 +85,7 @@ type Stream struct {
 	// cols, rows: the PTY's size at open (Size).
 	cols, rows uint16
 	// input is told of each input before it is written (SetInput), or nil.
+	// Never called for a view attachment: Write returns first.
 	input func(p []byte)
 
 	closeOnce sync.Once
@@ -217,6 +218,15 @@ func (st *Stream) Close() error {
 		st.h.Close()
 	})
 	return nil
+}
+
+// End is Close with a last line: what the attachment's output still holds
+// unread, then last, is read before io.EOF, so the frame shows why the
+// attachment ended. Safe to call with Close, more than once and
+// concurrently; only the first End or Close decides what is read.
+func (st *Stream) End(last string) error {
+	st.s.end([]byte(last))
+	return st.Close()
 }
 
 // Done is closed when the attach client has exited, or when Close has
@@ -393,12 +403,23 @@ func (m *memStream) isClosed() bool {
 	return m.closed || m.fin
 }
 
-func (m *memStream) close() {
+func (m *memStream) close() { m.end(nil) }
+
+// end closes the stream. With last, the output not yet read is kept and
+// last added to it, for read to return before io.EOF; without, it is
+// dropped. Only the first end (or close) changes anything.
+func (m *memStream) end(last []byte) {
 	m.mu.Lock()
-	m.closed = true
-	m.buf = nil
-	m.held = nil
-	m.cond.Broadcast()
+	if !m.closed {
+		m.closed = true
+		m.held = nil
+		if last == nil {
+			m.buf = nil
+		} else {
+			m.buf = append(m.buf, last...)
+		}
+		m.cond.Broadcast()
+	}
 	m.mu.Unlock()
 	m.once.Do(func() { close(m.done) })
 }
