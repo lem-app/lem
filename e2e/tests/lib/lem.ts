@@ -191,9 +191,16 @@ export function permitRequests(page: Page): number[] {
 export const PROVIDERS = { idp: 'Sign in with Test IdP', github: 'Sign in with GitHub (fake)' } as const;
 export type ProviderName = keyof typeof PROVIDERS;
 
+/** The fake OIDC issuer's people (e2e/compose.yaml), each on the allowlist
+ * (scripts/e2e.sh): alice owns the machines; bob is the person sharing
+ * tests invite; dave is a stranger to every share; erin claims bob's
+ * address unverified, so no invitation to it is hers. (carol is never
+ * allowed in.) Three signed in at once: lib/people.ts. */
+export type Person = 'alice' | 'bob' | 'dave' | 'erin';
+
 /** Signs in through the dashboard's sign-in button for a provider and that
- * fake's chooser (alice and bob at the OIDC issuer, alice-gh at GitHub). */
-export async function signIn(page: Page, who: 'alice' | 'bob' | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
+ * fake's chooser (a Person at the OIDC issuer, alice-gh at GitHub). */
+export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
   // The workspace is the control plane's, per user, across browsers: each
   // test starts from an empty one (as each starts from a fresh browser), so
   // what an earlier test left open is not restored here. Once per test (an

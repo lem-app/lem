@@ -239,6 +239,9 @@ type ConnOpts struct {
 	Transport  string // "auto" (default) or "relay"
 	RelayOnly  bool   // the browser itself gathers relay candidates only
 	NoVerifyHP bool   // skip the host-proof check (an attacker would)
+	// ShareID makes it a guest connection under that share (ADR-0010
+	// §6.4): the grantee's, to the owner's terminal.
+	ShareID string
 }
 
 // Conn is one connection: what a resource frame holds (its certificate,
@@ -290,15 +293,22 @@ func newCert() (webrtc.Certificate, []byte, error) {
 // a page built for b.UserID (a placeholder when never signed in: the
 // session check refuses it before the body is read).
 func (b *Browser) CreateConnection(machineID, resource, transport string, fp protocol.Fingerprint) (int, string, wire.ConnectionCreateResponse) {
+	st, p, out := b.CreateGuestConnection(machineID, resource, transport, "", fp)
+	return st, p.Code, out
+}
+
+// CreateGuestConnection is CreateConnection under a share (shareID "": the
+// owner's own connection).
+func (b *Browser) CreateGuestConnection(machineID, resource, transport, shareID string, fp protocol.Fingerprint) (int, wire.Problem, wire.ConnectionCreateResponse) {
 	var out wire.ConnectionCreateResponse
 	user := b.UserID
 	if user == "" {
 		user = "u_signed_out"
 	}
-	st, code := b.API(http.MethodPost, "/v1/connections", &wire.ConnectionCreateRequest{
-		UserID: user, MachineID: machineID, Resource: resource, FPB: fp.X5tS256(), Transport: transport,
+	st, p := b.APIProblem(http.MethodPost, "/v1/connections", &wire.ConnectionCreateRequest{
+		UserID: user, MachineID: machineID, Resource: resource, FPB: fp.X5tS256(), Transport: transport, ShareID: shareID,
 	}, "connection.create.response", &out)
-	return st, code, out
+	return st, p, out
 }
 
 // Connect opens a connection to one resource and runs it to an admitted
@@ -313,10 +323,59 @@ func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) 
 		return nil, err
 	}
 	fp := protocol.CertificateFingerprint(der)
-	st, code, created := s.b.CreateConnection(machineID, resource, o.Transport, fp)
+	st, p, created := s.b.CreateGuestConnection(machineID, resource, o.Transport, o.ShareID, fp)
 	if st != http.StatusCreated {
-		return nil, fmt.Errorf("POST /v1/connections: %d %s", st, code)
+		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
 	}
+	return s.open(machineID, created, cert, fp, o)
+}
+
+// CreateError is a refused POST /v1/connections; Limit names the limit a
+// limit_reached hit.
+type CreateError struct {
+	Status      int
+	Code, Limit string
+}
+
+func (e *CreateError) Error() string {
+	return fmt.Sprintf("POST /v1/connections: %d %s %s", e.Status, e.Code, e.Limit)
+}
+
+// Minted is a permit requested (POST /v1/connections) for a connection
+// opened later with OpenMinted, or never.
+type Minted struct {
+	Created wire.ConnectionCreateResponse
+	cert    webrtc.Certificate
+	fp      protocol.Fingerprint
+}
+
+// Mint requests a permit for a fresh certificate and opens nothing.
+func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
+	if o.Transport == "" {
+		o.Transport = "auto"
+	}
+	cert, der, err := newCert()
+	if err != nil {
+		return nil, err
+	}
+	fp := protocol.CertificateFingerprint(der)
+	st, p, created := s.b.CreateGuestConnection(machineID, resource, o.Transport, o.ShareID, fp)
+	if st != http.StatusCreated {
+		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
+	}
+	return &Minted{Created: created, cert: cert, fp: fp}, nil
+}
+
+// OpenMinted runs a minted permit's connection, as Connect does after its
+// request.
+func (s *Signal) OpenMinted(machineID string, m *Minted, o ConnOpts) (*Conn, error) {
+	if o.Transport == "" {
+		o.Transport = "auto"
+	}
+	return s.open(machineID, m.Created, m.cert, m.fp, o)
+}
+
+func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
 	conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}}
 	for _, is := range created.ICEServers {
 		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: is.URLs, Username: is.Username, Credential: is.Credential})

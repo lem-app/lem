@@ -185,6 +185,11 @@ services:
     volumes: [ "certs:/certs:ro", "logs:/logs:ro" ]
     depends_on: { coturn: { condition: service_started }, edge: { condition: service_started }, control: { condition: service_started } }
 
+  # The users: alice owns the machines; bob is the grantee of her shares
+  # and dave a stranger to them (ADR-0010, probe_sharing_test.go); carol has
+  # no allowlist entry (signup.spec.ts); erin is admitted by subject and
+  # claims bob's address unverified, which no invitation bound to it may
+  # accept.
   idp:
     <<: *common
     build: { <<: *image, target: fakeoidc }
@@ -196,7 +201,9 @@ services:
       FAKE_OIDC_USERS: >-
         [{"sub":"alice","email":"alice@lem.test","email_verified":true,"name":"Alice"},
          {"sub":"bob","email":"bob@lem.test","email_verified":true,"name":"Bob"},
-         {"sub":"carol","email":"carol@lem.test","email_verified":true,"name":"Carol"}]
+         {"sub":"carol","email":"carol@lem.test","email_verified":true,"name":"Carol"},
+         {"sub":"dave","email":"dave@lem.test","email_verified":true,"name":"Dave"},
+         {"sub":"erin","email":"bob@lem.test","email_verified":false,"name":"Erin"}]
     networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
   # The fake GitHub (ADR-0007): the same binary in its github mode, at

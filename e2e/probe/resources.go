@@ -64,13 +64,37 @@ func AppDelete(id string) *wire.AppDelete {
 // Terminal is one attachment, framed as term.js frames it.
 type Terminal struct {
 	*Stream
-	out bytes.Buffer
-	fin []byte
+	out  bytes.Buffer
+	fin  []byte
+	hist []wire.HistoryAnswer
+	// SYN is the host's SYN reply: what the engine takes on this stream
+	// (scroll, history, copy) and, on a view stream, the size it opened at.
+	SYN SynReply
+}
+
+// SynReply is a terminal's SYN reply (internal/engine/host synReply).
+type SynReply struct {
+	Scroll  bool   `json:"scroll"`
+	History bool   `json:"history"`
+	Copy    bool   `json:"copy"`
+	Cols    uint16 `json:"cols"`
+	Rows    uint16 `json:"rows"`
 }
 
 // OpenTerminal attaches to a terminal and waits for the host's SYN.
 func (c *Conn) OpenTerminal(id string, cols, rows int) (*Terminal, error) {
-	st := c.Open(map[string]any{"type": "terminal", "resource": id, "mode": "control", "cols": cols, "rows": rows}, false)
+	return c.OpenTerminalSYN(map[string]any{"type": "terminal", "resource": id, "mode": "control", "cols": cols, "rows": rows})
+}
+
+// OpenTerminalMode attaches in mode ("control" or "view").
+func (c *Conn) OpenTerminalMode(id, mode string, cols, rows int) (*Terminal, error) {
+	return c.OpenTerminalSYN(map[string]any{"type": "terminal", "resource": id, "mode": mode, "cols": cols, "rows": rows})
+}
+
+// OpenTerminalSYN attaches with the SYN given and waits for the host's
+// SYN (or its reset, a *ResetError).
+func (c *Conn) OpenTerminalSYN(syn map[string]any) (*Terminal, error) {
+	st := c.Open(syn, false)
 	f, err := st.Next(20 * time.Second)
 	if err != nil {
 		return nil, err
@@ -78,7 +102,61 @@ func (c *Conn) OpenTerminal(id string, cols, rows int) (*Terminal, error) {
 	if !f.IsSYN() {
 		return nil, fmt.Errorf("first frame flags %d", f.Flags)
 	}
-	return &Terminal{Stream: st}, nil
+	t := &Terminal{Stream: st}
+	if len(f.Payload) > 0 {
+		if err := json.Unmarshal(f.Payload, &t.SYN); err != nil {
+			return nil, fmt.Errorf("SYN reply %q: %w", f.Payload, err)
+		}
+	}
+	return t, nil
+}
+
+// Output is everything the terminal has shown on this stream so far.
+func (t *Terminal) Output() string { return t.out.String() }
+
+// take files one frame: output (tags 1, 2), a history answer (tag 6), or
+// the host's FIN.
+func (t *Terminal) take(f swsp.Frame) {
+	if len(f.Payload) > 0 && !f.IsSYN() {
+		switch f.Payload[0] {
+		case 1, 2:
+			t.out.Write(f.Payload[1:])
+		case wire.TagHistory:
+			if a, err := wire.DecodeHistoryAnswer(f.Payload); err == nil {
+				t.hist = append(t.hist, a)
+			}
+		}
+	}
+	if f.IsFIN() {
+		t.fin = f.Payload
+	}
+}
+
+// History asks for the newest lines of a new snapshot of the pane's
+// history and screen (tag 6, open) and returns the answer, reading the
+// output that arrives meanwhile. The host answers a stream's requests in
+// order, after every frame sent before them on the stream.
+func (t *Terminal) History(lines uint16, d time.Duration) (wire.HistoryAnswer, error) {
+	n := len(t.hist)
+	if err := t.Send(swsp.FlagDAT, wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: lines})); err != nil {
+		return wire.HistoryAnswer{}, err
+	}
+	deadline := time.Now().Add(d)
+	for len(t.hist) == n {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return wire.HistoryAnswer{}, errors.New("no history answer")
+		}
+		f, err := t.Next(left)
+		if err != nil {
+			return wire.HistoryAnswer{}, err
+		}
+		t.take(f)
+		if f.IsFIN() && len(t.hist) == n {
+			return wire.HistoryAnswer{}, errors.New("the attachment ended")
+		}
+	}
+	return t.hist[n], nil
 }
 
 // Type sends input.
@@ -97,24 +175,25 @@ func (t *Terminal) Detach() error { return t.Send(swsp.FlagFIN, nil) }
 
 // Expect reads output until it contains want; it returns all output read.
 func (t *Terminal) Expect(want string, d time.Duration) (string, error) {
+	return t.Until(fmt.Sprintf("%q", want), d, func(out string) bool { return strings.Contains(out, want) })
+}
+
+// Until reads output until cond holds of all of it; it returns all output
+// read.
+func (t *Terminal) Until(what string, d time.Duration, cond func(string) bool) (string, error) {
 	deadline := time.Now().Add(d)
-	for !strings.Contains(t.out.String(), want) {
+	for !cond(t.out.String()) {
 		left := time.Until(deadline)
 		if left <= 0 {
-			return t.out.String(), fmt.Errorf("output never contained %q", want)
+			return t.out.String(), fmt.Errorf("output never showed %s", what)
 		}
 		f, err := t.Next(left)
 		if err != nil {
 			return t.out.String(), err
 		}
-		if len(f.Payload) > 0 && (f.Payload[0] == 1 || f.Payload[0] == 2) && !f.IsSYN() {
-			t.out.Write(f.Payload[1:])
-		}
-		if f.IsFIN() {
-			t.fin = f.Payload
-			if !strings.Contains(t.out.String(), want) {
-				return t.out.String(), errors.New("the attachment ended")
-			}
+		t.take(f)
+		if f.IsFIN() && !cond(t.out.String()) {
+			return t.out.String(), errors.New("the attachment ended")
 		}
 	}
 	return t.out.String(), nil
