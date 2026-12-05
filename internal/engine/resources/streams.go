@@ -138,6 +138,11 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	}
 	if tc, ok := m.terminals.(provider.TerminalCopies); ok {
 		s.SetCopies(tc.CopiesSupported(ctx), copies)
+		if s.WantsCopies() {
+			// The watch reads the panes around this attachment's input.
+			id := ref.ID
+			s.SetInput(func(p []byte) { m.copyInput(id, p) })
+		}
 	}
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {
