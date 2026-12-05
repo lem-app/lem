@@ -60,3 +60,13 @@ func (h *Hub) SlowUpgrades(d time.Duration) {
 	f := func() { time.Sleep(d) }
 	h.afterUpgrade.Store(&f)
 }
+
+// BeforeActivate runs f in each confirm after the engine granted and
+// before the share is activated, where another confirm's activation could
+// land.
+func (h *Hub) BeforeActivate(f func(shareID string)) { h.beforeActivate.Store(&f) }
+
+// GuestMinted runs f in each guest connection's creation after its permit
+// is minted and before the connection is recorded, where a revocation of
+// the share could land.
+func (h *Hub) GuestMinted(f func()) { h.guestMinted.Store(&f) }

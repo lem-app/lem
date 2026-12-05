@@ -189,28 +189,41 @@ func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) 
 }
 
 // SetReportHold places (held true) or lifts the operator's legal hold on
-// a report, and reports whether that changed anything. ErrNotFound if
-// there is no such report.
-func (d *DB) SetReportHold(ctx context.Context, id string, held bool) (changed bool, err error) {
-	res, err := d.db.ExecContext(ctx, `UPDATE reports SET held = ? WHERE id = ? AND held <> ?`, held, id, held)
+// a report, and reports whether that changed anything. A change records
+// report.held (Reason "on=<id>" or "off=<id>") at now in the same
+// transaction; no change records nothing. ErrNotFound if there is no
+// such report.
+func (d *DB) SetReportHold(ctx context.Context, id string, held bool, now time.Time) (changed bool, err error) {
+	err = d.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE reports SET held = ? WHERE id = ? AND held <> ?`, held, id, held)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			changed = true
+			v := "off"
+			if held {
+				v = "on"
+			}
+			return insertAudit(ctx, tx, now, audit.Event{Type: audit.ReportHeld, Reason: v + "=" + id})
+		}
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM reports WHERE id = ?`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 	if err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if n == 1 {
-		return true, nil
-	}
-	var exists int
-	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM reports WHERE id = ?`, id).Scan(&exists); err != nil {
-		return false, err
-	}
-	if exists == 0 {
-		return false, ErrNotFound
-	}
-	return false, nil
+	return changed, nil
 }
 
 func scanReports(rows *sql.Rows) ([]Report, error) {

@@ -549,13 +549,22 @@ type ShareListResponse struct {
 	Shares []ShareView `json:"shares"`
 }
 
-// SharedListResponse is GET /v1/shared: Shared with me.
+// SharedListResponse is GET /v1/shared: Shared with me. InvitationsTotal
+// is how many invitations are addressed to the user's email, of which
+// Shares holds at most 20 (and at most 3 of any one owner).
 type SharedListResponse struct {
-	Shares []ShareView `json:"shares"`
+	Shares           []ShareView `json:"shares"`
+	InvitationsTotal int64       `json:"invitations_total"`
 }
 
-// ShareConfirmRequest is the empty body of POST /v1/shares/{id}/confirm.
-type ShareConfirmRequest struct{}
+// ShareConfirmRequest is POST /v1/shares/{id}/confirm: what the owner's
+// screen showed, which the share must still be (ADR-0010 §5.2): the
+// account that accepted, the role and the lifetime in seconds.
+type ShareConfirmRequest struct {
+	GranteeID string `json:"grantee_id"`
+	Role      string `json:"role"`
+	Lifetime  int64  `json:"lifetime"`
+}
 
 // ShareRevokeRequest is the empty body of POST /v1/shares/{id}/revoke.
 type ShareRevokeRequest struct{}
@@ -570,12 +579,14 @@ type InvitationRequest struct {
 	ShareID string `json:"share_id,omitempty"`
 }
 
-// PresenceItem is one attachment to a terminal: who, and how.
+// PresenceItem is one attachment to a terminal: who, and how. UserID and
+// Name are absent for an attachment the CP cannot name: a user who is
+// neither the owner nor the grantee of an active share of that terminal.
 type PresenceItem struct {
 	Resource string `json:"resource"`
-	UserID   string `json:"user_id"`
+	UserID   string `json:"user_id,omitempty"`
 	Mode     string `json:"mode"`
-	Name     string `json:"name"`
+	Name     string `json:"name,omitempty"`
 }
 
 // PresenceResponse is who is attached to a machine's terminals now.
