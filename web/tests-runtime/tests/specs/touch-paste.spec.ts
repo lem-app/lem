@@ -17,8 +17,8 @@
 // press opens the bar, with Paste (and Copy, over text); Paste is an
 // editable field that has the focus, so the system's own menu opens on it
 // and its Paste arrives as a paste event, into the one paste sink. Run at an
-// iPhone's and an iPad's size and scale, with touch (the frame reads no user
-// agent string), on Chromium and (by default) WebKit.
+// iPhone's and an iPad's size and scale, with touch (the frame does not
+// sniff the browser), on Chromium and (by default) WebKit.
 //
 // What this cannot show: the system's menu itself. The harness's browsers
 // draw no iOS callout or Android toolbar and raise no on-screen keyboard;
