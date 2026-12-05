@@ -659,6 +659,9 @@ type MeResponse struct {
 	// (vX.Y.Z), whose engine is therefore released: the dashboard compares
 	// machines' engine versions with it. Absent for any other build.
 	LatestEngineVersion string `json:"latest_engine_version,omitempty"`
+	// Sharing is true when sharing between users is on (ADR-0010):
+	// the sharing routes exist. Absent when it is off.
+	Sharing bool `json:"sharing,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
@@ -797,6 +800,10 @@ type Problem struct {
 	// Contact is the deployment's abuse mailbox, on a report a limit
 	// turned away only (POST /v1/reports, rate_limited).
 	Contact string `json:"contact,omitempty"`
+	// Limit names which limit a limit_reached refusal hit (the
+	// entitlements' key, or guest_connections_per_person); absent on
+	// every other problem.
+	Limit string `json:"limit,omitempty"`
 }
 
 // ---- frame postMessage (dashboard <-> resource frame) ----

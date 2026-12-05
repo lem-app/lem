@@ -69,6 +69,14 @@ func (h *Hub) limits(ctx context.Context, userID string) (entitlements.Entitleme
 	return h.ents.For(ctx, userID)
 }
 
+// The limits limit_reached names beyond the store's (problem limit): the
+// entitlements' keys, and the per-person guest connection rule.
+const (
+	LimitActiveShares              = "shares"
+	LimitGuestConnections          = "guest_connections"
+	LimitGuestConnectionsPerPerson = "guest_connections_per_person"
+)
+
 // over reports whether n already uses up limit.
 func over(limit, n int64) bool { return limit != entitlements.Unlimited && n >= limit }
 
@@ -288,7 +296,14 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 		Lifetime: life, InviteEmail: email, CreatedAt: now}, token.Hash(tok), lim, h.from(r, p))
 	switch {
 	case errors.Is(err, store.ErrLimitReached):
-		httpx.Problem(w, "limit_reached")
+		// The owner's own limits: naming one tells them nothing of anyone
+		// else.
+		var le *store.LimitError
+		if errors.As(err, &le) {
+			httpx.LimitReached(w, le.Limit)
+		} else {
+			httpx.Problem(w, "limit_reached")
+		}
 		return
 	case errors.Is(err, store.ErrNotFound):
 		httpx.NotFound(w)
@@ -396,13 +411,13 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return
 	}
 	if over(e.ActiveShares, n) {
-		httpx.Problem(w, "limit_reached")
+		httpx.LimitReached(w, LimitActiveShares)
 		return
 	}
 	act, err := h.grantShare(ctx, p, t, s, grantee, h.from(r, p))
 	var refused *grantRefused
 	switch {
-	case errors.Is(err, errOffline), errors.Is(err, errGrantTimeout):
+	case errors.Is(err, errOffline), errors.Is(err, errGrantTimeout), errors.Is(err, errActivateUnsettled):
 		httpx.Problem(w, "unavailable")
 		return
 	case errors.Is(err, errConfirmInFlight):
@@ -833,8 +848,16 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Internal(w, r, err)
 		return
 	}
-	if over(e.GuestConnections, h.guestConnections(req.MachineID, req.Resource, wall)) {
-		httpx.Problem(w, "limit_reached")
+	// The grantee's own connections first: naming that limit is about
+	// them. The terminal's, the owner's, tells them only that it is in
+	// use, which presence shows them anyway.
+	all, own := h.guestConnections(req.MachineID, req.Resource, p.User.ID, wall)
+	if own >= GuestConnectionsPerPerson {
+		httpx.LimitReached(w, LimitGuestConnectionsPerPerson)
+		return
+	}
+	if over(e.GuestConnections, all) {
+		httpx.LimitReached(w, LimitGuestConnections)
 		return
 	}
 	relayState, ok := h.relayFor(w, r, p.User.ID, req.Transport)

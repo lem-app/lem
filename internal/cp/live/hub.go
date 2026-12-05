@@ -73,6 +73,11 @@ type Timing struct {
 	// opened counts toward the owner's guest-connections limit; 0 means
 	// 10 s.
 	GuestOpenGrace time.Duration
+	// ConfirmHold is how long after a confirm that got no result, or
+	// whose activation failed for no refusal, its grant is left alone by
+	// reconciliation, so that the owner's retry (a renewal of the same
+	// grant on the engine) can still activate it; 0 means 2 minutes.
+	ConfirmHold time.Duration
 }
 
 // DefaultTiming is the ADRs' timing.
@@ -90,6 +95,7 @@ var DefaultTiming = Timing{
 	ShareGrant:     15 * time.Second,
 	ShareSweep:     5 * time.Second,
 	GuestOpenGrace: 10 * time.Second,
+	ConfirmHold:    2 * time.Minute,
 }
 
 // Limits (this implementation's numbers; the ADRs name only the ICE cap
@@ -203,8 +209,9 @@ type Hub struct {
 	// hello_ack is queued and before the session is attached.
 	beforeAttach atomic.Pointer[func()]
 	// beforeActivate, if set (tests), runs in a confirm after the engine
-	// granted and before the share is activated.
-	beforeActivate atomic.Pointer[func(shareID string)]
+	// granted and before the share is activated; the context it returns
+	// stands for the request's from there on.
+	beforeActivate atomic.Pointer[func(ctx context.Context, shareID string) context.Context]
 	// guestMinted, if set (tests), runs in a guest connection's creation
 	// after its permit is minted and before the connection is recorded,
 	// where a revocation of the share could land.
@@ -269,6 +276,9 @@ func New(o Options) *Hub {
 	}
 	if t.ShareSweep <= 0 {
 		t.ShareSweep = DefaultTiming.ShareSweep
+	}
+	if t.ConfirmHold <= 0 {
+		t.ConfirmHold = DefaultTiming.ConfirmHold
 	}
 	if t.GuestOpenGrace <= 0 {
 		t.GuestOpenGrace = DefaultTiming.GuestOpenGrace
