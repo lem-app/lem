@@ -279,10 +279,8 @@ func (c *ctrl) handshake() error {
 		CPTime:  protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 		Sharing: ack.Proto >= wire.VersionSharing,
 	})
-	// The new anchor moves CP time, and a session without sharing ends
-	// every guest lease: re-check and re-arm them all (a guest's expiry
-	// timer is set from CP time, ADR-0010 §6.3).
-	a.verifier.PolicyChanged()
+	// The leases are re-checked when this session serves (serve), so that
+	// a connection the new session ends is reported on it.
 	if reg > 0 {
 		a.logf("control: control-plane clock regression of %v; reported", reg)
 		if err := c.send(&wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
@@ -296,6 +294,9 @@ func (c *ctrl) handshake() error {
 // §10 and ADR-0004 §9.
 func (c *ctrl) serve() error {
 	a := c.a
+	if a.cfg.hooks.beforeServe != nil {
+		a.cfg.hooks.beforeServe()
+	}
 	a.mu.Lock()
 	a.ctrl = c
 	a.mu.Unlock()
@@ -306,6 +307,14 @@ func (c *ctrl) serve() error {
 		}
 		a.mu.Unlock()
 	}()
+	// The session's anchor moved CP time, and a session without sharing
+	// ends every guest lease: re-check and re-arm them all (a guest's
+	// expiry timer is set from CP time, ADR-0010 §6.3). Only once a.ctrl
+	// is this session: a connection that ends is reported through it
+	// (Engine.send). At hello_ack there was no session to send on, the
+	// guest's connection.closed was dropped, and the control plane kept
+	// the connection until its lease lapsed.
+	a.verifier.PolicyChanged()
 	a.status(devstate.ControlConnected, "")
 	c.sendSnapshot()
 	go c.keepalive()

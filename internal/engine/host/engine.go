@@ -87,6 +87,7 @@ type hooks struct {
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
 	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
 	noViewFilter                bool                       // a view stream without layer 3 (S-06: each layer alone)
+	beforeServe                 func()                     // between a session's handshake and its serving
 }
 
 // Engine is one running engine.

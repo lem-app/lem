@@ -18,6 +18,7 @@ package host
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -276,13 +277,24 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 		t.Fatalf("SECURE: a view SYN on a version-1 session: %+v", reset)
 	}
 
-	h = newHarness(t, harnessOpts{cp: sharingCP})
+	// The guest's connection.closed reaches the new session: its leases
+	// are re-checked only once it serves. beforeServe holds the new
+	// session between its handshake and serving, where the re-check was
+	// (and the report, with no session to send it on, was lost), long
+	// enough for any close started there to have been reported.
+	var hold atomic.Bool
+	h = newHarness(t, harnessOpts{cp: sharingCP, hooks: hooks{beforeServe: func() {
+		if hold.Load() {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}}})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	owner = h.establish(browserOpts{res: trmA})
 	h.cp.mu.Lock()
 	h.cp.helloAckProto = wire.Version
 	h.cp.mu.Unlock()
+	hold.Store(true)
 	h.session().close(wire.CloseReauth)
 	h.nextSession()
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
