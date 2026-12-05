@@ -81,11 +81,19 @@ func (h *Hub) endConfirm(id string) {
 	delete(h.granting, id)
 }
 
-// hold protects a share's grant from reconciliation until until.
-func (h *Hub) hold(id string, until time.Time) {
+// confirmHold is one share's hold: until when, and the machine whose
+// engine may hold its grant.
+type confirmHold struct {
+	until     time.Time
+	machineID string
+}
+
+// hold protects a share's grant on machineID from reconciliation until
+// until.
+func (h *Hub) hold(id, machineID string, until time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.confirming[id] = until
+	h.confirming[id] = confirmHold{until: until, machineID: machineID}
 }
 
 func (h *Hub) release(id string) {
@@ -100,14 +108,55 @@ func (h *Hub) held() map[string]bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make(map[string]bool, len(h.confirming))
-	for id, until := range h.confirming {
-		if now.Before(until) {
+	for id, c := range h.confirming {
+		if now.Before(c.until) {
 			out[id] = true
-		} else {
-			delete(h.confirming, id)
 		}
 	}
 	return out
+}
+
+// endedHolds forgets the holds past their time and returns them by share
+// ID, but for a share a confirm is in flight for again (it holds anew).
+func (h *Hub) endedHolds() map[string]confirmHold {
+	now := time.Now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out map[string]confirmHold
+	for id, c := range h.confirming {
+		if now.Before(c.until) || h.granting[id] {
+			continue
+		}
+		delete(h.confirming, id)
+		if out == nil {
+			out = map[string]confirmHold{}
+		}
+		out[id] = c
+	}
+	return out
+}
+
+// revokeUnactivated revokes, at once, the engine grant of each share
+// whose hold ended and that is not active: a confirm whose result never
+// came, or whose activation failed, and that no retry settled. Without
+// it the grant would stay until the engine's next snapshot. A share
+// active by then keeps its grant; one the database cannot be read for
+// now is left to reconciliation; an engine offline gets the revocation
+// from reconciliation when it is back.
+func (h *Hub) revokeUnactivated(ctx context.Context) {
+	for id, c := range h.endedHolds() {
+		s, err := h.db.ShareByID(ctx, id)
+		if err == nil && s.State == store.ShareActive {
+			continue
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			if ctx.Err() == nil {
+				slog.Error("cp: share sweep: an ended hold", "share", id, "err", err)
+			}
+			continue
+		}
+		h.revokeGrants(c.machineID, []string{id})
+	}
 }
 
 // sendGrantRevoke sends policy.revoke{grants} on a, at most
@@ -327,7 +376,7 @@ func (h *Hub) sweepShares(ctx context.Context) {
 	if _, err := h.db.ScrubInviteEmails(ctx, now); err != nil && ctx.Err() == nil {
 		slog.Error("cp: share sweep", "err", err)
 	}
-	h.held() // forgets holds past their time
+	h.revokeUnactivated(ctx)
 }
 
 // The confirm step's refusals (grantShare).
@@ -385,7 +434,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	if err != nil {
 		return store.Share{}, err
 	}
-	h.hold(s.ID, time.Now().Add(h.t.ShareGrant+h.t.ConfirmHold))
+	h.hold(s.ID, s.MachineID, time.Now().Add(h.t.ShareGrant+h.t.ConfirmHold))
 	requestID := ulidNow()
 	o := &op{requestID: requestID, machineID: s.MachineID, key: doc.Key, jti: issued.PermitID, sid: p.Session.SID,
 		wait: make(chan *wire.OperationResult, 1)}
@@ -451,7 +500,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	// owner's retry (a renewal on the engine) activates it; if none comes,
 	// reconciliation revokes it once the hold ends.
 	slog.Error("cp: confirm: activation failed after the engine granted", "share", s.ID, "err", err)
-	h.hold(s.ID, time.Now().Add(h.t.ConfirmHold))
+	h.hold(s.ID, s.MachineID, time.Now().Add(h.t.ConfirmHold))
 	return store.Share{}, errActivateUnsettled
 }
 

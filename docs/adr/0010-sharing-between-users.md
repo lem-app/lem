@@ -1018,7 +1018,8 @@ readings, the code takes the stricter one; each is listed here. The API for the 
    of their own), so a page closed at that moment still records the grant. A database or context
    error is no refusal: the grant stays, the share is held 2 more minutes, and the owner gets
    `unavailable`; a retry renews the grant and activates the share, and without one
-   reconciliation revokes the grant once the hold ends. A confirm abandoned while it waits for
+   the share sweep revokes the grant when the hold ends (any hold: a confirm without a result
+   too), rather than waiting for the engine's next snapshot; a share active by then keeps it. A confirm abandoned while it waits for
    the engine revokes its operation permit, as a timeout does, and keeps the hold.
 5. **Reconciliation** runs on every snapshot of a version-2 session before its ack: every grant
    the engine lists that is not active on the CP, or is active with another grantee, terminal or
