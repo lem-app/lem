@@ -363,8 +363,8 @@ Every user has a plan (`free`, the only one). The relay allowance of the free pl
 does not have yet, so changing them changes nothing a user sees today. They come from the **`plans`
 block** of `control.json` (decided 2026-12-04, ADR-0011 §10.3):
 
-- **No `plans` block: sharing and publishing are not limited.** A deployment may choose this (the
-  bundle's `LEM_PLANS=none`, below): every count is `unlimited`, `publication_days` is 90
+- **No `plans` block: sharing and publishing are not limited.** This is what an unset `LEM_PLANS`
+  gives (below), as before this release: every count is `unlimited`, `publication_days` is 90
   (the engine's longest grant), the warning page is on and API access off. `lem-admin entitle`
   says "this deployment configures no plans". Relay is still metered by `LEM_TURN_ALLOWANCE` alone.
 - **A `plans` block** sets the free plan's limits. It must hold `free` (the only plan this release
@@ -376,9 +376,10 @@ block** of `control.json` (decided 2026-12-04, ADR-0011 §10.3):
 - **Without a `plans` block, `lem-control` logs a warning at every start** ("no plans block in the
   configuration: sharing and publishing are not limited"), so a hosted `control.json` that lost its
   block does not go unnoticed.
-- **Sharing needs a `plans` block.** A deployment that turns sharing on (`sharing.enabled`,
-  `LEM_SHARING_ENABLED`, which comes with sharing's control-plane release) must have one:
-  `lem-control` refuses to start with sharing on and no `plans` block.
+- **Sharing needs an explicit choice.** A deployment that turns sharing on (`sharing.enabled`,
+  `LEM_SHARING_ENABLED`, which comes with sharing's control-plane release) must set `LEM_PLANS` to
+  `free` or `unlimited`: `lem-render` and `lem-up` refuse to go on otherwise, and `lem-control`
+  refuses to start with sharing on and no `plans` block, each naming the two choices.
 
 **Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
 `lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.
@@ -386,9 +387,12 @@ Correct `LEM_PLANS` in `lem.env` (or, for a hand-edited `control.json`, the bloc
 `sudo /opt/lem/deploy/bin/lem-up`, which renders `control.json` again and restarts `lem-control`;
 `lem-admin` works again at once. Nothing in the database depends on the block.
 
-The bundle writes the block from `LEM_PLANS` in `lem.env`: `free` (the default) writes ADR-0011
-§10.1's free column, which the hosted deployment uses; `none` writes no block (not limited). The
-block `free` writes, at the top level, is the one in `internal/cp/config/example.json`:
+The bundle writes the block from `LEM_PLANS` in `lem.env`, which has no default (ADR-0011 §10.3's
+ruling): `free` writes ADR-0011 §10.1's free column; `unlimited` writes a block in which every limit
+is `unlimited` (`publication_days` 90, the warning page on, API access off); unset or empty writes
+no block. Any other value is refused by `lem-render` and `lem-up`. **The hosted deployment sets
+`LEM_PLANS=free`.** The block `free` writes, at the top level, is the one in
+`internal/cp/config/example.json`:
 
 ```json
 "plans": {
@@ -447,7 +451,21 @@ Every report is filed through one intake with in-memory limits (a restart forget
 holds no IP address, only the reporter's /24 or /48): **10 an hour** per reporting user, **20 an
 hour** per source network, **20 a day** naming one user or one grant, and **500 a day** for the
 deployment. A report over a limit is refused and not stored; so is one naming a grant that does not
-exist. This release has no way to file one yet (ADR-0011 §20: sharing and publishing bring the report
+exist. Every refusal names the abuse mailbox, `LEM_ABUSE_CONTACT` in `lem.env` (`abuse_contact` in
+`control.json`; the hosted deployment's is `abuse@lemhosted.app`), so the reporter can write there
+instead.
+
+`csam` reports are limited apart, so that nobody can fill a limit to keep one out: the shared daily
+cap and the per-subject limit never refuse one. Only the reporter's own network (**3 a day**) and the
+reporting user (**3 a day**), besides the hourly limits above, do. Past **1,000** `csam` reports in a
+day, each is still stored, with its text cut to 280 bytes (the subjects and the time are kept).
+
+The network limits hold at most 10,000 networks each and never forget a live one to make room.
+While the hourly one is full, anonymous reports from the networks it does not hold share **100 an
+hour**, and a signed-in reporter is held by their own limit. The control plane logs once a day when
+the table fills or the `csam` ceiling is reached.
+
+This release has no way to file a report yet (ADR-0011 §20: sharing and publishing bring the report
 buttons and form); the list is empty until then.
 
 The control plane logs new reports as a warning, at most once an hour, with the count since the last

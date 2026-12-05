@@ -208,7 +208,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Hub:          hub,
 		Relay:        ledger,
 		Entitlements: ents,
-		Reports:      reports.New(reports.Options{DB: db, Now: now}),
+		Reports:      reports.New(reports.Options{DB: db, Now: now, AbuseContact: cfg.AbuseContact}),
 		Workspace:    workspace.New(db, now),
 		Serve:        srv,
 		now:          now,

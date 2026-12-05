@@ -20,7 +20,8 @@ import "time"
 // HeldKeys is every key the intake's limiters hold now.
 func (in *Intake) HeldKeys(now time.Time) []string {
 	var out []string
-	for _, w := range []interface{ Keys(time.Time) []string }{in.reporter, in.network, in.subject, in.all, in.csam} {
+	for _, w := range []interface{ Keys(time.Time) []string }{in.reporter, in.network, in.overflow, in.subject, in.all,
+		in.csamNetwork, in.csamReporter, in.csamAll} {
 		out = append(out, w.Keys(now)...)
 	}
 	return out

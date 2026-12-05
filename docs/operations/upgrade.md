@@ -241,6 +241,15 @@ after a new migration ran), and the limits set and reports kept since are lost w
 change in `lem.env`, `control.json` or nginx; users see no change (the relay allowance stays
 `LEM_TURN_ALLOWANCE`). The new commands are in [`deploy.md`](deploy.md), "Limits and abuse reports".
 
+## The plans block (LEM_PLANS)
+
+The release with ADR-0011 §20 step 2's groundwork reads `LEM_PLANS` from `lem.env`. It has no
+default. Leave it unset and `control.json` keeps no `plans` block, as before: nothing is limited,
+and `lem-control` logs a warning at every start. The hosted deployment adds `LEM_PLANS=free`
+before `lem-up`; a self-hosted one may add `free` or `unlimited`. Any other value makes `lem-up`
+refuse. The same release reads `LEM_ABUSE_CONTACT`, the mailbox every refused abuse report names;
+the hosted deployment adds `LEM_ABUSE_CONTACT=abuse@lemhosted.app`. [`deploy.md`](deploy.md), "Limits and abuse reports", has the blocks each value writes.
+
 ## The monthly image bumps (pins.env)
 
 Every month, and within 7 days of a CVE in coturn, nginx or the Go toolchain:

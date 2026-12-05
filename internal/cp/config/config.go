@@ -167,7 +167,16 @@ type Config struct {
 	// ("self-hosted means unlimited", ADR-0011 §10.3). The relay allowance
 	// is never here: it stays turn.allowance.
 	Plans map[string]map[string]string
+	// AbuseContact is the deployment's abuse mailbox (ADR-0011 §12.3), an
+	// email address: every refused report names it, so a reporter whose
+	// report a limit turned away can still reach the operator. "" names
+	// none.
+	AbuseContact string
 }
+
+// abuseContactRE is an email address, plainly: one @, no space or angle
+// bracket, a dot in the domain.
+var abuseContactRE = regexp.MustCompile(`^[^@\s<>"]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
 // Admin configures the admin dashboard's listener (ADR-0012 §2): a Unix
 // socket on the host, never a TCP port, reached through an SSH forward.
@@ -380,6 +389,7 @@ type fileConfig struct {
 	DashboardDir *string         `json:"dashboard_dir"`
 	RuntimeDir   *string         `json:"runtime_dir"`
 	Plans        json.RawMessage `json:"plans"` // read by decodePlans, which refuses duplicate keys
+	AbuseContact *string         `json:"abuse_contact"`
 	Admin        *struct {
 		Socket      string `json:"socket"`
 		UIDir       string `json:"ui_dir"`
@@ -425,6 +435,9 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 		raw, err := readFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("config: read %s: %w", path, err)
+		}
+		if err := noDuplicateKeys(raw); err != nil {
+			return nil, fmt.Errorf("config: parse %s: %w", path, err)
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
@@ -506,6 +519,12 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 	}
 	c.DashboardDir = pick(EnvDashboardDir, f.DashboardDir)
 	c.RuntimeDir = pick(EnvRuntimeDir, f.RuntimeDir)
+	if f.AbuseContact != nil {
+		c.AbuseContact = *f.AbuseContact
+		if !abuseContactRE.MatchString(c.AbuseContact) {
+			errs = append(errs, fmt.Errorf("config: abuse_contact %q is not an email address", c.AbuseContact))
+		}
+	}
 	c.TURN.TTL = DefaultTURNTTL
 	sources := 0
 	if f.TURN != nil {
@@ -586,6 +605,61 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 // planValue is a plan's value written as a JSON number: a whole number,
 // kept as its decimal text.
 var planValue = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+
+// noDuplicateKeys refuses a configuration in which any object holds a key
+// twice, also when the two differ only in case. encoding/json matches keys
+// to fields without regard to case and keeps the last of two without a
+// word, so a second "plans" (or "Plans") after the first would replace it
+// unseen. Every object in the file is one of fileConfig's structs (or the
+// plans block, whose keys are lower-case names too), so no configuration
+// has a reason to hold two keys that fold to one.
+func noDuplicateKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var value func(path string) error
+	value = func(path string) error {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch t {
+		case json.Delim('{'):
+			seen := map[string]bool{}
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				k, _ := kt.(string)
+				if seen[strings.ToLower(k)] {
+					if path == "" {
+						return fmt.Errorf("the configuration holds %q twice", k)
+					}
+					return fmt.Errorf("%s holds %q twice", path, k)
+				}
+				seen[strings.ToLower(k)] = true
+				child := k
+				if path != "" {
+					child = path + "." + k
+				}
+				if err := value(child); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+			return err
+		case json.Delim('['):
+			for i := 0; dec.More(); i++ {
+				if err := value(fmt.Sprintf("%s[%d]", path, i)); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+			return err
+		}
+		return nil
+	}
+	return value("")
+}
 
 // decodePlans reads the plans block, an object of plans each an object of
 // limits, refusing a key written twice in either, also when the two differ
