@@ -194,6 +194,13 @@ func (b *Browser) StepUp() {
 // error, the problem code.
 func (b *Browser) API(method, path string, req any, want string, out any) (int, string) {
 	b.T.Helper()
+	st, p := b.APIProblem(method, path, req, want, out)
+	return st, p.Code
+}
+
+// APIProblem is API with the whole problem of an error.
+func (b *Browser) APIProblem(method, path string, req any, want string, out any) (int, wire.Problem) {
+	b.T.Helper()
 	var body []byte
 	if req != nil {
 		var err error
@@ -214,7 +221,7 @@ func (b *Browser) API(method, path string, req any, want string, out any) (int, 
 		if err != nil {
 			b.T.Fatalf("%s %s: %d with a body outside the contract: %s", method, path, resp.StatusCode, raw)
 		}
-		return resp.StatusCode, v.(*wire.Problem).Code
+		return resp.StatusCode, *v.(*wire.Problem)
 	}
 	if want != "" && out != nil {
 		v, err := wire.Decode(wire.ChanHTTP, want, raw)
@@ -223,7 +230,7 @@ func (b *Browser) API(method, path string, req any, want string, out any) (int, 
 		}
 		copyInto(out, v)
 	}
-	return resp.StatusCode, ""
+	return resp.StatusCode, wire.Problem{}
 }
 
 // APIRaw is API without decoding: the status and the exact body bytes

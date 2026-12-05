@@ -293,21 +293,22 @@ func newCert() (webrtc.Certificate, []byte, error) {
 // a page built for b.UserID (a placeholder when never signed in: the
 // session check refuses it before the body is read).
 func (b *Browser) CreateConnection(machineID, resource, transport string, fp protocol.Fingerprint) (int, string, wire.ConnectionCreateResponse) {
-	return b.CreateGuestConnection(machineID, resource, transport, "", fp)
+	st, p, out := b.CreateGuestConnection(machineID, resource, transport, "", fp)
+	return st, p.Code, out
 }
 
 // CreateGuestConnection is CreateConnection under a share (shareID "": the
 // owner's own connection).
-func (b *Browser) CreateGuestConnection(machineID, resource, transport, shareID string, fp protocol.Fingerprint) (int, string, wire.ConnectionCreateResponse) {
+func (b *Browser) CreateGuestConnection(machineID, resource, transport, shareID string, fp protocol.Fingerprint) (int, wire.Problem, wire.ConnectionCreateResponse) {
 	var out wire.ConnectionCreateResponse
 	user := b.UserID
 	if user == "" {
 		user = "u_signed_out"
 	}
-	st, code := b.API(http.MethodPost, "/v1/connections", &wire.ConnectionCreateRequest{
+	st, p := b.APIProblem(http.MethodPost, "/v1/connections", &wire.ConnectionCreateRequest{
 		UserID: user, MachineID: machineID, Resource: resource, FPB: fp.X5tS256(), Transport: transport, ShareID: shareID,
 	}, "connection.create.response", &out)
-	return st, code, out
+	return st, p, out
 }
 
 // Connect opens a connection to one resource and runs it to an admitted
@@ -322,21 +323,22 @@ func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) 
 		return nil, err
 	}
 	fp := protocol.CertificateFingerprint(der)
-	st, code, created := s.b.CreateGuestConnection(machineID, resource, o.Transport, o.ShareID, fp)
+	st, p, created := s.b.CreateGuestConnection(machineID, resource, o.Transport, o.ShareID, fp)
 	if st != http.StatusCreated {
-		return nil, &CreateError{Status: st, Code: code}
+		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
 	}
 	return s.open(machineID, created, cert, fp, o)
 }
 
-// CreateError is a refused POST /v1/connections.
+// CreateError is a refused POST /v1/connections; Limit names the limit a
+// limit_reached hit.
 type CreateError struct {
-	Status int
-	Code   string
+	Status      int
+	Code, Limit string
 }
 
 func (e *CreateError) Error() string {
-	return fmt.Sprintf("POST /v1/connections: %d %s", e.Status, e.Code)
+	return fmt.Sprintf("POST /v1/connections: %d %s %s", e.Status, e.Code, e.Limit)
 }
 
 // Minted is a permit requested (POST /v1/connections) for a connection
@@ -357,9 +359,9 @@ func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
 		return nil, err
 	}
 	fp := protocol.CertificateFingerprint(der)
-	st, code, created := s.b.CreateGuestConnection(machineID, resource, o.Transport, o.ShareID, fp)
+	st, p, created := s.b.CreateGuestConnection(machineID, resource, o.Transport, o.ShareID, fp)
 	if st != http.StatusCreated {
-		return nil, &CreateError{Status: st, Code: code}
+		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
 	}
 	return &Minted{Created: created, cert: cert, fp: fp}, nil
 }

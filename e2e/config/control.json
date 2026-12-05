@@ -15,7 +15,7 @@
   "plans": {
     "free": {
       "invitations_per_day": 20, "invitations_pending": 20, "shares": 25,
-      "people_per_resource": 10, "guest_connections": 8, "publications": 3,
+      "people_per_resource": 10, "guest_connections": 5, "publications": 3,
       "publication_creates_per_day": 20, "publication_days": 30,
       "visitors_per_publication": 20, "visitors_per_engine": 50, "visitor_relay": "5GB",
       "people_per_publication": 10, "warning_page": "on", "custom_hostnames": 1, "api_access": "off"

@@ -72,6 +72,7 @@ type shareWorld struct {
 	owner, bob, dave, erin *Browser
 	ownerAuth              time.Time // owner's last sign-in or step-up
 	ownerSig, bobSig       *Signal
+	daveSig, erinSig       *Signal
 	a, b                   string // machine IDs
 	t1, t2, tc, tt, te, tb string // terminals (see newShareWorld)
 	ghostMachine           string
@@ -161,6 +162,7 @@ func newShareWorld(t *testing.T) *shareWorld {
 	w.a, w.b = world.machines["a"], world.machines["b"]
 	w.ghostMachine = otherID(t, w.a)
 	w.ownerSig, w.bobSig = w.owner.Signal(), w.bob.Signal()
+	w.daveSig, w.erinSig = w.dave.Signal(), w.erin.Signal()
 	// T1 is shared with bob to view; T2, beside it, never; TC for the caps
 	// and the owner's revocation; TT to type; TE expires; TB is on machine
 	// b, whose engine is offline when its share is revoked.
@@ -229,8 +231,14 @@ func (w *shareWorld) confirm(t *testing.T, id string) wire.ShareView {
 // share is a confirmed share of resource with bob, by link.
 func (w *shareWorld) share(t *testing.T, machine, resource, role string, lifetime int64) wire.ShareView {
 	t.Helper()
+	return w.shareWith(t, w.bob, machine, resource, role, lifetime)
+}
+
+// shareWith is share with another grantee.
+func (w *shareWorld) shareWith(t *testing.T, who *Browser, machine, resource, role string, lifetime int64) wire.ShareView {
+	t.Helper()
 	s, tok := w.invite(t, machine, resource, role, "", lifetime)
-	accept(t, w.bob, wire.InvitationRequest{Token: tok})
+	accept(t, who, wire.InvitationRequest{Token: tok})
 	return w.confirm(t, s.ID)
 }
 
@@ -907,68 +915,89 @@ func (w *shareWorld) typist(t *testing.T) {
 	oc.Close()
 }
 
-// caps-revoke: one guest connection holds at most two streams, guests
-// together at most six of a terminal's eight attachments (the owner can
-// always attach), and the owner's guest connections per terminal are
-// capped (free plan: 8). Then the owner stops sharing: every connection
-// closes within seconds, a permit minted before cannot be used, and a new
-// one is refused.
+// caps-revoke: one guest connection holds at most two streams, one
+// grantee at most two guest connections to a terminal, and guests
+// together at most six of its eight attachments (the owner can always
+// attach); the owner's guest connections per terminal are capped (the
+// harness plan's 5: three grantees reach it). Then the owner stops sharing
+// with bob: his connection closes within seconds, a permit minted before
+// cannot be used, and a new one is refused.
 func (w *shareWorld) capsRevoke(t *testing.T) {
 	s := w.share(t, w.a, w.tc, RoleViewer, 0)
+	sd := w.shareWith(t, w.dave, w.a, w.tc, RoleViewer, 0)
+	se := w.shareWith(t, w.erin, w.a, w.tc, RoleViewer, 0)
+	defer func() {
+		for _, x := range []wire.ShareView{sd, se} {
+			_, _ = as(t, w.owner).EndShare(x.ID, "revoke")
+		}
+	}()
 	ghost := otherID(t, s.ID)
 	view := func(c *Conn) (*Terminal, error) { return c.OpenTerminalMode(w.tc, "view", 80, 24) }
-	var conns []*Conn
-	for i := 0; i < 4; i++ {
-		conns = append(conns, w.guest(t, s))
+	open := func(sig *Signal, sh wire.ShareView, who string) *Conn {
+		t.Helper()
+		c, err := sig.Connect(w.a, w.tc, ConnOpts{ShareID: sh.ID})
+		if err != nil {
+			t.Fatalf("%s's guest connection to TC: %v", who, err)
+		}
+		return c
 	}
-	for i, c := range conns[:3] {
+	bc := open(w.bobSig, s, "bob")
+	dc1, dc2 := open(w.daveSig, sd, "dave"), open(w.daveSig, sd, "dave")
+	ec := open(w.erinSig, se, "erin")
+	defer func() {
+		for _, c := range []*Conn{dc1, dc2, ec} {
+			c.Close()
+		}
+	}()
+	for i, c := range []*Conn{bc, dc1, dc2} {
 		for j := 0; j < 2; j++ {
 			if _, err := view(c); err != nil {
 				t.Fatalf("guest connection %d, stream %d: %v", i+1, j+1, err)
 			}
 		}
 	}
-	if _, err := view(conns[0]); !isReset(err, "unavailable") {
+	if _, err := view(bc); !isReset(err, "unavailable") {
 		t.Errorf("SECURE: a third stream on one guest connection: %v, want unavailable", err)
 	}
-	if _, err := view(conns[3]); !isReset(err, "unavailable") {
+	if _, err := view(ec); !isReset(err, "unavailable") {
 		t.Errorf("SECURE: a seventh guest attachment to one terminal: %v, want unavailable", err)
 	}
 	oc, err := w.ownerSig.Connect(w.a, w.tc, ConnOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer oc.Close()
 	aTC, err := oc.OpenTerminal(w.tc, 80, 24)
 	if err != nil {
 		t.Errorf("SECURE: with guests holding six attachments the owner cannot attach: %v", err)
 	}
-	// The control plane holds four guest connections to TC; four permits
-	// more reach the plan's 8, and the next is refused.
-	var minted []*Minted
-	for i := 0; i < 4; i++ {
-		mt, err := w.bobSig.Mint(w.a, w.tc, ConnOpts{ShareID: s.ID})
-		if err != nil {
-			t.Fatalf("permit %d: %v", 5+i, err)
-		}
-		minted = append(minted, mt)
+	// dave holds two guest connections to TC: a third is his limit.
+	if _, err := w.daveSig.Mint(w.a, w.tc, ConnOpts{ShareID: sd.ID}); !isLimit(err, "guest_connections_per_person") {
+		t.Errorf("SECURE: a grantee's third guest connection to one terminal: %v, want 429 limit_reached guest_connections_per_person", err)
 	}
-	if _, err := w.bobSig.Mint(w.a, w.tc, ConnOpts{ShareID: s.ID}); !isCreate(err, http.StatusTooManyRequests, "limit_reached") {
-		t.Errorf("SECURE: a ninth guest connection to one terminal: %v, want 429 limit_reached", err)
+	// Four open; bob's permit, unopened, holds the fifth place (for 10 s);
+	// erin's second connection would be the sixth.
+	minted, err := w.bobSig.Mint(w.a, w.tc, ConnOpts{ShareID: s.ID})
+	if err != nil {
+		t.Fatalf("bob's second permit: %v", err)
+	}
+	var ce *CreateError
+	if _, err := w.erinSig.Mint(w.a, w.tc, ConnOpts{ShareID: se.ID}); !errors.As(err, &ce) || ce.Status != http.StatusTooManyRequests ||
+		ce.Code != "limit_reached" || ce.Limit == "guest_connections_per_person" {
+		t.Errorf("SECURE: a sixth guest connection to one terminal (the plan's 5): %v, want 429 limit_reached", err)
 	}
 
 	start := time.Now()
 	if st, code := as(t, w.owner).EndShare(s.ID, "revoke"); st != http.StatusNoContent {
 		t.Fatalf("stop sharing: %d %s", st, code)
 	}
-	for i, c := range conns {
-		select {
-		case <-c.Dead():
-		case <-time.After(time.Until(start.Add(revokedWithin))):
-			t.Errorf("SECURE: guest connection %d outlived Stop sharing by %s", i+1, revokedWithin)
-		}
+	select {
+	case <-bc.Dead():
+		t.Logf("MEASURE: bob's connection closed %s after Stop sharing", time.Since(start).Round(10*time.Millisecond))
+	case <-time.After(time.Until(start.Add(revokedWithin))):
+		t.Errorf("SECURE: bob's guest connection outlived Stop sharing by %s", revokedWithin)
 	}
-	t.Logf("MEASURE: bob's four connections closed within %s of Stop sharing", time.Since(start).Round(10*time.Millisecond))
-	if c, err := w.bobSig.OpenMinted(w.a, minted[0], ConnOpts{ShareID: s.ID}); err == nil {
+	if c, err := w.bobSig.OpenMinted(w.a, minted, ConnOpts{ShareID: s.ID}); err == nil {
 		if _, err := view(c); err == nil {
 			t.Errorf("SECURE: a permit minted before Stop sharing opened a view after it")
 		}
@@ -978,17 +1007,25 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	if got, _ := Find(as(t, w.bob).Shared(), s.ID); got.State != "revoked" {
 		t.Errorf("bob's view after Stop sharing: %+v", got)
 	}
-	// The owner's presence drops him. (Her terminal's join line is
-	// coalesced, at most one per 2 s naming three events: six joins and six
-	// leaves within one window show the first three joins and "9 more".)
+	// dave's connections, under his own share, stay.
+	select {
+	case <-dc1.Dead():
+		t.Errorf("Stop sharing with bob closed dave's connection")
+	default:
+	}
+	// The owner's presence drops bob and keeps dave. (Her terminal's join
+	// line is coalesced, at most one per 2 s naming three events: the joins
+	// and bob's leave within one window can show only joins.)
 	Eventually(t, 10*time.Second, "the owner's presence without bob on TC", func() bool {
 		_, p := as(t, w.owner).Presence(w.a, "")
+		dave := false
 		for _, x := range p.AttachedBy {
 			if x.Resource == w.tc && x.UserID == w.bob.UserID {
 				return false
 			}
+			dave = dave || (x.Resource == w.tc && x.UserID == w.dave.UserID)
 		}
-		return p.Online
+		return p.Online && dave
 	})
 	if aTC != nil {
 		_, _ = aTC.Until("a join line", 5*time.Second, func(s string) bool { return strings.Contains(Plain(s), "Lem: ") })
@@ -996,7 +1033,12 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 			t.Logf("NOTE: the owner's terminal showed %q", l)
 		}
 	}
-	oc.Close()
+}
+
+// isLimit reports a 429 limit_reached naming limit.
+func isLimit(err error, limit string) bool {
+	var ce *CreateError
+	return errors.As(err, &ce) && ce.Status == http.StatusTooManyRequests && ce.Code == "limit_reached" && ce.Limit == limit
 }
 
 func isReset(err error, code string) bool {
