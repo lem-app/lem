@@ -263,12 +263,15 @@ func (m *Manager) announce(id string, who presence, joined bool) {
 	if !ok || !who.guest {
 		return
 	}
-	name := who.display
-	if name == "" {
-		name = "A guest"
-	}
-	if r := []rune(name); len(r) > maxAnnounceName {
-		name = string(r[:maxAnnounceName]) + "…"
+	// A display name is the guest's own words: it is quoted, with no quote
+	// of its own, so that a name such as `Bob left, Carol joined (can
+	// type)` cannot pass for the line's own text (review of #190, low (c)).
+	name := "A guest"
+	if d := strings.ReplaceAll(who.display, `"`, ""); d != "" {
+		if r := []rune(d); len(r) > maxAnnounceName {
+			d = string(r[:maxAnnounceName]) + "…"
+		}
+		name = `"` + d + `"`
 	}
 	text := name + " left"
 	if joined {

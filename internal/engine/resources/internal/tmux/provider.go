@@ -85,6 +85,8 @@ type Provider struct {
 var _ provider.TerminalProvider = (*Provider)(nil)
 var _ provider.TerminalScroller = (*Provider)(nil)
 var _ provider.TerminalHistory = (*Provider)(nil)
+var _ provider.ViewerGuard = (*Provider)(nil)
+var _ provider.TerminalNotifier = (*Provider)(nil)
 
 // New returns a provider. It does not touch tmux.
 func New(cfg Config) *Provider {
@@ -498,6 +500,15 @@ func (p *Provider) hardenViewers(ctx context.Context) error {
 		}
 		return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", err.Error())
 	}
+	return p.CheckViewers(ctx)
+}
+
+// CheckViewers implements provider.ViewerGuard: one list-keys, refused as
+// hardenViewers refuses. The engine runs it every few seconds while any
+// view attachment is open, so that a binding added mid-share (the owner
+// sourcing a tmux.conf whose plugin binds switch-client, say) ends the
+// view attachments instead of letting a viewer hop sessions with it.
+func (p *Provider) CheckViewers(ctx context.Context) error {
 	out, err := p.cfg.Runner.Run(ctx, "list-keys")
 	if err != nil {
 		if Unreachable(err) {
@@ -539,11 +550,31 @@ func (p *Provider) hardenViewers(ctx context.Context) error {
 // its commands separated by a lone \; (or \;\; between groups). A lone \;
 // that is an argument only makes the next word read as a command, which
 // can refuse a safe server but never admit an unsafe one.
+//
+// list-keys prints the table's name as it is, unescaped, so a name with a
+// space shifts the words after it and the command would be read from the
+// wrong one. So a line is also refused if one of those commands appears
+// anywhere in it as a bare word, outside quotes and { } (bareWords), or
+// detach-client followed by a bare word other than \;, and if its quotes
+// or braces do not close (review of #190, low (b)).
 func viewerUnsafe(listKeys string) string {
 	for _, line := range strings.Split(listKeys, "\n") {
 		f := strings.Fields(line)
 		if len(f) == 0 {
 			continue
+		}
+		words, ok := bareWords(line)
+		if !ok {
+			return line
+		}
+		for i, w := range words {
+			var args []string
+			if i+1 < len(words) && words[i+1] != `\;` && words[i+1] != `\;\;` {
+				args = words[i+1 : i+2]
+			}
+			if viewerCommandUnsafe(w, args) {
+				return line
+			}
 		}
 		i := slices.Index(f, "-T")
 		if f[0] != "bind-key" || i < 0 || i+3 > len(f) {
@@ -567,6 +598,77 @@ func viewerUnsafe(listKeys string) string {
 		}
 	}
 	return ""
+}
+
+// bareWords splits a list-keys line into words as tmux's parser reads
+// them (split at blanks outside quotes; a backslash escapes the next
+// character, except inside single quotes; "{" and "}" words open and close
+// a nested command list) and returns, in order and as printed, the words
+// that are wholly unquoted and outside any { }. ok is false if a quote is
+// left open or the braces do not balance.
+func bareWords(line string) (words []string, ok bool) {
+	var (
+		cur    strings.Builder
+		inWord bool
+		quoted bool // the word has a quoted part
+		q      rune // the open quote, or 0
+		esc    bool
+		depth  int
+	)
+	flush := func() bool {
+		if !inWord {
+			return true
+		}
+		w, wasQuoted := cur.String(), quoted
+		cur.Reset()
+		inWord, quoted = false, false
+		if wasQuoted {
+			return true
+		}
+		switch w {
+		case "{":
+			depth++
+		case "}":
+			depth--
+			return depth >= 0
+		default:
+			if depth == 0 {
+				words = append(words, w)
+			}
+		}
+		return true
+	}
+	for _, r := range line {
+		switch {
+		case esc:
+			esc = false
+			cur.WriteRune(r)
+		case q != 0:
+			if r == '\\' && q == '"' {
+				esc = true
+			} else if r == q {
+				q = 0
+			}
+			cur.WriteRune(r)
+		case r == ' ' || r == '\t':
+			if !flush() {
+				return nil, false
+			}
+		case r == '\\':
+			esc, inWord = true, true
+			cur.WriteRune(r)
+		case r == '"' || r == '\'':
+			q, quoted, inWord = r, true, true
+			cur.WriteRune(r)
+		default:
+			inWord = true
+			cur.WriteRune(r)
+		}
+	}
+	if q != 0 || esc || !flush() || depth != 0 {
+		return nil, false
+	}
+	return words, true
 }
 
 // viewerCommandUnsafe is viewerUnsafe's rule for one command, by its name
@@ -609,7 +711,7 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 }
 
 // notifyText keeps of text only what display-message shows as itself:
-// letters, digits and combining marks, the space, and . , ' - _ ( ) @ + & :
+// letters, digits and combining marks, the space, and . , ' " - _ ( ) @ + & :
 // ! ? / ; anything else is dropped. display-message's template passes
 // through format_expand_time (strftime: %) and format_expand (#{...},
 // #(...) runs a shell command), and the status line through format_draw
@@ -623,7 +725,7 @@ func notifyText(text string) string {
 	for _, r := range text {
 		switch {
 		case unicode.IsLetter(r), unicode.IsDigit(r), unicode.Is(unicode.Mn, r), unicode.Is(unicode.Mc, r):
-		case strings.ContainsRune(" .,'-_()@+&:!?/", r):
+		case strings.ContainsRune(" .,'\"-_()@+&:!?/", r):
 		case r == '…':
 		default:
 			continue

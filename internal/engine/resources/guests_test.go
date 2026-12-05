@@ -17,9 +17,12 @@ package resources
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -107,5 +110,148 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if tout.has(osc("from the owner")) || vout.has(osc("from the owner")) {
 		t.Fatal("SECURE: a copy reached a guest attachment")
+	}
+}
+
+// Review of #190, low (c): a guest's display name cannot pass for the join
+// line's own text. It is quoted, and loses any quote of its own, so a
+// name such as `Bob left, Carol joined (can type)` reads as one name.
+func TestJoinLineNameQuoted(t *testing.T) {
+	e := newEnv(t)
+	rec := &countingRunner{Runner: e.runner}
+	e.runner = rec
+	e.restart()
+	id := e.createTerminal("t")
+	own, _ := e.attach(id)
+	defer own.Close()
+	go func() { _, _ = drain(own) }()
+	waitClients(t, e, id, 1, 3*time.Second)
+	for i, c := range []struct{ shr, display, want string }{
+		{shrA, "Bob left, Carol joined (can type)", `Lem: "Bob left, Carol joined (can type)" joined (viewing)`},
+		{shrB, `Eve" joined (can type), "Bob`, `"Eve joined (can type), Bob" joined (viewing)`},
+	} {
+		p := guest
+		p.Subject = fmt.Sprintf("u_guest%d", i)
+		if o := e.grantShare(c.shr, id, p.Subject, protocol.RoleTerminalViewer, time.Hour, c.display); o.State != resource.OpSucceeded {
+			t.Fatalf("share.grant: %+v %v", o, o.Error)
+		}
+		v, err := e.m.openTerminal(context.Background(), e.guestLease(p, c.shr, trm(id), protocol.ActTerminalView), trm(id), provider.AttachView, 80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer v.Close()
+		go func() { _, _ = drain(v) }()
+		// Lines may be coalesced: the event is a part of one.
+		if !tmuxtest.Eventually(5*time.Second, func() bool {
+			for _, m := range rec.seen() {
+				if strings.Contains(m, c.want) {
+					return true
+				}
+			}
+			return false
+		}) {
+			t.Fatalf("SECURE: join line for %q: %q, want %q", c.display, rec.seen(), c.want)
+		}
+	}
+}
+
+// The premise of TestS06ViewerAloneKeepsWindowSize, planted (the
+// viewAtSYNSize hook removes its control): on this tmux, a viewer alone
+// (the owner gone; the engine's control-mode client does not count) that
+// opens at its SYN's size does resize the window, ignore-size
+// notwithstanding. Without this, that test could pass on a tmux where the
+// control does nothing.
+func TestS06ViewAtSYNSizePlanted(t *testing.T) {
+	e := newEnv(t)
+	e.m.hooks.viewAtSYNSize = true
+	a := e.createTerminal("a")
+	sa := tmux.SessionName(a)
+	winSize := func() string {
+		return e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_width}x#{window_height}")
+	}
+	own, _ := e.attach(a)
+	go func() { _, _ = drain(own) }()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 1 }) {
+		t.Fatal("the owner never attached")
+	}
+	own.Resize(97, 31)
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return winSize() == "97x31" }) {
+		t.Fatalf("the owner's size never applied: %s", winSize())
+	}
+	_ = own.Close()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 0 }) {
+		t.Fatal("the owner never left")
+	}
+	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	v, err := e.m.openTerminal(context.Background(), e.guestLease(guest, shrA, trm(a), protocol.ActTerminalView), trm(a), provider.AttachView, 150, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	go func() { _, _ = drain(v) }()
+	if c, r := v.Size(); c != 150 || r != 50 {
+		t.Fatalf("the hook did not open the view at its SYN's size: %dx%d", c, r)
+	}
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return winSize() != "97x31" }) {
+		t.Fatalf("planted: a viewer alone at its SYN's size left the window at %s; the control's premise does not hold on this tmux", winSize())
+	}
+}
+
+// SECURE (ADR-0010 §16 item 17, real tmux): a binding a read-only client
+// could run, added while a viewer is attached (the owner sourcing a
+// tmux.conf with a plugin's top-level switch-client), ends every view
+// attachment within the guard's period, the frame shown why; the owner's
+// attachment stays, and a new view attachment is refused while the
+// binding stays. With safe bindings, the viewer stays.
+func TestViewGuardEndsViewersOnUnsafeBinding(t *testing.T) {
+	old := viewGuardEvery
+	viewGuardEvery = 200 * time.Millisecond
+	t.Cleanup(func() { viewGuardEvery = old })
+	e := newEnv(t)
+	a := e.createTerminal("a")
+	own, _ := e.attach(a)
+	defer own.Close()
+	go func() { _, _ = drain(own) }()
+	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	viewLease := func() *fakeLease { return e.guestLease(guest, shrA, trm(a), protocol.ActTerminalView) }
+	view, err := e.m.openTerminal(context.Background(), viewLease(), trm(a), provider.AttachView, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	vout := collect(view)
+	waitClients(t, e, a, 2, 3*time.Second)
+	time.Sleep(5 * viewGuardEvery)
+	select {
+	case <-view.Done():
+		t.Fatal("the view attachment ended with safe bindings")
+	default:
+	}
+	e.srv.Must(t, "bind-key", "-n", "F12", "switch-client", "-n")
+	select {
+	case <-view.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("SECURE: a view attachment stayed open after a binding a read-only client can run was added")
+	}
+	select {
+	case <-vout.eof:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the view attachment's output did not end")
+	}
+	if !vout.has("viewing ended") {
+		t.Error("the view attachment ended without saying why")
+	}
+	waitClients(t, e, a, 1, 5*time.Second)
+	select {
+	case <-own.Done():
+		t.Fatal("the owner's attachment ended")
+	default:
+	}
+	if _, err := e.m.openTerminal(context.Background(), viewLease(), trm(a), provider.AttachView, 80, 24); resource.CodeOf(err) != resource.ErrUnavailable {
+		t.Fatalf("SECURE: a view attachment with the binding in place: %v", err)
 	}
 }

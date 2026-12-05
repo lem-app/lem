@@ -98,6 +98,11 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 		{[]string{"-n", "F5", "lsc"}, []string{"-n", "F5"}},
 		{[]string{"-n", "F4", "detach-client", `\;`, "switch-client", "-n"}, []string{"-n", "F4"}},
 		{[]string{"-n", "F3", "detach-client", `\;`, "list-clients"}, []string{"-n", "F3"}},
+		// A table name with a space, printed unescaped by list-keys
+		// (review of #190, low (b)), and one with a quote.
+		{[]string{"-T", "my table", "x", "switch-client", "-n"}, []string{"-T", "my table", "x"}},
+		{[]string{"-T", "a b c", "x", "detach-client", "-a"}, []string{"-T", "a b c", "x"}},
+		{[]string{"-T", `a"b`, "y", "switch-client", "-n"}, []string{"-T", `a"b`, "y"}},
 	} {
 		s.Must(t, append([]string{"bind-key"}, tc.bind...)...)
 		_, err := p.Attach(context.Background(), id, provider.AttachView)
@@ -156,6 +161,23 @@ func TestViewerUnsafe(t *testing.T) {
 		`bind-key    -T root         F6                   display-menu -x M Next n { switch-client -n }`:  false,
 		`bind-key    -T root         F7                   if-shell -F 1 { switch-client -n ; detach -a }`: false,
 		`bind-key    -T root         F8                   send-keys \; \; switch-client -n`:               true,
+		// list-keys prints a table's name unescaped (review of #190, low
+		// (b)): a space shifts the words, a quote or brace may not close.
+		`bind-key    -T my table     x                    switch-client -n`:    true,
+		`bind-key    -T my table     x                    lsc`:                 true,
+		`bind-key    -T a b c        x                    detach-client -a`:    true,
+		`bind-key    -T my table     x                    detach-client`:       false,
+		`bind-key    -T my table     x                    send-keys detach`:    false,
+		`bind-key    -T a"b          y                    send-keys`:           true,
+		`bind-key    -T a'b          y                    send-keys`:           true,
+		`bind-key    -T {            y                    send-keys`:           true,
+		`bind-key    -T }            y                    send-keys`:           true,
+		`bind-key    -T a\           y                    send-keys "a b"`:     false,
+		`bind-key    -T x            y                    send-keys "a \" b"`:  false,
+		`bind-key    -T x            y                    send-keys 'a " b'`:   false,
+		`bind-key    -T x            y                    send-keys \"`:        false,
+		`bind-key    -T x            y                    send-keys trailing\`: true,
+		`bind-key    -T root         MouseDown3StatusLeft display-menu -T "#[align=centre]#{session_name}" -t = -x M -y W Next n { switch-client -n } Previous p { switch-client -p } '' Renumber N { move-window -r } Rename n { command-prompt -I "#S" { rename-session "%%" } } '' "New Session" s { new-session } "New Window" w { new-window }`: false,
 		`not a binding`: true,
 		``:              false,
 	} {
@@ -202,6 +224,8 @@ func TestNotifyIsLiteral(t *testing.T) {
 	for _, evil := range []string{
 		"#[fg=red]Mallory", "#(id)", "##(id)", "#{session_name}", "%H:%M %%", "Mal‮lory", "a\x1b[31mb\x07c",
 		"x y", "#[push-default]#[align=right]", "Zoë Ñandú 李", "‏RTL⁦", "#{?#{==:1,1},yes,no}",
+		// The quote marks a guest's name (review of #190, low (c)).
+		`"Bob left, Carol" joined (viewing)`, `"#{q:x}"`,
 	} {
 		if err := p.Notify(context.Background(), id, evil); err != nil {
 			t.Fatal(err)

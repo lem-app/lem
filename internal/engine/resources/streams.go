@@ -121,17 +121,23 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		// the dashboard's per-owner prompt; until then, off).
 		copies = false
 	}
-	// 6. The provider can attach it.
-	cmd, err := m.terminals.Attach(ctx, ref.ID, mode)
-	if err != nil {
-		return nil, resource.AsError(err)
-	}
 	who := presence{sub: g.Principal.Subject, mode: string(mode), guest: guest}
 	if guest {
 		if sh, ok := m.cfg.Store.Share(g.Via); ok {
 			who.role = sh.Role
 		}
 		who.display = m.shareDisplay(g.Via)
+	}
+	// The attachment cap first (acquire checks it again as it counts): a
+	// SYN it refuses runs no tmux work, so no one can make the engine
+	// harden and read the bindings, or the window's size, at will.
+	if m.capped(ref.ID, who) {
+		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", attachLimitMsg)
+	}
+	// 6. The provider can attach it.
+	cmd, err := m.terminals.Attach(ctx, ref.ID, mode)
+	if err != nil {
+		return nil, resource.AsError(err)
 	}
 	if mode == provider.AttachView && cmd.Cols != 0 && cmd.Rows != 0 && !m.hooks.viewAtSYNSize {
 		// A viewer opens at the window's own size, never its SYN's: tmux
@@ -145,7 +151,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		// and the host's stream handler are the other two.
 		open = attach.OpenView
 	}
-	s, err := open(cmd, cols, rows, m.acquire(ref.ID, who, l))
+	s, err := open(cmd, cols, rows, m.acquire(ref.ID, who))
 	if err != nil {
 		var re *attach.RefusedError
 		if errors.As(err, &re) {
@@ -191,11 +197,17 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	if s.WantsCopies() {
 		m.addCopySink(ref.ID, s)
 	}
+	// A view attachment: the bindings are checked again while it is open
+	// (views.go).
+	if mode == provider.AttachView {
+		m.addView(s)
+	}
 	go func() {
 		select {
 		case <-l.Done():
 		case <-s.Done():
 		}
+		m.removeView(s)
 		m.removeCopySink(ref.ID, s)
 		_ = s.Close()
 		unregister()
@@ -203,23 +215,55 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	return s, nil
 }
 
-// MaxGuestStreams is the terminal streams one guest connection may hold at
-// once, and OwnerReserve the attachments of each terminal no guest may take,
-// so that guests, however many, never lock the owner out of the
-// MaxAttachments cap (review finding 2, #190).
+// MaxGuestStreams is the attachments one guest, a person whatever their
+// connections, may hold on one terminal at once, and OwnerReserve the
+// attachments of each terminal no guest may take, so that guests, however
+// many, never lock the owner out of the MaxAttachments cap (review finding
+// 2, #190; per person since the second review, as one guest's three
+// connections took all six guest slots).
 const (
 	MaxGuestStreams = 2
 	OwnerReserve    = 2
 )
 
-// acquire is the attachment cap (§4.1.3): at most MaxAttachments per
-// terminal, of which guests may hold all but OwnerReserve, and a guest
-// connection (conn, its lease) at most MaxGuestStreams. Each change is
+const attachLimitMsg = "attachment limit reached"
+
+// capped reports whether terminal id is at its attachment cap for who:
+// MaxAttachments in all; for a guest also MaxAttachments less
+// OwnerReserve for all guests together, and MaxGuestStreams for this
+// guest (by subject). openTerminalCopies asks it before any tmux work;
+// acquire asks again (cappedLocked) as it counts.
+func (m *Manager) capped(id string, who presence) bool {
+	m.attMu.Lock()
+	defer m.attMu.Unlock()
+	return m.cappedLocked(id, who)
+}
+
+func (m *Manager) cappedLocked(id string, who presence) bool {
+	if m.attached[id] >= m.cfg.MaxAttachments {
+		return true
+	}
+	if !who.guest {
+		return false
+	}
+	guests, mine := 0, 0
+	for _, p := range m.who[id] {
+		if p.guest {
+			guests++
+			if p.sub == who.sub {
+				mine++
+			}
+		}
+	}
+	return guests >= m.cfg.MaxAttachments-OwnerReserve || mine >= MaxGuestStreams
+}
+
+// acquire is the attachment cap (§4.1.3, capped). Each change is
 // reflected in the inventory, with who attached and how (presence,
 // ADR-0010 §7.3); Close waits for every release. A guest's attach and
 // release are also shown in the session itself, as a tmux message line
 // (announce, coalesced).
-func (m *Manager) acquire(id string, who presence, conn any) func() (func(), string) {
+func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	return func() (func(), string) {
 		// The closed check and attWG.Add share the lock under which Close
 		// sets closed before it waits, so no Add can race Close's Wait
@@ -232,23 +276,10 @@ func (m *Manager) acquire(id string, who presence, conn any) func() (func(), str
 		m.attWG.Add(1)
 		m.strMu.Unlock()
 		m.attMu.Lock()
-		limit := m.attached[id] >= m.cfg.MaxAttachments
-		if who.guest {
-			guests := 0
-			for _, p := range m.who[id] {
-				if p.guest {
-					guests++
-				}
-			}
-			limit = limit || guests >= m.cfg.MaxAttachments-OwnerReserve || m.guestStreams[conn] >= MaxGuestStreams
-		}
-		if limit {
+		if m.cappedLocked(id, who) {
 			m.attMu.Unlock()
 			m.attWG.Done()
-			return nil, "attachment limit reached"
-		}
-		if who.guest {
-			m.guestStreams[conn]++
+			return nil, attachLimitMsg
 		}
 		m.attached[id]++
 		m.whoSeq++
@@ -272,11 +303,6 @@ func (m *Manager) acquire(id string, who presence, conn any) func() (func(), str
 			delete(m.who[id], key)
 			if len(m.who[id]) == 0 {
 				delete(m.who, id)
-			}
-			if who.guest {
-				if m.guestStreams[conn]--; m.guestStreams[conn] <= 0 {
-					delete(m.guestStreams, conn)
-				}
 			}
 			m.attMu.Unlock()
 			m.touchAttached(id, false)

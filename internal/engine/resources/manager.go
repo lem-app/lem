@@ -137,9 +137,12 @@ type Manager struct {
 	// under attMu: terminal id -> attachment -> who and how.
 	who    map[string]map[uint64]presence
 	whoSeq uint64
-	// guestStreams is each guest lease's live terminal streams, under
-	// attMu (MaxGuestStreams).
-	guestStreams map[any]int
+
+	// views is every open view attachment, and viewGuard whether the
+	// guard that checks the bindings while there is one runs (views.go).
+	viewMu    sync.Mutex
+	views     map[*attach.Stream]struct{}
+	viewGuard bool
 
 	// notes is each terminal's join and leave lines waiting to be shown,
 	// under noteMu (announce).
@@ -160,6 +163,7 @@ type hooks struct {
 	copied           func(id string)       // after a program copy was handed to a terminal's attachments
 	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
 	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
+	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -205,25 +209,25 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		cfg.maxResources = resource.MaxResources
 	}
 	m := &Manager{
-		cfg:          cfg,
-		terminals:    cfg.terminals,
-		apps:         cfg.apps,
-		active:       map[string]string{},
-		creating:     map[string]string{},
-		attached:     map[string]int{},
-		who:          map[string]map[uint64]presence{},
-		guestStreams: map[any]int{},
-		notes:        map[string]*noteQueue{},
-		streams:      map[string]map[*liveStream]struct{}{},
-		trans:        map[string]*http.Transport{},
-		gone:         map[string]bool{},
-		seenOpens:    map[string]bool{},
-		copies:       map[string]*copyWatch{},
-		changes:      make(chan struct{}, 1),
-		kick:         make(chan struct{}, 1),
-		adopt:        cfg.Opened.Lost,
-		origins:      cfg.Origins,
-		closeWait:    closeWait,
+		cfg:       cfg,
+		terminals: cfg.terminals,
+		apps:      cfg.apps,
+		active:    map[string]string{},
+		creating:  map[string]string{},
+		attached:  map[string]int{},
+		who:       map[string]map[uint64]presence{},
+		views:     map[*attach.Stream]struct{}{},
+		notes:     map[string]*noteQueue{},
+		streams:   map[string]map[*liveStream]struct{}{},
+		trans:     map[string]*http.Transport{},
+		gone:      map[string]bool{},
+		seenOpens: map[string]bool{},
+		copies:    map[string]*copyWatch{},
+		changes:   make(chan struct{}, 1),
+		kick:      make(chan struct{}, 1),
+		adopt:     cfg.Opened.Lost,
+		origins:   cfg.Origins,
+		closeWait: closeWait,
 	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
