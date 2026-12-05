@@ -30,7 +30,9 @@ import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
+import { useSharing } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/card';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
 
@@ -56,6 +58,13 @@ export function ResourceCard({
   const openable = canOpen(machine, item);
   const up = machineUp(machine);
   const verb = terminal ? 'Resume' : 'Open';
+  const { owned } = useSharing();
+  const shared =
+    terminal &&
+    owned.state === 'ok' &&
+    owned.value.some(
+      (s) => s.state === 'active' && s.machine_id === machine.machine_id && s.resource === item.ref.id,
+    );
   return (
     <article
       className={cn(
@@ -80,8 +89,15 @@ export function ResourceCard({
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h3 className={cn('truncate font-medium', !up && 'text-secondary-foreground')}>{item.label}</h3>
-          <p className="truncate text-xs text-muted-foreground">
-            {machine.alias} · {terminal ? 'Terminal' : 'Web app'}
+          <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="truncate">
+              {machine.alias} · {terminal ? 'Terminal' : 'Web app'}
+            </span>
+            {shared && (
+              <Badge variant="success" className="px-1.5 py-0 text-[11px]">
+                Shared
+              </Badge>
+            )}
           </p>
         </div>
         <Button

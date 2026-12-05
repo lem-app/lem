@@ -40,6 +40,14 @@ export function encodeHttp(name: string, body: object): string {
   return JSON.stringify(body);
 }
 
+/** Whether the contract's HTTP message has a body (it is not marked empty). */
+export function httpHasBody(name: string): boolean {
+  const msgs = (SCHEMA.channels as { http?: { messages?: Record<string, { empty?: boolean }> } }).http
+    ?.messages;
+  const m = msgs?.[name];
+  return m !== undefined && m.empty !== true;
+}
+
 /** A signaling message from the control plane. Throws WireError. */
 export function decodeSignaling(text: string): SignalingIn {
   const t = validateText(SCHEMA, 'signaling', null, text);

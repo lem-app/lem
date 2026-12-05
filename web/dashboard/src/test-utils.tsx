@@ -25,6 +25,7 @@ import { useDialogs, type DialogRequest } from '@/components/dialogs/controller'
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
+import { SharingContext, type SharingStore } from '@/lib/share-store';
 import { ProgramCopy } from '@/runtime/program-copy';
 
 export function machine(id: string, alias: string, over: Partial<MachineSummary> = {}): MachineSummary {
@@ -50,10 +51,13 @@ export function fakeWorkspace() {
  * Renders `ui` signed in: Lem (api, workspace, the rest faked), the shared
  * inventory read from `api`, and the dialog controller.
  */
-export function renderSignedIn(ui: ReactNode, { api, lem = {} }: { api: Partial<Api>; lem?: Partial<Lem> }) {
+export function renderSignedIn(
+  ui: ReactNode,
+  { api, lem = {}, sharing }: { api: Partial<Api>; lem?: Partial<Lem>; sharing?: SharingStore },
+) {
   const workspace = fakeWorkspace();
   const value = {
-    cfg: { installCommand: null },
+    cfg: { installCommand: null, cpOrigin: 'https://app.lem.test' },
     api,
     signaling: {},
     workspace,
@@ -67,7 +71,9 @@ export function renderSignedIn(ui: ReactNode, { api, lem = {} }: { api: Partial<
   const r = render(
     <LemContext.Provider value={value}>
       <InventoryContext.Provider value={store}>
-        <DialogsProvider>{ui}</DialogsProvider>
+        <SharingContext.Provider value={sharing ?? null}>
+          <DialogsProvider>{ui}</DialogsProvider>
+        </SharingContext.Provider>
       </InventoryContext.Provider>
     </LemContext.Provider>,
   );

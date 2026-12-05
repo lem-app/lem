@@ -24,7 +24,13 @@
  * and Delete are disabled and say why.
  */
 
-import { CircleNotchIcon, PencilSimpleIcon, StopCircleIcon, TrashIcon } from '@phosphor-icons/react';
+import {
+  CircleNotchIcon,
+  PencilSimpleIcon,
+  ShareNetworkIcon,
+  StopCircleIcon,
+  TrashIcon,
+} from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { appDelete, terminalStop } from '@/api/operations';
 import type { InventoryItem, MachineSummary } from '@/api/types';
@@ -46,6 +52,7 @@ import { engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
+import { useSharing } from '@/lib/share-store';
 import { useDialogs, type DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -137,6 +144,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const dialogs = useDialogs();
   const operate = useOperate();
   const live = useLive();
+  const sharing = useSharing().state === 'on';
   const [step, setStep] = useState<Step>('details');
   const [error, setError] = useState<string | null>(null);
   // What was shown while it is stopped or deleted: the list read after
@@ -340,6 +348,17 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
             <PencilSimpleIcon aria-hidden="true" />
             Rename
           </Button>
+          {sharing && terminal && (
+            <Button
+              variant="outline"
+              onClick={() =>
+                dialogs.open({ kind: 'share', machineId: machine.machine_id, terminalId: item.ref.id })
+              }
+            >
+              <ShareNetworkIcon aria-hidden="true" />
+              Share…
+            </Button>
+          )}
           <Button
             disabled={!canOpen(machine, item)}
             data-autofocus

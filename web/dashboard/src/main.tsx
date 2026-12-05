@@ -17,7 +17,11 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { readConfig } from './lib/config';
 import { IconDefaults } from './lib/icons';
+import { captureInvitation, tabStorage } from './lib/sharing';
 import './index.css';
+
+// An invitation's token leaves the address bar before anything else runs.
+captureInvitation(location, history, tabStorage());
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');

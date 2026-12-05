@@ -138,6 +138,9 @@ export interface ConnSnapshot {
   transport: Transport;
   reconnectsLeft: number;
   detail: string;
+  /** Refused until the user signs in again (a guest's Can type needs a
+   * sign-in within 12 hours, sharing-api.md §5): the tab offers it. */
+  reauth?: true;
 }
 
 export interface ConnectionDeps {
@@ -158,7 +161,21 @@ export interface ConnectionDeps {
   /** Program copy: this browser's decision per machine (a terminal's init
    * and copy messages carry it; its copy_ask goes here). */
   copy?: ProgramCopy;
+  /** A terminal another user shares with this one: the connection names the
+   * share (a guest permit), program copy is Off, and while signaling is lost
+   * the share's presence, not the machine list, says whether to wait. */
+  guest?: { shareId: string };
 }
+
+/** What a guest connection says when it is refused or ended. */
+export const GUEST_TEXT = {
+  gone: 'This terminal is no longer shared with you.',
+  ended: 'Your access to this terminal ended.',
+  reauth: 'Sign in again to type in this terminal.',
+  limit: 'This terminal has as many people connected as its owner allows. Try again later.',
+  view: 'View-only terminals cannot be opened here yet.',
+  mode: 'Lem did not say how to open this terminal.',
+} as const;
 
 interface Attempt {
   cid: string;
@@ -331,7 +348,9 @@ export class ResourceConnection {
       resource_id: r.ref.id,
       ...(scroll === null ? {} : { scroll }),
       ...(this.d.copy === undefined ? {} : { copy: this.d.copy.allowed(this.d.machineId) }),
-      ...(this.d.copy?.off(this.d.machineId) === true ? { copy_off: true } : {}),
+      ...(this.d.copy?.off(this.d.machineId) === true || this.d.guest !== undefined
+        ? { copy_off: true }
+        : {}),
     };
   }
 
@@ -429,6 +448,7 @@ export class ResourceConnection {
       status: 'connecting',
       path: null,
       detail: fallingBack ? 'No direct path; trying the relay.' : '',
+      reauth: undefined,
     });
     try {
       // 2. prepare, and the frame's fingerprint, accepted only now.
@@ -442,8 +462,21 @@ export class ResourceConnection {
         resource: id,
         fp_b: fp,
         transport,
+        ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
       });
       if (gen !== this.generation || this.closed) return;
+      if (this.d.guest !== undefined && resp.mode !== 'control') {
+        // The frame opens its stream for typing only (GUEST_VIEW_OPENS in
+        // lib/sharing.ts): a view permit is not used, nor a permit that
+        // does not say.
+        if (recovery) this.stopWaiting();
+        this.set({
+          status: 'failed',
+          path: null,
+          detail: resp.mode === 'view' ? GUEST_TEXT.view : GUEST_TEXT.mode,
+        });
+        return;
+      }
       if (recovery) this.stopWaiting();
       const a: Attempt = {
         cid: resp.cid,
@@ -492,6 +525,21 @@ export class ResourceConnection {
         return;
       }
       this.stopWaiting();
+      if (this.d.guest !== undefined && e instanceof ProblemError) {
+        const code = e.problem.code;
+        if (code === 'not_found') {
+          this.set({ status: 'closed', path: null, detail: GUEST_TEXT.gone });
+          return;
+        }
+        if (code === 'reauth_required') {
+          this.set({ status: 'failed', path: null, detail: GUEST_TEXT.reauth, reauth: true });
+          return;
+        }
+        if (code === 'limit_reached') {
+          this.set({ status: 'failed', path: null, detail: GUEST_TEXT.limit });
+          return;
+        }
+      }
       if (e instanceof ProblemError && e.problem.code === 'relay_exhausted') {
         this.set({ status: 'failed', detail: RELAY_NOTE.exhausted });
         return;
@@ -572,7 +620,11 @@ export class ResourceConnection {
         this.set({
           status: 'closed',
           path: null,
-          detail: revoked ? 'Access was revoked.' : 'The connection ended.',
+          detail: revoked
+            ? this.d.guest !== undefined
+              ? GUEST_TEXT.ended
+              : 'Access was revoked.'
+            : 'The connection ended.',
         });
         // A CP-relayed host close is the one automatic reconnect, capped.
         if (!revoked) await this.connect(true);
@@ -660,9 +712,12 @@ export class ResourceConnection {
     if (l === null || this.closed || l.busy) return;
     l.timer = null;
     l.busy = true;
-    let machine: MachineSummary | undefined;
+    let machine: Pick<MachineSummary, 'status' | 'online'> | undefined;
     try {
-      machine = (await machineList(this.d.api)).machines.find((m) => m.machine_id === this.d.machineId);
+      machine =
+        this.d.guest === undefined
+          ? (await machineList(this.d.api)).machines.find((m) => m.machine_id === this.d.machineId)
+          : await guestCheck(this.d.api, this.d.guest.shareId);
     } catch (e) {
       l.busy = false;
       if (this.lost !== l || this.closed) return;
@@ -677,7 +732,11 @@ export class ResourceConnection {
     if (this.lost !== l || this.closed) return;
     if (machine?.status !== 'active') {
       this.endAttempt('revoked');
-      this.set({ status: 'closed', path: null, detail: 'Access was revoked.' });
+      this.set({
+        status: 'closed',
+        path: null,
+        detail: this.d.guest !== undefined ? GUEST_TEXT.ended : 'Access was revoked.',
+      });
       return;
     }
     // A kept connection needs the signaling socket back; after a refused
@@ -849,6 +908,27 @@ function offersRelay(resp: ConnectionCreateResponse): boolean {
 export function touchScrollByVersion(engineVersion: string | undefined): boolean | null {
   if (parseVersion(engineVersion) === null) return null;
   return newerEngineNeeded('touchScrollback', engineVersion) === null;
+}
+
+/** A guest's stand-in for the machine list (9): the share's presence says
+ * whether the machine is online; not_found, that the share is gone. */
+async function guestCheck(
+  api: Api,
+  shareId: string,
+): Promise<Pick<MachineSummary, 'status' | 'online'> | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the share did not answer')), CHECK_TIMEOUT_MS);
+  });
+  try {
+    const p = await Promise.race([api.sharedPresence(shareId), late]);
+    return { status: 'active', online: p.online };
+  } catch (e) {
+    if (e instanceof ProblemError && e.problem.code === 'not_found') return undefined;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The permit refusals after which a recovery waits and tries again. */

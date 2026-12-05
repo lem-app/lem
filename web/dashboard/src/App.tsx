@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
+import { INVITATION_PATH } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import { forgetWorkspaces } from '@/runtime/persist';
 import type { Workspace } from '@/runtime/workspace';
@@ -124,6 +125,8 @@ export function SignedOut({
   }, [retryClears]);
   // Arriving from the installer's link: say what signing in is for.
   const enrolling = location.pathname === '/enroll';
+  // Arriving from an invitation's link (its token waits in this tab).
+  const invited = location.pathname === INVITATION_PATH;
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
       <div className="flex w-full max-w-[400px] flex-col gap-6">
@@ -137,12 +140,18 @@ export function SignedOut({
         <Card>
           <CardHeader className="items-center gap-2 p-7 pb-2 text-center">
             <CardTitle className="text-xl">
-              {enrolling ? 'Sign in to add your machine' : 'Sign in to Lem'}
+              {enrolling
+                ? 'Sign in to add your machine'
+                : invited
+                  ? 'Sign in to see your invitation'
+                  : 'Sign in to Lem'}
             </CardTitle>
             <CardDescription>
               {enrolling
                 ? 'Then type the code your machine is showing, to approve it.'
-                : 'Your terminals and apps, from any browser.'}
+                : invited
+                  ? 'Someone wants to share a terminal with you. You see who, and decide, after signing in.'
+                  : 'Your terminals and apps, from any browser.'}
             </CardDescription>
             <CardDescription data-testid="new-account">
               New to Lem? Signing in for the first time creates your account.

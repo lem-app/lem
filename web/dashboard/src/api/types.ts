@@ -171,6 +171,9 @@ export interface ConnectionCreateRequest {
   resource: string;
   fp_b: string;
   transport: Transport;
+  /** Present exactly when connecting to a terminal another user shares
+   * with this one (a guest connection, ADR-0010 §6.2). */
+  share_id?: string;
 }
 
 export interface ConnectionCreateResponse {
@@ -181,6 +184,9 @@ export interface ConnectionCreateResponse {
   /** Why ice_servers holds no relay (ADR-0006 Appendix C.7): the user's
    * monthly allowance is used up, or the relay meter is not reporting. */
   relay?: 'exhausted' | 'unavailable';
+  /** A guest connection's stream mode (present exactly when share_id was
+   * sent): view under Can view, control under Can type. */
+  mode?: 'control' | 'view';
 }
 
 /** GET /v1/relay/usage: this UTC month's relayed bytes (ADR-0006 App. C). */
@@ -248,6 +254,147 @@ export interface Problem {
   title: string;
   status: number;
   code: ProblemCode;
+  /** The deployment's abuse mailbox, on a report a limit turned away
+   * (POST /v1/reports, rate_limited) only. Untrusted display text. */
+  contact?: string;
+}
+
+// ---- sharing (ADR-0010; docs/design/sharing-api.md) ----
+
+/** terminal.viewer is Can view, terminal.typist Can type; app.user (Can
+ * use) is phase 1b's. */
+export type ShareRole = 'terminal.viewer' | 'terminal.typist' | 'app.user';
+
+export type ShareState =
+  | 'invited'
+  | 'accepted'
+  | 'active'
+  | 'declined'
+  | 'cancelled'
+  | 'invite_expired'
+  | 'revoked'
+  | 'left'
+  | 'expired'
+  | 'ended';
+
+export type EndReason =
+  | 'resource_gone'
+  | 'machine_removed'
+  | 'lost_on_machine'
+  | 'owner_disabled'
+  | 'grantee_disabled'
+  | 'sharing_off';
+
+/**
+ * One share as its owner or its grantee sees it (share_item). Every name,
+ * email, alias, label and provider in it comes from an identity provider or
+ * another user: display text only, never markup or part of a URL.
+ */
+export interface ShareItem {
+  id: string;
+  machine_id: string;
+  machine_alias?: string;
+  resource: string;
+  resource_label?: string;
+  role: ShareRole;
+  state: ShareState;
+  /** Seconds the grant lives once the owner confirms it. */
+  lifetime: number;
+  created_at: number;
+  invite_expires_at: number;
+  /** The address an invitation is bound to (the owner's view only). */
+  email?: string;
+  owner_id: string;
+  owner_name: string;
+  owner_email?: string;
+  owner_provider: string;
+  grantee_id?: string;
+  grantee_name?: string;
+  grantee_email?: string;
+  grantee_provider?: string;
+  /** When the grantee's account was created. */
+  grantee_since?: number;
+  /** When access ends, once active. */
+  not_after?: number;
+  ended_at?: number;
+  end_reason?: EndReason;
+}
+
+export interface ShareCreateRequest {
+  machine_id: string;
+  resource: string;
+  role: 'terminal.viewer' | 'terminal.typist';
+  lifetime?: number;
+  email?: string;
+}
+
+/** What the owner's confirm screen showed: the control plane gives access
+ * only if the share still matches it. */
+export interface ShareConfirmRequest {
+  grantee_id: string;
+  role: ShareRole;
+  lifetime: number;
+}
+
+export interface ShareCreateResponse {
+  share: ShareItem;
+  /** The link token: given once, here. */
+  token: string;
+}
+
+export interface ShareResponse {
+  share: ShareItem;
+}
+
+export interface ShareListResponse {
+  shares: ShareItem[];
+}
+
+/** Shared with me. invitations_total: how many invitations are open for
+ * the user when the list holds fewer of them (the security review's
+ * addition; the name follows the contract once it lands). */
+export interface SharedListResponse extends ShareListResponse {
+  invitations_total?: number;
+}
+
+/** An invitation named by its link token, or by its ID (one addressed to
+ * the user's verified email): exactly one of the two. */
+export type InvitationRef = { token: string } | { share_id: string };
+
+export interface PresenceEntry {
+  resource: string;
+  user_id: string;
+  mode: 'control' | 'view';
+  /** As the control plane knows the user: untrusted display text; absent
+   * for someone it does not name. */
+  name?: string;
+}
+
+export interface PresenceResponse {
+  online: boolean;
+  attached_by: PresenceEntry[];
+  /** Others connected that a guest is told of only as a number. */
+  others?: number;
+}
+
+export type ReportReason =
+  | 'phishing'
+  | 'malware'
+  | 'csam'
+  | 'copyright'
+  | 'spam'
+  | 'impersonation'
+  | 'harassment'
+  | 'other';
+
+export interface ReportCreateRequest {
+  share_id: string;
+  reason: ReportReason;
+  text?: string;
+}
+
+export interface ReportCreateResponse {
+  id: string;
 }
 
 /** A workspace tab as the CP keeps it: its own ID and the resource it
@@ -301,6 +448,12 @@ export interface HttpBodies {
   'workspace.response': WorkspaceResponse;
   'workspace.put.response': WorkspacePutResponse;
   'workspace.conflict': WorkspaceConflict;
+  'share.create.response': ShareCreateResponse;
+  'share.response': ShareResponse;
+  'share.list.response': ShareListResponse;
+  'shared.list.response': SharedListResponse;
+  'presence.response': PresenceResponse;
+  'report.create.response': ReportCreateResponse;
   problem: Problem;
 }
 

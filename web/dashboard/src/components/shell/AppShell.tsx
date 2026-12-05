@@ -36,6 +36,10 @@ import { SettingsPage } from '@/components/pages/SettingsPage';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { WorkspaceView } from '@/components/WorkspaceView';
+import { InvitationPage } from '@/components/sharing/Invitation';
+import { ShareResume } from '@/components/sharing/OwnerSharing';
+import { SharedPage } from '@/components/sharing/SharedPage';
+import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -77,11 +81,28 @@ function Page({ route }: { route: Route }) {
       return <EnrollPage />;
     case 'settings':
       return <SettingsPage />;
+    case 'shared':
+      return <SharedRoute />;
+    case 'invitation':
+      return <InvitationRoute />;
     case 'not-found':
       return <NotFound />;
     case 'workspace':
       return null;
   }
+}
+
+/** Shared with me, while sharing is on; with it off, the page is not one of Lem's. */
+function SharedRoute() {
+  const { state } = useSharing();
+  if (state === 'off') return <NotFound />;
+  return <SharedPage />;
+}
+
+function InvitationRoute() {
+  const { state } = useSharing();
+  if (state === 'off') return <NotFound />;
+  return <InvitationPage />;
 }
 
 function Layout() {
@@ -153,16 +174,25 @@ function Layout() {
 /** The signed-in app: providers, then the layout. */
 export function AppShell({ lem }: { lem: Lem }) {
   const store = useMemo(() => new InventoryStore(lem.api), [lem.api]);
+  const sharing = useMemo(() => new SharingStore(lem.api), [lem.api]);
   useEffect(() => {
     store.refresh(); // the first read, unless the page's already started it
     return store.refreshOnFocus();
   }, [store]);
+  // Whether sharing is on: asked once (sharing-api.md §1).
+  useEffect(() => {
+    void sharing.refresh('owned');
+    return () => sharing.close();
+  }, [sharing]);
   return (
     <LemContext.Provider value={lem}>
       <InventoryContext.Provider value={store}>
-        <DialogsProvider>
-          <Layout />
-        </DialogsProvider>
+        <SharingContext.Provider value={sharing}>
+          <DialogsProvider>
+            <ShareResume />
+            <Layout />
+          </DialogsProvider>
+        </SharingContext.Provider>
       </InventoryContext.Provider>
     </LemContext.Provider>
   );

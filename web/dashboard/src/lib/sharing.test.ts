@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+import { describe, expect, it, vi } from 'vitest';
+import type { ShareItem } from '@/api/types';
+import { SHR, TOKEN, share as base, shareN } from '@/test-sharing';
+import {
+  accountAge,
+  captureInvitation,
+  durationText,
+  endText,
+  forgetInvitation,
+  granteeName,
+  invitationLink,
+  invitationToken,
+  lifetimes,
+  limitText,
+  mailtoHref,
+  plain,
+  readResume,
+  resumePath,
+  saveDraft,
+  stateText,
+  takeDraft,
+  timeLeft,
+} from './sharing';
+
+const share = (over: Partial<ShareItem> = {}) => base({ owner_name: 'Alice', ...over });
+
+describe('plain: text from another person', () => {
+  it('[secure] removes bidi overrides, control and zero-width characters', () => {
+    expect(plain('evil\u202Egnp.exe')).toBe('evilgnp.exe');
+    expect(plain('a\u0000b\u0007c\u200Bd\u2066e\u2069')).toBe('abcde');
+    expect(plain('line\u2028two\u2029')).toBe('linetwo');
+    expect(plain('\n\tBob\r\n')).toBe('Bob');
+  });
+
+  it('keeps right-to-left letters and markup as characters', () => {
+    expect(plain('עברית')).toBe('עברית');
+    expect(plain('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  it('caps the length', () => {
+    expect(plain('x'.repeat(1000)).length).toBe(257);
+  });
+});
+
+describe('times and roles', () => {
+  it('durations and expiries per role', () => {
+    expect(durationText(3600)).toBe('1 hour');
+    expect(durationText(8 * 3600)).toBe('8 hours');
+    expect(durationText(86400)).toBe('24 hours');
+    expect(durationText(7 * 86400)).toBe('7 days');
+    expect(lifetimes('terminal.typist').at(-1)).toBe(30 * 86400);
+    expect(lifetimes('terminal.viewer').at(-1)).toBe(90 * 86400);
+  });
+
+  it('time left and account age', () => {
+    const now = 1_000_000_000_000;
+    expect(timeLeft(now - 1, now)).toBe('ending now');
+    expect(timeLeft(now + 30 * 60_000, now)).toBe('under an hour left');
+    expect(timeLeft(now + 20 * 3600_000, now)).toBe('20 hours left');
+    expect(timeLeft(now + 6.5 * 86400_000, now)).toBe('6 days left');
+    expect(accountAge(now - 3 * 86400_000, now)).toBe('joined Lem 3 days ago');
+    expect(accountAge(now - 1000, now)).toBe('joined Lem today');
+    expect(accountAge(now - 400 * 86400_000, now)).toMatch(/^on Lem since /);
+  });
+});
+
+describe('states, each side', () => {
+  it('words for every state', () => {
+    expect(stateText(share({ state: 'accepted' }), 'owner')).toBe('Accepted · waiting for you');
+    expect(stateText(share({ state: 'accepted' }), 'grantee')).toBe('Waiting for Alice to confirm');
+    expect(stateText(share({ state: 'revoked' }), 'grantee')).toBe('Alice stopped sharing');
+    expect(stateText(share({ state: 'left' }), 'owner')).toBe('They left');
+    expect(stateText(share({ state: 'ended', end_reason: 'resource_gone' }), 'owner')).toBe('Ended');
+    expect(endText(share({ state: 'ended', end_reason: 'lost_on_machine' }), 'owner')).toMatch(/Share again/);
+    expect(endText(share({ state: 'active' }), 'owner')).toBeNull();
+  });
+
+  it('who: the account, the bound address, else the link; an ended share without a person', () => {
+    expect(granteeName(share({ grantee_name: 'Bob', email: 'b@example.com' }))).toBe('Bob');
+    expect(granteeName(share({ email: 'b@example.com' }))).toBe('b@example.com');
+    expect(granteeName(share())).toBe('Anyone with the link');
+    expect(granteeName(share({ state: 'ended', end_reason: 'resource_gone' }))).toBe('Someone');
+    expect(granteeName(share({ state: 'revoked', email: 'b@example.com' }))).toBe('b@example.com');
+    expect(granteeName(share({ grantee_name: '\u202E' }))).toBe('Unnamed account');
+  });
+});
+
+describe('limits: which one, from the lists', () => {
+  const many = (n: number, over: Partial<ShareItem>) => Array.from({ length: n }, (_, i) => shareN(i, over));
+
+  it('open invitations, people on a terminal, then the day', () => {
+    expect(limitText('create', many(20, { state: 'invited' }))).toBe(
+      'You have 20 open invitations. Cancel one, or wait for one to be accepted.',
+    );
+    const where = { machineId: 'm_1', terminalId: share().resource };
+    expect(limitText('create', many(10, { state: 'active' }), where)).toMatch(
+      /^10 people have this terminal/,
+    );
+    expect(limitText('create', [], where)).toMatch(/today/);
+    expect(limitText('confirm', many(25, { state: 'active' }))).toMatch(/^You are sharing 25 terminals/);
+  });
+});
+
+describe('the invitation link', () => {
+  it('puts the token in the fragment only', () => {
+    const link = invitationLink('https://app.lem.test', TOKEN);
+    expect(link).toBe(`https://app.lem.test/i#${TOKEN}`);
+    expect(new URL(link).search).toBe('');
+    expect(() => invitationLink('https://app.lem.test', 'short')).toThrow();
+  });
+
+  it('[secure] the page takes the token into this tab and drops it from the address bar', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      setItem: (k: string, v: string) => void store.set(k, v),
+      getItem: (k: string) => store.get(k) ?? null,
+      removeItem: (k: string) => void store.delete(k),
+    };
+    const replaceState = vi.fn();
+    captureInvitation({ pathname: '/i', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage);
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/i');
+    expect(invitationToken(storage)).toBe(TOKEN);
+    forgetInvitation(storage);
+    expect(invitationToken(storage)).toBeNull();
+    // A fragment that is no token is dropped too, and nothing is kept.
+    captureInvitation({ pathname: '/i', hash: '#<script>', search: '' }, { replaceState }, storage);
+    expect(invitationToken(storage)).toBeNull();
+    // Elsewhere nothing is touched.
+    replaceState.mockClear();
+    captureInvitation({ pathname: '/settings', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage);
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+});
+
+describe('the abuse contact', () => {
+  it('[secure] a plain address becomes an encoded mailto:, anything else no link', () => {
+    expect(mailtoHref('abuse@lem.example')).toBe('mailto:abuse%40lem.example');
+    expect(mailtoHref('javascript:alert(1)')).toBeNull();
+    expect(mailtoHref('a@b.c?bcc=x@y.z')).toBeNull();
+    expect(mailtoHref('a@b.c\nBcc: x@y.z')).toBeNull();
+    expect(mailtoHref('"x"@b.c')).toBeNull();
+  });
+});
+
+describe('across a sign-in', () => {
+  it('the form waits in this tab, once, and only a valid one comes back', () => {
+    const m = new Map<string, string>();
+    const s = {
+      setItem: (k: string, v: string) => void m.set(k, v),
+      getItem: (k: string) => m.get(k) ?? null,
+      removeItem: (k: string) => void m.delete(k),
+    };
+    const d = {
+      machineId: 'm_1',
+      terminalId: 'trm_x',
+      email: 'b@example.com',
+      role: 'terminal.typist' as const,
+      lifetime: 86400,
+    };
+    saveDraft(s, d);
+    expect(takeDraft(s)).toEqual(d);
+    expect(takeDraft(s)).toBeNull();
+    saveDraft(s, { ...d, lifetime: 90 * 86400 }); // longer than Can type allows
+    expect(takeDraft(s)).toBeNull();
+  });
+
+  it('the return path names what to pick up; nothing else is read from it', () => {
+    expect(resumePath('/workspace', { share: 'resume' })).toBe('/workspace?share=resume');
+    expect(resumePath('/', { confirm: SHR })).toBe(`/?confirm=${SHR}`);
+    expect(readResume(`?confirm=${SHR}`)).toEqual({ confirm: SHR });
+    expect(readResume('?confirm=shr_<x>')).toBeNull();
+    expect(readResume('?share=resume')).toEqual({ share: 'resume' });
+    expect(readResume('')).toBeNull();
+  });
+});

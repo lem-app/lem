@@ -34,6 +34,7 @@ import {
   ShieldWarningIcon,
   SignOutIcon,
   TerminalWindowIcon,
+  UsersThreeIcon,
   type Icon,
 } from '@phosphor-icons/react';
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
@@ -44,6 +45,7 @@ import { Button } from '@/components/ui/button';
 import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
+import { useSharing } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { NavLink, OpenCount } from './nav';
@@ -57,6 +59,8 @@ const TITLES: Record<Route['name'], string> = {
   machine: 'Machines',
   enroll: 'Connect a machine',
   settings: 'Settings & security',
+  shared: 'Shared with me',
+  invitation: 'Invitation',
   'not-found': 'Not found',
 };
 
@@ -119,6 +123,7 @@ function revealCurrent(strip: HTMLElement): void {
 }
 
 function MobileNav({ route, open }: { route: Route; open: number }) {
+  const sharing = useSharing().state === 'on';
   const item = (path: string, current: boolean, icon: Icon, label: ReactNode) => (
     <NavLink variant="strip" path={path} current={current} icon={icon}>
       {label}
@@ -161,6 +166,7 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
         HardDrivesIcon,
         'Machines',
       )}
+      {sharing && item('/shared', route.name === 'shared', UsersThreeIcon, 'Shared with me')}
       {item('/settings', route.name === 'settings', GearSixIcon, 'Settings')}
     </nav>
   );

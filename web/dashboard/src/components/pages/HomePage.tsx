@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { machineUp, stopped } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
+import { AcceptedNotice } from '@/components/sharing/OwnerSharing';
 import { ResourceList } from './ResourceList';
 import { Section, SeeAll } from './Section';
 import { Unreadable } from './Unreadable';
@@ -71,6 +72,7 @@ export function HomePage() {
   return (
     <div className="flex flex-col gap-8">
       <PageHeader title="Your environment" description="Open your apps or pick up where you left off." />
+      <AcceptedNotice />
       {none ? (
         <AddFirstMachine />
       ) : failed ? (

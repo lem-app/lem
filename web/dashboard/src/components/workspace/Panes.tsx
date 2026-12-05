@@ -31,16 +31,21 @@ import {
   PencilSimpleIcon,
   PlugsIcon,
   PlusIcon,
+  ShareNetworkIcon,
   ShieldWarningIcon,
+  SignInIcon,
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { stepUpUrl } from '@/api/client';
+import { SharedLine } from '@/components/sharing/Presence';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
-import { MenuButton } from '@/components/ui/menu';
+import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useInventory } from '@/lib/inventory';
+import { useSharing } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, type TabStatus } from './conn';
@@ -99,79 +104,114 @@ export interface BesideAction {
 /** A pane's head: what is in it, its connection (a button: the connection
  * dialog), `+` (another tab like it), Full screen and More (the resource
  * dialog). */
-export function PaneHead({ tab, onFull, beside }: { tab: Tab; onFull: () => void; beside: BesideAction }) {
+export function PaneHead({
+  tab,
+  onFull,
+  beside,
+  shown = true,
+}: {
+  tab: Tab;
+  onFull: () => void;
+  beside: BesideAction;
+  /** The workspace is on screen (a shared terminal's presence is read then). */
+  shown?: boolean;
+}) {
   const s = useConn(tab);
   const dialogs = useDialogs();
+  const sharing = useSharing().state === 'on';
   const Icon = kindIcon(tab);
   const t = tone(s);
   const label = tab.label;
+  // A terminal shared with the user is someone else's: nothing here renames,
+  // inspects, shares or adds to it.
+  const guest = tab.guest !== undefined;
+  const more: MenuItem[] = guest
+    ? []
+    : [
+        {
+          label: 'Rename…',
+          icon: <PencilSimpleIcon aria-hidden="true" />,
+          onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
+        },
+        {
+          label: 'Details',
+          icon: <InfoIcon aria-hidden="true" />,
+          onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
+        },
+        ...(sharing && tab.ref.kind === 'terminal'
+          ? [
+              {
+                label: 'Share…',
+                icon: <ShareNetworkIcon aria-hidden="true" />,
+                onSelect: () =>
+                  dialogs.open({ kind: 'share', machineId: tab.machineId, terminalId: tab.ref.id }),
+              },
+            ]
+          : []),
+      ];
   return (
-    <div className="flex items-center gap-x-3 px-3 py-1.5 text-xs">
-      <span className="flex min-w-0 items-center gap-2">
-        <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="truncate">
-          <span className="font-medium">{label}</span>
-          {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
-          <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
+    <>
+      <div className="flex items-center gap-x-3 px-3 py-1.5 text-xs">
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate">
+            <span className="font-medium">{label}</span>
+            {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
+            <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
+          </span>
         </span>
-      </span>
-      <button
-        type="button"
-        aria-label={`Connection: ${label}`}
-        title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
-        className={cn(
-          'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          chipTone[t],
-        )}
-        onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
-      >
-        <Dot tone={t} pulse={connecting(s)} />
-        <span className="truncate">{statusLabel(s)}</span>
-      </button>
-      <span className="ml-auto flex shrink-0 gap-1">
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={beside.label}
-          title={beside.title}
-          disabled={beside.disabled}
-          onClick={beside.run}
+        <button
+          type="button"
+          aria-label={`Connection: ${label}`}
+          title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
+          className={cn(
+            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            chipTone[t],
+          )}
+          onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
         >
-          <PlusIcon aria-hidden="true" />
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={onFull}
-          aria-label={`Full screen: ${label}`}
-          title="Full screen: this pane fills the screen. Exit with the button at its top right."
-        >
-          <ArrowsOutSimpleIcon aria-hidden="true" />
-          <span className="max-sm:hidden">Full screen</span>
-        </Button>
-        <MenuButton
-          size="xs"
-          variant="ghost"
-          aria-label={`More: ${label}`}
-          title="More"
-          menuLabel={`More: ${label}`}
-          items={[
-            {
-              label: 'Rename…',
-              icon: <PencilSimpleIcon aria-hidden="true" />,
-              onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
-            },
-            {
-              label: 'Details',
-              icon: <InfoIcon aria-hidden="true" />,
-              onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
-            },
-          ]}
-        >
-          <DotsThreeIcon aria-hidden="true" />
-        </MenuButton>
-      </span>
-    </div>
+          <Dot tone={t} pulse={connecting(s)} />
+          <span className="truncate">{statusLabel(s)}</span>
+        </button>
+        <span className="ml-auto flex shrink-0 gap-1">
+          {!guest && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={beside.label}
+              title={beside.title}
+              disabled={beside.disabled}
+              onClick={beside.run}
+            >
+              <PlusIcon aria-hidden="true" />
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={onFull}
+            aria-label={`Full screen: ${label}`}
+            title="Full screen: this pane fills the screen. Exit with the button at its top right."
+          >
+            <ArrowsOutSimpleIcon aria-hidden="true" />
+            <span className="max-sm:hidden">Full screen</span>
+          </Button>
+          {more.length > 0 && (
+            <MenuButton
+              size="xs"
+              variant="ghost"
+              aria-label={`More: ${label}`}
+              title="More"
+              menuLabel={`More: ${label}`}
+              items={more}
+            >
+              <DotsThreeIcon aria-hidden="true" />
+            </MenuButton>
+          )}
+        </span>
+      </div>
+      {sharing && <SharedLine tab={tab} shown={shown} />}
+    </>
   );
 }
 
@@ -281,6 +321,13 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
         </div>
         {conn === null ? (
           again
+        ) : s.reauth === true && tab.guest !== undefined ? (
+          <Button size="sm" asChild>
+            <a href={stepUpUrl(`/shared?open=${encodeURIComponent(tab.guest.shareId)}`)}>
+              <SignInIcon aria-hidden="true" />
+              Sign in again
+            </a>
+          </Button>
         ) : s.status === 'stale' ? (
           <Button size="sm" onClick={() => location.reload()}>
             <ArrowClockwiseIcon aria-hidden="true" />

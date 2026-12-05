@@ -28,6 +28,7 @@ import {
   LayoutIcon,
   SignOutIcon,
   TerminalWindowIcon,
+  UsersThreeIcon,
   WarningIcon,
 } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
@@ -35,6 +36,7 @@ import { Eyebrow, LemLogo } from '@/components/brand';
 import { gb, RelayBar, resetDay, useRelayUsage } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
 import { navigate, type Route } from '@/lib/router';
+import { useSharing } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
 import { NavLink, OpenCount } from './nav';
 
@@ -82,6 +84,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
   const lem = useLem();
   const { user } = lem.session;
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
+  const sharing = useSharing().state === 'on';
   return (
     <aside
       className={cn(
@@ -120,6 +123,11 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
           Workspace
           <OpenCount n={open} className="ml-auto" />
         </NavLink>
+        {sharing && (
+          <NavLink variant="side" path="/shared" current={route.name === 'shared'} icon={UsersThreeIcon}>
+            Shared with me
+          </NavLink>
+        )}
         <Eyebrow className="px-2.5 pt-5 pb-1.5">Infrastructure</Eyebrow>
         <NavLink variant="side" path="/machines" current={machines} icon={HardDrivesIcon}>
           Machines
