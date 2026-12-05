@@ -32,15 +32,27 @@ networks whatever address it binds: nginx today, anything added later. Publishin
 peer address the bridge's, so the server cannot tell them apart.
 
 A Unix socket has no network at all. The control container gets one host directory,
-`/run/lem-admin` (a bind mount, `create_host_path: false`), and creates `admin.sock` in it:
+`/var/lib/lem/admin`, bind-mounted (`create_host_path: false`) at `/run/lem-admin` inside it, and
+creates `admin.sock` and `admin.token` (§2.3) in it:
 
-| Path | Owner, group | Mode | Who can connect |
+| Host path | Owner, group | Mode | Who can use it |
 |---|---|---|---|
-| `/run/lem-admin/` | 10001, `lem-admin` | 2750 (setgid: what is made inside gets the group) | — |
-| `/run/lem-admin/admin.sock` | 10001, `lem-admin` | 0660 (set by lem-control after bind) | lem-control's uid, the `lem-admin` group, root |
+| `/var/lib/lem/admin/` | 10001, `lem-admin` | 2750 (setgid: what is made inside gets the group) | — |
+| `/var/lib/lem/admin/admin.sock` | 10001, `lem-admin` | 0660 (set by lem-control after bind) | lem-control's uid, the `lem-admin` group, root |
+| `/var/lib/lem/admin/admin.token` | 10001, `lem-admin` | 0640, rewritten at every start | the same, read only |
+
+The directory is persistent, never in `/run`: after a reboot Docker restarts lem-control by its
+restart policy before (or without) `lem-up`, and a bind mount of a directory a reboot removed would
+keep the public control plane down. `provision.sh` creates it; `lem-up` sets its owner and mode,
+which also covers a host upgraded in place (a new bundle and `lem-up`, no re-provisioning). A
+socket or token left by an earlier run is replaced at start. And the dashboard never stops the
+service: if lem-control cannot make its socket or token (the directory's mode, a file in the way),
+it logs an error and serves without the dashboard (`TestAdminFailureLeavesTheServiceUp`; the bundle
+test's "admin off, public up" and its reboot step).
 
 `deploy/bin/lem-up` creates the group and the directory when `LEM_ADMIN_DASHBOARD=on` in `lem.env`,
-and renders `"admin": {"socket": "/run/lem-admin/admin.sock", ...}` into `control.json`; otherwise
+and renders `"admin": {"socket": "/run/lem-admin/admin.sock", ...}` (the container's path) into
+`control.json`; otherwise
 the directory is `0700 root` and `control.json` has no `admin` key, so nothing listens (the default,
 for the hosted service and self-hosters alike). The operator adds their SSH login to `lem-admin`
 once (`sudo usermod -aG lem-admin ubuntu`). Nothing listens on TCP: the control container's only
@@ -54,8 +66,9 @@ with the server.
 ### 2.2 The way in: SSH
 
 ```sh
-ssh -N -L 127.0.0.1:8445:/run/lem-admin/admin.sock ubuntu@<control-plane host>
-# then open http://127.0.0.1:8445/admin/
+ssh -N -L 127.0.0.1:8445:/var/lib/lem/admin/admin.sock ubuntu@<control-plane host>
+ssh ubuntu@<control-plane host> cat /var/lib/lem/admin/admin.token   # the access token (§2.3)
+# then open http://127.0.0.1:8445/admin/ and paste the token
 ```
 
 sshd connects to the socket as the login user (OpenSSH's stream-local forwarding, allowed by
@@ -78,8 +91,14 @@ runs or anything is read or audited:
 3. **An `Origin` that is not `http://<Host>`**, when one is sent: 403.
 4. **A method other than GET or HEAD**: 405. There is no state to change; OPTIONS gets 405 and no
    CORS header is ever sent, so no preflight succeeds.
-5. **An API request without `Lem-Admin: 1`**: 403. A header a cross-origin page cannot set without a
-   preflight, which (4) refuses: the API's second line for a browser that sends no Fetch Metadata.
+5. **An API request without `Lem-Admin: <the access token>`**: 401 `token`. lem-control writes a
+   new random token (32 bytes, base64url) to `admin.token` at every start and compares in
+   constant time. A cross-origin page cannot set the header without a preflight, which (4)
+   refuses; and a program on the operator's laptop that can reach the forwarded port cannot read
+   the token, which only the `lem-admin` group on the server can. The page asks for it once
+   ("Paste the access token", showing the `ssh … cat` line to copy) and keeps it in the tab's
+   `sessionStorage`, never in a URL or a cookie; a refused token (lem-control restarted) brings
+   the prompt back. The token is never logged, audited or returned.
 
 And every response carries: `Content-Security-Policy: default-src 'none'; script-src 'self';
 style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none';
@@ -89,12 +108,14 @@ nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-orig
 and a `Permissions-Policy` that denies every feature. No third-party origin: the build has none
 (the dashboard's rule) and the CSP allows none.
 
-**Per-launch token: not now.** A token would also keep out another OS user on the operator's
-laptop, who can connect to the forwarded port. The owner's model is one operator on their own
-machine, where any process of that user can already read the SSH key and reach the database
-directly; the token would cost a step on every launch (fetching it over SSH) and a cookie on
-`127.0.0.1` that every local port receives. The door's rules close every browser-borne path.
-Recorded as a residual risk (§6); on a shared machine, do not forward the admin socket.
+**The token's limit.** It keeps out processes and other OS users on the laptop that cannot read
+it; a process of the operator's own user that can read their SSH key can fetch it too, as it could
+reach the database directly. That is the residual risk (§6).
+
+**Who looked.** Each request knows the uid of the process at the socket's other end
+(`SO_PEERCRED`): through `ssh -L`, the operator's SSH login on the server. Every `admin.viewed`
+event carries it in its reason (`user.uid1000`), within the audit's reason grammar and with no
+migration.
 
 ### 2.4 The public listener
 
@@ -155,14 +176,18 @@ time, whatever the browser does. The server's own pool and writes are untouched.
 | The public dashboard origin, `*.u.lem.gg` | 404 for `/admin*` on the public host (lem-control and nginx); label hosts refuse | Go `SECURE:`; Playwright `[secure]`; bundle through nginx |
 | Admin code shipped to users | separate build directory; bundle check | check image; Playwright `[secure]` reads every public script |
 | DNS rebinding | Host allowlist | Go `SECURE:`; Playwright `[secure]` |
-| Cross-site requests from pages the operator visits | Sec-Fetch-Site, Origin, `Lem-Admin`, GET only, no CORS | Go `SECURE:` (each); Playwright `[secure]` from another origin |
+| Cross-site requests from pages the operator visits | Sec-Fetch-Site, Origin, the token header, GET only, no CORS | Go `SECURE:` (each); Playwright `[secure]` from another origin |
+| Other processes on the operator's laptop reaching the forward | the access token, readable on the server by `lem-admin` only, new at each start | Go `SECURE:` (no, old, wrong token: 401, unaudited; never logged or stored); Playwright `[secure]`; bundle |
+| A provider's identifier as shell code in a copyable command | arguments outside `[A-Za-z0-9._:@/+=-]` give no command; others single-quoted | Go `SECURE:` (a hostile subject and issuer, a newline included) |
+| A reporter's text disguised on the page | the wire's display-text rule: every refused character shown as U+FFFD | Go `SECURE:` |
+| The dashboard taking the public service down | a start failure is logged, the service runs without it; the directory outside `/run` | Go; bundle: reboot without `lem-up`, admin off and public up |
 | Framing, clickjacking | `frame-ancestors 'none'`, `X-Frame-Options` | Go `SECURE:` |
 | A handler bug that writes | read-only handle, `Source` without writes | Go `SECURE:` (a write through the reader fails; every non-GET 405) |
 | The admin pages starving users | 3 s, row caps, two connections | Go: limit caps, timeout |
 | Secrets on a page | queries never select them; a test seeds every secret and greps every response | Go `SECURE:` |
 | Personal data spread | emails and names on the User page and one revealed row only; aliases on the User and Machine pages only; every address as its /24 or /48 | Go `SECURE:` (seeded emails, names, aliases and addresses absent where not allowed) |
 | Views not accounted for | `admin.viewed`, de-duplicated, hidden by default in the log; a view that cannot be recorded is not served | Go `SECURE:` |
-| Another OS user on the operator's laptop | **accepted residual risk** (§2.3) | — |
+| A process of the operator's own user on the laptop | **accepted residual risk** (§2.3): it can read the SSH key | — |
 | A compromised control container | out of scope: it holds the database already | — |
 
 ## 7. Moving to `admin.lem.gg` later
@@ -170,7 +195,8 @@ time, whatever the browser does. The server's own pool and writes are untouched.
 The pages call relative `/admin/api/v1/...` and know nothing of the door. The API knows its caller
 only as "the operator". A later front door (its own `server` block, an allowlist of operator
 identities, its own session, a CSRF rule for its cookie) replaces `LoopbackDoor` around the same
-handler; the audit event then gains the operator's identity as its actor. Nothing of that is built.
+handler; the audit event then names the operator's identity instead of the SSH login's uid.
+Nothing of that is built.
 
 ## 8. Entitlements and reports
 

@@ -404,11 +404,15 @@ seed "$CP" control-data "$STAGE/empty" 10001:10001 0700 0600
 seed "$CP" lego-secrets "$STAGE/cp-secrets-lego" 64101:64101 0700 0600
 seed "$CP" lego-data "$STAGE/lego-empty" 64101:64101 0700 0600
 seed "$CP" gate "$STAGE/gate-open" 0:0 0755 0644
-# The admin socket directory, as lem-up makes /run/lem-admin on a host with
-# the dashboard on: 2750, lem-control's uid, and ADMIN_GID standing in for
-# the lem-admin group (setgid: lem-control's socket gets it).
+# The admin socket directory, as lem-up makes /var/lib/lem/admin on a host
+# with the dashboard on: 2750, lem-control's uid, and ADMIN_GID standing in
+# for the lem-admin group (setgid: lem-control's socket and token get it).
+# It is the volume's `admin` subdirectory, which lem-control mounts by
+# subpath: without it, as without the host's directory, it cannot start.
 ADMIN_GID=10900
-seed "$CP" admin-sock "$STAGE/empty" "10001:$ADMIN_GID" 2750 0600
+admin_mkdir() { in_vol "$CP" admin-sock "mkdir -p /d/admin && chown 10001:$ADMIN_GID /d/admin && chmod 2750 /d/admin"; }
+seed "$CP" admin-sock "$STAGE/empty" 0:0 0755 0600
+admin_mkdir
 seed "$TURN" turn-bundle deploy/turn 0:0 0755 0644
 seed "$TURN" coturn-template deploy/coturn 0:0 0755 0644
 seed "$TURN" nginx-conf deploy/nginx 0:0 0755 0644
@@ -544,8 +548,11 @@ hardening() {
 # lem-control on the edge and outbound networks only and alone on
 # outbound, the edge holding nginx and lem-control only, no Docker socket,
 # every image pinned by digest; lem-control's admin socket directory
-# (ADR-0012 §2.1) a bind mount of /run/lem-admin that is never created
-# for it, in lem-control alone, and lem-control publishing no port.
+# (ADR-0012 §2.1) a bind mount of /var/lib/lem/admin at /run/lem-admin
+# that is never created for it, in lem-control alone; no service
+# bind-mounting anything from the host's /run (emptied at boot, when
+# Docker restarts the containers without lem-up); lem-control publishing
+# no port.
 # STATIC_CP: the CP file to check; STATIC_CP_OVERRIDE: a file over it.
 STATIC_CP=deploy/control/compose.yaml
 STATIC_CP_OVERRIDE=
@@ -575,11 +582,15 @@ static_checks() {
       (on("outbound") | if . != ["control"] then "on the outbound network: \(.)" else empty end),
       (on("edge") | if . != ["control", "nginx"] then "on the edge network: \(.)" else empty end),
       (on("public") | if . != ["nginx"] then "on the public network: \(.)" else empty end),
-      ([.[0].services.control.volumes[]? | select(.type == "bind" and .source == "/run/lem-admin" and
+      ([.[0].services.control.volumes[]? | select(.type == "bind" and .source == "/var/lib/lem/admin" and
           .target == "/run/lem-admin" and (.read_only // false) == false and (.bind // {}) == $hp[0])] |
-        if length != 1 then "control: no /run/lem-admin bind mount (read-write, create_host_path false)" else empty end),
+        if length != 1 then "control: no /var/lib/lem/admin bind mount at /run/lem-admin (read-write, create_host_path false)"
+        else empty end),
+      (.[0] | .services | to_entries[] | .key as $k | .value.volumes[]? | select(.type == "bind") |
+        select(.source | test("^/run(/|$)")) | "\($k) bind-mounts \(.source) from /run, which a reboot empties"),
       (if $hp[0] == $hp[1] then "this Compose writes create_host_path false and true alike: \($hp)" else empty end),
-      (svc | select(.key != "control") | select([.value.volumes[]? | .source // "", .target // ""] | any(test("^/run/lem-admin"))) |
+      (svc | select(.key != "control") | select([.value.volumes[]? | (.source // "" | test("^/var/lib/lem/admin")),
+          (.target // "" | test("^/run/lem-admin"))] | any) |
         "the admin socket directory mounted in \(.key)"),
       (svc | select([.value.volumes[]? | .source // ""] | any(test("docker.sock"))) | "docker socket: \(.key)"),
       (svc | select(.value.image | test("@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$") | not) | "not pinned: \(.key) \(.value.image)"),
@@ -1109,24 +1120,38 @@ p_ctlport() {
 }
 r_ctlport() { STATIC_CP_OVERRIDE=; }
 p_adminmount() {
-  sed '/source: \/run\/lem-admin, target: \/run\/lem-admin/d' deploy/control/compose.yaml >"$STAGE/plant/compose.yaml"
+  sed '/source: \/var\/lib\/lem\/admin, target: \/run\/lem-admin/d' deploy/control/compose.yaml >"$STAGE/plant/compose.yaml"
+  cmp -s deploy/control/compose.yaml "$STAGE/plant/compose.yaml" && return 1
+  STATIC_CP="$STAGE/plant/compose.yaml"
+}
+# The layout that a reboot broke: the directory in /run, which only lem-up
+# makes, and Docker's restart after a boot runs without lem-up.
+p_adminrun() {
+  sed 's|source: /var/lib/lem/admin, target: /run/lem-admin|source: /run/lem-admin, target: /run/lem-admin|' \
+    deploy/control/compose.yaml >"$STAGE/plant/compose.yaml"
   cmp -s deploy/control/compose.yaml "$STAGE/plant/compose.yaml" && return 1
   STATIC_CP="$STAGE/plant/compose.yaml"
 }
 plant "lem-control publishes no port" "the production file: published ports" "an override publishing 8090:8082 for control" p_ctlport r_ctlport c_static
-plant "the admin socket's directory" "the production file: /run/lem-admin bind mount" "the /run/lem-admin mount removed" p_adminmount r_cpnet c_static
+plant "the admin socket's directory" "the production file: /var/lib/lem/admin bind mount" "the mount removed" p_adminmount r_cpnet c_static
+plant "nothing mounted from /run" "the production file: no bind source under /run" "the admin directory back in /run/lem-admin" p_adminrun r_cpnet c_static
 
 # ---- the admin dashboard (ADR-0012): a socket in a group's directory, never a port ----------------
-# lem-up made LEM_ADMIN_DIR (the stage's stand-in for /run/lem-admin) 2750;
-# the admin-sock volume, which lem-control sees there, the test seeded as a
-# host's would be. The probe container mounts the volume as the operator's
+# lem-up made LEM_ADMIN_DIR (the stage's stand-in for /var/lib/lem/admin)
+# 2750; the admin-sock volume's `admin` directory, which lem-control sees
+# there, the test seeded as a host's would be. The probe container mounts the volume as the operator's
 # SSH forward reaches the socket: in the group (ADMIN_GID), or outside it.
 say "the admin dashboard"
-admin_curl() { # USER:GROUP curl-arguments...
-  local u="$1"
-  shift
+# admin_token: the access token lem-control wrote at its last start, read
+# as `cat` over SSH reads it on the host (never written to a log here).
+admin_token() { in_vol "$CP" admin-sock 'cat /d/admin/admin.token' 2>/dev/null; }
+admin_curl() { # USER:GROUP TOKEN curl-arguments... (TOKEN "": no Lem-Admin header)
+  local u="$1" t="$2"
+  shift 2
+  [ -z "$t" ] || set -- -H "Lem-Admin: $t" "$@"
   docker run --rm --network none --label "$LEM_LABEL=bundle" --user "$u" --read-only --cap-drop ALL \
-    --security-opt no-new-privileges -v "$(vol "$CP" admin-sock):/run/lem-admin" \
+    --security-opt no-new-privileges \
+    --mount "type=volume,src=$(vol "$CP" admin-sock),dst=/run/lem-admin,volume-subpath=admin" \
     --entrypoint curl "$(image_of tools)" --unix-socket /run/lem-admin/admin.sock "$@"
 }
 c_admin_listen() {
@@ -1142,37 +1167,102 @@ else fail "lem-control listens on a TCP port other than 8082"; row "admin: no TC
 c_admin_modes() {
   local got
   [ "$(stat -c %a "$STAGE/cp-admin")" = 2750 ] || { echo "lem-up made $STAGE/cp-admin $(stat -c %a "$STAGE/cp-admin")"; return 1; }
-  got="$(in_vol "$CP" admin-sock 'stat -c "%a %u %g %F" /d /d/admin.sock')"
+  got="$(in_vol "$CP" admin-sock 'stat -c "%a %u %g %F" /d/admin /d/admin/admin.sock /d/admin/admin.token')"
   [ "$got" = "2750 10001 $ADMIN_GID directory
-660 10001 $ADMIN_GID socket" ] || { echo "admin socket and directory: $got"; return 1; }
+660 10001 $ADMIN_GID socket
+640 10001 $ADMIN_GID regular file" ] || { echo "admin directory, socket and token: $got"; return 1; }
 }
-p_admindir() { in_vol "$CP" admin-sock 'chmod 0777 /d'; }
-r_admindir() { in_vol "$CP" admin-sock 'chmod 2750 /d'; }
-plant "admin: the socket's modes" "dir 2750 10001:gid, socket 0660, lem-up's 2750" "the directory chmod 0777" p_admindir r_admindir c_admin_modes
+p_admindir() { in_vol "$CP" admin-sock 'chmod 0777 /d/admin'; }
+r_admindir() { in_vol "$CP" admin-sock 'chmod 2750 /d/admin'; }
+plant "admin: the socket's modes" "dir 2750 10001:gid, socket 0660, token 0640, lem-up's 2750" "the directory chmod 0777" p_admindir r_admindir c_admin_modes
 # Outside the group, no connection: the plant opens the directory and the
 # socket to everyone, so the check is seen to connect when it can.
 c_admin_outsider() {
   local st=0
-  admin_curl 4242:4242 -sS -o /dev/null -H 'Host: 127.0.0.1:8445' -H 'Lem-Admin: 1' http://x/admin/api/v1/system || st=$?
+  admin_curl 4242:4242 "$(admin_token)" -sS -o /dev/null -H 'Host: 127.0.0.1:8445' http://x/admin/api/v1/system || st=$?
   # curl's 7: it could not connect (the directory's search permission).
   [ "$st" = 7 ] || { echo "outside the group: curl exited $st, not 7 (no connection)"; return 1; }
 }
-p_adminopen() { in_vol "$CP" admin-sock 'chmod 0755 /d && chmod 0666 /d/admin.sock'; }
-r_adminopen() { in_vol "$CP" admin-sock 'chmod 2750 /d && chmod 0660 /d/admin.sock'; }
+p_adminopen() { in_vol "$CP" admin-sock 'chmod 0755 /d/admin && chmod 0666 /d/admin/admin.sock'; }
+r_adminopen() { in_vol "$CP" admin-sock 'chmod 2750 /d/admin && chmod 0660 /d/admin/admin.sock'; }
 plant "admin: only the group connects" "uid 4242 outside the gid: no connection" "directory 0755, socket 0666" p_adminopen r_adminopen c_admin_outsider
 c_admin_api() {
-  local out
-  out="$(admin_curl "4242:$ADMIN_GID" -sS -w '\n%{http_code} %{content_type}' -H 'Host: 127.0.0.1:8445' -H 'Lem-Admin: 1' \
-    http://x/admin/api/v1/system)" || { echo "in the group: $out"; return 1; }
+  local out tok
+  tok="$(admin_token)"
+  [[ "$tok" =~ ^[A-Za-z0-9_-]{43}$ ]] || { echo "the token file holds no 43-character base64url token"; return 1; }
+  out="$(admin_curl "4242:$ADMIN_GID" "$tok" -sS -w '\n%{http_code} %{content_type}' -H 'Host: 127.0.0.1:8445' \
+    http://x/admin/api/v1/system)" || { echo "in the group: $(tail -n 1 <<<"$out")"; return 1; }
   [[ "$(tail -n 1 <<<"$out")" =~ ^200\ application/json ]] || { echo "system: $(tail -n 1 <<<"$out")"; return 1; }
   sed '$d' <<<"$out" | docker run --rm -i --network none "$(image_of tools)" jq -e 'type == "object"' >/dev/null ||
     { echo "system: not a JSON object"; return 1; }
-  out="$(admin_curl "4242:$ADMIN_GID" -sS -o /dev/null -w '%{http_code}' -H 'Host: evil.test:8445' -H 'Lem-Admin: 1' \
+  out="$(admin_curl "4242:$ADMIN_GID" "$tok" -sS -o /dev/null -w '%{http_code}' -H 'Host: evil.test:8445' \
     http://x/admin/api/v1/system)" || { echo "Host evil.test: $out"; return 1; }
   [ "$out" = 421 ] || { echo "Host evil.test:8445 answered $out, not 421"; return 1; }
 }
-if c_admin_api >>"$OUT/plants.log" 2>&1; then row "admin: the API over the socket" "in the group: system 200 JSON; Host evil 421" "-" "pass"
-else fail "the admin API over the socket"; row "admin: the API over the socket" "in the group: system 200 JSON; Host evil 421" "-" "FAIL"; fi
+if c_admin_api >>"$OUT/plants.log" 2>&1; then row "admin: the API over the socket" "in the group, with the token: system 200 JSON; Host evil 421" "-" "pass"
+else fail "the admin API over the socket"; row "admin: the API over the socket" "in the group, with the token: system 200 JSON; Host evil 421" "-" "FAIL"; fi
+# The access token: without it, with the earlier fixed `1`, or with
+# another, the API refuses; the group alone is not enough.
+c_admin_token() {
+  local t code
+  for t in "" 1 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; do
+    code="$(admin_curl "4242:$ADMIN_GID" "$t" -sS -o /dev/null -w '%{http_code}' -H 'Host: 127.0.0.1:8445' \
+      http://x/admin/api/v1/system)" || { echo "token '${t:0:3}': curl failed"; return 1; }
+    [ "$code" = 401 ] || { echo "token '${t:0:3}': $code, not 401"; return 1; }
+  done
+}
+if c_admin_token >>"$OUT/plants.log" 2>&1; then row "admin: the access token" "no token, 'Lem-Admin: 1', another token: 401" "-" "pass"
+else fail "the admin API without its token"; row "admin: the access token" "no token, 'Lem-Admin: 1', another token: 401" "-" "FAIL"; fi
+# A reboot: the host's /run is emptied, and Docker restarts the containers
+# by their restart policy, without lem-up. Nothing lem-control mounts is in
+# /run, so it comes back healthy, the dashboard on its socket with a new
+# token and the old one refused. The plant is the earlier layout's reboot:
+# the admin directory gone (it was in /run), which keeps lem-control, and
+# with it the public service, down.
+reboot_cp() {
+  docker stop "$CP-nginx-1" "$CP-control-1" >/dev/null || return 1
+  # What a reboot clears of the host's /run: nothing of control's mounts.
+  docker start "$CP-control-1" >/dev/null && docker start "$CP-nginx-1" >/dev/null
+}
+c_reboot() {
+  local old new code
+  old="$(admin_token)"
+  reboot_cp || { echo "Docker could not start lem-control"; return 1; }
+  wait_healthz || return 1
+  new="$(admin_token)"
+  [ -n "$new" ] && [ "$new" != "$old" ] || { echo "no new token after the restart"; return 1; }
+  code="$(admin_curl "4242:$ADMIN_GID" "$new" -sS -o /dev/null -w '%{http_code}' -H 'Host: 127.0.0.1:8445' \
+    http://x/admin/api/v1/system)" || { echo "the new token: curl failed"; return 1; }
+  [ "$code" = 200 ] || { echo "the new token: $code, not 200"; return 1; }
+  [ -z "$old" ] && return 0
+  code="$(admin_curl "4242:$ADMIN_GID" "$old" -sS -o /dev/null -w '%{http_code}' -H 'Host: 127.0.0.1:8445' \
+    http://x/admin/api/v1/system)" || { echo "the old token: curl failed"; return 1; }
+  [ "$code" = 401 ] || { echo "the old token: $code, not 401"; return 1; }
+}
+p_reboot() { in_vol "$CP" admin-sock 'rm -rf /d/admin'; }
+r_reboot() { admin_mkdir && docker start "$CP-control-1" >/dev/null && docker start "$CP-nginx-1" >/dev/null && wait_healthz; }
+plant "a reboot: Docker restarts lem-control" "docker start, no lem-up: healthy, a new token, the old refused" "the admin directory gone (the /run layout after a boot)" p_reboot r_reboot c_reboot
+# The dashboard cannot start: lem-control logs it and serves the public
+# service without it. The admin directory unwritable, its socket and token
+# removed, lem-control restarted: /healthz answers, and nothing listens on
+# the admin socket.
+c_admin_degraded() {
+  local st=0 rc=0
+  in_vol "$CP" admin-sock 'rm -f /d/admin/admin.sock /d/admin/admin.token && chmod 0550 /d/admin' || return 1
+  docker restart "$CP-control-1" >/dev/null || rc=1
+  if [ "$rc" = 0 ] && wait_healthz; then
+    admin_curl "4242:$ADMIN_GID" "" -sS -o /dev/null http://x/admin/api/v1/system || st=$?
+    # curl's 7: no socket to connect to.
+    [ "$st" = 7 ] || { echo "the admin socket answered (curl $st) while its directory was unwritable"; rc=1; }
+  else
+    echo "lem-control did not serve /healthz with its admin directory unwritable"
+    rc=1
+  fi
+  { in_vol "$CP" admin-sock 'chmod 2750 /d/admin' && docker restart "$CP-control-1" >/dev/null && wait_healthz; } || rc=1
+  return "$rc"
+}
+if c_admin_degraded >>"$OUT/plants.log" 2>&1; then row "admin off, public up" "admin directory unwritable: /healthz 200, no socket" "-" "pass"
+else fail "lem-control with an unusable admin directory"; row "admin off, public up" "admin directory unwritable: /healthz 200, no socket" "-" "FAIL"; fi
 # The public name: nginx answers /admin itself (ADR-0012 §2.4), so no
 # lem-control answer (application/problem+json, or the dashboard) is seen.
 c_admin_public() {

@@ -17,7 +17,8 @@
 // across the top, a sidebar from md up (the logo and "Admin", eight links,
 // the control plane's origin and version, the read-only line), a top bar
 // and a scrolling strip below md. No sign-out: there is no session; closing
-// the SSH tunnel ends access.
+// the SSH tunnel ends access, and Forget token (in the banner) drops the
+// access token from this tab.
 
 import {
   ArrowsLeftRightIcon,
@@ -127,10 +128,13 @@ function host(origin: string): string {
 export function AdminShell({
   route,
   service,
+  onForget,
   children,
 }: {
   route: Route;
   service: Service | null;
+  /** Forget the access token: the prompt shows again. */
+  onForget: () => void;
   children: ReactNode;
 }) {
   return (
@@ -145,6 +149,14 @@ export function AdminShell({
         <span className="truncate font-mono">{service?.public_origin ?? '…'}</span>
         <span aria-hidden="true">·</span>
         <span>read-only</span>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          className="shrink-0 rounded-sm font-medium text-secondary-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          onClick={onForget}
+        >
+          Forget token
+        </button>
       </div>
       <div className="flex min-h-0 flex-1">
         <aside className="sticky top-0 flex h-[calc(100dvh-1.75rem)] w-60 shrink-0 flex-col self-start border-r border-border bg-subtle/60 max-md:hidden">

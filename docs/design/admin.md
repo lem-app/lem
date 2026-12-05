@@ -55,6 +55,16 @@ public origin and version ("app.lem.gg · v0.1.4") and one line: "Read-only. Cha
 scrolling nav strip, as the dashboard does. No Create, no Search dialog, no sign-out (there is no
 session): closing the SSH tunnel ends access.
 
+**The access token.** Before any page, the operator pastes the access token lem-control wrote at
+its start (ADR-0012 §2.3). The prompt is a centred card: "Paste the access token", one line on why
+("lem-control makes a new one each time it starts; it keeps other programs on this computer out"),
+the command to copy (`ssh ubuntu@<control-plane host> cat /var/lib/lem/admin/admin.token`, with
+the hint that the SSH login must be in `lem-admin`), a password field and `Open`. A wrong token
+stays on the card with "That token was not accepted…"; a token refused later (lem-control
+restarted) brings the card back with "The access token has expired…", and `Open` returns to the
+same page. The token lives in the tab's `sessionStorage` only; `Forget token` in the banner clears
+it. The tab title is `Access token · Lem admin`.
+
 A thin banner across the top of every page, muted, never dismissible:
 `Admin · <public origin> · read-only`. It tells the operator which control plane the tunnel reaches
 (a self-hoster may have two).
@@ -214,8 +224,9 @@ then three sections:
 Abuse reports (ADR-0010 §9, ADR-0011 §12.3), newest first: id, received, reason, reporter (a user,
 linked, or "anonymous visitor"), subject (a user, linked, and/or a grant id). A report's own words
 are hidden; `Show text` reveals them in that row (one audited read per report, §7), as given but
-with control characters and bidirectional overrides shown as U+FFFD, so that a reporter's text
-cannot disguise itself on the page. The page says how to act: `lem-control admin disallow` the
+with every character the wire's display-text rule refuses (controls, bidirectional controls, line
+and paragraph separators, zero-width and other invisible characters, tags) shown as U+FFFD, so
+that a reporter's text cannot disguise itself on the page. The page says how to act: `lem-control admin disallow` the
 user, or `entitle <user> publications=0` to suspend publishing.
 
 ### 3.8 Relay `/admin/relay`
@@ -317,7 +328,8 @@ versions (Machines; a horizontal version of the same marks).
 
 ## 6. Data: what the API returns
 
-`GET /admin/api/v1/...` only, with the header `Lem-Admin: 1` (ADR-0012 §2.3). JSON; times are Unix
+`GET /admin/api/v1/...` only, with the header `Lem-Admin: <access token>` (ADR-0012 §2.3); without
+it, or with an old or wrong one, 401 `{"error": "token"}`, and nothing is read or audited. JSON; times are Unix
 milliseconds UTC (`*_ms`), sizes are bytes. Every response carries `now_ms`. Lists take `limit`
 (1-100, default 50) and `offset` (0-10,000), or for the audit log `before` (an event id); they
 return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 400 `bad_request`,
@@ -363,12 +375,15 @@ past that the overview says "counted over the newest 100,000 events".
 
 ## 7. Audit of the operator's views
 
-Every API read that returns account data records one `admin.viewed` event: the view as its reason
+Every API read that returns account data records one `admin.viewed` event. Its reason is the view
 (`overview`, `users`, `user`, `user_search`, `machines`, `machine`, `enrollments`, `signups`,
-`signup_email`, `reports`, `report`, `relay`, `audit`, `system`), and the subject in its usual column (the viewed user's
-tenant, the reported user's tenant for a report's text, the machine, the enrollment, the allowlist entry). No address and no actor: the operator is
-not a Lem user, and the request came over the host's socket. The same view of the same subject is
-recorded once per 10 minutes, so a refresh, a page of results or a re-sort does not add rows; the
+`signup_email`, `reports`, `report`, `relay`, `audit`, `system`), then the uid of the operator's SSH
+login on the server, from the socket's peer credentials (`user.uid1000`), then for a revealed report
+its id when the audit's reason grammar can carry it (`report.uid1000=01JE…`, an alphanumeric id).
+The subject is in its usual column (the viewed user's tenant, the reported user's tenant for a
+report's text, the machine, the enrollment, the allowlist entry). No address and no actor: the
+operator is not a Lem user. The same view of the same subject by the same login (each report its
+own subject) is recorded once per 10 minutes, so a refresh, a page of results or a re-sort does not add rows; the
 audit log hides `admin.viewed` unless its group is chosen, so reading it does not feed itself.
 
 ## 8. Never shown
@@ -385,7 +400,9 @@ page and in one revealed allowlist row; a report's words only when that report's
 ## 9. Not built, on purpose
 
 - Any action: allow, disallow, revoke, raise epochs. Those are `lem-control admin` commands
-  (`docs/operations/deploy.md`), audited, run on the host. The pages show the command to copy.
+  (`docs/operations/deploy.md`), audited, run on the host. The pages show the command to copy, each
+  argument single-quoted; when an argument (an OIDC subject or issuer is the provider's text) has a
+  character outside `[A-Za-z0-9._:@/+=-]`, the page shows no command and says why.
 - Impersonation, "view as", any view of terminal or app content.
 - Its own sign-in, roles, an allowlist of operators: the SSH key is the login (ADR-0012 §2).
 - `admin.lem.gg`: the pages and the API are built so that a later move changes the front door

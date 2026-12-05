@@ -22,6 +22,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/card';
 import type { Signups } from '../api/types';
+import { AdminCommandInline } from '../components/Command';
 import { DataTable, type Column } from '../components/DataTable';
 import { CopyButton, Id, KeyValues, Num, PageTop, Section, StatusBadge, Time } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
@@ -100,14 +101,7 @@ function entryColumns(now: number): Column<Entry>[] {
     {
       key: 'remove',
       header: 'To remove',
-      cell: (e) => (
-        <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-          <span className="max-w-56 truncate" title={e.remove_command}>
-            {e.remove_command}
-          </span>
-          <CopyButton text={e.remove_command} label="Copy the command" />
-        </span>
-      ),
+      cell: (e) => <AdminCommandInline command={e.remove_command} />,
     },
   ];
 }

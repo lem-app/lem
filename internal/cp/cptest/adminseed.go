@@ -193,9 +193,10 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 	exec(`INSERT INTO entitlement_overrides (user_id, key, value, set_at, note) VALUES (?, 'publications', 0, ?, 'seed: suspended')`,
 		s.Users[0], at(-2*time.Hour))
 	// Abuse reports: one by a user about a user, one anonymous about a
-	// grant whose text carries a right-to-left override.
-	s.Reports = []string{"rp_01SEEDREPORT000000000000", "rp_01SEEDREPORT000000000001"}
-	s.ReportTexts = []string{"seed-report-words: this app phishes", "seed-report-anon: fake login ‮ page"}
+	// grant whose text carries a right-to-left override. The first id is
+	// one the audit reason can carry (alphanumeric), the second is not.
+	s.Reports = []string{"01SEEDREPORT00000000000000", "rpt_seed_1"}
+	s.ReportTexts = []string{"seed-report-words: this app phishes", "seed-report-anon: fake login \u202e page"}
 	exec(`INSERT INTO reports (id, created_at, reporter_user_id, subject_user_id, reason, text) VALUES (?, ?, ?, ?, 'phishing', ?)`,
 		s.Reports[0], at(-3*time.Hour), s.Users[1], s.Users[0], s.ReportTexts[0])
 	exec(`INSERT INTO reports (id, created_at, subject_grant_id, reason, text) VALUES (?, ?, 'g_seed_grant', 'other', ?)`,

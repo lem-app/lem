@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +40,8 @@ import (
 const (
 	clientSecret = "seed-oidc-client-secret-0001"
 	turnSecret   = "seed-turn-shared-secret-0001"
+	// testToken stands in for the token WriteToken makes at a start.
+	testToken = "seedAdminAccessToken0123456789abcdefghijkl"
 )
 
 type fakeLive struct{ online []string }
@@ -105,7 +108,7 @@ func newEnv(t *testing.T, views func(*store.DB) adminweb.ViewRecorder, uiDir str
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{db: db, seed: seed, h: h, door: adminweb.LoopbackDoor(h), clock: c, cfg: cfg}
+	return &env{db: db, seed: seed, h: h, door: adminweb.LoopbackDoor(h, testToken), clock: c, cfg: cfg}
 }
 
 type resp struct {
@@ -117,7 +120,7 @@ type resp struct {
 func (e *env) do(method, path string, hdr http.Header) resp {
 	req := httptest.NewRequest(method, "http://127.0.0.1:8445"+path, nil)
 	req.Host = "127.0.0.1:8445"
-	req.Header.Set("Lem-Admin", "1")
+	req.Header.Set("Lem-Admin", testToken)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	for k, vs := range hdr {
 		req.Header.Del(k)
@@ -186,9 +189,13 @@ func TestDoor(t *testing.T) {
 		{"another origin", http.MethodGet, api, http.Header{"Origin": {"http://127.0.0.1:9999"}}, 403},
 		{"the public origin", http.MethodGet, api, http.Header{"Origin": {"https://app.lem.test"}}, 403},
 		{"Origin null", http.MethodGet, api, http.Header{"Origin": {"null"}}, 403},
-		{"no Lem-Admin", http.MethodGet, api, http.Header{"Lem-Admin": {""}}, 403},
-		{"Lem-Admin wrong", http.MethodGet, api, http.Header{"Lem-Admin": {"0"}}, 403},
-		{"two Lem-Admin", http.MethodGet, api, http.Header{"Lem-Admin": {"1", "1"}}, 403},
+		{"no token", http.MethodGet, api, http.Header{"Lem-Admin": {""}}, 401},
+		{"the old fixed header", http.MethodGet, api, http.Header{"Lem-Admin": {"1"}}, 401},
+		{"a wrong token", http.MethodGet, api, http.Header{"Lem-Admin": {"seedAdminAccessToken0123456789abcdefghijkX"}}, 401},
+		{"the token's prefix", http.MethodGet, api, http.Header{"Lem-Admin": {testToken[:20]}}, 401},
+		{"the token and more", http.MethodGet, api, http.Header{"Lem-Admin": {testToken + "x"}}, 401},
+		{"the token twice", http.MethodGet, api, http.Header{"Lem-Admin": {testToken, testToken}}, 401},
+		{"the token as a query", http.MethodGet, api + "?token=" + testToken, http.Header{"Lem-Admin": {""}}, 401},
 		{"POST", http.MethodPost, api, nil, 405},
 		{"PUT", http.MethodPut, api, nil, 405},
 		{"DELETE", http.MethodDelete, "/admin/api/v1/users/" + e.seed.Users[0], nil, 405},
@@ -236,11 +243,12 @@ func TestDoor(t *testing.T) {
 // each of its rules refuses by itself (the handler's own GET-only routes
 // are tested in TestHandlerIsReadOnly).
 func TestDoorAlone(t *testing.T) {
-	open := adminweb.LoopbackDoor(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(299) }))
+	answer := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(299) })
+	open := adminweb.LoopbackDoor(answer, testToken)
 	good := func(method string) *http.Request {
 		r := httptest.NewRequest(method, "http://127.0.0.1:8445/admin/api/v1/overview", nil)
 		r.Host = "127.0.0.1:8445"
-		r.Header.Set("Lem-Admin", "1")
+		r.Header.Set("Lem-Admin", testToken)
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 		r.Header.Set("Origin", "http://127.0.0.1:8445")
 		return r
@@ -265,7 +273,8 @@ func TestDoorAlone(t *testing.T) {
 		{"Sec-Fetch-Site", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403},
 		{"Origin", func(r *http.Request) { r.Header.Set("Origin", "http://evil.test") }, 403},
 		{"Origin of another port", func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:1234") }, 403},
-		{"Lem-Admin", func(r *http.Request) { r.Header.Del("Lem-Admin") }, 403},
+		{"no token", func(r *http.Request) { r.Header.Del("Lem-Admin") }, 401},
+		{"a wrong token", func(r *http.Request) { r.Header.Set("Lem-Admin", "1") }, 401},
 		{"POST", func(r *http.Request) { r.Method = http.MethodPost }, 405},
 		{"OPTIONS", func(r *http.Request) { r.Method = http.MethodOptions }, 405},
 		{"DELETE", func(r *http.Request) { r.Method = http.MethodDelete }, 405},
@@ -274,6 +283,17 @@ func TestDoorAlone(t *testing.T) {
 		c.mod(r)
 		if got := code(r); got != c.want {
 			t.Errorf("SECURE: the door let %s through: %d, want %d", c.name, got, c.want)
+		}
+	}
+	// Without a token (none written) no API request passes, whatever it
+	// sends.
+	for _, v := range []string{"", "1", "x", " "} {
+		r := good(http.MethodGet)
+		r.Header.Set("Lem-Admin", v)
+		w := httptest.NewRecorder()
+		adminweb.LoopbackDoor(answer, "").ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("SECURE: a door without a token let %q through: %d", v, w.Code)
 		}
 	}
 }
@@ -360,7 +380,7 @@ func (e *env) crawl(t *testing.T) map[string]string {
 func TestNoSecretsOrPersonalData(t *testing.T) {
 	e := newEnv(t, nil, "")
 	bodies := e.crawl(t)
-	secrets := append(append([]string{}, e.seed.Secrets...), clientSecret, turnSecret)
+	secrets := append(append([]string{}, e.seed.Secrets...), clientSecret, turnSecret, testToken)
 	for p, b := range bodies {
 		for _, s := range secrets {
 			if strings.Contains(b, s) {
@@ -398,6 +418,12 @@ func TestNoSecretsOrPersonalData(t *testing.T) {
 		if strings.ContainsRune(b, '\u202e') || strings.Contains(strings.ToLower(b), `\u202e`) {
 			t.Errorf("SECURE: %s carries a bidirectional override", p)
 		}
+	}
+	var inAudit int
+	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,'') || coalesce(tenant_id,'') ||
+		coalesce(machine_id,'') || coalesce(enrollment_id,'') || coalesce(allowlist_id,''), ?) > 0`, testToken).Scan(&inAudit); err != nil ||
+		inAudit != 0 {
+		t.Errorf("SECURE: the token is in %d audit rows (%v)", inAudit, err)
 	}
 	if !strings.Contains(bodies["reports/"+e.seed.Reports[1]+"/text"], "fake login \uFFFD page") {
 		t.Errorf("the revealed text is not made printable: %s", bodies["reports/"+e.seed.Reports[1]+"/text"])
@@ -445,7 +471,9 @@ func TestViewsAudited(t *testing.T) {
 		{"users?email=seed-person-0@lem.test", "user_search", "", ""},
 		{"overview", "overview", "", ""}, {"users", "users", "", ""}, {"machines", "machines", "", ""},
 		{"signups", "signups", "", ""}, {"relay", "relay", "", ""}, {"audit", "audit", "", ""}, {"system", "system", "", ""},
-		{"reports", "reports", "", ""}, {"reports/" + e.seed.Reports[0] + "/text", "report", "tenant_id", e.seed.Tenants[0]},
+		{"reports", "reports", "", ""},
+		{"reports/" + e.seed.Reports[0] + "/text", "report=" + e.seed.Reports[0], "tenant_id", e.seed.Tenants[0]},
+		{"reports/" + e.seed.Reports[1] + "/text", "report", "", ""},
 	} {
 		e.get(t, "/admin/api/v1/"+c.path)
 		q := `SELECT count(*) FROM audit_events WHERE type = 'admin.viewed' AND reason = ?`
@@ -458,6 +486,19 @@ func TestViewsAudited(t *testing.T) {
 		if err := e.db.SQL().QueryRow(q, args...).Scan(&n); err != nil || n != 1 {
 			t.Errorf("SECURE: %s: %d admin.viewed rows (%v)", c.path, n, err)
 		}
+	}
+	// Each report revealed is its own record, even of the same user's
+	// reports within the window (review L1).
+	if _, err := e.db.SQL().Exec(`INSERT INTO reports (id, created_at, subject_user_id, reason, text) VALUES
+		('02SEEDREPORT00000000000000', 1, ?, 'other', 'seed-report-second')`, e.seed.Users[0]); err != nil {
+		t.Fatal(err)
+	}
+	e.get(t, "/admin/api/v1/reports/02SEEDREPORT00000000000000/text")
+	e.get(t, "/admin/api/v1/reports/"+e.seed.Reports[0]+"/text")
+	var reveals int
+	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE type = 'admin.viewed' AND reason LIKE 'report=%'
+		AND tenant_id = ?`, e.seed.Tenants[0]).Scan(&reveals); err != nil || reveals != 2 {
+		t.Errorf("SECURE: two reports of one user revealed: %d records (%v), want 2", reveals, err)
 	}
 	// The email searched for is not in the audit row.
 	var leak int
@@ -490,6 +531,45 @@ func TestUnrecordedViewIsNotServed(t *testing.T) {
 		if r.status != http.StatusInternalServerError || strings.Contains(r.body, e.seed.Users[0]) || strings.Contains(r.body, "@") {
 			t.Errorf("SECURE: %s served without its audit row: %d %s", p, r.status, r.body)
 		}
+	}
+}
+
+// SECURE: an OIDC subject or issuer is the provider's text: one a shell
+// could read as code (a newline, `;`, `$(…)`, a quote, a space) gives no
+// copyable command on any page, and the others' commands quote each
+// argument.
+func TestHostileIdentifiersGiveNoCommand(t *testing.T) {
+	e := newEnv(t, nil, "")
+	hostile := "alice\n$(touch /tmp/pwned); echo 'x'"
+	// The allowlist entry bound to Users[1] first, while it still matches.
+	for _, q := range []string{`UPDATE allowlist SET subject = ? WHERE subject = (SELECT subject FROM users WHERE id = ?)`,
+		`UPDATE users SET subject = ? WHERE id = ?`} {
+		if _, err := e.db.SQL().Exec(q, hostile, e.seed.Users[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.db.SQL().Exec(`UPDATE users SET issuer = ? WHERE id = ?`, "https://idp.lem.test/\n;id", e.seed.Users[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range e.seed.Users[:2] {
+		d := e.get(t, "/admin/api/v1/users/"+u)
+		if d["disallow_command"] != "" {
+			t.Errorf("SECURE: user %s: a command with a hostile identifier: %q", u, d["disallow_command"])
+		}
+		if d["entitle_command"] != adminweb.CommandPrefix+" entitle '"+u+"'" {
+			t.Errorf("entitle command %q", d["entitle_command"])
+		}
+	}
+	s := e.get(t, "/admin/api/v1/signups")
+	for _, it := range s["entries"].([]any) {
+		c, _ := it.(map[string]any)["remove_command"].(string)
+		if strings.Contains(c, "touch") || strings.Contains(c, "\n") || strings.Contains(c, ";id") {
+			t.Errorf("SECURE: a sign-up entry's command carries the hostile subject: %q", c)
+		}
+	}
+	d := e.get(t, "/admin/api/v1/users/"+e.seed.Users[2])
+	if c, _ := d["disallow_command"].(string); !strings.HasPrefix(c, adminweb.CommandPrefix+" disallow '") || !strings.HasSuffix(c, "'") {
+		t.Errorf("an ordinary user's command is not quoted: %q", c)
 	}
 }
 
@@ -598,7 +678,7 @@ func TestPages(t *testing.T) {
 		t.Errorf("overview reports %v", rep)
 	}
 	u := e.get(t, "/admin/api/v1/users/"+e.seed.Users[0])
-	if u["user"].(map[string]any)["plan"] != "free" || u["entitle_command"] != adminweb.CommandPrefix+" entitle "+e.seed.Users[0] {
+	if u["user"].(map[string]any)["plan"] != "free" || u["entitle_command"] != adminweb.CommandPrefix+" entitle '"+e.seed.Users[0]+"'" {
 		t.Errorf("user plan %v, command %v", u["user"], u["entitle_command"])
 	}
 	if u["relay"].(map[string]any)["allowance_bytes"].(float64) != 1_000_000_000 {
@@ -698,18 +778,25 @@ func TestListen(t *testing.T) {
 		t.Fatalf("SECURE: socket mode %v", st.Mode())
 	}
 	e := newEnv(t, nil, "")
-	srv := adminweb.Server(e.h)
+	srv := adminweb.Server(e.h, testToken)
 	go srv.Serve(l)
 	c := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}
 	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8445/admin/api/v1/overview", nil)
-	req.Header.Set("Lem-Admin", "1")
+	req.Header.Set("Lem-Admin", testToken)
 	resp, err := c.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("over the socket: %v %v", err, resp)
 	}
 	resp.Body.Close()
+	// SECURE: the view names the operator: the uid of the process at the
+	// socket's other end (here, this test's).
+	var reason string
+	if err := e.db.SQL().QueryRow(`SELECT reason FROM audit_events WHERE type = 'admin.viewed' ORDER BY id DESC LIMIT 1`).
+		Scan(&reason); err != nil || reason != "overview.uid"+strconv.Itoa(os.Getuid()) {
+		t.Errorf("SECURE: the view's reason %q (%v), want overview.uid%d", reason, err, os.Getuid())
+	}
 	_ = srv.Close()
 	// Stale (the server's Close removed it; plant one as a crash leaves it).
 	if _, err := os.Lstat(sock); errors.Is(err, fs.ErrNotExist) {

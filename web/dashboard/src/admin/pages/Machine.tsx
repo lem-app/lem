@@ -18,9 +18,9 @@
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
-import { CommandBox } from '@/components/brand';
 import { Badge } from '@/components/ui/card';
 import type { MachineDetail } from '../api/types';
+import { AdminCommand } from '../components/Command';
 import { DataTable } from '../components/DataTable';
 import { EventsTable } from '../components/Events';
 import {
@@ -225,7 +225,7 @@ export function MachinePage({ id }: { id: string }) {
           </Section>
           <Section title="To remove it">
             <div className="flex flex-col gap-2">
-              <CommandBox command={d.revoke_command} />
+              <AdminCommand command={d.revoke_command} />
               <p className="text-xs text-muted-foreground">
                 A restore step, run on the host. The owner&apos;s Remove in the dashboard acts at once.
               </p>

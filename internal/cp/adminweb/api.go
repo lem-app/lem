@@ -35,6 +35,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Source is what the admin pages read: queries only. store.Reader, a
@@ -67,6 +68,29 @@ type View struct {
 	MachineID  string
 	Enrollment string
 	Entry      string
+	// Report is the abuse report whose text was revealed.
+	Report string
+	// Peer is the uid of the operator's login on the server (SO_PEERCRED
+	// through `ssh -L`), set by the handler from the request; "" unknown.
+	Peer string
+}
+
+// reportInReason is a report id the audit reason can carry as its value.
+var reportInReason = regexp.MustCompile(`^[A-Za-z0-9]{1,40}$`)
+
+// Reason is the admin.viewed event's reason, in the audit's grammar
+// (`^[a-z0-9_.]+(=[A-Za-z0-9]+)?$`, at most 64 bytes): the view, then
+// the operator's uid (`user.uid1000`), then for a revealed report its id
+// when the grammar can carry it (`report.uid1000=01JE…`).
+func (v View) Reason() string {
+	s := v.Name
+	if v.Peer != "" {
+		s += ".uid" + v.Peer
+	}
+	if v.Report != "" && reportInReason.MatchString(v.Report) {
+		s += "=" + v.Report
+	}
+	return s
 }
 
 // ViewRecorder records an admin.viewed event, and nothing else.
@@ -81,7 +105,7 @@ func AuditViews(rec audit.Recorder) ViewRecorder { return auditViews{rec} }
 type auditViews struct{ rec audit.Recorder }
 
 func (a auditViews) RecordView(ctx context.Context, v View) error {
-	return a.rec.Record(ctx, audit.Event{Type: audit.AdminViewed, Reason: v.Name, TenantID: v.TenantID,
+	return a.rec.Record(ctx, audit.Event{Type: audit.AdminViewed, Reason: v.Reason(), TenantID: v.TenantID,
 		MachineID: v.MachineID, Enrollment: v.Enrollment, Entry: v.Entry})
 }
 
@@ -138,6 +162,26 @@ const ViewWindow = 10 * time.Minute
 // CommandPrefix is how the operator runs `lem-control admin` on the
 // bundle's host (docs/operations/deploy.md).
 const CommandPrefix = "sudo /opt/lem/deploy/bin/lem-admin"
+
+// commandArg is an argument a copyable command may carry: none of a
+// shell's metacharacters, quotes, spaces or line breaks.
+var commandArg = regexp.MustCompile(`^[A-Za-z0-9._:@/+=-]+$`)
+
+// Command is the line the operator copies to run `lem-admin sub args…`
+// on the host, each argument in single quotes; "" when any argument has a
+// character outside commandArg (an OIDC subject or issuer is the
+// provider's text), so that no page ever offers a line a shell would read
+// as more than one command. The pages then say why there is none.
+func Command(sub string, args ...string) string {
+	out := CommandPrefix + " " + sub
+	for _, a := range args {
+		if !commandArg.MatchString(a) {
+			return ""
+		}
+		out += " '" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return out
+}
 
 // Handler serves the API and the UI under /admin/. It registers GET
 // routes only.
@@ -251,7 +295,9 @@ func (h *Handler) api(f func(http.ResponseWriter, *http.Request) (any, error)) h
 // subject. A failure to record fails the request: a view of user data is
 // never served unaccounted for.
 func (h *Handler) record(ctx context.Context, v View) error {
-	key := v.Name + "\x00" + v.TenantID + "\x00" + v.MachineID + "\x00" + v.Enrollment + "\x00" + v.Entry
+	v.Peer = Peer(ctx)
+	key := v.Name + "\x00" + v.TenantID + "\x00" + v.MachineID + "\x00" + v.Enrollment + "\x00" + v.Entry + "\x00" +
+		v.Report + "\x00" + v.Peer
 	now := h.o.Now()
 	h.mu.Lock()
 	if t, ok := h.viewed[key]; ok && now.Sub(t) < ViewWindow {
@@ -717,9 +763,9 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"now_ms":           ms(now),
 		"user":             d.User,
 		"allow_entries":    d.Entries,
-		"disallow_command": CommandPrefix + " disallow " + d.User.Provider + " " + d.User.Issuer + " " + d.User.Subject,
+		"disallow_command": Command("disallow", d.User.Provider, d.User.Issuer, d.User.Subject),
 		"limits":           limits,
-		"entitle_command":  CommandPrefix + " entitle " + d.User.ID,
+		"entitle_command":  Command("entitle", d.User.ID),
 		"sessions":         d.Sessions,
 		"machines":         d.Machines,
 		"relay":            map[string]any{"enabled": rs.Enabled, "allowance_bytes": relayOwn, "months": d.Relay},
@@ -827,7 +873,7 @@ func (h *Handler) machine(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"enrollment":     networkOf(d.Enrollment),
 		"inventory":      d.Inventory,
 		"live":           map[string]any{"online": online, "connections": conns, "relay_only": relayOnly},
-		"revoke_command": CommandPrefix + " revoke-machine " + m.ID,
+		"revoke_command": Command("revoke-machine", m.ID),
 		"events":         networks(d.Events),
 	}, nil
 }
@@ -900,9 +946,9 @@ func (h *Handler) signups(_ http.ResponseWriter, r *http.Request) (any, error) {
 		e := &s.Entries[i]
 		e.Provider = h.provider(e.Issuer)
 		if e.Subject != "" {
-			e.RemoveCommand = CommandPrefix + " disallow " + e.Provider + " " + e.Issuer + " " + e.Subject
-		} else {
-			e.RemoveCommand = CommandPrefix + " disallow " + e.Provider + " <email>"
+			e.RemoveCommand = Command("disallow", e.Provider, e.Issuer, e.Subject)
+		} else if c := Command("disallow", e.Provider); c != "" {
+			e.RemoveCommand = c + " <email>"
 		}
 	}
 	for i := range s.WithoutEntry {
@@ -1241,24 +1287,22 @@ func (h *Handler) reportText(_ http.ResponseWriter, r *http.Request) (any, error
 	if err != nil {
 		return nil, err
 	}
-	if err := h.record(r.Context(), View{Name: "report", TenantID: tenant}); err != nil {
+	if err := h.record(r.Context(), View{Name: "report", TenantID: tenant, Report: id}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"now_ms": ms(h.o.Now()), "text": printable(text)}, nil
 }
 
 // printable keeps a reporter's words as given but for what could disguise
-// them on the page: control characters other than newline and tab, and
-// bidirectional controls, each shown as U+FFFD.
+// them on the page: every character the wire's display-text rule refuses
+// (controls, bidirectional controls, line and paragraph separators,
+// invisible characters, tags, noncharacters; wire.ForbiddenText) but
+// newline and tab, each shown as U+FFFD, as is invalid UTF-8.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t':
-			return r
-		case unicode.IsControl(r), r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069, r == 0x200E, r == 0x200F,
-			r == 0x061C:
+		if r != '\n' && r != '\t' && wire.ForbiddenText(r) {
 			return unicode.ReplacementChar
 		}
 		return r
-	}, strings.ToValidUTF8(s, "�"))
+	}, strings.ToValidUTF8(s, "\uFFFD"))
 }

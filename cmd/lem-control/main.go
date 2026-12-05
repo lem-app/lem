@@ -106,10 +106,7 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go core.Run(runCtx)
-	stopAdmin, err := startAdmin(ctx, core, started)
-	if err != nil {
-		return err
-	}
+	stopAdmin := startAdmin(ctx, core, started)
 	defer func() {
 		sctx, scancel := context.WithTimeout(context.Background(), shutdownGrace)
 		defer scancel()

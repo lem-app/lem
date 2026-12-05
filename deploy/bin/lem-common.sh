@@ -26,7 +26,7 @@
 #   LEM_GATE      the restore gate directory (default /etc/lem/enabled)
 #   LEM_ETC       the configuration directory (default /etc/lem)
 #   LEM_STATE_DIR the self-check's state (default /var/lib/lem/selfcheck)
-#   LEM_ADMIN_DIR the admin dashboard's socket directory (default /run/lem-admin)
+#   LEM_ADMIN_DIR the admin dashboard's socket directory (default /var/lib/lem/admin)
 #   LEM_PROJECT   the compose project (default lem-cp or lem-turn)
 #   LEM_COMPOSE_OVERRIDES  extra compose files, space-separated (tests only)
 # ---------------------------------------------------------------------------
@@ -282,11 +282,16 @@ lem_render_template() {
 # lem-control's uid, group lem-admin (setgid: the socket lem-control makes
 # in it gets the group; lem-control sets it 0660), so the SSH logins in
 # lem-admin can connect and no other host user can. Off: 0700 root, and no
-# socket (control.json has no "admin"). It is in /run (cleared at boot):
-# lem-up makes it before it starts lem-control. Under LEM_TEST (the bundle
-# test, not root) only the mode is set: its volume stands in for the host
-# directory, and it creates no group.
-LEM_ADMIN_DIR="${LEM_ADMIN_DIR:-/run/lem-admin}"
+# socket or token (control.json has no "admin"). It is on persistent
+# storage, not /run: after a reboot Docker restarts lem-control before
+# lem-up runs, and the bind mount's source must still be there.
+# Provisioning creates it; lem-up creates it too, for a host upgraded in
+# place (git archive over /opt/lem, then lem-up, no re-provisioning). A
+# socket or token left from before a reboot is harmless: lem-control
+# replaces both when it starts. Under LEM_TEST (the bundle test, not root)
+# only the mode is set: its volume stands in for the host directory, and
+# it creates no group.
+LEM_ADMIN_DIR="${LEM_ADMIN_DIR:-/var/lib/lem/admin}"
 LEM_ADMIN_GROUP=lem-admin
 lem_admin_dir() {
   [ "$LEM_ROLE" = cp ] || return 0
@@ -294,7 +299,7 @@ lem_admin_dir() {
     if [ -n "${LEM_TEST:-}" ]; then install -d -m 0700 "$LEM_ADMIN_DIR"; else install -d -m 0700 -o 0 -g 0 "$LEM_ADMIN_DIR"; fi
     # Five digits: GNU chmod keeps a directory's setgid bit otherwise.
     chmod 00700 "$LEM_ADMIN_DIR"
-    rm -f "$LEM_ADMIN_DIR/admin.sock"
+    rm -f "$LEM_ADMIN_DIR/admin.sock" "$LEM_ADMIN_DIR/admin.token"
     return 0
   fi
   if [ -n "${LEM_TEST:-}" ]; then

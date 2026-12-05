@@ -19,7 +19,7 @@
 # boot (lem-stack.service), and by hand after changing lem.env or the
 # bundle. Idempotent: compose recreates only what changed.
 #
-#   CP:   makes the admin dashboard's socket directory (/run/lem-admin,
+#   CP:   makes the admin dashboard's socket directory (/var/lib/lem/admin,
 #         ADR-0012; on or off by LEM_ADMIN_DASHBOARD), renders control.json
 #         into /etc/lem/control/ (a change restarts lem-control, which ends
 #         every connection: ADR-0006 §9.2), then nginx and lem-control.

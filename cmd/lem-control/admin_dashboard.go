@@ -20,6 +20,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/adminweb"
@@ -53,8 +54,21 @@ func (h hubLive) Relay() adminweb.RelayState {
 }
 
 // startAdmin serves the admin dashboard on its socket when the
-// configuration enables it (ADR-0012), and returns its shutdown.
-func startAdmin(ctx context.Context, core *server.Core, started time.Time) (func(context.Context), error) {
+// configuration enables it (ADR-0012), and returns its shutdown. It never
+// stops the server: a dashboard that cannot start (its directory's mode, a
+// file at the socket's path that is not a socket, an unreadable database)
+// is logged as an error and left off, and the public service runs on.
+func startAdmin(ctx context.Context, core *server.Core, started time.Time) func(context.Context) {
+	stop, err := openAdmin(ctx, core, started)
+	if err != nil {
+		slog.Error("lem-control: the admin dashboard is OFF: it could not start; the service runs without it "+
+			"(docs/operations/admin-dashboard.md)", "socket", core.Config.Admin.Socket, "err", err)
+		return func(context.Context) {}
+	}
+	return stop
+}
+
+func openAdmin(ctx context.Context, core *server.Core, started time.Time) (func(context.Context), error) {
 	cfg := core.Config
 	if !cfg.Admin.Enabled() {
 		return func(context.Context) {}, nil
@@ -78,12 +92,19 @@ func startAdmin(ctx context.Context, core *server.Core, started time.Time) (func
 		reader.Close()
 		return nil, err
 	}
+	// A new access token at each start, beside the socket (ADR-0012
+	// §2.3); never logged.
+	token, err := adminweb.WriteToken(filepath.Dir(cfg.Admin.Socket))
+	if err != nil {
+		reader.Close()
+		return nil, err
+	}
 	l, err := adminweb.Listen(cfg.Admin.Socket)
 	if err != nil {
 		reader.Close()
 		return nil, err
 	}
-	srv := adminweb.Server(h)
+	srv := adminweb.Server(h, token)
 	go func() {
 		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("lem-control: admin dashboard stopped", "err", err)

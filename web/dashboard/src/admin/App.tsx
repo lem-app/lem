@@ -15,12 +15,16 @@
 
 // The admin dashboard (ADR-0012 §4, docs/design/admin.md): a separate
 // bundle at /admin/, reached only through an SSH tunnel to the control
-// plane's loopback listener. Read-only: every request is a GET.
+// plane's loopback listener. Read-only: every request is a GET, and each
+// carries the access token; without one, the token prompt shows in place
+// of the page asked for.
 
 import { useEffect } from 'react';
 import { AdminShell } from './components/Shell';
 import { NotFoundCard } from './components/states';
+import { TokenPrompt } from './components/TokenPrompt';
 import { useResource } from './lib/resource';
+import { tokens, useTokenState, type TokenStore } from './lib/token';
 import { AuditPage } from './pages/Audit';
 import { EnrollmentsPage } from './pages/Enrollments';
 import { MachinePage } from './pages/Machine';
@@ -66,16 +70,23 @@ function Page({ route }: { route: Route }) {
   }
 }
 
-export function App() {
-  const route = useRoute();
+function Signed({ route, store }: { route: Route; store: TokenStore }) {
   // The origin and version for the shell: cheap, and not audited.
   const service = useResource('service', (api, s) => api.service(s));
-  useEffect(() => {
-    document.title = title(route);
-  }, [route]);
   return (
-    <AdminShell route={route} service={service.data?.service ?? null}>
+    <AdminShell route={route} service={service.data?.service ?? null} onForget={() => store.clear()}>
       <Page route={route} />
     </AdminShell>
   );
+}
+
+export function App({ store = tokens }: { store?: TokenStore }) {
+  const route = useRoute();
+  const { token, expired } = useTokenState(store);
+  const prompt = token === null;
+  useEffect(() => {
+    document.title = prompt ? 'Access token · Lem admin' : title(route);
+  }, [route, prompt]);
+  if (prompt) return <TokenPrompt store={store} expired={expired} />;
+  return <Signed route={route} store={store} />;
 }

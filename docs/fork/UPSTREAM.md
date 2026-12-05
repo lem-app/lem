@@ -438,7 +438,7 @@ nothing of the upstream main remains in it.
 
 | Files | Change |
 |---|---|
-| `cmd/lem-control/main.go` | `run` notes the start time, calls `startAdmin` (the Lem file `cmd/lem-control/admin_dashboard.go`) after `server.Open` and `core.Run`, returns its error, and defers its shutdown with `shutdownGrace`. Nothing else changes; without `admin` in the configuration `startAdmin` does nothing. |
+| `cmd/lem-control/main.go` | `run` notes the start time, calls `startAdmin` (the Lem file `cmd/lem-control/admin_dashboard.go`) after `server.Open` and `core.Run`, and defers its shutdown with `shutdownGrace`. `startAdmin` returns no error: a dashboard that cannot start is logged and left off, so it never stops the public service. Nothing else changes; without `admin` in the configuration `startAdmin` does nothing. |
 
 No other imported file changes.
 

@@ -20,9 +20,14 @@
 // the data the earlier phases made, within its CSP and from its own origin
 // only, and is screenshot at desktop and laptop widths. The [secure] tests
 // are the ones a browser can make: the public listener has no admin path,
-// a rebound name and another local origin are refused, and the public
+// a rebound name and another local origin are refused, the API wants the
+// access token (and the token never shows anywhere), and the public
 // dashboard's bundle has no admin code. The door's rules one by one are
 // SECURE: tests in internal/cp/adminweb.
+//
+// The access token: lem-control writes a fresh one beside the socket at
+// each start (admin.token, the admin-sock volume mounted read-only here);
+// the operator fetches it over SSH and pastes it into the prompt.
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -33,6 +38,9 @@ import { test, expect, SECURE } from '../lib/fixtures.ts';
 import { D } from '../lib/lem.ts';
 
 const SOCKET = '/run/lem-admin/admin.sock';
+const TOKEN_FILE = '/run/lem-admin/admin.token';
+// Read when used: lem-control writes it as it starts.
+const token = (): string => fs.readFileSync(TOKEN_FILE, 'utf8').trim();
 const PORT = 8445;
 const A = `http://127.0.0.1:${PORT}`;
 const ATTACKER_PORT = 8446;
@@ -70,10 +78,10 @@ test.afterAll(async () => {
   await new Promise<void>((ok) => (attacker ? attacker.close(() => ok()) : ok()));
 });
 
-const H = { 'Lem-Admin': '1' };
+const H = () => ({ 'Lem-Admin': token() });
 
 async function api<T>(page: Page, p: string): Promise<T> {
-  const r = await page.request.get(`${A}/admin/api/v1/${p}`, { headers: H });
+  const r = await page.request.get(`${A}/admin/api/v1/${p}`, { headers: H() });
   expect(r.status(), `GET ${p}`).toBe(200);
   return (await r.json()) as T;
 }
@@ -102,6 +110,33 @@ async function loaded(page: Page) {
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
 }
 
+// Usable: nothing wider than the window but tables, which scroll.
+async function noSideways(page: Page, what: string, width: number) {
+  const overflow = await page.evaluate(() => {
+    const w = document.documentElement.clientWidth;
+    const wide = [...document.querySelectorAll('body *')]
+      .filter((e) => e.getBoundingClientRect().right > w + 1)
+      .filter((e) => ![...e.children].some((c) => c.getBoundingClientRect().right > w + 1))
+      .slice(0, 5)
+      .map((e) => `${e.tagName.toLowerCase()}.${e.className}: ${Math.round(e.getBoundingClientRect().right)}`);
+    return { by: document.documentElement.scrollWidth - w, wide };
+  });
+  expect(overflow.by, `${what} at ${width}px scrolls sideways: ${overflow.wide.join(' | ')}`).toBeLessThanOrEqual(1);
+}
+
+function expectCsp(csp: string, url: string) {
+  expect(csp, `${SECURE} ${url}: CSP`).toContain("frame-ancestors 'none'");
+  expect(csp, `${SECURE} ${url}: CSP`).toContain("script-src 'self'");
+}
+
+const PROMPT = 'Paste the access token';
+
+// Pastes a token into the prompt and opens.
+async function paste(page: Page, t: string) {
+  await page.getByLabel('Access token').fill(t);
+  await page.getByRole('button', { name: 'Open' }).click();
+}
+
 test('every admin page loads, within its CSP, and is screenshot at desktop and laptop width', async ({ page }) => {
   const users = await api<Paged>(page, 'users?limit=5');
   const machines = await api<Paged>(page, 'machines?limit=5');
@@ -120,27 +155,39 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
     ['audit', '/admin/audit'],
     ['system', '/admin/system'],
   ];
+  const widths = [[1440, 900, 'desktop'], [1280, 800, 'laptop']] as const;
+
+  // The prompt first: nothing is held in this tab yet.
+  for (const [width, height, tag] of widths) {
+    await page.setViewportSize({ width, height });
+    const r = await page.goto(`${A}/admin/`);
+    expect(r?.status(), '/admin/').toBe(200);
+    expectCsp(r?.headers()['content-security-policy'] ?? '', '/admin/ (the prompt)');
+    await expect(page.getByRole('heading', { name: PROMPT })).toBeVisible();
+    await noSideways(page, 'the token prompt', width);
+    await page.screenshot({ path: path.join(SCREENS, `${tag}-token.png`), fullPage: true });
+  }
+  // A wrong token: the prompt stays, and says so.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await paste(page, 'not-the-token-not-the-token-not-the-token-0');
+  await expect(page.getByText('That token was not accepted.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('heading', { name: PROMPT })).toBeVisible();
+  await page.screenshot({ path: path.join(SCREENS, 'desktop-token-wrong.png'), fullPage: true });
+  // The real one, fetched as the operator would: the overview opens.
+  await paste(page, `${token()}\n`);
+  await expect(page.getByRole('heading', { name: PROMPT })).toHaveCount(0);
+  await loaded(page);
+
   const problems = watch(page);
-  for (const [width, height, tag] of [[1440, 900, 'desktop'], [1280, 800, 'laptop']] as const) {
+  for (const [width, height, tag] of widths) {
     await page.setViewportSize({ width, height });
     for (const [name, url] of pages) {
       const r = await page.goto(`${A}${url}`);
       expect(r?.status(), url).toBe(200);
-      const csp = r?.headers()['content-security-policy'] ?? '';
-      expect(csp, `${SECURE} ${url}: CSP`).toContain("frame-ancestors 'none'");
-      expect(csp, `${SECURE} ${url}: CSP`).toContain("script-src 'self'");
+      expectCsp(r?.headers()['content-security-policy'] ?? '', url);
       await loaded(page);
-      // Usable: nothing wider than the window but tables, which scroll.
-      const overflow = await page.evaluate(() => {
-        const w = document.documentElement.clientWidth;
-        const wide = [...document.querySelectorAll('body *')]
-          .filter((e) => e.getBoundingClientRect().right > w + 1)
-          .filter((e) => ![...e.children].some((c) => c.getBoundingClientRect().right > w + 1))
-          .slice(0, 5)
-          .map((e) => `${e.tagName.toLowerCase()}.${e.className}: ${Math.round(e.getBoundingClientRect().right)}`);
-        return { by: document.documentElement.scrollWidth - w, wide };
-      });
-      expect(overflow.by, `${url} at ${width}px scrolls sideways: ${overflow.wide.join(' | ')}`).toBeLessThanOrEqual(1);
+      await expect(page.getByRole('heading', { name: PROMPT }), `${url}: the token held in the tab`).toHaveCount(0);
+      await noSideways(page, url, width);
       await page.screenshot({ path: path.join(SCREENS, `${tag}-${name}.png`), fullPage: true });
     }
   }
@@ -171,7 +218,7 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
 
 test('the public listener serves no admin path', async ({ page }) => {
   for (const p of ['/admin', '/admin/', '/admin/users', '/admin/api/v1/overview', '/admin/api/v1/users']) {
-    const r = await page.request.get(`${D}${p}`, { headers: H, maxRedirects: 0 });
+    const r = await page.request.get(`${D}${p}`, { headers: H(), maxRedirects: 0 });
     expect(r.status(), `${SECURE} ${D}${p} answered`).toBe(404);
     expect(await r.text(), `${SECURE} ${D}${p} carries admin content`).not.toMatch(/Lem admin|"items"|now_ms/);
   }
@@ -216,10 +263,11 @@ test('a rebound name and another local origin are refused', async ({ page }) => 
     const p = await browser.newPage();
     const nav = await p.goto(`http://rebind.test:${PORT}/admin/`);
     expect(nav?.status(), `${SECURE} the admin page under a rebound name`).toBe(421);
-    const got = await p.evaluate(async () => {
-      const r = await fetch('/admin/api/v1/users', { headers: { 'Lem-Admin': '1' } });
+    // Even with the right token.
+    const got = await p.evaluate(async (t) => {
+      const r = await fetch('/admin/api/v1/users', { headers: { 'Lem-Admin': t } });
       return { status: r.status, body: await r.text() };
-    });
+    }, token());
     expect(got.status, `${SECURE} the API under a rebound name`).toBe(421);
     expect(got.body, `${SECURE} data under a rebound name`).not.toContain('"items"');
   } finally {
@@ -267,4 +315,69 @@ test('a rebound name and another local origin are refused', async ({ page }) => 
     expect(statuses.length, `the requests from ${origin} reached the door`).toBeGreaterThan(0);
     expect(statuses.filter((s) => s === 200), `${SECURE} the door served ${origin}: ${statuses.join(',')}`).toEqual([]);
   }
+});
+
+test('the API wants the access token, and the token shows nowhere', async ({ page }) => {
+  const t = token();
+  expect(t, 'lem-control wrote a base64url token').toMatch(/^[A-Za-z0-9_-]{43}$/);
+  // Without it, with the old fixed value, or with a wrong one: 401, no data.
+  const wrong = `${t.slice(0, -1)}${t.endsWith('A') ? 'B' : 'A'}`;
+  for (const p of ['service', 'overview', 'users', 'system']) {
+    for (const [label, headers] of [
+      ['no header', {}],
+      ['Lem-Admin: 1', { 'Lem-Admin': '1' }],
+      ['a wrong token', { 'Lem-Admin': wrong }],
+    ] as const) {
+      const r = await page.request.get(`${A}/admin/api/v1/${p}`, { headers });
+      expect(r.status(), `${SECURE} ${p} with ${label}`).toBe(401);
+      const body = await r.text();
+      expect(body, `${SECURE} ${p} with ${label}: data`).not.toMatch(/"items"|now_ms|public_origin/);
+    }
+  }
+
+  // Through the browser: every response from the admin origin, and every
+  // page's HTML, title and address, carry no token.
+  const bodies: Promise<{ url: string; text: string }>[] = [];
+  page.on('response', (r) => {
+    if (r.url().startsWith(`${A}/`) && r.request().method() === 'GET')
+      bodies.push(r.text().then((text) => ({ url: r.url(), text }), () => ({ url: r.url(), text: '' })));
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${A}/admin/`);
+  await expect(page.getByRole('heading', { name: 'Paste the access token' })).toBeVisible();
+  await page.getByLabel('Access token').fill(t);
+  expect(await page.content(), `${SECURE} the typed token is in the prompt's HTML`).not.toContain(t);
+  await page.getByRole('button', { name: 'Open' }).click();
+  await expect(page.getByRole('heading', { name: 'Paste the access token' })).toHaveCount(0);
+  const users = await api<Paged>(page, 'users?limit=1');
+  const machines = await api<Paged>(page, 'machines?limit=1');
+  const urls = [
+    '/admin/',
+    '/admin/users',
+    '/admin/machines',
+    '/admin/enrollments',
+    '/admin/signups',
+    '/admin/reports',
+    '/admin/relay',
+    '/admin/audit',
+    '/admin/system',
+  ];
+  const [u0] = users.items;
+  const [m0] = machines.items;
+  if (u0) urls.push(`/admin/users/${encodeURIComponent(u0.id)}`);
+  if (m0) urls.push(`/admin/machines/${encodeURIComponent(m0.id)}`);
+  for (const url of urls) {
+    await page.goto(`${A}${url}`);
+    await loaded(page);
+    expect(await page.content(), `${SECURE} ${url}: the token in the page's HTML`).not.toContain(t);
+    expect(await page.title(), `${SECURE} ${url}: the token in the title`).not.toContain(t);
+    expect(page.url(), `${SECURE} ${url}: the token in the address`).not.toContain(t);
+  }
+  const seen = await Promise.all(bodies);
+  expect(seen.filter((b) => b.url.includes('/admin/api/')).length, 'API answers were read').toBeGreaterThan(0);
+  for (const b of seen) expect(b.text.includes(t), `${SECURE} the token in the answer to ${b.url}`).toBe(false);
+  // Forget token: the prompt is back, nothing held.
+  await page.getByRole('button', { name: 'Forget token' }).click();
+  await expect(page.getByRole('heading', { name: 'Paste the access token' })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('lem-admin-token'))).toBeNull();
 });

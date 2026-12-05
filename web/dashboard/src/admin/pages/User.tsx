@@ -18,11 +18,11 @@
 // server. Commands are shown for copying, never run.
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
-import { CommandBox } from '@/components/brand';
 import { Badge } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { SessionRow, UserDetail, UserMachine } from '../api/types';
 import { AdminBars } from '../components/AdminBars';
+import { AdminCommand } from '../components/Command';
 import { DataTable, type Column } from '../components/DataTable';
 import { EventsTable } from '../components/Events';
 import {
@@ -128,7 +128,7 @@ function LimitsSection({ d }: { d: UserDetail }) {
         <p className="text-[13px] font-medium text-secondary-foreground">
           To change this user&apos;s limits or plan, on the host:
         </p>
-        <CommandBox command={d.entitle_command} />
+        <AdminCommand command={d.entitle_command} />
       </div>
     </Section>
   );
@@ -293,7 +293,7 @@ export function UserPage({ id }: { id: string }) {
               <p className="text-[13px] font-medium text-secondary-foreground">
                 To disallow this account, on the host:
               </p>
-              <CommandBox command={d.disallow_command} />
+              <AdminCommand command={d.disallow_command} />
             </div>
           </Section>
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">

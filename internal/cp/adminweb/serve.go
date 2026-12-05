@@ -16,12 +16,17 @@
 package adminweb
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 )
 
@@ -54,10 +59,85 @@ func Listen(path string) (net.Listener, error) {
 	return l, nil
 }
 
-// Server is the admin dashboard's HTTP server behind the loopback door.
-func Server(h http.Handler) *http.Server {
+// TokenFile is the access token's file, beside the socket.
+const TokenFile = "admin.token"
+
+// TokenMode is the token file's mode: its owner (the server) and the
+// directory's group (lem-admin, by the directory's setgid bit) read it.
+const TokenMode = 0o640
+
+// WriteToken makes a new access token (32 random bytes, base64url) and
+// writes it to dir/TokenFile with TokenMode, replacing the file whole
+// (a temporary file renamed over it), so the token of an earlier start
+// stops working when this one starts. The token is never logged.
+func WriteToken(dir string) (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("adminweb: token: %w", err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(b)
+	f, err := os.CreateTemp(dir, "."+TokenFile+"-*")
+	if err != nil {
+		return "", fmt.Errorf("adminweb: token file: %w", err)
+	}
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(TokenMode); err != nil {
+		return "", fmt.Errorf("adminweb: token file: %w", err)
+	}
+	if _, err := f.WriteString(token + "\n"); err != nil {
+		return "", fmt.Errorf("adminweb: token file: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		return "", fmt.Errorf("adminweb: token file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return "", fmt.Errorf("adminweb: token file: %w", err)
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, TokenFile)); err != nil {
+		return "", fmt.Errorf("adminweb: token file: %w", err)
+	}
+	ok = true
+	return token, nil
+}
+
+type peerKey struct{}
+
+// Peer is the user id of the process at the other end of the request's
+// Unix connection (SO_PEERCRED): through `ssh -L`, the operator's login
+// on the server. "" when unknown (not a Unix connection).
+func Peer(ctx context.Context) string {
+	s, _ := ctx.Value(peerKey{}).(string)
+	return s
+}
+
+// WithPeer is ctx carrying the peer uid, as Server's ConnContext sets it.
+func WithPeer(ctx context.Context, uid uint32) context.Context {
+	return context.WithValue(ctx, peerKey{}, strconv.FormatUint(uint64(uid), 10))
+}
+
+func connContext(ctx context.Context, c net.Conn) context.Context {
+	if uc, ok := c.(*net.UnixConn); ok {
+		if uid, ok := peerUID(uc); ok {
+			return WithPeer(ctx, uid)
+		}
+	}
+	return ctx
+}
+
+// Server is the admin dashboard's HTTP server behind the loopback door,
+// admitting API requests that carry token; each request knows its peer's
+// uid (Peer).
+func Server(h http.Handler, token string) *http.Server {
 	return &http.Server{
-		Handler:           LoopbackDoor(h),
+		Handler:           LoopbackDoor(h, token),
+		ConnContext:       connContext,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

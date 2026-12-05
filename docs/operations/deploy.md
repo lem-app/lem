@@ -16,7 +16,7 @@ do when an alarm mails. Its companions:
 | Instance | Container | Image | User | Network | Reads |
 |---|---|---|---|---|---|
 | CP | `nginx` | `NGINX_IMAGE` (pins.env) | 64101 | `public` (80, 443 published; no outbound NAT), `edge` | `deploy/nginx`, lego's certificates |
-| CP | `control` | `LEM_CONTROL_IMAGE` (lem.env) | 10001 | `edge` (internal), `outbound` | `/etc/lem/control/control.json`, `/etc/lem/secrets/control/*`, `/var/lib/lem/control`; makes `/run/lem-admin/admin.sock` with the admin dashboard on |
+| CP | `control` | `LEM_CONTROL_IMAGE` (lem.env) | 10001 | `edge` (internal), `outbound` | `/etc/lem/control/control.json`, `/etc/lem/secrets/control/*`, `/var/lib/lem/control`; makes `/var/lib/lem/admin/admin.sock` and `admin.token` with the admin dashboard on |
 | CP | `lego` (run by the timer) | `LEGO_IMAGE` | 64101 | `acme` | `/etc/lem/secrets/lego/aws-credentials`, `/var/lib/lem/lego` |
 | CP | `admin` (on demand) | `LEM_CONTROL_IMAGE` | 10001 | none | as `control` |
 | TURN | `coturn` | `COTURN_IMAGE` | 64534 | host (UDP 3478, TCP 443, UDP 49160-49999) | `deploy/turn`, `deploy/coturn`, `/etc/lem/secrets/turn/turn-secret`, lego's certificates |
@@ -55,14 +55,14 @@ container's traffic to the instance metadata service, and coturn's (uid 64534, h
 | `/var/lib/lem/control/` | 0700 10001 | `control.db` (+ `-wal`, `-shm`), `permit-signing.key` (0600, made at the first start) |
 | `/var/lib/lem/lego/` | 0700 64101 (CP) or 64534 (TURN) | the ACME account key, `certificates/cp.*` or `turn.*` |
 | `/var/lib/lem/selfcheck/` | 0700 root | the self-check's state: this month's byte count, the byte stop's marker |
-| `/run/lem-admin/` | 2750 10001, group `lem-admin` (off: 0700 root) | CP: the admin dashboard's socket `admin.sock` (0660), made by `lem-up` at every start (`/run` is emptied at boot) when `LEM_ADMIN_DASHBOARD=on` ([`admin-dashboard.md`](admin-dashboard.md)) |
+| `/var/lib/lem/admin/` | 2750 10001, group `lem-admin` (off: 0700 root) | CP: the admin dashboard's socket `admin.sock` (0660) and access token `admin.token` (0640), both made by lem-control at each start when `LEM_ADMIN_DASHBOARD=on`; the directory made by provisioning and set by `lem-up` (on disk, not `/run`: Docker restarts lem-control after a reboot before `lem-up` runs) ([`admin-dashboard.md`](admin-dashboard.md)) |
 
 The host scripts, all in `deploy/bin/` and all reading `/etc/lem/lem.env` first (they refuse a
 value that does not check out):
 
 | Script | When | What |
 |---|---|---|
-| `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, makes `/run/lem-admin` (and the `lem-admin` group, with the admin dashboard on), starts the stack; TURN: reads the addresses from the instance metadata |
+| `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, sets `/var/lib/lem/admin` (and makes the `lem-admin` group, with the admin dashboard on), starts the stack; TURN: reads the addresses from the instance metadata |
 | `lem-renew` | twice a day (`lem-renew.timer`), and by hand | lego; reloads nginx (SIGHUP) or coturn (SIGUSR2) only if the certificate changed |
 | `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id; by hand, `--same-instance` reopens a gate closed on its own instance (the metadata service must name the recorded id: [`backup-restore.md`](backup-restore.md)) |
 | `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |

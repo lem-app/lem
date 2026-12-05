@@ -24,9 +24,10 @@ What the overrides change, and nothing else: the outward networks become the wor
 network with fixed addresses (`edge` stays its own internal network), nothing is published, coturn
 leaves host networking (and gets the provisioned TURN host's port floor, `ip_unprivileged_port_start=443`, in its own
 namespace, where Docker would set 0), every host path becomes a volume filled by a tar stream from the bundle's
-own files and the test's random secrets (the admin socket's directory, `/run/lem-admin`, is the
-`admin-sock` volume, made 2750 with owner 10001 and the test gid 10900 in place of the host's
-`lem-admin` group; `lem-up`'s own directory is a stand-in in the stage, `LEM_ADMIN_DIR`), lego trusts the world's CA and calls the fake Route 53
+own files and the test's random secrets (the admin socket's directory, the host's
+`/var/lib/lem/admin`, is the `admin` subdirectory of the `admin-sock` volume, mounted by subpath
+so that its absence keeps lem-control from starting as the bind mount does, made 2750 with owner
+10001 and the test gid 10900 in place of the host's `lem-admin` group; `lem-up`'s own directory is a stand-in in the stage, `LEM_ADMIN_DIR`), lego trusts the world's CA and calls the fake Route 53
 (`AWS_ENDPOINT_URL_ROUTE_53`) and skips its random renewal sleep (`LEGO_NO_RANDOM_SLEEP`), and pebble is told by DNS that the TURN host's port 80 is lego's
 container. Every hardening setting, image and environment value of the production files stays.
 
@@ -37,15 +38,20 @@ every call it makes allowed by the policy; HTTP-01 for the relay); both stacks s
 `lem-up`; coturn runs the pinned version without a configuration warning; the production files
 keep coturn alone on host networking, the published ports to 80/443/9201 and lem-control on the
 edge and outbound networks only, every image pinned by digest, lem-control publishing no port and
-mounting `/run/lem-admin` (bind, never created for it); every container is read-only,
+mounting `/var/lib/lem/admin` (bind, never created for it) and nothing from the host's `/run`
+(emptied at boot, when Docker restarts the containers without `lem-up`); every container is read-only,
 drops its capabilities, cannot gain privileges, runs as non-root, is limited and rotates its logs;
 no secret is in an image layer, a compose file, a rendered configuration or a container's settings;
 every secret file is 0600 and its reader's; the admin dashboard (ADR-0012) is a socket, never a
 port: lem-control's only listening TCP socket is 8082, `lem-up` makes the socket directory 2750,
-the socket is 0660 in a setgid 2750 directory of lem-control's uid and the group's gid, a user
-outside the group cannot connect, one in it gets `/admin/api/v1/system` as JSON with
-`Host: 127.0.0.1:8445` and 421 with another name, and the public name answers `/admin`, `/admin/`
-and `/admin/api/v1/system` with nginx's own 404; the owner's `lem-admin allow`; sign-in, enrollment of
+the socket is 0660 and the access token 0640 in a setgid 2750 directory of lem-control's uid and
+the group's gid, a user outside the group cannot connect, one in it gets `/admin/api/v1/system` as
+JSON with `Host: 127.0.0.1:8445` and the token, 401 without it or with `Lem-Admin: 1`, and 421 with
+another name, and the public name answers `/admin`, `/admin/` and `/admin/api/v1/system` with
+nginx's own 404; a reboot: Docker's own restart of the stopped containers, without `lem-up`,
+brings lem-control back with a new token (the old one refused), and does not when the admin
+directory is gone (the plant: what `/run`'s emptying did to the earlier layout); with the admin
+directory unwritable, lem-control still serves the public `/healthz`, without the dashboard; the owner's `lem-admin allow`; sign-in, enrollment of
 both machines, terminals direct and through the relay (the production nginx and coturn); TLS
 (on nginx's names and coturn's `turns:`: the hybrid X25519MLKEM768 for a client that offers it,
 P-384 for a classical client on nginx, P-384 certificate keys, TLS 1.2-1.3 on nginx and on

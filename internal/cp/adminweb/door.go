@@ -23,14 +23,18 @@
 package adminweb
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"regexp"
 	"strings"
 )
 
-// HeaderAdmin is the header every API request carries (ADR-0012 §2.3): a
-// page of another origin cannot send it without a CORS preflight, which
-// the door refuses.
+// HeaderAdmin is the header every API request carries (ADR-0012 §2.3):
+// the access token lem-control wrote beside the socket at its start
+// (WriteToken). A page of another origin cannot send it without a CORS
+// preflight, which the door refuses; a program on the operator's computer
+// that can reach the forwarded port cannot read the token, which only the
+// lem-admin group on the server can.
 const HeaderAdmin = "Lem-Admin"
 
 // APIPrefix is where the API is served; UIPrefix the pages.
@@ -72,11 +76,14 @@ func SecurityHeaders(h http.Header) {
 //     cross-site, and same-site (another port of localhost): 403;
 //  3. an Origin other than http://<Host>, when one is sent: 403;
 //  4. any method but GET and HEAD, OPTIONS included (no CORS, ever): 405;
-//  5. an API request without Lem-Admin: 1: 403.
+//  5. an API request without exactly one Lem-Admin header equal to
+//     token (compared in constant time; an empty token admits none): 401
+//     "token", which sends the pages back to their token prompt.
 //
+// A refused request reaches no handler: nothing is read or recorded.
 // A later door for its own origin (admin.lem.gg) replaces this one around
 // the same handler (ADR-0012 §7).
-func LoopbackDoor(next http.Handler) http.Handler {
+func LoopbackDoor(next http.Handler, token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		SecurityHeaders(w.Header())
 		switch {
@@ -90,12 +97,17 @@ func LoopbackDoor(next http.Handler) http.Handler {
 		case r.Method != http.MethodGet && r.Method != http.MethodHead:
 			w.Header().Set("Allow", "GET, HEAD")
 			refuse(w, http.StatusMethodNotAllowed, "method_not_allowed")
-		case strings.HasPrefix(r.URL.Path, APIPrefix) && (len(r.Header.Values(HeaderAdmin)) != 1 || r.Header.Get(HeaderAdmin) != "1"):
-			refuse(w, http.StatusForbidden, "forbidden")
+		case strings.HasPrefix(r.URL.Path, APIPrefix) && !tokenOK(r, token):
+			refuse(w, http.StatusUnauthorized, "token")
 		default:
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+func tokenOK(r *http.Request, token string) bool {
+	vs := r.Header.Values(HeaderAdmin)
+	return token != "" && len(vs) == 1 && subtle.ConstantTimeCompare([]byte(vs[0]), []byte(token)) == 1
 }
 
 func fetchSiteAllowed(r *http.Request) bool {

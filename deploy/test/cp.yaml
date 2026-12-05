@@ -14,9 +14,12 @@
 #     subdirectory of the gate volume, mounted by subpath, so that its
 #     absence keeps the container from starting, as the bind mount without
 #     create_host_path does on the host (the test mirrors the gate into it
-#     through LEM_GATE_HOOK); the admin socket directory (/run/lem-admin)
-#     is the admin-sock volume, which the test makes 2750, owner 10001,
-#     a fixed test gid in place of the host's lem-admin group, and which a
+#     through LEM_GATE_HOOK); the admin socket directory (the host's
+#     /var/lib/lem/admin) is the `admin` subdirectory of the admin-sock
+#     volume, mounted by subpath for the same reason (a missing directory
+#     keeps lem-control from starting, as the bind mount without
+#     create_host_path does), which the test makes 2750, owner 10001, a
+#     fixed test gid in place of the host's lem-admin group, and which a
 #     probe container mounts to reach the socket as the operator's SSH
 #     forward does;
 #   - trust: the world's CA (the fake IdP's TLS, pebble's ACME endpoint),
@@ -67,7 +70,7 @@ services:
       - { type: volume, source: control-secrets, target: /run/secrets, read_only: true }
       - { type: volume, source: control-data, target: /var/lib/lem-control }
       - { type: volume, source: gate, target: /run/lem-enabled, read_only: true, volume: { subpath: enabled } }
-      - { type: volume, source: admin-sock, target: /run/lem-admin }
+      - { type: volume, source: admin-sock, target: /run/lem-admin, volume: { subpath: admin } }
       - { type: volume, source: certs, target: /certs, read_only: true }
 
   admin:

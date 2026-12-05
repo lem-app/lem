@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createClient, type Fetch } from '../api/client';
 import type { Reports } from '../api/types';
 import { ApiContext } from '../lib/resource';
+import { TokenStore } from '../lib/token';
 import { ReportsPage } from './Reports';
 
 const NOW = Date.UTC(2026, 11, 4, 12);
@@ -50,6 +51,12 @@ const page: Reports = {
   ],
 };
 
+function held(): TokenStore {
+  const s = new TokenStore(null);
+  s.set('tok');
+  return s;
+}
+
 function fake(seen: string[]): Fetch {
   return async (url) => {
     seen.push(url);
@@ -65,7 +72,7 @@ describe('Reports page', () => {
     history.replaceState(null, '', '/admin/reports');
     const seen: string[] = [];
     render(
-      <ApiContext.Provider value={createClient(fake(seen))}>
+      <ApiContext.Provider value={createClient(fake(seen), held())}>
         <ReportsPage />
       </ApiContext.Provider>,
     );
@@ -86,7 +93,7 @@ describe('Reports page', () => {
     const empty: Fetch = async () =>
       new Response(JSON.stringify({ ...page, total: 0, items: [] }), { status: 200 });
     render(
-      <ApiContext.Provider value={createClient(empty)}>
+      <ApiContext.Provider value={createClient(empty, held())}>
         <ReportsPage />
       </ApiContext.Provider>,
     );

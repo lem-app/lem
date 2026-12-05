@@ -17,6 +17,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { AdminBars, chartLabel, layout } from './AdminBars';
 import { ariaSort, DataTable, nextSort, rangeText } from './DataTable';
+import { AdminCommand, AdminCommandInline, NO_COMMAND } from './Command';
 
 const bars = [
   { label: '1 Dec', value: 2 },
@@ -99,5 +100,25 @@ describe('DataTable sort state', () => {
     expect(screen.getByRole('columnheader', { name: 'User' }).getAttribute('aria-sort')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Created/ }));
     expect(asked).toEqual([{ key: 'created', order: 'asc' }]);
+  });
+});
+
+describe('copyable commands', () => {
+  const cmd = "sudo /opt/lem/deploy/bin/lem-admin disallow 'idp' 'https://idp.lem.test' 'alice'";
+
+  it('shows a command to copy', () => {
+    render(<AdminCommand command={cmd} />);
+    expect(screen.getByText(cmd)).toBeTruthy();
+    expect(screen.getByRole('button')).toBeTruthy();
+  });
+
+  it('[secure] shows the reason, and nothing to copy, when the control plane sent no command', () => {
+    const { unmount } = render(<AdminCommand command="" />);
+    expect(screen.getByText(NO_COMMAND)).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    unmount();
+    render(<AdminCommandInline command="" />);
+    expect(screen.getByText(NO_COMMAND)).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

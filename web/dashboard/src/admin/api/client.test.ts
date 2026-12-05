@@ -14,7 +14,19 @@
 // Public License for more details.
 
 import { describe, expect, it } from 'vitest';
-import { AdminError, apiUrl, createClient, describeError, type Fetch } from './client';
+import { TokenStore } from '../lib/token';
+import { AdminError, apiUrl, createClient as makeClient, describeError, type Fetch } from './client';
+
+const TOKEN = 'k7Qm2xV9pL0aZr4N8sT1uW6yB3cE5fH7jK9mP2qR4tV';
+
+function held(token: string | null = TOKEN): TokenStore {
+  const s = new TokenStore(null);
+  if (token !== null) s.set(token);
+  return s;
+}
+
+/** A client holding a token. */
+const createClient = (f: Fetch, store: TokenStore = held()) => makeClient(f, store);
 
 type Seen = { url: string; init: RequestInit }[];
 
@@ -35,7 +47,7 @@ async function failure(p: Promise<unknown>): Promise<unknown> {
 }
 
 describe('admin api client', () => {
-  it('[secure] sends Lem-Admin: 1 on a GET without credentials', async () => {
+  it('[secure] sends Lem-Admin: <token> on a GET without credentials, the token never in the URL', async () => {
     const seen: Seen = [];
     await createClient(fake(200, '{"now_ms":1,"items":[],"total":0,"offset":0,"limit":50}', seen)).users({
       q: 'u_0',
@@ -45,7 +57,8 @@ describe('admin api client', () => {
     const { url, init } = seen[0] ?? { url: '', init: {} };
     expect(url).toBe('/admin/api/v1/users?q=u_0');
     expect(init.method).toBe('GET');
-    expect(new Headers(init.headers).get('Lem-Admin')).toBe('1');
+    expect(new Headers(init.headers).get('Lem-Admin')).toBe(TOKEN);
+    expect(url).not.toContain(TOKEN);
     expect(init.credentials).toBe('omit');
   });
 
@@ -92,7 +105,40 @@ describe('admin api client', () => {
     expect(await failure(createClient(aborted).system())).toMatchObject({ name: 'AbortError' });
   });
 
+  it('[secure] sends nothing without a token', async () => {
+    const seen: Seen = [];
+    const e = await failure(createClient(fake(200, '{}', seen), held(null)).overview('24h'));
+    expect(e).toMatchObject({ kind: 'token', status: 401 });
+    expect(seen).toEqual([]);
+  });
+
+  it('forgets a refused token, marking it expired', async () => {
+    const store = held();
+    const e = await failure(createClient(fake(401, '{"error":"token"}'), store).users({}));
+    expect(e).toMatchObject({ kind: 'token', status: 401, code: 'token' });
+    expect(store.snapshot()).toEqual({ token: null, expired: true });
+  });
+
+  it('keeps a newer token when an older one is refused', () => {
+    const store = held('new');
+    store.refused('old');
+    expect(store.get()).toBe('new');
+  });
+
+  it('checks a pasted token without touching the held one', async () => {
+    const seen: Seen = [];
+    const store = held(null);
+    const api = createClient(fake(401, '{"error":"token"}', seen), store);
+    expect(await failure(api.check('wrong'))).toMatchObject({ kind: 'token' });
+    expect(new Headers(seen[0]?.init.headers).get('Lem-Admin')).toBe('wrong');
+    expect(seen[0]?.url).toBe('/admin/api/v1/service');
+    expect(store.snapshot()).toEqual({ token: null, expired: false });
+  });
+
   it('says what went wrong in the design’s words', () => {
+    expect(describeError(new AdminError('token', 401, 'token'), 'users')).toBe(
+      'The access token has expired: lem-control restarted. Fetch the new one.',
+    );
     expect(describeError(new AdminError('network', 0, 'network'), 'users')).toBe(
       'Cannot reach the control plane. Is the SSH tunnel still open?',
     );
