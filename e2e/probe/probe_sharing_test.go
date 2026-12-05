@@ -733,6 +733,12 @@ func (w *shareWorld) viewerAlone(t *testing.T) {
 	if w.aT1, err2 = w.oc.OpenTerminal(w.t1, 80, 24); err2 != nil {
 		t.Fatal(err2)
 	}
+	// tmux's first output: its client has put the pty in raw mode. A ^C
+	// before that is the pty's SIGINT to the client, which ends the
+	// attachment (the engine logs "signal=interrupt").
+	if _, err := w.aT1.Until("the redraw", 20*time.Second, func(s string) bool { return s != "" }); err != nil {
+		t.Fatal(err)
+	}
 	_ = w.aT1.Type("\x03")
 	_ = w.aT1.Type("echo back-" + mark() + "\r")
 	if _, err := w.aT1.Expect("back-", 20*time.Second); err != nil {
