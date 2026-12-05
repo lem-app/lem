@@ -471,8 +471,10 @@ func parseViewSize(out string) (uint16, uint16, bool) {
 // still run, those whose command is switch-client ((, ) and L in the
 // prefix table: previous, next and last session), through if-shell, which
 // a read-only client may not run. For everyone else they do what they did
-// (PLAN decision 9 keeps tmux's default bindings). units/tmux.conf binds
-// the same; this covers a server started from an older one.
+// (PLAN decision 9 keeps tmux's default bindings). The rebind is on the
+// whole Lem tmux server, the owner's clients included. units/tmux.conf is
+// left as it was, so that an update asks for no terminal server restart:
+// the rebind is applied here, before every view attachment.
 var viewerKeys = []string{
 	"bind-key", "-T", "prefix", "(", "if-shell", "-F", "1", "switch-client -p", ";",
 	"bind-key", "-T", "prefix", ")", "if-shell", "-F", "1", "switch-client -n", ";",

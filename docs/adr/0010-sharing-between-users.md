@@ -870,10 +870,11 @@ readings, the code takes the stricter one; each is listed here.
    `key-table` or `prefix` options, which may change at run time. A command nested in another's
    argument (`if-shell`, `display-menu`, as tmux's own menus carry `switch-client`) is not one of
    the binding's commands: tmux runs it only when the outer command runs, and none of those is
-   marked. Lem's `tmux.conf` rebinds `(`, `)` and `L` through `if-shell -F 1` on the whole Lem tmux
-   server, and the engine rebinds them again before every view attachment for a server started
-   from an older file: for the owner they do what they did, a viewer cannot run them. Prefix `d`
-   (`detach-client` alone) still detaches the viewer itself.
+   marked. Before every view attachment the engine rebinds `(`, `)` and `L` through
+   `if-shell -F 1` on the **whole Lem tmux server**, the owner's clients included: for the owner
+   they do what they did, a viewer cannot run them. `units/tmux.conf` is left unchanged, so an
+   update asks for no terminal server restart (the macOS and Linux legacy cases check that it is
+   v0.1.3's byte for byte). Prefix `d` (`detach-client` alone) still detaches the viewer itself.
 8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
 9. **The join line** is `display-message` on each attached client but the engine's control-mode
    one, prefixed `Lem: `. Only guests are announced. Its text is reduced to letters, digits,
