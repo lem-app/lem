@@ -58,10 +58,21 @@ func override(t *testing.T, db *store.DB, uid, key string, v int64) {
 	}
 }
 
+// metered is the hosted deployment's configuration: a plans block with
+// ADR-0011 §10.1's free figures, and the relay allowance.
 func metered(allowance int64) *config.Config {
-	c := &config.Config{}
+	c := &config.Config{Plans: map[string]map[string]string{"free": entitlements.FreePlan(0).PlanValues()}}
 	c.TURN.Allowance = allowance
 	return c
+}
+
+func newLookup(t *testing.T, db *store.DB, cfg *config.Config) *entitlements.Lookup {
+	t.Helper()
+	l, err := entitlements.New(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
 }
 
 // The free plan's values are ADR-0011 §10.1's Free column, one typed field
@@ -110,18 +121,18 @@ func TestDefaults(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
 	user(t, db, "a", "u_A")
-	e, err := entitlements.New(db, metered(50_000_000)).For(ctx, "u_A")
+	e, err := newLookup(t, db, metered(50_000_000)).For(ctx, "u_A")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := entitlements.FreePlan(50_000_000); e != want {
 		t.Fatalf("defaults %+v, want %+v", e, want)
 	}
-	e, err = entitlements.New(db, metered(0)).For(ctx, "u_A")
+	e, err = newLookup(t, db, metered(0)).For(ctx, "u_A")
 	if err != nil || e.RelayBytes != entitlements.Unlimited {
 		t.Fatalf("no configured allowance: relay %d %v, want unlimited", e.RelayBytes, err)
 	}
-	if _, err := entitlements.New(db, nil).For(ctx, "u_nobody"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := newLookup(t, db, nil).For(ctx, "u_nobody"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a missing user: %v", err)
 	}
 }
@@ -134,7 +145,7 @@ func TestOverridePrecedence(t *testing.T) {
 	db := openDB(t)
 	user(t, db, "a", "u_A")
 	user(t, db, "b", "u_B")
-	l := entitlements.New(db, metered(50_000_000))
+	l := newLookup(t, db, metered(50_000_000))
 	override(t, db, "u_A", "relay", 1_000_000)
 	override(t, db, "u_A", "publications", 0)
 	override(t, db, "u_A", "publication_days", 90)
@@ -177,7 +188,7 @@ func TestUnknownPlanFailsClosedToFree(t *testing.T) {
 		audit.Event{Type: audit.EntitlementSet, ActorID: "u_A", Reason: "plan"}); err != nil {
 		t.Fatal(err)
 	}
-	l := entitlements.New(db, metered(50_000_000))
+	l := newLookup(t, db, metered(50_000_000))
 	e, err := l.For(ctx, "u_A")
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +227,7 @@ func TestRowsTheCodeCannotApply(t *testing.T) {
 		if _, err := db.SQL().Exec(q); err != nil {
 			t.Fatal(err)
 		}
-		e, err := entitlements.New(db, metered(50_000_000)).For(ctx, "u_A")
+		e, err := newLookup(t, db, metered(50_000_000)).For(ctx, "u_A")
 		if err != nil || e != entitlements.FreePlan(50_000_000) {
 			t.Fatalf("SECURE: a row the code cannot apply changed the limits: %s: %+v %v", q, e, err)
 		}

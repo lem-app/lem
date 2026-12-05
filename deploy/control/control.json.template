@@ -9,7 +9,7 @@
   "listen": "0.0.0.0:8082",
   "log_level": "info",
   "dashboard_dir": "/usr/share/lem-control/dashboard",
-  "runtime_dir": "/usr/share/lem-control/runtime",@LEM_ADMIN_JSON@
+  "runtime_dir": "/usr/share/lem-control/runtime",@LEM_ADMIN_JSON@@LEM_PLANS_JSON@@LEM_ABUSE_JSON@
   "turn": {
     "urls": [
       "stun:@LEM_TURN_HOST@:3478",

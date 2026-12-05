@@ -345,6 +345,8 @@ LEM_OIDC_EMAIL_TRUSTED=true
 LEM_AWS_HOSTED_ZONE_ID=ZLEMBUNDLETEST
 LEM_CP_PUBLIC_IP=$N.22
 LEM_PRIVATE_DROP=
+LEM_PLANS=
+LEM_ABUSE_CONTACT=abuse@lem.test
 LEM_ADMIN_DASHBOARD=on
 LEM_ADMIN_RELAY_BUDGET=900GB
 EOF
@@ -1300,6 +1302,60 @@ p_signup() { setenv "$STAGE/cp.env" LEM_SIGNUP open; render_cp; }
 r_signup() { setenv "$STAGE/cp.env" LEM_SIGNUP allowlist; render_cp; }
 say "plants: the sign-up gate"
 plant "signup allowlist" "TestBundleSignUp" "control.json signup \"open\"" p_signup r_signup c_signup
+
+# ---- the plans block: LEM_PLANS (ADR-0011 §10.3's ruling) ------------------------------------------
+# No silent default: unset writes no block (lem-admin entitle says so);
+# free writes the hosted figures; unlimited a block that limits nothing;
+# any other value is refused by lem-render and lem-up, naming the two.
+# Each accepted value is rendered, lem-control restarted on it (it refuses
+# a block it cannot take), and read back through lem-admin entitle.
+CONTROL_JSON="$STAGE/cp-etc/control/control.json"
+# plans_case VALUE BLOCK NOT MATCH...: LEM_PLANS=VALUE rendered (BLOCK: yes
+# or no "plans" in control.json) and lem-control restarted on it; lem-admin
+# entitle on a user shows every MATCH and not NOT (EREs).
+plans_case() {
+  local v="$1" block="$2" not="$3" uid out m
+  shift 3
+  setenv "$STAGE/cp.env" LEM_PLANS "$v"
+  render_cp || { echo "lem-control did not come up"; return 1; }
+  if grep -q '"plans"' "$CONTROL_JSON"; then [ "$block" = yes ] || { echo "a plans block written"; return 1; }
+  else [ "$block" = no ] || { echo "no plans block written"; return 1; }; fi
+  uid="$(cp_x deploy/bin/lem-admin list 2>/dev/null | grep -oE '\bu_[0-9A-Za-z]+' | head -n 1 || true)"
+  [ -n "$uid" ] || { echo "no user to look at"; return 1; }
+  out="$(cp_x deploy/bin/lem-admin entitle "$uid" 2>&1)" || { echo "entitle: $out"; return 1; }
+  for m in "$@"; do grep -qE -- "$m" <<<"$out" || { echo "entitle has no /$m/: $(head -n 1 <<<"$out")"; return 1; }; done
+  ! grep -qE -- "$not" <<<"$out" || { echo "entitle has /$not/"; return 1; }
+}
+# plans_refused VALUE: lem-render and lem-up each refuse it (lem_load,
+# before either does anything), naming free and unlimited.
+plans_refused() {
+  local out
+  setenv "$STAGE/cp.env" LEM_PLANS "$1"
+  if out="$(cp_x deploy/bin/lem-render control-json 2>&1 >/dev/null)"; then echo "lem-render accepted it"; return 1; fi
+  grep -q 'LEM_PLANS must be free .* or unlimited ' <<<"$out" || { echo "lem-render: not by name: $out"; return 1; }
+  if out="$(cp_x deploy/bin/lem-up 2>&1)"; then echo "lem-up accepted it"; return 1; fi
+  grep -q 'LEM_PLANS must be free .* or unlimited ' <<<"$out" || { echo "lem-up: not by name: $(tail -n 1 <<<"$out")"; return 1; }
+}
+plans_row() { # NAME CHECK FN ARGS...
+  local name="$1" check="$2" r
+  shift 2
+  if r="$("$@")"; then row "$name" "$check" "-" "pass"; else fail "$name: $r"; row "$name" "$check" "-" "FAIL"; fi
+}
+say "the plans block: LEM_PLANS"
+NOPLANS='configures no plans'
+plans_row "LEM_PLANS unset: no plans block" "control.json, lem-control up, entitle" \
+  plans_case "" no '^shares +25 ' "$NOPLANS" '^shares +unlimited +plan'
+plans_row "LEM_PLANS=free: the hosted figures" "control.json, lem-control up, entitle" \
+  plans_case free yes "$NOPLANS" '^shares +25 +plan' '^visitor_relay +5GB +plan' '^publication_days +30d +plan'
+plans_row "LEM_PLANS=unlimited: a block, no limit" "control.json, lem-control up, entitle" \
+  plans_case unlimited yes "$NOPLANS" '^shares +unlimited +plan' '^visitor_relay +unlimited +plan' '^publication_days +90d +plan'
+plans_row "LEM_PLANS=none: refused" "lem-render and lem-up, naming the two" plans_refused none
+# The abuse mailbox every refused report names: rendered, and lem-control
+# (up on it through every case above) took it.
+abuse_rendered() { grep -q '"abuse_contact": "abuse@lem.test",' "$CONTROL_JSON" || { echo "not in control.json"; return 1; }; }
+plans_row "LEM_ABUSE_CONTACT rendered" "control.json's abuse_contact, lem-control up" abuse_rendered
+setenv "$STAGE/cp.env" LEM_PLANS ""
+render_cp || fail "lem-control back on no plans block"
 
 # ---- the Route 53 policy ------------------------------------------------------------------------------
 policy_plant() { # a jq filter applied to the rendered policy

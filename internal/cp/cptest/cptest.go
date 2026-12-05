@@ -118,6 +118,13 @@ type Setup struct {
 // identities an entry admits sign in.
 func WithAllowlist(s *Setup) { s.Config.SignUp = config.SignUpAllowlist }
 
+// WithPlans runs the core with a plans block whose free plan is free (as
+// entitlements.Entitlements.PlanValues writes one); without it the harness
+// configures no plans, and sharing and publishing are not limited.
+func WithPlans(free map[string]string) func(*Setup) {
+	return func(s *Setup) { s.Config.Plans = map[string]map[string]string{config.PlanFree: free} }
+}
+
 // New starts a harness. Its database and key live in t.TempDir(). By
 // default the core trusts X-Real-IP, which is how engines here choose their
 // address; an option can turn that off (as production defaults it).

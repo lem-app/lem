@@ -196,7 +196,7 @@ func TestReportsStore(t *testing.T) {
 		}
 	}
 	bad := []store.Report{
-		{ID: "rpt_x", CreatedAt: at, SubjectUserID: "u_B", Reason: "spam"},
+		{ID: "rpt_x", CreatedAt: at, SubjectUserID: "u_B", Reason: "rude"},
 		{ID: "rpt_x", CreatedAt: at, Reason: "other"},
 		{ID: "", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
 		{ID: "rpt_x", SubjectUserID: "u_B", Reason: "other"},
