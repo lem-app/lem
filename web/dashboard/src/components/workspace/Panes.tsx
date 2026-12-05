@@ -28,9 +28,11 @@ import {
   DotsThreeIcon,
   HourglassIcon,
   InfoIcon,
+  KeyIcon,
   PencilSimpleIcon,
   PlugsIcon,
   PlusIcon,
+  ProhibitIcon,
   ShareNetworkIcon,
   ShieldWarningIcon,
   SignInIcon,
@@ -39,13 +41,16 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
-import { SharedLine } from '@/components/sharing/Presence';
+import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
+import { FullPresence, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useInventory } from '@/lib/inventory';
+import { newerEngineNeeded } from '@/lib/engine-features';
 import { useSharing } from '@/lib/share-store';
+import { granteeName, plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, type TabStatus } from './conn';
@@ -118,13 +123,26 @@ export function PaneHead({
 }) {
   const s = useConn(tab);
   const dialogs = useDialogs();
+  const inv = useInventory();
   const sharing = useSharing().state === 'on';
+  const mine = useSharedByMe(tab);
+  const shares = useActiveShares(tab.machineId, tab.ref.id, mine);
+  const stop = useStopSharing();
   const Icon = kindIcon(tab);
   const t = tone(s);
   const label = tab.label;
   // A terminal shared with the user is someone else's: nothing here renames,
   // inspects, shares or adds to it.
   const guest = tab.guest !== undefined;
+  // Stop sharing, one click from the tab (ADR-0010 §2.6): no confirmation,
+  // no undo; a note says it is done.
+  const stops: MenuItem[] = shares.map((sh) => ({
+    label: shares.length === 1 ? 'Stop sharing' : `Stop sharing with ${granteeName(sh)}`,
+    icon: <ProhibitIcon aria-hidden="true" />,
+    onSelect: () => void stop(sh),
+  }));
+  const engine = inv.machine(tab.machineId)?.engine_version;
+  const tooOld = newerEngineNeeded('sharing', engine) !== null;
   const more: MenuItem[] = guest
     ? []
     : [
@@ -145,7 +163,14 @@ export function PaneHead({
                 icon: <ShareNetworkIcon aria-hidden="true" />,
                 onSelect: () =>
                   dialogs.open({ kind: 'share', machineId: tab.machineId, terminalId: tab.ref.id }),
+                ...(tooOld
+                  ? {
+                      disabled: true,
+                      description: `${plain(tab.machineAlias)} needs a newer Lem Engine to share terminals.`,
+                    }
+                  : {}),
               },
+              ...stops,
             ]
           : []),
       ];
@@ -291,7 +316,8 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
       </Waiting>
     );
   if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
-  const Icon = STATE_ICON[s.status] ?? PlugsIcon;
+  const signIn = s.reauth === true && tab.guest !== undefined;
+  const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
   const conn = tab.conn;
   return (
     <div
@@ -304,25 +330,31 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
           aria-hidden="true"
           className={cn(
             'grid size-10 place-items-center rounded-full',
-            tone(s) === 'grey' ? 'bg-muted text-secondary-foreground' : 'bg-red-50 text-red-600',
+            tone(s) === 'grey'
+              ? 'bg-muted text-secondary-foreground'
+              : tone(s) === 'amber'
+                ? 'bg-amber-50 text-amber-700'
+                : 'bg-red-50 text-red-600',
           )}
         >
           <Icon className="size-5" weight="regular" />
         </span>
         <div className="flex flex-col gap-1">
-          <p className="font-medium">{statusLabel(s)}</p>
+          <p className="font-medium">{signIn ? "Confirm it's you" : statusLabel(s)}</p>
           <p className="text-sm text-muted-foreground">
-            {tab.idle === 'offline'
-              ? `${tab.machineAlias} is offline. ${tab.label} connects once it is back.`
-              : s.detail !== ''
-                ? s.detail
-                : `${where} is not connected.`}
+            {signIn && tab.guest !== undefined
+              ? `Sign in again to type in ${plain(tab.guest.ownerName)}'s terminal. You'll come back here.`
+              : tab.idle === 'offline'
+                ? `${tab.machineAlias} is offline. ${tab.label} connects once it is back.`
+                : s.detail !== ''
+                  ? s.detail
+                  : `${where} is not connected.`}
           </p>
         </div>
         {conn === null ? (
           again
         ) : s.reauth === true && tab.guest !== undefined ? (
-          <Button size="sm" asChild>
+          <Button size="sm" className="max-md:h-11" asChild>
             <a href={stepUpUrl(`/shared?open=${encodeURIComponent(tab.guest.shareId)}`)}>
               <SignInIcon aria-hidden="true" />
               Sign in again
@@ -374,7 +406,8 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
 /** The button that ends full screen: small, at the top right, over the pane. */
 export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
   return (
-    <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20">
+    <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20 flex items-start gap-1.5 [&>*]:pointer-events-auto">
+      <FullPresence tab={tab} />
       <Button
         size="icon-sm"
         variant="outline"

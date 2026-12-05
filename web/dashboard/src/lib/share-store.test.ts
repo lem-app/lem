@@ -16,7 +16,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import { share } from '@/test-sharing';
-import { SharingStore } from './share-store';
+import { sharedBadge, sharingEvents, SharingStore, waitingBadge, type SharingEvent } from './share-store';
 import { SHARE_POLL_MS } from './sharing';
 
 const notFound = () =>
@@ -45,7 +45,7 @@ describe('SharingStore', () => {
     vi.useFakeTimers();
     const api = {
       shares: vi.fn(async () => ({ shares: [share()] })),
-      shared: vi.fn(async () => ({ shares: [] })),
+      shared: vi.fn(async () => ({ shares: [], invitations_total: 0 })),
     };
     const s = new SharingStore(api);
     await s.refresh('owned');
@@ -86,7 +86,7 @@ describe('SharingStore', () => {
   it('Shared with me is read only once sharing is known to be on', async () => {
     const api = {
       shares: vi.fn(async () => ({ shares: [] })),
-      shared: vi.fn(async () => ({ shares: [share({ state: 'active' })] })),
+      shared: vi.fn(async () => ({ shares: [share({ state: 'active' })], invitations_total: 0 })),
     };
     const s = new SharingStore(api);
     await s.refresh('shared');
@@ -94,5 +94,87 @@ describe('SharingStore', () => {
     expect(api.shared).not.toHaveBeenCalled();
     await s.refresh('shared');
     expect(s.getSnapshot().shared.state).toBe('ok');
+  });
+
+  it('what changed for the user: accepted (owner); invited and given (Shared with me)', () => {
+    const inv = share({ state: 'invited' });
+    const acc = { ...inv, state: 'accepted' as const, grantee_id: 'u_2' };
+    expect(sharingEvents('owned', [inv], [acc]).map((e) => e.kind)).toEqual(['accepted']);
+    expect(sharingEvents('owned', [acc], [acc])).toEqual([]);
+    expect(sharingEvents('shared', [], [inv]).map((e) => e.kind)).toEqual(['invited']);
+    expect(sharingEvents('shared', [acc], [{ ...acc, state: 'active' }]).map((e) => e.kind)).toEqual([
+      'given',
+    ]);
+    // A share first seen active is not news (it was there before this page).
+    expect(sharingEvents('shared', [], [{ ...acc, state: 'active' }])).toEqual([]);
+  });
+
+  it('events come from a list read again, not from the first read', async () => {
+    const inv = share({ state: 'invited' });
+    const api = {
+      shares: vi.fn(async () => ({ shares: [inv] })),
+      shared: vi.fn(async () => ({ shares: [], invitations_total: 0 })),
+    };
+    const s = new SharingStore(api);
+    const seen: SharingEvent[] = [];
+    s.onEvent((e) => seen.push(e));
+    await s.refresh('owned');
+    api.shares.mockImplementation(async () => ({ shares: [{ ...inv, state: 'accepted' as const }] }));
+    await s.refresh('owned');
+    expect(seen.map((e) => e.kind)).toEqual(['accepted']);
+    expect(waitingBadge(s.getSnapshot())).toBe(1);
+  });
+
+  it('the Shared with me count: open invitations, and shares given since the user last looked', async () => {
+    const storage = new Map<string, string>();
+    const kept = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => void storage.set(k, v),
+    };
+    const given = share({ state: 'active', lifetime: 3600, not_after: Date.now() + 3600_000 - 1000 });
+    const api = {
+      shares: vi.fn(async () => ({ shares: [] })),
+      shared: vi.fn(async () => ({ shares: [share({ state: 'invited' }), given], invitations_total: 3 })),
+    };
+    const s = new SharingStore(api, { storage: kept, key: 'seen' });
+    await s.refresh('owned');
+    await s.refresh('shared');
+    // 3 invitations (1 listed, 2 more) and 1 share given.
+    expect(sharedBadge(s.getSnapshot())).toBe(4);
+    s.markSeen();
+    expect(sharedBadge(s.getSnapshot())).toBe(3);
+    // Kept across pages.
+    const again = new SharingStore(api, { storage: kept, key: 'seen' });
+    await again.refresh('owned');
+    await again.refresh('shared');
+    expect(sharedBadge(again.getSnapshot())).toBe(3);
+  });
+
+  it('a hidden page reads nothing; shown again, the polled lists are read at once', async () => {
+    vi.useFakeTimers();
+    let visibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    try {
+      const api = {
+        shares: vi.fn(async () => ({ shares: [] })),
+        shared: vi.fn(async () => ({ shares: [], invitations_total: 0 })),
+      };
+      const s = new SharingStore(api);
+      await s.refresh('owned');
+      const stop = s.poll('owned');
+      await vi.advanceTimersByTimeAsync(0);
+      visibility = 'hidden';
+      const before = api.shares.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(SHARE_POLL_MS * 5);
+      expect(api.shares.mock.calls.length).toBe(before);
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(api.shares.mock.calls.length).toBe(before + 1);
+      stop();
+      s.close();
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
   });
 });

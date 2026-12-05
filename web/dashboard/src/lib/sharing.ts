@@ -28,6 +28,7 @@
  */
 
 import { ProblemError } from '@/api/client';
+import { navigate } from '@/lib/router';
 import type { EndReason, ShareItem, ShareRole } from '@/api/types';
 
 /** How often the share lists are read while a page that shows them is open
@@ -39,10 +40,12 @@ export const PRESENCE_POLL_MS = 2_000;
 /**
  * Whether the terminal frame can open a "Can view" stream. It cannot yet:
  * the frame (internal/control/web/term.js) always opens its terminal stream
- * with mode "control", and its init message (the wire contract's frame
+ * with mode "control", and its offer message (the wire contract's frame
  * channel) has no member to say "view", so the engine would refuse a
  * viewer's stream. Until both carry the mode, a "Can view" share is listed
- * but not opened.
+ * but not opened. Once they do, this turns true and nothing else changes:
+ * runtime/connection.ts offerMode puts mode "view" on the frame's offer
+ * for a permit that says view, and the tab shows itself view only.
  */
 export const GUEST_VIEW_OPENS = false;
 
@@ -71,21 +74,21 @@ export type TerminalRole = (typeof TERMINAL_ROLES)[number];
 export function roleLine(role: ShareRole, machine: string): string {
   switch (role) {
     case 'terminal.viewer':
-      return 'Sees this terminal live, with its scrollback and anything it shows. Cannot type.';
+      return "Sees everything in this terminal, including earlier output. Can't type.";
     case 'terminal.typist':
-      return `Types in this terminal: can run any command as you on ${machine}, and read and change your files there.`;
+      return `Can run any command as you on ${machine}, read and change your files, and open your other terminals there.`;
     case 'app.user':
       return 'Can use this app as any visitor could.';
   }
 }
 
-/** The same, said to the person invited. */
-export function inviteeRoleLine(role: ShareRole): string {
+/** The same, said to the person invited (owner and machine: cleaned). */
+export function inviteeRoleLine(role: ShareRole, owner: string, machine: string): string {
   switch (role) {
     case 'terminal.viewer':
-      return 'You see the terminal live. You cannot type in it.';
+      return "You see everything in this terminal, including earlier output. You can't type in it.";
     case 'terminal.typist':
-      return 'You can type in the terminal and run commands on the machine.';
+      return `You can type in this terminal. Commands you run act as ${owner} on ${machine}. You'll sign in again before you type.`;
     case 'app.user':
       return 'You can use the app.';
   }
@@ -164,14 +167,36 @@ export function ownersMachine(s: ShareItem): string {
   return `${ownerName(s)}'s ${plain(s.machine_alias ?? '') || 'machine'}`;
 }
 
-/** Who an owner's share is with: the account that accepted, else the
- * address it is bound to, else a link. */
+/** Who an owner's share is with: the account that accepted (or declined),
+ * else the address it is bound to, else a link. 30 days after a share
+ * ended only the account's ID is left (sharing-api.md §2). */
 export function granteeName(s: ShareItem): string {
   if (s.grantee_name !== undefined) return plain(s.grantee_name) || 'Unnamed account';
+  if (s.grantee_id !== undefined) return 'A former participant';
   if (s.email !== undefined) return plain(s.email);
-  // A share that is over may come without its person (sharing-api.md: the
-  // CP drops them from history).
-  return isOver(s) ? 'Someone' : 'Anyone with the link';
+  return isOver(s) ? 'Unused link' : 'Link invitation';
+}
+
+/** When an active share's access was given: its end less its lifetime. */
+export const activatedAt = (s: ShareItem): number | null =>
+  s.state === 'active' && s.not_after !== undefined ? s.not_after - s.lifetime * 1000 : null;
+
+/** "Dec 10" (and the year when it is not this one). */
+export function dayText(ms: number, now: number = Date.now()): string {
+  const d = new Date(ms);
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
+/** The expiry hint under the form's "Access ends after". */
+export function expiryHint(role: TerminalRole): string {
+  const base =
+    'Starts when you give access. You can stop sharing at any time. If no one accepts, the invitation expires after 7 days.';
+  return role === 'terminal.typist' ? `${base} You'll confirm it's you again when you give access.` : base;
 }
 
 const END_OWNER: Record<EndReason, string> = {
@@ -197,9 +222,11 @@ export function stateText(s: ShareItem, side: Side, now: number = Date.now()): s
   const owner = ownerName(s);
   switch (s.state) {
     case 'invited':
-      return side === 'owner' ? `Invitation · ${timeLeft(s.invite_expires_at, now)}` : 'Invitation';
+      return side === 'owner' ? `Invited · ${timeLeft(s.invite_expires_at, now)}` : 'Invited';
     case 'accepted':
-      return side === 'owner' ? 'Accepted · waiting for you' : `Waiting for ${owner} to confirm`;
+      return side === 'owner'
+        ? 'Waiting for you to give access'
+        : `Waiting for ${owner} to give you access · until ${dayText(s.invite_expires_at, now)}`;
     case 'active':
       return s.not_after !== undefined ? timeLeft(s.not_after, now) : 'Active';
     case 'declined':
@@ -231,26 +258,83 @@ export function peopleOn(shares: readonly ShareItem[], machineId: string, termin
   return shares.filter((s) => s.machine_id === machineId && s.resource === terminalId && !isOver(s)).length;
 }
 
-/** What a limit refusal means, from the owner's lists (the refusal does not
- * say which limit it was). */
+/** The limits a limit_reached refusal can name (its `limit`). */
+export type LimitKind = 'active' | 'pending' | 'per_terminal' | 'per_day' | 'connections';
+
+/** The refusal's `limit`, as one of the kinds; null when it says none, or
+ * one this dashboard does not know (then the lists tell, limitKind). */
+export function limitOf(e: unknown): LimitKind | null {
+  const l = e instanceof ProblemError ? e.problem.limit : undefined;
+  switch (l) {
+    case 'active_shares':
+    case 'active':
+      return 'active';
+    case 'pending_invitations':
+    case 'pending':
+      return 'pending';
+    case 'people_per_terminal':
+    case 'per_terminal':
+      return 'per_terminal';
+    case 'invitations_per_day':
+    case 'per_day':
+      return 'per_day';
+    case 'guest_connections':
+    case 'connections':
+      return 'connections';
+    default:
+      return null;
+  }
+}
+
+/** Which limit a refusal hit: as it says, else inferred from the owner's
+ * lists. */
+export function limitKind(
+  action: 'create' | 'confirm',
+  e: unknown,
+  owned: readonly ShareItem[],
+  where?: { machineId: string; terminalId: string },
+): LimitKind {
+  const said = limitOf(e);
+  if (said !== null) return said;
+  if (action === 'confirm') return 'active';
+  if (owned.filter(isPending).length >= FREE_LIMITS.pending) return 'pending';
+  if (where !== undefined && peopleOn(owned, where.machineId, where.terminalId) >= FREE_LIMITS.perTerminal)
+    return 'per_terminal';
+  return 'per_day';
+}
+
+/** A limit refusal in plain words, the numbers from the owner's lists. */
 export function limitText(
   action: 'create' | 'confirm',
   owned: readonly ShareItem[],
   where?: { machineId: string; terminalId: string },
+  e?: unknown,
 ): string {
-  if (action === 'confirm') {
-    const n = owned.filter((s) => s.state === 'active').length;
-    return n >= FREE_LIMITS.active
-      ? `You are sharing ${n} terminals, the most you can at once. Stop sharing one, then give access here.`
-      : 'You are sharing as many terminals as you can at once. Stop sharing one, then give access here.';
+  const kind = limitKind(action, e, owned, where);
+  switch (kind) {
+    case 'active': {
+      const n = owned.filter((s) => s.state === 'active').length;
+      return n >= FREE_LIMITS.active
+        ? `You're sharing ${n} terminals with people, the most at once. Stop one, then give access here.`
+        : "You're sharing as many terminals as you can at once. Stop one, then give access here.";
+    }
+    case 'pending': {
+      const n = owned.filter(isPending).length;
+      return n >= FREE_LIMITS.pending
+        ? `You have ${n} open invitations, the most at once. Cancel one, or wait for one to be accepted.`
+        : 'You have as many open invitations as you can. Cancel one, or wait for one to be accepted.';
+    }
+    case 'per_terminal': {
+      const n = where === undefined ? 0 : peopleOn(owned, where.machineId, where.terminalId);
+      return n >= FREE_LIMITS.perTerminal
+        ? `${n} people have this terminal or are invited to it, the most for one terminal. Stop sharing with one to add someone else.`
+        : 'This terminal has as many people as it can. Stop sharing with one to add someone else.';
+    }
+    case 'per_day':
+      return "You've sent as many invitations as you can today. Try again tomorrow.";
+    case 'connections':
+      return 'This terminal has as many people connected as its owner allows. Try again later.';
   }
-  const pending = owned.filter(isPending).length;
-  if (pending >= FREE_LIMITS.pending)
-    return `You have ${pending} open invitations. Cancel one, or wait for one to be accepted.`;
-  const people = where === undefined ? 0 : peopleOn(owned, where.machineId, where.terminalId);
-  if (people >= FREE_LIMITS.perTerminal)
-    return `${people} people have this terminal or are invited to it. Stop sharing with one to add someone else.`;
-  return 'You have sent as many invitations as you can today. Try again tomorrow.';
 }
 
 /** A refusal (or any failure) as one sentence for the screen. */
@@ -433,4 +517,9 @@ export function readResume(search: string): Resume | null {
   const c = q.get('confirm');
   if (c !== null && isShareId(c)) return { confirm: c };
   return null;
+}
+
+/** Settings & security, at its Sharing section (every invitation). */
+export function openSharingSettings(): void {
+  navigate('/settings?section=sharing');
 }

@@ -34,7 +34,7 @@ import {
   TerminalWindowIcon,
   UsersThreeIcon,
 } from '@phosphor-icons/react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { PageHeader } from '@/components/brand';
@@ -58,7 +58,7 @@ import {
   terminalName,
 } from '@/lib/sharing';
 import type { Workspace } from '@/runtime/workspace';
-import { RoleBadge, Text } from './bits';
+import { Group, RoleBadge, Text } from './bits';
 
 /** Whether this browser can open the share's terminal now. */
 export function canOpenShared(s: ShareItem): boolean {
@@ -69,23 +69,6 @@ export function canOpenShared(s: ShareItem): boolean {
 export async function openShared(workspace: Pick<Workspace, 'openShared'>, s: ShareItem): Promise<void> {
   navigate('/workspace');
   await workspace.openShared(s, { label: terminalName(s), machine: ownersMachine(s), owner: ownerName(s) });
-}
-
-function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
-  const id = useId();
-  if (count === 0) return null;
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h2 id={id} className="text-base font-semibold tracking-tight">
-        {title} <span className="font-normal text-muted-foreground">({count})</span>
-      </h2>
-      <Card>
-        <ul aria-label={title} className="flex flex-col divide-y divide-border px-4">
-          {children}
-        </ul>
-      </Card>
-    </section>
-  );
 }
 
 function GranteeRow({ share }: { share: ShareItem }) {
@@ -113,7 +96,11 @@ function GranteeRow({ share }: { share: ShareItem }) {
 
   const items: MenuItem[] = [];
   if (share.state === 'active' || share.state === 'accepted')
-    items.push({ label: 'Leave', icon: <SignOutIcon aria-hidden="true" />, onSelect: () => void leave() });
+    items.push({
+      label: share.state === 'active' ? 'Leave' : 'Withdraw',
+      icon: <SignOutIcon aria-hidden="true" />,
+      onSelect: () => void leave(),
+    });
   items.push({
     label: 'Report…',
     icon: <FlagIcon aria-hidden="true" />,
@@ -152,13 +139,18 @@ function GranteeRow({ share }: { share: ShareItem }) {
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {share.state === 'invited' && (
-          <Button size="sm" onClick={() => dialogs.open({ kind: 'invitation', share })}>
+          <Button
+            size="sm"
+            className="max-md:h-11"
+            onClick={() => dialogs.open({ kind: 'invitation', share })}
+          >
             Review
           </Button>
         )}
         {share.state === 'active' && (
           <Button
             size="sm"
+            className="max-md:h-11"
             disabled={!canOpenShared(share)}
             aria-label={`Open ${plain(terminalName(share))}`}
             onClick={() => {
@@ -174,6 +166,7 @@ function GranteeRow({ share }: { share: ShareItem }) {
         <MenuButton
           size="icon-sm"
           variant="ghost"
+          className="max-md:size-11"
           aria-label={`More: ${plain(terminalName(share))}`}
           title="More"
           menuLabel={`More: ${plain(terminalName(share))}`}
@@ -181,7 +174,7 @@ function GranteeRow({ share }: { share: ShareItem }) {
           items={items}
         >
           {busy ? (
-            <CircleNotchIcon className="animate-spin" aria-hidden="true" />
+            <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
           ) : (
             <DotsThreeIcon aria-hidden="true" />
           )}
@@ -194,7 +187,17 @@ function GranteeRow({ share }: { share: ShareItem }) {
 export function SharedPage() {
   const { workspace } = useLem();
   const { state, shared, sharedMore } = useSharing();
+  const store = useSharingStore();
   usePoll('shared');
+  // Looking at the page counts as seeing what was given (the nav's count),
+  // on arrival and on leaving, so what came while it was open counts too.
+  useEffect(() => {
+    store?.markSeen();
+    return () => store?.markSeen();
+  }, [store]);
+  useEffect(() => {
+    if (shared.state === 'ok') store?.markSeen();
+  }, [shared, store]);
   const opened = useRef(false);
   const list = shared.state === 'ok' ? shared.value : [];
 
@@ -236,6 +239,9 @@ export function SharedPage() {
           <p className="font-medium">Nothing is shared with you yet.</p>
           <p className="max-w-sm text-sm text-muted-foreground">
             When someone shares a terminal with you, it appears here.
+          </p>
+          <p className="max-w-sm text-sm text-muted-foreground">
+            Got an invitation link? Open it while signed in.
           </p>
         </Card>
       )}

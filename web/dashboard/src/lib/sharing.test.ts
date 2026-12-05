@@ -13,6 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
+import { ProblemError } from '@/api/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
 import { SHR, TOKEN, share as base, shareN } from '@/test-sharing';
@@ -26,6 +27,7 @@ import {
   invitationLink,
   invitationToken,
   lifetimes,
+  limitKind,
   limitText,
   mailtoHref,
   plain,
@@ -81,8 +83,11 @@ describe('times and roles', () => {
 
 describe('states, each side', () => {
   it('words for every state', () => {
-    expect(stateText(share({ state: 'accepted' }), 'owner')).toBe('Accepted · waiting for you');
-    expect(stateText(share({ state: 'accepted' }), 'grantee')).toBe('Waiting for Alice to confirm');
+    expect(stateText(share({ state: 'accepted' }), 'owner')).toBe('Waiting for you to give access');
+    expect(stateText(share({ state: 'accepted' }), 'grantee')).toMatch(
+      /^Waiting for Alice to give you access · until /,
+    );
+    expect(stateText(share({ state: 'invited' }), 'grantee')).toBe('Invited');
     expect(stateText(share({ state: 'revoked' }), 'grantee')).toBe('Alice stopped sharing');
     expect(stateText(share({ state: 'left' }), 'owner')).toBe('They left');
     expect(stateText(share({ state: 'ended', end_reason: 'resource_gone' }), 'owner')).toBe('Ended');
@@ -93,8 +98,10 @@ describe('states, each side', () => {
   it('who: the account, the bound address, else the link; an ended share without a person', () => {
     expect(granteeName(share({ grantee_name: 'Bob', email: 'b@example.com' }))).toBe('Bob');
     expect(granteeName(share({ email: 'b@example.com' }))).toBe('b@example.com');
-    expect(granteeName(share())).toBe('Anyone with the link');
-    expect(granteeName(share({ state: 'ended', end_reason: 'resource_gone' }))).toBe('Someone');
+    expect(granteeName(share())).toBe('Link invitation');
+    expect(granteeName(share({ state: 'ended', end_reason: 'resource_gone' }))).toBe('Unused link');
+    // 30 days after the end, only the account's ID is left.
+    expect(granteeName(share({ state: 'revoked', grantee_id: 'u_2' }))).toBe('A former participant');
     expect(granteeName(share({ state: 'revoked', email: 'b@example.com' }))).toBe('b@example.com');
     expect(granteeName(share({ grantee_name: '\u202E' }))).toBe('Unnamed account');
   });
@@ -103,16 +110,33 @@ describe('states, each side', () => {
 describe('limits: which one, from the lists', () => {
   const many = (n: number, over: Partial<ShareItem>) => Array.from({ length: n }, (_, i) => shareN(i, over));
 
-  it('open invitations, people on a terminal, then the day', () => {
+  it('open invitations, people on a terminal, then the day (inferred when the refusal does not say)', () => {
     expect(limitText('create', many(20, { state: 'invited' }))).toBe(
-      'You have 20 open invitations. Cancel one, or wait for one to be accepted.',
+      'You have 20 open invitations, the most at once. Cancel one, or wait for one to be accepted.',
     );
     const where = { machineId: 'm_1', terminalId: share().resource };
     expect(limitText('create', many(10, { state: 'active' }), where)).toMatch(
       /^10 people have this terminal/,
     );
     expect(limitText('create', [], where)).toMatch(/today/);
-    expect(limitText('confirm', many(25, { state: 'active' }))).toMatch(/^You are sharing 25 terminals/);
+    expect(limitText('confirm', many(25, { state: 'active' }))).toBe(
+      "You're sharing 25 terminals with people, the most at once. Stop one, then give access here.",
+    );
+  });
+
+  it("the refusal's limit, when it says one, wins over the lists", () => {
+    const said = (limit: string) =>
+      new ProblemError({ type: 'about:blank', title: 'Limit', status: 429, code: 'limit_reached', limit });
+    const where = { machineId: 'm_1', terminalId: share().resource };
+    expect(limitKind('create', said('invitations_per_day'), many(20, { state: 'invited' }), where)).toBe(
+      'per_day',
+    );
+    expect(limitKind('create', said('pending_invitations'), [], where)).toBe('pending');
+    expect(limitKind('create', said('people_per_terminal'), [], where)).toBe('per_terminal');
+    expect(limitKind('confirm', said('active_shares'), [])).toBe('active');
+    // An unknown one: the lists tell.
+    expect(limitKind('create', said('something_new'), many(20, { state: 'invited' }), where)).toBe('pending');
+    expect(limitText('create', [], where, said('pending_invitations'))).toMatch(/as many open invitations/);
   });
 });
 

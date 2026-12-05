@@ -20,8 +20,9 @@
  */
 
 import { EyeIcon, KeyboardIcon, SealCheckIcon, WarningIcon } from '@phosphor-icons/react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import type { ShareItem, ShareRole } from '@/api/types';
-import { Badge } from '@/components/ui/card';
+import { Badge, Card } from '@/components/ui/card';
 import { accountAge, isOver, isPending, plain, ROLE_LABEL } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 
@@ -77,7 +78,7 @@ export function stateVariant(s: ShareItem): 'warning' | 'success' | 'muted' | 'o
 export function stateWord(s: ShareItem): string {
   switch (s.state) {
     case 'invited':
-      return 'Invitation';
+      return 'Invited';
     case 'accepted':
       return 'Accepted';
     case 'active':
@@ -141,4 +142,53 @@ export function Identity({
       )}
     </div>
   );
+}
+
+/** A titled group of rows with its count; nothing when empty. */
+export function Group({
+  title,
+  count,
+  children,
+  level = 2,
+}: {
+  title: string;
+  count: number;
+  children: ReactNode;
+  level?: 2 | 3;
+}) {
+  const id = useId();
+  if (count === 0) return null;
+  const H = level === 2 ? 'h2' : 'h3';
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <H id={id} className={level === 2 ? 'text-base font-semibold tracking-tight' : 'text-sm font-semibold'}>
+        {title} <span className="font-normal text-muted-foreground">({count})</span>
+      </H>
+      <Card>
+        <ul aria-label={title} className="flex flex-col divide-y divide-border px-4">
+          {children}
+        </ul>
+      </Card>
+    </section>
+  );
+}
+
+/**
+ * The focus for a dialog that changes its step: the dialog focuses its
+ * first control only when it opens (ui/dialog.tsx), and the control that
+ * had the focus goes with the step before. Each new step moves the focus
+ * to the element the ref is on (a heading with tabIndex -1, or the step's
+ * main control), so the step is read out and the keyboard starts there.
+ */
+export function useStepFocus<T extends HTMLElement>(step: string): RefObject<T | null> {
+  const ref = useRef<T>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    ref.current?.focus();
+  }, [step]);
+  return ref;
 }

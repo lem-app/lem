@@ -244,7 +244,12 @@ describe('Workspace: a terminal shared with the user', () => {
     const id = await ws.openShared(SHARE, names);
     expect(await ws.openShared(SHARE, names)).toBe(id);
     const t = ws.snapshot.tabs.find((x) => x.id === id);
-    expect(t?.guest).toEqual({ shareId: SHARE.id, role: 'terminal.typist', ownerName: 'Alice' });
+    expect(t?.guest).toEqual({
+      shareId: SHARE.id,
+      role: 'terminal.typist',
+      ownerName: 'Alice',
+      ownerId: 'u_owner',
+    });
     expect(t?.machineAlias).toBe("Alice's laptop");
     const d = (conn(t) as unknown as { d: Record<string, unknown> }).d;
     expect(d.guest).toEqual({ shareId: SHARE.id });

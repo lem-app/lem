@@ -37,7 +37,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import { InvitationPage } from '@/components/sharing/Invitation';
-import { ShareResume } from '@/components/sharing/OwnerSharing';
+import { ShareResume, SharingSignals } from '@/components/sharing/OwnerSharing';
+import { PresenceAnnouncer } from '@/components/sharing/Presence';
+import { Toasts } from '@/components/Toasts';
+import { PresenceContext, PresenceStore } from '@/lib/presence-store';
+import { ToastContext, ToastStore } from '@/lib/toasts';
 import { SharedPage } from '@/components/sharing/SharedPage';
 import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
@@ -171,10 +175,30 @@ function Layout() {
   );
 }
 
+function localStorageOrNull(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
 /** The signed-in app: providers, then the layout. */
 export function AppShell({ lem }: { lem: Lem }) {
   const store = useMemo(() => new InventoryStore(lem.api), [lem.api]);
-  const sharing = useMemo(() => new SharingStore(lem.api), [lem.api]);
+  const userId = lem.session.user.id;
+  const sharing = useMemo(
+    () =>
+      new SharingStore(lem.api, {
+        storage: localStorageOrNull(),
+        key: `lem-shared-seen:${userId}`,
+      }),
+    [lem.api, userId],
+  );
+  const presence = useMemo(() => new PresenceStore(lem.api, userId), [lem.api, userId]);
+  const toasts = useMemo(() => new ToastStore(), []);
+  useEffect(() => () => presence.close(), [presence]);
+  useEffect(() => () => toasts.close(), [toasts]);
   useEffect(() => {
     store.refresh(); // the first read, unless the page's already started it
     return store.refreshOnFocus();
@@ -188,10 +212,17 @@ export function AppShell({ lem }: { lem: Lem }) {
     <LemContext.Provider value={lem}>
       <InventoryContext.Provider value={store}>
         <SharingContext.Provider value={sharing}>
-          <DialogsProvider>
-            <ShareResume />
-            <Layout />
-          </DialogsProvider>
+          <PresenceContext.Provider value={presence}>
+            <ToastContext.Provider value={toasts}>
+              <DialogsProvider>
+                <ShareResume />
+                <SharingSignals />
+                <PresenceAnnouncer />
+                <Layout />
+                <Toasts />
+              </DialogsProvider>
+            </ToastContext.Provider>
+          </PresenceContext.Provider>
         </SharingContext.Provider>
       </InventoryContext.Provider>
     </LemContext.Provider>

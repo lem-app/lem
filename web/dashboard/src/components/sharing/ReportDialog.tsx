@@ -19,17 +19,25 @@
  * report names the other party. When the intake turns it away
  * (rate_limited), the deployment's abuse contact, if it gave one, is shown
  * as a mailto: link built from the encoded address.
+ *
+ * A report does not stop anything by itself, so the dialog offers, checked,
+ * to also end the share (stop sharing, leave, withdraw or decline). The
+ * report is sent first, then the share is ended; a report that fails does
+ * not keep the share going when the box is checked, and the dialog says
+ * how each went.
  */
 
 import { CircleNotchIcon, FlagIcon } from '@phosphor-icons/react';
 import { useId, useState, type FormEvent } from 'react';
 import { ProblemError } from '@/api/client';
-import type { ReportReason } from '@/api/types';
+import type { ReportReason, ShareItem } from '@/api/types';
+import type { Api } from '@/api/client';
 import { useLem } from '@/app-context';
 import type { DialogProps } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
 import { Button } from '@/components/ui/button';
 import { Alert, Label, Select } from '@/components/ui/card';
+import { useSharingStore } from '@/lib/share-store';
 import {
   Dialog,
   DialogBody,
@@ -47,40 +55,115 @@ import {
   REPORT_REASONS,
   terminalName,
 } from '@/lib/sharing';
-import { Text } from './bits';
+import { Text, useStepFocus } from './bits';
 
 const MAX_TEXT = 4000;
 
 type Refused = { contact: string | null } | { text: string };
 
+/** What the report can also do to the share, and what that is called. */
+export interface Also {
+  label: string;
+  done: string;
+  run: (api: Pick<Api, 'revokeShare' | 'leaveShare' | 'declineInvitation'>) => Promise<void>;
+  list: 'owned' | 'shared';
+}
+
+export function alsoOf(share: ShareItem, side: 'owner' | 'grantee', token?: string): Also | null {
+  const who = granteeName(share);
+  if (side === 'owner') {
+    if (share.state === 'active')
+      return {
+        label: `Also stop sharing with ${who}`,
+        done: `You stopped sharing with ${who}.`,
+        run: (api) => api.revokeShare(share.id),
+        list: 'owned',
+      };
+    if (share.state === 'accepted')
+      return {
+        label: `Also decline ${who}`,
+        done: `You declined ${who}. Nothing was shared.`,
+        run: (api) => api.revokeShare(share.id),
+        list: 'owned',
+      };
+    return null;
+  }
+  switch (share.state) {
+    case 'active':
+      return {
+        label: 'Also leave this share',
+        done: 'You left the share.',
+        run: (api) => api.leaveShare(share.id),
+        list: 'shared',
+      };
+    case 'accepted':
+      return {
+        label: 'Also withdraw',
+        done: 'You withdrew. Nothing was shared.',
+        run: (api) => api.leaveShare(share.id),
+        list: 'shared',
+      };
+    case 'invited':
+      return {
+        label: 'Also decline this invitation',
+        done: 'You declined the invitation.',
+        run: (api) => api.declineInvitation(token !== undefined ? { token } : { share_id: share.id }),
+        list: 'shared',
+      };
+    default:
+      return null;
+  }
+}
+
+/** How the share's ending went: done, or why not. */
+type Ended = { ok: true } | { ok: false; text: string };
+
 export function ReportDialog({ request, close }: DialogProps<'report'>) {
   const { api } = useLem();
   const live = useLive();
   const ids = useId();
+  const store = useSharingStore();
   const { share, side } = request;
+  const also = alsoOf(share, side, request.token);
   const [reason, setReason] = useState<ReportReason | ''>('');
   const [text, setText] = useState('');
+  const [alsoOn, setAlsoOn] = useState(true);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [refused, setRefused] = useState<Refused | null>(null);
+  const [ended, setEnded] = useState<Ended | null>(null);
   const other = side === 'owner' ? granteeName(share) : ownerName(share);
+  // Done: the report went, or the share was dealt with (a report that
+  // failed while the box was checked does not hold the share open).
+  const finished = sent || ended !== null;
+  const doneRef = useStepFocus<HTMLButtonElement>(finished ? 'done' : 'form');
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (reason === '') return;
+    if (reason === '' || finished) return;
     setBusy(true);
     setRefused(null);
     try {
       await api.report({ share_id: share.id, reason, ...(text.trim() === '' ? {} : { text }) });
       if (live.current) setSent(true);
     } catch (err) {
-      if (!live.current) return;
-      if (err instanceof ProblemError && err.problem.code === 'rate_limited')
-        setRefused({ contact: err.problem.contact ?? null });
-      else setRefused({ text: failText(err) });
-    } finally {
-      if (live.current) setBusy(false);
+      if (live.current) {
+        if (err instanceof ProblemError && err.problem.code === 'rate_limited')
+          setRefused({ contact: err.problem.contact ?? null });
+        else setRefused({ text: failText(err) });
+      }
     }
+    if (also !== null && alsoOn) {
+      try {
+        await also.run(api);
+        void store?.refresh(also.list);
+        if (live.current) setEnded({ ok: true });
+        request.onEnded?.();
+      } catch (err) {
+        if (live.current) setEnded({ ok: false, text: failText(err) });
+      }
+    }
+    if (live.current) setBusy(false);
   };
 
   return (
@@ -94,11 +177,17 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
             <Text value={other} />
           </DialogDescription>
         </DialogHeader>
-        <DialogBody className={sent ? 'pb-5' : undefined}>
-          {sent ? (
-            <Alert variant="success">
-              Report sent. You can also {side === 'owner' ? 'stop sharing' : 'leave the share or decline it'}.
-            </Alert>
+        <DialogBody>
+          {finished ? (
+            <div className="flex flex-col gap-2" role="status">
+              {sent ? (
+                <Alert variant="success">Report sent.</Alert>
+              ) : (
+                refused !== null && <RefusedNote refused={refused} prefix="Your report was not sent." />
+              )}
+              {ended?.ok === true && also !== null && <Alert variant="success">{also.done}</Alert>}
+              {ended?.ok === false && <Alert variant="destructive">{ended.text}</Alert>}
+            </div>
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
@@ -141,18 +230,36 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
                   {text.length} of {MAX_TEXT} characters
                 </p>
               </div>
+              {also !== null && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 size-4 shrink-0 accent-foreground"
+                    checked={alsoOn}
+                    disabled={busy}
+                    onChange={(e) => setAlsoOn(e.target.checked)}
+                  />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{also.label}</span>
+                </label>
+              )}
               {refused !== null && <RefusedNote refused={refused} />}
             </>
           )}
         </DialogBody>
-        {!sent && (
+        {finished ? (
+          <DialogFooter>
+            <Button ref={doneRef} type="button" onClick={close}>
+              Done
+            </Button>
+          </DialogFooter>
+        ) : (
           <DialogFooter>
             <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" variant="destructive" disabled={busy || reason === ''}>
+            <Button type="submit" disabled={busy || reason === ''}>
               {busy ? (
-                <CircleNotchIcon className="animate-spin" aria-hidden="true" />
+                <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
               ) : (
                 <FlagIcon aria-hidden="true" />
               )}
@@ -165,11 +272,18 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
   );
 }
 
-function RefusedNote({ refused }: { refused: Refused }) {
-  if ('text' in refused) return <Alert variant="destructive">{refused.text}</Alert>;
+function RefusedNote({ refused, prefix }: { refused: Refused; prefix?: string }) {
+  if ('text' in refused)
+    return (
+      <Alert variant="destructive">
+        {prefix !== undefined && `${prefix} `}
+        {refused.text}
+      </Alert>
+    );
   const href = refused.contact === null ? null : mailtoHref(refused.contact);
   return (
     <Alert variant="destructive">
+      {prefix !== undefined && `${prefix} `}
       Too many reports right now.{' '}
       {refused.contact !== null && href !== null ? (
         <>

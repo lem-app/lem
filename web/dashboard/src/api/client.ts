@@ -21,7 +21,7 @@
  * against the wire schema (api/wire.ts).
  */
 
-import { decodeHttp, encodeHttp, httpHasBody } from './wire';
+import { decodeHttp, encodeHttp } from './wire';
 import type {
   ConnectionCreateRequest,
   ConnectionCreateResponse,
@@ -388,11 +388,8 @@ export class HttpApi implements Api {
 
   async confirmShare(shareId: string, shown: ShareConfirmRequest): Promise<ShareItem> {
     // What the screen showed goes with the confirmation, so the CP refuses
-    // (409 conflict) a share that changed since. A contract whose confirm
-    // body is still empty gets none.
-    const body = httpHasBody('share.confirm.request')
-      ? { name: 'share.confirm.request', value: shown }
-      : undefined;
+    // (409 conflict) a share that changed since, and one confirmed already.
+    const body = { name: 'share.confirm.request', value: shown };
     return must(await this.call('POST', `${sharePath(shareId)}/confirm`, 'share.response', 200, body)).share;
   }
 

@@ -15,6 +15,9 @@
 
 /** Test helpers: the signed-in providers around a component, with fakes. */
 
+import { Toasts } from '@/components/Toasts';
+import { PresenceContext, type PresenceStore } from '@/lib/presence-store';
+import { ToastContext, type ToastStore } from '@/lib/toasts';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { useEffect, type ReactNode } from 'react';
@@ -53,7 +56,19 @@ export function fakeWorkspace() {
  */
 export function renderSignedIn(
   ui: ReactNode,
-  { api, lem = {}, sharing }: { api: Partial<Api>; lem?: Partial<Lem>; sharing?: SharingStore },
+  {
+    api,
+    lem = {},
+    sharing,
+    presence,
+    toasts,
+  }: {
+    api: Partial<Api>;
+    lem?: Partial<Lem>;
+    sharing?: SharingStore;
+    presence?: PresenceStore;
+    toasts?: ToastStore;
+  },
 ) {
   const workspace = fakeWorkspace();
   const value = {
@@ -63,6 +78,7 @@ export function renderSignedIn(
     workspace,
     session: { user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada' }, notices: [] },
     signOut: () => {},
+    signOutTo: () => {},
     machineNotices: new NoticesStore(api as Api, { notices: [], more: false }),
     ...lem,
   } as unknown as Lem;
@@ -72,7 +88,14 @@ export function renderSignedIn(
     <LemContext.Provider value={value}>
       <InventoryContext.Provider value={store}>
         <SharingContext.Provider value={sharing ?? null}>
-          <DialogsProvider>{ui}</DialogsProvider>
+          <PresenceContext.Provider value={presence ?? null}>
+            <ToastContext.Provider value={toasts ?? null}>
+              <DialogsProvider>
+                {ui}
+                {toasts !== undefined && <Toasts />}
+              </DialogsProvider>
+            </ToastContext.Provider>
+          </PresenceContext.Provider>
         </SharingContext.Provider>
       </InventoryContext.Provider>
     </LemContext.Provider>,

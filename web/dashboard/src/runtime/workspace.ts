@@ -93,6 +93,8 @@ export interface GuestInfo {
   role: ShareRole;
   /** The owner's name, as the control plane knows it (display text). */
   ownerName: string;
+  /** The owner's account: presence calls them "owner". */
+  ownerId: string;
 }
 
 /** A tab with its frame and connection. */
@@ -332,7 +334,12 @@ export class Workspace {
       state: 'running',
       attached: 0,
     };
-    const guest: GuestInfo = { shareId: share.id, role: share.role, ownerName: names.owner };
+    const guest: GuestInfo = {
+      shareId: share.id,
+      role: share.role,
+      ownerName: names.owner,
+      ownerId: share.owner_id,
+    };
     const p = this.openNew(share.machine_id, names.machine, item, 'auto', undefined, guest).finally(() =>
       this.opening.delete(key),
     );

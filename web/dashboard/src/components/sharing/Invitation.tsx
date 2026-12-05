@@ -23,7 +23,9 @@
  *
  * Every refusal reads as the control plane makes it: an unknown, used or
  * expired invitation is one message, whatever the cause; a mismatch is
- * another, without saying which address it is for.
+ * another, without saying which address it is for, but saying which
+ * account the user is signed in as, with a way to sign in with another
+ * (the link's token waits in this tab across it).
  */
 
 import {
@@ -32,6 +34,8 @@ import {
   EnvelopeOpenIcon,
   FlagIcon,
   HourglassIcon,
+  SignInIcon,
+  UserSwitchIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import type { InvitationRef, ShareItem } from '@/api/types';
@@ -41,7 +45,14 @@ import { useDialogs, type DialogProps } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, Skeleton } from '@/components/ui/card';
-import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogBody,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { navigate } from '@/lib/router';
 import { useSharingStore } from '@/lib/share-store';
 import {
@@ -50,6 +61,7 @@ import {
   failText,
   forgetInvitation,
   invitationToken,
+  INVITATION_PATH,
   inviteeRoleLine,
   machineName,
   ownerName,
@@ -58,20 +70,35 @@ import {
   tabStorage,
   terminalName,
 } from '@/lib/sharing';
-import { Identity, Text } from './bits';
+import { Identity, Text, useStepFocus } from './bits';
 
-/** The refusals an invitation can meet, in the words shown. */
-export function invitationRefusal(e: unknown): string {
+/** The refusals an invitation can meet: used or expired (whatever the
+ * cause), for another address, or another failure in words. */
+export type Refusal = { kind: 'gone' } | { kind: 'mismatch' } | { kind: 'text'; text: string };
+
+export const GONE_TEXT =
+  "This invitation was already used or has expired. If you accepted it, it's under Shared with me. Otherwise, ask the person who sent it for a new one.";
+
+export function refusalOf(e: unknown): Refusal {
   switch (problemCode(e)) {
     case 'not_found':
-      return 'This invitation has already been used or has expired. Ask the person who sent it for a new one.';
+      return { kind: 'gone' };
     case 'invitation_mismatch':
-      return 'This invitation is not for this account. Sign in with the account it was sent to, or ask for a new invitation.';
+      return { kind: 'mismatch' };
     case 'rate_limited':
-      return 'Too many attempts. Wait a few minutes, then open the link again.';
+      return { kind: 'text', text: 'Too many attempts. Wait a few minutes, then open the link again.' };
     default:
-      return failText(e);
+      return { kind: 'text', text: failText(e) };
   }
+}
+
+/** A refusal in one line (where there is no room for its buttons). */
+export function invitationRefusal(e: unknown): string {
+  const r = refusalOf(e);
+  if (r.kind === 'gone') return GONE_TEXT;
+  if (r.kind === 'mismatch')
+    return 'This invitation is for a different email address. Sign in with the account for the address it was sent to.';
+  return r.text;
 }
 
 type Outcome = 'accepted' | 'declined';
@@ -81,10 +108,13 @@ export function InvitationView({
   share,
   invitation,
   onAnswered,
+  footer = false,
 }: {
   share: ShareItem;
   invitation: InvitationRef;
   onAnswered: (o: Outcome, s: ShareItem) => void;
+  /** In a dialog: the answers are its footer. */
+  footer?: boolean;
 }) {
   const { api } = useLem();
   const dialogs = useDialogs();
@@ -93,6 +123,7 @@ export function InvitationView({
   const [busy, setBusy] = useState<Outcome | null>(null);
   const [error, setError] = useState<string | null>(null);
   const owner = ownerName(share);
+  const machine = machineName(share);
 
   const answer = async (o: Outcome) => {
     setBusy(o);
@@ -124,57 +155,112 @@ export function InvitationView({
         <dt className="text-muted-foreground">Access</dt>
         <dd className="min-w-0">
           <span className="font-medium">{ROLE_LABEL[share.role]}</span>
-          <span className="block text-muted-foreground">{inviteeRoleLine(share.role)}</span>
+          <span className="block text-muted-foreground">{inviteeRoleLine(share.role, owner, machine)}</span>
+          <span className="block">
+            {durationText(share.lifetime)}, starting when <Text value={owner} /> gives access
+          </span>
         </dd>
-        <dt className="text-muted-foreground">For</dt>
-        <dd>
-          {durationText(share.lifetime)} once <Text value={owner} /> gives access
-        </dd>
-        <dt className="text-muted-foreground">Answer by</dt>
+        <dt className="text-muted-foreground">Accept by</dt>
         <dd>{dateText(share.invite_expires_at)}</dd>
       </dl>
       <Alert>
         <p>
-          Whether you accept or decline, <Text value={owner} /> sees your name. If you accept, they also see
-          your verified email and when you are connected, and confirm it is you before anything is shared.
+          If you accept, <Text value={owner} /> sees your name and verified email, and checks it&apos;s you
+          before you get access. Once you&apos;re in, <Text value={owner} /> and anyone else on this terminal
+          see your name and when you&apos;re connected.
+        </p>
+        <p className="mt-1">
+          If you decline, <Text value={owner} /> sees that you declined, and your name.
         </p>
         <p className="mt-1 text-muted-foreground">
           A direct connection shows your network address to their machine.
         </p>
       </Alert>
       {error !== null && <Alert variant="destructive">{error}</Alert>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={busy !== null} onClick={() => void answer('accepted')} data-autofocus>
-          {busy === 'accepted' && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-          Accept
-        </Button>
-        <Button variant="outline" disabled={busy !== null} onClick={() => void answer('declined')}>
-          {busy === 'declined' && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-          Decline
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto"
-          onClick={() => dialogs.open({ kind: 'report', share, side: 'grantee' })}
-        >
-          <FlagIcon aria-hidden="true" />
-          Report this invitation
-        </Button>
-      </div>
+      {footer ? null : <Answers busy={busy} answer={answer} report={report} />}
+    </div>
+  );
+
+  function report() {
+    dialogs.open({
+      kind: 'report',
+      share,
+      side: 'grantee',
+      ...('token' in invitation ? { token: invitation.token } : {}),
+      onEnded: () => onAnswered('declined', share),
+    });
+  }
+}
+
+/** Accept, Decline, and Report and decline. */
+function Answers({
+  busy,
+  answer,
+  report,
+  className,
+}: {
+  busy: Outcome | null;
+  answer: (o: Outcome) => Promise<void>;
+  report: () => void;
+  className?: string;
+}) {
+  return (
+    <div className={className ?? 'flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center'}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="max-md:h-11 sm:mr-auto"
+        disabled={busy !== null}
+        onClick={report}
+      >
+        <FlagIcon aria-hidden="true" />
+        Report and decline
+      </Button>
+      <Button
+        variant="outline"
+        disabled={busy !== null}
+        className="max-md:h-11"
+        onClick={() => void answer('declined')}
+      >
+        {busy === 'declined' && (
+          <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        )}
+        Decline
+      </Button>
+      <Button
+        disabled={busy !== null}
+        className="max-md:h-11"
+        onClick={() => void answer('accepted')}
+        data-autofocus
+      >
+        {busy === 'accepted' && (
+          <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        )}
+        Accept
+      </Button>
     </div>
   );
 }
 
-/** After an answer: what happens next. */
-function Answered({ outcome, share }: { outcome: Outcome; share: ShareItem }) {
+/** What happens after Accept: the owner is not told by Lem. */
+function AcceptedNext({ share }: { share: ShareItem }) {
   const owner = ownerName(share);
+  return (
+    <p className="text-sm text-muted-foreground">
+      Lem doesn&apos;t email <Text value={owner} />. Let them know you&apos;ve accepted. Once they give
+      access, <Text value={terminalName(share)} /> opens from Shared with me.
+    </p>
+  );
+}
+
+/** After an answer: what happens next (the page's heading says which). */
+function Answered({ outcome, share }: { outcome: Outcome; share: ShareItem }) {
   if (outcome === 'declined')
     return (
-      <div className="flex flex-col items-start gap-3">
-        <p className="font-medium">Declined. Nothing was shared.</p>
-        <Button variant="outline" onClick={() => navigate('/')}>
-          Go to Lem
+      <div className="flex flex-col items-start gap-3" role="status">
+        <p>Nothing was shared.</p>
+        <Button variant="outline" className="max-md:h-11" onClick={() => navigate('/')}>
+          Go to Home
         </Button>
       </div>
     );
@@ -183,14 +269,47 @@ function Answered({ outcome, share }: { outcome: Outcome; share: ShareItem }) {
       <span className="grid size-10 place-items-center rounded-full bg-highlight/30" aria-hidden="true">
         <HourglassIcon className="size-5" />
       </span>
-      <p className="font-medium">
-        Waiting for <Text value={owner} /> to confirm it&apos;s you.
+      <AcceptedNext share={share} />
+      <Button className="max-md:h-11" onClick={() => navigate('/shared')}>
+        Go to Shared with me
+      </Button>
+    </div>
+  );
+}
+
+/** The heading after an answer. */
+function answeredTitle(outcome: Outcome, owner: string): string {
+  return outcome === 'declined' ? 'Invitation declined' : `You accepted. ${owner} needs to confirm it's you.`;
+}
+
+/** Signed in as another account than the invitation's: who, and a way to
+ * sign in with the right one (the token waits in this tab). */
+function WrongAccount() {
+  const { session, cfg, signOutTo } = useLem();
+  const provider = cfg.providers.length === 1 ? cfg.providers[0]?.name : undefined;
+  const as = session.user.email ?? session.user.name;
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <span className="grid size-10 place-items-center rounded-full bg-muted" aria-hidden="true">
+        <UserSwitchIcon className="size-5" />
+      </span>
+      <p role="alert" className="font-medium">
+        You&apos;re signed in as <Text value={as} wrap />
+        {provider !== undefined && <> ({provider})</>}. This invitation is for a different email address.
       </p>
       <p className="text-sm text-muted-foreground">
-        <Text value={terminalName(share)} /> appears under Shared with me, and opens from there once{' '}
-        <Text value={owner} /> gives access.
+        Sign in with the account for the address it was sent to. Your sign-in provider must confirm that
+        address.
       </p>
-      <Button onClick={() => navigate('/shared')}>Go to Shared with me</Button>
+      <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+        <Button className="max-md:h-11" onClick={() => signOutTo(INVITATION_PATH)}>
+          <SignInIcon aria-hidden="true" />
+          Sign in with another account
+        </Button>
+        <Button variant="outline" className="max-md:h-11" onClick={() => navigate('/')}>
+          Go to Home
+        </Button>
+      </div>
     </div>
   );
 }
@@ -203,16 +322,16 @@ export function InvitationPage() {
   const [state, setState] = useState<
     | { name: 'loading' }
     | { name: 'ok'; share: ShareItem }
-    | { name: 'refused'; text: string }
+    | { name: 'refused'; refusal: Refusal }
     | { name: 'answered'; outcome: Outcome; share: ShareItem }
-  >(token === null ? { name: 'refused', text: '' } : { name: 'loading' });
+  >(token === null ? { name: 'refused', refusal: { kind: 'text', text: '' } } : { name: 'loading' });
 
   useEffect(() => {
     if (token === null) return;
     let live = true;
     api.lookupInvitation({ token }).then(
       (share) => live && setState({ name: 'ok', share }),
-      (e: unknown) => live && setState({ name: 'refused', text: invitationRefusal(e) }),
+      (e: unknown) => live && setState({ name: 'refused', refusal: refusalOf(e) }),
     );
     return () => {
       live = false;
@@ -225,7 +344,9 @@ export function InvitationPage() {
       <div className="flex flex-col gap-1">
         <Eyebrow>Invitation</Eyebrow>
         <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
-          {owner !== null ? (
+          {state.name === 'answered' && owner !== null ? (
+            answeredTitle(state.outcome, owner)
+          ) : owner !== null ? (
             <>
               <Text value={owner} wrap /> wants to share a terminal with you
             </>
@@ -243,22 +364,34 @@ export function InvitationPage() {
               <Skeleton className="h-5 w-3/5" />
             </div>
           )}
-          {state.name === 'refused' && (
+          {state.name === 'refused' && state.refusal.kind === 'mismatch' && <WrongAccount />}
+          {state.name === 'refused' && state.refusal.kind !== 'mismatch' && (
             <div className="flex flex-col items-start gap-3">
               <span className="grid size-10 place-items-center rounded-full bg-muted" aria-hidden="true">
                 <EnvelopeOpenIcon className="size-5" />
               </span>
               <p role="alert" className="font-medium">
-                {token === null ? 'Open the invitation link again.' : state.text}
+                {token === null
+                  ? 'Open the invitation link again.'
+                  : state.refusal.kind === 'gone'
+                    ? GONE_TEXT
+                    : state.refusal.text}
               </p>
               {token === null && (
                 <p className="text-sm text-muted-foreground">
                   The link from the person who shared the terminal brings you here with the invitation.
                 </p>
               )}
-              <Button variant="outline" onClick={() => navigate('/')}>
-                Go to Lem
-              </Button>
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+                {state.refusal.kind === 'gone' && (
+                  <Button className="max-md:h-11" onClick={() => navigate('/shared')}>
+                    Go to Shared with me
+                  </Button>
+                )}
+                <Button variant="outline" className="max-md:h-11" onClick={() => navigate('/')}>
+                  Go to Home
+                </Button>
+              </div>
             </div>
           )}
           {state.name === 'ok' && token !== null && (
@@ -283,34 +416,99 @@ export function InvitationPage() {
 export function InvitationDialog({ request, close }: DialogProps<'invitation'>) {
   const [done, setDone] = useState<{ outcome: Outcome; share: ShareItem } | null>(null);
   const owner = ownerName(request.share);
+  const heading = useStepFocus<HTMLHeadingElement>(done === null ? 'ask' : done.outcome);
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
-        <DialogTitle className="[overflow-wrap:anywhere]">
-          <Text value={owner} wrap /> wants to share a terminal with you
+        <DialogTitle ref={heading} tabIndex={-1} className="[overflow-wrap:anywhere] focus:outline-none">
+          {done === null ? (
+            <>
+              <Text value={owner} wrap /> wants to share a terminal with you
+            </>
+          ) : (
+            answeredTitle(done.outcome, owner)
+          )}
         </DialogTitle>
         <DialogDescription>Invitation</DialogDescription>
       </DialogHeader>
-      <DialogBody className="pb-5">
-        {done === null ? (
-          <InvitationView
-            share={request.share}
-            invitation={{ share_id: request.share.id }}
-            onAnswered={(outcome, share) => setDone({ outcome, share })}
-          />
-        ) : done.outcome === 'accepted' ? (
-          <p className="flex items-start gap-2 text-sm" role="status">
-            <CheckCircleIcon className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden="true" />
-            <span>
-              Accepted. Waiting for <Text value={owner} /> to confirm it&apos;s you.
-            </span>
-          </p>
-        ) : (
-          <p className="text-sm" role="status">
-            Declined. Nothing was shared.
-          </p>
-        )}
-      </DialogBody>
+      {done === null ? (
+        <InvitationDialogBody
+          share={request.share}
+          onAnswered={(outcome, share) => setDone({ outcome, share })}
+        />
+      ) : (
+        <>
+          <DialogBody>
+            {done.outcome === 'accepted' ? (
+              <div className="flex items-start gap-2" role="status">
+                <CheckCircleIcon className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden="true" />
+                <AcceptedNext share={done.share} />
+              </div>
+            ) : (
+              <p className="text-sm" role="status">
+                Nothing was shared.
+              </p>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button onClick={close}>Done</Button>
+          </DialogFooter>
+        </>
+      )}
     </Dialog>
+  );
+}
+
+/** The invitation in the dialog: its answers are the footer. */
+function InvitationDialogBody({
+  share,
+  onAnswered,
+}: {
+  share: ShareItem;
+  onAnswered: (o: Outcome, s: ShareItem) => void;
+}) {
+  const { api } = useLem();
+  const dialogs = useDialogs();
+  const store = useSharingStore();
+  const live = useLive();
+  const [busy, setBusy] = useState<Outcome | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const invitation: InvitationRef = { share_id: share.id };
+  const answer = async (o: Outcome) => {
+    setBusy(o);
+    setError(null);
+    try {
+      const after = o === 'accepted' ? await api.acceptInvitation(invitation) : share;
+      if (o === 'declined') await api.declineInvitation(invitation);
+      void store?.refresh('shared');
+      if (live.current) onAnswered(o, after);
+    } catch (e) {
+      if (live.current) setError(invitationRefusal(e));
+    } finally {
+      if (live.current) setBusy(null);
+    }
+  };
+  return (
+    <>
+      <DialogBody>
+        <InvitationView share={share} invitation={invitation} onAnswered={onAnswered} footer />
+        {error !== null && <Alert variant="destructive">{error}</Alert>}
+      </DialogBody>
+      <DialogFooter className="sm:justify-between">
+        <Answers
+          busy={busy}
+          answer={answer}
+          report={() =>
+            dialogs.open({
+              kind: 'report',
+              share,
+              side: 'grantee',
+              onEnded: () => onAnswered('declined', share),
+            })
+          }
+          className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center"
+        />
+      </DialogFooter>
+    </>
   );
 }

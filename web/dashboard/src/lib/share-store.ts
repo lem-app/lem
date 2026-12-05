@@ -23,16 +23,21 @@
  * and no other sharing request is ever made. Any other failure leaves it
  * unknown (nothing shows), and the next read asks again.
  *
- * While a page that shows a list is open (usePoll), that list is read every
- * SHARE_POLL_MS (there is no push in phase 1); each list is also read on
- * demand after a change (refresh).
+ * While anything polls a list (usePoll: the shell does, for its notices
+ * and badges), that list is read every SHARE_POLL_MS (there is no push in
+ * phase 1), not while the page is hidden, and at once when it is shown
+ * again; each list is also read on demand after a change (refresh). Each
+ * answer after the first is compared with the one before, and what
+ * changed for the user goes to onEvent: someone accepted an invitation
+ * (the owner's list), an invitation arrived or access was given (Shared
+ * with me).
  */
 
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import { ProblemError, type Api } from '@/api/client';
 import type { ShareItem, SharedListResponse } from '@/api/types';
 import type { Loaded } from '@/app-context';
-import { SHARE_POLL_MS } from './sharing';
+import { activatedAt, SHARE_POLL_MS } from './sharing';
 
 export type SharingState = 'unknown' | 'on' | 'off';
 export type ListKind = 'owned' | 'shared';
@@ -45,6 +50,47 @@ export interface SharingSnapshot {
   shared: Loaded<ShareItem[]>;
   /** Invitations to the user beyond those Shared with me lists. */
   sharedMore: number;
+  /** When the user last looked at Shared with me (ms; 0: never). */
+  seenAt: number;
+}
+
+/** What changed in a list, for the user. */
+export type SharingEvent =
+  | { kind: 'accepted'; share: ShareItem }
+  | { kind: 'invited'; share: ShareItem }
+  | { kind: 'given'; share: ShareItem };
+
+/** What `after` brings that `before` did not have. */
+export function sharingEvents(
+  kind: ListKind,
+  before: readonly ShareItem[],
+  after: readonly ShareItem[],
+): SharingEvent[] {
+  const was = new Map(before.map((s) => [s.id, s]));
+  const out: SharingEvent[] = [];
+  for (const s of after) {
+    const b = was.get(s.id);
+    if (kind === 'owned') {
+      if (s.state === 'accepted' && b?.state !== 'accepted') out.push({ kind: 'accepted', share: s });
+    } else if (s.state === 'invited' && b === undefined) out.push({ kind: 'invited', share: s });
+    else if (s.state === 'active' && b !== undefined && b.state !== 'active')
+      out.push({ kind: 'given', share: s });
+  }
+  return out;
+}
+
+/** The Shared with me count: open invitations, and shares given since the
+ * user last looked. */
+export function sharedBadge(snap: Pick<SharingSnapshot, 'shared' | 'sharedMore' | 'seenAt'>): number {
+  if (snap.shared.state !== 'ok') return 0;
+  const invited = snap.shared.value.filter((s) => s.state === 'invited').length + snap.sharedMore;
+  const given = snap.shared.value.filter((s) => (activatedAt(s) ?? 0) > snap.seenAt).length;
+  return invited + given;
+}
+
+/** The Home count: accounts that accepted and wait for the owner. */
+export function waitingBadge(snap: Pick<SharingSnapshot, 'owned'>): number {
+  return snap.owned.state === 'ok' ? snap.owned.value.filter((s) => s.state === 'accepted').length : 0;
 }
 
 const OFF: SharingSnapshot = {
@@ -52,23 +98,23 @@ const OFF: SharingSnapshot = {
   owned: { state: 'ok', value: [] },
   shared: { state: 'ok', value: [] },
   sharedMore: 0,
+  seenAt: 0,
 };
 
 /** Open invitations the list does not hold. */
 function moreInvitations(r: SharedListResponse): number {
-  if (r.invitations_total === undefined) return 0;
   const shown = r.shares.filter((s) => s.state === 'invited').length;
   return Math.max(0, r.invitations_total - shown);
 }
 
 export class SharingStore {
-  private snap: SharingSnapshot = {
-    state: 'unknown',
-    owned: { state: 'loading' },
-    shared: { state: 'loading' },
-    sharedMore: 0,
-  };
+  private snap: SharingSnapshot;
   private readonly listeners = new Set<() => void>();
+  private readonly events = new Set<(e: SharingEvent) => void>();
+  private readonly onVisible = () => {
+    if (document.visibilityState !== 'visible') return;
+    for (const k of ['owned', 'shared'] as const) if (this.polls[k] > 0) void this.refresh(k);
+  };
   private readonly polls: Record<ListKind, number> = { owned: 0, shared: 0 };
   private readonly timers: Record<ListKind, ReturnType<typeof setInterval> | null> = {
     owned: null,
@@ -77,7 +123,46 @@ export class SharingStore {
   private readonly inflight: Record<ListKind, Promise<void> | null> = { owned: null, shared: null };
   private stopped = false;
 
-  constructor(private readonly api: Pick<Api, 'shares' | 'shared'>) {}
+  constructor(
+    private readonly api: Pick<Api, 'shares' | 'shared'>,
+    /** Where the time the user last looked at Shared with me is kept. */
+    private readonly seen: { storage: Pick<Storage, 'getItem' | 'setItem'> | null; key: string } = {
+      storage: null,
+      key: '',
+    },
+  ) {
+    let seenAt = 0;
+    try {
+      seenAt = Number(seen.storage?.getItem(seen.key) ?? 0) || 0;
+    } catch {
+      // No storage: every given share counts until looked at.
+    }
+    this.snap = {
+      state: 'unknown',
+      owned: { state: 'loading' },
+      shared: { state: 'loading' },
+      sharedMore: 0,
+      seenAt,
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisible);
+  }
+
+  /** What changed for the user in a list read again. */
+  onEvent(fn: (e: SharingEvent) => void): () => void {
+    this.events.add(fn);
+    return () => this.events.delete(fn);
+  }
+
+  /** The user is looking at Shared with me now. */
+  markSeen(): void {
+    const now = Date.now();
+    try {
+      this.seen.storage?.setItem(this.seen.key, String(now));
+    } catch {
+      // Kept for this page only.
+    }
+    this.set({ seenAt: now });
+  }
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
@@ -102,8 +187,15 @@ export class SharingStore {
       .then(
         (r) => {
           if (this.stopped) return;
-          this.set({ state: 'on', [kind]: { state: 'ok', value: r.shares } });
-          if (kind === 'shared') this.set({ sharedMore: moreInvitations(r) });
+          const before = this.snap[kind];
+          this.set({
+            state: 'on',
+            [kind]: { state: 'ok', value: r.shares },
+            ...(kind === 'shared' ? { sharedMore: moreInvitations(r as SharedListResponse) } : {}),
+          });
+          if (before.state === 'ok')
+            for (const ev of sharingEvents(kind, before.value, r.shares))
+              for (const fn of this.events) fn(ev);
         },
         (e: unknown) => {
           if (this.stopped) return;
@@ -157,6 +249,7 @@ export class SharingStore {
   close(): void {
     this.stop();
     this.stopped = true;
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisible);
   }
 }
 

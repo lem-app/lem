@@ -257,6 +257,9 @@ export interface Problem {
   /** The deployment's abuse mailbox, on a report a limit turned away
    * (POST /v1/reports, rate_limited) only. Untrusted display text. */
   contact?: string;
+  /** Which limit a limit_reached refusal hit (sharing-api.md §8). Absent
+   * from a control plane that does not say: the dashboard then infers it. */
+  limit?: string;
 }
 
 // ---- sharing (ADR-0010; docs/design/sharing-api.md) ----
@@ -350,11 +353,10 @@ export interface ShareListResponse {
   shares: ShareItem[];
 }
 
-/** Shared with me. invitations_total: how many invitations are open for
- * the user when the list holds fewer of them (the security review's
- * addition; the name follows the contract once it lands). */
+/** Shared with me. invitations_total counts every invitation addressed to
+ * the user, the list holding the newest 20 of them (sharing-api.md §4). */
 export interface SharedListResponse extends ShareListResponse {
-  invitations_total?: number;
+  invitations_total: number;
 }
 
 /** An invitation named by its link token, or by its ID (one addressed to
@@ -363,18 +365,17 @@ export type InvitationRef = { token: string } | { share_id: string };
 
 export interface PresenceEntry {
   resource: string;
-  user_id: string;
+  /** Absent, with name, for an attachment the control plane does not name
+   * (anyone but the owner and the terminal's active grantees, §6). */
+  user_id?: string;
   mode: 'control' | 'view';
-  /** As the control plane knows the user: untrusted display text; absent
-   * for someone it does not name. */
+  /** As the control plane knows the user: untrusted display text. */
   name?: string;
 }
 
 export interface PresenceResponse {
   online: boolean;
   attached_by: PresenceEntry[];
-  /** Others connected that a guest is told of only as a number. */
-  others?: number;
 }
 
 export type ReportReason =
@@ -538,7 +539,18 @@ export type FrameInit =
 export type FrameOut =
   | FrameInit
   | { v: 1; t: 'prepare' }
-  | { v: 1; t: 'offer'; cid: string; sdp: string; ice_servers: IceServer[]; transport: Transport }
+  | {
+      v: 1;
+      t: 'offer';
+      cid: string;
+      sdp: string;
+      ice_servers: IceServer[];
+      transport: Transport;
+      /** A guest's view permit (runtime/connection.ts offerMode): the
+       * frame's terminal stream watches only. Absent: control. Sent only
+       * once the frame takes it (lib/sharing.ts GUEST_VIEW_OPENS). */
+      mode?: 'view';
+    }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
   | { v: 1; t: 'copy'; allow: boolean; off?: boolean }

@@ -36,6 +36,7 @@ import {
   RELAY_NOTE,
   RELAY_RETRY_MS,
   GUEST_TEXT,
+  offerMode,
   ResourceConnection,
   touchScrollByVersion,
 } from './connection';
@@ -299,6 +300,30 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     const s = await connected(base, { guest: SHARE });
     expect(s.sent).toEqual([]);
     expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.mode);
+    s.conn.close();
+  });
+
+  it('[secure] the stream mode the frame is told, by one function: view only for a view permit, once the frame takes it', () => {
+    // The owner's own connections control, whatever a permit says.
+    expect(offerMode(false, undefined)).toEqual({});
+    expect(offerMode(false, 'view', true)).toEqual({});
+    // A guest's: control as said; view only once the frame opens a view
+    // stream (GUEST_VIEW_OPENS); a permit that does not say, never.
+    expect(offerMode(true, 'control')).toEqual({});
+    expect(offerMode(true, 'view', false)).toBeNull();
+    expect(offerMode(true, 'view', true)).toEqual({ mode: 'view' });
+    expect(offerMode(true, undefined, true)).toBeNull();
+    expect(offerMode(true, 'view')).toBeNull();
+  });
+
+  it("a guest's control permit: the frame's offer says no mode, and the tab is not view only", async () => {
+    const s = await connected(base, { guest: SHARE, mode: 'control' });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    const offer = s.posted.find((x) => x.t === 'offer');
+    expect(offer).toBeDefined();
+    expect(offer).not.toHaveProperty('mode');
+    expect(s.conn.snapshot.view).toBeUndefined();
     s.conn.close();
   });
 

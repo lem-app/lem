@@ -53,6 +53,8 @@ import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
 import { useSharing } from '@/lib/share-store';
+import { granteeName } from '@/lib/sharing';
+import { Text } from '@/components/sharing/bits';
 import { useDialogs, type DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -144,7 +146,8 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const dialogs = useDialogs();
   const operate = useOperate();
   const live = useLive();
-  const sharing = useSharing().state === 'on';
+  const { state: sharingState, owned } = useSharing();
+  const sharing = sharingState === 'on';
   const [step, setStep] = useState<Step>('details');
   const [error, setError] = useState<string | null>(null);
   // What was shown while it is stopped or deleted: the list read after
@@ -164,6 +167,10 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
       : undefined;
   const item = step === 'busy' ? (held ?? found) : found;
   const terminal = ref.kind === 'terminal';
+  const sharedWith =
+    terminal && owned.state === 'ok'
+      ? owned.value.filter((x) => x.state === 'active' && x.machine_id === machineId && x.resource === ref.id)
+      : [];
   const noun = terminal ? 'terminal' : 'app';
 
   useEffect(() => {
@@ -293,7 +300,20 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
             </p>
             <p id={questionId} className="mt-1">
               {'state' in item ? (
-                'The programs running in it end and its open tabs close. This cannot be undone.'
+                <>
+                  The programs running in it end and its open tabs close. This cannot be undone.
+                  {sharedWith.length > 0 && (
+                    <span className="mt-1 block font-medium" data-testid="stop-ends-sharing">
+                      {sharedWith.length === 1 && sharedWith[0] !== undefined ? (
+                        <>
+                          Stopping it also ends sharing with <Text value={granteeName(sharedWith[0])} />.
+                        </>
+                      ) : (
+                        `Stopping it also ends sharing with ${sharedWith.length} people.`
+                      )}
+                    </span>
+                  )}
+                </>
               ) : (
                 <>
                   It is no longer connected and its open tabs close. The program on port {item.upstream.port}{' '}

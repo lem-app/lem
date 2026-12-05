@@ -75,3 +75,22 @@ export function OpenCount({ n, className }: { n: number; className?: string }) {
     </span>
   );
 }
+
+/** What waits for the user on a page (sharing: people to give access to,
+ * invitations and shares new to them), read out as "(n new)". */
+export function NewCount({ n, what, className }: { n: number; what: string; className?: string }) {
+  if (n === 0) return null;
+  return (
+    <span
+      className={cn(
+        'rounded-full bg-amber-200 px-1.5 text-[11px] leading-4 font-semibold text-amber-950 tabular-nums',
+        className,
+      )}
+      data-testid="new-count"
+    >
+      <span className="sr-only">(</span>
+      {n}
+      <span className="sr-only"> {what})</span>
+    </span>
+  );
+}

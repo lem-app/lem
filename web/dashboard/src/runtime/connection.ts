@@ -86,6 +86,7 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api } from '@/api/client';
 import { newerEngineNeeded } from '@/lib/engine-features';
+import { GUEST_VIEW_OPENS } from '@/lib/sharing';
 import { parseVersion } from '@/lib/engine-version';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
 import type {
@@ -141,6 +142,28 @@ export interface ConnSnapshot {
   /** Refused until the user signs in again (a guest's Can type needs a
    * sign-in within 12 hours, sharing-api.md §5): the tab offers it. */
   reauth?: true;
+  /** The stream watches only (a guest's Can view): no input reaches the
+   * terminal, and the tab says so. Absent: it takes input. */
+  view?: true;
+}
+
+/**
+ * What the frame is told of a connection's stream mode, on its offer (the
+ * message that opens the connection, after the permit): {mode: 'view'} for
+ * a guest's view permit, nothing for one that controls (the frame's
+ * default), and null for a permit not to be used: a guest's that does not
+ * say, or a view one while the frame cannot open it (GUEST_VIEW_OPENS).
+ * The owner's own connections always control.
+ */
+export function offerMode(
+  guest: boolean,
+  mode: ConnectionCreateResponse['mode'],
+  viewOpens: boolean = GUEST_VIEW_OPENS,
+): { mode: 'view' } | Record<string, never> | null {
+  if (!guest) return {};
+  if (mode === 'control') return {};
+  if (mode === 'view' && viewOpens) return { mode: 'view' };
+  return null;
 }
 
 export interface ConnectionDeps {
@@ -465,10 +488,11 @@ export class ResourceConnection {
         ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
       });
       if (gen !== this.generation || this.closed) return;
-      if (this.d.guest !== undefined && resp.mode !== 'control') {
-        // The frame opens its stream for typing only (GUEST_VIEW_OPENS in
-        // lib/sharing.ts): a view permit is not used, nor a permit that
-        // does not say.
+      const mode = offerMode(this.d.guest !== undefined, resp.mode);
+      if (mode === null) {
+        // Not opened: a view permit while the frame opens its stream for
+        // typing only (GUEST_VIEW_OPENS in lib/sharing.ts), or a permit
+        // that does not say.
         if (recovery) this.stopWaiting();
         this.set({
           status: 'failed',
@@ -477,6 +501,7 @@ export class ResourceConnection {
         });
         return;
       }
+      this.set({ view: 'mode' in mode ? true : undefined });
       if (recovery) this.stopWaiting();
       const a: Attempt = {
         cid: resp.cid,
@@ -586,6 +611,7 @@ export class ResourceConnection {
           sdp: m.sdp,
           ice_servers: a.resp.ice_servers,
           transport: a.transport,
+          ...offerMode(this.d.guest !== undefined, a.resp.mode),
         });
         for (const c of a.queued) this.d.host.post({ v: 1, t: 'ice', cid: a.cid, candidate: c });
         a.queued = [];
