@@ -968,6 +968,132 @@ readings, the code takes the stricter one; each is listed here.
     hardened and checked as before, so it is refused while the binding stays. The owner's
     attachments are untouched (`TestViewGuardEndsViewersOnUnsafeBinding`, real tmux).
 
+## 17. Implementation notes: phase 1, the control plane (2026-12-04)
+
+Branch `feat/sharing-2c-cp-shares`. No decision above changes. Where the text allowed two
+readings, the code takes the stricter one; each is listed here. The API for the dashboard is
+[`docs/design/sharing-api.md`](../design/sharing-api.md).
+
+1. **Off means absent.** With `sharing.enabled` off (the default) the CP offers engines control
+   version 1 only, mounts none of the sharing routes (each answers as an unknown `/v1/` path),
+   refuses a connection naming a share with the uniform `not_found`, and runs no share sweep.
+   Turning sharing off ends no share in the database (`sharing_off` is unused in phase 1), but it
+   is a kill switch all the same: no guest permit is minted, every guest connection fails its
+   next lease check, and an engine at version 1 refuses every guest permit (§16 item 15).
+2. **Sharing on needs a plans block chosen on purpose, and an abuse contact.** The bundle's `LEM_SHARING=on` needs
+   `LEM_PLANS` exactly `free` or `unlimited` and `LEM_ABUSE_CONTACT` set (`lem-render`,
+   `lem-up`); `lem-control` refuses `sharing.enabled` with no plans block, naming the two, or with
+   no `abuse_contact`. A report a limit turns away (`POST /v1/reports`, `rate_limited`) carries
+   the contact in the problem body (`contact`, optional, present on that refusal only).
+   `GET /v1/me` carries `sharing: true` when sharing is on (absent when off), so the dashboard
+   need not probe a sharing route. A `limit_reached` from a sharing route names the limit
+   (`limit`: the entitlements' key, or `guest_connections_per_person`).
+3. **Confirm, in order:** the owner check (anyone else `not_found`, before anything that would
+   tell a share exists), a fresh step-up **always** (`reauth_required`, for "Can view" too), the
+   share `accepted` with its invitation unexpired and the grantee's account active (else
+   `conflict`), the owner's active-shares limit (`limit_reached`, counted here, not at
+   invitation), then the engine: offline `unavailable` (503, the schema's, rather than a 409),
+   version 1 `engine_outdated`. The confirm's body is what the owner's screen showed
+   (`grantee_id`, `role`, `lifetime`): the share as read must have exactly those terms, else
+   `conflict` before any permit is minted, and the `share.grant` document is built from that
+   same read; `Activate` compares the terms again in its own transaction, so a change between
+   the engine's grant and the activation is refused too (and the grant revoked). The CP mints
+   the `share.grant` operation permit itself, over a document built from the stored share
+   (never from a page), sends it, and waits up to 15 s.
+   Only a `succeeded` result activates the share, with `granted_at` the time of the answer and
+   `not_after` exactly the value the engine was sent (CP now plus the lifetime, to the second).
+   Each attempt has a fresh operation key and the same grant ID, so a retry after `unavailable`
+   is a renewal on the engine. The engine's `not_found` (no such terminal) ends the share as
+   `resource_gone`; `unavailable`, `busy`, `interrupted` and `state_unavailable` are
+   `unavailable`; any other refusal is `conflict`. A page cannot have `share.grant` sent through
+   `POST /v1/operations`: it is not one of that route's kinds.
+4. **The confirm race.** One confirm per share at a time: a second while the first waits for
+   the engine is `conflict` (a retry after a timeout is a new confirm, and renews the grant).
+   While a confirm is in flight (15 s, plus 2 minutes after a timeout) the share is held:
+   reconciliation neither revokes its grant as unknown nor marks it lost. If the engine granted
+   but the share could not be activated, the share is read again: active on the same terms
+   (another confirm won), the grant is the share's and stays; on a refusal (`conflict`, a bad or
+   missing share: revoked meanwhile, its terms changed) the grant is revoked at once. Once the
+   engine granted, activation and that read run without the request's context (bounded at 10 s
+   of their own), so a page closed at that moment still records the grant. A database or context
+   error is no refusal: the grant stays, the share is held 2 more minutes, and the owner gets
+   `unavailable`; a retry renews the grant and activates the share, and without one
+   the share sweep revokes the grant when the hold ends (any hold: a confirm without a result
+   too), rather than waiting for the engine's next snapshot; a share active by then keeps it. A confirm abandoned while it waits for
+   the engine revokes its operation permit, as a timeout does, and keeps the hold.
+5. **Reconciliation** runs on every snapshot of a version-2 session before its ack: every grant
+   the engine lists that is not active on the CP, or is active with another grantee, terminal or
+   role, is revoked (`policy.revoke` grants); an active share the engine does not list is ended
+   `lost_on_machine` (no revocation pending), except within 10 s of `granted_at`, while held, or
+   from a snapshot older than the stored view; a share pending revocation that the engine no
+   longer lists is done. On attach, before `extendLeases` and before the session is routable,
+   every grant pending revocation for the machine is sent. Guest connections to a machine are
+   refused `unavailable` until the session's first snapshot is reconciled.
+6. **Owner revoke of an accepted share declines it** (the schema's "an accepted one declined");
+   revoke and leave of a share already ended answer `204` as the first time.
+7. **Invitations.** Exactly one of `token` and `share_id`. By ID only with the binding: an
+   invitation bound to the user's trusted verified email; a link invitation needs its link.
+   `invitation_mismatch` also for an unverified address, an address verified by an issuer not
+   trusted for email, and the owner. **Every refusal counts** toward S-09's 10 in 10 minutes,
+   mismatches included, and the limit is checked before the token is looked at. Lookup is a
+   read with the same proof as accept. Refusals are audited (`share.invitation_refused`, the
+   user as actor, reason `<refusal>=<count>`), at most twice per user per window: the window's
+   first refusal and the one that reaches the limit, so the audit table cannot be flooded.
+8. **Disabled accounts** (found by the 5 s sweep, and at once by every lease check): the owner's
+   pending and active shares end `owner_disabled` with their grants revoked on the engines;
+   every end is final, so enabling the owner again restores nothing (the stricter reading of
+   §6.5's "suspended"). A disabled grantee's shares are revoked, with the reason in the audit
+   event. A removed machine's shares end `machine_removed`.
+9. **Guest connections.** Everything the grantee may not know (no share, another terminal, any
+   state but active, expired, the owner disabled, an engine at version 1) is the uniform
+   `not_found`; the machine offline or not yet reconciled is `unavailable`. "Can type" needs the
+   session's last sign-in or step-up within 12 h (`reauth_required`), checked at mint and again
+   on every lease extension (the connection closes at 12 h). The guest-connection limit is the
+   owner's, per terminal, counting every grantee's connections that are open, and those created
+   in the last 10 s and not yet opened (a connection never opened stops holding a place); it is
+   checked again at `connection.open`, among the open ones, so connections created after the
+   grace cannot all be opened past it. Within it one grantee holds at most 2 (the engine's 2
+   attachments per person), counted and checked again the same way, so one grantee cannot use
+   up the terminal's limit. The connection is recorded, and only then the share read
+   again (as the session is): a revocation that landed between the decision and the record,
+   which found no connection to close, refuses it. The relay allowance charged is the grantee's
+   own. The permit's `ten` is the machine's tenant (the engine admits a guest only
+   under its owner's tenant), `sub` the grantee, `grt` the share, `act` `terminal.view` or
+   `terminal.attach`; the response's `mode` says which stream to open.
+10. **Lease conditions** for a guest connection, on every extension: the share active and
+    unexpired for this grantee, owner and machine; owner and grantee active; the grantee's
+    session live, and for "Can type" authenticated within 12 h; sharing on; the machine's engine
+    at version 2 (when connected).
+11. **Presence** is kept in memory per engine session from `attached_by` and dropped when the
+    session ends; names are the CP's (`Unnamed account` when it has none), never the engine's,
+    and only for the machine's owner and the grantees of active, unexpired shares of that
+    terminal: any other `sub` the engine reports is an entry with no `user_id` and no name.
+    Participants see each other (§14 item 7, §2 item 6): a grantee's presence names the owner and
+    every other grantee of the shared terminal.
+12. **What each party sees of the other.** An email is shown only if a provider trusted for
+    email verified it (the rule invitations are matched by; an `email_verified` claim from
+    another provider is not shown). Once a share is final neither party sees the other's email;
+    30 days after it ended (`ScrubInviteEmails`' retention) the owner sees only the grantee's ID.
+    Declining a link records the decliner as grantee, so the owner sees their name meanwhile.
+13. **Shared with me** shows the newest 20 invitations addressed to the user, at most 3 from any
+    one owner, so one owner cannot crowd out the others, and says how many there are in all
+    (`invitations_total`).
+14. **Report holds** (`lem-control admin hold-report`) are audited (`report.held`, reason
+    `on=<id>` or `off=<id>`) in the transaction that changes them. A csam report is held only by
+    its own reporter's and network's daily csam limits: two colluding parties who exhaust
+    theirs leave a third party's csam report about either stored whole (tested). Colluders on the
+    honest reporter's own /24 or /48 share its network limit; that is the network limit's
+    purpose, and the abuse mailbox remains.
+15. **Reports** name the other party as subject: the owner reporting names the grantee, the
+    grantee or an addressed invitee names the owner. Who may report is the intake's grant check.
+16. **Not built in phase 1:** blocking (S-14's third case), notices of share events, renewal,
+    the email channel, the per-owner program-copy prompt (S-19), admin share counts, app sharing.
+17. **Follow-ups:**
+    - engine-to-frame resize for viewers (a new stream tag), so a viewer's view follows the
+      owner's window size;
+    - admin share counts per user on the admin pages (needs the admin API and its pages);
+    - an end-to-end probe with a third user for the flows above, then the dashboard screens.
+
 ## Appendix A. Sources (read 2026-12-04)
 
 Read on 2026-12-04 by this ADR's research. Vendor documentation describes current versions;

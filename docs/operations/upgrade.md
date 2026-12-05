@@ -241,6 +241,18 @@ after a new migration ran), and the limits set and reports kept since are lost w
 change in `lem.env`, `control.json` or nginx; users see no change (the relay allowance stays
 `LEM_TURN_ALLOWANCE`). The new commands are in [`deploy.md`](deploy.md), "Limits and abuse reports".
 
+## Migration 14: shares and the report hold
+
+The first release with sharing's control-plane store (ADR-0010 phase 1) runs **migration 14** when
+`lem-control` starts. It adds the `shares` table, the audit table's `grant_id`, `grantee_user_id`
+and `resource_id` columns, and `reports.held` (every existing report gets `0`, not held); it
+changes no existing row. As with migration 13, take the snapshot of step 2 first: **a control plane
+from before migration 14 refuses the migrated database** (`ErrNewerSchema`), so rolling back is
+restoring that snapshot, and the shares and holds made since are lost with it. Sharing stays off
+until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS` `free` or
+`unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command, `lem-admin hold-report`, is
+there too.
+
 ## The plans block (LEM_PLANS)
 
 The release with ADR-0011 §20 step 2's groundwork reads `LEM_PLANS` from `lem.env`. It has no

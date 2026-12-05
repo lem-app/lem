@@ -38,6 +38,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/enroll"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/protocol"
@@ -58,6 +59,8 @@ const (
 var (
 	Alice = oidctest.User{Subject: "alice-sub", Email: "alice@example.test", EmailVerified: true, Name: "Alice"}
 	Bob   = oidctest.User{Subject: "bob-sub", Email: "bob@example.test", EmailVerified: true, Name: "Bob"}
+	// Carol's provider has not verified her email.
+	Carol = oidctest.User{Subject: "carol-sub", Email: "carol@example.test", Name: "Carol"}
 	// GitHub accounts at the "gh" issuer. AliceGH has Alice's verified email.
 	AliceGH = oidctest.GitHubUser{ID: 583231, Login: "alice-gh", Name: "Alice",
 		Emails: []oidctest.GitHubEmail{{Email: "alice@example.test", Primary: true, Verified: true}}}
@@ -125,17 +128,31 @@ func WithPlans(free map[string]string) func(*Setup) {
 	return func(s *Setup) { s.Config.Plans = map[string]map[string]string{config.PlanFree: free} }
 }
 
+// WithSharing turns sharing between users on (ADR-0010), with a plans
+// block whose every limit is unlimited unless WithPlans (applied before
+// it) set one, and an abuse contact.
+func WithSharing(s *Setup) {
+	s.Config.Sharing.Enabled = true
+	if s.Config.AbuseContact == "" {
+		s.Config.AbuseContact = "abuse@lem.test"
+	}
+	if s.Config.Plans == nil {
+		s.Config.Plans = map[string]map[string]string{
+			config.PlanFree: entitlements.Unconfigured(entitlements.Unlimited).PlanValues()}
+	}
+}
+
 // New starts a harness. Its database and key live in t.TempDir(). By
 // default the core trusts X-Real-IP, which is how engines here choose their
 // address; an option can turn that off (as production defaults it).
 func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	t.Helper()
 	clock := &Clock{t: time.Unix(1_800_000_000, 0)}
-	idp, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob)
+	idp, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob, Carol)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob)
+	other, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob, Carol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,6 +272,9 @@ type Request struct {
 	Body    any    // JSON-encoded unless []byte
 	Header  http.Header
 	Cookies map[string]string
+	// Context, if set, is the request's: cancelling it abandons the
+	// request, and Do then returns a Response with Status 0.
+	Context context.Context
 }
 
 // Do sends r to the CP with Host set to the public host.
@@ -272,7 +292,11 @@ func (h *Harness) Do(r Request) *Response {
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(r.Method, h.CP.URL+r.Path, body)
+	ctx := r.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, r.Method, h.CP.URL+r.Path, body)
 	if err != nil {
 		h.T.Fatal(err)
 	}
@@ -291,6 +315,9 @@ func (h *Harness) Do(r Request) *Response {
 	}
 	c := &http.Client{CheckRedirect: noRedirect}
 	resp, err := c.Do(req)
+	if err != nil && r.Context != nil && r.Context.Err() != nil {
+		return &Response{} // abandoned, as asked
+	}
 	if err != nil {
 		h.T.Fatal(err)
 	}
@@ -370,6 +397,22 @@ func (b *Browser) Do(method, path string, body any) *Response {
 		hdr.Set("Origin", b.Origin)
 	}
 	return b.DoHeader(method, path, body, hdr)
+}
+
+// DoContext is Do with a context: cancelling it abandons the request (the
+// Response's Status is then 0).
+func (b *Browser) DoContext(ctx context.Context, method, path string, body any) *Response {
+	b.H.T.Helper()
+	hdr := http.Header{}
+	if method != http.MethodGet && method != http.MethodHead && b.Origin != "" {
+		hdr.Set("Origin", b.Origin)
+	}
+	if u := b.PageUser(); u != "" {
+		hdr.Set(UserHeader, u)
+	}
+	resp := b.H.Do(Request{Method: method, Path: path, Body: body, Header: hdr, Cookies: b.Jar, Context: ctx})
+	b.store(resp.Header)
+	return resp
 }
 
 // DoHeader is Do with explicit headers (no automatic Origin). Lem-User is

@@ -38,8 +38,10 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
 	"github.com/lem-app/lem/internal/cp/relay"
+	"github.com/lem-app/lem/internal/cp/reports"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
@@ -61,20 +63,39 @@ type Timing struct {
 	DuplicatePing time.Duration // the superseded session must answer a ping within (§7.2: 5 s)
 	LeaseExtend   time.Duration // lease.extend period (§10: 120 s)
 	Lease         time.Duration // a connection not extended this long has ended on its host (§10: 300 s)
+	// ShareGrant is how long a confirm waits for the engine's result of
+	// share.grant (ADR-0010 §5.2); 0 means 15 s.
+	ShareGrant time.Duration
+	// ShareSweep is the sharing sweep's period (expiry, disabled
+	// accounts, removed machines); 0 means 5 s.
+	ShareSweep time.Duration
+	// GuestOpenGrace is how long a guest connection created and not yet
+	// opened counts toward the owner's guest-connections limit; 0 means
+	// 10 s.
+	GuestOpenGrace time.Duration
+	// ConfirmHold is how long after a confirm that got no result, or
+	// whose activation failed for no refusal, its grant is left alone by
+	// reconciliation, so that the owner's retry (a renewal of the same
+	// grant on the engine) can still activate it; 0 means 2 minutes.
+	ConfirmHold time.Duration
 }
 
 // DefaultTiming is the ADRs' timing.
 var DefaultTiming = Timing{
-	Challenge:     30 * time.Second,
-	AckDeadline:   10 * time.Second,
-	Hello:         10 * time.Second,
-	AuthTotal:     60 * time.Second,
-	Handshake:     protocol.HandshakeDeadline,
-	Idle:          90 * time.Second,
-	SessionMax:    24 * time.Hour,
-	DuplicatePing: 5 * time.Second,
-	LeaseExtend:   protocol.LeaseExtendInterval,
-	Lease:         protocol.LeaseDuration,
+	Challenge:      30 * time.Second,
+	AckDeadline:    10 * time.Second,
+	Hello:          10 * time.Second,
+	AuthTotal:      60 * time.Second,
+	Handshake:      protocol.HandshakeDeadline,
+	Idle:           90 * time.Second,
+	SessionMax:     24 * time.Hour,
+	DuplicatePing:  5 * time.Second,
+	LeaseExtend:    protocol.LeaseExtendInterval,
+	Lease:          protocol.LeaseDuration,
+	ShareGrant:     15 * time.Second,
+	ShareSweep:     5 * time.Second,
+	GuestOpenGrace: 10 * time.Second,
+	ConfirmHold:    2 * time.Minute,
 }
 
 // Limits (this implementation's numbers; the ADRs name only the ICE cap
@@ -127,6 +148,12 @@ type Options struct {
 	Relay  *relay.Ledger    // the relay allowance; nil = unlimited
 	Now    func() time.Time // wall clock for the database; nil = time.Now
 	Timing *Timing          // nil = DefaultTiming
+	// Sharing's inputs (ADR-0010), used only with config sharing.enabled:
+	// the owners' limits, the report intake, and the re-authentication
+	// rule (auth.Service.StepUpFresh; nil refuses every step-up).
+	Entitlements *entitlements.Lookup
+	Reports      *reports.Intake
+	StepUpFresh  func(store.Session) bool
 }
 
 // Hub is the live side.
@@ -139,6 +166,11 @@ type Hub struct {
 	relay  *relay.Ledger
 	now    func() time.Time
 	t      Timing
+	// Sharing (ADR-0010; shares.go).
+	ents        *entitlements.Lookup
+	reports     *reports.Intake
+	stepUpFresh func(store.Session) bool
+	inviteFails *ratelimit.Window // failed invitation attempts, per user
 
 	connectsUser     *ratelimit.Window
 	connectsMachine  *ratelimit.Window
@@ -158,6 +190,16 @@ type Hub struct {
 	pending  map[string][]revoked // machine ID → revocations its engine has not been sent
 	live     map[*peer]bool       // every socket a handler is serving, authenticated or not
 	closing  bool                 // Close has run: no new socket is served
+	// confirming holds the shares whose share.grant is in flight, until
+	// the time given: reconciliation neither revokes their grant nor marks
+	// them lost meanwhile (ADR-0010 §6.4). The share sweep ends a hold
+	// past its time (endedHolds).
+	confirming map[string]confirmHold
+	// granting is the shares a confirm is in flight for (beginConfirm).
+	granting map[string]bool
+	// presence is each online machine's attached_by, as its engine last
+	// reported it (version 2 sessions only).
+	presence map[string][]wire.Attachment
 	// beforeOpSend, if set (tests), runs just before an operation.request
 	// is queued for the engine.
 	beforeOpSend atomic.Pointer[func(*engineSession)]
@@ -167,7 +209,15 @@ type Hub struct {
 	// beforeAttach, if set (tests), runs in an engine handshake after its
 	// hello_ack is queued and before the session is attached.
 	beforeAttach atomic.Pointer[func()]
-	serving      sync.WaitGroup // the handlers of live, and what they started
+	// beforeActivate, if set (tests), runs in a confirm after the engine
+	// granted and before the share is activated; the context it returns
+	// stands for the request's from there on.
+	beforeActivate atomic.Pointer[func(ctx context.Context, shareID string) context.Context]
+	// guestMinted, if set (tests), runs in a guest connection's creation
+	// after its permit is minted and before the connection is recorded,
+	// where a revocation of the share could land.
+	guestMinted atomic.Pointer[func()]
+	serving     sync.WaitGroup // the handlers of live, and what they started
 }
 
 // conn is one connection's routing record (ADR-0002 §9). It outlives the
@@ -177,14 +227,20 @@ type Hub struct {
 type conn struct {
 	cid, jti, machineID, userID, sid string
 	permit                           string
-	transport                        string
-	ice                              []wire.ICEServer
-	browser                          *browserSession // nil until connection.open
-	created                          time.Time
-	extended                         time.Time // connection.request or the last lease.extend sent
-	established                      bool
-	engineICE, browserICE            int
-	offers, answers                  int
+	// A guest connection's share, the share's owner and resource (ADR-0010
+	// §6.4); "" on the owner's own connections.
+	shareID, ownerID, resource string
+	// guestLimit is the owner's GuestConnections limit at mint (open
+	// checks it again).
+	guestLimit            int64
+	transport             string
+	ice                   []wire.ICEServer
+	browser               *browserSession // nil until connection.open
+	created               time.Time
+	extended              time.Time // connection.request or the last lease.extend sent
+	established           bool
+	engineICE, browserICE int
+	offers, answers       int
 }
 
 // revoked is a permit ID the machine's engine must still be told about.
@@ -198,6 +254,10 @@ type revoked struct {
 type op struct {
 	requestID, machineID, key, jti, sid string
 	seq                                 uint64
+	// wait, when set, takes the op's final result instead of the
+	// session's sockets: an operation the control plane sent itself
+	// (share.grant, grantShare). Buffered, one result.
+	wait chan *wire.OperationResult
 }
 
 func (o *op) routeKey() string { return o.machineID + "/" + o.requestID }
@@ -212,8 +272,25 @@ func New(o Options) *Hub {
 	if now == nil {
 		now = time.Now
 	}
+	if t.ShareGrant <= 0 {
+		t.ShareGrant = DefaultTiming.ShareGrant
+	}
+	if t.ShareSweep <= 0 {
+		t.ShareSweep = DefaultTiming.ShareSweep
+	}
+	if t.ConfirmHold <= 0 {
+		t.ConfirmHold = DefaultTiming.ConfirmHold
+	}
+	if t.GuestOpenGrace <= 0 {
+		t.GuestOpenGrace = DefaultTiming.GuestOpenGrace
+	}
 	return &Hub{
 		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, relay: o.Relay, now: now, t: t,
+		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh,
+		inviteFails:      ratelimit.New(InvitationFailures, InvitationFailureWindow),
+		confirming:       map[string]confirmHold{},
+		granting:         map[string]bool{},
+		presence:         map[string][]wire.Attachment{},
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),
 		connectsMachine:  ratelimit.New(connectsPerMachine, time.Minute),
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
@@ -245,7 +322,16 @@ func (h *Hub) Mount(r Router) {
 		r.HandleEngine("POST /v1/relay/report", h.relay.Report)
 		r.HandleCookie("GET /v1/relay/usage", h.relay.Usage)
 	}
+	// Sharing (ADR-0010): with it off none of its routes exists, so each
+	// answers as any unknown /v1/ path does (the uniform not_found).
+	if h.sharing() {
+		h.mountSharing(r)
+	}
 }
+
+// sharing reports whether sharing between users is on (config
+// sharing.enabled).
+func (h *Hub) sharing() bool { return h.cfg != nil && h.cfg.Sharing.Enabled }
 
 func ulidNow() string { return token.ULID(time.Now()) }
 
@@ -264,6 +350,12 @@ func (h *Hub) Run(ctx context.Context) {
 	defer t.Stop()
 	sweep := time.NewTicker(sweepEvery(h.t))
 	defer sweep.Stop()
+	var shares <-chan time.Time
+	if h.sharing() {
+		st := time.NewTicker(h.t.ShareSweep)
+		defer st.Stop()
+		shares = st.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -272,6 +364,8 @@ func (h *Hub) Run(ctx context.Context) {
 			h.extendLeases(ctx, "")
 		case <-sweep.C:
 			h.sweep()
+		case <-shares:
+			h.sweepShares(ctx)
 		}
 	}
 }
@@ -407,6 +501,11 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	}
 }
 
+// stillAllowed is ADR-0002 §10's lease condition: the connection's own
+// session is live, its user active, its machine active and owned. For a
+// guest connection (ADR-0010 §6.4) the machine's owner is the share's,
+// and the share must still be active and unexpired, the owner active,
+// sharing on, and the machine's engine session (if any) at version 2.
 func (h *Hub) stillAllowed(ctx context.Context, c *conn) bool {
 	now := h.now()
 	sess, err := h.db.LiveSessionBySID(ctx, c.sid, now)
@@ -421,7 +520,14 @@ func (h *Hub) stillAllowed(ctx context.Context, c *conn) bool {
 	if err != nil || m.Status != "active" {
 		return false
 	}
-	role, err := h.db.Role(ctx, m.TenantID, c.userID)
+	owner := c.userID
+	if c.shareID != "" {
+		if !h.guestStillAllowed(ctx, c, sess, now) {
+			return false
+		}
+		owner = c.ownerID
+	}
+	role, err := h.db.Role(ctx, m.TenantID, owner)
 	return err == nil && role == "owner"
 }
 

@@ -39,7 +39,8 @@ var FastTiming = live.Timing{
 	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 2 * time.Second,
 	Idle: 10 * time.Second, SessionMax: time.Hour, DuplicatePing: 400 * time.Millisecond,
 	LeaseExtend: 150 * time.Millisecond, Lease: time.Second, Hello: 400 * time.Millisecond,
-	AuthTotal: 3 * time.Second,
+	AuthTotal: 3 * time.Second, ShareGrant: 1500 * time.Millisecond, ShareSweep: 100 * time.Millisecond,
+	GuestOpenGrace: 300 * time.Millisecond, ConfirmHold: 600 * time.Millisecond,
 }
 
 // WithFastTiming applies FastTiming.
@@ -60,6 +61,9 @@ type Socket struct {
 	code    int // the close code received, once closed
 	closed  chan struct{}
 	frozen  atomic.Bool
+	// version is the envelope v Send writes: 1 until a hello_ack chose
+	// another (Machine.Connect sets it).
+	version atomic.Int32
 }
 
 func (h *Harness) dial(path string, hdr http.Header, channel string, read bool) (*Socket, *http.Response, error) {
@@ -124,7 +128,11 @@ func (s *Socket) Resume() { close(s.paused) }
 // Send encodes and sends msg (envelope filled, id set).
 func (s *Socket) Send(msg any) {
 	s.t.Helper()
-	b, err := wire.Encode(s.channel, msg)
+	v := int(s.version.Load())
+	if v == 0 {
+		v = wire.Version
+	}
+	b, err := wire.EncodeV(s.channel, v, msg)
 	if err != nil {
 		s.t.Fatalf("encode %T: %v", msg, err)
 	}
@@ -227,6 +235,17 @@ type Machine struct {
 	StateID         string
 	// EngineVersion is the hello's engine_version; "" means "test-engine".
 	EngineVersion string
+	// Proto is the hello's proto; nil means [1], an engine that predates
+	// sharing (Sharing sets [1, 2]).
+	Proto []int
+	// Proto chosen by the last Connect's hello_ack.
+	Negotiated int
+}
+
+// Sharing makes m an engine that speaks sharing's control version.
+func (m *Machine) Sharing() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionSharing}
+	return m
 }
 
 // EnrollMachine enrolls a for b's user and returns the engine's state.
@@ -291,7 +310,11 @@ func (m *Machine) Hello() *wire.Hello {
 	if v == "" {
 		v = "test-engine"
 	}
-	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: []int{wire.Version}, MachineID: m.ID,
+	proto := m.Proto
+	if proto == nil {
+		proto = []int{wire.Version}
+	}
+	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Capabilities: []wire.Capability{}}
 }
 
@@ -306,8 +329,44 @@ func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	m.ContinuityToken = ok.ContinuityNext
 	s.Send(&wire.ContinuityAck{Envelope: env()})
 	s.Send(m.Hello())
-	Expect[wire.HelloAck](t, s, 2*time.Second)
+	ack := Expect[wire.HelloAck](t, s, 2*time.Second)
+	m.Negotiated = ack.Proto
+	s.version.Store(int32(ack.Proto))
 	return s
+}
+
+// SnapshotV2 is Snapshot from an engine at sharing's version, with its
+// grants and who is attached (nil: none). It returns the grants the
+// control plane revoked (policy.revoke) before its ack.
+func (m *Machine) SnapshotV2(t testing.TB, s *Socket, seq uint64, grants []wire.ShareItem, attached []wire.Attachment,
+	items ...wire.InventoryItem) (revoked []string) {
+	t.Helper()
+	if items == nil {
+		items = []wire.InventoryItem{}
+	}
+	if grants == nil {
+		grants = []wire.ShareItem{}
+	}
+	if attached == nil {
+		attached = []wire.Attachment{}
+	}
+	s.Send(&wire.InventorySnapshot{Envelope: env(), StateID: m.StateID, Seq: seq, Resources: items, Grants: grants,
+		AttachedBy: attached})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		switch v := s.Recv(time.Until(deadline)).(type) {
+		case *wire.PolicyRevoke:
+			revoked = append(revoked, v.Grants...)
+		case *wire.LeaseExtend:
+		case *wire.InventoryAck:
+			if v.Seq != seq {
+				t.Fatalf("ack seq %d, want %d", v.Seq, seq)
+			}
+			return revoked
+		default:
+			t.Fatalf("expected wire.InventoryAck, got %T %+v", v, v)
+		}
+	}
 }
 
 // Snapshot sends an inventory snapshot and waits for its ack.
@@ -388,6 +447,19 @@ func (b *Browser) ConnectionsFor(userID, machineID, resource, transport string) 
 	fp := token.Random(32)
 	return b.Do(http.MethodPost, "/v1/connections", map[string]string{"user_id": userID, "machine_id": machineID,
 		"resource": resource, "fp_b": protocol.EncodeBase64URL(fp), "transport": transport})
+}
+
+// GuestConnection is POST /v1/connections under a share, from a page
+// built for the session's user.
+func (b *Browser) GuestConnection(shareID, machineID, resource, transport string) *Response {
+	b.H.T.Helper()
+	user := "u_signed_out"
+	if st, _, id := b.Me(); st == http.StatusOK {
+		user = id
+	}
+	fp := token.Random(32)
+	return b.Do(http.MethodPost, "/v1/connections", map[string]string{"user_id": user, "machine_id": machineID,
+		"resource": resource, "fp_b": protocol.EncodeBase64URL(fp), "transport": transport, "share_id": shareID})
 }
 
 // Env is a fresh envelope, for tests that build messages.

@@ -144,6 +144,12 @@ func init() {
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
 		{"workspace.put.response", WorkspacePutResponse{}}, {"workspace.conflict", WorkspaceConflict{}},
+		{"share.create.request", ShareCreateRequest{}}, {"share.create.response", ShareCreateResponse{}},
+		{"share.response", ShareResponse{}}, {"share.list.response", ShareListResponse{}},
+		{"shared.list.response", SharedListResponse{}}, {"share.confirm.request", ShareConfirmRequest{}},
+		{"share.revoke.request", ShareRevokeRequest{}}, {"share.leave.request", ShareLeaveRequest{}},
+		{"invitation.request", InvitationRequest{}}, {"presence.response", PresenceResponse{}},
+		{"report.create.request", ReportCreateRequest{}}, {"report.create.response", ReportCreateResponse{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
 	}
@@ -326,6 +332,18 @@ func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDe
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MachineRenameRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
+func (*ShareCreateRequest) UnmarshalJSON([]byte) error         { return ErrUseDecode }
+func (*ShareCreateResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*ShareResponse) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*ShareListResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*SharedListResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
+func (*ShareConfirmRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*ShareRevokeRequest) UnmarshalJSON([]byte) error         { return ErrUseDecode }
+func (*ShareLeaveRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*InvitationRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*PresenceResponse) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*ReportCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*ReportCreateResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*TerminalStop) UnmarshalJSON([]byte) error               { return ErrUseDecode }
 func (*AppCreate) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
@@ -477,6 +495,12 @@ func init() {
 		{"access_denied", "Denied", 400},
 		{"user_mismatch", "Not this user", 403}, // a dashboard request (Lem-User, or a body's user_id) for another user than the session's
 		{"alias_taken", "Name taken", 409},      // another of the tenant's active machines has that alias
+		// Sharing (ADR-0010): an invitation for another address, or the
+		// user's own; past one of the owner's limits (ADR-0011 §10.1); a
+		// machine whose engine does not speak sharing's control version.
+		{"invitation_mismatch", "Invitation for someone else", 403},
+		{"limit_reached", "Limit reached", 429},
+		{"engine_outdated", "Engine update needed", 409},
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
 	}

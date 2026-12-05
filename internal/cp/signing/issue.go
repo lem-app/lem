@@ -63,6 +63,10 @@ var (
 	opActions   = map[protocol.Action]bool{
 		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
 		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
+		// The owner's confirmation of a share (ADR-0010 §6.2): minted by
+		// the control plane itself after a fresh re-authentication, never
+		// from a document a page sent (live.grantShare).
+		protocol.ActShareGrant: true,
 	}
 )
 
@@ -108,6 +112,57 @@ func (s *FileSigner) IssueConnection(ctx context.Context, p auth.Principal, t au
 	c.Resource, c.Action = req.Resource, req.Action
 	cc := protocol.ConnectionClaims{
 		PermitClaims: c, SessionID: p.Session.SID, CID: token.RandomID16(), Transport: trn,
+		Confirmation: protocol.Confirmation{X5tS256: req.BrowserFP.X5tS256()},
+	}
+	permit, err := s.signConnection(cc, now)
+	if err != nil {
+		return Issued{}, fmt.Errorf("signing: %w", err)
+	}
+	return Issued{Permit: permit, PermitID: c.PermitID, CID: cc.CID,
+		ExpiresAt: now.Add(protocol.ConnPermitLifetime)}, nil
+}
+
+// IssueGuestConnection implements Service: a guest permit (ADR-0010
+// §6.2), pv 2, for a ShareConnect decision. sub and sid are the grantee's,
+// ten is the machine's tenant (the owner's), grt the share, and act one of
+// the share's role's actions on exactly the share's resource. Every other
+// claim follows the owner's permit.
+func (s *FileSigner) IssueGuestConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error) {
+	m, sh := t.Machine, t.Share
+	switch {
+	case !p.Authenticated(), !t.Allows(authz.ShareConnect), !t.For(p), m == nil, sh == nil, p.Session.SID == "":
+		return Issued{}, ErrNotAllowed
+	case m.Status != "active", m.TenantID != t.Tenant.ID, sh.TenantID != t.Tenant.ID, sh.MachineID != m.ID:
+		return Issued{}, ErrNotAllowed
+	case sh.GranteeUserID != p.User.ID, sh.OwnerUserID == p.User.ID, string(sh.State) != "active",
+		sh.NotAfter == nil, !now.Before(*sh.NotAfter):
+		return Issued{}, ErrNotAllowed
+	case req.Resource != sh.ResourceID, !protocol.RoleAllows(sh.Role, req.Action):
+		return Issued{}, ErrNotAllowed
+	case req.Action != protocol.ActTerminalView && req.Action != protocol.ActTerminalAttach:
+		return Issued{}, ErrNotAllowed
+	}
+	sess, err := s.keys.LiveSessionBySID(ctx, p.Session.SID, now)
+	if err != nil || sess.UserID != p.User.ID {
+		return Issued{}, ErrNotAllowed
+	}
+	trn := req.Transport
+	if trn == "" {
+		trn = protocol.TransportAuto
+	}
+	c := protocol.PermitClaims{
+		Audience:    protocol.AudiencePrefix + m.ID,
+		Subject:     p.User.ID,
+		Tenant:      t.Tenant.ID,
+		PermitID:    token.RandomID16(),
+		PolicyEpoch: m.PolicyEpoch,
+		KeyVersion:  m.KeyVersion,
+		Version:     protocol.PermitVersionGuest,
+		Resource:    req.Resource,
+		Action:      req.Action,
+	}
+	cc := protocol.ConnectionClaims{
+		PermitClaims: c, SessionID: p.Session.SID, CID: token.RandomID16(), Transport: trn, Grant: sh.ID,
 		Confirmation: protocol.Confirmation{X5tS256: req.BrowserFP.X5tS256()},
 	}
 	permit, err := s.signConnection(cc, now)

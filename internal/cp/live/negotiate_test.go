@@ -27,14 +27,22 @@ import (
 // contract makes every hello list 1, so with a v1-only control plane the
 // "none" case is reached only by a future engine that drops 1.
 func TestNegotiate(t *testing.T) {
-	if v, ok := negotiate([]int{1}); !ok || v != 1 {
+	if v, ok := negotiate(SupportedProto, []int{1}); !ok || v != 1 {
 		t.Fatal(v, ok)
 	}
-	if v, ok := negotiate([]int{3, 1, 2}); !ok || v != 1 {
+	if v, ok := negotiate(SupportedProto, []int{3, 1, 2}); !ok || v != 1 {
 		t.Fatal(v, ok)
 	}
-	if _, ok := negotiate([]int{2, 3}); ok {
+	if _, ok := negotiate(SupportedProto, []int{2, 3}); ok {
 		t.Fatal("no common version accepted")
+	}
+	// Sharing on (ADR-0010 §6.2): 2 with an engine that offers it, 1 with
+	// one that does not.
+	if v, ok := negotiate(SharingProto, []int{1, 2}); !ok || v != 2 {
+		t.Fatal(v, ok)
+	}
+	if v, ok := negotiate(SharingProto, []int{1}); !ok || v != 1 {
+		t.Fatal(v, ok)
 	}
 }
 

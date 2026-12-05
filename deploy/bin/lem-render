@@ -83,7 +83,14 @@ $one"; fi
     abuse=""
     [ -z "$LEM_ABUSE_CONTACT" ] || abuse="
   \"abuse_contact\": \"$LEM_ABUSE_CONTACT\","
-    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans" LEM_ABUSE_JSON="$abuse" \
+    # Sharing between Lem users (ADR-0010): its own line when on; nothing
+    # when off, so an existing control.json renders byte for byte as before.
+    sharing=""
+    if [ "$LEM_SHARING" = on ]; then
+      sharing='
+  "sharing": {"enabled": true},'
+    fi
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing" LEM_ABUSE_JSON="$abuse" \
       lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)

@@ -80,9 +80,10 @@ type Core struct {
 	// Entitlements is every user's limits (ADR-0011 §10.3).
 	Entitlements *entitlements.Lookup
 	// Reports is the abuse-report intake (ADR-0010 §9, ADR-0011 §12.3):
-	// every report is filed through it, within its limits. No route files
-	// one yet; grants do not exist yet either, so a report naming one is
-	// refused (no GrantExists).
+	// every report is filed through it, within its limits. With sharing on,
+	// a report may name a share its reporter is a party to
+	// (reportableShare); with it off, a report naming a grant is refused
+	// (no GrantExists).
 	Reports *reports.Intake
 	// Workspace serves the user's workspace document.
 	Workspace *workspace.Service
@@ -186,8 +187,14 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		db.Close()
 		return nil, err
 	}
+	intake := reports.New(reports.Options{DB: db, Now: now, AbuseContact: cfg.AbuseContact,
+		GrantExists: reportableShare(cfg, db)})
+	// auth is built after the hub (its revocation listener is the hub's);
+	// the hub reads the re-authentication rule through this.
+	var a *auth.Service
 	hub := live.New(live.Options{Config: cfg, DB: db, Authz: az, Signer: signer, Now: now, Timing: o.Timing,
-		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now), Relay: ledger})
+		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now), Relay: ledger,
+		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) }})
 	// Revocation fans out to the live side first, then to the caller's
 	// listener; neither blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {
@@ -196,7 +203,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 			o.OnSessionRevoked(ctx, s)
 		}
 	}
-	a := auth.New(auth.Options{
+	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 		LatestEngineVersion: LatestEngineVersion(o.Version),
 	})
@@ -208,7 +215,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Hub:          hub,
 		Relay:        ledger,
 		Entitlements: ents,
-		Reports:      reports.New(reports.Options{DB: db, Now: now, AbuseContact: cfg.AbuseContact}),
+		Reports:      intake,
 		Workspace:    workspace.New(db, now),
 		Serve:        srv,
 		now:          now,
@@ -219,6 +226,29 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	slog.Info("cp: control core ready", "origin", cfg.PublicOrigin, "kid", signer.KID(),
 		"issuers", len(cfg.Issuers))
 	return c, nil
+}
+
+// reportableShare is the report intake's grant check with sharing on: the
+// share exists and the reporter is its owner, its grantee, or the invitee
+// it is addressed to by a verified email at an email-trusted issuer
+// (store.DB.ShareReportable). nil with sharing off.
+func reportableShare(cfg *config.Config, db *store.DB) reports.GrantCheck {
+	if !cfg.Sharing.Enabled {
+		return nil
+	}
+	return func(ctx context.Context, grantID, reporter string) (bool, error) {
+		if reporter == "" {
+			return false, nil
+		}
+		u, err := db.UserByID(ctx, reporter)
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return db.ShareReportable(ctx, grantID, reporter, cfg.TrustedEmail(u.Issuer, u.Email, u.EmailVerified))
+	}
 }
 
 // Close ends the live sockets and closes the database.

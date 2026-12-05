@@ -43,11 +43,11 @@ type migration struct {
 //
 // What the schema holds is ADR-0002 §3's list for the CP, less what the next
 // task adds (connections), plus the groundwork ADR-0011 §20 step 1 names
-// (entitlements and abuse reports), and nothing else: no grant or share
-// tables, no resource payloads, no provider tokens, no device private
-// keys. Secrets the CP only compares (session cookie, device code, user
-// code, preauth cookie and state, nonce, continuity tokens) are stored as
-// SHA-256 hashes. The PKCE
+// (entitlements and abuse reports) and sharing's shares (ADR-0010 phase
+// 1), and nothing else: no resource payloads, no provider tokens, no
+// device private keys. Secrets the CP only compares (session cookie,
+// device code, user code, preauth cookie and state, nonce, continuity
+// tokens, a share's link token) are stored as SHA-256 hashes. The PKCE
 // verifier is the exception: it must be sent to the token endpoint, so it is
 // kept in clear for at most the 10 minutes of a sign-in attempt.
 var migrations = []migration{
@@ -380,6 +380,73 @@ CREATE TABLE reports (
 	text             TEXT NOT NULL,
 	CHECK (subject_user_id IS NOT NULL OR subject_grant_id IS NOT NULL)
 ) STRICT;
+`},
+	{14, "sharing: shares, the audit's grant columns, a report's legal hold", `
+-- ADR-0010 §5.2, phase 1: one terminal shared with one Lem user. A row is
+-- an invitation and, once the owner confirms it and the engine holds the
+-- grant, the CP's mirror of that grant, then its history. The engine's
+-- own list is the authority (ADR-0010 §6.1); the CP removes from it
+-- (policy.revoke grants), and revoke_pending marks a grant the CP ended
+-- that the engine has not yet confirmed gone. Times are Unix seconds, as
+-- elsewhere. The link token is 32 random bytes kept only as its SHA-256
+-- hash, NULL once the invitation leaves 'invited' (a spent link resolves
+-- nothing). invite_email is the lower-cased address an invitation is
+-- bound to, NULL for a link-only one, and NULL again 30 days after the
+-- share ended (ADR-0010 §9). lifetime is the grant's life in seconds once
+-- confirmed; not_after is set when it is. Only adds tables, columns with
+-- defaults and indexes, so no existing row can make it fail.
+CREATE TABLE shares (
+	id                TEXT PRIMARY KEY,
+	owner_user_id     TEXT NOT NULL REFERENCES users (id),
+	tenant_id         TEXT NOT NULL REFERENCES tenants (id),
+	machine_id        TEXT NOT NULL REFERENCES machines (id),
+	resource_id       TEXT NOT NULL,
+	resource_kind     TEXT NOT NULL CHECK (resource_kind IN ('terminal')),
+	role              TEXT NOT NULL CHECK (role IN ('terminal.viewer', 'terminal.typist')),
+	state             TEXT NOT NULL CHECK (state IN ('invited', 'accepted', 'active', 'declined', 'cancelled',
+	                                                 'invite_expired', 'revoked', 'left', 'expired', 'ended')),
+	lifetime          INTEGER NOT NULL CHECK (lifetime BETWEEN 1 AND 7776000),
+	invite_email      TEXT CHECK (invite_email IS NULL OR (invite_email = lower(invite_email)
+	                                                      AND length(invite_email) BETWEEN 3 AND 254)),
+	token_hash        BLOB UNIQUE CHECK (token_hash IS NULL OR length(token_hash) = 32),
+	grantee_user_id   TEXT REFERENCES users (id),
+	created_at        INTEGER NOT NULL,
+	invite_expires_at INTEGER NOT NULL,
+	accepted_at       INTEGER,
+	granted_at        INTEGER,
+	not_after         INTEGER,
+	ended_at          INTEGER,
+	end_reason        TEXT CHECK (end_reason IS NULL OR end_reason IN ('resource_gone', 'machine_removed',
+	                                  'lost_on_machine', 'owner_disabled', 'grantee_disabled', 'sharing_off')),
+	revoke_pending    INTEGER NOT NULL DEFAULT 0 CHECK (revoke_pending IN (0, 1)),
+	CHECK (token_hash IS NULL OR state = 'invited'),
+	CHECK (state NOT IN ('accepted', 'active') OR (grantee_user_id IS NOT NULL AND accepted_at IS NOT NULL)),
+	CHECK (state <> 'active' OR (granted_at IS NOT NULL AND not_after IS NOT NULL)),
+	CHECK ((ended_at IS NULL) = (state IN ('invited', 'accepted', 'active'))),
+	CHECK ((end_reason IS NOT NULL) = (state = 'ended')),
+	CHECK (revoke_pending = 0 OR state IN ('revoked', 'left', 'expired', 'ended')),
+	CHECK (grantee_user_id IS NULL OR grantee_user_id <> owner_user_id)
+) STRICT;
+CREATE INDEX shares_owner ON shares (owner_user_id, state);
+CREATE INDEX shares_owner_created ON shares (owner_user_id, created_at);
+CREATE INDEX shares_grantee ON shares (grantee_user_id, state);
+CREATE INDEX shares_machine ON shares (machine_id, state);
+CREATE INDEX shares_resource ON shares (resource_id, state);
+CREATE INDEX shares_invite_email ON shares (invite_email, state);
+CREATE INDEX shares_invites_due ON shares (invite_expires_at) WHERE state IN ('invited', 'accepted');
+CREATE INDEX shares_active_due ON shares (not_after) WHERE state = 'active';
+CREATE INDEX shares_revoke_pending ON shares (machine_id) WHERE revoke_pending = 1;
+CREATE INDEX shares_ended_email ON shares (ended_at) WHERE invite_email IS NOT NULL;
+-- ADR-0010 §8.5: the share events name the grant, its grantee (a Lem
+-- user) and its resource. Identifiers only (the audit package checks
+-- them); NULL on every other event.
+ALTER TABLE audit_events ADD COLUMN grant_id TEXT;
+ALTER TABLE audit_events ADD COLUMN grantee_user_id TEXT;
+ALTER TABLE audit_events ADD COLUMN resource_id TEXT;
+CREATE INDEX audit_events_grant ON audit_events (grant_id, id) WHERE grant_id IS NOT NULL;
+-- ADR-0011 §12.5: the operator's legal hold on a report. A held report is
+-- never pruned, whatever its age, until the hold is lifted.
+ALTER TABLE reports ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1));
 `},
 }
 

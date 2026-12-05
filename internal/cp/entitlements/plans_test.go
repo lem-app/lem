@@ -17,7 +17,9 @@ package entitlements_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -167,5 +169,52 @@ func TestExamplePlansAreTheTable(t *testing.T) {
 	}
 	if e := newLookup(t, openDB(t), c).Plan("free"); e != entitlements.FreePlan(entitlements.Unlimited) {
 		t.Fatalf("example.json's free plan\n got %+v\nwant %+v", e, entitlements.FreePlan(entitlements.Unlimited))
+	}
+}
+
+// The deploy bundle's two plans blocks (deploy/bin/lem-render, LEM_PLANS
+// free and unlimited) are lem-control's own figures: free is ADR-0011
+// §10.1's column, unlimited every limit unlimited with the switches at
+// their safety defaults (as with no block). Each passes CheckConfig, so a
+// deployment rendering either starts.
+func TestBundlePlans(t *testing.T) {
+	raw, err := os.ReadFile("../../../deploy/bin/lem-render")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]entitlements.Entitlements{
+		"free": entitlements.FreePlan(entitlements.Unlimited), "unlimited": entitlements.Unconfigured(entitlements.Unlimited),
+	}
+	re := regexp.MustCompile(`(?s)\n\s*(free|unlimited)\)\s*plans='(.*?)'\s*;;`)
+	found := 0
+	for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+		found++
+		var block struct {
+			Plans map[string]map[string]json.RawMessage `json:"plans"`
+		}
+		if err := json.Unmarshal([]byte("{"+strings.TrimSuffix(strings.TrimSpace(m[2]), ",")+"}"), &block); err != nil {
+			t.Fatalf("LEM_PLANS=%s: the block is not JSON: %v", m[1], err)
+		}
+		plans := map[string]map[string]string{}
+		for name, p := range block.Plans {
+			plans[name] = map[string]string{}
+			for k, v := range p {
+				var s string
+				if json.Unmarshal(v, &s) != nil {
+					s = string(v) // a number, kept as its digits
+				}
+				plans[name][k] = s
+			}
+		}
+		cfg := &config.Config{Plans: plans}
+		if err := entitlements.CheckConfig(cfg); err != nil {
+			t.Fatalf("LEM_PLANS=%s: %v", m[1], err)
+		}
+		if e := newLookup(t, openDB(t), cfg).Plan("free"); e != want[m[1]] {
+			t.Fatalf("LEM_PLANS=%s\n got %+v\nwant %+v", m[1], e, want[m[1]])
+		}
+	}
+	if found != 2 {
+		t.Fatalf("found %d plans blocks in lem-render, want free and unlimited", found)
 	}
 }
