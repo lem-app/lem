@@ -232,10 +232,11 @@ export function SharedPage() {
     if (id === null) return;
     opened.current = true;
     history.replaceState(null, '', location.pathname);
+    // Every marker is used up here, whichever share it was for.
+    const asked = takePendingOpen(tabStorage(), id);
     const s = isShareId(id) ? shared.value.find((x) => x.id === id) : undefined;
     if (s === undefined) return;
-    if (takePendingOpen(tabStorage(), s.id) && canOpenShared(s))
-      void openShared(workspace, s).catch(() => {});
+    if (asked && canOpenShared(s)) void openShared(workspace, s).catch(() => {});
     else setShown(s.id);
   }, [shared, workspace]);
 

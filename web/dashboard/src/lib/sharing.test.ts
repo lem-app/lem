@@ -180,6 +180,33 @@ describe('the invitation link', () => {
     captureInvitation({ pathname: '/settings', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage);
     expect(replaceState).not.toHaveBeenCalled();
   });
+
+  it('[secure] says whether this load brought a token; a link with a bad one drops the one kept', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      setItem: (k: string, v: string) => void store.set(k, v),
+      getItem: (k: string) => store.get(k) ?? null,
+      removeItem: (k: string) => void store.delete(k),
+    };
+    const replaceState = vi.fn();
+    expect(
+      captureInvitation({ pathname: '/i', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage),
+    ).toBe(true);
+    // Bare: nothing brought this load (the kept one is App's to judge).
+    expect(captureInvitation({ pathname: '/i', hash: '', search: '' }, { replaceState }, storage)).toBe(
+      false,
+    );
+    expect(invitationToken(storage)).toBe(TOKEN);
+    // A mistyped link: the earlier invitation is not shown in its place.
+    expect(captureInvitation({ pathname: '/i', hash: '#nope', search: '' }, { replaceState }, storage)).toBe(
+      false,
+    );
+    expect(invitationToken(storage)).toBeNull();
+    expect(store.has('lem-invitation')).toBe(false);
+    expect(
+      captureInvitation({ pathname: '/', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage),
+    ).toBe(false);
+  });
 });
 
 describe('the abuse contact', () => {
@@ -249,9 +276,41 @@ describe('security review: what a tab keeps', () => {
   it('[secure] P1: an open marker is for one share, and used once', () => {
     sessionStorage.clear();
     markPendingOpen(sessionStorage, SHR);
-    expect(takePendingOpen(sessionStorage, shareN(2).id)).toBe(false);
     expect(takePendingOpen(sessionStorage, SHR)).toBe(true);
     expect(takePendingOpen(sessionStorage, SHR)).toBe(false);
+  });
+
+  it('[secure] reading ?open= clears every marker, the matching one or not', () => {
+    sessionStorage.clear();
+    markPendingOpen(sessionStorage, SHR);
+    markPendingOpen(sessionStorage, shareN(2).id);
+    expect(takePendingOpen(sessionStorage, shareN(3).id)).toBe(false);
+    // An abandoned sign-in's marker is gone too: it cannot open later.
+    expect(takePendingOpen(sessionStorage, SHR)).toBe(false);
+    expect(takePendingOpen(sessionStorage, shareN(2).id)).toBe(false);
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith('lem-pending-open:'))).toEqual([]);
+  });
+
+  it('[secure] a marker older than 10 minutes, or not a time, opens nothing', () => {
+    sessionStorage.clear();
+    const t0 = 1_000_000_000_000;
+    markPendingOpen(sessionStorage, SHR, t0);
+    expect(sessionStorage.getItem(`lem-pending-open:${SHR}`)).toBe(String(t0));
+    expect(takePendingOpen(sessionStorage, SHR, t0 + 10 * 60_000 + 1)).toBe(false);
+    markPendingOpen(sessionStorage, SHR, t0);
+    expect(takePendingOpen(sessionStorage, SHR, t0 + 9 * 60_000)).toBe(true);
+    sessionStorage.setItem(`lem-pending-open:${SHR}`, '1');
+    expect(takePendingOpen(sessionStorage, SHR)).toBe(false);
+    sessionStorage.setItem(`lem-pending-open:${SHR}`, 'soon');
+    expect(takePendingOpen(sessionStorage, SHR)).toBe(false);
+    // One from the future (a clock moved back, or written by hand): no.
+    markPendingOpen(sessionStorage, SHR, t0 + 60_000);
+    expect(takePendingOpen(sessionStorage, SHR, t0)).toBe(false);
+  });
+
+  it('[secure] a name in a note cannot close its quotes', () => {
+    expect(toastName('Bob" joined "your shell')).toBe('"Bob joined your shell"');
+    expect(toastName('\u201CBob\u201D \u201E\u201F\uFF02x\u2033')).toBe('"Bob x"');
   });
 
   it('[secure] L3: a name in a note: quoted, plain, at most 48 characters', () => {
