@@ -28,9 +28,18 @@ import type {
   EnrollmentApproveRequest,
   EnrollmentLookupResponse,
   HttpBodies,
+  InvitationRef,
   MachineListResponse,
   OperationCreateResponse,
+  PresenceResponse,
   Problem,
+  ReportCreateRequest,
+  ShareConfirmRequest,
+  ShareCreateRequest,
+  ShareCreateResponse,
+  ShareItem,
+  ShareListResponse,
+  SharedListResponse,
   ResourceListResponse,
   MeResponse,
   SessionListResponse,
@@ -82,6 +91,33 @@ export interface Api {
    * or written; with keepalive, so a write under way outlives the page (the
    * body is at most 16 KiB, under the 64 KiB keepalive allowance). */
   putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut>;
+
+  // Sharing (docs/design/sharing-api.md). With sharing off every one of
+  // these is the uniform not_found an unknown path gets.
+
+  /** GET /v1/shares: every share the user made, newest first. */
+  shares(): Promise<ShareListResponse>;
+  /** POST /v1/shares: an invitation, and its link token (given only here). */
+  createShare(req: ShareCreateRequest): Promise<ShareCreateResponse>;
+  /** POST /v1/shares/{id}/confirm: the owner gives access (step-up), to
+   * exactly what the confirm screen showed (`shown`): a share that no
+   * longer matches it is refused (conflict). */
+  confirmShare(shareId: string, shown: ShareConfirmRequest): Promise<ShareItem>;
+  /** POST /v1/shares/{id}/revoke: cancel, decline or Stop sharing. */
+  revokeShare(shareId: string): Promise<void>;
+  /** POST /v1/shares/{id}/leave: the grantee's Leave. */
+  leaveShare(shareId: string): Promise<void>;
+  lookupInvitation(ref: InvitationRef): Promise<ShareItem>;
+  acceptInvitation(ref: InvitationRef): Promise<ShareItem>;
+  declineInvitation(ref: InvitationRef): Promise<void>;
+  /** GET /v1/shared: Shared with me. */
+  shared(): Promise<SharedListResponse>;
+  /** Who is attached to the owner's machine's terminals now. */
+  machinePresence(machineId: string): Promise<PresenceResponse>;
+  /** Who is attached to a terminal shared with the user now. */
+  sharedPresence(shareId: string): Promise<PresenceResponse>;
+  /** POST /v1/reports: the report's ID. */
+  report(req: ReportCreateRequest): Promise<string>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -337,6 +373,86 @@ export class HttpApi implements Api {
     throw this.refused(problem);
   }
 
+  async shares(): Promise<ShareListResponse> {
+    return must(await this.call('GET', '/v1/shares', 'share.list.response', 200));
+  }
+
+  async createShare(req: ShareCreateRequest): Promise<ShareCreateResponse> {
+    return must(
+      await this.call('POST', '/v1/shares', 'share.create.response', 201, {
+        name: 'share.create.request',
+        value: req,
+      }),
+    );
+  }
+
+  async confirmShare(shareId: string, shown: ShareConfirmRequest): Promise<ShareItem> {
+    // What the screen showed goes with the confirmation, so the CP refuses
+    // (409 conflict) a share that changed since, and one confirmed already.
+    const body = { name: 'share.confirm.request', value: shown };
+    return must(await this.call('POST', `${sharePath(shareId)}/confirm`, 'share.response', 200, body)).share;
+  }
+
+  async revokeShare(shareId: string): Promise<void> {
+    await this.call('POST', `${sharePath(shareId)}/revoke`, null, 204);
+  }
+
+  async leaveShare(shareId: string): Promise<void> {
+    await this.call('POST', `${sharePath(shareId)}/leave`, null, 204);
+  }
+
+  async lookupInvitation(ref: InvitationRef): Promise<ShareItem> {
+    return must(
+      await this.call('POST', '/v1/invitations/lookup', 'share.response', 200, {
+        name: 'invitation.request',
+        value: ref,
+      }),
+    ).share;
+  }
+
+  async acceptInvitation(ref: InvitationRef): Promise<ShareItem> {
+    return must(
+      await this.call('POST', '/v1/invitations/accept', 'share.response', 200, {
+        name: 'invitation.request',
+        value: ref,
+      }),
+    ).share;
+  }
+
+  async declineInvitation(ref: InvitationRef): Promise<void> {
+    await this.call('POST', '/v1/invitations/decline', null, 204, { name: 'invitation.request', value: ref });
+  }
+
+  async shared(): Promise<SharedListResponse> {
+    return must(await this.call('GET', '/v1/shared', 'shared.list.response', 200));
+  }
+
+  async machinePresence(machineId: string): Promise<PresenceResponse> {
+    return must(
+      await this.call(
+        'GET',
+        `/v1/machines/${encodeURIComponent(machineId)}/presence`,
+        'presence.response',
+        200,
+      ),
+    );
+  }
+
+  async sharedPresence(shareId: string): Promise<PresenceResponse> {
+    return must(
+      await this.call('GET', `/v1/shared/${encodeURIComponent(shareId)}/presence`, 'presence.response', 200),
+    );
+  }
+
+  async report(req: ReportCreateRequest): Promise<string> {
+    return must(
+      await this.call('POST', '/v1/reports', 'report.create.response', 201, {
+        name: 'report.create.request',
+        value: req,
+      }),
+    ).id;
+  }
+
   /** The relay allowance (ADR-0006 Appendix C); not_found means none is set. */
   async relayUsage(): Promise<RelayUsageResponse | null> {
     try {
@@ -347,6 +463,9 @@ export class HttpApi implements Api {
     }
   }
 }
+
+/** A share's path; the ID is encoded like any value put into a URL. */
+const sharePath = (shareId: string): string => `/v1/shares/${encodeURIComponent(shareId)}`;
 
 function must<T>(v: T | null): T {
   if (v === null) throw new Error('empty response');

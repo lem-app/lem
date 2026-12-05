@@ -35,6 +35,7 @@ import { useEffect, useRef } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
+import { TabPresence } from '@/components/sharing/Presence';
 import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
@@ -77,6 +78,7 @@ function TabButton({
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
         <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
+        <TabPresence tab={tab} shown={false} />
         <Dot tone={tone(s)} pulse={connecting(s)} />
         <span className="sr-only">
           {STATUS_TEXT[s.status]}

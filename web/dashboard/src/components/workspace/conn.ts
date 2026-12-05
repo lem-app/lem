@@ -82,6 +82,8 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
 };
 
 export function tone(s: TabSnapshot): Tone {
+  // A sign-in the share needs is a step to take, not a failure.
+  if (s.reauth === true) return 'amber';
   switch (s.status) {
     case 'open':
       return 'green';
@@ -114,6 +116,7 @@ export function statusLabel(s: TabSnapshot): string {
     return p === null ? 'Connected' : `Connected · ${p}`;
   }
   if (connecting(s)) return 'Connecting…';
+  if (s.reauth === true) return 'Sign-in needed';
   if (s.status === 'failed') return "Couldn't connect";
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';

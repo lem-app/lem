@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
+import { INVITATION_PATH } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import { forgetWorkspaces } from '@/runtime/persist';
 import type { Workspace } from '@/runtime/workspace';
@@ -124,6 +125,8 @@ export function SignedOut({
   }, [retryClears]);
   // Arriving from the installer's link: say what signing in is for.
   const enrolling = location.pathname === '/enroll';
+  // Arriving from an invitation's link (its token waits in this tab).
+  const invited = location.pathname === INVITATION_PATH;
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
       <div className="flex w-full max-w-[400px] flex-col gap-6">
@@ -137,15 +140,28 @@ export function SignedOut({
         <Card>
           <CardHeader className="items-center gap-2 p-7 pb-2 text-center">
             <CardTitle className="text-xl">
-              {enrolling ? 'Sign in to add your machine' : 'Sign in to Lem'}
+              {enrolling
+                ? 'Sign in to add your machine'
+                : invited
+                  ? 'Sign in to see your invitation'
+                  : 'Sign in to Lem'}
             </CardTitle>
             <CardDescription>
               {enrolling
                 ? 'Then type the code your machine is showing, to approve it.'
-                : 'Your terminals and apps, from any browser.'}
+                : invited
+                  ? "Someone invited you to a terminal on Lem. Sign in to see who it's from and choose whether to accept."
+                  : 'Your terminals and apps, from any browser.'}
             </CardDescription>
+            {invited && (
+              <CardDescription data-testid="invited-hint">
+                If the invitation was sent to your email, sign in with the account for that address.
+              </CardDescription>
+            )}
             <CardDescription data-testid="new-account">
-              New to Lem? Signing in for the first time creates your account.
+              {invited
+                ? 'New to Lem? It gives you your terminals and apps from any browser. Signing in for the first time creates your account.'
+                : 'New to Lem? Signing in for the first time creates your account.'}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 p-7 pt-4">
@@ -239,7 +255,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
   const workspace = useRef<Workspace | null>(null);
   const workspaceSync = useRef<WorkspaceSync | null>(null);
   const signingOut = useRef(false);
-  const signOutRef = useRef<() => void>(() => {});
+  const signOutRef = useRef<(then?: string) => void>(() => {});
   const sessionId = useRef<string | null>(null);
   const page = useRef<PageSignIn | null>(null);
 
@@ -369,7 +385,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
     window.addEventListener('pageshow', resume);
     document.addEventListener('resume', resume);
     document.addEventListener('visibilitychange', onVisible);
-    const doSignOut = () => {
+    const doSignOut = (then?: string) => {
       if (signingOut.current) return;
       signingOut.current = true;
       void signOut(deps(channel), sessionId.current)
@@ -378,7 +394,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
           signingOut.current = false;
           workspace.current = null;
           if (live) setBoot({ state: 'signed-out', notice: gaveUpNotice(o) });
-          navigate('/');
+          navigate(then ?? '/');
         });
     };
     signOutRef.current = doSignOut;
@@ -454,6 +470,7 @@ export function App({ cfg }: { cfg: DashboardConfig }) {
         workspaceSync: workspaceSync.current ?? undefined,
         machineNotices: boot.notices,
         signOut: () => signOutRef.current(),
+        signOutTo: (path) => signOutRef.current(path),
         // The CP revokes every session first; this tab then runs its own
         // sign-out teardown (ADR-0003 §9.4), whose logout finds it revoked.
         signOutEverywhere: async () => {

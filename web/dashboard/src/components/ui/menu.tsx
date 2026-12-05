@@ -43,6 +43,10 @@ export interface MenuItem {
   label: string;
   icon?: ReactNode;
   onSelect: () => void;
+  /** A second line under the label (why it is disabled, say). */
+  description?: string;
+  /** Shown, focusable, but does nothing (aria-disabled). */
+  disabled?: boolean;
 }
 
 export function MenuButton({
@@ -141,17 +145,28 @@ export function MenuButton({
               type="button"
               role="menuitem"
               tabIndex={-1}
+              aria-disabled={item.disabled === true ? true : undefined}
               className={cn(
                 'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
                 'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
+                'max-md:min-h-11',
+                item.disabled === true && 'cursor-default text-muted-foreground',
               )}
               onClick={() => {
+                if (item.disabled === true) return;
                 close(true);
                 item.onSelect();
               }}
             >
               {item.icon}
-              {item.label}
+              {item.description === undefined ? (
+                item.label
+              ) : (
+                <span className="flex max-w-64 flex-col">
+                  {item.label}
+                  <span className="font-normal text-muted-foreground">{item.description}</span>
+                </span>
+              )}
             </button>
           ))}
         </div>

@@ -15,6 +15,9 @@
 
 /** Test helpers: the signed-in providers around a component, with fakes. */
 
+import { Toasts } from '@/components/Toasts';
+import { PresenceContext, type PresenceStore } from '@/lib/presence-store';
+import { ToastContext, type ToastStore } from '@/lib/toasts';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { useEffect, type ReactNode } from 'react';
@@ -25,6 +28,7 @@ import { useDialogs, type DialogRequest } from '@/components/dialogs/controller'
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
+import { SharingContext, type SharingStore } from '@/lib/share-store';
 import { ProgramCopy } from '@/runtime/program-copy';
 
 export function machine(id: string, alias: string, over: Partial<MachineSummary> = {}): MachineSummary {
@@ -50,15 +54,31 @@ export function fakeWorkspace() {
  * Renders `ui` signed in: Lem (api, workspace, the rest faked), the shared
  * inventory read from `api`, and the dialog controller.
  */
-export function renderSignedIn(ui: ReactNode, { api, lem = {} }: { api: Partial<Api>; lem?: Partial<Lem> }) {
+export function renderSignedIn(
+  ui: ReactNode,
+  {
+    api,
+    lem = {},
+    sharing,
+    presence,
+    toasts,
+  }: {
+    api: Partial<Api>;
+    lem?: Partial<Lem>;
+    sharing?: SharingStore;
+    presence?: PresenceStore;
+    toasts?: ToastStore;
+  },
+) {
   const workspace = fakeWorkspace();
   const value = {
-    cfg: { installCommand: null },
+    cfg: { installCommand: null, cpOrigin: 'https://app.lem.test' },
     api,
     signaling: {},
     workspace,
     session: { user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada' }, notices: [] },
     signOut: () => {},
+    signOutTo: () => {},
     machineNotices: new NoticesStore(api as Api, { notices: [], more: false }),
     ...lem,
   } as unknown as Lem;
@@ -67,7 +87,16 @@ export function renderSignedIn(ui: ReactNode, { api, lem = {} }: { api: Partial<
   const r = render(
     <LemContext.Provider value={value}>
       <InventoryContext.Provider value={store}>
-        <DialogsProvider>{ui}</DialogsProvider>
+        <SharingContext.Provider value={sharing ?? null}>
+          <PresenceContext.Provider value={presence ?? null}>
+            <ToastContext.Provider value={toasts ?? null}>
+              <DialogsProvider>
+                {ui}
+                {toasts !== undefined && <Toasts />}
+              </DialogsProvider>
+            </ToastContext.Provider>
+          </PresenceContext.Provider>
+        </SharingContext.Provider>
       </InventoryContext.Provider>
     </LemContext.Provider>,
   );

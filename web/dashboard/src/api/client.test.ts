@@ -44,6 +44,10 @@ const problem = (status: number, code: string, title = 'Refused') =>
 /** An API bound to the page's user, u_1. */
 const bound = (f: Fetch, onForeign: () => void = () => {}) => new HttpApi(f).forUser('u_1', onForeign);
 
+const TRM = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const SHR = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const TOKEN = 'A'.repeat(43);
+
 const EMPTY: WorkspaceState = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 
 /** Every request of the API but GET /v1/me, each with a valid body: the
@@ -71,6 +75,19 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   relayUsage: (a) => a.relayUsage(),
   workspace: (a) => a.workspace(),
   putWorkspace: (a) => a.putWorkspace('u_1', 0, EMPTY),
+  shares: (a) => a.shares(),
+  createShare: (a) =>
+    a.createShare({ machine_id: 'm_1', resource: TRM, role: 'terminal.viewer', email: 'b@example.com' }),
+  confirmShare: (a) => a.confirmShare(SHR, { grantee_id: 'u_2', role: 'terminal.viewer', lifetime: 3600 }),
+  revokeShare: (a) => a.revokeShare(SHR),
+  leaveShare: (a) => a.leaveShare(SHR),
+  lookupInvitation: (a) => a.lookupInvitation({ token: TOKEN }),
+  acceptInvitation: (a) => a.acceptInvitation({ share_id: SHR }),
+  declineInvitation: (a) => a.declineInvitation({ token: TOKEN }),
+  shared: (a) => a.shared(),
+  machinePresence: (a) => a.machinePresence('m_1'),
+  sharedPresence: (a) => a.sharedPresence(SHR),
+  report: (a) => a.report({ share_id: SHR, reason: 'spam' }),
 };
 
 const header = (init: RequestInit | undefined): string | undefined =>

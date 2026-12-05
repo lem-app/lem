@@ -25,6 +25,10 @@ export type Route =
   | { name: 'machine'; machineId: string }
   | { name: 'enroll' }
   | { name: 'settings' }
+  /** Shared with me (only while sharing is on). */
+  | { name: 'shared' }
+  /** An invitation's link (/i#<token>; the token never reaches a server). */
+  | { name: 'invitation' }
   | { name: 'not-found' };
 
 const PAGES: Readonly<Record<string, Route>> = {
@@ -35,6 +39,8 @@ const PAGES: Readonly<Record<string, Route>> = {
   '/machines': { name: 'machines' },
   '/enroll': { name: 'enroll' },
   '/settings': { name: 'settings' },
+  '/shared': { name: 'shared' },
+  '/i': { name: 'invitation' },
 };
 
 const MACHINE_RE = /^\/machines\/([\x21-\x2e\x30-\x7e]{1,255})$/;
