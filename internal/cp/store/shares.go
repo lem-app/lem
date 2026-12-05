@@ -119,6 +119,11 @@ const (
 	// MaxInvitationsShown is how many invitations addressed to a user's
 	// email ListGranteeShares returns: the newest; older ones are dropped.
 	MaxInvitationsShown = 20
+	// MaxInvitationsPerOwner is how many of those may come from one owner.
+	MaxInvitationsPerOwner = 3
+	// PersonShownAfterEnd is how long after a share ended its owner still
+	// sees who the grantee was (name, provider); after it, only the ID.
+	PersonShownAfterEnd = 30 * 24 * time.Hour
 	// MaxSharesListed bounds ListOwnerShares and a grantee's own shares in
 	// ListGranteeShares: the newest.
 	MaxSharesListed = 500
@@ -612,22 +617,39 @@ func (d *DB) Cancel(ctx context.Context, id, owner string, now time.Time, from F
 	})
 }
 
+// ShareTerms is what the owner confirms (ADR-0010 §5.2): the account that
+// accepted, the role and the grant's lifetime, as the confirm screen
+// showed them.
+type ShareTerms struct {
+	GranteeUserID string
+	Role          protocol.Role
+	Lifetime      time.Duration
+}
+
+// Terms is s's terms as they stand.
+func (s Share) Terms() ShareTerms {
+	return ShareTerms{GranteeUserID: s.GranteeUserID, Role: s.Role, Lifetime: s.Lifetime}
+}
+
 // Activate records the owner's confirmation once the engine acknowledged
 // share.grant (ADR-0010 §5.2): an accepted share becomes active, granted
 // at grantedAt until notAfter (CP time), share.granted recorded with the
-// role. notAfter must be after grantedAt and at most the share's lifetime
-// after it (ErrBadShare); the invitation must not have expired at
+// role. The share must still have the terms the engine was sent (terms:
+// grantee, role, lifetime), read in this transaction (ErrConflict
+// otherwise). notAfter must be after grantedAt and at most the share's
+// lifetime after it (ErrBadShare); the invitation must not have expired at
 // grantedAt (ErrConflict, as for any state but accepted). ErrNotFound for
 // anyone but the owner.
 //
 // A refusal after the engine acknowledged the grant leaves the engine
 // holding a grant the CP does not: the caller sends policy.revoke for it.
-func (d *DB) Activate(ctx context.Context, id, owner string, grantedAt, notAfter time.Time, from From) (Share, error) {
+func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, grantedAt, notAfter time.Time, from From) (Share, error) {
 	return d.transition(ctx, id, grantedAt, from, func(s Share) (change, error) {
 		if err := ownerOnly(s, owner); err != nil {
 			return change{}, err
 		}
-		if s.State != ShareAccepted || !grantedAt.Before(s.InviteExpiresAt) {
+		if s.State != ShareAccepted || !grantedAt.Before(s.InviteExpiresAt) || terms.GranteeUserID == "" ||
+			s.Terms() != terms {
 			return change{}, ErrConflict
 		}
 		if !notAfter.After(grantedAt) || notAfter.Sub(grantedAt) > s.Lifetime {
@@ -884,22 +906,31 @@ func (d *DB) ListOwnerShares(ctx context.Context, owner string) ([]Share, error)
 // first: the shares user accepted or holds, those of theirs that ended
 // in the last SharedEndedShown (at most MaxSharesListed in all), and the
 // newest MaxInvitationsShown invitations addressed to verifiedEmail,
-// still invited and unexpired at now and not the user's own.
-// verifiedEmail is the user's email only if an email-trusted provider
-// verified it; "" lists no invitations.
-func (d *DB) ListGranteeShares(ctx context.Context, user, verifiedEmail string, now time.Time) ([]Share, error) {
+// still invited and unexpired at now and not the user's own, at most
+// MaxInvitationsPerOwner of them from any one owner, so that one owner
+// cannot crowd out the others (ADR-0010 §9). invitations is how many such
+// invitations there are in all, shown or not. verifiedEmail is the user's
+// email only if an email-trusted provider verified it; "" lists no
+// invitations.
+func (d *DB) ListGranteeShares(ctx context.Context, user, verifiedEmail string, now time.Time) (shares []Share, invitations int64, err error) {
 	own, err := queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE grantee_user_id = ?
 		AND (state IN ('accepted', 'active') OR ended_at >= ?) ORDER BY created_at DESC, id DESC LIMIT ?`,
 		user, unix(now.Add(-SharedEndedShown)), MaxSharesListed)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if email := NormalizeEmail(verifiedEmail); email != "" {
-		inv, err := queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE invite_email = ?
-			AND state = 'invited' AND invite_expires_at > ? AND owner_user_id <> ?
-			ORDER BY created_at DESC, id DESC LIMIT ?`, email, unix(now), user, MaxInvitationsShown)
+		const addressed = `FROM shares WHERE invite_email = ? AND state = 'invited' AND invite_expires_at > ?
+			AND owner_user_id <> ?`
+		inv, err := queryShares(ctx, d.db, `SELECT `+shareCols+` FROM (SELECT *, row_number() OVER
+			(PARTITION BY owner_user_id ORDER BY created_at DESC, id DESC) AS owner_rank `+addressed+`)
+			WHERE owner_rank <= ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+			email, unix(now), user, MaxInvitationsPerOwner, MaxInvitationsShown)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
+		}
+		if err := d.db.QueryRowContext(ctx, `SELECT count(*) `+addressed, email, unix(now), user).Scan(&invitations); err != nil {
+			return nil, 0, err
 		}
 		own = append(own, inv...)
 	}
@@ -909,7 +940,7 @@ func (d *DB) ListGranteeShares(ctx context.Context, user, verifiedEmail string, 
 		}
 		return own[i].ID > own[j].ID
 	})
-	return own, nil
+	return own, invitations, nil
 }
 
 func countInvitationsSince(ctx context.Context, q queryer, owner string, since time.Time) (int64, error) {

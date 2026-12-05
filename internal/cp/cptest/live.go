@@ -40,6 +40,7 @@ var FastTiming = live.Timing{
 	Idle: 10 * time.Second, SessionMax: time.Hour, DuplicatePing: 400 * time.Millisecond,
 	LeaseExtend: 150 * time.Millisecond, Lease: time.Second, Hello: 400 * time.Millisecond,
 	AuthTotal: 3 * time.Second, ShareGrant: 1500 * time.Millisecond, ShareSweep: 100 * time.Millisecond,
+	GuestOpenGrace: 300 * time.Millisecond,
 }
 
 // WithFastTiming applies FastTiming.

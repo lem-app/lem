@@ -1,6 +1,7 @@
 # Sharing between Lem users: the control plane's API
 
-Status: built on the control plane (2026-12-04), behind `sharing.enabled` (the bundle's
+Status: built on the control plane (2026-12-04; review fixes 2026-12-05: the confirm body,
+presence, `invitations_total`, §2, §3, §5, §6), behind `sharing.enabled` (the bundle's
 `LEM_SHARING=on`). For the dashboard: what each call takes, answers and refuses, and the flows
 the screens of [`sharing.md`](sharing.md) drive. The rules and their reasons are
 [ADR-0010](../adr/0010-sharing-between-users.md) (phase 1: one terminal shared with one named
@@ -35,9 +36,23 @@ decided where the ADR left a choice.
 last reported), `role` (`terminal.viewer` = **Can view**, `terminal.typist` = **Can type**),
 `state`, `lifetime`, `created_at`, `invite_expires_at`, `email?` (the address the invitation is
 bound to; the owner's view only), `owner_id`, `owner_name`, `owner_email?`, `owner_provider`,
-`grantee_*` (once someone accepted: id, name, verified email, provider, `grantee_since`, when
-that account was created), `not_after?` (when access ends, once active), `ended_at?`,
-`end_reason?`.
+`grantee_*` (once someone accepted or declined: id, name, verified email, provider,
+`grantee_since`, when that account was created), `not_after?` (when access ends, once active),
+`ended_at?`, `end_reason?`.
+
+What each side sees of the other:
+
+- **Emails** (`owner_email`, `grantee_email`) only when a provider trusted for email verified
+  them (the same rule invitations are matched by). An account at a provider that is not trusted
+  for email shows a name and provider, and no email, even if that provider says "verified".
+- **Once a share is final** (any state below but `invited`, `accepted`, `active`) the other
+  party's email is gone from both views: the owner sees no `grantee_email`, the grantee no
+  `owner_email`.
+- **30 days after a share ended** the owner sees only `grantee_id` of it: no `grantee_name`,
+  `grantee_provider` or `grantee_since`. Show "a former participant".
+- **Declining shows your name.** Whoever declines a link invitation is recorded as its grantee,
+  so the owner sees the decliner's name and provider (no email) for 30 days. The decline page
+  must say so ("Alice will see that you declined, and your name").
 
 | `state` | Meaning | Owner sees | Grantee sees |
 |---|---|---|---|
@@ -58,17 +73,23 @@ that account was created), `not_after?` (when access ends, once active), `ended_
 |---|---|---|---|
 | `POST /v1/shares` `{machine_id, resource, role, lifetime?, email?}` | owner | `201 share.create.response {share, token}` | `404` machine not theirs, terminal not in the machine's reported inventory; `401 reauth_required` for Can type without a step-up in the last 10 min; `429 limit_reached` (invitations a day, pending invitations, people on the terminal); `400` bad lifetime (Can type at most 30 days, Can view 90; default 24 h and 7 days) or email |
 | `GET /v1/shares` | owner | `200 share.list.response` every share they made, newest first (500) | — |
-| `POST /v1/shares/{id}/confirm` (empty body) | owner | `200 share.response`, the share `active` | `404` not theirs; `401 reauth_required` **always** without a step-up in the last 10 min; `409 conflict` not `accepted` (or its invitation expired, or the grantee's account is disabled, or the engine refused); `429 limit_reached` (active shares); `409 engine_outdated` (the machine's engine does not speak sharing: "update Lem Engine"); `503 unavailable` (machine offline, or no answer within 15 s: retry is safe) |
+| `POST /v1/shares/{id}/confirm` `{grantee_id, role, lifetime}` | owner | `200 share.response`, the share `active` | `404` not theirs; `401 reauth_required` **always** without a step-up in the last 10 min; `409 conflict` not `accepted` (or its invitation expired, or the grantee's account is disabled, or the engine refused), **or the share is no longer what the body names**, or another confirm of the same share is still waiting for the engine; `429 limit_reached` (active shares); `409 engine_outdated` (the machine's engine does not speak sharing: "update Lem Engine"); `503 unavailable` (machine offline, or no answer within 15 s: retry is safe); `400` a body missing a member or with another one |
 | `POST /v1/shares/{id}/revoke` (empty) | owner | `204` | `404` not theirs. Invitation → cancelled, accepted → declined, active → revoked (**Stop sharing**). Idempotent |
 | `POST /v1/shares/{id}/leave` (empty) | grantee | `204` | `404` not theirs. Accepted → declined, active → left (**Leave**). Idempotent |
 | `POST /v1/invitations/lookup` `{token}` or `{share_id}` | invitee | `200 share.response` | see below |
 | `POST /v1/invitations/accept` `{token}` or `{share_id}` | invitee | `200 share.response`, `accepted` | see below |
 | `POST /v1/invitations/decline` `{token}` or `{share_id}` | invitee | `204` | see below |
-| `GET /v1/shared` | anyone | `200 shared.list.response`: shares granted to them or accepted by them, those ended in the last 14 days, and invitations addressed to their verified email | — |
+| `GET /v1/shared` | anyone | `200 shared.list.response {shares, invitations_total}`: shares granted to them or accepted by them, those ended in the last 14 days, and invitations addressed to their verified email (the newest 20, at most 3 from any one owner); `invitations_total` counts all those invitations, shown or not | — |
 | `GET /v1/machines/{id}/presence` | owner | `200 presence.response`, every terminal | `404` |
 | `GET /v1/shared/{id}/presence` | grantee of an active share | `200 presence.response`, the shared terminal only | `404` |
 | `POST /v1/reports` `{share_id, reason, text?}` | owner, grantee, addressed invitee | `201 {id}` | `404` not a party; `429 rate_limited` with `contact`; `400` |
 | `POST /v1/connections` `{…, share_id}` | grantee | `201 connection.create.response` with `mode` | §5 |
+
+**The confirm body** is what the confirm screen showed, copied from the `share_item` it rendered:
+`grantee_id`, `role` and `lifetime` (seconds), all three required. The control plane compares
+them with the share before it sends anything to the engine, and again when it records the
+grant; any difference is `409 conflict` and nothing is granted. On `conflict`, reload the list
+and show the share as it now is: never retry with the new values without showing them.
 
 **Invitations** take exactly one of `token` (the link's, base64url of 32 bytes) or `share_id`
 (only for an invitation addressed to the user's email; a link invitation needs its link).
@@ -76,7 +97,8 @@ Refusals: `404 not_found` (unknown, already used, expired), `403 invitation_mism
 another address; or the user's address is not verified by a provider trusted for email; or the
 user is the owner), `429 rate_limited` (10 refused attempts in 10 minutes: every further attempt
 is refused for a while, even with a valid link), `400` (both or neither). Accepting grants
-nothing: the owner confirms.
+nothing: the owner confirms. Refusals are audited for the operator (`share.invitation_refused`,
+at most two events per user per 10 minutes).
 
 **The link** is the dashboard's to build from the `token`, which it gets once, at creation (the
 control plane keeps only a hash). Put the token in the URL fragment, so it reaches no server log,
@@ -92,8 +114,11 @@ and drop it from the address bar once read.
    to confirm".
 3. **Confirm.** The owner's Sharing list shows the accepted share with the account that accepted
    it (name, verified email, provider, account age: check it is the person meant). Confirm →
-   step-up → `confirm`. `active` on success. `engine_outdated`: say the machine needs an update.
-   `unavailable`: "laptop is offline" or "didn't answer"; offer Retry.
+   step-up → `confirm {grantee_id, role, lifetime}` with the values of the row on screen.
+   `active` on success. `conflict`: reload; the share changed or was confirmed meanwhile.
+   `engine_outdated`: say the machine needs an update. `unavailable`: "laptop is offline" or
+   "didn't answer"; offer Retry (the same body). Disable the Confirm button while a confirm is in
+   flight: a second one is `conflict`.
 4. **Use.** Shared with me lists the active share → open it in a workspace tab with a guest
    connection (§5).
 5. **End.** Owner: Stop sharing (`revoke`). Grantee: Leave. Either way open connections close
@@ -114,7 +139,11 @@ user, whose owner and machine are active. Refusals:
 - `503 unavailable`: the machine is offline, or has just reconnected and its grants are being
   checked (a second or two).
 - `401 reauth_required`: Can type needs a session signed in or stepped up within 12 hours.
-- `429 limit_reached`: the owner's guest connections on this terminal are used up.
+- `429 limit_reached`: the owner's guest connections on this terminal are used up. A place is
+  held by a connection that is open, or was created in the last 10 seconds and not yet opened
+  (`connection.open`); one never opened stops counting after that. Open the connection at once:
+  `connection.open` of a guest connection when the opened ones already fill the limit is
+  refused (`connection.error`, `rejected`).
 - `429 rate_limited`, `relay_exhausted` as for the owner's.
 
 The response's **`mode`** is `view` (Can view) or `control` (Can type). The frame must open the
@@ -135,11 +164,19 @@ name to letters, digits, combining marks, space and `. , ' - _ ( ) @ + & : ! ? /
 
 ## 6. Presence
 
-`presence.response {online, attached_by: [{resource, user_id, mode, name}]}`: who is attached now
-and how (`control` or `view`), the owner included, as the engine last reported it (it reports
-every attach and detach within about a second). `online` false (and nobody) when the machine is
-offline or its engine does not speak sharing. Poll every 2 s while a terminal tab is visible, to
-show "Bob is viewing" (S-18). `name` is the control plane's name for that user: escape it.
+`presence.response {online, attached_by: [{resource, user_id?, mode, name?}]}`: who is attached
+now and how (`control` or `view`), the owner included, as the engine last reported it (it
+reports every attach and detach within about a second). `online` false (and nobody) when the
+machine is offline or its engine does not speak sharing. Poll every 2 s while a terminal tab is
+visible, to show "Bob is viewing" (S-18). `name` is the control plane's name for that user:
+escape it.
+
+Only the machine's owner and the grantees of active shares of that terminal are named. Any other
+attachment the engine reports comes **without `user_id` and `name`**: show it as "Someone (not
+recognised)", never guess a name. Participants see each other (ADR-0010 §14 item 7): a
+grantee's presence (`GET /v1/shared/{id}/presence`, the shared terminal only) names the owner,
+themself and every other grantee of that terminal. The accept page should say so ("Alice and
+anyone else on this terminal will see your name and that you are connected").
 
 ## 7. Reports
 
@@ -154,7 +191,7 @@ reads it. `404` when the user is not a party; `429 rate_limited` past the intake
 
 The plan's limits (ADR-0011 §10.1; free on the hosted service): 20 invitations a day, 20 pending
 (invited or accepted), 25 active shares, 10 people per terminal (invited or holding it), 8 guest
-connections per terminal. Each refusal is `429 limit_reached`; the dashboard says which ("You
+connections per terminal (open ones, and unopened ones for their first 10 s; §5). Each refusal is `429 limit_reached`; the dashboard says which ("You
 have 20 open invitations. Cancel one, or wait for one to be accepted."). A deployment may set
 them unlimited.
 

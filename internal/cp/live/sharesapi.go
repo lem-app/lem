@@ -18,6 +18,7 @@ package live
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"time"
@@ -89,13 +90,14 @@ func (h *Hub) from(r *http.Request, p auth.Principal) store.From {
 type views struct {
 	h        *Hub
 	ctx      context.Context
+	now      time.Time
 	users    map[string]*store.User
 	machines map[string]*store.Machine
 	labels   map[string]map[string]string
 }
 
 func (h *Hub) views(ctx context.Context) *views {
-	return &views{h: h, ctx: ctx, users: map[string]*store.User{}, machines: map[string]*store.Machine{},
+	return &views{h: h, ctx: ctx, now: h.now(), users: map[string]*store.User{}, machines: map[string]*store.Machine{},
 		labels: map[string]map[string]string{}}
 }
 
@@ -138,7 +140,10 @@ func (v *views) label(machineID, resourceID string) string {
 }
 
 // person is a user's name, verified email (or "") and provider name, as
-// the control plane knows them, sanitised for display (N-07).
+// the control plane knows them, sanitised for display (N-07). The email
+// is shown only under the rule invitations are matched by: verified by a
+// provider trusted for email (config.TrustedEmail); an email_verified
+// claim from any other provider proves nothing, and is not shown.
 func (v *views) person(id string) (name, email, provider string, since *int64) {
 	u := v.user(id)
 	if u == nil {
@@ -148,7 +153,7 @@ func (v *views) person(id string) (name, email, provider string, since *int64) {
 	if name == "" {
 		name = "Unnamed account"
 	}
-	if u.EmailVerified {
+	if v.h.trustedEmail(*u) != "" {
 		if e := wire.SanitizeText(u.Email, 254); e == u.Email && len(e) >= 3 {
 			email = e
 		}
@@ -177,7 +182,11 @@ func msPtr(t *time.Time) *int64 {
 }
 
 // view is s as its owner (owner true) or its grantee or invitee sees it:
-// the address an invitation is bound to is the owner's to see only.
+// the address an invitation is bound to is the owner's to see only. Once
+// the share is final, neither side sees the other's email; and
+// store.PersonShownAfterEnd after it ended, the owner sees only the
+// grantee's ID (someone who merely declined a link included): what the
+// grantee is now called is no longer the owner's to read.
 func (v *views) view(s store.Share, owner bool) wire.ShareView {
 	out := wire.ShareView{ID: s.ID, MachineID: s.MachineID, Resource: s.ResourceID, Role: string(s.Role),
 		State: string(s.State), Lifetime: int64(s.Lifetime / time.Second), CreatedAt: s.CreatedAt.UnixMilli(),
@@ -192,10 +201,22 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 			out.Email = e
 		}
 	}
-	out.OwnerName, out.OwnerEmail, out.OwnerProvider, _ = v.person(s.OwnerUserID)
+	final := s.State.Final()
+	var ownerEmail string
+	out.OwnerName, ownerEmail, out.OwnerProvider, _ = v.person(s.OwnerUserID)
+	if owner || !final {
+		out.OwnerEmail = ownerEmail
+	}
 	if s.GranteeUserID != "" {
 		out.GranteeID = s.GranteeUserID
-		out.GranteeName, out.GranteeEmail, out.GranteeProvider, out.GranteeSince = v.person(s.GranteeUserID)
+		forgotten := owner && final && (s.EndedAt == nil || v.now.Sub(*s.EndedAt) >= store.PersonShownAfterEnd)
+		if !forgotten {
+			var granteeEmail string
+			out.GranteeName, granteeEmail, out.GranteeProvider, out.GranteeSince = v.person(s.GranteeUserID)
+			if !owner || !final {
+				out.GranteeEmail = granteeEmail
+			}
+		}
 	}
 	return out
 }
@@ -314,15 +335,23 @@ func (h *Hub) ownShare(w http.ResponseWriter, r *http.Request, p auth.Principal)
 }
 
 // confirmShare is POST /v1/shares/{share_id}/confirm (ADR-0010 §5.2): the
-// owner gives access to the account that accepted. Always a fresh
-// re-authentication; the owner's active-shares limit; then share.grant to
-// the machine's engine, and the share is active once the engine
-// acknowledged it. Offline, or no result in time: unavailable (a retry is
-// safe). An engine that does not speak sharing: engine_outdated.
+// owner gives access to the account that accepted. The body is what the
+// owner's screen showed (grantee, role, lifetime): the share read here
+// must have exactly those terms, or the confirm is conflict before
+// anything is minted, and the share.grant is built from that same read,
+// so what the engine grants is what the owner saw (Activate checks the
+// terms again in its own transaction). Always a fresh re-authentication;
+// the owner's active-shares limit; then share.grant to the machine's
+// engine, and the share is active once the engine acknowledged it.
+// Offline, or no result in time: unavailable (a retry is safe). A confirm
+// of a share whose confirm is still in flight: conflict. An engine that
+// does not speak sharing: engine_outdated.
 func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !httpx.EmptyBody(w, r, "share.confirm.request") {
+	v, ok := httpx.Decode(w, r, "share.confirm.request")
+	if !ok {
 		return
 	}
+	req := v.(*wire.ShareConfirmRequest)
 	s, ok := h.ownShare(w, r, p)
 	if !ok {
 		return
@@ -334,6 +363,12 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 	ctx := r.Context()
 	if s.State != store.ShareAccepted || !h.now().Before(s.InviteExpiresAt) {
 		httpx.Problem(w, "conflict")
+		return
+	}
+	seen := store.ShareTerms{GranteeUserID: req.GranteeID, Role: protocol.Role(req.Role),
+		Lifetime: time.Duration(req.Lifetime) * time.Second}
+	if req.Lifetime <= 0 || req.Lifetime > int64(protocol.MaxShareLifetime/time.Second) || s.Terms() != seen {
+		httpx.Problem(w, "conflict") // the share is not what the owner saw
 		return
 	}
 	grantee, err := h.db.UserByID(ctx, s.GranteeUserID)
@@ -369,6 +404,9 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 	switch {
 	case errors.Is(err, errOffline), errors.Is(err, errGrantTimeout):
 		httpx.Problem(w, "unavailable")
+		return
+	case errors.Is(err, errConfirmInFlight):
+		httpx.Problem(w, "conflict")
 		return
 	case errors.Is(err, errEngineOutdated):
 		httpx.Problem(w, "engine_outdated")
@@ -494,8 +532,9 @@ func (h *Hub) invitation(kind invitationKind) func(http.ResponseWriter, *http.Re
 			httpx.Problem(w, "rate_limited")
 			return
 		}
+		from := h.from(r, p)
 		miss := func() {
-			h.inviteFails.Add(user, wall)
+			h.invitationRefused(ctx, user, wall, "not_found", from)
 			httpx.NotFound(w)
 		}
 		email := h.trustedEmail(p.User)
@@ -520,7 +559,6 @@ func (h *Hub) invitation(kind invitationKind) func(http.ResponseWriter, *http.Re
 		}
 		var s store.Share
 		var err error
-		from := h.from(r, p)
 		switch kind {
 		case invitationLookup:
 			s, err = h.db.LookupInvitation(ctx, id, tokenHash, user, email, now)
@@ -534,7 +572,7 @@ func (h *Hub) invitation(kind invitationKind) func(http.ResponseWriter, *http.Re
 			miss()
 			return
 		case errors.Is(err, store.ErrInvitationMismatch):
-			h.inviteFails.Add(user, wall) // a refusal all the same
+			h.invitationRefused(ctx, user, wall, "invitation_mismatch", from) // a refusal all the same
 			httpx.Problem(w, "invitation_mismatch")
 			return
 		case err != nil:
@@ -549,16 +587,31 @@ func (h *Hub) invitation(kind invitationKind) func(http.ResponseWriter, *http.Re
 	}
 }
 
+// invitationRefused counts a refused invitation attempt against the
+// user's InvitationFailures and audits it, bounded so that the audit
+// table cannot be flooded: share.invitation_refused for the first refusal
+// in the user's window and for the one that reaches the limit (after it
+// every attempt is rate_limited and counts nothing), with the refusal and
+// the count so far as reason.
+func (h *Hub) invitationRefused(ctx context.Context, user string, wall time.Time, code string, from store.From) {
+	n := h.inviteFails.Add(user, wall)
+	if n != 1 && n != InvitationFailures {
+		return
+	}
+	h.audit(ctx, audit.Event{Type: audit.ShareInvitationRefused, ActorID: user, Reason: fmt.Sprintf("%s=%d", code, n),
+		ClientIP: from.ClientIP, SessionSID: from.SessionSID})
+}
+
 // listShared is GET /v1/shared: Shared with me, and the invitations
 // addressed to the user's verified email at an email-trusted issuer.
 func (h *Hub) listShared(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	ss, err := h.db.ListGranteeShares(r.Context(), p.User.ID, h.trustedEmail(p.User), h.now())
+	ss, invitations, err := h.db.ListGranteeShares(r.Context(), p.User.ID, h.trustedEmail(p.User), h.now())
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
 	vs := h.views(r.Context())
-	out := wire.SharedListResponse{Shares: make([]wire.ShareView, 0, len(ss))}
+	out := wire.SharedListResponse{Shares: make([]wire.ShareView, 0, len(ss)), InvitationsTotal: invitations}
 	for _, s := range ss {
 		out.Shares = append(out.Shares, vs.view(s, false))
 	}
@@ -569,27 +622,47 @@ func (h *Hub) listShared(w http.ResponseWriter, r *http.Request, p auth.Principa
 
 // presenceOf is who is attached to the machine's terminals (only one, if
 // given), as its engine last reported it; online false, and nobody, when
-// the engine is not connected at sharing's version.
-func (h *Hub) presenceOf(ctx context.Context, machineID, only string) wire.PresenceResponse {
+// the engine is not connected at sharing's version. The engine's word
+// names no one: an attachment is named (user_id, name) only if its user
+// is the machine's owner or the grantee of an active share of that
+// terminal; any other is an unnamed entry, so that a lying snapshot can
+// neither put another user's name on the page nor pass itself off as
+// someone the owner shared with. Participants see each other (ADR-0010
+// §14 item 7), so a grantee's view names the other grantees too.
+func (h *Hub) presenceOf(ctx context.Context, machineID, ownerID, only string) (wire.PresenceResponse, error) {
 	out := wire.PresenceResponse{AttachedBy: []wire.PresenceItem{}}
 	a := h.engine(machineID)
 	if a == nil || !a.sharing() {
-		return out
+		return out, nil
 	}
 	out.Online = true
 	h.mu.Lock()
 	att := append([]wire.Attachment{}, h.presence[machineID]...)
 	h.mu.Unlock()
+	active, err := h.db.ActiveSharesForMachine(ctx, machineID)
+	if err != nil {
+		return wire.PresenceResponse{}, err
+	}
+	now := h.now()
+	granted := map[string]bool{} // resource + "/" + grantee
+	for _, s := range active {
+		if s.NotAfter != nil && now.Before(*s.NotAfter) {
+			granted[s.ResourceID+"/"+s.GranteeUserID] = true
+		}
+	}
 	vs := h.views(ctx)
 	for _, x := range att {
 		if (only != "" && x.Resource != only) || (x.Mode != "control" && x.Mode != "view") || !terminalID(x.Resource) {
 			continue
 		}
-		name, _, _, _ := vs.person(x.Sub)
-		out.AttachedBy = append(out.AttachedBy, wire.PresenceItem{Resource: x.Resource, UserID: x.Sub, Mode: x.Mode,
-			Name: name})
+		item := wire.PresenceItem{Resource: x.Resource, Mode: x.Mode}
+		if x.Sub != "" && (x.Sub == ownerID || granted[x.Resource+"/"+x.Sub]) {
+			item.UserID = x.Sub
+			item.Name, _, _, _ = vs.person(x.Sub)
+		}
+		out.AttachedBy = append(out.AttachedBy, item)
 	}
-	return out
+	return out, nil
 }
 
 var terminalIDRE = regexp.MustCompile(`^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
@@ -600,15 +673,21 @@ func terminalID(id string) bool { return terminalIDRE.MatchString(id) }
 // machinePresence is GET /v1/machines/{machine_id}/presence: the owner's.
 func (h *Hub) machinePresence(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	id := r.PathValue("machine_id")
-	if _, err := h.az.Authorize(r.Context(), p, authz.MachineRead, authz.Machine(id)); err != nil {
-		if errors.Is(err, authz.ErrNotFound) {
+	t, err := h.az.Authorize(r.Context(), p, authz.MachineRead, authz.Machine(id))
+	if err != nil || t.Machine == nil {
+		if err == nil || errors.Is(err, authz.ErrNotFound) {
 			httpx.NotFound(w)
 		} else {
 			httpx.Internal(w, r, err)
 		}
 		return
 	}
-	httpx.Reply(w, r, http.StatusOK, "presence.response", h.presenceOf(r.Context(), id, ""))
+	out, err := h.presenceOf(r.Context(), id, t.Machine.OwnerUserID, "")
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
 }
 
 // sharedPresence is GET /v1/shared/{share_id}/presence: the grantee's, of
@@ -624,7 +703,12 @@ func (h *Hub) sharedPresence(w http.ResponseWriter, r *http.Request, p auth.Prin
 		httpx.Internal(w, r, err)
 		return
 	}
-	httpx.Reply(w, r, http.StatusOK, "presence.response", h.presenceOf(r.Context(), s.MachineID, s.ResourceID))
+	out, err := h.presenceOf(r.Context(), s.MachineID, s.OwnerUserID, s.ResourceID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
 }
 
 // ---- reports -------------------------------------------------------------------
@@ -749,7 +833,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Internal(w, r, err)
 		return
 	}
-	if over(e.GuestConnections, h.guestConnections(req.MachineID, req.Resource)) {
+	if over(e.GuestConnections, h.guestConnections(req.MachineID, req.Resource, wall)) {
 		httpx.Problem(w, "limit_reached")
 		return
 	}
@@ -778,15 +862,28 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	if !ok {
 		return
 	}
-	h.mu.Lock()
-	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
+	if f := h.guestMinted.Load(); f != nil {
+		(*f)()
+	}
+	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
-		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource}
+		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections}
+	h.mu.Lock()
+	h.conns[issued.CID] = c
 	h.mu.Unlock()
 	if !h.sessionLive(ctx, p) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.Problem(w, "unauthenticated")
+		return
+	}
+	// The share is read again now that the connection is recorded: a
+	// revocation that landed after the decision above found no connection
+	// to close (sharesEnded), so this read is the one that sees it.
+	if !h.guestStillAllowed(ctx, c, p.Session, h.now()) {
+		h.forget(issued.CID)
+		h.revokePermits(req.MachineID, []string{issued.PermitID})
+		httpx.NotFound(w)
 		return
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)

@@ -329,6 +329,19 @@ func TestHoldReport(t *testing.T) {
 	if out := h.MustAdmin("hold-report", id, "off"); !strings.Contains(out, "lifted") {
 		t.Fatalf("lift: %s", out)
 	}
+	// SECURE (L4): each change is audited as report.held, in the change's
+	// transaction; a repeat that changes nothing records nothing.
+	evs, err := h.Core.DB.AuditEvents(ctx, audit.ReportHeld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	for _, e := range evs {
+		reasons = append(reasons, e.Reason)
+	}
+	if strings.Join(reasons, " ") != "on="+id+" off="+id {
+		t.Fatalf("SECURE: report.held events %q", reasons)
+	}
 	if code, _, _ := h.Admin("hold-report", fmt.Sprintf("rpt%026d", 8), "on"); code != admin.ExitError {
 		t.Fatalf("an unknown report: exit %d", code)
 	}

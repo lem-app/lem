@@ -69,22 +69,27 @@ type Timing struct {
 	// ShareSweep is the sharing sweep's period (expiry, disabled
 	// accounts, removed machines); 0 means 5 s.
 	ShareSweep time.Duration
+	// GuestOpenGrace is how long a guest connection created and not yet
+	// opened counts toward the owner's guest-connections limit; 0 means
+	// 10 s.
+	GuestOpenGrace time.Duration
 }
 
 // DefaultTiming is the ADRs' timing.
 var DefaultTiming = Timing{
-	Challenge:     30 * time.Second,
-	AckDeadline:   10 * time.Second,
-	Hello:         10 * time.Second,
-	AuthTotal:     60 * time.Second,
-	Handshake:     protocol.HandshakeDeadline,
-	Idle:          90 * time.Second,
-	SessionMax:    24 * time.Hour,
-	DuplicatePing: 5 * time.Second,
-	LeaseExtend:   protocol.LeaseExtendInterval,
-	Lease:         protocol.LeaseDuration,
-	ShareGrant:    15 * time.Second,
-	ShareSweep:    5 * time.Second,
+	Challenge:      30 * time.Second,
+	AckDeadline:    10 * time.Second,
+	Hello:          10 * time.Second,
+	AuthTotal:      60 * time.Second,
+	Handshake:      protocol.HandshakeDeadline,
+	Idle:           90 * time.Second,
+	SessionMax:     24 * time.Hour,
+	DuplicatePing:  5 * time.Second,
+	LeaseExtend:    protocol.LeaseExtendInterval,
+	Lease:          protocol.LeaseDuration,
+	ShareGrant:     15 * time.Second,
+	ShareSweep:     5 * time.Second,
+	GuestOpenGrace: 10 * time.Second,
 }
 
 // Limits (this implementation's numbers; the ADRs name only the ICE cap
@@ -183,6 +188,8 @@ type Hub struct {
 	// the time given: reconciliation neither revokes their grant nor marks
 	// them lost meanwhile (ADR-0010 §6.4).
 	confirming map[string]time.Time
+	// granting is the shares a confirm is in flight for (beginConfirm).
+	granting map[string]bool
 	// presence is each online machine's attached_by, as its engine last
 	// reported it (version 2 sessions only).
 	presence map[string][]wire.Attachment
@@ -195,7 +202,14 @@ type Hub struct {
 	// beforeAttach, if set (tests), runs in an engine handshake after its
 	// hello_ack is queued and before the session is attached.
 	beforeAttach atomic.Pointer[func()]
-	serving      sync.WaitGroup // the handlers of live, and what they started
+	// beforeActivate, if set (tests), runs in a confirm after the engine
+	// granted and before the share is activated.
+	beforeActivate atomic.Pointer[func(shareID string)]
+	// guestMinted, if set (tests), runs in a guest connection's creation
+	// after its permit is minted and before the connection is recorded,
+	// where a revocation of the share could land.
+	guestMinted atomic.Pointer[func()]
+	serving     sync.WaitGroup // the handlers of live, and what they started
 }
 
 // conn is one connection's routing record (ADR-0002 §9). It outlives the
@@ -208,14 +222,17 @@ type conn struct {
 	// A guest connection's share, the share's owner and resource (ADR-0010
 	// §6.4); "" on the owner's own connections.
 	shareID, ownerID, resource string
-	transport                  string
-	ice                        []wire.ICEServer
-	browser                    *browserSession // nil until connection.open
-	created                    time.Time
-	extended                   time.Time // connection.request or the last lease.extend sent
-	established                bool
-	engineICE, browserICE      int
-	offers, answers            int
+	// guestLimit is the owner's GuestConnections limit at mint (open
+	// checks it again).
+	guestLimit            int64
+	transport             string
+	ice                   []wire.ICEServer
+	browser               *browserSession // nil until connection.open
+	created               time.Time
+	extended              time.Time // connection.request or the last lease.extend sent
+	established           bool
+	engineICE, browserICE int
+	offers, answers       int
 }
 
 // revoked is a permit ID the machine's engine must still be told about.
@@ -253,11 +270,15 @@ func New(o Options) *Hub {
 	if t.ShareSweep <= 0 {
 		t.ShareSweep = DefaultTiming.ShareSweep
 	}
+	if t.GuestOpenGrace <= 0 {
+		t.GuestOpenGrace = DefaultTiming.GuestOpenGrace
+	}
 	return &Hub{
 		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, relay: o.Relay, now: now, t: t,
 		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh,
 		inviteFails:      ratelimit.New(InvitationFailures, InvitationFailureWindow),
 		confirming:       map[string]time.Time{},
+		granting:         map[string]bool{},
 		presence:         map[string][]wire.Attachment{},
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),
 		connectsMachine:  ratelimit.New(connectsPerMachine, time.Minute),

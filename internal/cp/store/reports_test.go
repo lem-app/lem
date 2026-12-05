@@ -141,13 +141,13 @@ func TestPruneKeepsHeld(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if changed, err := db.SetReportHold(ctx, held, true); err != nil || !changed {
+	if changed, err := db.SetReportHold(ctx, held, true, old); err != nil || !changed {
 		t.Fatalf("hold: %v %v", changed, err)
 	}
-	if changed, err := db.SetReportHold(ctx, held, true); err != nil || changed {
+	if changed, err := db.SetReportHold(ctx, held, true, old); err != nil || changed {
 		t.Fatalf("hold again: %v %v", changed, err)
 	}
-	if _, err := db.SetReportHold(ctx, fmt.Sprintf("rpt%026d", 3), true); !errors.Is(err, store.ErrNotFound) {
+	if _, err := db.SetReportHold(ctx, fmt.Sprintf("rpt%026d", 3), true, old); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("an unknown report: %v", err)
 	}
 	later := old.Add(store.ReportRetention + time.Hour)
@@ -158,7 +158,7 @@ func TestPruneKeepsHeld(t *testing.T) {
 	if len(rs) != 1 || rs[0].ID != held || !rs[0].Held {
 		t.Fatalf("SECURE: the prune took a held report: left %+v", rs)
 	}
-	if changed, err := db.SetReportHold(ctx, held, false); err != nil || !changed {
+	if changed, err := db.SetReportHold(ctx, held, false, old); err != nil || !changed {
 		t.Fatalf("lift: %v %v", changed, err)
 	}
 	if n, err := db.PruneReports(ctx, later); err != nil || n != 1 {
