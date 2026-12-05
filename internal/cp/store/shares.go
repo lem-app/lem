@@ -159,6 +159,21 @@ var (
 	ErrLimitReached = errors.New("store: limit reached")
 )
 
+// The limits a LimitError names: the entitlements' keys (ADR-0011
+// §10.1; internal/cp/entitlements.Keys), as limit_reached names them.
+const (
+	LimitInvitationsPerDay  = "invitations_per_day"
+	LimitInvitationsPending = "invitations_pending"
+	LimitPeoplePerResource  = "people_per_resource"
+)
+
+// LimitError is ErrLimitReached naming the limit (errors.Is sees
+// ErrLimitReached through it).
+type LimitError struct{ Limit string }
+
+func (e *LimitError) Error() string        { return "store: limit reached: " + e.Limit }
+func (e *LimitError) Is(target error) bool { return target == ErrLimitReached }
+
 // Share is one share as the CP holds it.
 type Share struct {
 	ID           string // shr_ and a ULID
@@ -365,8 +380,15 @@ func (d *DB) CreateInvitation(ctx context.Context, s Share, tokenHash []byte, li
 		if err != nil {
 			return err
 		}
-		if reached(lim.PerDay, perDay) || reached(lim.Pending, pending) || reached(lim.PeoplePerResource, people) {
-			return ErrLimitReached
+		// When several are reached, the one the owner can act on first:
+		// a pending invitation cancelled frees a place at once.
+		switch {
+		case reached(lim.Pending, pending):
+			return &LimitError{Limit: LimitInvitationsPending}
+		case reached(lim.PerDay, perDay):
+			return &LimitError{Limit: LimitInvitationsPerDay}
+		case reached(lim.PeoplePerResource, people):
+			return &LimitError{Limit: LimitPeoplePerResource}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id,
 			resource_kind, role, state, lifetime, invite_email, token_hash, created_at, invite_expires_at)

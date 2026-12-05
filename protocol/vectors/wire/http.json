@@ -763,6 +763,12 @@
       "ok": true
     },
     {
+      "id": "me.response-sharing",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"sharing\":true}",
+      "ok": true
+    },
+    {
       "id": "machine.revoke.request-ok",
       "name": "machine.revoke.request",
       "json": "",
@@ -1489,6 +1495,12 @@
       "ok": true
     },
     {
+      "id": "problem-limit-named",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Limit reached\",\"status\":429,\"code\":\"limit_reached\",\"limit\":\"invitations_pending\"}",
+      "ok": true
+    },
+    {
       "id": "problem-engine-outdated",
       "name": "problem",
       "json": "{\"type\":\"about:blank\",\"title\":\"Engine update needed\",\"status\":409,\"code\":\"engine_outdated\"}",
@@ -1875,6 +1887,13 @@
       "name": "enrollment.lookup.request",
       "json": "{\"user_code\":\"BCDFGHJA\"}",
       "ok": false
+    },
+    {
+      "id": "problem-limit-unknown",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Limit reached\",\"status\":429,\"code\":\"limit_reached\",\"limit\":\"everything\"}",
+      "ok": false,
+      "note": "the limits are a fixed set"
     },
     {
       "id": "problem-forbidden",

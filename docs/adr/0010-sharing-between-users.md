@@ -932,6 +932,9 @@ readings, the code takes the stricter one; each is listed here. The API for the 
    `lem-up`); `lem-control` refuses `sharing.enabled` with no plans block, naming the two, or with
    no `abuse_contact`. A report a limit turns away (`POST /v1/reports`, `rate_limited`) carries
    the contact in the problem body (`contact`, optional, present on that refusal only).
+   `GET /v1/me` carries `sharing: true` when sharing is on (absent when off), so the dashboard
+   need not probe a sharing route. A `limit_reached` from a sharing route names the limit
+   (`limit`: the entitlements' key, or `guest_connections_per_person`).
 3. **Confirm, in order:** the owner check (anyone else `not_found`, before anything that would
    tell a share exists), a fresh step-up **always** (`reauth_required`, for "Can view" too), the
    share `accepted` with its invitation unexpired and the grantee's account active (else
@@ -956,8 +959,14 @@ readings, the code takes the stricter one; each is listed here. The API for the 
    While a confirm is in flight (15 s, plus 2 minutes after a timeout) the share is held:
    reconciliation neither revokes its grant as unknown nor marks it lost. If the engine granted
    but the share could not be activated, the share is read again: active on the same terms
-   (another confirm won), the grant is the share's and stays; otherwise (revoked meanwhile, its
-   terms changed) the grant is revoked at once.
+   (another confirm won), the grant is the share's and stays; on a refusal (`conflict`, a bad or
+   missing share: revoked meanwhile, its terms changed) the grant is revoked at once. Once the
+   engine granted, activation and that read run without the request's context (bounded at 10 s
+   of their own), so a page closed at that moment still records the grant. A database or context
+   error is no refusal: the grant stays, the share is held 2 more minutes, and the owner gets
+   `unavailable`; a retry renews the grant and activates the share, and without one
+   reconciliation revokes the grant once the hold ends. A confirm abandoned while it waits for
+   the engine revokes its operation permit, as a timeout does, and keeps the hold.
 5. **Reconciliation** runs on every snapshot of a version-2 session before its ack: every grant
    the engine lists that is not active on the CP, or is active with another grantee, terminal or
    role, is revoked (`policy.revoke` grants); an active share the engine does not list is ended
@@ -989,7 +998,9 @@ readings, the code takes the stricter one; each is listed here. The API for the 
    owner's, per terminal, counting every grantee's connections that are open, and those created
    in the last 10 s and not yet opened (a connection never opened stops holding a place); it is
    checked again at `connection.open`, among the open ones, so connections created after the
-   grace cannot all be opened past it. The connection is recorded, and only then the share read
+   grace cannot all be opened past it. Within it one grantee holds at most 2 (the engine's 2
+   attachments per person), counted and checked again the same way, so one grantee cannot use
+   up the terminal's limit. The connection is recorded, and only then the share read
    again (as the session is): a revocation that landed between the decision and the record,
    which found no connection to close, refuses it. The relay allowance charged is the grantee's
    own. The permit's `ten` is the machine's tenant (the engine admits a guest only

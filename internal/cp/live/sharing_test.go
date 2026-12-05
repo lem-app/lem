@@ -305,6 +305,9 @@ func TestSharingOffIsNotFound(t *testing.T) {
 		t.Fatalf("SECURE: sharing off negotiated control version %d", m.Negotiated)
 	}
 	m.Snapshot(t, ctl, 1, cptest.Terminal(trm))
+	if me := b.Do(http.MethodGet, "/v1/me", nil); me.Status != http.StatusOK || bytes.Contains(me.Body, []byte(`"sharing"`)) {
+		t.Fatalf("me with sharing off: %d %s", me.Status, me.Body)
+	}
 	unknown := b.Do(http.MethodGet, "/v1/no-such-endpoint", nil)
 	if unknown.Status != http.StatusNotFound {
 		t.Fatalf("an unknown path: %d %s", unknown.Status, unknown.Body)
@@ -993,19 +996,22 @@ func TestInvitationLimits(t *testing.T) {
 			first = s
 		}
 	}
-	if r := w.tryInvite(trm, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" {
+	if r := w.tryInvite(trm, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
+		limitOf(t, r) != "people_per_resource" {
 		t.Fatalf("SECURE: the 11th person on a terminal: %d %s", r.Status, r.Body)
 	}
 	for range 10 {
 		w.invite(trm2, "terminal.viewer", "")
 	}
-	if r := w.tryInvite(trm3, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" {
+	if r := w.tryInvite(trm3, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
+		limitOf(t, r) != "invitations_pending" {
 		t.Fatalf("SECURE: the 21st pending invitation: %d %s", r.Status, r.Body)
 	}
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+first.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("cancel: %d %s", r.Status, r.Body)
 	}
-	if r := w.tryInvite(trm3, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" {
+	if r := w.tryInvite(trm3, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
+		limitOf(t, r) != "invitations_per_day" {
 		t.Fatalf("SECURE: the 21st invitation in a day: %d %s", r.Status, r.Body)
 	}
 }
@@ -1017,13 +1023,15 @@ func TestShareAndGuestLimits(t *testing.T) {
 	s := w.share(trm, "terminal.viewer")
 	sv, tok := w.invite(trm2, "terminal.viewer", "")
 	w.accept(w.bob, tok)
-	if r, _ := w.confirm(w.alice, sv.ID, nil); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" {
+	if r, _ := w.confirm(w.alice, sv.ID, nil); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
+		limitOf(t, r) != "shares" {
 		t.Fatalf("SECURE: past the active-shares limit: %d %s", r.Status, r.Body)
 	}
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusCreated {
 		t.Fatalf("the first guest connection: %d %s", r.Status, r.Body)
 	}
-	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" {
+	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
+		limitOf(t, r) != "guest_connections" {
 		t.Fatalf("SECURE: past the guest-connections limit: %d %s", r.Status, r.Body)
 	}
 }
