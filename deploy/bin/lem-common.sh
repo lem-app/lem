@@ -26,6 +26,7 @@
 #   LEM_GATE      the restore gate directory (default /etc/lem/enabled)
 #   LEM_ETC       the configuration directory (default /etc/lem)
 #   LEM_STATE_DIR the self-check's state (default /var/lib/lem/selfcheck)
+#   LEM_ADMIN_DIR the admin dashboard's socket directory (default /var/lib/lem/admin)
 #   LEM_PROJECT   the compose project (default lem-cp or lem-turn)
 #   LEM_COMPOSE_OVERRIDES  extra compose files, space-separated (tests only)
 # ---------------------------------------------------------------------------
@@ -144,6 +145,13 @@ lem_load() {
         *) lem_die "$LEM_ENV: LEM_PROVIDERS: unknown provider $p (google, github, oidc)" ;;
       esac
     done
+    # The admin dashboard (ADR-0012): off unless on; its relay budget is
+    # display only (the TURN instance's LEM_BYTE_STOP_GB, as 900GB).
+    LEM_ADMIN_DASHBOARD="${LEM_ADMIN_DASHBOARD:-off}"
+    lem_need LEM_ADMIN_DASHBOARD '^(on|off)$' "on or off"
+    LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
+    [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
+      lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"
     LEM_ACME_DNS="${LEM_ACME_DNS:-route53}"
     lem_need LEM_ACME_DNS '^[a-z0-9]{2,32}$' "a lego DNS provider code (route53)"
     if [ "$LEM_ACME_DNS" = route53 ]; then
@@ -267,6 +275,45 @@ lem_render_template() {
     s="${s//@$name@/${!name}}"
   done
   printf '%s\n' "$s"
+}
+
+# The admin dashboard's socket directory on the CP instance (ADR-0012
+# §2.1), bind-mounted into lem-control at /run/lem-admin. On: 2750, owner
+# lem-control's uid, group lem-admin (setgid: the socket lem-control makes
+# in it gets the group; lem-control sets it 0660), so the SSH logins in
+# lem-admin can connect and no other host user can. Off: 0700 root, and no
+# socket or token (control.json has no "admin"). It is on persistent
+# storage, not /run: after a reboot Docker restarts lem-control before
+# lem-up runs, and the bind mount's source must still be there.
+# Provisioning creates it; lem-up creates it too, for a host upgraded in
+# place (git archive over /opt/lem, then lem-up, no re-provisioning). A
+# socket or token left from before a reboot is harmless: lem-control
+# replaces both when it starts. Under LEM_TEST (the bundle test, not root)
+# only the mode is set: its volume stands in for the host directory, and
+# it creates no group.
+LEM_ADMIN_DIR="${LEM_ADMIN_DIR:-/var/lib/lem/admin}"
+LEM_ADMIN_GROUP=lem-admin
+lem_admin_dir() {
+  [ "$LEM_ROLE" = cp ] || return 0
+  if [ "${LEM_ADMIN_DASHBOARD:-off}" != on ]; then
+    if [ -n "${LEM_TEST:-}" ]; then install -d -m 0700 "$LEM_ADMIN_DIR"; else install -d -m 0700 -o 0 -g 0 "$LEM_ADMIN_DIR"; fi
+    # Five digits: GNU chmod keeps a directory's setgid bit otherwise.
+    chmod 00700 "$LEM_ADMIN_DIR"
+    rm -f "$LEM_ADMIN_DIR/admin.sock" "$LEM_ADMIN_DIR/admin.token"
+    return 0
+  fi
+  if [ -n "${LEM_TEST:-}" ]; then
+    install -d -m 2750 "$LEM_ADMIN_DIR"
+  else
+    getent group "$LEM_ADMIN_GROUP" >/dev/null || groupadd --system "$LEM_ADMIN_GROUP" ||
+      lem_die "could not create the group $LEM_ADMIN_GROUP"
+    install -d -m 2750 -o "$LEM_UID_CONTROL" -g "$LEM_ADMIN_GROUP" "$LEM_ADMIN_DIR"
+    chown "$LEM_UID_CONTROL:$LEM_ADMIN_GROUP" "$LEM_ADMIN_DIR"
+    if [ -z "$(getent group "$LEM_ADMIN_GROUP" | cut -d: -f4)" ]; then
+      lem_say "the admin dashboard is on, but no login is in the group $LEM_ADMIN_GROUP: run \`sudo usermod -aG $LEM_ADMIN_GROUP <your SSH user>\` once, then log in again (docs/operations/admin-dashboard.md)"
+    fi
+  fi
+  chmod 2750 "$LEM_ADMIN_DIR"
 }
 
 # The relay meter's directories on the TURN instance (ADR-0006 Appendix C):

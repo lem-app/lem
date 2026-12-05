@@ -305,3 +305,41 @@ func TestRefused(t *testing.T) {
 		t.Fatal("missing config file accepted")
 	}
 }
+
+// The admin dashboard (ADR-0012): off without an admin section; a socket
+// path only (no TCP form exists), absolute, short enough for sun_path.
+func TestAdminSection(t *testing.T) {
+	c, err := withFile(nil, goodFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Admin.Enabled() {
+		t.Fatal("the admin dashboard is on without an admin section")
+	}
+	on := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist",
+  "admin": {"socket": "/run/lem-admin/admin.sock", "ui_dir": "/usr/share/lem-control/admin", "relay_budget": "900GB"},`, 1)
+	c, err = withFile(nil, on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Admin.Enabled() || c.Admin.Socket != "/run/lem-admin/admin.sock" || c.Admin.UIDir != "/usr/share/lem-control/admin" ||
+		c.Admin.RelayBudget != 900_000_000_000 {
+		t.Fatalf("admin = %+v", c.Admin)
+	}
+	for name, section := range map[string]string{
+		"relative socket":     `{"socket": "admin.sock"}`,
+		"unclean socket":      `{"socket": "/run/../run/admin.sock"}`,
+		"a TCP address":       `{"socket": "127.0.0.1:8445"}`,
+		"long socket":         `{"socket": "/` + strings.Repeat("a", 120) + `"}`,
+		"no socket":           `{"ui_dir": "/usr/share/lem-control/admin"}`,
+		"relative ui_dir":     `{"socket": "/run/lem-admin/admin.sock", "ui_dir": "admin"}`,
+		"bad budget":          `{"socket": "/run/lem-admin/admin.sock", "relay_budget": "lots"}`,
+		"socket is the db":    `{"socket": "/var/lib/lem/cp.db"}`,
+		"unknown admin field": `{"socket": "/run/lem-admin/admin.sock", "listen": "0.0.0.0:8445"}`,
+	} {
+		f := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist", "admin": `+section+`,`, 1)
+		if _, err := withFile(nil, f); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

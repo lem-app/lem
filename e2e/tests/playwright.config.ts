@@ -71,8 +71,9 @@ export default defineConfig({
     { name: 'enroll', testMatch: /enroll\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     {
       name: 'chromium',
-      // mobile: touch is driven through CDP, so Chromium only.
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile)\.spec\.ts$/,
+      // mobile: touch is driven through CDP, so Chromium only. admin: the
+      // operator's dashboard (ADR-0012), one browser's look is enough.
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {

@@ -430,6 +430,18 @@ moved (review of the rename, S1; ADR-0005 §6.9).
 |---|---|
 | `cmd/lem/main.go` | Lem's dispatch `case "agent"` → `case "engine"` (`lem engine run`); the usage text and the doc comment say `lem engine run`. The engine's start and its revoked-job stop move into `engineRun`, and a `case legacyCommand` runs `legacyEngineRun` (`cmd/lem/legacy.go`, Lem's own, not imported: one log line, then the engine). Delete the case with `legacy.go` after v0.2. |
 
+### `cp: the read-only admin dashboard on its own socket (ADR-0012)`
+
+Reason: the operator's admin dashboard is served by lem-control on a Unix socket when
+`control.json` has `admin` (ADR-0012 §2.1). `cmd/lem-control/main.go` is on the map list, although
+nothing of the upstream main remains in it.
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | `run` notes the start time, calls `startAdmin` (the Lem file `cmd/lem-control/admin_dashboard.go`) after `server.Open` and `core.Run`, and defers its shutdown with `shutdownGrace`. `startAdmin` returns no error: a dashboard that cannot start is logged and left off, so it never stops the public service. Nothing else changes; without `admin` in the configuration `startAdmin` does nothing. |
+
+No other imported file changes.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

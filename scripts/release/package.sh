@@ -20,7 +20,7 @@
 # image that pins the same Go image): never on a host. No network: the
 # source tree carries vendor/ (go mod vendor), and GOPROXY=off.
 #
-#   package.sh SRC OUT VERSION COMMIT DATE EPOCH [DASHBOARD_DIST]
+#   package.sh SRC OUT VERSION COMMIT DATE EPOCH [DASHBOARD_DIST [ADMIN_DIST]]
 #
 #   SRC        the source tree: `git archive` of COMMIT plus vendor/
 #   OUT        an empty directory for the assets
@@ -30,6 +30,9 @@
 #   EPOCH      the commit's time (SOURCE_DATE_EPOCH): every tar mtime
 #   DASHBOARD_DIST  the built dashboard (vite build): with it, the
 #              control-plane tarball is built too (ADR-0005 Q7)
+#   ADMIN_DIST the built admin pages (vite build --config
+#              vite.admin.config.ts, ADR-0012 §4): the tarball's
+#              share/admin; only with DASHBOARD_DIST
 #
 # LEM_BUILD_TAGS: empty for a release. Test releases (the installer
 # harness) set lem_testkeys, which pins test keys only; scripts/release-
@@ -65,8 +68,8 @@ if [ "${LEM_RELEASE_CONTAINER:-}" != 1 ] || [ ! -f /etc/lem-release-builder ]; t
   echo "package.sh: runs only inside the release-builder image (/etc/lem-release-builder), never on a host" >&2
   exit 2
 fi
-if [ $# -lt 6 ] || [ $# -gt 7 ]; then
-  echo "usage: package.sh SRC OUT VERSION COMMIT DATE EPOCH [DASHBOARD_DIST]" >&2
+if [ $# -lt 6 ] || [ $# -gt 8 ]; then
+  echo "usage: package.sh SRC OUT VERSION COMMIT DATE EPOCH [DASHBOARD_DIST [ADMIN_DIST]]" >&2
   exit 2
 fi
 SRC="$(realpath "$1")"
@@ -76,6 +79,7 @@ COMMIT="$4"
 DATE="$5"
 EPOCH="$6"
 DASH="${7:-}"
+ADMIN="${8:-}"
 TAGS="${LEM_BUILD_TAGS:-}"
 
 die() { echo "package.sh: $*" >&2; exit 1; }
@@ -86,6 +90,11 @@ die() { echo "package.sh: $*" >&2; exit 1; }
 case "$TAGS" in '' | lem_testkeys) ;; *) die "LEM_BUILD_TAGS may be empty or lem_testkeys, not $TAGS" ;; esac
 [ -d "$SRC/vendor" ] || die "$SRC has no vendor/ (go mod vendor)"
 [ -d "$OUT" ] && [ -z "$(ls -A "$OUT")" ] || die "$OUT must be an empty directory"
+# The admin pages go into the control-plane tarball, so only with the dashboard.
+if [ -n "$ADMIN" ]; then
+  [ -n "$DASH" ] || die "ADMIN_DIST needs DASHBOARD_DIST"
+  [ -f "$ADMIN/admin.html" ] || die "$ADMIN holds no built admin pages (admin.html)"
+fi
 
 export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off GOOS=linux
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH="$EPOCH"
@@ -251,6 +260,7 @@ if [ -n "$DASH" ]; then
   mkdir -p "$d/share/runtime" "$d/licenses"
   build amd64 "$d/lem-control" ./cmd/lem-control
   cp -a "$DASH" "$d/share/dashboard"
+  [ -z "$ADMIN" ] || cp -a "$ADMIN" "$d/share/admin"
   cp -a internal/control/web/. "$d/share/runtime/"
   rm -rf "$d/share/runtime/test" # the runtime's tests are not served
   # shellcheck disable=SC2046

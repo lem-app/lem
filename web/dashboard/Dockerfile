@@ -29,9 +29,13 @@ COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
-CMD ["sh", "-c", "set -e; pnpm exec tsc -b --noEmit; pnpm exec eslint .; pnpm exec prettier --check .; pnpm exec vitest run; pnpm exec vite build"]
+# The admin dashboard (ADR-0012 §4) is its own bundle, dist-admin; the last
+# step proves the user dashboard's dist carries none of it.
+CMD ["sh", "-c", "set -e; pnpm exec tsc -b --noEmit; pnpm exec eslint .; pnpm exec prettier --check .; pnpm exec vitest run; pnpm exec vite build; pnpm exec vite build --config vite.admin.config.ts; node scripts/check-admin-bundle.mjs"]
 
-# The built dashboard, for the runtime test harness (web/tests-runtime).
+# The built dashboard (dist) and admin dashboard (dist-admin), for the
+# runtime test harness (web/tests-runtime) and the release images.
 FROM check AS build
 ARG LEM_DASHBOARD_MINIFY=1
-RUN LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build
+RUN LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build \
+ && LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build --config vite.admin.config.ts

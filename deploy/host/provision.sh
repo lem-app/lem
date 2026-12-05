@@ -243,6 +243,11 @@ if [ "$role" = cp ]; then
   install -d -m 0700 -o 64101 -g 64101 /etc/lem/secrets/lego /var/lib/lem/lego
   # nginx (uid 64101) mounts the certificates directory only.
   install -d -m 0700 -o 64101 -g 64101 /var/lib/lem/lego/certificates
+  # The admin dashboard's socket directory (ADR-0012 §2.1), the source of
+  # lem-control's bind mount: created here, closed, if absent; lem-up sets
+  # its owner and mode from LEM_ADMIN_DASHBOARD (never reset here, which
+  # would undo lem-up's on a re-run).
+  [ -d /var/lib/lem/admin ] || install -d -m 0700 -o 0 -g 0 /var/lib/lem/admin
 else
   install -d -m 0700 -o 64534 -g 64534 /etc/lem/secrets/turn /var/lib/lem/lego /var/lib/lem/lego/certificates
 fi

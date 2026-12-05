@@ -3,6 +3,7 @@
 A self-hoster runs exactly what the hosted service runs (ADR-0006 §8.1): the bundle in
 [`deploy/`](../../deploy), the same images, the same scripts. Only `/etc/lem/lem.env`, the secrets
 and your DNS differ. Everything in [`deploy.md`](deploy.md) applies; this page says what changes.
+The read-only admin pages work the same way, with your own SSH user: [`admin-dashboard.md`](admin-dashboard.md).
 
 ## What you bring
 
@@ -43,6 +44,8 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_TURN_DENIED_PEERS` | your own networks that the template's private ranges do not already cover |
 | `LEM_PRIVATE_DROP` | your provider's private network, whose traffic between your hosts its firewall does not filter, or empty. **Never** your LAN, your router's range or Tailscale's 100.64.0.0/10: the host drops new connections from these ranges on its external interface, so LAN clients, NAT loopback through the router and Tailscale peers would lose the dashboard |
 | `LEM_BYTE_STOP_GB` | your relay's monthly transfer allowance, or a cost you accept; the self-check stops coturn there |
+| `LEM_ADMIN_DASHBOARD` | `on` for the read-only admin pages on a Unix socket, reached by `ssh -L` ([`admin-dashboard.md`](admin-dashboard.md)); `off` (the default) for none |
+| `LEM_ADMIN_RELAY_BUDGET` | display only: your relay's `LEM_BYTE_STOP_GB` as `900GB`, the admin pages' relay budget line, or empty |
 | `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
 
 Nothing else in the bundle names `lem.gg`: every name in nginx's template, `control.json`, coturn's

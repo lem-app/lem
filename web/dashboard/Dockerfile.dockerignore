@@ -6,3 +6,4 @@
 !web/dashboard/
 web/dashboard/node_modules
 web/dashboard/dist
+web/dashboard/dist-admin

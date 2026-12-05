@@ -4,7 +4,9 @@
 # The production lem-control image from a SIGNED RELEASE (ADR-0005 §4,
 # §5; review deploy-bundle-2 S8): the release's own control-plane tarball,
 # lem-control_V_linux_amd64.tar.gz (the binary, share/dashboard,
-# share/runtime, the licences), unpacked into the same layout as
+# share/runtime, share/admin from releases that carry the admin pages
+# (ADR-0012 §4; without it lem-control serves the admin API alone), the
+# licences), unpacked into the same layout as
 # deploy/control/Dockerfile's source build, after the whole release
 # directory has verified against the key set the release's commit pins.
 # Nothing is compiled from source into the image: only the verifier,
@@ -76,6 +78,10 @@ RUN --network=none set -eu; \
     install -D -m 0755 "$d/lem-control" /out/usr/local/bin/lem-control; \
     mkdir -p /out/usr/share/lem-control /out/usr/share/doc/lem-control; \
     cp -r "$d/share/dashboard" "$d/share/runtime" /out/usr/share/lem-control/; \
+    if [ -d "$d/share/admin" ]; then \
+      test -f "$d/share/admin/admin.html" || { echo "share/admin in $t holds no admin.html" >&2; exit 1; }; \
+      cp -r "$d/share/admin" /out/usr/share/lem-control/; \
+    fi; \
     cp -r "$d/LICENSE" "$d/THIRD_PARTY_NOTICES.md" "$d/SOURCE" "$d/licenses" /out/usr/share/doc/lem-control/; \
     chmod -R a+rX,go-w /out; \
     install -d -o 10001 -g 10001 -m 0700 /out/var/lib/lem-control; \

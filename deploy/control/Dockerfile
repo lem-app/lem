@@ -5,7 +5,8 @@
 # R-1). The production path is deploy/control/Dockerfile.release, the signed
 # release's own tarball, verified (`lem-build-image --release`); this one
 # is not the signed artifact. The same layout: the binary, the
-# dashboard build and the resource-frame runtime, as an unprivileged user,
+# dashboard build, the admin pages' build (ADR-0012) and the
+# resource-frame runtime, as an unprivileged user,
 # with no configuration, no key and no secret. The configuration, the
 # secrets and the data directory are mounted at run time
 # (deploy/control/compose.yaml).
@@ -53,7 +54,9 @@ COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
-RUN pnpm exec vite build
+# The dashboard (dist/), then the admin pages (dist-admin/, ADR-0012 §4): two
+# builds, two directories; the public origin never serves the second.
+RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 # The public roots, for the sign-in providers' TLS (accounts.google.com,
 # github.com): the slim image has none.
@@ -75,6 +78,7 @@ COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
+COPY --from=dashboard /src/web/dashboard/dist-admin /usr/share/lem-control/admin
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/lem-control/
 # The data directory is a mount; it exists in the image only so that an
 # unconfigured run fails on the missing configuration, not on the path.

@@ -35,13 +35,14 @@ RUN set -e; \
 WORKDIR /w/src
 RUN go mod download && go mod verify && go mod vendor
 
-# The dashboard, as web/dashboard/Dockerfile builds it (its reproducibility
-# is informational until proven, ADR-0005 §13).
+# The dashboard and the admin pages (ADR-0012 §4), as web/dashboard/Dockerfile
+# builds them (their reproducibility is informational until proven, ADR-0005
+# §13): two builds, two directories.
 FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS dashboard
 RUN npm install -g --silent pnpm@10.34.9
 COPY --from=src /w/src /w/src
 WORKDIR /w/src/web/dashboard
-RUN pnpm install --frozen-lockfile --silent && pnpm exec vite build
+RUN pnpm install --frozen-lockfile --silent && pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS package
 ARG LEM_VERSION
@@ -50,9 +51,10 @@ RUN : >/etc/lem-release-builder
 ENV LEM_RELEASE_CONTAINER=1 LEM_BUILD_TAGS=
 COPY --from=src /w /w
 COPY --from=dashboard /w/src/web/dashboard/dist /w/dashboard
+COPY --from=dashboard /w/src/web/dashboard/dist-admin /w/admin
 RUN --network=none set -e; mkdir /out; \
     bash /w/src/scripts/release/package.sh /w/src /out "$LEM_VERSION" "$LEM_COMMIT" \
-      "$(cat /w/date)" "$(cat /w/epoch)" /w/dashboard
+      "$(cat /w/date)" "$(cat /w/epoch)" /w/dashboard /w/admin
 
 FROM scratch
 COPY --from=package /out/ /

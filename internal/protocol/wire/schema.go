@@ -759,7 +759,12 @@ func checkFormat(format, s string) error {
 // a spoofing surface; none of these belong in it (ADR-0002 R2-2). The cost:
 // emoji sequences built with the zero-width joiner or tag characters are
 // refused.
-func forbiddenText(r rune) bool {
+func forbiddenText(r rune) bool { return ForbiddenText(r) }
+
+// ForbiddenText reports whether r breaks the display-text rule above; the
+// admin dashboard uses it to show a reporter's words with each such
+// character replaced (ADR-0012).
+func ForbiddenText(r rune) bool {
 	switch {
 	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
 		return true

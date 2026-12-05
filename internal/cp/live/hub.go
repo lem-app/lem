@@ -29,6 +29,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -586,3 +587,61 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 
 // Online reports whether a machine's engine has a routable session.
 func (h *Hub) Online(machineID string) bool { return h.engine(machineID) != nil }
+
+// Counts is the live side in numbers, for the admin dashboard (ADR-0012):
+// what is connected now. It reads under the hub's lock and changes nothing.
+type Counts struct {
+	Engines     int // machines with a routable control session
+	Browsers    int // signaling sockets
+	Connections int // connection records (opened, not yet ended)
+	RelayOnly   int // of those, the ones that asked for relay only
+	Operations  int // relayed operations awaiting their result
+}
+
+// Counts returns the live counts now.
+func (h *Hub) Counts() Counts {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := Counts{Browsers: len(h.browsers), Connections: len(h.conns), Operations: len(h.ops)}
+	for _, a := range h.engines {
+		if a.routable() {
+			c.Engines++
+		}
+	}
+	for _, cn := range h.conns {
+		if cn.transport == "relay" {
+			c.RelayOnly++
+		}
+	}
+	return c
+}
+
+// OnlineMachines returns the ids of the machines online now, sorted.
+func (h *Hub) OnlineMachines() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.engines))
+	for id, a := range h.engines {
+		if a.routable() {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// MachineConnections counts one machine's open connection records, and
+// those that asked for relay only.
+func (h *Hub) MachineConnections(machineID string) (conns, relayOnly int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, cn := range h.conns {
+		if cn.machineID == machineID {
+			conns++
+			if cn.transport == "relay" {
+				relayOnly++
+			}
+		}
+	}
+	return conns, relayOnly
+}

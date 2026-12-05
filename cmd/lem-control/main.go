@@ -97,6 +97,7 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 		return err
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level(cfg.LogLevel)})))
+	started := time.Now()
 	core, err := server.Open(ctx, cfg, server.Options{Version: version})
 	if err != nil {
 		return err
@@ -105,6 +106,12 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go core.Run(runCtx)
+	stopAdmin := startAdmin(ctx, core, started)
+	defer func() {
+		sctx, scancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer scancel()
+		stopAdmin(sctx)
+	}()
 
 	handler := logRequests(core)
 	if ready != nil {

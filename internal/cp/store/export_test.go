@@ -41,6 +41,10 @@ func RaceWorkspace(state string) (restore func()) {
 	return func() { workspaceRace = nil }
 }
 
+// ReaderSQL is the read-only handle itself, for the test that writing
+// through it fails.
+func ReaderSQL(r *Reader) *sql.DB { return r.db }
+
 // MachineNoticesSQL is the notices query, for its plan test.
 func MachineNoticesSQL() string { return machineNoticesSQL }
 

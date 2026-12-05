@@ -323,6 +323,14 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 		return
 	}
+	if AdminPath(r.URL.Path) {
+		// The admin dashboard is served on its own socket only (ADR-0012
+		// §2.4): here, on every host, its paths are not found, before the
+		// dashboard's fallback could answer them with its page.
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.NotFound(w)
+		return
+	}
 	switch {
 	case strings.EqualFold(r.Host, c.Config.PublicHost()):
 		if apiPath(r.URL.Path) {
@@ -341,6 +349,10 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		serve.Refusal(w)
 	}
 }
+
+// AdminPath reports a path of the admin dashboard's (/admin, /admin/...),
+// which the public listener never serves (ADR-0012 §2.4).
+func AdminPath(p string) bool { return p == "/admin" || strings.HasPrefix(p, "/admin/") }
 
 func apiPath(p string) bool {
 	return strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/__lem/")
