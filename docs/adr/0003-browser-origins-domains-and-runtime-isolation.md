@@ -511,23 +511,34 @@ program's copy out of tmux by another path (implementation notes §C, "Program c
 engine"):
 
 - while a terminal has at least one attachment admitted under `terminal.attach` that takes copies,
-  the engine runs one tmux control-mode client on that terminal's session (tmux 3.2 or later, which
-  has `pause-after`; on an older tmux the engine carries no copies and does not advertise them),
-  with a fixed argv (`-N -u -S <sock> -C
-  attach-session -f ignore-size,pause-after=1 -t =lem-<id>`, the ID validated), and reads the raw
-  output of the session's panes from it (`%output`: a pane's bytes verbatim, before tmux parses
-  them). It sends that client nothing but `refresh-client -A '%N:pause'` and `'%N:continue'` for a
-  pane tmux itself named in a `%output` or `%pause`, and ends it when the last such attachment
-  goes or tmux reports it moved to another session. The client runs under a keeper (`/bin/sh`
-  with a fixed script, in a process group of its own) that holds the engine's ends of its pipes
-  and, when the watch ends or the engine dies, kills it and closes them only after tmux has let it
-  go (and should the keeper die first, the engine does the same): a control client that sees
-  its stdin end or its stdout break can make tmux 3.2 to 3.5 abort (implementation notes);
+  the engine reads the raw output of that terminal's panes (a pane's bytes verbatim, before tmux
+  parses them) through tmux's `pipe-pane -O`, never as a tmux client: no control-mode client is
+  ever attached (amended 2026-12-05; v0.1.5 to v0.1.6 ran one, and tmux 3.2 to 3.6 crash on control
+  clients three ways, each taking every session: implementation notes §C, "Program copy without
+  control mode"). tmux 3.2 or later (the versions measured, 3.2a to 3.8); on an older tmux the
+  engine carries no copies and does not advertise them. Each pipe's command is fixed but for the
+  path of a FIFO the engine made in its own `0700` directory beside tmux's socket, `exec cat
+  >FIFO` (tmux expands formats in a pipe's command, so nothing else goes in, and the path may hold
+  only `[A-Za-z0-9/._-]`; a socket directory whose path has anything else carries no copies). A
+  process of the user's can write that FIFO, any pane's, but it can as well write any pane's
+  terminal (`/dev/pts/N` is the user's), whose output tmux then reads: what the engine reads
+  there is no more trusted than a pane's output, and it takes only what it takes from the output
+  (below), under the same checks. The engine opens a pipe only on a pane that has none, in one tmux
+  command with the check (`if-shell -F '#{?pane_pipe,,1}'`), and marks it with a token of its own
+  (the pane option `@lem-copy`, set in the same command); it closes only a pipe that still carries
+  its token, and so never replaces or closes a pipe the user opened (that pane's copies are not
+  carried while the user's pipe is there). A pipe that carries a token not its own is an earlier
+  engine's, and is closed. When the engine dies, each pipe's `cat` dies at its next write to a FIFO
+  no one reads, and tmux then closes the pipe;
 - it reads the panes only around a user's input: from the watch's start, and for 4 s after each
   input an attachment that takes copies writes (the frame's 3 s and a second for the network; a
   mouse report of motion or the wheel does not count, as it does not in the frame). Otherwise the
-  panes are paused for its client, so tmux escapes nothing for it. An input that finds them paused
-  continues them, and waits for tmux's reply (100 ms at most), before it goes to the terminal;
+  pipes are closed: tmux holds what a pipe's reader has not read without bound, so they are open
+  only while read. An input that finds them closed opens them, and waits for tmux (300 ms at
+  most; an open is about 3 ms) before it goes to the terminal: tmux writes a pane's output to a
+  pipe from the moment `pipe-pane` returns. While the pipes are open, the panes are listed again
+  250 ms after an input (once for the inputs meanwhile), so a split or a window an input made is
+  read from then on;
 - from that output it takes OSC 52 sets only, `ESC ] 52 ; <targets> ; <base64>` ended by BEL or
   `ESC \`, with one bounded scanner per pane: targets the frame takes (empty, or naming the
   clipboard, the selection or cut buffer 0), strict base64 of at most 100 KB of UTF-8. A query

@@ -166,6 +166,16 @@ func (s *Server) Clients(t testing.TB, session string) int {
 	return s.clients(session, "0")
 }
 
+// Pipes is the number of a session's panes that have a pipe-pane open.
+func (s *Server) Pipes(t testing.TB, session string) int {
+	t.Helper()
+	out, err := s.Run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_pipe}")
+	if err != nil || out == "" {
+		return 0
+	}
+	return strings.Count(out, "1")
+}
+
 // ControlClients is the number of control-mode clients of a session.
 func (s *Server) ControlClients(t testing.TB, session string) int {
 	t.Helper()

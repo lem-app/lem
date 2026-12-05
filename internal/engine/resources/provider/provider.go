@@ -172,8 +172,8 @@ type CopyInput interface {
 }
 
 // ErrCopiesUnsupported: the terminal's multiplexer cannot be watched for
-// copies (tmux before 3.2, which has no pause-after); the watch is not
-// retried.
+// copies (tmux before 3.2, the oldest measured; or a socket directory
+// whose path a pipe's command cannot hold); the watch is not retried.
 var ErrCopiesUnsupported = errors.New("program copy is not supported by this tmux")
 
 // History is one snapshot. Text is the lines, oldest first, each ended by

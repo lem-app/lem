@@ -80,6 +80,11 @@ type Provider struct {
 	mu       sync.Mutex
 	seenDead map[string]bool // panes dead at the last Observe (Classify)
 	version  string          // tmux -V, once read
+
+	// copyDirOnce makes the copy watches' FIFO directory (copyDir).
+	copyDirOnce sync.Once
+	copyDirPath string
+	copyDirErr  error
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
@@ -430,8 +435,8 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 // viewSize is the PTY size a view attachment opens at: the session's
 // window, plus the status lines tmux takes from a client's height. tmux
 // ignores an ignore-size client only while an ordinary client is attached
-// (resize.c, ignore_client_size; the engine's control-mode client does not
-// count), so a viewer alone would otherwise size the owner's window to the
+// (resize.c, ignore_client_size; a control-mode client does not count),
+// so a viewer alone would otherwise size the owner's window to the
 // guest's browser. Out of 2..1000 it is refused: no attachment is better
 // than one that resizes the window.
 func (p *Provider) viewSize(ctx context.Context, id string) (uint16, uint16, error) {
@@ -698,7 +703,7 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 	}
 	msg := "Lem: " + notifyText(text)
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		// Not the engine's own control-mode client (program copies).
+		// Not a control-mode client: it shows no message.
 		c, ok := strings.CutPrefix(line, "0 ")
 		if !ok || c == "" {
 			continue

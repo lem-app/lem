@@ -160,7 +160,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	go func() { _, _ = drain(own2) }()
 	waitClients(t, e, a, 4, 3*time.Second)
 	time.Sleep(300 * time.Millisecond)
-	if n := e.m.CopyWatches(); n != 0 || e.srv.ControlClients(t, "lem-"+a) != 0 {
+	if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
 		t.Fatalf("SECURE: %d copy watches with typists attached", n)
 	}
 	// The owner's own input, then a copy: no watch reads it.
@@ -258,7 +258,7 @@ func TestJoinLineNameQuoted(t *testing.T) {
 
 // The premise of TestS06ViewerAloneKeepsWindowSize, planted (the
 // viewAtSYNSize hook removes its control): on this tmux, a viewer alone
-// (the owner gone; the engine's control-mode client does not count) that
+// (the owner gone) that
 // opens at its SYN's size does resize the window, ignore-size
 // notwithstanding. Without this, that test could pass on a tmux where the
 // control does nothing.

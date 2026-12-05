@@ -483,8 +483,8 @@ func TestPresence(t *testing.T) {
 	_ = own.Close()
 }
 
-// S-06, review finding 1 (#190): a viewer alone (the owner detached; the
-// engine's control-mode client does not count) never sizes the window.
+// S-06, review finding 1 (#190): a viewer alone (the owner detached)
+// never sizes the window.
 // tmux ignores an ignore-size client only while an ordinary one is
 // attached, so the view attachment opens at the window's own size,
 // whatever its SYN asked; its resize is dropped; a second viewer opens at

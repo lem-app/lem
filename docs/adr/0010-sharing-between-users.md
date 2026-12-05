@@ -895,7 +895,7 @@ readings, the code takes the stricter one; each is listed here.
    (`testdata/list-keys-*.txt`, captured with `units/tmux.conf` and the hardening); menus carry their
    commands in `{ }` from 3.3a, in quotes in 3.2a.
 8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
-9. **The join line** is `display-message` on each attached client but the engine's control-mode
+9. **The join line** is `display-message` on each attached client but a control-mode
    one, prefixed `Lem: `. Only guests are announced. A guest's display name is quoted and loses
    any `"` of its own (*2026-12-05*), so a name like `Bob left, Carol joined (can type)` reads as
    one name, never as the line's own words. Its text is reduced to letters, digits,
@@ -930,8 +930,8 @@ readings, the code takes the stricter one; each is listed here.
 11. **Grantee kinds:** version 2 has only `user`; `link`, `people` and `public` come with app
     sharing (phase 1b), in the version that defines them.
 12. **A viewer never sizes the window.** tmux ignores an `ignore-size` client only while an
-    ordinary one is attached (`resize.c`, `ignore_client_size`; the engine's control-mode client
-    does not count), so a viewer alone would size the owner's window to the guest's browser. The
+    ordinary one is attached (`resize.c`, `ignore_client_size`; a control-mode client does not
+    count), so a viewer alone would size the owner's window to the guest's browser. The
     view attachment opens its PTY at the window's own size, plus the status lines, never the
     SYN's, and the SYN reply carries that size (`cols`, `rows`) for the frame to draw at; outside
     2 to 1000 it is refused. Its resize is dropped (layer 1). One case remains: if the owner

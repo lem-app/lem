@@ -29,7 +29,7 @@ import (
 // Program copy (ADR-0003 §7, the engine's part). While a terminal has at
 // least one admitted attachment that takes copies (its SYN did not say
 // "copy":false), the provider watches its panes for OSC 52 sets
-// (provider.TerminalCopies: tmux's control mode); each set from a pane in
+// (provider.TerminalCopies: tmux's pipe-pane); each set from a pane in
 // the session's current window is handed to those attachments of that
 // terminal and to nothing else, as an OSC 52 in their output
 // (attach.Stream.Copy), where the frame's own rules decide whether
