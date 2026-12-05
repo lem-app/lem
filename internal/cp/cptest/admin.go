@@ -65,14 +65,18 @@ func (h *Harness) ConfigFile() string {
 	if c.TURN.Allowance > 0 {
 		turn["allowance"] = strconv.FormatInt(c.TURN.Allowance, 10)
 	}
-	raw, err := json.Marshal(map[string]any{
+	file := map[string]any{
 		"public_origin": c.PublicOrigin, "origin_suffix": c.OriginSuffix, "database_path": c.DatabasePath,
 		"permit_key_file": c.PermitKeyFile, "signup": c.SignUp, "trust_proxy_headers": c.TrustProxyHeaders,
 		"session": map[string]string{"idle": c.SessionIdle.String(), "absolute": c.SessionAbsolute.String(),
 			"reauth_window": c.ReauthWindow.String()},
 		"turn":    turn,
 		"issuers": issuers,
-	})
+	}
+	if c.Plans != nil {
+		file["plans"] = c.Plans
+	}
+	raw, err := json.Marshal(file)
 	if err != nil {
 		h.T.Fatal(err)
 	}

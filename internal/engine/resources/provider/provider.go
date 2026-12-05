@@ -141,10 +141,24 @@ type TerminalHistory interface {
 // be watched soundly; CopiesSupported says so beforehand (cached).
 // PaneVisible reports whether pane is one the terminal's viewers see: in
 // the session's current window, and not hidden by another pane's zoom.
+//
+// A watch reads the panes' output only around a user's input (CopyInput):
+// started, if not nil, is called once the watch runs, with what the
+// caller tells of each input.
 type TerminalCopies interface {
 	CopiesSupported(ctx context.Context) bool
-	WatchCopies(ctx context.Context, id string, emit func(pane string, b64 []byte)) error
+	WatchCopies(ctx context.Context, id string, started func(CopyInput), emit func(pane string, b64 []byte)) error
 	PaneVisible(ctx context.Context, id, pane string) (bool, error)
+}
+
+// CopyInput is a running watch's ear for a user's input to its terminal.
+// Input is called as the input goes to the terminal, before it is written:
+// it returns once the panes' output from then on is read (or after a short
+// bound), and keeps it read for a while after the last input. The frame
+// takes a program's copy only moments after the user's input in it, so
+// outside that while the watch costs the multiplexer next to nothing.
+type CopyInput interface {
+	Input()
 }
 
 // ErrCopiesUnsupported: the terminal's multiplexer cannot be watched for

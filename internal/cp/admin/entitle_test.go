@@ -17,6 +17,9 @@ package admin_test
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +28,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/entitlements"
+	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
@@ -34,14 +38,19 @@ import (
 // and refuses everything else without writing.
 func TestEntitle(t *testing.T) {
 	ctx := context.Background()
-	h := cptest.New(t)
+	// The hosted deployment's plans block: the free plan is ADR-0011
+	// §10.1's figures.
+	h := cptest.New(t, cptest.WithPlans(entitlements.FreePlan(0).PlanValues()))
 	a := h.NewBrowser()
 	a.Login("idp", cptest.Alice.Subject)
 	alice := userOf(t, a)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Bob.Subject)
 	bob := userOf(t, b)
-	lookup := entitlements.New(h.Core.DB, h.Core.Config)
+	lookup, err := entitlements.New(h.Core.DB, h.Core.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	out := h.MustAdmin("entitle", alice)
 	for _, want := range []string{"plan free", "publications", "3", "relay", "unlimited",
@@ -156,6 +165,87 @@ func TestEntitle(t *testing.T) {
 		h.MustAdmin("entitle", alice, c[0], "--note", "trail")
 		if all := audits(t, h, audit.EntitlementSet); all[len(all)-1].Reason != c[1] {
 			t.Fatalf("%s audited as %q, want %q", c[0], all[len(all)-1].Reason, c[1])
+		}
+	}
+}
+
+// Without a plans block (a self-hosted deployment) `entitle` shows sharing
+// and publishing unlimited and says why; a plans block the release cannot
+// apply stops every admin command, as it stops the server.
+func TestEntitlePlans(t *testing.T) {
+	h := cptest.New(t)
+	a := h.NewBrowser()
+	a.Login("idp", cptest.Alice.Subject)
+	alice := userOf(t, a)
+	out := h.MustAdmin("entitle", alice)
+	if !strings.Contains(out, "configures no plans") || !regexp.MustCompile(`(?m)^publications +unlimited `).MatchString(out) {
+		t.Fatalf("no plans:\n%s", out)
+	}
+	bad := entitlements.FreePlan(0).PlanValues()
+	bad["relay"] = "7GB"
+	h.Core.Config.Plans = map[string]map[string]string{"free": bad}
+	if err := os.Remove(h.ConfigFile()); err != nil { // written once: write it again with the block
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"entitle", alice}, {"list"}, {"reports"}} {
+		if code, _, errb := h.Admin(args...); code != admin.ExitError || !strings.Contains(errb, "turn.allowance") {
+			t.Errorf("SECURE: admin %q ran under a refused plans block: %d %s", args, code, errb)
+		}
+	}
+	cfg := *h.Core.Config
+	cfg.DatabasePath = t.TempDir() + "/other.db"
+	if _, err := server.Open(context.Background(), &cfg, server.Options{}); err == nil ||
+		!strings.Contains(err.Error(), "turn.allowance") {
+		t.Fatalf("SECURE: the server started under a refused plans block: %v", err)
+	}
+}
+
+// `admin reports --since --limit`: the newest <n> since <when>, printed
+// oldest first, with a line saying when some were left out; bad flags are
+// usage errors.
+func TestReportsSinceLimit(t *testing.T) {
+	ctx := context.Background()
+	h := cptest.New(t)
+	now := h.Clock.Now()
+	for i := 0; i < 5; i++ { // rpt_0 ten days ago ... rpt_4 six days ago
+		if err := h.Core.DB.AddReport(ctx, store.Report{ID: fmt.Sprintf("rpt_%d", i),
+			CreatedAt: now.Add(-time.Duration(10-i) * 24 * time.Hour), SubjectGrantID: "shr_1", Reason: "spam"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	order := func(out string) string {
+		var ids []string
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "rpt_") {
+				ids = append(ids, strings.Fields(l)[0])
+			}
+		}
+		return strings.Join(ids, " ")
+	}
+	for _, c := range []struct {
+		args []string
+		ids  string
+		tail string
+	}{
+		{nil, "rpt_0 rpt_1 rpt_2 rpt_3 rpt_4", "5 reports"},
+		{[]string{"--limit", "2"}, "rpt_3 rpt_4", "the newest 2 of 5"},
+		{[]string{"--since", "8d"}, "rpt_2 rpt_3 rpt_4", "3 reports"},
+		{[]string{"--since", "8d", "--limit", "1"}, "rpt_4", "the newest 1 of 3"},
+		{[]string{"--limit", "1", "--since", now.Add(-7 * 24 * time.Hour).Format(time.RFC3339)}, "rpt_4", "the newest 1 of 2"},
+		{[]string{"--since", "1d"}, "", "no reports"},
+	} {
+		out := h.MustAdmin(append([]string{"reports"}, c.args...)...)
+		if order(out) != c.ids || !strings.Contains(out, c.tail) {
+			t.Errorf("reports %q: %q\n%s", c.args, order(out), out)
+		}
+	}
+	for _, args := range [][]string{
+		{"reports", "--since"}, {"reports", "--limit", "0"}, {"reports", "--limit", "1001"}, {"reports", "--limit", "x"},
+		{"reports", "--limit", "+5"}, {"reports", "--since", "yesterday"}, {"reports", "--since", "-1d"},
+		{"reports", "--since", "7h"}, {"reports", "--until", "7d"}, {"reports", "--limit", "1", "--limit", "2"},
+	} {
+		if code, _, _ := h.Admin(args...); code != admin.ExitUsage {
+			t.Errorf("admin %q: exit %d, want %d", args, code, admin.ExitUsage)
 		}
 	}
 }

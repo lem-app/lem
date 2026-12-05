@@ -426,6 +426,28 @@
       }
     ]
   },
+  "term-touch-paste-read": {
+    "control": "ADR-0003 §9.1: the touch bar's Paste reads no clipboard (no read API, no execCommand paste): the paste is the system's, a paste event",
+    "spec": "the touch paste reads no clipboard",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        pasteField.focus({ preventScroll: true });\n",
+        "replace": "        pasteField.focus({ preventScroll: true });\n        navigator.clipboard?.readText().then((t) => term.paste(cleanPaste(t)), () => {});\n"
+      }
+    ]
+  },
+  "term-touch-paste-exec": {
+    "control": "ADR-0003 §9.1: the touch bar's Paste starts no paste of its own (execCommand('paste'), which asks WebKit for the clipboard)",
+    "spec": "the touch paste reads no clipboard",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        pasteField.focus({ preventScroll: true });\n",
+        "replace": "        pasteField.focus({ preventScroll: true });\n        document.execCommand('paste');\n"
+      }
+    ]
+  },
   "sw-sandbox-form-action": {
     "control": "ADR-0003 §6.2 / O-21 (review 1): a document the app sandboxes without allow-same-origin submits no form (Firefox trims its referrer to the bare origin, which the referrer rule cannot refuse)",
     "spec": "O-21",

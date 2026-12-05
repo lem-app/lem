@@ -84,6 +84,9 @@ type Stream struct {
 	view bool
 	// cols, rows: the PTY's size at open (Size).
 	cols, rows uint16
+	// input is told of each input before it is written (SetInput), or nil.
+	// Never called for a view attachment: Write returns first.
+	input func(p []byte)
 
 	closeOnce sync.Once
 }
@@ -143,6 +146,9 @@ func (st *Stream) Write(p []byte) (int, error) {
 	if st.view {
 		return len(p), nil // dropped: a view attachment types nothing
 	}
+	if st.input != nil {
+		st.input(p)
+	}
 	frame := make([]byte, 1+len(p))
 	frame[0] = tagStdin
 	copy(frame[1:], p)
@@ -162,6 +168,11 @@ func (st *Stream) Scroll(lines int) {
 	}
 	st.scroll(lines)
 }
+
+// SetInput sets what Write tells of each input before writing it (the
+// program-copy watch's CopyInput). Called once, before the stream is
+// handed out.
+func (st *Stream) SetInput(f func(p []byte)) { st.input = f }
 
 // SetHistory sets what History does: the provider's TerminalHistory for
 // this attachment's terminal. Called once, before the stream is handed out.
