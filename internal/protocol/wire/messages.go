@@ -468,6 +468,9 @@ type ConnectionCreateRequest struct {
 	Resource  string `json:"resource"`
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
+	// ShareID names the share a guest connects under (ADR-0010 §6.4):
+	// present exactly for another user's terminal shared with the user.
+	ShareID string `json:"share_id,omitempty"`
 }
 
 type HostKey struct {
@@ -483,6 +486,125 @@ type ConnectionCreateResponse struct {
 	// Relay says why ice_servers has no relay: "exhausted" (the user's
 	// allowance is used up) or "unavailable" (the meter fails closed).
 	Relay string `json:"relay,omitempty"`
+	// Mode is a guest connection's stream mode, "view" (Can view) or
+	// "control" (Can type); absent on the owner's.
+	Mode string `json:"mode,omitempty"`
+}
+
+// ---- sharing (ADR-0010) ----
+
+// ShareView is one share as its owner or its grantee sees it (the
+// schema's share_item). Names and emails are as the CP knows them.
+type ShareView struct {
+	ID              string `json:"id"`
+	MachineID       string `json:"machine_id"`
+	MachineAlias    string `json:"machine_alias,omitempty"`
+	Resource        string `json:"resource"`
+	ResourceLabel   string `json:"resource_label,omitempty"`
+	Role            string `json:"role"`
+	State           string `json:"state"`
+	Lifetime        int64  `json:"lifetime"` // seconds
+	CreatedAt       int64  `json:"created_at"`
+	InviteExpiresAt int64  `json:"invite_expires_at"`
+	// Email is the address an invitation is bound to: the owner's view only.
+	Email           string `json:"email,omitempty"`
+	OwnerID         string `json:"owner_id"`
+	OwnerName       string `json:"owner_name"`
+	OwnerEmail      string `json:"owner_email,omitempty"`
+	OwnerProvider   string `json:"owner_provider"`
+	GranteeID       string `json:"grantee_id,omitempty"`
+	GranteeName     string `json:"grantee_name,omitempty"`
+	GranteeEmail    string `json:"grantee_email,omitempty"`
+	GranteeProvider string `json:"grantee_provider,omitempty"`
+	GranteeSince    *int64 `json:"grantee_since,omitempty"`
+	NotAfter        *int64 `json:"not_after,omitempty"`
+	EndedAt         *int64 `json:"ended_at,omitempty"`
+	EndReason       string `json:"end_reason,omitempty"`
+}
+
+// ShareCreateRequest is POST /v1/shares: the owner invites someone to a
+// terminal, by verified email or (Email empty) by link only.
+type ShareCreateRequest struct {
+	MachineID string `json:"machine_id"`
+	Resource  string `json:"resource"`
+	Role      string `json:"role"`
+	Lifetime  int64  `json:"lifetime,omitempty"` // seconds; 0: the role's default
+	Email     string `json:"email,omitempty"`
+}
+
+// ShareCreateResponse is POST /v1/shares's 201: the invitation and its
+// link token, shown this once.
+type ShareCreateResponse struct {
+	Share ShareView `json:"share"`
+	Token string    `json:"token"`
+}
+
+// ShareResponse is one share after a call that read or changed it.
+type ShareResponse struct {
+	Share ShareView `json:"share"`
+}
+
+// ShareListResponse is GET /v1/shares: the owner's sharing list.
+type ShareListResponse struct {
+	Shares []ShareView `json:"shares"`
+}
+
+// SharedListResponse is GET /v1/shared: Shared with me. InvitationsTotal
+// is how many invitations are addressed to the user's email, of which
+// Shares holds at most 20 (and at most 3 of any one owner).
+type SharedListResponse struct {
+	Shares           []ShareView `json:"shares"`
+	InvitationsTotal int64       `json:"invitations_total"`
+}
+
+// ShareConfirmRequest is POST /v1/shares/{id}/confirm: what the owner's
+// screen showed, which the share must still be (ADR-0010 §5.2): the
+// account that accepted, the role and the lifetime in seconds.
+type ShareConfirmRequest struct {
+	GranteeID string `json:"grantee_id"`
+	Role      string `json:"role"`
+	Lifetime  int64  `json:"lifetime"`
+}
+
+// ShareRevokeRequest is the empty body of POST /v1/shares/{id}/revoke.
+type ShareRevokeRequest struct{}
+
+// ShareLeaveRequest is the empty body of POST /v1/shares/{id}/leave.
+type ShareLeaveRequest struct{}
+
+// InvitationRequest names an invitation by its link token or by its ID
+// (exactly one): POST /v1/invitations/lookup, accept, decline.
+type InvitationRequest struct {
+	Token   string `json:"token,omitempty"`
+	ShareID string `json:"share_id,omitempty"`
+}
+
+// PresenceItem is one attachment to a terminal: who, and how. UserID and
+// Name are absent for an attachment the CP cannot name: a user who is
+// neither the owner nor the grantee of an active share of that terminal.
+type PresenceItem struct {
+	Resource string `json:"resource"`
+	UserID   string `json:"user_id,omitempty"`
+	Mode     string `json:"mode"`
+	Name     string `json:"name,omitempty"`
+}
+
+// PresenceResponse is who is attached to a machine's terminals now.
+type PresenceResponse struct {
+	Online     bool           `json:"online"`
+	AttachedBy []PresenceItem `json:"attached_by"`
+}
+
+// ReportCreateRequest is POST /v1/reports: a party to a share reports it.
+type ReportCreateRequest struct {
+	ShareID string `json:"share_id"`
+	Reason  string `json:"reason"`
+	Text    string `json:"text,omitempty"`
+}
+
+// ReportCreateResponse is POST /v1/reports's 201: the stored report's ID.
+type ReportCreateResponse struct {
+	ID string `json:"id"`
 }
 
 type RelayUsageResponse struct {
@@ -537,6 +659,9 @@ type MeResponse struct {
 	// (vX.Y.Z), whose engine is therefore released: the dashboard compares
 	// machines' engine versions with it. Absent for any other build.
 	LatestEngineVersion string `json:"latest_engine_version,omitempty"`
+	// Sharing is true when sharing between users is on (ADR-0010):
+	// the sharing routes exist. Absent when it is off.
+	Sharing bool `json:"sharing,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
@@ -672,6 +797,13 @@ type Problem struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Code   string `json:"code"`
+	// Contact is the deployment's abuse mailbox, on a report a limit
+	// turned away only (POST /v1/reports, rate_limited).
+	Contact string `json:"contact,omitempty"`
+	// Limit names which limit a limit_reached refusal hit (the
+	// entitlements' key, or guest_connections_per_person); absent on
+	// every other problem.
+	Limit string `json:"limit,omitempty"`
 }
 
 // ---- frame postMessage (dashboard <-> resource frame) ----

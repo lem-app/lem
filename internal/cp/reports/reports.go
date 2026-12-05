@@ -21,7 +21,8 @@
 //   - it is a valid report (store.Report.Validate);
 //   - its reporter (a user) and its source network are within their
 //     hourly limits;
-//   - the grant it names, if any, exists (Options.GrantExists);
+//   - the grant it names, if any, exists and the reporter is a party to
+//     it (Options.GrantExists);
 //   - its subjects (the user and the grant it names) are within their
 //     daily limit, and the deployment within its daily cap;
 //   - a csam report is refused by neither of those, nor by any limit
@@ -119,9 +120,17 @@ const (
 // network's, a subject's or the daily cap. Nothing was stored.
 var ErrLimited = errors.New("reports: limited")
 
-// ErrNoSuchGrant is a report naming a grant that does not exist. Nothing
-// was stored.
+// ErrNoSuchGrant is a report naming a grant that does not exist, or one
+// the reporter is not a party to: the two are one refusal, so that a
+// report cannot probe for grants. Nothing was stored.
 var ErrNoSuchGrant = errors.New("reports: no such grant")
+
+// GrantCheck reports whether a grant (a share or a publication) with this
+// ID exists and the reporter (a user ID, "" for an anonymous visitor) may
+// report it: for a share, its owner, its grantee, or the invitee it is
+// addressed to (store.DB.ShareReportable). false for any other reporter,
+// exactly as for a grant that does not exist.
+type GrantCheck func(ctx context.Context, grantID, reporterUserID string) (bool, error)
 
 // Refused is every error Submit returns: the reason (ErrLimited,
 // ErrNoSuchGrant, store.ErrBadReport, or the database's error), which
@@ -149,10 +158,10 @@ type Options struct {
 	// AbuseContact is the deployment's abuse mailbox (config
 	// abuse_contact), named by every refusal.
 	AbuseContact string
-	// GrantExists reports whether a grant (a share or a publication) with
-	// this ID exists. nil: any report naming a grant is refused
-	// (ErrNoSuchGrant), since there is nothing it could name.
-	GrantExists func(ctx context.Context, grantID string) (bool, error)
+	// GrantExists checks a grant the report names. nil: any report naming
+	// a grant is refused (ErrNoSuchGrant), since there is nothing it could
+	// name (a control plane without sharing).
+	GrantExists GrantCheck
 }
 
 // Submission is one report as a caller files it.
@@ -169,7 +178,7 @@ type Submission struct {
 type Intake struct {
 	db          *store.DB
 	now         func() time.Time
-	grantExists func(ctx context.Context, grantID string) (bool, error)
+	grantExists GrantCheck
 	contact     string
 
 	reporter     *ratelimit.Window // user:<id>
@@ -247,7 +256,7 @@ func (in *Intake) Submit(ctx context.Context, s Submission) (string, error) {
 func (in *Intake) submit(ctx context.Context, s Submission) (string, error) {
 	now := in.now()
 	r := store.Report{
-		ID: token.NewID(reportIDPrefix, now), CreatedAt: now, ReporterUserID: s.ReporterUserID,
+		ID: reportIDPrefix + token.ULID(now), CreatedAt: now, ReporterUserID: s.ReporterUserID,
 		SubjectUserID: s.SubjectUserID, SubjectGrantID: s.SubjectGrantID, Reason: s.Reason, Text: s.Text,
 	}
 	if err := r.Validate(); err != nil {
@@ -273,7 +282,7 @@ func (in *Intake) submit(ctx context.Context, s Submission) (string, error) {
 		if in.grantExists == nil {
 			return "", ErrNoSuchGrant
 		}
-		ok, err := in.grantExists(ctx, s.SubjectGrantID)
+		ok, err := in.grantExists(ctx, s.SubjectGrantID, s.ReporterUserID)
 		if err != nil {
 			return "", err
 		}

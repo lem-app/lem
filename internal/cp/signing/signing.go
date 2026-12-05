@@ -62,6 +62,9 @@ type Service interface {
 	// IssueConnection mints a connection permit for an allowed
 	// authz.MachineConnect decision (issue.go).
 	IssueConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
+	// IssueGuestConnection mints a guest permit for an allowed
+	// authz.ShareConnect decision (ADR-0010 §6.2).
+	IssueGuestConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
 	// IssueOperation mints an operation permit for an allowed
 	// authz.MachineOperate decision.
 	IssueOperation(ctx context.Context, p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error)

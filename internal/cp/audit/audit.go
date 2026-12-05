@@ -87,11 +87,45 @@ const (
 	// A report stored: its reporter, if a user, is ActorID; its category
 	// the Reason. Its text never reaches the audit table.
 	ReportReceived Type = "report.received" // ADR-0010 §9, ADR-0011 §12.3
+	// The operator placed or lifted a legal hold on a report (`admin
+	// hold-report`, ADR-0011 §12.5), in the transaction that changes it:
+	// Reason "on=<report id>" or "off=<report id>". No actor: the operator
+	// is not a Lem user.
+	ReportHeld Type = "report.held"
 	// The operator read account data on the admin dashboard (ADR-0012,
 	// docs/design/admin.md §7): Reason is the view, the subject is in its
 	// usual column (a user's tenant, a machine, an enrollment, an entry).
 	// No actor: the operator is not a Lem user.
 	AdminViewed Type = "admin.viewed"
+
+	// ADR-0010 §8.5: a share's lifecycle, one event per state change, in
+	// the transaction that makes it (internal/cp/store). Each names the
+	// grant (GrantID), its resource (ResourceID), its machine and the
+	// owner's tenant, and the grantee (GranteeID) once there is one. The
+	// actor is whoever acted (the owner, the grantee or invitee), none for
+	// what the control plane did on its own (expiry, a machine removed).
+	// Reason is the role for invited and granted, the end reason for
+	// ended (resource_gone, machine_removed, lost_on_machine, ...), the
+	// state reached for expired (invite_expired, expired), and why for a
+	// revocation or cancellation the CP made (grantee_disabled).
+	ShareInvited   Type = "share.invited"
+	ShareAccepted  Type = "share.accepted"
+	ShareDeclined  Type = "share.declined"
+	ShareCancelled Type = "share.cancelled"
+	ShareGranted   Type = "share.granted"
+	ShareRevoked   Type = "share.revoked"
+	ShareLeft      Type = "share.left"
+	ShareExpired   Type = "share.expired"
+	ShareEnded     Type = "share.ended"
+	// A grantee's connection under a share: the grantee is the actor.
+	ShareConnected Type = "share.connected"
+	// Refused invitation attempts (a link or ID that resolves nothing, an
+	// invitation for someone else), at most two per user per
+	// InvitationFailureWindow: the window's first, and the one that
+	// reaches the limit. The user is the actor; Reason is the refusal and
+	// the count in the window so far, "not_found=1",
+	// "invitation_mismatch=10".
+	ShareInvitationRefused Type = "share.invitation_refused"
 )
 
 // MaxSignUpRefusals is how many signup.refused events the store keeps: any
@@ -108,7 +142,10 @@ var known = map[Type]bool{
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
 	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
 	UserDisabled: true, UserEnabled: true, EpochRaised: true, NoticesAcknowledged: true,
-	EntitlementSet: true, ReportReceived: true, AdminViewed: true,
+	EntitlementSet: true, ReportReceived: true, ReportHeld: true, AdminViewed: true,
+	ShareInvited: true, ShareAccepted: true, ShareDeclined: true, ShareCancelled: true, ShareGranted: true,
+	ShareRevoked: true, ShareLeft: true, ShareExpired: true, ShareEnded: true, ShareConnected: true,
+	ShareInvitationRefused: true,
 }
 
 // Known reports whether t is one of the closed set of types.
@@ -142,6 +179,11 @@ type Event struct {
 	// the one a rename replaced. Wire labels, never other text.
 	Alias         string
 	PreviousAlias string
+	// The share events' grant (shr_…), its grantee's user ID and its
+	// resource (trm_…): identifiers, as the other IDs.
+	GrantID    string
+	GranteeID  string
+	ResourceID string
 }
 
 var (
@@ -161,6 +203,7 @@ func (e Event) Validate() error {
 	for name, v := range map[string]string{
 		"actor": e.ActorID, "tenant": e.TenantID, "machine": e.MachineID,
 		"enrollment": e.Enrollment, "sid": e.SessionSID, "kid": e.KID, "entry": e.Entry,
+		"grant": e.GrantID, "grantee": e.GranteeID, "resource": e.ResourceID,
 	} {
 		if v != "" && !idRE.MatchString(v) {
 			return fmt.Errorf("audit: %s is not an identifier", name)

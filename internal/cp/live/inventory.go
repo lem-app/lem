@@ -91,8 +91,10 @@ func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items 
 	return items, unknown, true, nil
 }
 
-// intake stores a snapshot and acknowledges its seq. The ack carries seq
-// and nothing else (ADR-0004 §6.3: inventory flows one way).
+// intake stores a snapshot, reconciles a version-2 engine's grants with
+// the control plane's shares (ADR-0010 §6.4), and acknowledges its seq.
+// The ack carries seq and nothing else (ADR-0004 §6.3: inventory flows
+// one way).
 func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot) {
 	var prev *store.Inventory
 	inv, err := h.db.InventoryOf(ctx, a.machineID)
@@ -121,6 +123,7 @@ func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.Inventory
 			return
 		}
 	}
+	h.reconcile(ctx, a, snap, fresh)
 	a.p.send(&wire.InventoryAck{Envelope: env(), Seq: snap.Seq})
 }
 
@@ -130,15 +133,8 @@ func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.Inventory
 // that cannot be read is an error, not an absence: the dashboard takes a
 // not_found for a resent stop or delete as a sign the resource is gone.
 func (h *Hub) resourceKind(ctx context.Context, machineID, resourceID string) (string, error) {
-	inv, err := h.db.InventoryOf(ctx, machineID)
-	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
-	}
+	items, err := h.inventoryItems(ctx, machineID)
 	if err != nil {
-		return "", err
-	}
-	var items []wire.InventoryItem
-	if err := json.Unmarshal(inv.Resources, &items); err != nil {
 		return "", err
 	}
 	for _, it := range items {
@@ -147,4 +143,21 @@ func (h *Hub) resourceKind(ctx context.Context, machineID, resourceID string) (s
 		}
 	}
 	return "", nil
+}
+
+// inventoryItems is the machine's stored view (none before its first
+// snapshot).
+func (h *Hub) inventoryItems(ctx context.Context, machineID string) ([]wire.InventoryItem, error) {
+	inv, err := h.db.InventoryOf(ctx, machineID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var items []wire.InventoryItem
+	if err := json.Unmarshal(inv.Resources, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

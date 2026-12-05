@@ -15,6 +15,7 @@
     "secret_file": "/run/secrets/lem-turn-secret",
     "ttl": "10m"
   },
+  "sharing": {"enabled": false},
   "plans": {
     "free": {
       "invitations_per_day": 20,

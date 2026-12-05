@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -278,9 +279,13 @@ func (c *run) reports(ctx context.Context, args []string) error {
 		return s
 	}
 	for _, r := range rs {
-		fmt.Fprintf(c.out, "%s  %s  %s  reporter %s  subject user %s  grant %s\n", printable(r.ID),
+		held := ""
+		if r.Held {
+			held = "  held"
+		}
+		fmt.Fprintf(c.out, "%s  %s  %s  reporter %s  subject user %s  grant %s%s\n", printable(r.ID),
 			r.CreatedAt.Format(time.RFC3339), printable(r.Reason), or(printable(r.ReporterUserID), "anonymous"),
-			or(printable(r.SubjectUserID), "-"), or(printable(r.SubjectGrantID), "-"))
+			or(printable(r.SubjectUserID), "-"), or(printable(r.SubjectGrantID), "-"), held)
 		if t := printable(r.Text); t != "" {
 			fmt.Fprintf(c.out, "  %s\n", t)
 		}
@@ -290,5 +295,38 @@ func (c *run) reports(ctx context.Context, args []string) error {
 		return nil
 	}
 	fmt.Fprintf(c.out, "\n%d reports\n", len(rs))
+	return nil
+}
+
+var reportIDRE = regexp.MustCompile(store.ReportIDPattern)
+
+// holdReport places or lifts the operator's legal hold on a report
+// (ADR-0011 §12.5): `hold-report <report-id> on|off`. A held report is
+// never pruned; `reports` marks it held.
+func (c *run) holdReport(ctx context.Context, args []string) error {
+	id, v := args[0], args[1]
+	if !reportIDRE.MatchString(id) {
+		return usagef("hold-report: %q is not a report id (rpt and 26 letters and digits, as reports lists it)", printable(id))
+	}
+	if v != "on" && v != "off" {
+		return usagef("hold-report %s: on or off, not %q", id, printable(v))
+	}
+	changed, err := c.db.SetReportHold(ctx, id, v == "on", c.now)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("no report %s", id)
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case !changed && v == "on":
+		fmt.Fprintf(c.out, "report %s was already held\n", id)
+	case !changed:
+		fmt.Fprintf(c.out, "report %s was not held\n", id)
+	case v == "on":
+		fmt.Fprintf(c.out, "report %s held: it is never pruned until the hold is lifted\n", id)
+	default:
+		fmt.Fprintf(c.out, "report %s: hold lifted\n", id)
+	}
 	return nil
 }

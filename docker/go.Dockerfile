@@ -65,6 +65,9 @@ COPY --chown=lem:lem install.sh ./install.sh
 # DarwinReleased (internal/release/cmd/lem-release, with install.sh;
 # TestDarwinGateOwnersAgree).
 COPY --chown=lem:lem scripts/release/package.sh ./scripts/release/package.sh
+# lem-render, whose two plans blocks (LEM_PLANS free and unlimited) a test
+# ties to lem-control's figures (internal/cp/entitlements, TestBundlePlans).
+COPY --chown=lem:lem deploy/bin/lem-render ./deploy/bin/lem-render
 # lem-release.pub, the release key's public file, which the binary must pin
 # alone, and README.md, which must show the same key (internal/release,
 # TestProductionBuildPinsNoTestKey).

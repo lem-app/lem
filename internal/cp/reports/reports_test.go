@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,8 +43,8 @@ func (c *clock) add(d time.Duration) { c.t = c.t.Add(d) }
 // net is the i-th distinct /24.
 func net(i int) string { return fmt.Sprintf("10.%d.%d.0/24", i/256, i%256) }
 
-func grants(ids ...string) func(context.Context, string) (bool, error) {
-	return func(_ context.Context, id string) (bool, error) {
+func grants(ids ...string) reports.GrantCheck {
+	return func(_ context.Context, id, _ string) (bool, error) {
 		for _, x := range ids {
 			if x == id {
 				return true, nil
@@ -53,9 +54,9 @@ func grants(ids ...string) func(context.Context, string) (bool, error) {
 	}
 }
 
-func anyGrant(context.Context, string) (bool, error) { return true, nil }
+func anyGrant(context.Context, string, string) (bool, error) { return true, nil }
 
-func setup(t *testing.T, exists func(context.Context, string) (bool, error)) (*reports.Intake, *store.DB, *clock) {
+func setup(t *testing.T, exists reports.GrantCheck) (*reports.Intake, *store.DB, *clock) {
 	t.Helper()
 	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "cp.db"))
 	if err != nil {
@@ -93,14 +94,15 @@ func logs(t *testing.T) *bytes.Buffer {
 	return &b
 }
 
-// A report within the limits is stored with an rpt_ ID and audited
+// A report within the limits is stored with an rpt ID (letters and
+// digits only: rpt and a ULID) and audited
 // (report.received, the reporter as actor), its text as given.
 func TestSubmitStores(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, grants("shr_1"))
 	id, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: "203.0.113.0/24",
 		SubjectUserID: "u_B", SubjectGrantID: "shr_1", Reason: "spam", Text: "unwanted"})
-	if err != nil || !strings.HasPrefix(id, "rpt_") {
+	if err != nil || !regexp.MustCompile(store.ReportIDPattern).MatchString(id) {
 		t.Fatalf("submit: %q %v", id, err)
 	}
 	rs, _ := db.Reports(ctx)
@@ -329,7 +331,7 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 // stop), and a signed-in reporter's are held by its own limit.
 func TestNetworkTableBounded(t *testing.T) {
 	ctx := context.Background()
-	in, db, c := setup(t, func(_ context.Context, id string) (bool, error) { return strings.HasPrefix(id, "shr_ok"), nil })
+	in, db, c := setup(t, func(_ context.Context, id, _ string) (bool, error) { return strings.HasPrefix(id, "shr_ok"), nil })
 	mine := "2001:db8:ffff::/48"
 	for i := 0; i < reports.PerNetwork; i++ { // no such grant: refused, but the network is charged
 		if _, err := in.Submit(ctx, reports.Submission{Network: mine, SubjectGrantID: "shr_x", Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
@@ -430,12 +432,34 @@ func TestGrantMustExist(t *testing.T) {
 		t.Fatalf("a user report without GrantExists: %v", err)
 	}
 	boom := errors.New("boom")
-	failing, _, _ := setup(t, func(context.Context, string) (bool, error) { return false, boom })
+	failing, _, _ := setup(t, func(context.Context, string, string) (bool, error) { return false, boom })
 	if _, err := failing.Submit(ctx, reports.Submission{Network: net(1), SubjectGrantID: "shr_real", Reason: "spam"}); !errors.Is(err, boom) {
 		t.Fatalf("a lookup error: %v", err)
 	}
 	if stored(t, db) != 1 || stored(t, db2) != 1 {
 		t.Fatal("SECURE: a refused report was stored")
+	}
+}
+
+// SECURE: the grant check is asked about the reporter, and a grant the
+// reporter is not a party to is refused as one that does not exist.
+func TestGrantCheckNamesReporter(t *testing.T) {
+	ctx := context.Background()
+	var asked []string
+	in, db, _ := setup(t, func(_ context.Context, id, reporter string) (bool, error) {
+		asked = append(asked, id+"/"+reporter)
+		return id == "shr_real" && reporter == "u_A", nil
+	})
+	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_B", Network: net(1), SubjectGrantID: "shr_real",
+		Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
+		t.Fatalf("SECURE: a grant the reporter is not a party to: %v", err)
+	}
+	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(2), SubjectGrantID: "shr_real",
+		Reason: "spam"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(asked, " ") != "shr_real/u_B shr_real/u_A" || stored(t, db) != 1 {
+		t.Fatalf("asked %q, stored %d", asked, stored(t, db))
 	}
 }
 

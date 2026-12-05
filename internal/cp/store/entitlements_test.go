@@ -59,7 +59,7 @@ func TestMigration13OnVersion12(t *testing.T) {
 	old.Close()
 
 	db := open(t, path)
-	if v, err := db.SchemaVersion(ctx); err != nil || v != 13 {
+	if v, err := db.SchemaVersion(ctx); err != nil || v != len(steps) {
 		t.Fatalf("version %d %v", v, err)
 	}
 	for _, id := range []string{"u_1", "u_2"} {
@@ -184,10 +184,10 @@ func TestReportsStore(t *testing.T) {
 	entUser(t, db, "u_B")
 	at := time.Unix(5000, 0).UTC()
 	good := []store.Report{
-		{ID: "rpt_1", CreatedAt: at, ReporterUserID: "u_A", SubjectUserID: "u_B", Reason: "phishing",
+		{ID: "rpt00000000000000000000000001", CreatedAt: at, ReporterUserID: "u_A", SubjectUserID: "u_B", Reason: "phishing",
 			Text: "line one\nline two: \x1b[31mred\x1b[0m"},
-		{ID: "rpt_2", CreatedAt: at.Add(time.Second), SubjectGrantID: "shr_01JDX5Q0Z8K3M4N5P6R7S8T9T1", Reason: "csam"},
-		{ID: "rpt_3", CreatedAt: at.Add(2 * time.Second), ReporterUserID: "u_B", SubjectUserID: "u_A",
+		{ID: "rpt00000000000000000000000002", CreatedAt: at.Add(time.Second), SubjectGrantID: "shr_01JDX5Q0Z8K3M4N5P6R7S8T9T1", Reason: "csam"},
+		{ID: "rpt00000000000000000000000003", CreatedAt: at.Add(2 * time.Second), ReporterUserID: "u_B", SubjectUserID: "u_A",
 			SubjectGrantID: "shr_X", Reason: "other", Text: strings.Repeat("é", store.MaxReportText/2)},
 	}
 	for _, r := range good {
@@ -196,13 +196,17 @@ func TestReportsStore(t *testing.T) {
 		}
 	}
 	bad := []store.Report{
-		{ID: "rpt_x", CreatedAt: at, SubjectUserID: "u_B", Reason: "rude"},
-		{ID: "rpt_x", CreatedAt: at, Reason: "other"},
+		{ID: "rpt00000000000000000000000090", CreatedAt: at, SubjectUserID: "u_B", Reason: "rude"},
+		{ID: "rpt00000000000000000000000090", CreatedAt: at, Reason: "other"},
 		{ID: "", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
-		{ID: "rpt_x", SubjectUserID: "u_B", Reason: "other"},
-		{ID: "rpt_x", CreatedAt: at, SubjectGrantID: "shr x", Reason: "other"},
-		{ID: "rpt_x", CreatedAt: at, SubjectUserID: "u_B", Reason: "other", Text: strings.Repeat("a", store.MaxReportText+1)},
-		{ID: "rpt_x", CreatedAt: at, SubjectUserID: "u_B", Reason: "other", Text: "\xff"},
+		{ID: "rpt_01JDX5Q0Z8K3M4N5P6R7S8T9T1", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
+		{ID: "rpt01jdx5q0z8k3m4n5p6r7s8t9t1", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
+		{ID: "rpt01JDX5Q0Z8K3M4N5P6R7S8T9TU", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
+		{ID: "rpt01JDX5Q0Z8K3M4N5P6R7S8T9T", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
+		{ID: "rpt00000000000000000000000090", SubjectUserID: "u_B", Reason: "other"},
+		{ID: "rpt00000000000000000000000090", CreatedAt: at, SubjectGrantID: "shr x", Reason: "other"},
+		{ID: "rpt00000000000000000000000090", CreatedAt: at, SubjectUserID: "u_B", Reason: "other", Text: strings.Repeat("a", store.MaxReportText+1)},
+		{ID: "rpt00000000000000000000000090", CreatedAt: at, SubjectUserID: "u_B", Reason: "other", Text: "\xff"},
 	}
 	for _, r := range bad {
 		if err := db.AddReport(ctx, r); !errors.Is(err, store.ErrBadReport) {
@@ -212,9 +216,9 @@ func TestReportsStore(t *testing.T) {
 	// The database refuses what names a user it does not have, and a
 	// second report with an ID already used.
 	for _, r := range []store.Report{
-		{ID: "rpt_y", CreatedAt: at, ReporterUserID: "u_nobody", SubjectUserID: "u_B", Reason: "other"},
-		{ID: "rpt_y", CreatedAt: at, SubjectUserID: "u_nobody", Reason: "other"},
-		{ID: "rpt_1", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
+		{ID: "rpt00000000000000000000000091", CreatedAt: at, ReporterUserID: "u_nobody", SubjectUserID: "u_B", Reason: "other"},
+		{ID: "rpt00000000000000000000000091", CreatedAt: at, SubjectUserID: "u_nobody", Reason: "other"},
+		{ID: "rpt00000000000000000000000001", CreatedAt: at, SubjectUserID: "u_B", Reason: "other"},
 	} {
 		if err := db.AddReport(ctx, r); err == nil {
 			t.Errorf("%+v was stored", r)
