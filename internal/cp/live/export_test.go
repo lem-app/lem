@@ -49,6 +49,11 @@ func (h *Hub) Conns() int {
 	return len(h.conns)
 }
 
+// BeforeAttach runs f in each engine handshake between its hello_ack and
+// its attach, where a slow database write or a descheduled handler would
+// hold it.
+func (h *Hub) BeforeAttach(f func()) { h.beforeAttach.Store(&f) }
+
 // SlowUpgrades holds each signaling socket for d between its upgrade and
 // its handler serving it, as a busy control plane might.
 func (h *Hub) SlowUpgrades(d time.Duration) {

@@ -57,6 +57,10 @@ type engineSession struct {
 	tenantID   string
 	keyVersion uint32
 	msgs       *ratelimit.Window
+	// seq orders the hub's sessions by handshake: it is taken as hello_ack
+	// is queued, and of two sessions of a machine the higher is the newer
+	// (§7.2). Set before attach publishes the session, never changed.
+	seq uint64
 
 	mu       sync.Mutex
 	isRouted bool // hello_ack sent: the CP may route to it (engine notes M.1)
@@ -161,7 +165,8 @@ func fail(p *peer, err error, authCode int) error {
 // authenticate runs §7.1 steps 2-6 and the hello exchange. Each wait has
 // its own absolute deadline that pings do not extend, and the whole
 // handshake has one more (AuthTotal). On success the session is attached:
-// registered, superseding any other of the machine, and routable. Nothing
+// registered, superseding any older one of the machine, and routable; or,
+// if a newer one is attached already, superseded itself (attach). Nothing
 // before hello_ack registers it, so a session that never acks cannot
 // evict the live one (review control-live 1, S3).
 func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSession, error) {
@@ -277,27 +282,42 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	// The resource-origin configuration rides here, on the authenticated
 	// channel: the engine needs it for the Origin rule (ADR-0003 §6.2), and
 	// enrollment does not carry it (ADR-0002 implementation notes, N1).
+	// The session's place in the order is taken here, with its hello_ack,
+	// so that the newer of two sessions is the one whose handshake
+	// completed later, however long each then takes to reach attach.
+	a.seq = h.acks.Add(1)
 	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
 		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
 	p.keepalive = true // authenticated: its pings keep it open from now on
+	if f := h.beforeAttach.Load(); f != nil {
+		(*f)()
+	}
+	h.attach(ctx, a)
 	// The engine's version, display text only (the dashboard shows it).
+	// Written after attach, so a slow write does not hold the session
+	// unroutable after its hello_ack.
 	if err := h.db.RecordHello(ctx, m.ID, hello.EngineVersion, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)
 	}
-	h.attach(ctx, a)
 	return a, nil
 }
 
 // attach makes a the machine's routable session, right after its
 // hello_ack: the revocations queued while the machine had none are sent
 // first (S5), then its connections' leases are extended at once, since
-// the gap may have used most of a lease (S1). If another session of the
-// machine was live, it is pinged: an answer within the window means two
-// live engines share the key (machine.duplicate_session); either way the
-// older one is closed with 4009 and the newer kept (§7.2).
+// the gap may have used most of a lease (S1). Of two sessions of the
+// machine, the newer is the one whose hello_ack came later (seq), not
+// the one that reaches attach later: if a newer session is already
+// attached, a is the superseded one and never becomes routable. The
+// superseded session is pinged and closed with 4009 (supersede).
 func (h *Hub) attach(ctx context.Context, a *engineSession) {
 	h.mu.Lock()
 	old := h.engines[a.machineID]
+	if old != nil && old.seq > a.seq {
+		h.mu.Unlock()
+		h.supersede(ctx, a) // it takes none of the queued revocations
+		return
+	}
 	h.engines[a.machineID] = a
 	a.setRouted()
 	var ids []string
@@ -308,17 +328,26 @@ func (h *Hub) attach(ctx context.Context, a *engineSession) {
 	h.mu.Unlock()
 	h.revokePermits(a.machineID, ids)
 	h.extendLeases(ctx, a.machineID)
-	if old == nil || old.p.closed() {
+	h.supersede(ctx, old)
+}
+
+// supersede pings the older of a machine's two sessions and closes it with
+// 4009. An answer within the window means two live engines share the key
+// (machine.duplicate_session); a dead half-open socket answers nothing and
+// raises nothing (§7.2). It is called from a handler, which holds a
+// serving count itself.
+func (h *Hub) supersede(ctx context.Context, older *engineSession) {
+	if older == nil || older.p.closed() {
 		return
 	}
-	h.serving.Add(1) // from a handler, which holds a count itself
+	h.serving.Add(1)
 	go func() {
 		defer h.serving.Done()
-		if old.p.ping(h.t.DuplicatePing) {
-			h.audit(context.WithoutCancel(ctx), audit.Event{Type: audit.MachineDuplicate, MachineID: a.machineID,
-				TenantID: a.tenantID, Reason: "both_answered"})
+		if older.p.ping(h.t.DuplicatePing) {
+			h.audit(context.WithoutCancel(ctx), audit.Event{Type: audit.MachineDuplicate, MachineID: older.machineID,
+				TenantID: older.tenantID, Reason: "both_answered"})
 		}
-		old.p.close(wire.CloseSuperseded, "superseded by a newer session")
+		older.p.close(wire.CloseSuperseded, "superseded by a newer session")
 	}()
 }
 
