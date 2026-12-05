@@ -149,10 +149,19 @@ lem_load() {
     # display only (the TURN instance's LEM_BYTE_STOP_GB, as 900GB).
     LEM_ADMIN_DASHBOARD="${LEM_ADMIN_DASHBOARD:-off}"
     lem_need LEM_ADMIN_DASHBOARD '^(on|off)$' "on or off"
-    # The plans block (ADR-0011 §10.3): free unless set to none, so a
-    # lem.env that does not say leaves sharing and publishing limited.
-    LEM_PLANS="${LEM_PLANS:-free}"
-    lem_need LEM_PLANS '^(free|none)$' "free (ADR-0011's free plan) or none (sharing and publishing not limited)"
+    # Sharing between Lem users (ADR-0010): off unless on. The plans block
+    # (ADR-0011 §10.3): free (the hosted service's limits), unlimited
+    # (every limit unlimited, written out), or unset or none (no block, as
+    # before plans existed). Sharing on needs one of the two blocks, chosen
+    # explicitly: lem-control refuses sharing without a plans block too.
+    LEM_SHARING="${LEM_SHARING:-off}"
+    lem_need LEM_SHARING '^(on|off)$' "on or off"
+    LEM_PLANS="${LEM_PLANS:-}"
+    [[ "$LEM_PLANS" =~ ^(free|unlimited|none)?$ ]] ||
+      lem_die "$LEM_ENV: LEM_PLANS must be free (ADR-0011's free plan), unlimited (every limit unlimited), none or empty (no plans block)"
+    if [ "$LEM_SHARING" = on ] && [ "$LEM_PLANS" != free ] && [ "$LEM_PLANS" != unlimited ]; then
+      lem_die "$LEM_ENV: LEM_SHARING=on needs LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited (no limits, chosen on purpose)"
+    fi
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
       lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"

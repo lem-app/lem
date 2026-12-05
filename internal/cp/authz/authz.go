@@ -19,17 +19,22 @@
 // so "does not exist" and "not yours" are the same ErrNotFound and the
 // handlers answer both with the same 404 (N-25).
 //
-// The alpha rule is owner-only: an active user may act on a resource only
-// if it holds the owner role in the resource's tenant. Unknown actions, and
-// actions that do not apply to the resource's kind, are refused.
+// The owner rule: an active user may act on a resource only if it holds
+// the owner role in the resource's tenant. Unknown actions, and actions
+// that do not apply to the resource's kind, are refused. Sharing (ADR-0010
+// §6.4) adds one decision beside it, Grantee: a connection to one
+// terminal under an active share. Every machine-level action stays the
+// owner's.
 package authz
 
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
 )
 
 // Action is something a user asks to do.
@@ -46,6 +51,10 @@ const (
 	MachineOperate Action = "machine.operate"
 	MachineRemove  Action = "machine.remove"
 	MachineRename  Action = "machine.rename" // its alias, the control plane's own (not the engine's)
+	MachineShare   Action = "machine.share"  // invite someone to one of its terminals, confirm, stop sharing (ADR-0010)
+	// ShareConnect is a grantee's connection to a terminal shared with
+	// them (ADR-0010 §6.4). Only Grantee decides it; Owner refuses it.
+	ShareConnect Action = "share.connect"
 )
 
 // Kind is a resource kind the control plane stores.
@@ -73,6 +82,9 @@ func Machine(id string) Ref { return Ref{Kind: KindMachine, ID: id} }
 type Target struct {
 	Tenant  store.Tenant
 	Machine *store.Machine // set for machine refs
+	// Share is the share a Grantee decision admits (ShareConnect only):
+	// Tenant and Machine are then the owner's, never the grantee's.
+	Share *store.Share
 
 	action  Action
 	decided bool
@@ -116,6 +128,7 @@ var actions = map[Action]struct {
 	MachineOperate: {KindMachine, true},
 	MachineRemove:  {KindMachine, false}, // idempotent: removing a removed machine answers as the first time
 	MachineRename:  {KindMachine, true},  // a removed machine keeps the name it had
+	MachineShare:   {KindMachine, true},
 }
 
 // Store is what Owner reads.
@@ -177,6 +190,78 @@ func (o Owner) Authorize(ctx context.Context, p auth.Principal, action Action, r
 	t.Tenant, t.action, t.decided = tenant, action, true
 	t.userID, t.sid = user.ID, p.Session.SID
 	return t, nil
+}
+
+// GranteeStore is what Grantee reads.
+type GranteeStore interface {
+	Store
+	ShareByID(ctx context.Context, id string) (store.Share, error)
+	UserByID(ctx context.Context, id string) (store.User, error)
+}
+
+// Grantee is the sharing decision (ADR-0010 §6.4, ASVS 8.2.2, 8.3.3): the
+// principal may connect to resourceID on machineID under shareID only if
+// the share is active and unexpired at now, the principal is its grantee
+// (and not its owner), the machine and resource are the share's, the
+// machine is active and still in the owner's tenant, and the owner is
+// active and still holds the owner role there. The decision is made on
+// the grantee's own share, never on "the owner's machine is live". Any
+// failure is ErrNotFound, after the same lookups as an allowed decision
+// (N-25). The engine's own check (ADR-0010 §6.3) still follows.
+type Grantee struct{ DB GranteeStore }
+
+// Authorize returns a ShareConnect target whose Tenant and Machine are the
+// owner's and whose Share is the share; the permit issuer mints a guest
+// permit from it only (signing.IssueGuestConnection).
+func (g Grantee) Authorize(ctx context.Context, p auth.Principal, shareID, machineID, resourceID string, now time.Time) (Target, error) {
+	user := p.User
+	denied := !p.Authenticated() || !user.Active() || !protocol.ValidShareID(shareID)
+	s, err := g.DB.ShareByID(ctx, shareID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	denied = denied || s.State != store.ShareActive || s.NotAfter == nil || !now.Before(*s.NotAfter) ||
+		s.GranteeUserID == "" || s.GranteeUserID != user.ID || s.OwnerUserID == user.ID ||
+		s.MachineID != machineID || s.ResourceID != resourceID
+	// The same lookups follow whatever the share said.
+	m, err := g.DB.MachineByID(ctx, s.MachineID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	denied = denied || m.Status != "active" || m.TenantID != s.TenantID
+	tenant, err := g.DB.TenantByID(ctx, s.TenantID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	owner, err := g.DB.UserByID(ctx, s.OwnerUserID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	denied = denied || !owner.Active()
+	role, err := g.DB.Role(ctx, tenant.ID, s.OwnerUserID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	if denied || role != "owner" {
+		return Target{}, ErrNotFound
+	}
+	return Target{Tenant: tenant, Machine: &m, Share: &s, action: ShareConnect, decided: true,
+		userID: user.ID, sid: p.Session.SID}, nil
 }
 
 func notFound(err error) error {

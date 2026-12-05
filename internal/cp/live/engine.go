@@ -35,15 +35,29 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// SupportedProto is the control-channel versions this control plane speaks.
-var SupportedProto = []int{wire.Version}
+// SupportedProto is the control-channel versions this control plane speaks
+// with sharing off; SharingProto with it on (ADR-0010 §6.2: sharing is a
+// control version, not a hello capability, so with it off no engine ever
+// negotiates it and nothing of it is sent).
+var (
+	SupportedProto = []int{wire.Version}
+	SharingProto   = []int{wire.Version, wire.VersionSharing}
+)
+
+// supportedProto is the versions this hub offers.
+func (h *Hub) supportedProto() []int {
+	if h.sharing() {
+		return SharingProto
+	}
+	return SupportedProto
+}
 
 // negotiate picks the highest version both ends speak (catalogue,
 // "Versions and upgrades"); false means none (close 4003).
-func negotiate(offered []int) (int, bool) {
+func negotiate(supported, offered []int) (int, bool) {
 	best := 0
 	for _, v := range offered {
-		if slices.Contains(SupportedProto, v) && v > best {
+		if slices.Contains(supported, v) && v > best {
 			best = v
 		}
 	}
@@ -62,9 +76,33 @@ type engineSession struct {
 	// (§7.2). Set before attach publishes the session, never changed.
 	seq uint64
 
+	// proto is the version the session negotiated (set before attach,
+	// never changed): sharing's messages go only to a session at
+	// wire.VersionSharing.
+	proto int
+
 	mu       sync.Mutex
 	isRouted bool // hello_ack sent: the CP may route to it (engine notes M.1)
 	epochV   uint64
+	// reconciled: the session's first inventory snapshot was reconciled
+	// with the CP's shares (ADR-0010 §6.4). Until then no guest connection
+	// is routed to the machine.
+	reconciled bool
+}
+
+// sharing reports whether the session negotiated sharing's version.
+func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
+
+func (a *engineSession) setReconciled() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reconciled = true
+}
+
+func (a *engineSession) isReconciled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reconciled
 }
 
 func (a *engineSession) setRouted() {
@@ -272,7 +310,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if !ok || hello.MachineID != m.ID {
 		return nil, fail(p, &closeErr{wire.CloseProtocol, "expected hello for this machine"}, 0)
 	}
-	proto, ok := negotiate(hello.Proto)
+	proto, ok := negotiate(h.supportedProto(), hello.Proto)
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}
@@ -289,10 +327,15 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
 		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
 	p.proto.Store(int32(proto)) // from here on, both ends speak proto
-	p.keepalive = true          // authenticated: its pings keep it open from now on
+	a.proto = proto
+	p.keepalive = true // authenticated: its pings keep it open from now on
 	if f := h.beforeAttach.Load(); f != nil {
 		(*f)()
 	}
+	// The shares revoked while the machine was away go first, ahead of
+	// anything attach routes or extends (ADR-0010 §6.4, S-13): the session
+	// is not routable yet, so nothing else can be queued on it before them.
+	h.sendPendingGrantRevocations(ctx, a)
 	// The engine's version, display text only (the dashboard shows it).
 	// Written after attach, so a slow write does not hold the session
 	// unroutable after its hello_ack, and only by a session attach
@@ -367,6 +410,7 @@ func (h *Hub) detach(a *engineSession) {
 	h.mu.Lock()
 	if h.engines[a.machineID] == a {
 		delete(h.engines, a.machineID)
+		delete(h.presence, a.machineID)
 	}
 	var cut []*conn
 	if h.engines[a.machineID] == nil {

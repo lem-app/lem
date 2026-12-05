@@ -48,11 +48,15 @@ $one"; fi
   \"admin\": {\"socket\": \"/run/lem-admin/admin.sock\", \"ui_dir\": \"/usr/share/lem-control/admin\"$budget},"
     fi
     # The plans block (ADR-0011 §10.1, §10.3): LEM_PLANS=free sets the
-    # free plan's figures, the hosted service's; none leaves the block out,
-    # and sharing and publishing are then not limited.
+    # free plan's figures, the hosted service's; unlimited sets every
+    # limit unlimited (publication_days at the engine's longest, the two
+    # switches at their safety defaults); unset or none leaves the block
+    # out, and sharing and publishing are then not limited. Each block is
+    # tied to lem-control's plans by internal/cp/entitlements's
+    # TestBundlePlans.
     plans=""
-    if [ "$LEM_PLANS" = free ]; then
-      plans='
+    case "$LEM_PLANS" in
+      free) plans='
   "plans": {
     "free": {
       "invitations_per_day": 20, "invitations_pending": 20, "shares": 25,
@@ -61,9 +65,26 @@ $one"; fi
       "visitors_per_publication": 20, "visitors_per_engine": 50, "visitor_relay": "5GB",
       "people_per_publication": 10, "warning_page": "on", "custom_hostnames": 1, "api_access": "off"
     }
-  },'
+  },' ;;
+      unlimited) plans='
+  "plans": {
+    "free": {
+      "invitations_per_day": "unlimited", "invitations_pending": "unlimited", "shares": "unlimited",
+      "people_per_resource": "unlimited", "guest_connections": "unlimited", "publications": "unlimited",
+      "publication_creates_per_day": "unlimited", "publication_days": 90,
+      "visitors_per_publication": "unlimited", "visitors_per_engine": "unlimited", "visitor_relay": "unlimited",
+      "people_per_publication": "unlimited", "warning_page": "on", "custom_hostnames": "unlimited", "api_access": "off"
+    }
+  },' ;;
+    esac
+    # Sharing between Lem users (ADR-0010): its own line when on; nothing
+    # when off, so an existing control.json renders byte for byte as before.
+    sharing=""
+    if [ "$LEM_SHARING" = on ]; then
+      sharing='
+  "sharing": {"enabled": true},'
     fi
-    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans" \
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing" \
       lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)

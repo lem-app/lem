@@ -921,7 +921,7 @@ func (c *Config) Validate() error {
 		bad("turn ttl %s must be at most %s under an allowance (ADR-0006 Appendix C.1)", c.TURN.TTL, MaxMeteredTURNTTL)
 	}
 	if c.Sharing.Enabled && c.Plans == nil {
-		bad("sharing.enabled needs a plans block: without one every user's sharing is unlimited (ADR-0011 §10.3)")
+		bad("sharing.enabled needs a plans block, chosen on purpose: the bundle's LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited (every limit unlimited); without one every user's sharing is unlimited (ADR-0011 §10.3)")
 	}
 	if c.Plans != nil {
 		if _, ok := c.Plans[PlanFree]; !ok {

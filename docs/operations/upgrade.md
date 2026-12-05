@@ -249,8 +249,10 @@ and `resource_id` columns, and `reports.held` (every existing report gets `0`, n
 changes no existing row. As with migration 13, take the snapshot of step 2 first: **a control plane
 from before migration 14 refuses the migrated database** (`ErrNewerSchema`), so rolling back is
 restoring that snapshot, and the shares and holds made since are lost with it. Sharing stays off
-until `sharing.enabled` is set, and that needs a `plans` block ([`deploy.md`](deploy.md), "Limits
-and abuse reports"). The new command, `lem-admin hold-report`, is there too.
+until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS` `free` or
+`unlimited` ([`deploy.md`](deploy.md), "Limits and abuse reports"); `LEM_PLANS` empty writes no
+`plans` block, and the hosted deployment sets `free`. The new command, `lem-admin hold-report`, is
+there too.
 
 ## The monthly image bumps (pins.env)
 

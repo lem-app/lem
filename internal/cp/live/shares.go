@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package live
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/authz"
+	"github.com/lem-app/lem/internal/cp/signing"
+	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Sharing between Lem users, the control plane's live half (ADR-0010 §6):
+// the share.grant the owner's confirmation sends, the revocations that
+// take access back (policy.revoke grants), reconciliation with the
+// engine's own list on every inventory snapshot, the leases of guest
+// connections, and the sweep that ends what expired or lost its owner,
+// grantee or machine. The engine's list is the authority: the control
+// plane can take access away on its own, never give it.
+
+const (
+	// InvitationFailures failed invitation attempts per user in
+	// InvitationFailureWindow, and the next is refused even with the right
+	// link (ADR-0011 §10.1, S-09).
+	InvitationFailures      = 10
+	InvitationFailureWindow = 10 * time.Minute
+	// GuestTypeReauth: a grantee connects to a "Can type" terminal only
+	// with a session that signed in or stepped up this recently (ADR-0010
+	// §6.6, S-11).
+	GuestTypeReauth = 12 * time.Hour
+	// reconcileGrace: a share confirmed this recently is not marked lost
+	// when a snapshot lacks it, since the snapshot may predate its grant.
+	reconcileGrace = 10 * time.Second
+	// confirmHold: after a confirm whose result never came, the share's
+	// grant is left alone this long, so that the owner's retry (a renewal
+	// of the same grant on the engine) can still succeed.
+	confirmHold = 2 * time.Minute
+)
+
+// hold protects a share's grant from reconciliation until until.
+func (h *Hub) hold(id string, until time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.confirming[id] = until
+}
+
+func (h *Hub) release(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.confirming, id)
+}
+
+// held is the set of shares held now.
+func (h *Hub) held() map[string]bool {
+	now := time.Now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]bool, len(h.confirming))
+	for id, until := range h.confirming {
+		if now.Before(until) {
+			out[id] = true
+		} else {
+			delete(h.confirming, id)
+		}
+	}
+	return out
+}
+
+// sendGrantRevoke sends policy.revoke{grants} on a, at most
+// store.MaxIDsPerCall at a time; false if a is closing.
+func (h *Hub) sendGrantRevoke(a *engineSession, ids []string) bool {
+	for len(ids) > 0 {
+		n := min(len(ids), store.MaxIDsPerCall)
+		if !a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: a.epoch(), PermitIDs: []string{}, Grants: ids[:n]}) {
+			return false
+		}
+		ids = ids[n:]
+	}
+	return true
+}
+
+// revokeGrants tells the machine's engine to delete grants, if it is
+// online at sharing's version. Otherwise nothing is lost: the shares are
+// revoke_pending in the database, sent on the next attach and again on
+// every snapshot that still lists them (reconcile).
+func (h *Hub) revokeGrants(machineID string, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if a := h.engine(machineID); a != nil && a.sharing() {
+		h.sendGrantRevoke(a, ids)
+	}
+}
+
+// sendPendingGrantRevocations sends a's machine's revoke_pending grants on
+// a before it is routable (authenticate, ahead of attach).
+func (h *Hub) sendPendingGrantRevocations(ctx context.Context, a *engineSession) {
+	if !h.sharing() || !a.sharing() {
+		return
+	}
+	ss, err := h.db.RevokePendingForMachine(ctx, a.machineID)
+	if err != nil {
+		slog.Error("cp: shares pending revocation", "machine", a.machineID, "err", err)
+		return
+	}
+	h.sendGrantRevoke(a, shareIDs(ss))
+}
+
+func shareIDs(ss []store.Share) []string {
+	out := make([]string, 0, len(ss))
+	for _, s := range ss {
+		out = append(out, s.ID)
+	}
+	return out
+}
+
+// sharesEnded acts on shares that just stopped admitting anyone: the
+// grants still pending revocation are revoked on their engines, and every
+// guest connection under them is closed (its permit revoked, its browser
+// told).
+func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
+	if len(ss) == 0 {
+		return
+	}
+	ended := map[string]bool{}
+	byMachine := map[string][]string{}
+	for _, s := range ss {
+		ended[s.ID] = true
+		if s.RevokePending {
+			byMachine[s.MachineID] = append(byMachine[s.MachineID], s.ID)
+		}
+	}
+	for m, ids := range byMachine {
+		h.revokeGrants(m, ids)
+	}
+	h.mu.Lock()
+	var cs []*conn
+	for _, c := range h.conns {
+		if c.shareID != "" && ended[c.shareID] {
+			cs = append(cs, c)
+		}
+	}
+	h.mu.Unlock()
+	h.revokeConns(ctx, cs, "revoked")
+}
+
+// guestStillAllowed is a guest connection's half of stillAllowed: the
+// share active and unexpired for this grantee, owner and machine, the
+// owner active, sharing on, the engine (when connected) at sharing's
+// version, and for "Can type" the grantee's session authenticated within
+// GuestTypeReauth, as at mint (S-11).
+func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session, now time.Time) bool {
+	if !h.sharing() {
+		return false
+	}
+	s, err := h.db.ShareByID(ctx, c.shareID)
+	if err != nil || s.State != store.ShareActive || s.NotAfter == nil || !now.Before(*s.NotAfter) ||
+		s.GranteeUserID != c.userID || s.OwnerUserID != c.ownerID || s.MachineID != c.machineID {
+		return false
+	}
+	if age := now.Sub(sess.LastAuthAt); s.Role == protocol.RoleTerminalTypist && (age < 0 || age > GuestTypeReauth) {
+		return false
+	}
+	o, err := h.db.UserByID(ctx, c.ownerID)
+	if err != nil || !o.Active() {
+		return false
+	}
+	if a := h.engine(c.machineID); a != nil && !a.sharing() {
+		return false
+	}
+	return true
+}
+
+// reconcile compares a version-2 engine's grants with the control plane's
+// shares on every snapshot (ADR-0010 §6.4): every grant the engine holds
+// that is not active here is revoked (a revocation made while the machine
+// was away, a restored database, a grant the control plane never
+// recorded); a share active here that the engine does not hold ended on
+// the machine (lost_on_machine: a replaced machine, lost state, a
+// restored database), unless it was granted within reconcileGrace or is
+// being confirmed now; and a share pending revocation that the engine no
+// longer lists is done. Only then are guest connections routed to the
+// machine. fresh is false for a snapshot older than the stored view,
+// which marks nothing lost.
+func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot, fresh bool) {
+	if !h.sharing() || !a.sharing() {
+		return
+	}
+	h.mu.Lock()
+	if h.engines[a.machineID] == a {
+		h.presence[a.machineID] = append([]wire.Attachment{}, snap.AttachedBy...)
+	}
+	h.mu.Unlock()
+	active, err := h.db.ActiveSharesForMachine(ctx, a.machineID)
+	if err != nil {
+		slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
+		return
+	}
+	pending, err := h.db.RevokePendingForMachine(ctx, a.machineID)
+	if err != nil {
+		slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
+		return
+	}
+	holding := h.held()
+	byID := map[string]store.Share{}
+	for _, s := range active {
+		byID[s.ID] = s
+	}
+	onEngine := map[string]bool{}
+	var revoke []string
+	for _, g := range snap.Grants {
+		s, ok := byID[g.ID]
+		match := ok && g.Grantee.Kind == "user" && g.Grantee.Sub == s.GranteeUserID && g.Resource == s.ResourceID &&
+			g.Role == string(s.Role)
+		if match {
+			onEngine[g.ID] = true
+			continue
+		}
+		if holding[g.ID] {
+			onEngine[g.ID] = true
+			continue
+		}
+		revoke = append(revoke, g.ID)
+	}
+	now := h.now()
+	var lost []string
+	for _, s := range active {
+		if onEngine[s.ID] || holding[s.ID] || !fresh || (s.GrantedAt != nil && now.Sub(*s.GrantedAt) < reconcileGrace) {
+			continue
+		}
+		lost = append(lost, s.ID)
+	}
+	listed := map[string]bool{}
+	for _, g := range snap.Grants {
+		listed[g.ID] = true
+	}
+	var gone []string
+	for _, s := range pending {
+		if !listed[s.ID] {
+			gone = append(gone, s.ID)
+		}
+	}
+	h.sendGrantRevoke(a, revoke)
+	for len(gone) > 0 {
+		n := min(len(gone), store.MaxIDsPerCall)
+		if _, err := h.db.ClearRevokePending(ctx, a.machineID, gone[:n]); err != nil {
+			slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
+		}
+		gone = gone[n:]
+	}
+	for len(lost) > 0 {
+		n := min(len(lost), store.MaxIDsPerCall)
+		ended, err := h.db.MarkLostOnMachine(ctx, a.machineID, lost[:n], now)
+		if err != nil {
+			slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
+		}
+		h.sharesEnded(ctx, ended)
+		lost = lost[n:]
+	}
+	a.setReconciled()
+}
+
+// sweepShares ends what is due (ADR-0010 §6.5, §8.4): invitations and
+// shares past their expiry, the shares of owners and grantees the
+// operator disabled, those of removed machines; and forgets invitation
+// addresses past their retention.
+func (h *Hub) sweepShares(ctx context.Context) {
+	now := h.now()
+	var all []store.Share
+	for _, f := range []func(context.Context, time.Time) ([]store.Share, error){
+		h.db.Sweep, h.db.EndSharesOfDisabledOwners, h.db.RevokeSharesOfDisabledGrantees, h.db.EndSharesOfRemovedMachines,
+	} {
+		ss, err := f(ctx, now)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Error("cp: share sweep", "err", err)
+			}
+			continue
+		}
+		all = append(all, ss...)
+	}
+	h.sharesEnded(ctx, all)
+	if _, err := h.db.ScrubInviteEmails(ctx, now); err != nil && ctx.Err() == nil {
+		slog.Error("cp: share sweep", "err", err)
+	}
+	h.held() // forgets holds past their time
+}
+
+// The confirm step's refusals (grantShare).
+var (
+	errOffline        = errors.New("live: the machine is offline")
+	errEngineOutdated = errors.New("live: the machine's engine does not speak sharing")
+	errGrantTimeout   = errors.New("live: no result for share.grant")
+)
+
+// grantRefused is the engine's refusal of share.grant, with its error code.
+type grantRefused struct{ code string }
+
+func (e *grantRefused) Error() string { return "live: share.grant refused: " + e.code }
+
+// grantShare is the owner's confirmation (ADR-0010 §5.2, §6.2): it mints
+// an owner operation permit for share.grant over a document built here
+// from the share (never from anything a page sent), sends it to the
+// machine's engine at version 2, waits for the result, and only on
+// success marks the share active, with the not_after the engine was sent.
+// t is the owner's MachineOperate decision for the share's machine. The
+// share is held from reconciliation meanwhile. A refusal by the store
+// after the engine granted (a revoke that won the race) revokes the grant
+// at once.
+func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, grantee store.User,
+	from store.From) (store.Share, error) {
+	a := h.engine(s.MachineID)
+	if a == nil {
+		return store.Share{}, errOffline
+	}
+	if !a.sharing() {
+		return store.Share{}, errEngineOutdated
+	}
+	now := h.now()
+	notAfter := now.Add(s.Lifetime).Truncate(time.Second)
+	doc := wire.ShareGrant{Key: ulidNow(), Target: wire.Ref{Kind: s.ResourceKind, ID: s.ResourceID},
+		Args: wire.ShareGrantArgs{GrantID: s.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: grantee.ID},
+			Role: string(s.Role), NotAfter: notAfter.UnixMilli(), Display: wire.SanitizeText(grantee.Name(), 128)}}
+	raw, err := wire.Encode(wire.ChanOperation, &doc)
+	if err != nil {
+		return store.Share{}, err
+	}
+	issued, err := h.signer.IssueOperation(ctx, p, t, signing.OperationRequest{Resource: s.ResourceID,
+		Action: protocol.ActShareGrant, OpKey: doc.Key, Request: raw}, now)
+	if err != nil {
+		return store.Share{}, err
+	}
+	h.hold(s.ID, time.Now().Add(h.t.ShareGrant+confirmHold))
+	requestID := ulidNow()
+	o := &op{requestID: requestID, machineID: s.MachineID, key: doc.Key, jti: issued.PermitID, sid: p.Session.SID,
+		wait: make(chan *wire.OperationResult, 1)}
+	h.addOp(o)
+	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
+		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
+		h.dropOp(o)
+		h.release(s.ID)
+		return store.Share{}, errOffline
+	}
+	timer := time.NewTimer(h.t.ShareGrant)
+	defer timer.Stop()
+	var res *wire.OperationResult
+	select {
+	case res = <-o.wait:
+	case <-timer.C:
+		// The hold stays: the grant may have landed, and a retry renews it.
+		h.dropOp(o)
+		h.revokePermits(s.MachineID, []string{issued.PermitID})
+		return store.Share{}, errGrantTimeout
+	case <-ctx.Done():
+		h.dropOp(o)
+		return store.Share{}, ctx.Err()
+	}
+	if res.State != "succeeded" {
+		h.release(s.ID)
+		code := "internal"
+		if res.Error != nil {
+			code = res.Error.Code
+		}
+		return store.Share{}, &grantRefused{code: code}
+	}
+	act, err := h.db.Activate(ctx, s.ID, s.OwnerUserID, h.now(), notAfter, from)
+	h.release(s.ID)
+	if err != nil {
+		// The engine holds a grant the control plane does not.
+		h.revokeGrants(s.MachineID, []string{s.ID})
+		return store.Share{}, err
+	}
+	return act, nil
+}
+
+// guestConnections counts the open guest connections to one resource.
+func (h *Hub) guestConnections(machineID, resource string) int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var n int64
+	for _, c := range h.conns {
+		if c.shareID != "" && c.machineID == machineID && c.resource == resource {
+			n++
+		}
+	}
+	return n
+}

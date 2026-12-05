@@ -38,6 +38,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/enroll"
+	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/protocol"
@@ -58,6 +59,8 @@ const (
 var (
 	Alice = oidctest.User{Subject: "alice-sub", Email: "alice@example.test", EmailVerified: true, Name: "Alice"}
 	Bob   = oidctest.User{Subject: "bob-sub", Email: "bob@example.test", EmailVerified: true, Name: "Bob"}
+	// Carol's provider has not verified her email.
+	Carol = oidctest.User{Subject: "carol-sub", Email: "carol@example.test", Name: "Carol"}
 	// GitHub accounts at the "gh" issuer. AliceGH has Alice's verified email.
 	AliceGH = oidctest.GitHubUser{ID: 583231, Login: "alice-gh", Name: "Alice",
 		Emails: []oidctest.GitHubEmail{{Email: "alice@example.test", Primary: true, Verified: true}}}
@@ -125,17 +128,28 @@ func WithPlans(free map[string]string) func(*Setup) {
 	return func(s *Setup) { s.Config.Plans = map[string]map[string]string{config.PlanFree: free} }
 }
 
+// WithSharing turns sharing between users on (ADR-0010), with a plans
+// block whose every limit is unlimited unless WithPlans (applied before
+// it) set one.
+func WithSharing(s *Setup) {
+	s.Config.Sharing.Enabled = true
+	if s.Config.Plans == nil {
+		s.Config.Plans = map[string]map[string]string{
+			config.PlanFree: entitlements.Unconfigured(entitlements.Unlimited).PlanValues()}
+	}
+}
+
 // New starts a harness. Its database and key live in t.TempDir(). By
 // default the core trusts X-Real-IP, which is how engines here choose their
 // address; an option can turn that off (as production defaults it).
 func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	t.Helper()
 	clock := &Clock{t: time.Unix(1_800_000_000, 0)}
-	idp, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob)
+	idp, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob, Carol)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob)
+	other, err := oidctest.NewTLSServer(ClientID, ClientSecret, Alice, Bob, Carol)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,12 +1,17 @@
 # Sharing between Lem users: flows and screens
 
-Status: accepted with [ADR-0010](../adr/0010-sharing-between-users.md) on 2026-12-04. Nothing
-here is built. The ADR holds the rules and their reasons; this file holds the flows and the key
+Status: accepted with [ADR-0010](../adr/0010-sharing-between-users.md) on 2026-12-04. The control
+plane's API is built, behind `sharing.enabled` ([`sharing-api.md`](sharing-api.md)); the screens
+are not. The ADR holds the rules and their reasons; this file holds the flows and the key
 screens, as ASCII wireframes. Its companion for publishing is [`publishing.md`](publishing.md):
 the two draw **one** Share dialog (people here; "General access" on apps there) and one Sharing
 page. Components are the dashboard's own (`components/ui`, Tailwind, native
 `<dialog>`, CSP `style-src 'self'`; see `dashboard-workspace.md` §1). Copy follows Lem's style:
 short, plain, no hedging.
+
+Every name, email, machine alias and terminal label on these screens comes from an identity
+provider or another user. The control plane sanitises them, but the dashboard **escapes every
+one**: rendered as text only, never as HTML, Markdown or part of a URL or style.
 
 ## 1. Vocabulary in the interface
 

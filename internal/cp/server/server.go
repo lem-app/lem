@@ -187,8 +187,13 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		db.Close()
 		return nil, err
 	}
+	intake := reports.New(reports.Options{DB: db, Now: now, GrantExists: reportableShare(cfg, db)})
+	// auth is built after the hub (its revocation listener is the hub's);
+	// the hub reads the re-authentication rule through this.
+	var a *auth.Service
 	hub := live.New(live.Options{Config: cfg, DB: db, Authz: az, Signer: signer, Now: now, Timing: o.Timing,
-		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now), Relay: ledger})
+		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now), Relay: ledger,
+		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) }})
 	// Revocation fans out to the live side first, then to the caller's
 	// listener; neither blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {
@@ -197,7 +202,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 			o.OnSessionRevoked(ctx, s)
 		}
 	}
-	a := auth.New(auth.Options{
+	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 		LatestEngineVersion: LatestEngineVersion(o.Version),
 	})
@@ -209,7 +214,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Hub:          hub,
 		Relay:        ledger,
 		Entitlements: ents,
-		Reports:      reports.New(reports.Options{DB: db, Now: now, GrantExists: reportableShare(cfg, db)}),
+		Reports:      intake,
 		Workspace:    workspace.New(db, now),
 		Serve:        srv,
 		now:          now,

@@ -347,6 +347,7 @@ LEM_CP_PUBLIC_IP=$N.22
 LEM_PRIVATE_DROP=
 LEM_ADMIN_DASHBOARD=on
 LEM_ADMIN_RELAY_BUDGET=900GB
+LEM_PLANS=free
 EOF
 } >"$STAGE/cp.env"
 {
@@ -396,6 +397,29 @@ say "project $P on $N.0/24"
 cp_x deploy/bin/lem-render iam-policy >"$STAGE/world-fakeaws/route53-acme-policy.json"
 seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
 cp_x deploy/bin/lem-render control-json >"$STAGE/cp-etc/control/control.json"
+# Sharing (ADR-0010) is off unless LEM_SHARING=on, and on needs LEM_PLANS
+# exactly free or unlimited: lem-render refuses otherwise, naming both.
+sharing_render() { # SHARING PLANS: lem-render control-json under those two
+  cp "$STAGE/cp.env" "$STAGE/sharing.env"
+  sed -i '/^LEM_SHARING=/d; /^LEM_PLANS=/d' "$STAGE/sharing.env"
+  [ -z "$1" ] || echo "LEM_SHARING=$1" >>"$STAGE/sharing.env"
+  [ -z "$2" ] || echo "LEM_PLANS=$2" >>"$STAGE/sharing.env"
+  cp_x env LEM_ENV="$STAGE/sharing.env" deploy/bin/lem-render control-json 2>&1
+}
+out=""
+grep -q '"sharing"' "$STAGE/cp-etc/control/control.json" && out+=" off-renders-sharing"
+grep -q '"plans"' "$STAGE/cp-etc/control/control.json" || out+=" free-has-no-plans"
+for plans in "" none bogus; do
+  if r="$(sharing_render on "$plans")"; then out+=" on-with-plans=${plans:-unset}-rendered"
+  elif ! grep -q 'LEM_PLANS=free' <<<"$r" || ! grep -q 'LEM_PLANS=unlimited' <<<"$r"; then out+=" refusal-names-neither:${plans:-unset}"; fi
+done
+r="$(sharing_render on unlimited)" || out+=" on-unlimited-refused"
+grep -q '"sharing": {"enabled": true}' <<<"$r" || out+=" on-without-sharing"
+grep -q '"shares": "unlimited"' <<<"$r" || out+=" unlimited-not-unlimited"
+r="$(sharing_render "" "")" || out+=" unset-refused"
+grep -q '"plans"\|"sharing"' <<<"$r" && out+=" unset-renders-a-block"
+if [ -z "$out" ]; then row "LEM_SHARING needs LEM_PLANS" "lem-render: off, on with each LEM_PLANS" "-" "pass"; else
+  fail "LEM_SHARING/LEM_PLANS:$out"; row "LEM_SHARING needs LEM_PLANS" "lem-render: off, on with each LEM_PLANS" "-" "FAIL"; fi
 seed_cp_config() { seed "$CP" control-etc "$STAGE/cp-etc/control" 0:0 0755 0644; }
 seed_cp_config
 seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644
