@@ -50,10 +50,14 @@ const (
 	// reconcileGrace: a share confirmed this recently is not marked lost
 	// when a snapshot lacks it, since the snapshot may predate its grant.
 	reconcileGrace = 10 * time.Second
-	// confirmHold: after a confirm whose result never came, the share's
-	// grant is left alone this long, so that the owner's retry (a renewal
-	// of the same grant on the engine) can still succeed.
-	confirmHold = 2 * time.Minute
+	// activateTimeout bounds a confirm's activation and its re-read once
+	// the engine granted, which run on whether or not the request is still
+	// there (context.WithoutCancel).
+	activateTimeout = 10 * time.Second
+	// GuestConnectionsPerPerson is how many guest connections one grantee
+	// may hold to one terminal, as the engine admits two attachments per
+	// person: so that one grantee cannot use up the terminal's limit.
+	GuestConnectionsPerPerson = 2
 )
 
 // beginConfirm marks a confirm of the share in flight, false if one is
@@ -336,6 +340,9 @@ var (
 	errOffline        = errors.New("live: the machine is offline")
 	errEngineOutdated = errors.New("live: the machine's engine does not speak sharing")
 	errGrantTimeout   = errors.New("live: no result for share.grant")
+	// errActivateUnsettled: the engine granted, and recording it failed
+	// for a reason that is no refusal (unavailable; a retry settles it).
+	errActivateUnsettled = errors.New("live: the share could not be activated now")
 	// errConfirmInFlight: another confirm of the share has not finished.
 	errConfirmInFlight = errors.New("live: a confirm of the share is in flight")
 )
@@ -383,7 +390,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	if err != nil {
 		return store.Share{}, err
 	}
-	h.hold(s.ID, time.Now().Add(h.t.ShareGrant+confirmHold))
+	h.hold(s.ID, time.Now().Add(h.t.ShareGrant+h.t.ConfirmHold))
 	requestID := ulidNow()
 	o := &op{requestID: requestID, machineID: s.MachineID, key: doc.Key, jti: issued.PermitID, sid: p.Session.SID,
 		wait: make(chan *wire.OperationResult, 1)}
@@ -405,7 +412,10 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		h.revokePermits(s.MachineID, []string{issued.PermitID})
 		return store.Share{}, errGrantTimeout
 	case <-ctx.Done():
+		// As for the timeout: the permit goes, the hold stays (the grant
+		// may have landed, and a retry renews it).
 		h.dropOp(o)
+		h.revokePermits(s.MachineID, []string{issued.PermitID})
 		return store.Share{}, ctx.Err()
 	}
 	if res.State != "succeeded" {
@@ -416,41 +426,63 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		}
 		return store.Share{}, &grantRefused{code: code}
 	}
+	// The engine granted: what is left runs whether or not the request is
+	// still there, so that a page closed now does not leave a grant the
+	// control plane never recorded.
+	rctx := ctx
 	if f := h.beforeActivate.Load(); f != nil {
-		(*f)(s.ID)
+		rctx = (*f)(ctx, s.ID)
 	}
-	act, err := h.db.Activate(ctx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, from)
-	h.release(s.ID)
-	if err != nil {
-		if now, rerr := h.db.ShareByID(ctx, s.ID); rerr == nil && now.State == store.ShareActive && now.Terms() == s.Terms() {
-			return now, nil // activated by another confirm: the grant is the share's
-		}
-		// The engine holds a grant the control plane does not.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(rctx), activateTimeout)
+	defer cancel()
+	act, err := h.db.Activate(actx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, from)
+	if err == nil {
+		h.release(s.ID)
+		return act, nil
+	}
+	if now, rerr := h.db.ShareByID(actx, s.ID); rerr == nil && now.State == store.ShareActive && now.Terms() == s.Terms() {
+		h.release(s.ID)
+		return now, nil // activated by another confirm: the grant is the share's
+	}
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrBadShare) || errors.Is(err, store.ErrNotFound) {
+		// A real refusal: the engine holds a grant the control plane
+		// does not, and never will.
+		h.release(s.ID)
 		h.revokeGrants(s.MachineID, []string{s.ID})
 		return store.Share{}, err
 	}
-	return act, nil
+	// A context or database error: the share may yet be activated. The
+	// grant stays, held from reconciliation for ConfirmHold, so that the
+	// owner's retry (a renewal on the engine) activates it; if none comes,
+	// reconciliation revokes it once the hold ends.
+	slog.Error("cp: confirm: activation failed after the engine granted", "share", s.ID, "err", err)
+	h.hold(s.ID, time.Now().Add(h.t.ConfirmHold))
+	return store.Share{}, errActivateUnsettled
 }
 
 // guestConnections counts the guest connections to one resource that
-// hold a place under the owner's GuestConnections limit at wall: those
-// opened (connection.open), and those created within GuestOpenGrace that
-// may still be. A connection created and never opened stops counting
-// after the grace, so that a grantee cannot fill the terminal's limit
-// with connections that do nothing; open checks the limit again among
-// the opened ones (guestOpenRefused), so that connections created after
-// the grace cannot all be opened past it.
-func (h *Hub) guestConnections(machineID, resource string, wall time.Time) int64 {
+// hold a place under the owner's GuestConnections limit at wall (all),
+// and those of them that are user's (own, under
+// GuestConnectionsPerPerson): those opened (connection.open), and those
+// created within GuestOpenGrace that may still be. A connection created
+// and never opened stops counting after the grace, so that a grantee
+// cannot fill the terminal's limit with connections that do nothing; open
+// checks both limits again among the opened ones (guestOpenRefused), so
+// that connections created after the grace cannot all be opened past
+// them.
+func (h *Hub) guestConnections(machineID, resource, user string, wall time.Time) (all, own int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var n int64
 	for _, c := range h.conns {
 		if c.shareID != "" && c.machineID == machineID && c.resource == resource &&
 			(c.browser != nil || wall.Sub(c.created) < h.t.GuestOpenGrace) {
-			n++
+			all++
+			if c.userID == user {
+				own++
+			}
 		}
 	}
-	return n
+	return all, own
 }
 
 // guestOpenRefused reports whether opening c would pass its owner's
@@ -460,11 +492,14 @@ func (h *Hub) guestOpenRefused(c *conn) bool {
 	if c.shareID == "" {
 		return false
 	}
-	var n int64
+	var n, own int64
 	for _, o := range h.conns {
 		if o != c && o.shareID != "" && o.browser != nil && o.machineID == c.machineID && o.resource == c.resource {
 			n++
+			if o.userID == c.userID {
+				own++
+			}
 		}
 	}
-	return over(c.guestLimit, n)
+	return own >= GuestConnectionsPerPerson || over(c.guestLimit, n)
 }

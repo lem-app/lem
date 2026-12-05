@@ -87,6 +87,23 @@ func ProblemContact(w http.ResponseWriter, code, contact string) {
 	_, _ = w.Write(b)
 }
 
+// LimitReached is limit_reached naming the limit hit (problem limit): an
+// entitlements key, or another fixed limit the schema lists. Only for a
+// limit that is the caller's, or whose name tells the caller nothing
+// about anyone else.
+func LimitReached(w http.ResponseWriter, limit string) {
+	p, err := wire.NewProblem("limit_reached")
+	if err != nil {
+		Problem(w, "limit_reached")
+		return
+	}
+	p.Limit = limit
+	b, _ := json.Marshal(p)
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(p.Status)
+	_, _ = w.Write(b)
+}
+
 // NotFound is the one response for unknown and forbidden resources.
 func NotFound(w http.ResponseWriter) { Problem(w, "not_found") }
 

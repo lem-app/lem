@@ -25,6 +25,8 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/entitlements"
+	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
@@ -106,11 +108,12 @@ func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
 	}
 
 	// The grantee changes between the engine's grant and the activation.
-	w.h.Core.Hub.BeforeActivate(func(id string) {
+	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, id string) context.Context {
 		w.exec("UPDATE shares SET grantee_user_id = '"+carolID+"' WHERE id = ?", id)
+		return ctx
 	})
 	r, doc := w.confirmWith(w.alice, sv.ID, seen(view), succeeded)
-	w.h.Core.Hub.BeforeActivate(func(string) {})
+	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, _ string) context.Context { return ctx })
 	if doc.Args.Grantee.Sub != w.bobID {
 		t.Fatalf("SECURE: share.grant names %+v, the owner saw Bob", doc.Args.Grantee)
 	}
@@ -190,16 +193,17 @@ func TestConfirmActivatedMeanwhileKeepsTheGrant(t *testing.T) {
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
-	w.h.Core.Hub.BeforeActivate(func(id string) {
+	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, id string) context.Context {
 		s := w.stored(id)
 		now := w.h.Clock.Now()
 		if _, err := w.h.Core.DB.Activate(context.Background(), id, w.aliceID, s.Terms(), now, now.Add(time.Hour),
 			store.From{}); err != nil {
 			t.Error(err)
 		}
+		return ctx
 	})
 	r, _ := w.confirm(w.alice, sv.ID, succeeded)
-	w.h.Core.Hub.BeforeActivate(func(string) {})
+	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, _ string) context.Context { return ctx })
 	if r.Status != http.StatusOK || cptest.Body[wire.ShareResponse](t, r, "share.response").Share.State != "active" {
 		t.Fatalf("confirm: %d %s", r.Status, r.Body)
 	}
@@ -534,5 +538,186 @@ func TestCSAMReportsNotCrowdedOut(t *testing.T) {
 		if c.n != 3 {
 			t.Errorf("a colluder stored %d csam reports in a day, want 3", c.n)
 		}
+	}
+}
+
+// limitOf is the limit a limit_reached refusal names ("" none).
+func limitOf(t *testing.T, r *cptest.Response) string {
+	t.Helper()
+	v, err := wire.Decode(wire.ChanHTTP, "problem", r.Body)
+	if err != nil {
+		t.Fatalf("not a problem the contract takes: %v %s", err, r.Body)
+	}
+	return v.(*wire.Problem).Limit
+}
+
+// N1. SECURE: a request abandoned right after the engine granted still
+// records the grant: the activation runs without the request's context,
+// so the share ends active and the engine's grant is not revoked.
+func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
+	w := sharingSetup(t, false)
+	sv, tok := w.invite(trm, "terminal.viewer", "")
+	w.accept(w.bob, tok)
+	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, _ string) context.Context {
+		c, cancel := context.WithCancel(ctx)
+		cancel() // the page went away with the engine's answer in flight
+		return c
+	})
+	r, _ := w.confirm(w.alice, sv.ID, succeeded)
+	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, _ string) context.Context { return ctx })
+	if g, _ := revocations(w.ctl, 300*time.Millisecond); slices.Contains(g, sv.ID) {
+		t.Fatalf("SECURE: the grant was revoked (tombstoned) for an abandoned request: %v", g)
+	}
+	if s := w.stored(sv.ID); s.State != store.ShareActive || r.Status != http.StatusOK {
+		t.Fatalf("SECURE: an abandoned confirm left %+v (%d %s)", s, r.Status, r.Body)
+	}
+}
+
+// N1. SECURE: an activation that fails for no refusal (a database error)
+// leaves the engine's grant alone and answers unavailable; the owner's
+// retry then activates the share. A grant the control plane never
+// activates is revoked by reconciliation once the hold ends.
+func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
+	w := sharingSetup(t, false)
+	trigger := func(on bool) {
+		if on {
+			w.exec(`CREATE TRIGGER planted_fail BEFORE UPDATE OF state ON shares WHEN NEW.state = 'active'
+				BEGIN SELECT RAISE(ABORT, 'planted'); END`)
+		} else {
+			w.exec(`DROP TRIGGER planted_fail`)
+		}
+	}
+	sv, tok := w.invite(trm, "terminal.viewer", "")
+	w.accept(w.bob, tok)
+	trigger(true)
+	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusServiceUnavailable || r.Error() != "unavailable" {
+		t.Fatalf("an activation that failed: %d %s", r.Status, r.Body)
+	}
+	trigger(false)
+	if g, _ := revocations(w.ctl, 300*time.Millisecond); slices.Contains(g, sv.ID) {
+		t.Fatalf("SECURE: a database error revoked (tombstoned) the grant: %v", g)
+	}
+	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("SECURE: the retry: %d %s", r.Status, r.Body)
+	}
+	if s := w.stored(sv.ID); s.State != store.ShareActive {
+		t.Fatalf("after the retry %+v", s)
+	}
+
+	// No retry: reconciliation revokes the grant once the hold ends.
+	sv2, tok2 := w.invite(trm2, "terminal.viewer", "")
+	acc := w.accept(w.bob, tok2)
+	trigger(true)
+	r, doc := w.confirm(w.alice, sv2.ID, succeeded)
+	trigger(false)
+	if r.Status != http.StatusServiceUnavailable {
+		t.Fatalf("an activation that failed: %d %s", r.Status, r.Body)
+	}
+	active := w.ownerView(sv.ID)
+	held := wire.ShareItem{ID: sv2.ID, Resource: trm2, Grantee: wire.ShareGrantee{Kind: "user", Sub: acc.GranteeID},
+		Role: "terminal.viewer", NotAfter: doc.Args.NotAfter}
+	if g := w.snap(item(active), held); slices.Contains(g, sv2.ID) {
+		t.Fatalf("SECURE: a held grant was revoked during the hold: %v", g)
+	}
+	time.Sleep(cptest.FastTiming.ConfirmHold + 200*time.Millisecond)
+	if g := w.snap(item(active), held); !slices.Contains(g, sv2.ID) {
+		t.Fatalf("SECURE: a grant the control plane never activated is not revoked after the hold: %v", g)
+	}
+}
+
+// N1. SECURE: a confirm abandoned while it waits for the engine revokes
+// its operation permit (as the timeout does) and keeps the hold, so the
+// owner's retry activates the share.
+func TestConfirmCancelledWhileWaiting(t *testing.T) {
+	w := sharingSetup(t, false)
+	sv, tok := w.invite(trm, "terminal.viewer", "")
+	w.accept(w.bob, tok)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan *cptest.Response, 1)
+	body := w.terms(sv.ID)
+	go func() { done <- w.alice.DoContext(ctx, http.MethodPost, "/v1/shares/"+sv.ID+"/confirm", body) }()
+	req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
+	cancel()
+	<-done
+	if _, permits := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(permits, jti(t, req.Permit)) {
+		t.Fatalf("SECURE: the abandoned confirm's operation permit is not revoked: %v", permits)
+	}
+	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("the retry: %d %s", r.Status, r.Body)
+	}
+}
+
+// N2. SECURE: one grantee holds at most two guest connections to a
+// terminal (the engine's two attachments per person), counted as the
+// terminal's limit is (open, or created within the grace), and checked
+// again at connection.open: one grantee cannot use up the terminal's
+// limit, and another grantee still connects.
+func TestGuestConnectionsPerPerson(t *testing.T) {
+	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
+	s := w.share(trm, "terminal.viewer")
+	carol, _ := w.login("idp", cptest.Carol.Subject)
+	cv, ctok := w.invite(trm, "terminal.viewer", "")
+	w.accept(carol, ctok)
+	if r, _ := w.confirm(w.alice, cv.ID, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("Carol's share: %d %s", r.Status, r.Body)
+	}
+	cs := w.stored(cv.ID)
+	w.snap(item(s), wire.ShareItem{ID: cs.ID, Resource: trm, Grantee: wire.ShareGrantee{Kind: "user", Sub: cs.GranteeUserID},
+		Role: "terminal.viewer", NotAfter: cs.NotAfter.UnixMilli()})
+	conn := func() *cptest.Response { return w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto") }
+	r1, r2 := conn(), conn()
+	if r1.Status != http.StatusCreated || r2.Status != http.StatusCreated {
+		t.Fatalf("Bob's two: %d %d", r1.Status, r2.Status)
+	}
+	r3 := conn()
+	if r3.Status != http.StatusTooManyRequests || limitOf(t, r3) != "guest_connections_per_person" {
+		t.Fatalf("SECURE: Bob's third: %d %s", r3.Status, r3.Body)
+	}
+	if r := carol.GuestConnection(cv.ID, w.m.ID, trm, "auto"); r.Status != http.StatusCreated {
+		t.Fatalf("SECURE: Carol is crowded out: %d %s", r.Status, r.Body)
+	}
+	time.Sleep(cptest.FastTiming.GuestOpenGrace + 100*time.Millisecond)
+	r4 := conn()
+	if r4.Status != http.StatusCreated {
+		t.Fatalf("after the grace: %d %s", r4.Status, r4.Body)
+	}
+	sig := w.bob.Signal()
+	for _, r := range []*cptest.Response{r1, r2} {
+		c := cptest.Body[wire.ConnectionCreateResponse](t, r, "connection.create.response")
+		sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: c.CID})
+		if req := cptest.Expect[wire.ConnectionRequest](t, w.ctl, wait); req.CID != c.CID {
+			t.Fatalf("connection.request %+v", req)
+		}
+	}
+	c4 := cptest.Body[wire.ConnectionCreateResponse](t, r4, "connection.create.response")
+	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: c4.CID})
+	if e := cptest.Expect[wire.BrowserConnectionError](t, sig, wait); e.CID != c4.CID {
+		t.Fatalf("SECURE: Bob's third connection opened: %+v", e)
+	}
+}
+
+// limit_reached names the limit, as the entitlements name it: each name
+// the control plane sends is a key of entitlements.Keys (or the fixed
+// per-person rule).
+func TestLimitNamesAreEntitlementKeys(t *testing.T) {
+	keys := map[string]bool{}
+	for _, k := range entitlements.Keys {
+		keys[k.Name] = true
+	}
+	for _, n := range []string{store.LimitInvitationsPerDay, store.LimitInvitationsPending, store.LimitPeoplePerResource,
+		live.LimitActiveShares, live.LimitGuestConnections} {
+		if !keys[n] {
+			t.Errorf("limit %q is not an entitlements key", n)
+		}
+	}
+}
+
+// The dashboard learns from GET /v1/me whether sharing is on: sharing
+// true with it on; with it off the member is absent (TestSharingOffIsNotFound).
+func TestMeSaysSharing(t *testing.T) {
+	w := sharingSetup(t, false)
+	me := cptest.Body[wire.MeResponse](t, w.alice.Do(http.MethodGet, "/v1/me", nil), "me.response")
+	if !me.Sharing {
+		t.Fatalf("me with sharing on: %+v", me)
 	}
 }

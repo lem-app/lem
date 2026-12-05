@@ -272,6 +272,9 @@ type Request struct {
 	Body    any    // JSON-encoded unless []byte
 	Header  http.Header
 	Cookies map[string]string
+	// Context, if set, is the request's: cancelling it abandons the
+	// request, and Do then returns a Response with Status 0.
+	Context context.Context
 }
 
 // Do sends r to the CP with Host set to the public host.
@@ -289,7 +292,11 @@ func (h *Harness) Do(r Request) *Response {
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(r.Method, h.CP.URL+r.Path, body)
+	ctx := r.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, r.Method, h.CP.URL+r.Path, body)
 	if err != nil {
 		h.T.Fatal(err)
 	}
@@ -308,6 +315,9 @@ func (h *Harness) Do(r Request) *Response {
 	}
 	c := &http.Client{CheckRedirect: noRedirect}
 	resp, err := c.Do(req)
+	if err != nil && r.Context != nil && r.Context.Err() != nil {
+		return &Response{} // abandoned, as asked
+	}
 	if err != nil {
 		h.T.Fatal(err)
 	}
@@ -387,6 +397,22 @@ func (b *Browser) Do(method, path string, body any) *Response {
 		hdr.Set("Origin", b.Origin)
 	}
 	return b.DoHeader(method, path, body, hdr)
+}
+
+// DoContext is Do with a context: cancelling it abandons the request (the
+// Response's Status is then 0).
+func (b *Browser) DoContext(ctx context.Context, method, path string, body any) *Response {
+	b.H.T.Helper()
+	hdr := http.Header{}
+	if method != http.MethodGet && method != http.MethodHead && b.Origin != "" {
+		hdr.Set("Origin", b.Origin)
+	}
+	if u := b.PageUser(); u != "" {
+		hdr.Set(UserHeader, u)
+	}
+	resp := b.H.Do(Request{Method: method, Path: path, Body: body, Header: hdr, Cookies: b.Jar, Context: ctx})
+	b.store(resp.Header)
+	return resp
 }
 
 // DoHeader is Do with explicit headers (no automatic Origin). Lem-User is

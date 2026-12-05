@@ -759,6 +759,9 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		// The release this control plane is: display only. Updating stays
 		// the owner's lem update on the machine (ADR-0005 §8.5).
 		LatestEngineVersion: s.latest,
+		// Whether the sharing routes exist (ADR-0010), so the dashboard
+		// need not probe them; absent with sharing off.
+		Sharing: s.cfg.Sharing.Enabled,
 	})
 }
 

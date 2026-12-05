@@ -1,7 +1,8 @@
 # Sharing between Lem users: the control plane's API
 
 Status: built on the control plane (2026-12-04; review fixes 2026-12-05: the confirm body,
-presence, `invitations_total`, §2, §3, §5, §6), behind `sharing.enabled` (the bundle's
+presence, `invitations_total`, §2, §3, §5, §6; then `limit` on `limit_reached`, `sharing` on
+`GET /v1/me`, 2 guest connections per person), behind `sharing.enabled` (the bundle's
 `LEM_SHARING=on`). For the dashboard: what each call takes, answers and refuses, and the flows
 the screens of [`sharing.md`](sharing.md) drive. The rules and their reasons are
 [ADR-0010](../adr/0010-sharing-between-users.md) (phase 1: one terminal shared with one named
@@ -13,8 +14,9 @@ decided where the ADR left a choice.
 ## 1. Before anything
 
 - **Sharing off** (the default): every route below, and a connection naming a share, is the
-  uniform `404 not_found` an unknown `/v1/` path gets. The dashboard can probe `GET /v1/shares`
-  once: `404` means no sharing UI at all.
+  uniform `404 not_found` an unknown `/v1/` path gets. `GET /v1/me` says which: `sharing: true`
+  when sharing is on, the member absent when it is off (no sharing UI at all). No probe is
+  needed.
 - Every route is a cookie route like the rest of `/v1/`: the session cookie, the exact `Origin`
   on unsafe methods, and `Lem-User` (the page's user) on every call: a page built for another
   user gets `403 user_mismatch` and must reload.
@@ -71,9 +73,9 @@ What each side sees of the other:
 
 | Call | Who | Answers | Refusals |
 |---|---|---|---|
-| `POST /v1/shares` `{machine_id, resource, role, lifetime?, email?}` | owner | `201 share.create.response {share, token}` | `404` machine not theirs, terminal not in the machine's reported inventory; `401 reauth_required` for Can type without a step-up in the last 10 min; `429 limit_reached` (invitations a day, pending invitations, people on the terminal); `400` bad lifetime (Can type at most 30 days, Can view 90; default 24 h and 7 days) or email |
+| `POST /v1/shares` `{machine_id, resource, role, lifetime?, email?}` | owner | `201 share.create.response {share, token}` | `404` machine not theirs, terminal not in the machine's reported inventory; `401 reauth_required` for Can type without a step-up in the last 10 min; `429 limit_reached` with `limit` `invitations_per_day`, `invitations_pending` or `people_per_resource`; `400` bad lifetime (Can type at most 30 days, Can view 90; default 24 h and 7 days) or email |
 | `GET /v1/shares` | owner | `200 share.list.response` every share they made, newest first (500) | — |
-| `POST /v1/shares/{id}/confirm` `{grantee_id, role, lifetime}` | owner | `200 share.response`, the share `active` | `404` not theirs; `401 reauth_required` **always** without a step-up in the last 10 min; `409 conflict` not `accepted` (or its invitation expired, or the grantee's account is disabled, or the engine refused), **or the share is no longer what the body names**, or another confirm of the same share is still waiting for the engine; `429 limit_reached` (active shares); `409 engine_outdated` (the machine's engine does not speak sharing: "update Lem Engine"); `503 unavailable` (machine offline, or no answer within 15 s: retry is safe); `400` a body missing a member or with another one |
+| `POST /v1/shares/{id}/confirm` `{grantee_id, role, lifetime}` | owner | `200 share.response`, the share `active` | `404` not theirs; `401 reauth_required` **always** without a step-up in the last 10 min; `409 conflict` not `accepted` (or its invitation expired, or the grantee's account is disabled, or the engine refused), **or the share is no longer what the body names**, or another confirm of the same share is still waiting for the engine; `429 limit_reached` with `limit` `shares` (active shares); `409 engine_outdated` (the machine's engine does not speak sharing: "update Lem Engine"); `503 unavailable` (machine offline, no answer within 15 s, the request abandoned while waiting, or the engine granted and recording it failed: retry is safe, and renews the grant); `400` a body missing a member or with another one |
 | `POST /v1/shares/{id}/revoke` (empty) | owner | `204` | `404` not theirs. Invitation → cancelled, accepted → declined, active → revoked (**Stop sharing**). Idempotent |
 | `POST /v1/shares/{id}/leave` (empty) | grantee | `204` | `404` not theirs. Accepted → declined, active → left (**Leave**). Idempotent |
 | `POST /v1/invitations/lookup` `{token}` or `{share_id}` | invitee | `200 share.response` | see below |
@@ -139,11 +141,13 @@ user, whose owner and machine are active. Refusals:
 - `503 unavailable`: the machine is offline, or has just reconnected and its grants are being
   checked (a second or two).
 - `401 reauth_required`: Can type needs a session signed in or stepped up within 12 hours.
-- `429 limit_reached`: the owner's guest connections on this terminal are used up. A place is
-  held by a connection that is open, or was created in the last 10 seconds and not yet opened
-  (`connection.open`); one never opened stops counting after that. Open the connection at once:
-  `connection.open` of a guest connection when the opened ones already fill the limit is
-  refused (`connection.error`, `rejected`).
+- `429 limit_reached`, `limit` `guest_connections_per_person`: the grantee already holds 2
+  connections to this terminal (the engine's 2 attachments per person). `limit`
+  `guest_connections`: the owner's guest connections on this terminal are used up. For both, a
+  place is held by a connection that is open, or was created in the last 10 seconds and not yet
+  opened (`connection.open`); one never opened stops counting after that. Open the connection at
+  once: `connection.open` of a guest connection when the opened ones already fill either limit
+  is refused (`connection.error`, `rejected`).
 - `429 rate_limited`, `relay_exhausted` as for the owner's.
 
 The response's **`mode`** is `view` (Can view) or `control` (Can type). The frame must open the
@@ -191,9 +195,14 @@ reads it. `404` when the user is not a party; `429 rate_limited` past the intake
 
 The plan's limits (ADR-0011 §10.1; free on the hosted service): 20 invitations a day, 20 pending
 (invited or accepted), 25 active shares, 10 people per terminal (invited or holding it), 8 guest
-connections per terminal (open ones, and unopened ones for their first 10 s; §5). Each refusal is `429 limit_reached`; the dashboard says which ("You
-have 20 open invitations. Cancel one, or wait for one to be accepted."). A deployment may set
-them unlimited.
+connections per terminal (open ones, and unopened ones for their first 10 s; §5), of which one
+grantee holds at most 2. Each refusal is `429 limit_reached`, and the problem body's `limit` names
+which, as the entitlements name it: `invitations_per_day`, `invitations_pending`, `shares`,
+`people_per_resource`, `guest_connections`, or `guest_connections_per_person` (fixed at 2, not a
+plan's). The dashboard says which ("You have 20 open invitations. Cancel one, or wait for one to
+be accepted."). `limit` is on these refusals only, each to the party the limit is about (the
+owner's own limits to the owner; a grantee hears only that a terminal is in use, which presence
+shows them anyway). A deployment may set the plan's limits unlimited.
 
 ## 9. Not built in phase 1
 
