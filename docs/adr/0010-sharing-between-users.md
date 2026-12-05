@@ -1203,7 +1203,8 @@ readings, the code takes the stricter one; each is listed here. The API for the 
     the email channel, the per-owner program-copy prompt (S-19), admin share counts, app sharing.
 17. **Follow-ups:**
     - engine-to-frame resize for viewers (a new stream tag), so a viewer's view follows the
-      owner's window size;
+      owner's window size. *Done 2026-12-05:* terminal tag 7, §16 item 18, and the frame's view
+      mode, §16 item 19;
     - admin share counts per user on the admin pages (needs the admin API and its pages);
     - an end-to-end probe with a third user for the flows above, then the dashboard screens.
 

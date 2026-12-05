@@ -782,7 +782,7 @@ func examples() map[string][]example {
 			ex("terminal-copy-off", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Copy: ptr(false), CopyOff: ptr(true)}),
 			ex("app", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}}),
 		},
-		"frame/prepare":        {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
+		"frame/prepare": {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
 		"frame/offer": {ex("ok", wire.FrameOffer{FrameEnvelope: fenv(), CID: cid, SDP: sdp, ICEServers: ice, Transport: "relay"}),
 			ex("view", wire.FrameOffer{FrameEnvelope: fenv(), CID: cid, SDP: sdp, ICEServers: ice, Transport: "auto", Mode: "view"})},
 		"frame/ice":            {ex("ok", wire.FrameICE{FrameEnvelope: fenv(), CID: cid, Candidate: candidate})},

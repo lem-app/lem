@@ -178,7 +178,7 @@ type fakeResources struct {
 	up        *fakeUpstreamServer
 	resizes   [][2]uint16
 	terms     []*echoTerminal // every terminal opened, in order
-	originErr error // what SetOrigins answers, as the resource side refusing hello_ack's configuration
+	originErr error           // what SetOrigins answers, as the resource side refusing hello_ack's configuration
 	// The share list (Sharer), and what the snapshot reports for v2.
 	shares        map[string]protocol.Share
 	revokedShares []string

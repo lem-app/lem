@@ -112,9 +112,9 @@ type Manager struct {
 	closeWait time.Duration
 
 	// Program copy (copies.go): one watch per terminal with attachments.
-	cpMu     sync.Mutex
-	copies   map[string]*copyWatch
-	typists  map[string]int // guest "Can type" attachments: no watch while any
+	cpMu    sync.Mutex
+	copies  map[string]*copyWatch
+	typists map[string]int // guest "Can type" attachments: no watch while any
 	// resuming: the last typist detached; the watch starts when the timer
 	// fires (copyResumeDelay), not before.
 	resuming map[string]*time.Timer
