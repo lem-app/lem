@@ -333,8 +333,11 @@ check_containment
 # the running server, as an operator does (ADR-0006 §7.2). carol at the
 # OIDC fake is left out, and bob-gh's address is unverified at the fake
 # GitHub, so that entry admits nobody: e2e/tests/specs/signup.spec.ts.
+# dave, a stranger to alice's shares, is allowed by his address; erin, whose
+# address is unverified, by her subject (e2e/probe/probe_sharing_test.go).
 say "allowing the harness's users (lem-control admin allow)"
-for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "github bob@lem.test"; do
+for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "github bob@lem.test" \
+  "idp dave@lem.test" "idp https://idp.lem.test erin"; do
   # shellcheck disable=SC2086 # the provider and the address are two words
   if ! "${COMPOSE[@]}" exec -T control lem-control admin allow $entry; then
     echo "e2e: lem-control admin allow $entry failed" >&2
