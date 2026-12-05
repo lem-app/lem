@@ -550,14 +550,22 @@ hardening() {
 STATIC_CP=deploy/control/compose.yaml
 STATIC_CP_OVERRIDE=
 static_checks() {
-  local f="$STAGE/static.json"
+  local f="$STAGE/static.json" hp
+  # How this Compose writes create_host_path false and true: versions
+  # differ (one omits false, another omits true), so control's mount is
+  # compared with this one's own rendering of each.
+  printf '%s\n' 'services:' '  p:' '    image: scratch' '    volumes:' \
+    '      - { type: bind, source: /run/f, target: /run/f, bind: { create_host_path: false } }' \
+    '      - { type: bind, source: /run/t, target: /run/t, bind: { create_host_path: true } }' >"$f.hp.yaml"
+  hp="$(docker compose --project-name hostpath --file "$f.hp.yaml" config --format json |
+    docker run --rm -i --network none "$(image_of tools)" jq -c '[.services.p.volumes[] | .bind // {}]')"
   docker compose --project-name static --project-directory deploy/control --file "$STATIC_CP" \
     ${STATIC_CP_OVERRIDE:+--file "$STATIC_CP_OVERRIDE"} \
     --env-file deploy/pins.env --env-file "$STAGE/cp.env" --profile acme --profile admin config --format json >"$f.cp"
   docker compose --project-name static --project-directory deploy/turn --file deploy/turn/compose.yaml \
     --env-file deploy/pins.env --env-file "$STAGE/turn.env" --profile acme config --format json >"$f.turn"
   cat "$f.cp" "$f.turn" | docker run --rm -i --network none "$(image_of tools)" \
-    jq -r --slurp '
+    jq -r --slurp --argjson hp "$hp" '
       def svc: .[] | .services | to_entries[];
       def on($n): [.[0].services | to_entries[] | select((.value.networks // {}) | has($n)) | .key] | sort;
       ([svc | select(.value.network_mode == "host") | .key] | if . != ["coturn"] then "host networking: \(.)" else empty end),
@@ -568,8 +576,9 @@ static_checks() {
       (on("edge") | if . != ["control", "nginx"] then "on the edge network: \(.)" else empty end),
       (on("public") | if . != ["nginx"] then "on the public network: \(.)" else empty end),
       ([.[0].services.control.volumes[]? | select(.type == "bind" and .source == "/run/lem-admin" and
-          .target == "/run/lem-admin" and (.read_only // false) == false and .bind.create_host_path == false)] |
+          .target == "/run/lem-admin" and (.read_only // false) == false and (.bind // {}) == $hp[0])] |
         if length != 1 then "control: no /run/lem-admin bind mount (read-write, create_host_path false)" else empty end),
+      (if $hp[0] == $hp[1] then "this Compose writes create_host_path false and true alike: \($hp)" else empty end),
       (svc | select(.key != "control") | select([.value.volumes[]? | .source // "", .target // ""] | any(test("^/run/lem-admin"))) |
         "the admin socket directory mounted in \(.key)"),
       (svc | select([.value.volumes[]? | .source // ""] | any(test("docker.sock"))) | "docker socket: \(.key)"),
