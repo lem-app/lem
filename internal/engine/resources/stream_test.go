@@ -84,8 +84,31 @@ func TestTerminalScrollRedraws(t *testing.T) {
 	if _, err := s.Write([]byte("seq 1 3000\r")); err != nil {
 		t.Fatal(err)
 	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has("3000\r\n") }) {
-		t.Fatal("no output")
+	// The history is in place once seq has finished: its last line, then
+	// the prompt, on the pane's screen as tmux holds it. The client's bytes
+	// cannot say so: tmux sends a client what draws the screen, not each
+	// line (here "3000\x1b[K\r\n", never "3000\r\n"), and output it reads
+	// in one go is drawn as its last screenful, so a line scrolled off
+	// within that read is never sent. On a loaded machine the echo of the
+	// typed command goes that way too; waiting on it, the test either
+	// never saw it or, seeing it first, scrolled before seq had printed.
+	done := regexp.MustCompile(`(?m)^3000\n\$ *$`)
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		screen, err := e.srv.Run("capture-pane", "-p", "-t", "=lem-"+id+":")
+		return err == nil && done.MatchString(screen)
+	}) {
+		screen, _ := e.srv.Run("capture-pane", "-p", "-t", "=lem-"+id+":")
+		t.Fatalf("seq did not finish; the pane shows:\n%s", screen)
+	}
+	// And the client was sent seq's last line, besides the typed command
+	// (which it may or may not have been sent).
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		b := out.buf.String()
+		return strings.Count(b, "3000") > strings.Count(b, "seq 1 3000")
+	}) {
+		t.Fatal("no output reached the client")
 	}
 	pos := 0
 	for round, gap := range []time.Duration{0, 1500 * time.Millisecond, 0} {
