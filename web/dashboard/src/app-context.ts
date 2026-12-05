@@ -34,6 +34,9 @@ export interface Lem {
   /** The undismissed machine notices, shared by the banner and the top bar. */
   machineNotices: NoticesStore;
   signOut: () => void;
+  /** Signs this tab out, then goes to `path` (the invitation page, for
+   * signing in with another account). */
+  signOutTo: (path: string) => void;
   /** Revokes every session of the user, then signs this tab out (ADR-0007 §3.4). */
   signOutEverywhere: () => Promise<void>;
 }

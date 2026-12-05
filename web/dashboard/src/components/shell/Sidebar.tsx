@@ -28,6 +28,7 @@ import {
   LayoutIcon,
   SignOutIcon,
   TerminalWindowIcon,
+  UsersThreeIcon,
   WarningIcon,
 } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
@@ -35,8 +36,9 @@ import { Eyebrow, LemLogo } from '@/components/brand';
 import { gb, RelayBar, resetDay, useRelayUsage } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
 import { navigate, type Route } from '@/lib/router';
+import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
-import { NavLink, OpenCount } from './nav';
+import { NavLink, NewCount, OpenCount } from './nav';
 
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -82,6 +84,8 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
   const lem = useLem();
   const { user } = lem.session;
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
+  const snap = useSharing();
+  const sharing = snap.state === 'on';
   return (
     <aside
       className={cn(
@@ -104,6 +108,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
       <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2" aria-label="Main">
         <NavLink variant="side" path="/" current={route.name === 'home'} icon={HouseIcon}>
           Home
+          {sharing && <NewCount n={waitingBadge(snap)} what="waiting for you" className="ml-auto" />}
         </NavLink>
         <NavLink variant="side" path="/apps" current={route.name === 'apps'} icon={AppWindowIcon}>
           Apps
@@ -120,6 +125,12 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
           Workspace
           <OpenCount n={open} className="ml-auto" />
         </NavLink>
+        {sharing && (
+          <NavLink variant="side" path="/shared" current={route.name === 'shared'} icon={UsersThreeIcon}>
+            Shared with me
+            <NewCount n={sharedBadge(snap)} what="new" className="ml-auto" />
+          </NavLink>
+        )}
         <Eyebrow className="px-2.5 pt-5 pb-1.5">Infrastructure</Eyebrow>
         <NavLink variant="side" path="/machines" current={machines} icon={HardDrivesIcon}>
           Machines

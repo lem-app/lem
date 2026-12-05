@@ -30,6 +30,11 @@ export const ENGINE_FEATURES = {
    * app.rename (ADR-0004 implementation notes, R). An older engine refuses
    * them as not_found. */
   rename: 'v0.1.4',
+  /** Sharing a terminal with another user: control version 2, the guest
+   * permit and the engine's share list (ADR-0010 §6; Sharing 2B, after
+   * v0.1.6). An older engine refuses share.grant: the CP answers
+   * engine_outdated when the owner gives access. */
+  sharing: 'v0.1.7',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;
