@@ -44,9 +44,23 @@ import (
 // the request it answers. Each seal uses a fresh e, so a key and nonce are
 // never used twice. Vectors: protocol/app-discover-v1-vectors.json.
 //
-// What it does not protect against: a control plane that serves the
-// dashboard's own code could swap the key; as for every owner permit, that
-// is ADR-0002's residual trust (ADR-0004 §6.3).
+// What it protects against: a passive or honest-but-curious control plane
+// (the relay, its logs and database, operators reading traffic), which
+// cannot read the list.
+//
+// What it does not protect against: an active, compromised control plane,
+// against which it gives neither confidentiality nor integrity. The CP
+// holds the operation-permit signing key, so it can mint its own
+// app.discover with its own reply_key and read the answer, with no page
+// involved; it serves the dashboard's code, so it could swap the key; and
+// the seal authenticates nothing about the sender, so knowing reply_key
+// (it is in the clear request) it can seal a forged list to the page.
+// That is ADR-0002's "compromised CP: full owner authority" (a CP that
+// can mint terminal.create can already run ss -ltnp).
+//
+// A residual: the answer is not padded, so the CP sees its size (roughly
+// the number of entries and the lengths of their names and titles) and its
+// timing (how many own listeners answered slowly).
 
 // DiscoverInfo is the HKDF info's prefix.
 const DiscoverInfo = "lem-app-discover-v1"

@@ -63,8 +63,9 @@ var (
 	opActions   = map[protocol.Action]bool{
 		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
 		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
-		// The owner's app discovery (ADR-0004 §4.4): read-only, minted
-		// under the same decision as app.create (MachineOperate).
+		// The owner's app discovery (ADR-0004 §4.4): it grants nothing,
+		// and is minted under the same decision as app.create
+		// (MachineOperate).
 		protocol.ActAppDiscover: true,
 		// The owner's confirmation of a share (ADR-0010 §6.2): minted by
 		// the control plane itself after a fresh re-authentication, never

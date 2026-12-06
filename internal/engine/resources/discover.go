@@ -36,10 +36,12 @@ import (
 //
 // Nothing is kept: no operation record, no idempotency entry, no state
 // write, no cache; a resend scans again. The journal records that the
-// owner asked and the outcome, never the list. Its only connections are
-// the bounded, guarded title fetches to the engine's user's own listeners
-// (loopback/title.go), never to another user's. It grants nothing:
-// connecting an entry is app.create, with all of §4.2.
+// owner asked and the outcome, never the list. It is not read-only: the
+// listing reads tables only, but the titles send one bounded, guarded
+// HTTP GET to each of the engine's user's own listeners not on the skip
+// list, on every request, never to another user's, and a listener that
+// serves one client only can be used up by it (loopback/title.go). It
+// grants nothing: connecting an entry is app.create, with all of §4.2.
 func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protocol.OperationRequest) Outcome {
 	fail := func(e *resource.Error) Outcome {
 		m.journalDiscover(g, req, e)
@@ -73,7 +75,11 @@ func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protoco
 	if self == 0 {
 		self = os.Getpid()
 	}
-	found, truncated, err := loopback.Discover(ctx, loopback.DiscoverRequest{
+	scan := m.cfg.discover
+	if scan == nil {
+		scan = loopback.Discover
+	}
+	found, truncated, err := scan(ctx, loopback.DiscoverRequest{
 		EngineUID: m.cfg.EngineUID, ProcRoot: m.cfg.ProcRoot, SelfPID: self, Skip: appPorts(m.cfg.Store.Snapshot()),
 		Titles: true,
 	})

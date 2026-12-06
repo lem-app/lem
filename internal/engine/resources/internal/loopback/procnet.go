@@ -40,7 +40,9 @@ type Socket struct {
 	V6Only bool
 	// Inode is the socket's inode, /proc/net/tcp*'s tenth field (0 when the
 	// row has none): app.discover matches it in /proc/<pid>/fd for a
-	// process name (discover.go). The guard does not read it.
+	// process name (discover.go), and a title is kept only if the port's
+	// row after the answer has a scanned inode (title.go). The guard does
+	// not read it.
 	Inode uint64
 	// PID and EPID are darwin's so_last_pid and so_e_pid (0 elsewhere):
 	// app.discover's process name and its own sockets. The guard does not

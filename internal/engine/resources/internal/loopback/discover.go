@@ -25,6 +25,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // app.discover (ADR-0004 §4.4): which ports could the owner connect as an
@@ -33,16 +35,18 @@ import (
 // the same row-matching rule (FindListener), so a port is listed exactly
 // when a dial to 127.0.0.1 or ::1 would find a listener row: loopback and
 // wildcard binds, never one bound only to another address. It keeps
-// nothing between calls. The only connections it makes are the title
-// fetches of title.go: one guarded GET / to each of the engine's user's
-// own listeners, never to another user's. Listing grants nothing:
-// connecting one is app.create, with every check of §4.2.
+// nothing between calls. Listing reads tables only. Titles do not: they
+// send one guarded HTTP GET / to each of the engine's user's own
+// listeners not on title.go's skip list, never to another user's, each
+// time the owner asks, and a listener that serves one client only can be
+// used up by it (title.go). Listing grants nothing: connecting one is
+// app.create, with every check of §4.2.
 
 // Discovery limits.
 const (
 	// MaxDiscovered is the most ports one answer lists (the schema's
-	// app_discovery cap); more are cut, lowest ports kept, and the answer
-	// says so.
+	// app_discovery cap); more are cut, the engine user's own listeners
+	// kept first and then the lowest ports, and the answer says so.
 	MaxDiscovered = 200
 	// maxNameLen bounds a process or user name.
 	maxNameLen = 64
@@ -106,13 +110,13 @@ func Discover(ctx context.Context, req DiscoverRequest) (out []Discovered, trunc
 	if err != nil {
 		return nil, false, err
 	}
-	out, truncated = discover(t, req, root)
+	out, rows, truncated := discover(t, req, root)
 	if req.Titles {
 		guardRoot := req.GuardProcRoot
 		if guardRoot == "" {
 			guardRoot = root
 		}
-		for i, title := range fetchTitles(ctx, out, req.EngineUID, guardRoot) {
+		for i, title := range newTitleFetch(req.EngineUID, guardRoot).titles(ctx, out, rows) {
 			out[i].Title = title
 		}
 	}
@@ -124,7 +128,11 @@ type portChoice struct {
 	rows []Socket // the winning level's rows for d.Addr
 }
 
-func discover(t Tables, req DiscoverRequest, root string) ([]Discovered, bool) {
+// discover lists the ports of t: the engine user's own listeners first,
+// then other users', each by port. Past MaxDiscovered, other users' are
+// cut first, so another local user's listeners can never push the owner's
+// own out of the list. rows[i] is out[i]'s listener rows.
+func discover(t Tables, req DiscoverRequest, root string) (out []Discovered, rows [][]Socket, truncated bool) {
 	seen := map[uint16]bool{}
 	var ports []uint16
 	for _, rows := range [][]Socket{t.TCP, t.TCP6} {
@@ -137,7 +145,7 @@ func discover(t Tables, req DiscoverRequest, root string) ([]Discovered, bool) {
 	}
 	slices.Sort(ports)
 	self := selfSockets(t, root, req.SelfPID)
-	var cs []portChoice
+	var own, foreign []portChoice
 	for _, p := range ports {
 		if req.Skip[p] {
 			continue
@@ -146,29 +154,29 @@ func discover(t Tables, req DiscoverRequest, root string) ([]Discovered, bool) {
 		if !ok || slices.ContainsFunc(c.rows, self) {
 			continue
 		}
-		cs = append(cs, c)
+		if c.d.Foreign {
+			foreign = append(foreign, c)
+		} else {
+			own = append(own, c)
+		}
 	}
-	truncated := len(cs) > MaxDiscovered
-	if truncated {
-		cs = cs[:MaxDiscovered]
-	}
+	truncated = len(own)+len(foreign) > MaxDiscovered
+	cs := own[:min(len(own), MaxDiscovered)]
+	cs = append(cs, foreign[:min(len(foreign), MaxDiscovered-len(cs))]...)
 	names := processNames(t, root, req, cs)
-	users := map[uint32]string{}
-	out := make([]Discovered, 0, len(cs))
+	users := newUserNames()
+	out = make([]Discovered, 0, len(cs))
+	rows = make([][]Socket, 0, len(cs))
 	for i, c := range cs {
 		d := c.d
 		if d.UID != nil {
-			u, ok := users[*d.UID]
-			if !ok {
-				u = userName(*d.UID)
-				users[*d.UID] = u
-			}
-			d.User = u
+			d.User = users.name(*d.UID)
 		}
 		d.Process = names[i]
 		out = append(out, d)
+		rows = append(rows, c.rows)
 	}
-	return out, truncated
+	return out, rows, truncated
 }
 
 var (
@@ -391,9 +399,79 @@ func cleanName(b []byte) (string, bool) {
 	return string(b), true
 }
 
+// userLookupBudget bounds one scan's user-name lookups together: a lookup
+// can block on network NSS (sssd or LDAP down), with no context to cut
+// it. Past the budget, another user's entry has its UID and no name, and
+// the dashboard shows the bare UID.
+var userLookupBudget = time.Second
+
+// lookupUser is user.LookupId; tests replace it.
+var lookupUser = user.LookupId
+
+// userNames is one scan's user names, each UID looked up at most once.
+type userNames struct {
+	deadline time.Time
+	names    map[uint32]string
+}
+
+func newUserNames() *userNames {
+	return &userNames{deadline: time.Now().Add(userLookupBudget), names: map[uint32]string{}}
+}
+
+func (u *userNames) name(uid uint32) string {
+	if n, ok := u.names[uid]; ok {
+		return n
+	}
+	n := ""
+	if wait := time.Until(u.deadline); wait > 0 {
+		l := startLookup(uid)
+		t := time.NewTimer(wait)
+		select {
+		case <-l.done:
+			n = l.name
+		case <-t.C:
+		}
+		t.Stop()
+	}
+	u.names[uid] = n
+	return n
+}
+
+// lookups is the user-name lookups still running, one per UID at most: a
+// scan that finds one running waits on it instead of starting another, so
+// a blocked NSS holds at most one goroutine per UID.
+var lookups = struct {
+	sync.Mutex
+	m map[uint32]*lookup
+}{m: map[uint32]*lookup{}}
+
+type lookup struct {
+	done chan struct{}
+	name string // set before done closes
+}
+
+func startLookup(uid uint32) *lookup {
+	lookups.Lock()
+	defer lookups.Unlock()
+	if l := lookups.m[uid]; l != nil {
+		return l
+	}
+	l := &lookup{done: make(chan struct{})}
+	lookups.m[uid] = l
+	fn := lookupUser
+	go func() {
+		l.name = userName(fn, uid)
+		lookups.Lock()
+		delete(lookups.m, uid)
+		lookups.Unlock()
+		close(l.done)
+	}()
+	return l
+}
+
 // userName is a UID's user name when it is a printable64, else "".
-func userName(uid uint32) string {
-	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+func userName(lookup func(string) (*user.User, error), uid uint32) string {
+	u, err := lookup(strconv.FormatUint(uint64(uid), 10))
 	if err != nil || !printable64(u.Username) {
 		return ""
 	}

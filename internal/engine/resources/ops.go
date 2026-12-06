@@ -133,8 +133,8 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		return fail(resource.AsError(err))
 	}
 	if kind == resource.OpAppDiscover {
-		// Read-only, and nothing is kept: no operation record, no
-		// idempotency entry, no state write (discover.go).
+		// Nothing is kept: no operation record, no idempotency entry, no
+		// state write (discover.go).
 		return m.appDiscover(ctx, g, req)
 	}
 

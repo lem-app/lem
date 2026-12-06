@@ -35,7 +35,7 @@ import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
 import { opKey } from '@/lib/ids';
 import { ProblemError, type Api } from './client';
 import type { OperationResult, Signaling } from './signaling';
-import type { OperationDoc } from './types';
+import type { OperationDoc, ProblemCode } from './types';
 import { encodeOperation, SCHEMA } from './wire';
 
 /** One port the machine could serve (schema discovered_listener). */
@@ -133,10 +133,19 @@ export function appDiscover(machineId: string, replyKey: string): OperationDoc {
   };
 }
 
+/** The refusals that mean the machine or its control plane has no app.discover. */
+const UNSUPPORTED: ReadonlySet<ProblemCode> = new Set<ProblemCode>([
+  'engine_outdated',
+  'bad_request',
+  'not_found',
+]);
+
 /**
- * Asks the machine once. A refusal of the request itself (engine_outdated:
- * its session has no app discovery; not_found; any other) is 'unsupported'
- * or an error, never retried: the owner presses refresh. Nothing is sent
+ * Asks the machine once. A refusal of the request itself is 'unsupported'
+ * when it means app.discover is not there (engine_outdated: the session
+ * has no app discovery; bad_request: a control plane older than
+ * app.discover, which does not know the kind; not_found) and an error
+ * otherwise, never retried: the owner presses refresh. Nothing is sent
  * after `signal` aborts.
  */
 export async function discoverApps(
@@ -177,8 +186,7 @@ export async function discoverApps(
         return { kind: 'error', message: 'The control plane answered for another request.' };
     } catch (e) {
       if (e instanceof ProblemError) {
-        if (e.problem.code === 'engine_outdated' || e.problem.code === 'not_found')
-          return { kind: 'unsupported' };
+        if (UNSUPPORTED.has(e.problem.code)) return { kind: 'unsupported' };
         return { kind: 'error', message: e.problem.title };
       }
       return { kind: 'error', message: 'The machine could not be asked.' };

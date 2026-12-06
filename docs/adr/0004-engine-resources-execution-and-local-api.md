@@ -658,12 +658,24 @@ remembering it. The manual port field stays. The operation is `app.discover`
 **What it is.**
 
 - An owner operation on the machine, with its own action `app.discover`. An `app.create`
-  permit does not admit it. Guests are refused at the verifier (owner only) and again at
-  `admitGrant`, where no share role holds the action.
-- Read-only. It runs only when asked: when the dialog opens on a machine, and when the owner
-  presses Refresh. Nothing runs in the background. It writes no operation record, idempotency
-  entry, state or cache; a resend scans again. The journal records that the owner asked and the
-  outcome, never the list.
+  permit does not admit it. The control plane refuses anyone but the owner, a guest holding an
+  active share included, with the uniform `not_found` (`TestSECUREAppDiscoverGuestWithShare`).
+  Guests are refused again at the verifier (owner only) and at `admitGrant`, where no share role
+  holds the action. A bad `reply_key` is refused before any table is read or any title server
+  dialled (`TestSECUREAppDiscoverRefused` counts the scans).
+- It runs only when asked: once when the dialog opens on a machine, and again only when the owner
+  presses Refresh. Nothing runs in the background, nothing polls, and a re-render or focus does
+  not ask again. It writes no operation record, idempotency entry, state or cache; a resend scans
+  again. The journal records that the owner asked and the outcome, never the list.
+- It is not read-only. Three things are true of it:
+  - Listing reads tables only.
+  - Titles make one HTTP `GET /` to each of the owner's own listeners that is not on the skip
+    list (below), each time the dialog is opened or refreshed.
+  - A listener that serves one client only can be used up by that request: `nc -l 9000 > file`
+    for a pending transfer, or a debugger or language server waiting for its client
+    (`debugpy --listen 5678 --wait-for-client`). The engine becomes that client, sends its
+    `GET /` and closes. The dialog says so in one line: "Lem sends one request to each of your
+    own local servers to read its page title."
 - It grants nothing. Picking an entry fills the port field. Connecting it is `app.create`
   with every check of §4.2, and another user's listener still asks the owner first. There is no
   batch create.
@@ -685,8 +697,15 @@ remembering it. The manual port field stays. The operation is `app.discover`
   - For the engine user's own listeners only: `process`, the name only (Linux `comm`, darwin
     `p_comm`; never a command line, argument, environment or path), and `title`.
 - A name or title that cannot be had is left out, and never fails the scan.
+- User-name lookups are bounded: they can block on network NSS (sssd or LDAP down), so one
+  scan's lookups share a 1 s budget, at most one runs per UID at a time, and past the budget
+  an entry carries its `uid` with no name; the dashboard shows the bare UID. Test:
+  `TestDiscoverUserLookupBounded`.
 - Bounds:
-  - at most 200 entries, lowest ports kept, with `truncated`;
+  - at most 200 entries, with `truncated`. The engine user's own listeners are kept first, then
+    other users' by lowest port, so another local user who binds 200 low ports cannot push the
+    owner's own servers out of the list. The dashboard shows the owner's own first. Test:
+    `TestDiscoverKeepsOwnListenersFirst` (201 foreign rows below one own row still list it);
   - names of 1 to 64 printable ASCII characters;
   - the Linux name scan stops after 8192 processes and 65536 fd links.
 - A table that cannot be read or does not parse fails the scan (`internal`), as it fails the
@@ -698,8 +717,23 @@ apart, each entry of the engine user's own shows its page title.
 - *On request only.* The titles are fetched within the same `app.discover` call. There is no
   per-entry follow-up, no background fetch, and nothing is cached or stored.
 - *Own listeners only.* Another user's listener is never connected to before the owner approves
-  it, as `app.create` requires. Test: `TestSECUREDiscoverNeverDialsAForeignListener` (a
-  foreign-UID listener records zero accepts).
+  it, as `app.create` requires. Two controls hold this: the scan skips foreign rows, and the
+  guard's pin refuses them. Tests: `TestSECUREDiscoverTitleSkipsForeignRows` tests the skip
+  alone, with a dialer that would connect anything; `TestSECUREDiscoverNeverDialsAForeignListener`
+  tests both end to end (a foreign-UID listener records zero accepts).
+- *A skip list, a courtesy and not a control.* Listeners on one table in `loopback/title.go`
+  (`titleSkipList`) are listed but get no request, so no title.
+  - Ports: 22, 25, 53, 110, 143, 465, 587, 993, 995 (SSH, mail, DNS), 3306, 5432, 6379, 11211,
+    27017 (databases and caches), 5678 (debugpy), 9229, 9230 (Node.js inspector), 2375, 2376
+    (Docker API).
+  - Process names, matched exactly when the scan could read one: `sshd`, `redis-server`,
+    `postgres`, `mysqld`, `mariadbd`, `mongod`, `memcached`, `nc` (and `nc.openbsd`,
+    `nc.traditional`), `ncat`, `netcat`, `socat`, `debugpy`, `dlv`, `gdbserver`, `gopls`,
+    `rust-analyzer`, `clangd`. Language servers run under an interpreter (node, python, java)
+    cannot be named reliably by process name and are not on it.
+  - It spares the common cases (Redis logs an HTTP request as an attack; a debugger waiting for
+    its client). A service on another port under another name is still asked. Test:
+    `TestDiscoverTitleSkipList`.
 - *Through the dial guard.* Each connection uses `loopback.Guard.Dialer`, pinned to the engine's
   UID, which re-reads the tables at dial time. There is no second dialer. Test:
   `TestSECUREDiscoverTitleDialsThroughTheGuard` makes the tables show another UID at dial time.
@@ -717,12 +751,24 @@ apart, each entry of the engine user's own shows its page title.
   - at most 64 KiB read;
   - 8 ports at once;
   - the whole fetch ends at 5 s, after which the remaining entries have no title.
-  - Test: `TestDiscoverTitleBounds`, with a server that never answers, one that streams
-    forever, and one that is not HTTP.
+  - Tests: `TestDiscoverTitleBounds`, with a server that never answers, one that streams
+    forever, and one that is not HTTP; `TestDiscoverTitleReadCap` (a `<title>` after 64 KiB of
+    padding gives none); `TestDiscoverTitleDeadline` (nine silent servers end at the overall
+    deadline, not after two rounds of the per-port timeout); `TestDiscoverTitleConcurrency`
+    (twenty silent servers, at most eight connections open at once).
+- *Checked again after the answer.* The guard checks the listener before `connect()`, which
+  leaves a short window in which another process can bind the port (the same window as the app
+  proxy's). After the answer is read, the port's row is read again, and the title is kept only
+  if the listener is still the engine user's alone and, on Linux, the same socket (inode) the
+  scan saw. So another user cannot pass a title off as the owner's. Test:
+  `TestDiscoverTitleRechecksTheListener`.
 - *The title is untrusted.*
   - Only the first `<title>` is read, and entities are decoded.
-  - Control, bidi and invisible characters are removed (the wire text format's rule), and
-    whitespace collapses.
+  - Control, bidi and invisible characters are removed (the wire text format's rule), as are
+    every format character and the blank fillers (U+034F, U+115F, U+1160, U+17B4, U+17B5,
+    U+3164, U+FFA0, the rest of Unicode's Other_Default_Ignorable_Code_Point, variation
+    selectors and U+2800). Whitespace collapses, and a title that is empty after this is
+    absent.
   - It is cut at 80 characters and 120 bytes.
   - The contract types it as `text`, at most 120 bytes, and the dashboard checks it.
   - The dashboard renders it as React text only. There is no `dangerouslySetInnerHTML` and no
@@ -746,8 +792,21 @@ users and its program names is the owner's alone, so the answer is sealed to the
 - The control plane relays `sealed` as bytes, on `app.discover`'s result only. Vectors:
   `protocol/app-discover-v1-vectors.json`, checked by Go, by `lem-wire.js` (the contract) and by
   the dashboard's WebCrypto code.
-- Residual trust: the control plane serves the dashboard's code and could swap the key, the same
-  residual trust as every owner permit (ADR-0002).
+- What the seal protects against: a passive or honest-but-curious control plane, meaning the
+  relay, its logs, its database, and operators reading traffic. They cannot read the list.
+- What it does not protect against: an active, compromised control plane. It gives neither
+  confidentiality nor integrity against one.
+  - The CP holds the operation-permit signing key, so it can mint its own `app.discover` with
+    its own `reply_key` and read the answer, with no page involved. It also serves the
+    dashboard's code, so it could swap the page's key.
+  - The seal authenticates nothing about the sender. The CP sees `reply_key` in the clear
+    request, so it can seal a forged list to the page, which opens and shows it.
+  - This is ADR-0002's "compromised CP: full owner authority": a CP that can mint
+    `terminal.create` can already run `ss -ltnp`.
+- Residual: size and timing. The answer is not padded. The CP sees its length, which gives
+  roughly the number of entries and the lengths of their names and titles, and its latency,
+  which shows how many own listeners answered slowly. Over time it can see that a new server
+  started on a machine. Low sensitivity; accepted.
 
 **Version.** `operation.result` gains a member, so app discovery is control version 3.
 
@@ -757,7 +816,8 @@ users and its program names is the owner's alone, so the answer is sealed to the
   anything is sent.
 - The verifier also refuses `app.discover` on a session that did not negotiate 3.
 - The dashboard hides the list when the engine is known to be older (`v0.1.8`), and on
-  `engine_outdated` or `not_found`. The dialog is then exactly as before.
+  `engine_outdated`, `not_found`, or `bad_request` (a control plane older than `app.discover`
+  does not know the kind). The dialog is then exactly as before.
 
 ## 5. State machines (ALPHA)
 

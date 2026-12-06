@@ -67,8 +67,9 @@ func TestAppDiscover(t *testing.T) {
 	}
 	d, err := wire.DecodeAppDiscovery(pt)
 	if err != nil {
-		t.Fatalf("%v: %s", err, pt)
+		t.Fatalf("the answer (%d bytes) does not decode: %v", len(pt), err)
 	}
+	// The list itself is never logged: only the one entry this test owns.
 	var found *wire.DiscoveredListener
 	for i, l := range d.Listeners {
 		if l.Port == 8082 {
@@ -76,9 +77,8 @@ func TestAppDiscover(t *testing.T) {
 		}
 	}
 	if found == nil || found.Foreign || found.Addr != "127.0.0.1" || found.Title != "lem e2e testapp" {
-		t.Fatalf("8082 in %s", pt)
+		t.Fatalf("8082: %+v (of %d listed)", found, len(d.Listeners))
 	}
-	t.Logf("machine b lists: %s", pt)
 
 	b := NewBrowser(t, top)
 	b.Login(bob)

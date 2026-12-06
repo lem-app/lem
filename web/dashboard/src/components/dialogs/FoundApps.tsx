@@ -15,8 +15,11 @@
 
 /**
  * Connect an app's "Found on this machine" (app.discover, ADR-0004 §4.4):
- * the loopback ports the machine could serve now, asked when the dialog
- * opens on a machine and on refresh, never in the background. Picking one
+ * the loopback ports the machine could serve now, asked once when the
+ * dialog opens on a machine and again only on Refresh: never polled, never
+ * on a re-render or focus. Each ask is not read-only: the engine sends one
+ * request to each of the owner's own local servers for its page title
+ * (ADR-0004 §4.4), so asking is the owner's act alone. Picking one
  * fills the port field; connecting it is app.create, with all its checks
  * (another user's program still asks first). An engine that does not do
  * app.discover shows nothing here: the dialog is as before.
@@ -40,6 +43,11 @@ type Found =
   | { state: 'loading' }
   | { state: 'listed'; discovery: AppDiscovery }
   | { state: 'error'; message: string };
+
+/** The owner's own listeners first, then other users', each by port. */
+export function ownFirst(ls: readonly DiscoveredListener[]): DiscoveredListener[] {
+  return [...ls].sort((a, b) => Number(a.foreign) - Number(b.foreign) || a.port - b.port);
+}
 
 /** "Vite App · 5173 · node", "5173 · node", "11434 · another user: ollama". */
 export function listenerLine(l: DiscoveredListener): string {
@@ -74,6 +82,7 @@ export function FoundApps({
   const tooOld = newerEngineNeeded('appDiscovery', machine.engine_version) !== null;
   const [found, setFound] = useState<Found>(tooOld ? { state: 'hidden' } : { state: 'loading' });
   const seq = useRef(0);
+  const autoAsked = useRef(false);
   const machineId = machine.machine_id;
 
   const ask = useCallback(() => {
@@ -87,19 +96,22 @@ export function FoundApps({
     });
   }, [api, signaling, machineId, workspace]);
 
-  // Asked once per machine (the dialog keys this by machine), then on
-  // refresh; a later request's answer replaces an earlier one's.
+  // Asked once per open (the dialog keys this by machine), whatever else
+  // re-renders it, then only on Refresh; a later request's answer replaces
+  // an earlier one's.
   useEffect(() => {
     if (tooOld) {
       seq.current++;
       setFound({ state: 'hidden' });
       return;
     }
+    if (autoAsked.current) return;
+    autoAsked.current = true;
     ask();
   }, [ask, tooOld]);
 
   if (found.state === 'hidden') return null;
-  const listeners = found.state === 'listed' ? found.discovery.listeners : [];
+  const listeners = found.state === 'listed' ? ownFirst(found.discovery.listeners) : [];
   return (
     <section className="flex flex-col gap-1.5" aria-labelledby="found-apps-heading">
       <div className="flex items-center justify-between gap-2">
@@ -159,10 +171,10 @@ export function FoundApps({
         </ul>
       ) : null}
       {found.state === 'listed' && found.discovery.truncated && (
-        <p className="text-xs text-muted-foreground">Only the first 200 ports are shown.</p>
+        <p className="text-xs text-muted-foreground">Only 200 ports are shown, your own first.</p>
       )}
       <p className="text-xs text-muted-foreground">
-        Lem asks each of your own local servers for its page title.
+        Lem sends one request to each of your own local servers to read its page title.
       </p>
     </section>
   );

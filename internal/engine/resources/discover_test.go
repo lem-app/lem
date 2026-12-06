@@ -16,14 +16,17 @@
 package resources
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"sync/atomic"
 	"testing"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -141,9 +144,18 @@ func TestAppDiscoverOwner(t *testing.T) {
 // SECURE (ADR-0004 §4.4): app.discover is the owner's alone. A guest's
 // grant, even one holding a share and the action, a grant for app.create
 // only, a grant for another machine and a target other than this machine
-// are all refused before anything is read; a bad reply_key is refused.
+// are all refused before anything is read; a bad reply_key is refused
+// before anything is read or dialled. The scan (e.discover) is the only
+// thing that reads a table or dials a title server: a refusal never
+// reaches it.
 func TestSECUREAppDiscoverRefused(t *testing.T) {
 	e := newEnv(t)
+	var scans atomic.Int32
+	e.discover = func(ctx context.Context, req loopback.DiscoverRequest) ([]loopback.Discovered, bool, error) {
+		scans.Add(1)
+		return loopback.Discover(ctx, req)
+	}
+	e.restart()
 	_, args := discoverArgs(t)
 	g := e.grant(machine, protocol.ActAppDiscover)
 	g.Principal, g.Via = guest, shrA
@@ -160,9 +172,16 @@ func TestSECUREAppDiscoverRefused(t *testing.T) {
 	refused("other machine", e.apply(om, "g3", resource.OpAppDiscover, machine, args))
 	tid := e.createTerminal("t")
 	refused("terminal target", e.apply(e.grant(trm(tid), protocol.ActAppDiscover), "g4", resource.OpAppDiscover, trm(tid), args))
-	for _, bad := range []string{`{"reply_key":"AAAA"}`, `{}`, fmt.Sprintf(`{"reply_key":%q}`, protocol.EncodeBase64URL(append([]byte{4}, make([]byte, 64)...)))} {
-		if o := e.op("g5", resource.OpAppDiscover, machine, bad); o.State == resource.OpSucceeded || o.Sealed != "" {
+	for i, bad := range []string{`{"reply_key":"AAAA"}`, `{}`, fmt.Sprintf(`{"reply_key":%q}`, protocol.EncodeBase64URL(append([]byte{4}, make([]byte, 64)...)))} {
+		if o := e.op(fmt.Sprintf("g5-%d", i), resource.OpAppDiscover, machine, bad); o.State == resource.OpSucceeded || o.Sealed != "" {
 			t.Errorf("SECURE: reply_key %s accepted: %+v", bad, o)
 		}
+	}
+	if n := scans.Load(); n != 0 {
+		t.Errorf("SECURE: a refused grant or reply_key scanned %d times, want none", n)
+	}
+	// The control: a good key scans once.
+	if o := e.op("g7", resource.OpAppDiscover, machine, args); o.State != resource.OpSucceeded || scans.Load() != 1 {
+		t.Errorf("a good key: %+v, %d scans", o, scans.Load())
 	}
 }

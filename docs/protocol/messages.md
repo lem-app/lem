@@ -160,7 +160,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `terminal.create` | browser→engine | create a terminal; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, cols: integer 2..1000, rows: integer 2..1000, cwd?: string path 1..4096 B} | — | ADR-0004 §3.2, §9 |
 | `terminal.stop` | browser→engine | stop a terminal | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
 | `app.create` | browser→engine | publish an app route; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, port: `port`, addr?: `"127.0.0.1"` \| `"::1"`, listener_uid?: one of integer 0..4294967295 \| `"none"`} | — | ADR-0004 §3.3, §9 |
-| `app.discover` | browser→engine | the owner's Connect an app asks which loopback ports the machine could serve now (ADR-0004 §4.4): read-only, run only when asked, nothing kept. reply_key is a P-256 key the dashboard made for this request alone; the engine seals its answer to it (operation.result sealed) and the CP relays what it cannot read. It grants nothing: connecting an entry is app.create, with all its checks. Only an engine whose session negotiated v3 is sent one | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {reply_key: `p256_pub`} | — | ADR-0004 §4.4, §9 |
+| `app.discover` | browser→engine | the owner's Connect an app asks which loopback ports the machine could serve now (ADR-0004 §4.4): run only when asked, nothing kept. Not read-only: listing reads tables only, but titles send one HTTP GET / to each of the owner's own listeners not on the engine's skip list on every request, and a listener that serves one client only (nc -l, a debugger waiting for its client) can be used up by it. reply_key is a P-256 key the dashboard made for this request alone; the engine seals its answer to it (operation.result sealed) and the CP relays what it cannot read. It grants nothing: connecting an entry is app.create, with all its checks. Only an engine whose session negotiated v3 is sent one | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {reply_key: `p256_pub`} | — | ADR-0004 §4.4, §9 |
 | `app.delete` | browser→engine | remove an app route | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
 | `terminal.rename` | browser→engine | rename a terminal in any state it is listed in (a stopped or exited one keeps a name); only its label and updated_at change: its session, streams and origin (derived from IDs) are untouched. A label another terminal on the machine holds is refused name_taken; the terminal's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
 | `app.rename` | browser→engine | rename an app; only its label and updated_at change: its route, origin (derived from IDs) and open connections are untouched. A label another app on the machine holds is refused name_taken; the app's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
@@ -171,7 +171,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | Type | Definition |
 |---|---|
 | `anchors` | array of {kid: `str16`, pub: `b64_32`} (1..8) |
-| `app_discovery` | {v: `1`, listeners: array of `discovered_listener` (0..200), truncated: boolean}. app.discover's answer, the plaintext of operation.result sealed (ADR-0004 §4.4): the TCP listeners the engine could serve as an app now, one per port, by port; truncated when there were more than 200. Ports already an app on the machine and the engine's own sockets are left out |
+| `app_discovery` | {v: `1`, listeners: array of `discovered_listener` (0..200), truncated: boolean}. app.discover's answer, the plaintext of operation.result sealed (ADR-0004 §4.4): the TCP listeners the engine could serve as an app now, one per port: the engine user's own first, then other users', each by port; truncated when there were more than 200, other users' cut first. Ports already an app on the machine and the engine's own sockets are left out |
 | `app_id` | string `^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `audit_reason` | `"size"` \\| `"malformed"` \\| `"header"` \\| `"signature"` \\| `"claims"` \\| `"binding"` \\| `"time"` \\| `"epoch"` \\| `"revoked"` \\| `"replay"` \\| `"scope"` \\| `"resource"` \\| `"principal"` \\| `"operation"` \\| `"lease"`. ADR-0002 §8.3 reason codes, for the CP's audit only and never relayed to a browser |
 | `b64_32` | string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`. 32 bytes in base64url |
@@ -415,13 +415,25 @@ sealed = E ‖ AES-256-GCM(okm[0:32], nonce = okm[32:44], plaintext, no associat
 
 `key` is the document's idempotency key, so an answer opens only for the request it answers.
 The plaintext is one `app_discovery` value (Types), validated against the schema after it opens:
-at most 200 listeners, each the port, the address `app.create` would pin, whether another user
-listens (with that UID and user name when it is one user) and, for the engine's user's own
-listeners only, a process name and the page title its `GET /` answered (fetched through the
-dial guard, bounded, made plain; ADR-0004 §4.4). The title is text a local program chose: it is
-shown as text, never as markup or a link. The CP relays `sealed` only on the result of the `app.discover`
-it relayed, to the session that asked, and keeps nothing of it; the engine records no operation
-for it and keeps no answer. Vectors: `protocol/app-discover-v1-vectors.json`.
+at most 200 listeners, the engine user's own first, each the port, the address `app.create`
+would pin, whether another user listens (with that UID and user name when it is one user) and,
+for the engine's user's own listeners only, a process name and the page title its `GET /`
+answered (fetched through the dial guard, bounded, made plain; ADR-0004 §4.4). The title is text
+a local program chose: it is shown as text, never as markup or a link. The CP relays `sealed`
+only on the result of the `app.discover` it relayed, to the session that asked, and keeps nothing
+of it; the engine records no operation for it and keeps no answer. Vectors:
+`protocol/app-discover-v1-vectors.json`.
+
+`app.discover` is not read-only. Listing reads the listener tables only. Titles make one HTTP
+`GET /` to each of the owner's own listeners not on the engine's skip list, each time the
+dialog is opened or refreshed, and a listener that serves one client only (`nc -l`, a debugger
+waiting for its client) can be used up by it.
+
+The seal keeps the list from a passive or curious control plane (relay, logs, database). It does
+not protect against an active, compromised one, which holds the permit signing key: it can mint
+its own `app.discover` with its own `reply_key`, or seal a forged list to the page (ADR-0002,
+compromised CP: full owner authority). The answer is not padded, so the CP sees its size and
+timing.
 
 ## Decoding
 

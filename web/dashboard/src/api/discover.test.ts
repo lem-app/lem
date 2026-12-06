@@ -22,6 +22,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from './client';
 import { decodeDiscovery, discoverApps, discoverKeyPair, openDiscovery } from './discover';
 import type { OperationResult, Signaling } from './signaling';
+import type { ProblemCode } from './types';
 
 interface Vectors {
   info: string;
@@ -113,15 +114,33 @@ function fakeSignaling(): Signaling & { emit: (m: OperationResult) => void } {
 }
 
 describe('discoverApps', () => {
-  it('is "unsupported" when the control plane answers engine_outdated, and asks once', async () => {
+  it.each<[ProblemCode, number]>([
+    ['engine_outdated', 409],
+    // A control plane older than app.discover does not know the kind.
+    ['bad_request', 400],
+    ['not_found', 404],
+  ])('is "unsupported" when the control plane answers %s, and asks once', async (code, status) => {
     const createOperation = vi.fn(async () =>
-      Promise.reject(
-        new ProblemError({ type: 'about:blank', title: 'outdated', status: 409, code: 'engine_outdated' }),
-      ),
+      Promise.reject(new ProblemError({ type: 'about:blank', title: 'refused', status, code })),
     );
     const out = await discoverApps({ createOperation } as unknown as Api, fakeSignaling(), 'm_1');
     expect(out).toEqual({ kind: 'unsupported' });
     expect(createOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it('is an error on any other refusal', async () => {
+    const createOperation = vi.fn(async () =>
+      Promise.reject(
+        new ProblemError({
+          type: 'about:blank',
+          title: 'Too many requests',
+          status: 429,
+          code: 'rate_limited',
+        }),
+      ),
+    );
+    const out = await discoverApps({ createOperation } as unknown as Api, fakeSignaling(), 'm_1');
+    expect(out).toEqual({ kind: 'error', message: 'Too many requests' });
   });
 
   it('sends an app.discover document with a fresh reply_key, and reads a failed result as an error', async () => {

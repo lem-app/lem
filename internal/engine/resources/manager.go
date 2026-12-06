@@ -84,6 +84,9 @@ type Config struct {
 	// selfPID is the process whose sockets app.discover leaves out: the
 	// engine's own (os.Getpid()) when 0, none when negative.
 	selfPID int
+	// discover is app.discover's scan: loopback.Discover when nil. Tests
+	// count its calls (the scan is every table read and title dial).
+	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
 }
 
 // Manager is the façade. All methods are safe for concurrent use.

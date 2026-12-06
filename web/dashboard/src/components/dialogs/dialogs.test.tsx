@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
@@ -401,20 +401,23 @@ describe('Connect an app: found on this machine (app.discover)', () => {
   });
 
   it('lists the ports; picking one fills the port and name, and app.create carries its address', async () => {
-    listed([VITE, BARE, OLLAMA]);
+    listed([OLLAMA, VITE, BARE]);
     const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
     const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
     const list = await within(dialog).findByRole('list', { name: 'Found on this machine' });
     const rows = within(list)
       .getAllByRole('button')
       .map((b) => b.textContent);
+    // The owner's own first, each by port, then other users'.
     expect(rows).toEqual([
       'Vite App · 5173 · node',
       '8000 · python3',
       '11434 · another user: ollamaasks first',
     ]);
     expect(
-      within(dialog).getByText('Lem asks each of your own local servers for its page title.'),
+      within(dialog).getByText(
+        'Lem sends one request to each of your own local servers to read its page title.',
+      ),
     ).toBeTruthy();
     fireEvent.click(within(list).getByRole('button', { name: /Vite App/ }));
     expect((within(dialog).getByLabelText('Loopback port') as HTMLInputElement).value).toBe('5173');
@@ -454,6 +457,49 @@ describe('Connect an app: found on this machine (app.discover)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }));
     expect(await within(dialog).findByRole('button', { name: '8000 · python3' })).toBeTruthy();
     expect(discovered).toHaveBeenCalledTimes(2);
+  });
+
+  it("other users' ports come after the owner's own, whatever the order they arrive in", async () => {
+    const low: DiscoveredListener = { port: 1025, addr: '127.0.0.1', foreign: true, uid: 4242 };
+    discovered.mockResolvedValue({
+      kind: 'listed',
+      discovery: { v: 1, listeners: [low, OLLAMA, BARE, VITE], truncated: true },
+    });
+    setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    const list = await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual([
+      'Vite App · 5173 · node',
+      '8000 · python3',
+      '1025 · another user: UID 4242asks first',
+      '11434 · another user: ollamaasks first',
+    ]);
+    expect(within(dialog).getByText('Only 200 ports are shown, your own first.')).toBeTruthy();
+  });
+
+  it('asks once per open: typing, a re-render or focus never asks again; only Refresh does', async () => {
+    listed([VITE]);
+    const { store } = setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'web' } });
+    fireEvent.change(within(dialog).getByLabelText('Loopback port'), { target: { value: '3000' } });
+    await act(async () => {
+      await store.reload();
+    });
+    fireEvent.focus(window);
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.blur(within(dialog).getByLabelText('Name'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(discovered).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(discovered).toHaveBeenCalledTimes(2));
   });
 
   it('[secure] a title is shown as text: markup in it is never rendered', async () => {

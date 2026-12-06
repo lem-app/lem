@@ -23,8 +23,10 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -195,7 +197,7 @@ func TestDiscoverPcblistFixtures(t *testing.T) {
 				}
 			}
 		}
-		got, _ := discover(tb, DiscoverRequest{EngineUID: fixtureRunnerUID}, "")
+		got, _, _ := discover(tb, DiscoverRequest{EngineUID: fixtureRunnerUID}, "")
 		m := byPort(got)
 		l4, l6 := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::1")
 		type want struct {
@@ -353,7 +355,9 @@ func TestDiscoverTitle(t *testing.T) {
 }
 
 // SECURE: another user's listener is never connected to before the owner
-// approves it: listed without a title, and it sees no connection.
+// approves it: listed without a title, and it sees no connection. Two
+// controls hold this end to end (the scan's Foreign skip and the guard's
+// pin); TestSECUREDiscoverTitleSkipsForeignRows tests the skip alone.
 func TestSECUREDiscoverNeverDialsAForeignListener(t *testing.T) {
 	s := serve(t, answer("200 OK", "<title>secret</title>"))
 	root := t.TempDir()
@@ -429,7 +433,7 @@ func TestDiscoverTitleBounds(t *testing.T) {
 	}
 	// The per-port bound: the silent server alone costs about TitleTimeout.
 	start := time.Now()
-	fetchTitles(context.Background(), []Discovered{{Port: silent.port(), Addr: netip.MustParseAddr("127.0.0.1")}}, me, "/proc")
+	newTitleFetch(me, "/proc").titles(context.Background(), []Discovered{{Port: silent.port(), Addr: loop4}}, [][]Socket{nil})
 	if took := time.Since(start); took > TitleTimeout+500*time.Millisecond {
 		t.Errorf("a silent server held the fetch %s", took)
 	}
@@ -444,9 +448,303 @@ func TestCleanTitle(t *testing.T) {
 		strings.Repeat("é", 100):      strings.Repeat("é", 60), // 120 bytes
 		"":                            "",
 		"\u00a0":                      "",
+		// Blank fillers and format characters: a title of only these is
+		// none, never a blank one.
+		"\u3164":             "",
+		"\u115f\u1160":       "",
+		"\uffa0":             "",
+		"\u2800\u2800":       "",
+		"\u034f\u17b4\u17b5": "",
+		"&#x3164;&#x2800;":   "",
+		"a\u3164b\u2800c":    "abc",
+		"ok\ufe0f":           "ok",
+		"x\u0600y":           "xy",
 	} {
 		if got := CleanTitle(in); got != want {
 			t.Errorf("CleanTitle(%q) = %q, want %q", in, got, want)
 		}
+	}
+	if got := pageTitle([]byte("<title>\u3164 \u2800</title>")); got != "" {
+		t.Errorf("a blank title is %q, want none", got)
+	}
+}
+
+// ---- review 1: the order of the cut, the skip list, the bounds, the
+// after-read check and the user-name budget ----
+
+// The owner's own listeners are never cut for another user's: 201 other
+// listeners at lower ports than one own listener still list the own one,
+// first, and cut the other user's.
+func TestDiscoverKeepsOwnListenersFirst(t *testing.T) {
+	root := t.TempDir()
+	var rows []procRow
+	for p := 1025; p < 1025+MaxDiscovered+1; p++ {
+		rows = append(rows, procRow{fmt.Sprintf("127.0.0.1:%d", p), stListen, other, uint64(p)})
+	}
+	rows = append(rows, procRow{"127.0.0.1:5173", stListen, me, 9999})
+	writeTables(t, root, rows, nil)
+	got, truncated, err := Discover(context.Background(), DiscoverRequest{EngineUID: me, ProcRoot: root})
+	if err != nil || !truncated || len(got) != MaxDiscovered {
+		t.Fatalf("%d listed, truncated %v, %v", len(got), truncated, err)
+	}
+	if got[0].Port != 5173 || got[0].Foreign {
+		t.Fatalf("the own listener is not listed first: %+v", got[0])
+	}
+	for _, d := range got[1:] {
+		if !d.Foreign {
+			t.Fatalf("own after foreign: %+v", d)
+		}
+	}
+	if got[1].Port != 1025 || got[MaxDiscovered-1].Port != 1025+MaxDiscovered-2 {
+		t.Errorf("other users' listeners: %d..%d, want the lowest ports", got[1].Port, got[MaxDiscovered-1].Port)
+	}
+}
+
+// recordDials is a titleFetch dialer that records each port and connects
+// nothing.
+func recordDials() (func(context.Context, netip.AddrPort) (net.Conn, error), func() []uint16) {
+	var mu sync.Mutex
+	var ports []uint16
+	return func(_ context.Context, ap netip.AddrPort) (net.Conn, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			ports = append(ports, ap.Port())
+			return nil, fmt.Errorf("not dialled")
+		}, func() []uint16 {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(ports)
+		}
+}
+
+// The skip list: one table, and every port and process name on it is
+// listed but never sent the request. A courtesy, not a control.
+func TestDiscoverTitleSkipList(t *testing.T) {
+	ports := map[uint16]bool{}
+	procs := map[string]bool{}
+	for _, e := range titleSkipList {
+		if (e.port == 0) == (e.process == "") || e.why == "" {
+			t.Errorf("entry %+v: one of port or process, and a reason", e)
+		}
+		ports[e.port], procs[e.process] = true, true
+	}
+	for _, p := range []uint16{22, 25, 53, 110, 143, 465, 587, 993, 995, 3306, 5432, 6379, 11211, 27017, 5678, 9229, 9230, 2375, 2376} {
+		if !ports[p] {
+			t.Errorf("port %d is not on the skip list", p)
+		}
+	}
+	for _, n := range []string{"sshd", "redis-server", "postgres", "mysqld", "mariadbd", "mongod", "memcached", "nc", "ncat", "netcat", "socat", "debugpy", "dlv", "gdbserver"} {
+		if !procs[n] {
+			t.Errorf("process %q is not on the skip list", n)
+		}
+	}
+	var ds []Discovered
+	for i, e := range titleSkipList {
+		d := Discovered{Port: e.port, Addr: loop4, Process: e.process}
+		if d.Port == 0 {
+			d.Port = uint16(40000 + i)
+		}
+		ds = append(ds, d)
+	}
+	ds = append(ds, Discovered{Port: 41000, Addr: loop4, Process: "vite"})
+	f := newTitleFetch(me, "/proc")
+	var dialled func() []uint16
+	f.dial, dialled = recordDials()
+	f.titles(context.Background(), ds, make([][]Socket, len(ds)))
+	if got := dialled(); fmt.Sprint(got) != "[41000]" {
+		t.Errorf("dialled %v, want only the listener off the skip list [41000]", got)
+	}
+}
+
+// SECURE: the Foreign skip on its own, without the guard behind it: a
+// dialer that would connect anything is never asked for another user's
+// row.
+func TestSECUREDiscoverTitleSkipsForeignRows(t *testing.T) {
+	f := newTitleFetch(me, "/proc")
+	var dialled func() []uint16
+	f.dial, dialled = recordDials()
+	u := other
+	ds := []Discovered{{Port: 3000, Addr: loop4}, {Port: 3001, Addr: loop4, Foreign: true, UID: &u}, {Port: 3002, Addr: loop4, Foreign: true}}
+	f.titles(context.Background(), ds, make([][]Socket, len(ds)))
+	if got := dialled(); fmt.Sprint(got) != "[3000]" {
+		t.Fatalf("SECURE: dialled %v, want only the own row [3000]", got)
+	}
+}
+
+// The read cap: a title past TitleReadMax bytes of answer is never read,
+// and one just inside it is.
+func TestDiscoverTitleReadCap(t *testing.T) {
+	needProc(t)
+	late := serve(t, answer("200 OK", strings.Repeat(" ", TitleReadMax)+"<title>late</title>"))
+	inside := serve(t, answer("200 OK", strings.Repeat(" ", TitleReadMax-512)+"<title>inside</title>"))
+	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc"}, late.port())
+	if d.Title != "" {
+		t.Errorf("a title past %d bytes was read: %q", TitleReadMax, d.Title)
+	}
+	if d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc"}, inside.port()); d.Title != "inside" {
+		t.Errorf("a title inside the cap: %q", d.Title)
+	}
+}
+
+// silentServers starts n listeners that accept and never answer.
+func silentServers(t *testing.T, n int) []Discovered {
+	t.Helper()
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	var ds []Discovered
+	for range n {
+		s := serve(t, func(c net.Conn, _ *server) { <-stop })
+		ds = append(ds, Discovered{Port: s.port(), Addr: loop4})
+	}
+	return ds
+}
+
+func plainDial(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", ap.String())
+}
+
+// The overall deadline ends the fetch, whatever the per-port timeout:
+// nine silent listeners, eight at once, each allowed 3 s, end at the
+// 300 ms deadline (without it: about 6 s).
+func TestDiscoverTitleDeadline(t *testing.T) {
+	ds := silentServers(t, TitleConcurrency+1)
+	f := newTitleFetch(me, "/proc")
+	f.dial = plainDial
+	f.lim = titleLimits{timeout: 3 * time.Second, deadline: 300 * time.Millisecond, concurrency: TitleConcurrency, readMax: TitleReadMax}
+	start := time.Now()
+	titles := f.titles(context.Background(), ds, make([][]Socket, len(ds)))
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Errorf("the fetch took %s past a 300 ms deadline", took)
+	}
+	if strings.Join(titles, "") != "" {
+		t.Errorf("titles %q", titles)
+	}
+}
+
+// countedConn runs done once when closed.
+type countedConn struct {
+	net.Conn
+	once sync.Once
+	done func()
+}
+
+func (c *countedConn) Close() error {
+	c.once.Do(c.done)
+	return c.Conn.Close()
+}
+
+// At most TitleConcurrency connections at once: twenty silent listeners,
+// the connections open together counted at the dialer.
+func TestDiscoverTitleConcurrency(t *testing.T) {
+	ds := silentServers(t, 20)
+	var open, most atomic.Int32
+	f := newTitleFetch(me, "/proc")
+	f.lim.timeout = 500 * time.Millisecond
+	f.dial = func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
+		c, err := plainDial(ctx, ap)
+		if err != nil {
+			return nil, err
+		}
+		n := open.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		return &countedConn{Conn: c, done: func() { open.Add(-1) }}, nil
+	}
+	f.titles(context.Background(), ds, make([][]Socket, len(ds)))
+	if m := most.Load(); m != TitleConcurrency {
+		t.Errorf("%d connections at once, want %d", m, TitleConcurrency)
+	}
+}
+
+// After the answer, the port's row is read again: the title is kept only
+// while the listener is still the engine user's alone and the same
+// socket (inode) the scan saw.
+func TestDiscoverTitleRechecksTheListener(t *testing.T) {
+	s := serve(t, answer("200 OK", "<title>mine</title>"))
+	ap := fmt.Sprintf("127.0.0.1:%d", s.port())
+	scanRoot := t.TempDir()
+	writeTables(t, scanRoot, []procRow{{ap, stListen, me, 77}}, nil)
+	st, err := ReadTables(scanRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, scanned := findListener(st, netip.MustParseAddrPort(ap))
+	for _, c := range []struct {
+		name  string
+		after []procRow
+		want  string
+	}{
+		{"unchanged", []procRow{{ap, stListen, me, 77}}, "mine"},
+		{"another user's now", []procRow{{ap, stListen, other, 77}}, ""},
+		{"another socket", []procRow{{ap, stListen, me, 78}}, ""},
+		{"shared with another user", []procRow{{ap, stListen, me, 77}, {ap, stListen, other, 79}}, ""},
+		{"gone", nil, ""},
+	} {
+		guardRoot := t.TempDir()
+		writeTables(t, guardRoot, c.after, nil)
+		f := newTitleFetch(me, guardRoot)
+		f.dial = plainDial // the guard's own dial-time check is tested above
+		got := f.titles(context.Background(), []Discovered{{Port: s.port(), Addr: loop4}}, [][]Socket{scanned})
+		if got[0] != c.want {
+			t.Errorf("%s: title %q, want %q", c.name, got[0], c.want)
+		}
+	}
+}
+
+// User-name lookups are bounded: a lookup that blocks (network NSS down)
+// leaves the other user's entry with its UID and no name, within the
+// budget, never holding the scan.
+func TestDiscoverUserLookupBounded(t *testing.T) {
+	release := make(chan struct{})
+	var calls atomic.Int32
+	oldLookup, oldBudget := lookupUser, userLookupBudget
+	lookupUser = func(string) (*user.User, error) {
+		calls.Add(1)
+		<-release
+		return nil, fmt.Errorf("released")
+	}
+	userLookupBudget = 200 * time.Millisecond
+	t.Cleanup(func() {
+		close(release)
+		lookupUser, userLookupBudget = oldLookup, oldBudget
+	})
+	root := t.TempDir()
+	writeTables(t, root, []procRow{
+		{"127.0.0.1:7001", stListen, other, 1},
+		{"127.0.0.1:7002", stListen, other + 1, 2},
+		{"127.0.0.1:7003", stListen, other + 2, 3},
+		{"127.0.0.1:7004", stListen, other, 4},
+	}, nil)
+	type result struct {
+		ds  []Discovered
+		err error
+	}
+	done := make(chan result, 1)
+	start := time.Now()
+	go func() {
+		ds, _, err := Discover(context.Background(), DiscoverRequest{EngineUID: me, ProcRoot: root})
+		done <- result{ds, err}
+	}()
+	select {
+	case r := <-done:
+		if took := time.Since(start); r.err != nil || took > time.Second {
+			t.Fatalf("%v after %s", r.err, took)
+		}
+		for _, d := range r.ds {
+			if d.UID == nil || d.User != "" {
+				t.Errorf("port %d: %+v, want the UID and no name", d.Port, d)
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a blocked user lookup held the scan")
+	}
+	// One lookup per UID at most, and none past the budget.
+	if n := calls.Load(); n > 3 {
+		t.Errorf("%d lookups for 3 users", n)
 	}
 }

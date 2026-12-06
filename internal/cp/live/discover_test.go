@@ -146,3 +146,33 @@ func TestSECUREAppDiscoverRefusals(t *testing.T) {
 	}
 	w.ctl.Quiet(300 * time.Millisecond)
 }
+
+// SECURE: a guest holding an active share on the machine (the strongest
+// role, terminal.typist) is refused app.discover with the uniform
+// not_found, as for a machine that does not exist, and nothing reaches the
+// engine. The engine refuses it too (resources.TestSECUREAppDiscoverRefused).
+func TestSECUREAppDiscoverGuestWithShare(t *testing.T) {
+	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing)
+	w := &sworld{t: t, h: h, alice: h.NewBrowser(), bob: h.NewBrowser()}
+	w.alice.Login("idp", cptest.Alice.Subject)
+	w.bob.Login("idp", cptest.Bob.Subject)
+	_, _, w.aliceID = w.alice.Me()
+	_, _, w.bobID = w.bob.Me()
+	w.m = cptest.EnrollMachine(t, w.alice, h.NewEngine("192.0.2.10")).Discovery()
+	w.ctl = w.m.Connect(t, h)
+	if w.m.Negotiated != wire.VersionDiscovery {
+		t.Fatalf("negotiated %d", w.m.Negotiated)
+	}
+	w.snap()
+	s := w.share(trm, "terminal.typist")
+	theirs := postOp(w.bob, w.m.ID, discoverDoc(t, "dk-g1", w.m.ID))
+	missing := postOp(w.bob, noMachine, discoverDoc(t, "dk-g2", noMachine))
+	if theirs.Status != http.StatusNotFound || !bytes.Equal(theirs.Body, missing.Body) {
+		t.Errorf("SECURE: a guest with share %s: app.discover %d %s", s.ID, theirs.Status, theirs.Body)
+	}
+	w.ctl.Quiet(300 * time.Millisecond) // nothing reached the engine
+	// The control: the owner's reaches it.
+	if r := postOp(w.alice, w.m.ID, discoverDoc(t, "dk-g3", w.m.ID)); r.Status != http.StatusAccepted {
+		t.Errorf("the owner's app.discover: %d %s", r.Status, r.Body)
+	}
+}
