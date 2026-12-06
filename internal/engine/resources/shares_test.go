@@ -278,7 +278,15 @@ func TestS03GuestStreamNeedsShare(t *testing.T) {
 var viewerKeys = []string{
 	"echo VIEWER_TYPED\r", "\x02s", "\x02D", "\x02:kill-server\r", "\x02[", "\x02(", "\x02)", "\x02L",
 	"\x02&", "\x02c", "\x02:new-session -d -s viewer\r", "\x03",
+	// Copy mode, which tmux 3.7 and later let a read-only client use:
+	// prefix PageUp, then PageUp; tmux 3.8's prefix g (the move table)
+	// and a move.
+	"\x02\x1b[5~", "\x1b[5~", "\x02g", "\x1b[D", "\x02%",
 }
+
+// viewerCopyKeys are typed by a viewer while the owner's pane is in copy
+// mode: moves, scrolls and the keys that leave it.
+var viewerCopyKeys = []string{"k", "\x1b[5~", "\x1b[A", "g", "\x02[", "q", "\x1b", "\x03"}
 
 func sessionOf(t *testing.T, s *tmuxtest.Server, readonly bool) []string {
 	t.Helper()
@@ -328,6 +336,7 @@ func TestS06ViewAttachmentIsReadOnly(t *testing.T) {
 				t.Fatal("the owner's input never reached the shell")
 			}
 			size := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_width}x#{window_height}")
+			layout := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_layout}")
 			if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
 				t.Fatal("share.grant")
 			}
@@ -368,6 +377,71 @@ func TestS06ViewAttachmentIsReadOnly(t *testing.T) {
 			}
 			if in, _ := e.srv.Run("display-message", "-p", "-t", "="+sa+":", "#{pane_in_mode}"); in != "0" {
 				t.Errorf("SECURE: the viewer put the pane in a mode: %s", in)
+			}
+			if got := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_layout}"); got != layout {
+				t.Errorf("SECURE: the viewer changed the layout: %s, was %s", got, layout)
+			}
+			// The owner in copy mode, scrolled back: the viewer neither
+			// moves nor ends it (tmux 3.7 and later run copy mode's moves
+			// and cancel for a read-only client).
+			pane := "=" + sa + ":"
+			// The owner types it: from tmux 3.7, send-keys from outside
+			// picks the client used last, the viewer, and is refused.
+			_, _ = own.Write([]byte("seq 1 100\r"))
+			if !tmuxtest.Eventually(5*time.Second, func() bool {
+				return e.srv.Must(t, "display-message", "-p", "-t", pane, "#{history_size}") != "0"
+			}) {
+				t.Fatal("precondition: no history to scroll")
+			}
+			e.srv.Must(t, "copy-mode", "-t", pane)
+			e.srv.Must(t, "send-keys", "-t", pane, "-X", "-N", "3", "scroll-up")
+			mode := e.srv.Must(t, "display-message", "-p", "-t", pane, "#{pane_in_mode} #{scroll_position}")
+			if mode != "1 3" {
+				t.Fatalf("precondition: the owner's copy mode: %q", mode)
+			}
+			for _, k := range viewerCopyKeys {
+				_, _ = v.Write([]byte(k))
+				time.Sleep(100 * time.Millisecond)
+			}
+			time.Sleep(300 * time.Millisecond)
+			if got := e.srv.Must(t, "display-message", "-p", "-t", pane, "#{pane_in_mode} #{scroll_position}"); got != mode {
+				t.Errorf("SECURE: the viewer moved or ended the owner's copy mode: %q, was %q", got, mode)
+			}
+			e.srv.Must(t, "send-keys", "-t", pane, "-X", "cancel")
+			// A click on another window in the status line: it switches the
+			// owner's (proving where it lands) but not the viewer's, whose
+			// mouse tmux drops (viewerHarmless).
+			e.srv.Must(t, "set-option", "-t", "="+sa+":", "status", "on")
+			e.srv.Must(t, "set-option", "-t", "="+sa+":", "mouse", "on")
+			e.srv.Must(t, "new-window", "-d", "-t", "="+sa+":1")
+			click := func(s *attach.Stream, readonly bool) {
+				h := e.srv.Must(t, "list-clients", "-t", "="+sa, "-F", "#{client_readonly} #{client_width} #{client_height}")
+				for _, l := range strings.Split(h, "\n") {
+					var ro, w, rows int
+					if _, err := fmt.Sscanf(l, "%d %d %d", &ro, &w, &rows); err != nil || (ro == 1) != readonly {
+						continue
+					}
+					for x := 1; x <= w && x <= 60; x++ {
+						_, _ = fmt.Fprintf(s, "\x1b[<0;%d;%dM\x1b[<0;%d;%dm", x, rows, x, rows)
+						time.Sleep(5 * time.Millisecond)
+						if !readonly && e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_index}") == "1" {
+							return
+						}
+					}
+				}
+			}
+			click(own, false)
+			if got := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_index}"); got != "1" {
+				t.Fatalf("precondition: the owner's click on the status line: window %s", got)
+			}
+			e.srv.Must(t, "select-window", "-t", "="+sa+":0")
+			click(v, true)
+			time.Sleep(300 * time.Millisecond)
+			if got := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_index}"); got != "0" {
+				t.Errorf("SECURE: the viewer's click on the status line switched the window to %s", got)
+			}
+			if got := sessionOf(t, e.srv, true); len(got) != 1 || got[0] != sa {
+				t.Errorf("SECURE: after its clicks the viewer is on %v, not %s", got, sa)
 			}
 			// prefix d may detach the viewer itself (tmux allows a read-only
 			// client that), and nothing else.

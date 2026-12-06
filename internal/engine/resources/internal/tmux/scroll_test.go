@@ -17,12 +17,17 @@ package tmux
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -141,9 +146,95 @@ func TestScrollArgsClamp(t *testing.T) {
 		lines int
 		n     string
 	}{{1, "1"}, {-7, "7"}, {MaxScroll + 1, "1000"}, {-1 << 20, "1000"}} {
-		a := strings.Join(scrollArgs("=lem-x:", c.lines), "\x00")
+		a := strings.Join(scrollArgs("=lem-x:", "", c.lines), "\x00")
 		if !strings.Contains(a, " -N "+c.n+" ") {
 			t.Fatalf("%d: %q", c.lines, a)
+		}
+	}
+}
+
+// From tmux 3.7, send-keys run from outside tmux acts for the client used
+// last and refuses keys for a read-only one: with a viewer attached after
+// the owner, the owner's scroll in a full-screen program still sends its
+// keys (Scroll retries with -c, the owner's client), and with only the
+// viewer left it sends none (review of #199, L3). Real tmux; the retry
+// matters on 3.7 and later.
+func TestScrollWithViewerLast(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	id := newID()
+	create(t, p, id)
+	ctx := context.Background()
+	sess := "=lem-" + id
+	attach := func(args ...string) *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command(s.Bin, append([]string{"-N", "-u", "-S", s.Sock, "attach-session"}, append(args, "-t", sess)...)...)
+		cmd.Env = s.Env()
+		tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = tty.Close() })
+		go func() { _, _ = io.Copy(io.Discard, tty) }()
+		return cmd
+	}
+	owner := attach()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, "lem-"+id) == 1 }) {
+		t.Fatal("no owner client")
+	}
+	// A full-screen program, started before the viewer comes (afterwards
+	// the test's own send-keys would be refused too).
+	out := filepath.Join(t.TempDir(), "keys")
+	s.Must(t, "send-keys", "-t", sess+":",
+		"printf '\\033[?1049h'; stty raw -echo; dd bs=1 count=9 of="+out+" 2>/dev/null; stty sane; printf '\\033[?1049l'", "Enter")
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		return s.Must(t, "display-message", "-p", "-t", sess+":", "#{alternate_on}") == "1"
+	}) {
+		t.Fatal("no alternate screen")
+	}
+	time.Sleep(1100 * time.Millisecond) // client activity is kept in seconds
+	attach("-f", "read-only,ignore-size")
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, "lem-"+id) == 2 }) {
+		t.Fatal("no viewer client")
+	}
+	// Precondition: tmux's choice of client, for a command with none, is
+	// the viewer.
+	if got := s.Must(t, "display-message", "-p", "#{client_readonly}"); strings.TrimSpace(got) != "1" {
+		t.Fatalf("precondition: the client tmux picks is not the viewer: client_readonly %q", got)
+	}
+	for _, n := range []int{2, -1} {
+		if err := p.Scroll(ctx, id, n); err != nil {
+			t.Fatalf("SECURE: the owner's scroll with a viewer used last: %v", err)
+		}
+	}
+	var got []byte
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		got, _ = os.ReadFile(out)
+		return len(got) == 9
+	}) {
+		t.Fatalf("keys %q", got)
+	}
+	if string(got) != "\x1b[A\x1b[A\x1b[B" {
+		t.Fatalf("keys %q, want Up Up Down", got)
+	}
+
+	// Only the viewer left: on a tmux that refuses it, no keys and an
+	// error; never keys typed as the viewer.
+	_ = owner.Process.Kill()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, "lem-"+id) == 1 }) {
+		t.Fatal("the owner did not leave")
+	}
+	if serverCopyMode(t, s) {
+		s.Must(t, "respawn-pane", "-k", "-t", sess+":", "printf '\\033[?1049h'; sleep 30")
+		if !tmuxtest.Eventually(5*time.Second, func() bool {
+			return s.Must(t, "display-message", "-p", "-t", sess+":", "#{alternate_on}") == "1"
+		}) {
+			t.Fatal("no alternate screen")
+		}
+		err := p.Scroll(ctx, id, 2)
+		var re *resource.Error
+		if !errors.As(err, &re) || re.Code != resource.ErrUnavailable || re.Message != "no client that can type is attached" {
+			t.Errorf("scroll with only a viewer attached: %v", err)
 		}
 	}
 }
