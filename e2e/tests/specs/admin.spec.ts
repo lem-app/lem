@@ -203,17 +203,19 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
     await expect(page.getByText(/@lem\.test/).first()).toBeVisible();
     await page.screenshot({ path: path.join(SCREENS, 'desktop-signups-email-shown.png'), fullPage: true });
   }
-  // A user found by email: the address is never in the page's URL.
+  // The Users list shows each user's email (the operator's decision of
+  // 2026-12-06); a search by email narrows it, and the address is never in
+  // the page's URL.
   await page.goto(`${A}/admin/users`);
   await loaded(page);
-  const email = page.getByLabel(/email/i).first();
-  if (await email.count()) {
-    await email.fill('alice@lem.test');
-    await email.press('Enter');
-    await expect(page.locator('table tbody tr').first()).toBeVisible();
-    expect(page.url(), `${SECURE} an email searched for is in the URL`).not.toContain('alice');
-    expect(page.url()).not.toContain('%40');
-  }
+  await expect(page.locator('table tbody').getByText('alice@lem.test').first()).toBeVisible();
+  const email = page.getByLabel('Search by email');
+  await email.fill('alice@lem.test');
+  await expect(page.locator('table tbody tr').first()).toContainText('alice@lem.test');
+  await expect(page.locator('table tbody tr').filter({ hasNotText: 'alice@lem.test' })).toHaveCount(0);
+  expect(page.url(), `${SECURE} an email searched for is in the URL`).not.toContain('alice');
+  expect(page.url()).not.toContain('%40');
+  await page.screenshot({ path: path.join(SCREENS, 'desktop-users-email-search.png'), fullPage: true });
 });
 
 test('the public listener serves no admin path', async ({ page }) => {

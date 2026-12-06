@@ -110,6 +110,9 @@ export type UserStatus = 'active' | 'disabled';
 
 export interface UserRow {
   id: string;
+  /** The user's email ("" when the provider sent none): the one list that
+   * carries an email, by the operator's decision of 2026-12-06. */
+  email: string;
   provider: string; // the issuer's slug, or its URL when no longer configured
   status: UserStatus;
   created_ms: Ms;

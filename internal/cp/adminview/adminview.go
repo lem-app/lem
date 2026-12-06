@@ -42,9 +42,12 @@ func MsPtr(t *time.Time) *Ms {
 	return &m
 }
 
-// UserRow is a user in a list: ids and counts, no email or name.
+// UserRow is a user in the Users list: ids, counts and the email (the
+// operator's decision of 2026-12-06), never the name. No other list carries
+// an email.
 type UserRow struct {
 	ID              string `json:"id"`
+	Email           string `json:"email"`
 	Provider        string `json:"provider"`
 	Status          string `json:"status"`
 	CreatedMs       Ms     `json:"created_ms"`
@@ -60,7 +63,7 @@ type UserRow struct {
 // UserQuery selects users.
 type UserQuery struct {
 	IDPrefix string // a prefix of the id
-	Email    string // an exact address (normalised), or ""
+	Email    string // a part of an address (lower-cased), or ""
 	Status   string // "", active, disabled
 	Sort     string // created, last_seen, relay
 	Desc     bool
@@ -70,8 +73,8 @@ type UserQuery struct {
 	Now      time.Time
 }
 
-// UserAccount is the User page's account: the one place with the email and
-// the name.
+// UserAccount is the User page's account: the one place with the name (the
+// email is also in the Users list).
 type UserAccount struct {
 	ID            string `json:"id"`
 	Provider      string `json:"provider"`

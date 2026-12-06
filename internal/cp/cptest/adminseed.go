@@ -36,7 +36,8 @@ type AdminSeed struct {
 	Disabled, Revoked string
 	// Secrets: never in any admin response, in any encoding.
 	Secrets []string
-	// Personal: emails, names, aliases, addresses; never in a list view.
+	// Personal: emails, names, aliases, addresses; never in a list view but
+	// the Users list's emails.
 	Emails, Names, Aliases, Addresses []string
 	// Month is the relay month seeded.
 	Month string

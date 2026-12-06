@@ -19,10 +19,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -374,50 +377,16 @@ func (e *env) crawl(t *testing.T) map[string]string {
 // admin.md §8): session, enrollment and continuity hashes, codes,
 // challenges, keys, the PKCE verifier, relay handles, the TURN and client
 // secrets, workspace tabs, resource names. No response carries a person's
-// address. Emails and names appear on the User page of their own user and
-// in one revealed allowlist row, and nowhere else; machine aliases only on
-// the User and Machine pages.
+// address. Emails appear in the Users list (the operator's decision of
+// 2026-12-06), on the User page of their own user and in one revealed
+// allowlist row, and nowhere else: no other list carries one. Names appear
+// on the User page of their own user only; machine aliases only on the User
+// and Machine pages.
 func TestNoSecretsOrPersonalData(t *testing.T) {
 	e := newEnv(t, nil, "")
 	bodies := e.crawl(t)
-	secrets := append(append([]string{}, e.seed.Secrets...), clientSecret, turnSecret, testToken)
-	for p, b := range bodies {
-		for _, s := range secrets {
-			if strings.Contains(b, s) {
-				t.Errorf("SECURE: %s carries the secret %q", p, s)
-			}
-		}
-		for _, a := range e.seed.Addresses {
-			if strings.Contains(b, `"`+a+`"`) || strings.Contains(b, a+`/`) && !strings.Contains(b, a+`/24`) {
-				t.Errorf("SECURE: %s carries the address %s", p, a)
-			}
-		}
-		userPage := strings.HasPrefix(p, "users/")
-		for i, em := range e.seed.Emails {
-			allowed := (userPage && i < len(e.seed.Users) && p == "users/"+e.seed.Users[i]) ||
-				(strings.HasPrefix(p, "signups/entries/") && strings.Contains(p, e.seed.Entries[min(i, len(e.seed.Entries)-1)]))
-			if strings.Contains(strings.ToLower(b), strings.ToLower(em)) && !allowed {
-				t.Errorf("SECURE: %s carries the email %s", p, em)
-			}
-		}
-		for i, n := range e.seed.Names {
-			if strings.Contains(b, n) && p != "users/"+e.seed.Users[i] {
-				t.Errorf("SECURE: %s carries the name %q", p, n)
-			}
-		}
-		for _, a := range e.seed.Aliases {
-			if strings.Contains(b, a) && !userPage && !strings.HasPrefix(p, "machines/") {
-				t.Errorf("SECURE: %s carries the alias %q", p, a)
-			}
-		}
-		for i, w := range e.seed.ReportTexts {
-			if strings.Contains(b, w[:16]) && p != "reports/"+e.seed.Reports[i]+"/text" {
-				t.Errorf("SECURE: %s carries report %d's text", p, i)
-			}
-		}
-		if strings.ContainsRune(b, '\u202e') || strings.Contains(strings.ToLower(b), `\u202e`) {
-			t.Errorf("SECURE: %s carries a bidirectional override", p)
-		}
+	for _, v := range leaks(e, bodies) {
+		t.Error(v)
 	}
 	var inAudit int
 	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,'') || coalesce(tenant_id,'') ||
@@ -425,13 +394,128 @@ func TestNoSecretsOrPersonalData(t *testing.T) {
 		inAudit != 0 {
 		t.Errorf("SECURE: the token is in %d audit rows (%v)", inAudit, err)
 	}
-	if !strings.Contains(bodies["reports/"+e.seed.Reports[1]+"/text"], "fake login \uFFFD page") {
+	if !strings.Contains(bodies["reports/"+e.seed.Reports[1]+"/text"], "fake login � page") {
 		t.Errorf("the revealed text is not made printable: %s", bodies["reports/"+e.seed.Reports[1]+"/text"])
 	}
 	// And the pages that show them do: the control above is not vacuous.
-	if !strings.Contains(bodies["users/"+e.seed.Users[0]], e.seed.Emails[0]) ||
+	if !strings.Contains(bodies["users/"+e.seed.Users[0]], e.seed.Emails[0]) || !strings.Contains(bodies["users"], e.seed.Emails[0]) ||
 		!strings.Contains(bodies["machines/"+e.seed.Machines[0]], e.seed.Aliases[0]) {
-		t.Fatal("the detail pages lack their own user's email or machine's alias")
+		t.Fatal("the User page or the Users list lacks the user's email, or the Machine page its alias")
+	}
+}
+
+// usersList is a path of the Users list (not one user's page).
+func usersList(p string) bool { return p == "users" || strings.HasPrefix(p, "users?") }
+
+// leaks lists what the responses carry that they may not: a secret, an
+// address, an email outside the Users list, its own User page and its
+// revealed allowlist row, a name outside its own User page, an alias outside
+// the User and Machine pages, a report's text outside its reveal.
+func leaks(e *env, bodies map[string]string) []string {
+	var out []string
+	secrets := append(append([]string{}, e.seed.Secrets...), clientSecret, turnSecret, testToken)
+	for p, b := range bodies {
+		for _, s := range secrets {
+			if strings.Contains(b, s) {
+				out = append(out, fmt.Sprintf("SECURE: %s carries the secret %q", p, s))
+			}
+		}
+		for _, a := range e.seed.Addresses {
+			if strings.Contains(b, `"`+a+`"`) || strings.Contains(b, a+`/`) && !strings.Contains(b, a+`/24`) {
+				out = append(out, fmt.Sprintf("SECURE: %s carries the address %s", p, a))
+			}
+		}
+		userPage := strings.HasPrefix(p, "users/")
+		for i, em := range e.seed.Emails {
+			allowed := (userPage && i < len(e.seed.Users) && p == "users/"+e.seed.Users[i]) ||
+				(usersList(p) && i < len(e.seed.Users)) ||
+				(strings.HasPrefix(p, "signups/entries/") && strings.Contains(p, e.seed.Entries[min(i, len(e.seed.Entries)-1)]))
+			if strings.Contains(strings.ToLower(b), strings.ToLower(em)) && !allowed {
+				out = append(out, fmt.Sprintf("SECURE: %s carries the email %s", p, em))
+			}
+		}
+		for i, n := range e.seed.Names {
+			if strings.Contains(b, n) && p != "users/"+e.seed.Users[i] {
+				out = append(out, fmt.Sprintf("SECURE: %s carries the name %q", p, n))
+			}
+		}
+		for _, a := range e.seed.Aliases {
+			if strings.Contains(b, a) && !userPage && !strings.HasPrefix(p, "machines/") {
+				out = append(out, fmt.Sprintf("SECURE: %s carries the alias %q", p, a))
+			}
+		}
+		for i, w := range e.seed.ReportTexts {
+			if strings.Contains(b, w[:16]) && p != "reports/"+e.seed.Reports[i]+"/text" {
+				out = append(out, fmt.Sprintf("SECURE: %s carries report %d's text", p, i))
+			}
+		}
+		if strings.ContainsRune(b, '‮') || strings.Contains(strings.ToLower(b), `‮`) {
+			out = append(out, fmt.Sprintf("SECURE: %s carries a bidirectional override", p))
+		}
+	}
+	return out
+}
+
+// The Users list shows each user's email beside the id (the operator's
+// decision of 2026-12-06), and its email search matches a part of an
+// address, case-insensitively.
+func TestUsersListShowsEmails(t *testing.T) {
+	e := newEnv(t, nil, "")
+	l := e.get(t, "/admin/api/v1/users?limit=100")
+	got := map[string]string{}
+	for _, it := range l["items"].([]any) {
+		row := it.(map[string]any)
+		got[row["id"].(string)], _ = row["email"].(string)
+		if _, ok := row["display_name"]; ok {
+			t.Errorf("a Users row carries a name: %v", row)
+		}
+	}
+	for i, u := range e.seed.Users {
+		if got[u] != e.seed.Emails[i] {
+			t.Errorf("user %s: email %q, want %q", u, got[u], e.seed.Emails[i])
+		}
+	}
+	for q, want := range map[string]int{"seed-person-1@lem.test": 1, "SEED-PERSON-1": 1, "@lem.test": len(e.seed.Users),
+		"seed-invited": 0, "nobody": 0} {
+		r := e.get(t, "/admin/api/v1/users?email="+url.QueryEscape(q))
+		items := r["items"].([]any)
+		if len(items) != want || r["total"].(float64) != float64(want) {
+			t.Errorf("email search %q: %d users, want %d", q, len(items), want)
+		}
+		if want == 1 && items[0].(map[string]any)["id"] != e.seed.Users[1] {
+			t.Errorf("email search %q found %v", q, items[0])
+		}
+	}
+}
+
+// SECURE: the narrowed control is not vacuous: with the Users list allowed
+// its emails, an email planted in any other list's response is still
+// caught, and so is a name planted in the Users list or an invited
+// person's address (never a user's) in it.
+func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
+	e := newEnv(t, nil, "")
+	bodies := e.crawl(t)
+	if l := leaks(e, bodies); len(l) != 0 {
+		t.Fatalf("leaks before planting: %v", l)
+	}
+	invited := e.seed.Emails[len(e.seed.Emails)-1]
+	for _, plant := range []struct{ path, text string }{
+		{"machines", e.seed.Emails[0]},
+		{"machines?online=1", e.seed.Emails[1]},
+		{"enrollments", e.seed.Emails[1]},
+		{"signups", e.seed.Emails[0]},
+		{"relay", strings.ToUpper(e.seed.Emails[2])},
+		{"audit", e.seed.Emails[0]},
+		{"reports", e.seed.Emails[2]},
+		{"overview", e.seed.Emails[0]},
+		{"users", e.seed.Names[0]},
+		{"users", invited},
+	} {
+		planted := maps.Clone(bodies)
+		planted[plant.path] = strings.Replace(planted[plant.path], `"`, `"`+plant.text, 1)
+		if len(leaks(e, planted)) == 0 {
+			t.Errorf("SECURE: %q planted in %s went unnoticed", plant.text, plant.path)
+		}
 	}
 }
 
@@ -500,11 +584,13 @@ func TestViewsAudited(t *testing.T) {
 		AND tenant_id = ?`, e.seed.Tenants[0]).Scan(&reveals); err != nil || reveals != 2 {
 		t.Errorf("SECURE: two reports of one user revealed: %d records (%v), want 2", reveals, err)
 	}
-	// The email searched for is not in the audit row.
+	// Neither the email searched for nor those the Users list showed is in
+	// an audit row.
 	var leak int
-	_ = e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE reason LIKE '%@%' OR tenant_id LIKE '%@%'`).Scan(&leak)
+	_ = e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,'') || coalesce(tenant_id,'') ||
+		coalesce(machine_id,'') || coalesce(enrollment_id,'') || coalesce(allowlist_id,''), '@') > 0`).Scan(&leak)
 	if leak != 0 {
-		t.Error("SECURE: a searched email was audited")
+		t.Error("SECURE: an email was audited")
 	}
 
 	log := e.get(t, "/admin/api/v1/audit?limit=100")
@@ -608,7 +694,7 @@ func TestBoundsAndParameters(t *testing.T) {
 		t.Errorf("audit %d items", n)
 	}
 	for _, p := range []string{"users?limit=x", "users?limit=0", "users?offset=-1", "users?status=gone", "users?sort=email",
-		"users?order=sideways", "users?email=notanemail", "users?q=a%20b", "machines?online=maybe", "machines?status=x",
+		"users?order=sideways", "users?email=a%20b", "users?email=a%E2%80%AEb", "users?email=" + strings.Repeat("a", 321), "users?q=a%20b", "machines?online=maybe", "machines?status=x",
 		"enrollments?status=x", "relay?month=2026-13", "relay?month=26-01", "audit?type=no.such", "audit?group=x",
 		"audit?before=0", "audit?since_ms=x", "overview?window=1y"} {
 		if r := e.do(http.MethodGet, "/admin/api/v1/"+p, nil); r.status != http.StatusBadRequest {

@@ -657,6 +657,23 @@ describe('Confirm: giving access to the account that accepted', () => {
     expect(again.textContent).not.toContain("You'll sign in again first.");
   });
 
+  it('the buttons share one row; the sign-in line sits above it, never under Give access', async () => {
+    const d = await confirmDialog(fakeApi());
+    const give = within(d).getByTestId('give-access');
+    const row = give.parentElement;
+    expect(row).not.toBeNull();
+    // Back, Decline and Give access are siblings in the footer row.
+    expect(within(d).getByRole('button', { name: 'Back' }).parentElement).toBe(row);
+    expect(within(d).getByRole('button', { name: 'Decline' }).parentElement).toBe(row);
+    expect(row?.className).toContain('sm:flex-row');
+    // The line is outside the row, before it, and still describes the button.
+    const hint = within(d).getByTestId('signin-hint');
+    expect(hint.textContent).toBe("You'll sign in again first.");
+    expect(row?.contains(hint)).toBe(false);
+    expect(hint.compareDocumentPosition(row as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(give.getAttribute('aria-describedby')).toBe(hint.id);
+  });
+
   it('the share changed meanwhile: read again and shown as it is now', async () => {
     const api = fakeApi({ confirmShare: vi.fn(async () => Promise.reject(refused(409, 'conflict'))) });
     const d = await confirmDialog(api);

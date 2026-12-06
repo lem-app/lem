@@ -25,11 +25,11 @@ const chromiumArgs = [
   '--disable-features=WebRtcHideLocalIpsWithMdns',
 ];
 
-// Firefox and WebKit run the baseline by default, and WebKit the touch paste
-// and the key bar too (Safari's are the cases they serve); RT_ALL_ENGINES=1
-// runs every spec on them.
+// Firefox and WebKit run the baseline by default, and WebKit the touch paste,
+// the key bar and the page's layout too (Safari's are the cases they serve);
+// RT_ALL_ENGINES=1 runs every spec on them.
 const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /baseline\.spec\.ts$/;
-const webkitSpecs = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(baseline|touch-paste|keybar)\.spec\.ts$/;
+const webkitSpecs = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(baseline|touch-paste|keybar|layout)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './specs',

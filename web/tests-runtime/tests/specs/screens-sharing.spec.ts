@@ -26,7 +26,7 @@
 // is a live one.
 
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { D, HOST_API, RES, U1, U2, go, open, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, U1, U2, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -43,7 +43,8 @@ async function shot(page: Page, name: string, { full = true, sizes = ['desktop',
   for (const size of sizes) {
     await page.setViewportSize(VIEWPORTS[size]);
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/${name}-${size}.png`, fullPage: full });
+    if (full) await screenshotPage(page, `${OUT}/${name}-${size}.png`);
+    else await page.screenshot({ path: `${OUT}/${name}-${size}.png` });
   }
   await page.setViewportSize(VIEWPORTS.desktop);
 }
