@@ -211,6 +211,16 @@ func TestSECURECopyCommandNeverWaits(t *testing.T) {
 		case <-done:
 			return true
 		case <-time.After(d):
+			// Where it waits, for the failure's message.
+			ps, _ := exec.Command("ps", "-A", "-o", "pid,ppid,stat,wchan,command").Output()
+			for _, l := range strings.Split(string(ps), "\n") {
+				if strings.Contains(l, dir) || strings.Contains(l, fmt.Sprint(cmd.Process.Pid)) {
+					t.Log(l)
+				}
+			}
+			if out, err := exec.Command("lsof", "-p", fmt.Sprint(cmd.Process.Pid)).CombinedOutput(); err == nil {
+				t.Log(string(out))
+			}
 			_ = cmd.Process.Kill()
 			<-done
 			return false
