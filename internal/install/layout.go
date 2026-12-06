@@ -95,6 +95,10 @@ const (
 	plistTmux   = "gg.lem.tmux.plist"
 	runDir      = "run"
 	tmuxSock    = "tmux.sock"
+	// copyFIFODir is the engine's directory for its program-copy FIFOs,
+	// run/copy (tmux.DefaultCopyDir on darwin): the engine makes it at
+	// its start, so it is in no record.
+	copyFIFODir = "copy"
 	engineLog   = "engine.log"
 	// maxSockPath bounds the socket's path: sun_path is 104 bytes on
 	// macOS, and tmux needs its terminating NUL (ADR-0008 §6.4).

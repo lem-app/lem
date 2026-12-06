@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -196,8 +197,9 @@ func (s *session) removeAll() (kept int, err error) {
 		}
 	}
 	// macOS: the tmux socket, only if it is a socket (tmux made it, so it
-	// has no recorded hash; a graceful stop leaves it behind). run/ itself
-	// goes with the recorded directories below, if empty.
+	// has no recorded hash; a graceful stop leaves it behind), and the
+	// engine's copy FIFO directory (removeCopyFIFOs). run/ itself goes
+	// with the recorded directories below, if empty.
 	if l.darwin() {
 		if rd, err := s.lib.sub(runDir); err == nil {
 			if st, ok, _ := rd.lstat(tmuxSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
@@ -206,7 +208,11 @@ func (s *session) removeAll() (kept int, err error) {
 					return kept, err
 				}
 			}
+			err := s.removeCopyFIFOs(rd)
 			rd.close()
+			if err != nil {
+				return kept, err
+			}
 		}
 	}
 	names, err := s.lib.names()
@@ -281,6 +287,42 @@ func (s *session) removeAll() (kept int, err error) {
 		in.say("kept %s: it still holds files the installer did not write", l.Lib())
 	}
 	return kept, nil
+}
+
+// copyFIFORE is the name the engine gives a copy FIFO: a 16-hex-digit
+// token (tmux pipeWatch.openPipe).
+var copyFIFORE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// removeCopyFIFOs removes run/copy, the directory the engine makes at its
+// start for its program-copy FIFOs (darwin): the FIFOs in it named as the
+// engine names them, then the directory if that left it empty. Without
+// this, every uninstall after an engine ran keeps run/ and the library.
+// A symlink there is not followed, and anything else in it is kept (and
+// with it the directory and the library, which removeAll then reports).
+// The jobs are booted out by now, so no engine makes another FIFO.
+func (s *session) removeCopyFIFOs(rd *dir) error {
+	cd, err := rd.sub(copyFIFODir)
+	if err != nil {
+		return nil // none, or not a real directory: left as it is
+	}
+	names, err := cd.names()
+	if err != nil {
+		cd.close()
+		return nil
+	}
+	for _, n := range names {
+		if st, ok, _ := cd.lstat(n); ok && st.Mode&unix.S_IFMT == unix.S_IFIFO && copyFIFORE.MatchString(n) {
+			if err := cd.unlink(n); err != nil {
+				cd.close()
+				return err
+			}
+		}
+	}
+	cd.close()
+	if _, err := rd.rmdir(copyFIFODir); err != nil {
+		s.in.say("note: %v", err)
+	}
+	return nil
 }
 
 // walk opens rel (a relative directory path inside the library) from the
