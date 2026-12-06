@@ -63,5 +63,9 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
+    // Node 25 and later define their own globalThis.localStorage (undefined
+    // without --localstorage-file), which shadows jsdom's. The tests use
+    // jsdom's, so the workers run without Node's Web Storage.
+    poolOptions: { forks: { execArgv: ['--no-experimental-webstorage'] } },
   },
 });
