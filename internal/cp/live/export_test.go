@@ -67,6 +67,11 @@ func (h *Hub) SlowUpgrades(d time.Duration) {
 // confirm could run to its end.
 func (h *Hub) BeforeConfirm(f func(shareID string)) { h.beforeConfirm.Store(&f) }
 
+// BeforeEnd runs f in each owner's end of a share (POST .../revoke) after
+// the share was read and before the store ends it, where a confirm could
+// activate it.
+func (h *Hub) BeforeEnd(f func(shareID string)) { h.beforeEnd.Store(&f) }
+
 // BeforeActivate runs f in each confirm after the engine granted and
 // before the share is activated, where another confirm's activation could
 // land; the activation runs with the context f returns.

@@ -213,6 +213,10 @@ type Hub struct {
 	// read and checked and before the confirm is marked in flight, where
 	// another confirm could run to its end.
 	beforeConfirm atomic.Pointer[func(shareID string)]
+	// beforeEnd, if set (tests), runs in the owner's end of a share after
+	// the share was read and before the store ends it, where a confirm
+	// could activate it.
+	beforeEnd atomic.Pointer[func(shareID string)]
 	// beforeActivate, if set (tests), runs in a confirm after the engine
 	// granted and before the share is activated; the context it returns
 	// stands for the request's from there on.

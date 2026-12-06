@@ -406,7 +406,9 @@ func (e *grantRefused) Error() string { return "live: share.grant refused: " + e
 // from the share (never from anything a page sent), sends it to the
 // machine's engine at version 2, waits for the result, and only on
 // success marks the share active, with the not_after the engine was sent,
-// provided its terms are still those of s (store.Activate). t is the
+// provided its terms are still those of s and the owner holds fewer than
+// activeLimit active shares (store.Activate counts them in its own
+// transaction; ErrLimitReached). t is the
 // owner's MachineOperate decision for the share's machine. One confirm
 // per share at a time (errConfirmInFlight). The share is held from
 // reconciliation meanwhile. A refusal by the store after the engine
@@ -420,7 +422,7 @@ func (e *grantRefused) Error() string { return "live: share.grant refused: " + e
 // share.grant (renewing the grant to its own not_after, past the one
 // recorded) and answered 200.
 func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, grantee store.User,
-	from store.From) (store.Share, error) {
+	activeLimit int64, from store.From) (store.Share, error) {
 	if f := h.beforeConfirm.Load(); f != nil {
 		(*f)(s.ID)
 	}
@@ -501,7 +503,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(rctx), activateTimeout)
 	defer cancel()
-	act, err := h.db.Activate(actx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, from)
+	act, err := h.db.Activate(actx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, activeLimit, from)
 	if err == nil {
 		h.release(s.ID)
 		return act, nil
@@ -510,7 +512,8 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		h.release(s.ID)
 		return now, nil // activated by another confirm: the grant is the share's
 	}
-	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrBadShare) || errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrBadShare) || errors.Is(err, store.ErrNotFound) ||
+		errors.Is(err, store.ErrLimitReached) {
 		// A real refusal: the engine holds a grant the control plane
 		// does not, and never will.
 		h.release(s.ID)

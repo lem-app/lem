@@ -99,7 +99,7 @@ func (w *shareWorld) active(t *testing.T, role protocol.Role) store.Share {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := w.db.Activate(ctx, s.ID, owner, acc.Terms(), w.now, w.now.Add(s.Lifetime), store.From{})
+	a, err := w.db.Activate(ctx, s.ID, owner, acc.Terms(), w.now, w.now.Add(s.Lifetime), store.Unlimited, store.From{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,13 +149,13 @@ func TestShareLifecycle(t *testing.T) {
 	if err != nil || a.State != store.ShareAccepted || a.GranteeUserID != bob || a.AcceptedAt == nil {
 		t.Fatalf("accept: %+v %v", a, err)
 	}
-	if _, err := w.db.Activate(ctx, s.ID, bob, a.Terms(), w.now, w.now.Add(time.Hour), store.From{}); !errors.Is(err, store.ErrNotFound) {
+	if _, err := w.db.Activate(ctx, s.ID, bob, a.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited, store.From{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("activate by the grantee: %v", err)
 	}
-	if _, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), w.now, w.now.Add(25*time.Hour), store.From{}); !errors.Is(err, store.ErrBadShare) {
+	if _, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), w.now, w.now.Add(25*time.Hour), store.Unlimited, store.From{}); !errors.Is(err, store.ErrBadShare) {
 		t.Fatalf("not_after past the lifetime: %v", err)
 	}
-	if _, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), w.now, w.now, store.From{}); !errors.Is(err, store.ErrBadShare) {
+	if _, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), w.now, w.now, store.Unlimited, store.From{}); !errors.Is(err, store.ErrBadShare) {
 		t.Fatalf("not_after at the grant: %v", err)
 	}
 	// SECURE: the terms the owner saw must be the share's (M1): another
@@ -166,12 +166,12 @@ func TestShareLifecycle(t *testing.T) {
 		"another lifetime": {GranteeUserID: bob, Role: a.Role, Lifetime: time.Hour},
 		"no grantee":       {Role: a.Role, Lifetime: a.Lifetime},
 	} {
-		if _, err := w.db.Activate(ctx, s.ID, owner, terms, w.now, w.now.Add(time.Hour), store.From{}); !errors.Is(err, store.ErrConflict) {
+		if _, err := w.db.Activate(ctx, s.ID, owner, terms, w.now, w.now.Add(time.Hour), store.Unlimited, store.From{}); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("SECURE: activate with %s: %v", name, err)
 		}
 	}
 	granted := w.now.Add(2 * time.Hour)
-	act, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), granted, granted.Add(24*time.Hour), store.From{SessionSID: "sid-1"})
+	act, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), granted, granted.Add(24*time.Hour), store.Unlimited, store.From{SessionSID: "sid-1"})
 	if err != nil || act.State != store.ShareActive || !act.GrantedAt.Equal(granted) || !act.NotAfter.Equal(granted.Add(24*time.Hour)) {
 		t.Fatalf("activate: %+v %v", act, err)
 	}
@@ -251,7 +251,7 @@ func TestShareCompareAndSet(t *testing.T) {
 	if _, err := w.db.Cancel(ctx, c.ID, owner, w.now, f); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.db.Activate(ctx, c.ID, owner, cacc.Terms(), w.now, w.now.Add(time.Hour), f); !errors.Is(err, store.ErrConflict) {
+	if _, err := w.db.Activate(ctx, c.ID, owner, cacc.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited, f); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("activate a cancelled one: %v", err)
 	}
 	if _, err := w.db.Cancel(ctx, c.ID, owner, w.now, f); !errors.Is(err, store.ErrConflict) {
@@ -272,7 +272,7 @@ func TestShareCompareAndSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.db.Activate(ctx, e.ID, owner, eacc.Terms(), late, late.Add(time.Hour), f); !errors.Is(err, store.ErrConflict) {
+	if _, err := w.db.Activate(ctx, e.ID, owner, eacc.Terms(), late, late.Add(time.Hour), store.Unlimited, f); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("activate past the invitation's expiry: %v", err)
 	}
 
@@ -295,7 +295,7 @@ func TestShareCompareAndSet(t *testing.T) {
 	if _, err := w.db.Cancel(ctx, a.ID, owner, w.now, f); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("cancel an active share: %v", err)
 	}
-	if _, err := w.db.Activate(ctx, a.ID, owner, a.Terms(), w.now, w.now.Add(time.Hour), f); !errors.Is(err, store.ErrConflict) {
+	if _, err := w.db.Activate(ctx, a.ID, owner, a.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited, f); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("activate twice: %v", err)
 	}
 	if _, err := w.db.Revoke(ctx, "shr_01JDX5Q0Z8K3M4N5P6R7S8ZZZZ", owner, w.now, f); !errors.Is(err, store.ErrNotFound) {
@@ -926,7 +926,7 @@ func TestShareTransitionRace(t *testing.T) {
 	if _, err := w.db.Accept(ctx, inv.ID, token.HashString(tok), bob, bobMail, w.now, f); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("SECURE: accept raced by a cancel: %v", err)
 	}
-	if _, err := w.db.Activate(ctx, acc.ID, owner, accd.Terms(), w.now, w.now.Add(time.Hour), f); !errors.Is(err, store.ErrConflict) {
+	if _, err := w.db.Activate(ctx, acc.ID, owner, accd.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited, f); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("SECURE: activate raced by a cancel: %v", err)
 	}
 	restore()

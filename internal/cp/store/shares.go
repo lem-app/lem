@@ -167,6 +167,9 @@ const (
 	LimitPeoplePerResource  = "people_per_resource"
 )
 
+// LimitActiveShares is the owner's active shares, counted by Activate.
+const LimitActiveShares = "shares"
+
 // LimitError is ErrLimitReached naming the limit (errors.Is sees
 // ErrLimitReached through it).
 type LimitError struct{ Limit string }
@@ -474,13 +477,20 @@ func raced(ctx context.Context, tx *sql.Tx, id string) error {
 // transition reads the share in a transaction, lets decide choose the
 // change (or refuse), and applies it.
 func (d *DB) transition(ctx context.Context, id string, now time.Time, from From, decide func(s Share) (change, error)) (Share, error) {
+	return d.transitionTx(ctx, id, now, from, func(_ *sql.Tx, s Share) (change, error) { return decide(s) })
+}
+
+// transitionTx is transition with decide given the transaction, to count
+// what it decides by in it.
+func (d *DB) transitionTx(ctx context.Context, id string, now time.Time, from From,
+	decide func(tx *sql.Tx, s Share) (change, error)) (Share, error) {
 	var out Share
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		s, err := shareByID(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		c, err := decide(s)
+		c, err := decide(tx, s)
 		if err != nil {
 			return err
 		}
@@ -625,6 +635,26 @@ func (d *DB) DeclineAcceptance(ctx context.Context, id, owner string, now time.T
 	})
 }
 
+// StopSharing is the owner's end of a share from her list, decided in one
+// transaction by the state it is in then: an accepted share is declined
+// (share.declined), an active one revoked with its grant pending
+// revocation (share.revoked), an invited one cancelled (share.cancelled).
+// Deciding on a state read before (accepted, say) would let a confirm
+// that activates the share in between turn the decline into a conflict,
+// answered as done while the share stays active. ErrNotFound for anyone
+// but the owner; ErrConflict once final.
+func (d *DB) StopSharing(ctx context.Context, id, owner string, now time.Time, from From) (Share, error) {
+	return d.transition(ctx, id, now, from, func(s Share) (change, error) {
+		if err := ownerOnly(s, owner); err != nil {
+			return change{}, err
+		}
+		if s.State == ShareAccepted {
+			return change{to: ShareDeclined, event: audit.ShareDeclined, actor: owner}, nil
+		}
+		return revokeChange(s, owner, "")
+	})
+}
+
 // Cancel is the owner withdrawing an invitation, invited or accepted:
 // cancelled (share.cancelled). ErrNotFound for anyone but the owner;
 // ErrConflict from any other state.
@@ -662,12 +692,16 @@ func (s Share) Terms() ShareTerms {
 // otherwise). notAfter must be after grantedAt and at most the share's
 // lifetime after it (ErrBadShare); the invitation must not have expired at
 // grantedAt (ErrConflict, as for any state but accepted). ErrNotFound for
-// anyone but the owner.
+// anyone but the owner. ErrLimitReached (LimitActiveShares) when the
+// owner holds activeLimit active shares already, counted in this
+// transaction, so that confirms of two shares at once cannot both pass a
+// limit only one fits (Unlimited: none).
 //
 // A refusal after the engine acknowledged the grant leaves the engine
 // holding a grant the CP does not: the caller sends policy.revoke for it.
-func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, grantedAt, notAfter time.Time, from From) (Share, error) {
-	return d.transition(ctx, id, grantedAt, from, func(s Share) (change, error) {
+func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, grantedAt, notAfter time.Time,
+	activeLimit int64, from From) (Share, error) {
+	return d.transitionTx(ctx, id, grantedAt, from, func(tx *sql.Tx, s Share) (change, error) {
 		if err := ownerOnly(s, owner); err != nil {
 			return change{}, err
 		}
@@ -677,6 +711,13 @@ func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, g
 		}
 		if !notAfter.After(grantedAt) || notAfter.Sub(grantedAt) > s.Lifetime {
 			return change{}, fmt.Errorf("%w: not_after must be within the share's lifetime of the grant", ErrBadShare)
+		}
+		n, err := countActive(ctx, tx, owner)
+		if err != nil {
+			return change{}, err
+		}
+		if reached(activeLimit, n) {
+			return change{}, &LimitError{Limit: LimitActiveShares}
 		}
 		return change{to: ShareActive, event: audit.ShareGranted, actor: owner, reason: string(s.Role),
 			grantedAt: grantedAt, notAfter: notAfter}, nil
@@ -1004,8 +1045,12 @@ func (d *DB) CountPendingInvitations(ctx context.Context, owner string) (int64, 
 
 // CountActiveShares is how many of owner's shares are active.
 func (d *DB) CountActiveShares(ctx context.Context, owner string) (int64, error) {
+	return countActive(ctx, d.db, owner)
+}
+
+func countActive(ctx context.Context, q queryer, owner string) (int64, error) {
 	var n int64
-	err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM shares WHERE owner_user_id = ? AND state = 'active'`,
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM shares WHERE owner_user_id = ? AND state = 'active'`,
 		owner).Scan(&n)
 	return n, err
 }
