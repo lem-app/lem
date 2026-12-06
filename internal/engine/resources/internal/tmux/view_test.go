@@ -358,6 +358,16 @@ func TestViewerCopyKeys(t *testing.T) {
 
 	// The owner, an ordinary client: the rebound keys still work.
 	s.Must(t, "set-option", "-t", sess+":", "mouse", "on")
+	// The test types faster than a person. tmux takes a key for part of a
+	// paste when it comes within assume-paste-time (1 ms) of the key
+	// before and that one came as fast (server_client_assume_paste): it
+	// skips the key tables, and copy mode drops it. prefix PageUp is two
+	// keys in one write; the q after it, typed as soon as the poll below
+	// sees copy mode, could land inside that millisecond and be lost (the
+	// flake on b5185a5, tmux 3.3a: owner's "q" still "1 22"). With paste
+	// detection off every key goes through the key tables, which is what
+	// this checks; a key that does nothing still fails it.
+	s.Must(t, "set-option", "-t", sess+":", "assume-paste-time", "0")
 	cmd := exec.Command(s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-t", sess)
 	cmd.Env = s.Env()
 	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
@@ -370,7 +380,13 @@ func TestViewerCopyKeys(t *testing.T) {
 		t.Fatal("no owner client")
 	}
 	s.Must(t, "send-keys", "-t", sess+":", "seq 1 200", "Enter")
-	time.Sleep(500 * time.Millisecond)
+	// History to scroll: seq has printed its last line.
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		out, err := s.Run("capture-pane", "-p", "-t", sess+":")
+		return err == nil && slices.Contains(strings.Split(out, "\n"), "200")
+	}) {
+		t.Fatal("precondition: seq 1 200 never finished")
+	}
 	mode := func() string {
 		return strings.TrimSpace(s.Must(t, "display-message", "-p", "-t", sess+":", "#{pane_in_mode} #{scroll_position}"))
 	}
