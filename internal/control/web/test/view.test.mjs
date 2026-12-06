@@ -24,7 +24,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-    VIEW_FONT_MIN, fitFont, sessionMode, sizeMessage, streamEndMessage, synHistory, synSize, viewSends, viewSizeMessage,
+    SizeHold, VIEW_FONT_MIN, VIEW_SIZE_GAP, VIEW_SIZE_HELD_MAX, fitFont, sessionMode, sizeMessage, streamEndMessage, synHistory,
+    synSize, viewSends, viewSizeMessage,
 } from '../term.js';
 import { validateFrameMessage } from '../lem-wire.js';
 
@@ -117,4 +118,97 @@ test('[secure] stream_end: refused before the SYN reply, ended after; an enum, n
     assert.deepEqual(streamEndMessage(cid, 'viewing ended: a key binding'), { v: 1, t: 'stream_end', cid, reason: 'refused' });
     assert.equal(validateFrameMessage(streamEndMessage(cid, true)), 'stream_end');
     assert.equal(streamEndMessage(null, true), null);
+});
+
+// A SizeHold on a clock the test moves: what it delivered, in order (a
+// tag 7 delivered counts as passed on, as the frame's streamData does).
+function heldClock({ max = VIEW_SIZE_HELD_MAX, stop = () => false } = {}) {
+    const c = { t: 0, timers: [], out: [] };
+    const h = new SizeHold((f) => {
+        if (stop(f)) return false;
+        c.out.push(f.n);
+        if (f.size) h.sized();
+        return true;
+    }, {
+        max,
+        now: () => c.t,
+        setTimer: (fn, ms) => { c.timers.push({ at: c.t + ms, fn }); return c.timers.length; },
+        clearTimer: (id) => { if (id > 0) c.timers[id - 1].fn = null; },
+    });
+    c.h = h;
+    c.take = (n, size = false) => h.take({ n, size }, size);
+    c.advance = (ms) => {
+        c.t += ms;
+        for (const x of c.timers) {
+            if (x.fn !== null && x.at <= c.t) {
+                const fn = x.fn;
+                x.fn = null;
+                fn();
+            }
+        }
+    };
+    return c;
+}
+
+test('SizeHold: a tag 7 within the gap of the last holds the frames after it until the gap is up, in order', () => {
+    const c = heldClock();
+    c.take(1, true); // the first: passed on
+    c.take(2);
+    c.advance(10);
+    c.take(3, true); // 10 ms after the last: held
+    c.take(4);
+    c.take(5, true);
+    assert.deepEqual(c.out, [1, 2]);
+    c.advance(VIEW_SIZE_GAP - 11);
+    assert.deepEqual(c.out, [1, 2], 'released before the gap was up');
+    c.advance(1);
+    assert.deepEqual(c.out, [1, 2, 3, 4, 5]);
+    // A tag 7 past the gap goes straight on.
+    c.advance(VIEW_SIZE_GAP);
+    c.take(6, true);
+    c.take(7);
+    assert.deepEqual(c.out, [1, 2, 3, 4, 5, 6, 7]);
+});
+
+test('[secure] SizeHold: past VIEW_SIZE_HELD_MAX held frames they all go on at once, in order; a flood holds no more', () => {
+    assert.ok(VIEW_SIZE_HELD_MAX >= 16 && VIEW_SIZE_HELD_MAX <= 4096);
+    const c = heldClock();
+    c.take(0, true);
+    c.take(1, true); // held: the hold starts
+    for (let i = 2; i <= VIEW_SIZE_HELD_MAX; i++) c.take(i);
+    assert.equal(c.out.length, 1, 'the frames up to the cap wait');
+    assert.equal(c.h.held.length, VIEW_SIZE_HELD_MAX);
+    c.take(VIEW_SIZE_HELD_MAX + 1); // one more: everything goes, at once, with no time passing
+    assert.deepEqual(c.out, Array.from({ length: VIEW_SIZE_HELD_MAX + 2 }, (_, i) => i), 'the cap released them, in order');
+    assert.equal(c.h.held, null);
+    // A flood of output and tag 7s, all at one instant: never more than
+    // the cap held, nothing lost or reordered.
+    let n = VIEW_SIZE_HELD_MAX + 2;
+    for (let i = 0; i < 20 * VIEW_SIZE_HELD_MAX; i++, n++) {
+        c.take(n, i % 7 === 0);
+        assert.ok((c.h.held?.length ?? 0) <= VIEW_SIZE_HELD_MAX, `held ${c.h.held?.length}`);
+    }
+    c.advance(VIEW_SIZE_GAP);
+    assert.deepEqual(c.out, Array.from({ length: n }, (_, i) => i));
+    // The timer of a hold the cap released does not fire on a later one.
+    assert.equal(c.timers.filter((x) => x.fn !== null).length, 0);
+});
+
+test('SizeHold: held frames stop at the first whose stream has ended, and drop holds nothing', () => {
+    const c = heldClock({ stop: (f) => f.n >= 4 });
+    c.take(1, true);
+    c.take(2, true);
+    c.take(3);
+    c.take(4);
+    c.take(5);
+    c.advance(VIEW_SIZE_GAP);
+    assert.deepEqual(c.out, [1, 2, 3]);
+    const d = heldClock();
+    d.take(1, true);
+    d.take(2, true);
+    d.take(3);
+    d.h.drop();
+    d.advance(VIEW_SIZE_GAP);
+    assert.deepEqual(d.out, [1]);
+    assert.equal(d.h.held, null);
 });

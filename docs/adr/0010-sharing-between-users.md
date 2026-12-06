@@ -1074,7 +1074,9 @@ readings, the code takes the stricter one; each is listed here.
       coalesced: a tag 7 with a later one already received behind it is skipped; a tag 7 that
       arrives within 100 ms of the last is held, with the stream's frames after it, until the
       100 ms are up, and then they go on in order (the engine sends one per 250 ms at most, so
-      only a flood, or two bunched by the network, waits, and nothing is reordered); a size
+      only a flood, or two bunched by the network, waits, and nothing is reordered); at most 256
+      frames are held, and one more sends them all on at once, in order, so a flood of output
+      behind a tag 7 holds no more than that in the tab (`SizeHold`); a size
       applies only to the stream it came on, while that stream is open; and the same size again
       changes nothing. A flood of sizes (a hostile engine: 1000 x
       1000 and 2 x 2 in turn) costs a few resizes, not one each, and a size parsed after its

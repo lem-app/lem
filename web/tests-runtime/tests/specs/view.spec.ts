@@ -25,11 +25,14 @@
 // send nothing but history requests (tag 6).
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { D, HOST_API, RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, HOST_API, RES, SECURE, hostLog, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
+import { grid } from '../lib/touch.ts';
 
 const T = RES.termA;
 
-/** D's bundle with every offer carrying mode "view": counts the rewrites. */
+/** D's bundle with every offer carrying mode "view", until D's page sets
+ * __lemControlOffer (an offer without it, as a control permit's): counts
+ * the rewrites. */
 async function asViewer(page: Page): Promise<() => number> {
   let n = 0;
   await page.route(`${D}/assets/**`, async (route) => {
@@ -39,7 +42,7 @@ async function asViewer(page: Page): Promise<() => number> {
     const offer = /(t: "offer",\s*cid: (\w+)\.cid,\s*sdp: \w+\.sdp,\s*ice_servers: \2\.resp\.ice_servers,(\s*)transport: \2\.transport)/g;
     const body = (await res.text()).replace(offer, (_m, all: string, _a: string, sp: string) => {
       n++;
-      return `${all},${sp}mode: "view"`;
+      return `${all},${sp}...(globalThis.__lemControlOffer ? {} : { mode: "view" })`;
     });
     return route.fulfill({ response: res, body });
   });
@@ -364,4 +367,28 @@ test('[secure] a link in a view shows its target and opens only when asked', asy
   await p.waitForLoadState();
   expect(p.url()).toBe('https://evil.test/landing');
   expect(await p.evaluate(() => window.opener), SECURE).toBeNull();
+});
+
+test('a frame offered control after a view takes its usual font again, not the one the view was fitted in', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  // The reader's own size (a pinch's, kept): a view is fitted at or below
+  // it; control is drawn at it.
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('lem.term.font.v1', '20');
+    } catch {
+      // Storage refused: the test's check below says so.
+    }
+  });
+  const f = await viewer(page);
+  await expect.poll(async () => (await grid(f)).font, { message: 'the view fitted below the chosen size' }).toBeLessThan(20);
+  // The same frame (not a reload, which would start at the chosen size).
+  await f.evaluate(() => { (window as { lemSame?: boolean }).lemSame = true; });
+  const t0 = Date.now();
+  await page.evaluate(() => { (globalThis as { __lemControlOffer?: boolean }).__lemControlOffer = true; });
+  await reconnect(page, T);
+  await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id).map((l) => l.mode),
+    { message: 'a control stream after the reconnect' }).toContain('control');
+  expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
+  await expect.poll(async () => (await grid(f)).font, { message: 'the chosen size after the view' }).toBe(20);
 });

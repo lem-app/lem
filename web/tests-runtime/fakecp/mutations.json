@@ -1005,8 +1005,8 @@
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "if (viewMode && isSize(f) && performance.now() - sizeAt < VIEW_SIZE_GAP) {",
-        "replace": "if (false) {"
+        "find": "sizeHold.take(f, viewMode && isSize(f));",
+        "replace": "sizeHold.take(f, false);"
       },
       {
         "find": "if (!viewMode || stream !== s || n !== sizeSeq) return;",

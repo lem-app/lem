@@ -200,7 +200,8 @@
  *     the pane's words reach the dashboard through them.
  *   - tag 7 is coalesced: one with a later one behind it is skipped, a
  *     stream's frames wait behind a tag 7 that comes within VIEW_SIZE_GAP
- *     of the last, and a size applies only to the stream it came on.
+ *     of the last (at most VIEW_SIZE_HELD_MAX of them: SizeHold), and a
+ *     size applies only to the stream it came on.
  *   - an OSC 8 link asks before it opens, showing its target (offerLink).
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
@@ -454,10 +455,80 @@ export function streamEndMessage(cid, opened) {
 }
 
 /** A tag 7 that arrives within this many ms of the last one is held, with
- * everything after it, until the time is up (holdSizes). The engine sends
+ * everything after it, until the time is up (SizeHold). The engine sends
  * one every 250 ms at most, so only a flood (a hostile engine), or two
  * bunched by the network, waits; nothing is reordered. */
-const VIEW_SIZE_GAP = 100;
+export const VIEW_SIZE_GAP = 100;
+
+/** At most this many frames wait behind a tag 7 (SizeHold): one more and
+ * they all go on at once, in order. So a hostile engine that sends a tag 7
+ * within VIEW_SIZE_GAP of the last and then a flood of output holds no
+ * more than this in the tab while it waits; past it, output is drawn as
+ * it comes, as it is with no tag 7 at all. */
+export const VIEW_SIZE_HELD_MAX = 256;
+
+/**
+ * The frames of a view's stream held behind a tag 7 (VIEW_SIZE_GAP). take
+ * passes each frame on (deliver), or holds it: a tag 7 that comes within
+ * gap of the last one passed on (sized), and every frame after it while
+ * one is held. The held frames go on, in order, when the gap is up, or at
+ * once when more than max are held. deliver returns false to drop the
+ * rest (their stream has ended). now and the timer are the page's, or a
+ * test's.
+ */
+export class SizeHold {
+    constructor(deliver, { gap = VIEW_SIZE_GAP, max = VIEW_SIZE_HELD_MAX, now = () => performance.now(),
+        setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (t) => clearTimeout(t) } = {}) {
+        this.deliver = deliver;
+        this.gap = gap;
+        this.max = max;
+        this.now = now;
+        this.setTimer = setTimer;
+        this.clearTimer = clearTimer;
+        this.at = -Infinity; // when the last tag 7 was passed on
+        this.held = null; // the frames held, in order
+        this.timer = 0;
+    }
+
+    /** A tag 7 was passed on, now. */
+    sized() {
+        this.at = this.now();
+    }
+
+    /** f, the open stream's next frame; size: it is a tag 7 of a view. */
+    take(f, size) {
+        if (this.held !== null) {
+            this.held.push(f);
+            if (this.held.length > this.max) this.release();
+            return;
+        }
+        if (size && this.now() - this.at < this.gap) {
+            this.held = [f];
+            this.timer = this.setTimer(() => this.release(), Math.max(0, this.at + this.gap - this.now()));
+            return;
+        }
+        this.deliver(f);
+    }
+
+    /** Passes the held frames on, in order. */
+    release() {
+        this.clearTimer(this.timer);
+        this.timer = 0;
+        const q = this.held;
+        this.held = null;
+        if (q === null) return;
+        for (const g of q) {
+            if (this.deliver(g) === false) return;
+        }
+    }
+
+    /** Drops the held frames (their stream is gone). */
+    drop() {
+        this.held = null;
+        this.clearTimer(this.timer);
+        this.timer = 0;
+    }
+}
 
 /** The smallest font a view is drawn in before it is scaled instead. */
 export const VIEW_FONT_MIN = 4;
@@ -2229,20 +2300,20 @@ function main() {
     // applies only to the stream it came on, in a view, so one parsed after
     // that stream ended (behind a backlog) never resizes the next
     // connection's grid (a control connection would send that size on).
-    // The same size again changes nothing and says nothing.
+    // The same size again changes nothing and says nothing. At most
+    // VIEW_SIZE_HELD_MAX frames are held (SizeHold).
     let sizeSeq = 0; // tag 7s passed to xterm
-    let sizeAt = -Infinity; // when the last one was
-    let sizeHeld = null; // the stream's frames held behind a tag 7
-    let sizeTimer = 0;
     const isSize = (f) => {
         const b = new Uint8Array(f.payload);
         return b.byteLength > 0 && b[0] === TAG_SIZE;
     };
-    const dropSize = () => {
-        sizeHeld = null;
-        clearTimeout(sizeTimer);
-        sizeTimer = 0;
-    };
+    // Held frames go on only while their stream is the open one.
+    const sizeHold = new SizeHold((g) => {
+        if (stream === null || g.streamId !== stream.id) return false;
+        streamData(g);
+        return true;
+    });
+    const dropSize = () => sizeHold.drop();
     const applySize = (s, z, n) => {
         if (!viewMode || stream !== s || n !== sizeSeq) return;
         if (viewSize !== null && viewSize.cols === z.cols && viewSize.rows === z.rows) return;
@@ -2250,22 +2321,8 @@ function main() {
         layoutView();
         postView(viewSizeMessage(s.cid, z));
     };
-    const releaseSizes = () => {
-        sizeTimer = 0;
-        const q = sizeHeld;
-        sizeHeld = null;
-        if (q === null) return;
-        for (const g of q) {
-            if (stream === null || g.streamId !== stream.id) return;
-            streamData(g);
-        }
-    };
-    const holdSizes = (f) => {
-        sizeHeld = [f];
-        sizeTimer = setTimeout(releaseSizes, Math.max(0, sizeAt + VIEW_SIZE_GAP - performance.now()));
-    };
-    // A DAT (or FIN) of the open stream, in order (onStreamFrame, or held
-    // behind a tag 7 and released by releaseSizes).
+    // A DAT (or FIN) of the open stream, in order (onStreamFrame, through
+    // sizeHold, which may hold it behind a tag 7 for a while).
     const streamData = (f) => {
         const view = new Uint8Array(f.payload);
         if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
@@ -2285,7 +2342,7 @@ function main() {
         if (z !== null) {
             const s = stream;
             const n = ++sizeSeq;
-            sizeAt = performance.now();
+            sizeHold.sized();
             term.write(new Uint8Array(0), () => applySize(s, z, n));
         }
         if (f.flags & FLAG_FIN) {
@@ -2409,15 +2466,7 @@ function main() {
                     }
                     return;
                 }
-                if (sizeHeld !== null) {
-                    sizeHeld.push(f);
-                    return;
-                }
-                if (viewMode && isSize(f) && performance.now() - sizeAt < VIEW_SIZE_GAP) {
-                    holdSizes(f);
-                    return;
-                }
-                streamData(f);
+                sizeHold.take(f, viewMode && isSize(f));
             },
             // why (the engine's words) goes nowhere: the dashboard is told
             // refused or ended, by whether the SYN reply came.
