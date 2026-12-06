@@ -18,7 +18,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Tone } from '@/components/brand';
 import type { ShareItem } from '@/api/types';
-import { endText, isOver, stateText } from '@/lib/sharing';
+import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
 import type { Idle, Tab } from '@/runtime/workspace';
 
@@ -144,15 +144,25 @@ export function viewEndText(
   share: ShareItem | undefined,
   revoked: boolean,
 ): ViewEnd {
-  if (end === 'refused') return { title: VIEW_TEXT.refused, why: VIEW_TEXT.refusedWhy, again: true };
+  // A share that is over, or a revoke, outranks the engine's refusal: Try
+  // again only while the share can still be used.
   if (share !== undefined && isOver(share))
-    return {
-      title: VIEW_TEXT.ended,
-      why: endText(share, 'grantee') ?? `${stateText(share, 'grantee')}.`,
-      again: false,
-    };
+    return { title: VIEW_TEXT.ended, why: overText(share), again: false };
   if (revoked) return { title: VIEW_TEXT.ended, why: GUEST_TEXT.ended, again: false };
+  if (end === 'refused') return { title: VIEW_TEXT.refused, why: VIEW_TEXT.refusedWhy, again: true };
   return { title: VIEW_TEXT.ended, why: null, again: true };
+}
+
+/** Why the share is over. The owner's name, when it is there, quoted and
+ * bounded (toastName), so it cannot read as the dashboard's own words. */
+function overText(share: ShareItem): string {
+  const why = endText(share, 'grantee');
+  if (why !== null) return why;
+  if (share.state === 'revoked')
+    return plain(share.owner_name) === ''
+      ? 'The owner stopped sharing.'
+      : `${toastName(share.owner_name)} stopped sharing.`;
+  return `${stateText(share, 'grantee')}.`;
 }
 
 /** The state as a sentence fragment: "Connected directly", "Connected

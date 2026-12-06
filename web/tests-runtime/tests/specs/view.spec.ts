@@ -440,7 +440,7 @@ test('the view ended and Shared with me says the owner stopped sharing: the reas
   await owner('do=end');
   const end = workspace(page).getByTestId('view-end');
   // The shell reads Shared with me every 10 s.
-  await expect(end).toHaveText('The view ended.Alice Martin stopped sharing.', { timeout: 15_000 });
+  await expect(end).toHaveText('The view ended."Alice Martin" stopped sharing.', { timeout: 15_000 });
   await expect(end.getByRole('button')).toHaveCount(0);
   expect(v.permits()).toBe(1);
 });

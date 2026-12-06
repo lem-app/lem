@@ -213,10 +213,14 @@ Grantee's tab:
   - refused: "This terminal can't be viewed yet." / "Its machine needs a newer Lem Engine.",
     **Try again**;
   - ended: "The view ended.", then why when the dashboard knows it from its own state (Shared with
-    me: "Alice stopped sharing.", "Access expired.", "You left."; a revoke on the connection: "Your
-    access to this terminal ended."), and **Try again** only while the share is still active.
+    me: `"Alice" stopped sharing.`, the name quoted and cut at 48 characters, "Access expired.",
+    "You left."; a revoke on the connection: "Your access to this terminal ended.").
+  - A share that is over, or revoked, outranks refused: **Try again** only while the share can
+    still be used.
 
-  Both are display only: nothing is sent and nothing reconnects because of them. The tab keeps the
+  `view_size` sends nothing. `stream_end` ends the attempt locally: one `close` to the frame, the
+  connection's signaling subscription dropped; nothing goes to the engine or the control plane, and
+  nothing reconnects by itself. The size's tooltip names no one. The tab keeps the
   "Someone else's terminal" mark and Full screen; it has no `+`, More, Paste (the frame's, hidden in
   view mode) or program-copy question.
 

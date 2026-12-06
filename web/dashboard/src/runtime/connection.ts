@@ -73,12 +73,13 @@
  *      waits as in 9). Without a relay, 11 does not fall back.
  *  13. a guest's view (a "Can view" permit: offerMode puts mode "view" on
  *      the frame's offer, ADR-0010 §16 item 19). The frame's view_size and
- *      stream_end are display only, taken for this attempt's cid alone: the
- *      size is two numbers for the tab's header; the end is the tab's end
- *      state, in the dashboard's own words. Neither sends anything to the
- *      frame, the engine or the CP, and neither reconnects: after the end,
- *      11 is called off, a host's close (8) and a signaling loss (9)
- *      reconnect nothing, and Try again is the user's.
+ *      stream_end are taken for this attempt's cid alone: the size is two
+ *      numbers for the tab's header, and sends nothing; the end is the tab's
+ *      end state, in the dashboard's own words, and ends the attempt
+ *      locally: one close to the frame, the cid's signaling subscription
+ *      and any wait of 9 dropped. Nothing goes to the engine or the CP, and
+ *      nothing reconnects: no 11, no recheck of 9, no retry of 10; Try
+ *      again is the user's.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -660,7 +661,8 @@ export class ResourceConnection {
         return;
       case 'connection.error': {
         this.endAttempt('error');
-        if (a.retry && !this.closed) {
+        // Not after a view's end: Try again stays the user's.
+        if (a.retry && !this.closed && a.viewEnd === null) {
           // 10. Once, after RELAY_RETRY_MS; a click meanwhile wins.
           this.set({ status: 'connecting', path: null, detail: 'Trying again.' });
           const gen = this.generation;
@@ -801,6 +803,12 @@ export class ResourceConnection {
   private async recheck(): Promise<void> {
     const l = this.lost;
     if (l === null || this.closed || l.busy) return;
+    if (this.snap.viewEnd !== undefined) {
+      // A view that ended is not brought back by signaling's return (its
+      // attempt is gone already: this is defence in depth).
+      this.stopWaiting();
+      return;
+    }
     l.timer = null;
     l.busy = true;
     let machine: Pick<MachineSummary, 'status' | 'online'> | undefined;
@@ -951,17 +959,20 @@ export class ResourceConnection {
         return;
       }
       case 'stream_end': {
-        // Display only, once per attempt: the view's end, in the
-        // dashboard's own words. Nothing is sent to the frame, the engine
-        // or the control plane, and nothing reconnects: the automatic
-        // relay fallback (11) is called off, a host's later close reconnects
-        // nothing, and Try again is the user's.
+        // Once per attempt: the view's end, in the dashboard's own words.
+        // The attempt ends here, locally: the frame is told to close its
+        // connection (the one message), the cid's signaling subscription
+        // goes, and so does any wait of 9. Nothing goes to the engine or the
+        // control plane, and nothing reconnects: no relay fallback (11), no
+        // recheck, no retry of 10. Try again is the user's.
         const a = this.attempt;
         if (a === null || m.cid !== a.cid || !a.view || a.viewEnd !== null) return;
         if (m.reason !== 'refused' && m.reason !== 'ended') return;
         a.viewEnd = m.reason;
+        // Defence in depth: endAttempt clears it too.
         if (a.fallback !== null) clearTimeout(a.fallback);
         a.fallback = null;
+        this.endAttempt('host');
         this.set({
           status: m.reason === 'refused' ? 'failed' : 'closed',
           path: null,

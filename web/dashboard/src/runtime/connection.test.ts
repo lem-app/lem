@@ -461,12 +461,15 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
       listed: s.listed(),
     };
     return {
-      /** Nothing left since watch(). */
-      nothing() {
+      /** Nothing left since watch() but, to the frame, the local close of
+       * each cid in `closed` (a view's end ends its attempt). */
+      nothing(closed: string[] = []) {
         expect(s.creates.length, 'a permit was requested').toBe(at.creates);
         expect(s.listed(), 'the machine list or presence was read').toBe(at.listed);
         expect(s.sent.slice(at.sent), 'signaling was sent').toEqual([]);
-        expect(s.posted.slice(at.posted), 'the frame was posted').toEqual([]);
+        expect(s.posted.slice(at.posted), 'the frame was posted something other than one close').toEqual(
+          closed.map((cid) => ({ v: 1, t: 'close', cid, reason: 'host' })),
+        );
         expect(s.meCalls(), 'GET /v1/me').toBe(0);
         expect(fetches).not.toHaveBeenCalled();
         expect(sockets).not.toHaveBeenCalled();
@@ -519,7 +522,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     s.conn.close();
   });
 
-  it('[secure] neither message sends anything: no request, no signaling, nothing to the frame, no reconnect', async () => {
+  it("[secure] neither message sends anything but the end's one local close: no request, no signaling, no reconnect", async () => {
     vi.useFakeTimers();
     const s = await viewing({ relay: true });
     const w = watch(s);
@@ -532,7 +535,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
         s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: i % 2 === 0 ? 'ended' : 'refused' });
       // Past the relay fallback (11), the retry (10) and a lease.
       await vi.advanceTimersByTimeAsync(LOST_MAX_MS + AUTO_FALLBACK_MS + RELAY_RETRY_MS);
-      w.nothing();
+      w.nothing([base.cid]);
       expect(s.conn.snapshot.viewEnd, 'the first end is the one shown').toBe('ended');
       expect(s.conn.snapshot.status).toBe('closed');
       expect(s.conn.snapshot.detail).toBe(VIEW_TEXT.ended);
@@ -546,23 +549,87 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
   it('[secure] after a view ends, a host close and a signaling loss reconnect nothing either', async () => {
     vi.useFakeTimers();
     const s = await viewing();
-    s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'ended' });
     const w = watch(s);
+    s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'ended' });
     try {
       s.signalingClosed(1006, true);
       s.signalingOpened();
       await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS + RECHECK_MS * 8 + CHECK_TIMEOUT_MS);
-      w.nothing();
-      // The host's close: the attempt is let go (its close to the frame is
-      // the host's doing), and no permit is asked for.
+      w.nothing([base.cid]);
+      // The host's close, late: the attempt is gone already, and no permit
+      // is asked for.
       s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'peer' });
       await vi.advanceTimersByTimeAsync(RELAY_RETRY_MS);
+      w.nothing([base.cid]);
       expect(s.creates).toHaveLength(1);
       expect(s.sent.filter((m) => m.type === 'connection.open')).toHaveLength(1);
       expect(s.conn.snapshot.viewEnd).toBe('ended');
       expect(s.conn.snapshot.detail).toBe(VIEW_TEXT.ended);
     } finally {
       w.restore();
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] the end ends the attempt here: one close to the frame, the cid let go, the card kept', async () => {
+    const s = await viewing();
+    const w = watch(s);
+    try {
+      s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'refused' });
+      w.nothing([base.cid]);
+      // The cid's signaling is no longer listened to: a late revoke or close
+      // for it changes nothing.
+      s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'revoked' });
+      await flush();
+      w.nothing([base.cid]);
+      expect(s.conn.snapshot).toMatchObject({
+        status: 'failed',
+        viewEnd: 'refused',
+        detail: `${VIEW_TEXT.refused} ${VIEW_TEXT.refusedWhy}`,
+      });
+    } finally {
+      w.restore();
+      s.conn.close();
+    }
+  });
+
+  it('[secure] signaling lost, then the view ends: signaling back reconnects nothing', async () => {
+    vi.useFakeTimers();
+    const s = await viewing();
+    const w = watch(s);
+    try {
+      // The wait of 9 starts with the attempt kept; the view ends during it.
+      s.signalingClosed(1006, true);
+      s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'ended' });
+      s.signalingOpened();
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS + RECHECK_MS * 8 + CHECK_TIMEOUT_MS + LOST_MAX_MS);
+      w.nothing([base.cid]);
+      expect(s.conn.snapshot).toMatchObject({ status: 'closed', viewEnd: 'ended', detail: VIEW_TEXT.ended });
+    } finally {
+      w.restore();
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] a relay-only Try again whose view ends, then refused by its host: not tried again by itself (10)', async () => {
+    const s = await viewing();
+    vi.useFakeTimers();
+    try {
+      void s.conn.reconnect('relay');
+      await flush();
+      expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+      const open = s.sent.filter((m) => m.type === 'connection.open').at(-1);
+      if (open?.type !== 'connection.open') throw new Error('no connection.open');
+      s.frame({ v: 1, t: 'stream_end', cid: open.cid, reason: 'refused' });
+      s.signal(open.cid, { type: 'connection.error', cid: open.cid, code: 'rejected' });
+      await flush();
+      await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
+      expect(s.creates, 'a permit was requested after the end').toHaveLength(2);
+      expect(s.conn.snapshot).toMatchObject({ viewEnd: 'refused', status: 'failed' });
+    } finally {
       s.conn.close();
       vi.useRealTimers();
     }

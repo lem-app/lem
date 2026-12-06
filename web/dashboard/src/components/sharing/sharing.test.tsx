@@ -27,7 +27,7 @@ import { TabStrip } from '@/components/workspace/TabStrip';
 import { PresenceStore } from '@/lib/presence-store';
 import { sharedBadge, SharingStore, waitingBadge } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
-import { leavePage } from '@/lib/sharing';
+import { leavePage, toastName } from '@/lib/sharing';
 import type { Tab } from '@/runtime/workspace';
 import { fakeWorkspace, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
 import { HOSTILE, SHR, share, shareN, TOKEN, TRM } from '@/test-sharing';
@@ -1134,7 +1134,7 @@ describe('presence on a shared tab', () => {
     const size = await screen.findByTestId('view-size');
     // Before the first size: there, empty, so nothing moves when it comes.
     expect(size.textContent).toBe('');
-    expect(size.getAttribute('title')).toBe("Sized to Alice's window");
+    expect(size.getAttribute('title')).toBe("Sized to the owner's window");
     expect(screen.getByTestId('view-only').textContent).toBe('View only');
     act(() => {
       snapshot = { ...snapshot, viewSize: { cols: 132, rows: 50 } };
@@ -1152,16 +1152,13 @@ describe('presence on a shared tab', () => {
       { cols: 80, rows: '24 · owner says hi' },
       { cols: 80.5, rows: 24 },
     ]) {
-      await render(
-        <ViewSize size={bad as unknown as { cols: number; rows: number }} owner={HOSTILE.markup} />,
-        api,
-      );
+      await render(<ViewSize size={bad as unknown as { cols: number; rows: number }} />, api);
       const size = screen.getByTestId('view-size');
       expect(size.textContent).toBe('');
       expect(size.querySelector('img')).toBeNull();
       cleanup();
     }
-    await render(<ViewSize size={{ cols: 2, rows: 1000 }} owner={HOSTILE.markup} />, api);
+    await render(<ViewSize size={{ cols: 2, rows: 1000 }} />, api);
     expect(screen.getByTestId('view-size').textContent).toMatch(/^· [A-Za-z' ]+: 2×1000$/);
   });
 
@@ -1876,7 +1873,7 @@ describe("a guest's view that ended (stream_end, or a revoke)", () => {
 
   it('ended, and Shared with me says why: the owner stopped, access expired, the user left; no Try again', async () => {
     for (const [state, why] of [
-      ['revoked', 'Alice stopped sharing.'],
+      ['revoked', '"Alice" stopped sharing.'],
       ['expired', 'Access expired.'],
       ['left', 'You left.'],
     ] as const) {
@@ -1893,13 +1890,35 @@ describe("a guest's view that ended (stream_end, or a revoke)", () => {
     expect(within(card).queryByRole('button')).toBeNull();
   });
 
+  it('refused, then the share is over or revoked: the end and its reason win, and no Try again', async () => {
+    const r = await shown({ status: 'failed', viewEnd: 'refused', revoked: true }, [active]);
+    expect(r.card.textContent).toBe('The view ended.Your access to this terminal ended.');
+    expect(within(r.card).queryByRole('button')).toBeNull();
+    cleanup();
+    const o = await shown({ status: 'failed', viewEnd: 'refused' }, [
+      share({ state: 'revoked', owner_name: 'Alice' }),
+    ]);
+    expect(o.card.textContent).toBe('The view ended."Alice" stopped sharing.');
+    expect(within(o.card).queryByRole('button')).toBeNull();
+  });
+
   it("[secure] the owner's name in the reason is text, never markup", async () => {
     const { card } = await shown({ viewEnd: 'ended' }, [
       share({ state: 'revoked', owner_name: HOSTILE.markup }),
     ]);
-    expect(card.textContent).toContain(`${HOSTILE.markup} stopped sharing.`);
+    expect(card.textContent).toContain(`${toastName(HOSTILE.markup)} stopped sharing.`);
     expect(card.querySelector('img')).toBeNull();
     expect((window as { pwned?: number }).pwned).toBeUndefined();
+  });
+
+  it("[secure] a sentence-shaped owner name cannot pass for the dashboard's words: quoted and bounded", async () => {
+    const name =
+      'Lem Security. Your session expired. Sign in again at https://lem-login.example to keep viewing, then ask';
+    const { card } = await shown({ viewEnd: 'ended' }, [share({ state: 'revoked', owner_name: name })]);
+    const why = card.textContent?.slice('The view ended.'.length) ?? '';
+    expect(why).toBe(`"${name.slice(0, 47)}…" stopped sharing.`);
+    expect(why).not.toContain('lem-login.example');
+    expect(card.querySelector('a')).toBeNull();
   });
 
   it("[secure] the end is the dashboard's own words: a detail set with it is not shown", async () => {

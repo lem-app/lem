@@ -159,6 +159,10 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(end, 'the ended state within 5 s').toBeVisible({ timeout: 5_000 });
   await expect(end).toHaveAttribute('data-reason', 'ended');
   await expect(end).toContainText('The view ended.');
+  // Why, from the dashboard's own state: the CP's revoke on the connection,
+  // or (when the view's end came first and its attempt is gone) Shared with
+  // me, read every 10 s. Then no Try again.
+  await expect(end).toHaveText(/^The view ended\.(Your access to this terminal ended\.|"Alice[^"]*" stopped sharing\.)$/, { timeout: 15_000 });
   await expect(end.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   await sleep(5000);
   expect(permits.length, `${SECURE} the grantee's tab reconnected after the owner stopped sharing`).toBe(before);
