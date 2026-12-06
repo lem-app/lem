@@ -110,7 +110,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	// With the typist gone (G1: no copies while one is attached), the
 	// owner's copy reaches the owner, and no guest.
 	_ = typ.Close()
-	waitWatch(t, e, a, 1)
+	waitRunning(t, e, a) // started again, it reads from the owner's next input
 	if _, err := own.Write([]byte(printfSet("from the owner", "own"))); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 // can type is attached, the terminal has no program-copy watch, so even a
 // copy made around the owner's own input reaches no one; the first typist
 // says so once in the join line; the watch comes back as the last typist
-// detaches.
+// detaches, and reads the panes from the owner's next input, not before.
 func TestTypistPausesProgramCopy(t *testing.T) {
 	e := newEnv(t)
 	rec := &countingRunner{Runner: e.runner}
@@ -166,7 +166,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	go func() { _, _ = drain(own2) }()
 	waitClients(t, e, a, 4, 3*time.Second)
 	time.Sleep(300 * time.Millisecond)
-	if n := e.m.CopyWatches(); n != 0 || e.srv.ControlClients(t, "lem-"+a) != 0 {
+	if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
 		t.Fatalf("SECURE: %d copy watches with typists attached", n)
 	}
 	// The owner's own input, then a copy: no watch reads it.
@@ -211,10 +211,17 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	_ = typs[1].Close()
 	// Not at once: copyResumeDelay after the last typist left.
 	time.Sleep(copyResumeDelay / 3)
-	if n := e.m.CopyWatches(); n != 0 || e.srv.ControlClients(t, "lem-"+a) != 0 {
+	if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
 		t.Fatalf("the watch is back before copyResumeDelay (%d)", n)
 	}
-	waitWatch(t, e, a, 1)
+	waitRunning(t, e, a)
+	// Started again as the typists left, not by an attachment's arrival:
+	// it reads nothing until the owner's next input.
+	typed(t, e, "=lem-"+a+":", printfSet("before the owner types again", "bo"), "bo")
+	time.Sleep(500 * time.Millisecond)
+	if n := e.srv.Pipes(t, "lem-"+a); n != 0 || out.has(osc("before the owner types again")) || copied(a) != 0 {
+		t.Fatalf("SECURE: the watch started again as the typists left read the panes with no input (%d pipes, %d copies)", n, copied(a))
+	}
 	if _, err := own.Write([]byte(printfSet("after they left", "al"))); err != nil {
 		t.Fatal(err)
 	}
@@ -254,15 +261,25 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	// Past the first one's delay: no watch was started meanwhile.
 	deadline := time.Now().Add(copyResumeDelay)
 	for time.Now().Before(deadline) {
-		if n := e.m.CopyWatches(); n != 0 || e.srv.ControlClients(t, "lem-"+a) != 0 {
+		if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
 			t.Fatalf("the watch started while a typist was back (%d)", n)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	_ = second.Close()
 	waitClients(t, e, a, 1, 3*time.Second)
-	if !tmuxtest.Eventually(copyResumeDelay+5*time.Second, func() bool { return e.srv.ControlClients(t, "lem-"+a) == 1 }) {
-		t.Fatal("no watch after the typist stayed away")
+	waitRunning(t, e, a) // copyResumeDelay after the typist left
+	// Started again by the delay, not by an attachment's arrival: no pipe
+	// until the owner's next input (L3).
+	time.Sleep(300 * time.Millisecond)
+	if n := e.srv.Pipes(t, "lem-"+a); n != 0 {
+		t.Fatalf("SECURE: the watch started again after copyResumeDelay opened %d pipes with no input", n)
+	}
+	if _, err := own.Write([]byte(" ")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+a) > 0 }) {
+		t.Fatal("no pipe after the owner's input")
 	}
 }
 
@@ -312,7 +329,7 @@ func TestJoinLineNameQuoted(t *testing.T) {
 
 // The premise of TestS06ViewerAloneKeepsWindowSize, planted (the
 // viewAtSYNSize hook removes its control): on this tmux, a viewer alone
-// (the owner gone; the engine's control-mode client does not count) that
+// (the owner gone) that
 // opens at its SYN's size does resize the window, ignore-size
 // notwithstanding. Without this, that test could pass on a tmux where the
 // control does nothing.

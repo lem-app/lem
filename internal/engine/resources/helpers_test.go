@@ -86,7 +86,7 @@ func (e *env) provider() *tmux.Provider {
 		Runner: e.runner, Bin: e.srv.Bin, Sock: e.srv.Sock,
 		User:       tmux.Account{UID: uint32(os.Getuid()), Home: e.srv.Home, Shell: "/bin/sh"},
 		Supervisor: func() error { return e.sysd() }, BootID: e.bootID, Env: e.srv.Env(),
-		CopyInputWindow: e.copyWindow,
+		CopyInputWindow: e.copyWindow, CopyDir: e.srv.CopyDir(),
 	})
 }
 

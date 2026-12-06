@@ -188,7 +188,8 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     attached it never stops. So the engine runs its client only while at least one browser
     attachment is open, whose own client is attached: only around an attach or a detach is it
     alone, and then it is reading.
-  - *Choice: control mode.* It needs no helper process, no shell command line and no fifo or socket
+  - *Choice: control mode* (superseded 2026-12-05 by pipe-pane: "Program copy without control
+    mode" below). It needs no helper process, no shell command line and no fifo or socket
     that another process could write fake copies into; its argv is fixed; it collides with no
     `pipe-pane` of the user's; it covers every pane and window of the session, made before or after,
     with no hooks; it ends with the engine; and with `pause-after` what tmux holds for it is bounded
@@ -304,6 +305,214 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     While someone types into a pane that redraws heavily the cost remains.
   - *The engine's rate reader spun* once its bucket drained, reading about two bytes per call: 0.9
     of a core while a pane printed faster than 2 MiB/s. It waits for 8 KiB of tokens now.
+- **Program copy without control mode** (2026-12-05, after v0.1.6; ADR-0003 §7 amended). The
+  engine no longer runs a tmux control client at all: it reads the panes through `pipe-pane`.
+  Everything above the transport stays: the OSC 52 scanner, the input window, the sinks, no copies
+  for guests, the typist pause, only the window shown, the rate, the per-copy check.
+  - *Why.* Three distinct ways a control client kills the tmux server, and every session with it,
+    were found in two weeks, each on the versions Lem's users run (Debian 12's 3.3a, Debian 13's
+    3.5a, Ubuntu's 3.2a and 3.4):
+    1. *"not enough data"* (`fatalx` in `control.c`, 3.2 to 3.5): a control client that holds
+       output it has not written leaves by its pipes while a pane prints (v0.1.6's keeper, above,
+       worked around it).
+    2. *A notification to a client still identifying* (tmux issue 4980, fixed in 3.7 by
+       e5a2a25faf): `CLIENT_CONTROL` is set at `MSG_IDENTIFY_FLAGS`, the client's
+       `control_state` only at `MSG_IDENTIFY_DONE`; any notification for every control client in
+       between (`%sessions-changed` from another terminal's create or stop, `%client-detached`
+       from a browser tab closing) dereferences NULL in `control_write`. This took the probe
+       lane's server in CI (run 47542805591, SIGSEGV on 3.3a; gdb in a container showed
+       `control_state` NULL). A fence in the engine (PR #194) narrowed it but cannot cover the
+       user's own tmux commands.
+    3. *A client that leaves while identifying* (`control_stop`, 3.2 to 3.6b; tmux issue 5004,
+       fixed in 3.7 by 31c93c483a, which returns early when `control_state` is NULL):
+       `server_client_lost` frees through the same NULL. A process
+       that sends `MSG_IDENTIFY_FLAGS` with `CLIENT_CONTROL` and closes its socket takes the
+       server every time (measured: 3.2a, 3.3a, 3.5a and 3.6a gone, SIGSEGV; 3.7 and 3.8 alive);
+       an engine's watch killed at its start could do the same.
+    No control client, none of the three can be reached through Lem.
+  - *Measured* (containers, tmux 3.2a, 3.3a, 3.4, 3.5a, 3.6a, 3.7a and 3.8 built from source,
+    Lem's `tmux.conf`): with `set-clipboard off` a pipe carries the pane's bytes verbatim (a plain
+    OSC 52 set and the DCS-wrapped one; tmux keeps no buffer). Opening or closing a pipe sends no
+    notification to anyone. An open is one tmux command, 2.9 to 3.3 ms median, 4 to 5 ms p99, and
+    tmux sets the pipe and its offset before the command returns: 300 of 300 sets printed right
+    after an open returned were read, every version. tmux's CPU with a pipe read at once is within
+    noise of without (+3 to +11% on 20 MB). tmux expands formats in a pipe's command (`#{pane_id}`
+    is expanded). A reader that stops makes tmux hold the pane's output without bound (+52 MB RSS
+    for 50 MB printed, not returned to the OS), and an exited pane is destroyed only once its
+    pipe's buffer drains. A reader gone: `cat` dies at its next write (`EPIPE`), and tmux closes
+    the pipe. A pane closed: the reader sees EOF. `pipe-pane -o` over an open pipe closes it (so it
+    is no guard). A new split has no pipe. The source (3.5a `cmd-pipe-pane.c`, `window.c`) has one
+    fatal path, `bufferevent_new` failing (out of memory); no NULL path was found.
+    `stress.sh` (each round: a session with a guarded pipe, an attached client, a flood and a set,
+    three closes and opens, copy mode with a copy, a split, a window, `select-*`, a pane killed,
+    the previous round's `cat`s killed, a reader killed, the oldest session killed with its pipes
+    open, a detach; every tmux command under a 10 s timeout), 5000 rounds on each of the seven
+    versions: the server lived on every one, with 23488 to 24999 pipes opened per version. Command
+    clients that hung and were killed at 10 s: 0 on 3.2a, 305 to 443 on 3.3a and later. Such a hang
+    reproduces with no pipe at all; the engine runs every tmux command with a timeout.
+    `TestTerminalProgramCopyEndsStress` (opt-in, `LEM_COPY_STRESS=<n>`: a 1 MB/s redraw and a
+    500 KB/s split, a browser attached, the user's own copy mode, split, window and detach between
+    each way a watch ends: its context, a pipe's `cat` killed, an engine stand-in killed, its group
+    sent SIGTERM, and SIGINT), 300 rounds on each of the seven versions: the server lived, and no
+    pipe outlived its engine by 3 s.
+    After the review fixes (the command that never waits, below), again on 3.2a, 3.5a and 3.8:
+    `stress.sh` with that command (its first spelling, `exec cat 3<>F >F 3<&-`, the same under
+    dash) and a reader that holds the FIFO first, 1000 rounds each, the
+    server lived, 5000 pipes opened each, no `cat` and no pipe's shell left, no file made in the
+    FIFO directory (one pane still flagged `pane_pipe` on 3.2a and 3.5a, its `cat` gone: tmux
+    sees a pipe's end only at its next write after it); `TestTerminalProgramCopyEndsStress`, 150
+    rounds each, no pipe outlived its engine.
+  - *The design* (`tmux/copies.go`). The window opens on an input that finds it closed (an
+    attachment's arrival counts as one: the Manager gives the watch an input when an attachment's
+    arrival started it, and only then; a watch started again, as the last typist leaves or after
+    it failed, waits for the next input): the engine lists the panes of the window the session
+    shows (`list-panes -t =lem-<id>:`) and opens a pipe on each that has none, one after the
+    other, and the input waits for that (300 ms at most) before it is written. While it is open,
+    the panes are listed again 250 ms after an input (once for the inputs meanwhile), so a split
+    or window an input made or chose is read from then on, and a pane no longer in the window
+    shown (another window chosen, the pane moved to another session or window) loses the
+    engine's pipe; a copy a program prints within that 250 ms of its pane's making is missed. It
+    closes 4 s after the last input. Only the window shown is piped (64 pipes at most), so the
+    panes of other windows cost nothing and never keep one of the window shown from its pipe.
+    - *The command* is `if-shell -F -t %N '#{?pane_pipe,,1}' "pipe-pane -O -t %N '[ -p FIFO ] &&
+      exec 3<>FIFO >FIFO && exec 3<&- && exec cat' ; set-option -p -t %N @lem-copy TOKEN ;
+      display-message -p -t %N '#{@lem-copy}'"`: the check and the open in one command (`if-shell` queues its command
+      right after itself; `TestCopyOpenGuard`, SECURE), the token (16 random hex digits, also the
+      FIFO's name) on the pane, and printed back, so the engine knows the pipe is its own. A close
+      is `if-shell -F -t %N '#{==:#{@lem-copy},TOKEN}' "pipe-pane -t %N ; set-option -p -u -t %N
+      @lem-copy"`: only a pipe that still carries the engine's token. `%N` is tmux's own pane ID,
+      validated; nothing a pane writes, nor its name or title, reaches a command
+      (`TestCopyCommands`, SECURE).
+    - *The pipe's shell never waits.* A shell that opens a FIFO for writing waits for a reader,
+      and while it waits it reads nothing, so tmux holds the pane's output for it without bound
+      (measured, 3.2a, 3.5a, 3.8: with `exec cat >FIFO` and no reader the shell sat in `open`, 30
+      MB printed grew tmux by 32 MB, and after `pipe-pane` closed the pipe the shell stayed,
+      blocked for good). That happens when the engine dies between making the FIFO and the
+      shell's open, or when tmux runs an open after the engine gave up on it (2 s): tmux runs a
+      command whose client was killed after sending it (measured: a stopped server, the client
+      SIGKILLed, the server continued: the command ran, 3 of 3 on each version). So the shell
+      opens the FIFO read-write first (fd 3: never blocks), then for writing (a reader is there:
+      fd 3), and closes fd 3 before `cat` runs; the engine holds the FIFO open for reading before
+      it sends the open, and its reader's own blocking open returns when the shell's comes. With
+      the engine there, the bytes reach it; with no reader, `cat` dies at its first write and
+      tmux closes the pipe (measured: no shell blocked, pane_pipe 0 after 30 MB, tmux's memory
+      unchanged). `[ -p FIFO ]` keeps an open that runs after the engine removed its FIFO from
+      making a file there (measured: no file, the pipe closed; the token stays on the pane, and
+      the sweep takes it off). `TestSECURECopyCommandNeverWaits` runs the command with no tmux,
+      under every shell there (`sh`, `bash`, `dash`, `zsh`), on Linux and on the macOS runner.
+      Each redirection is a bare `exec`'s, made for good: macOS's `/bin/sh` (bash 3.2) running
+      `exec cat 3<>FIFO >FIFO 3<&-` left a copy of fd 3 open in `cat` (fd 12, saved to restore
+      after the "builtin"; `lsof` on the runner), so `cat` was its own reader and never ended.
+      Linux's dash and bash 5 do not; only the macOS runner caught it.
+    - *The FIFO* is in `copy/` of the engine's own runtime directory: `%t/lem` on Linux,
+      `lem-engine.service`'s `RuntimeDirectory=lem` (`0700`), never lem-tmux's, which systemd
+      deletes whenever `lem-tmux.service` stops or restarts (`Restart=on-failure` after a crash
+      included) while the engine runs on; on macOS `~/.local/lib/lem/run/copy` (the installer's
+      directory, from which launchd removes nothing). Each watch's start checks it again and makes
+      what is missing: both directories `lstat`ed, real directories of the engine's user,
+      `copy/` `0700` exactly and its parent writable by no one else (`TestCopyDir`, SECURE). A
+      failure is logged (once in 10 minutes) and not kept: the watch ends, and the Manager starts
+      another (2 s, doubling to 30 s), which makes the directory again (`TestCopyDirRecovers`:
+      removed between watches, removed under a running one, a file in its place and then not).
+      The first check that passes in a process empties it; its path may hold only
+      `[A-Za-z0-9/._-]`, and one with anything else carries no copies. The same check (and the
+      tmux version) stands behind the SYN reply's `"copy"`: with no usable directory (none, as
+      with `XDG_RUNTIME_DIR` unset; a macOS home whose path holds a space) an attachment is told
+      `"copy": false` (`TestCopiesSupportedNeedsCopyDir`). A process of the user's
+      could write a FIFO there, any pane's, but it can as well write any pane's terminal (the PTY
+      is the user's, and tmux reads what is written to it as that pane's output): the FIFO
+      carries nothing more trusted than a pane's output, and the engine takes only OSC 52 sets
+      from it, through the same scanner and the same checks.
+    - *The gate holds in the engine.* A copy is handed on only while the window is open and from
+      a pipe the engine is not closing, whatever tmux did with the close: a close can fail (tmux
+      command clients that hang were seen on 3.3a and later, below) or run late. A reader still
+      reading 500 ms after its pipe's close is ended by the engine (its FIFO opened for writing
+      without blocking and a byte written, which ends a read that waits on every platform; on
+      darwin Go cannot interrupt a FIFO's read by closing it), so the pipe's `cat` dies at its
+      next write and tmux closes the pipe. The watch's end returns only once every reader has
+      ended (2 s for them to end with their pipes, then the engine ends the rest, and 2 s again):
+      with every close failing, no copy after the window, and no reader, FIFO or token left
+      (`TestWatchCopiesCloseFails`, SECURE).
+    - *The user's pipes.* A pane with a pipe and no token is the user's: never replaced, never
+      closed, and its copies are not carried while it is there (`TestWatchCopiesUserPipe`,
+      SECURE). The engine's token comes off the pane as soon as its reader sees the end, whoever
+      ended the pipe, so a user's pipe opened over the engine's (`pipe-pane` without `-o` closes
+      the one there) never carries the engine's token and is never taken for an earlier
+      engine's; so is the token of a reader the engine ended itself (its close did not happen:
+      only the token comes off, never the pipe; `TestWatchCopiesUnblockedUnmarks`, SECURE).
+      Should taking it off fail (a tmux client that hangs), the token stays live, so no
+      sweep closes the user's pipe that carries it, and each sweep tries again until it is off or
+      the pane is gone (`TestWatchCopiesUnmarkFails`, SECURE). One gap is left: between the
+      user's `pipe-pane` over the engine's pipe and the engine's reader seeing its end, the pane
+      carries the user's pipe and the engine's token, so a close the engine sends in that gap
+      (the window's end, a pane leaving the window shown) passes the token's check and closes the
+      user's pipe. tmux has no condition on which pipe is there, only on the pane's options; the
+      gap is the time the reader takes to see EOF (milliseconds), and the user's pipe-pane
+      again opens theirs. The user's `pipe-pane -o` with the engine's pipe there closes the engine's (that
+      is what `-o` does) and opens nothing: the engine, seeing its pipe ended by someone else on
+      a pane that is still there, opens none on that pane for 30 s, so the user's next
+      `pipe-pane -o` opens theirs (`TestWatchCopiesUserToggle`).
+    - *Orphans.* The tokens of the engine's live watches are held engine-wide, from before a
+      FIFO is made until it is gone. A pipe with any other token is an earlier engine's (one that
+      died with its window open), or one whose open or close tmux ran after the engine gave up on
+      it: the next watch closes it and opens its own, and the provider's Observe (at the engine's
+      start and every reconciliation, 30 s) closes any such pipe on any pane, takes such a token
+      off a pane with no pipe, and removes from the FIFO directory what no live watch holds
+      (`TestWatchCopiesClosesOrphans`). Two terminals whose sessions show one window
+      (`link-window`) leave each other's pipe there be (`TestWatchCopiesLinkedWindow`). An engine
+      killed leaves no process for long: each `cat` dies at the pane's next output, and tmux
+      closes the pipe (`TestTerminalProgramCopyEngineKilled`).
+    - *One engine process runs program copy.* Two engine processes of one user (a `lem engine
+      run` by hand beside the service) share Lem's tmux server and the FIFO directory, and each
+      would take the other's FIFOs and tokens for an earlier engine's. The directory is held
+      under an exclusive `flock` on the directory itself (opened `O_NOFOLLOW|O_DIRECTORY` and
+      checked again on the descriptor), taken at the first check that passes and kept for the
+      process's life (shared by every Provider in it). The other process tells
+      its attachments `"copy": false`, starts no watch, and its sweep touches nothing; it says so
+      once in its log, and takes over at its next check once the holder's process has ended (the
+      kernel lets the lock go with it). A directory made again under the holder is locked again
+      (`TestSECURECopyLockDir`, with no tmux, so the macOS runner checks `flock` on a directory too). A
+      process with no usable directory runs no watch, but its sweep still closes an earlier
+      engine's pipes and takes off its tokens (`TestSweepWithoutCopyDir`).
+      `flock` rather than a subdirectory per process: with subdirectories each sweep would still
+      need to know which other processes' tokens are live before closing a pipe, and a lock file
+      in the directory would be the sweep's to remove (`TestCopyDirOneEngine`, SECURE, with a
+      second process holding the lock).
+    - *The window shown.* A pane in another window never gets a pipe
+      (`TestWatchCopiesHiddenWindow`, SECURE); a piped pane moved to another session
+      (`move-window`, `join-pane`) loses its pipe at the next list (`TestWatchCopiesSwitchedAway`,
+      SECURE), and until then the Manager's per-copy check drops what it prints
+      (`TestTerminalProgramCopySwitchedAway`, SECURE).
+  - *Upgrading from v0.1.5 or v0.1.6.* Those engines' control clients and keepers are in the
+    engine's cgroup: `lem-engine.service` sets no `KillMode=` (the default, `control-group`), and
+    the client and keeper are the engine's children (`exec.Command`, a process group of their
+    own, the same cgroup; read in v0.1.6's `copies.go` and unit). The upgrade's restart sends
+    SIGTERM to all of them (the client leaves by its own `MSG_EXITING`; the keeper ignores it and,
+    once the engine's life pipe closes, kills the client and drains it), and SIGKILL to what is
+    left after `TimeoutStopSec`, before the new engine starts. v0.1.6's stress test measured the
+    same two ends (an engine stand-in killed, and its group and the keeper's sent SIGTERM): no
+    client outlived its engine in 900 of each. The new engine runs no client. From v0.1.5 (no
+    keeper), the client processes go the same way, but tmux may keep the server side of a control
+    client whose stdout broke (measured above: 124 in 200 kills): such an entry is the object the
+    crashes above need, and it goes only when `lem-tmux.service` restarts. The engine never
+    detaches or kills a control client (on tmux before 3.7 that is a crash path itself); at its
+    start it lists the clients (`list-clients -F '#{client_control_mode} #{client_pid}'`) and,
+    if any is in control mode, says so once in its log, with the remedy (operations/upgrade.md).
+    With the FIFOs in the engine's own runtime directory, a `lem-tmux.service` restart no longer
+    needs an engine restart for program copy to work again.
+  - *Mutants* (each control removed, its guard watched failing): the path not checked, the mode
+    not fixed, a symlink followed, the open not guarded, the close not guarded, orphans kept, the
+    window never closing, an input not waiting for the open, the end closing nothing; on the new
+    transport, guests given copies, no typist pause, a hidden pane's copy carried, no rate, every
+    input opening the window. A query is never emitted by the transport (`TestWatchCopies`: an
+    extractor that took `?` fails it) and never answered (`TestTerminalCopyQueryUnanswered`).
+    After the review of #202, 20 run again on the new code, each caught: the directory's check
+    kept from the first watch, a failed `mkfifo` ignored, the directory's mode or symlink not
+    checked, its path not checked, the gate left open at delivery, readers never ended, the
+    shell's open waiting for a reader, the `[ -p ]` check gone, the sweep gone, no back-off, no
+    token taken off at the end, no engine-wide tokens, the window opened at every start
+    (transport and Manager), every window piped, a moved pane's pipe kept, a moved pane's copy
+    handed on, the open unguarded, the window never closing.
 - **The fit addon sizes the grid to its parent's computed box**, padding included under
   `border-box`, so `#terminal`'s 4px padding put the last row 4px past the frame; it is an inset now.
   The workspace's height was `100dvh` minus a fixed header height, which the machine-notices banner
@@ -423,7 +632,7 @@ script` gets a script only on an a-host, at exactly `/__bitbang__/label-sw.js`, 
   lem-wire-frame.js device-shim.js ws-shim.js clear.js`; any other path outside `/__bb/` → the start page.
 - **r-hosts:** `/__bb/term` → `term.html` (`default-src 'none'; script-src 'self'; style-src 'self'
   'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors <D>`,
-  `Origin-Agent-Cluster: ?1`); `/__bitbang__/` + `term.js term.css connection.js lem-frame.js
+  `Origin-Agent-Cluster: ?1`); `/__bitbang__/` + `term.js keybar.js term.css connection.js lem-frame.js
   lem-label.js lem-config.js lem-protocol.js lem-wire.js lem-wire-frame.js
   vendor/xterm-5.5.0/lib/xterm.js vendor/xterm-5.5.0/css/xterm.css
   vendor/addon-fit-0.10.0/lib/addon-fit.js`; nothing else.

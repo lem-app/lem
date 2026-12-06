@@ -72,6 +72,9 @@ type Config struct {
 	// CopyInputWindow is how long a copy watch reads the panes after an
 	// input (tests shorten it); 0 means CopyInputWindow.
 	CopyInputWindow time.Duration
+	// CopyDir is the copy watches' FIFO directory, in the engine's own
+	// runtime directory (copyDir); "" means DefaultCopyDir(Sock).
+	CopyDir string
 }
 
 // Provider implements provider.TerminalProvider on tmux.
@@ -81,6 +84,27 @@ type Provider struct {
 	mu       sync.Mutex
 	seenDead map[string]bool // panes dead at the last Observe (Classify)
 	version  string          // tmux -V, once read
+	// ctlChecked: the control-mode clients were looked for (sweepCopies).
+	ctlChecked bool
+
+	// The copy watches' engine-wide state (copies.go): the tokens the
+	// live watches hold, the panes where someone else closed the engine's
+	// pipe, and the log of a FIFO directory that fails.
+	copyMu      sync.Mutex
+	copyLive    map[string]*copyPipe
+	copyBackoff map[string]time.Time
+	copyLogged  time.Time
+	copyQuiet   int
+	// copyUnmark: the tokens whose removal from their pane failed when
+	// their pipe ended; they stay live (copyLive) until the sweep has taken
+	// them off or the pane is gone.
+	copyUnmark map[string]*copyPipe
+	// copyDirMu orders the checks of the FIFO directory; copySwept: the
+	// first one that passed has emptied it. The directory's lock is the
+	// process's (copyLocks).
+	copyDirMu sync.Mutex
+	copySwept bool
+
 	// viewRefusal is the last unaudited-version refusal logged (viewerReadOnly).
 	viewRefusal string
 }
@@ -105,6 +129,9 @@ func New(cfg Config) *Provider {
 	}
 	if cfg.CopyInputWindow <= 0 {
 		cfg.CopyInputWindow = CopyInputWindow
+	}
+	if cfg.CopyDir == "" {
+		cfg.CopyDir = DefaultCopyDir(cfg.Sock)
 	}
 	return &Provider{cfg: cfg}
 }
@@ -367,6 +394,7 @@ func (p *Provider) Observe(ctx context.Context, recorded map[string]resource.Ter
 			log.Printf("tmux: reconcile %+v: %v", a, err)
 		}
 	}
+	p.sweepCopies(ctx, panes)
 	return out, orphans, nil
 }
 
@@ -433,15 +461,27 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 	// ^C would end it (provider.AttachCommand.Raw). So what it prints
 	// outside its own terminal set-up (a startup error, `[exited]`) has no
 	// carriage returns: accepted (docs/fork/UPSTREAM.md).
-	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows, Raw: true}, nil
+	cmd := provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows, Raw: true}
+	if mode == provider.AttachControl {
+		cmd.HoldInput = p.flushesInput(ctx)
+	}
+	return cmd, nil
+}
+
+// flushesInput reports whether the server is a tmux that discards a
+// client terminal's unread input as it attaches: before 3.3
+// (provider.AttachCommand.HoldInput). A version that cannot be read is
+// taken as not.
+func (p *Provider) flushesInput(ctx context.Context) bool {
+	v, err := p.cfg.Runner.Run(ctx, "display-message", "-p", "#{version}")
+	return err == nil && releaseLess(strings.TrimSpace(v), "3.3")
 }
 
 // viewSize is the PTY size a view attachment opens at: the session's
 // window, plus the status lines tmux takes from a client's height. tmux
 // ignores an ignore-size client only while some client without
 // ignore-size is attached to the session (resize.c, ignore_client_size).
-// A control-mode client without ignore-size (the engine's copy watch)
-// counts for that, so the viewer is then ignored, while the control
+// A control-mode client without ignore-size counts for that, so the viewer is then ignored, while the control
 // client is itself left out of the size (it set none); with no client of
 // either kind, the viewer alone sizes the window. So a viewer could
 // otherwise size the owner's window to the guest's browser. Out of
@@ -1001,7 +1041,7 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 	}
 	msg := "Lem: " + notifyText(text)
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		// Not the engine's own control-mode client (program copies).
+		// Not a control-mode client: it shows no message.
 		c, ok := strings.CutPrefix(line, "0 ")
 		if !ok || c == "" {
 			continue
@@ -1147,8 +1187,8 @@ const HistoryMaxBytes = 4 << 20
 // pane, in one tmux call and with a fixed argv: capture-pane -p (to
 // stdout) -e (SGR for colours and attributes) -J (wrapped lines joined,
 // so the frame wraps them at its own width) -S - (from the start of the
-// history) to the end of the screen, then the pane's alternate_on, last so
-// that a cut keeps it. It changes nothing in the pane: no copy mode, so
+// history) to the end of the screen, then the pane's alternate_on and the
+// server's version, last so that a cut keeps them. It changes nothing in the pane: no copy mode, so
 // other viewers see nothing of it. capture-pane writes only characters and
 // the SGR tmux generates from each cell's attributes; what the program
 // wrote (OSC 52, titles, any other escape) is not kept in the grid.
@@ -1169,15 +1209,18 @@ func (p *Provider) History(ctx context.Context, id string) (provider.History, er
 // historyArgs is History's tmux command for pane target t.
 func historyArgs(t string) []string {
 	return []string{"capture-pane", "-p", "-e", "-J", "-S", "-", "-t", t, ";",
-		"display-message", "-p", "-t", t, "#{alternate_on}"}
+		"display-message", "-p", "-t", t, "#{alternate_on} #{version}"}
 }
 
-// parseHistory splits History's output: the lines, then alternate_on. A
-// cut output starts mid-line, so its first, partial line goes.
+// parseHistory splits History's output: the lines, then alternate_on and
+// the version. A cut output starts mid-line, so its first, partial line
+// goes. tmux before 3.3 (3.2a, Ubuntu 22.04's) writes each line of
+// capture-pane -J out to the pane's full width, the blanks as spaces (3.3
+// stops at the line's last cell used): from its lines, trailing spaces go.
 func parseHistory(out []byte, cut bool) (provider.History, error) {
 	out = bytes.TrimSuffix(out, []byte("\n"))
 	i := bytes.LastIndexByte(out, '\n')
-	flag := string(out[i+1:])
+	flag, version, _ := strings.Cut(string(out[i+1:]), " ")
 	if flag != "0" && flag != "1" {
 		return provider.History{}, resource.Errorf(resource.ErrInternal, "pane history could not be read", "alternate_on "+strconv.Quote(flag))
 	}
@@ -1192,7 +1235,24 @@ func parseHistory(out []byte, cut bool) (provider.History, error) {
 			text = nil
 		}
 	}
+	if releaseLess(version, "3.3") {
+		text = trimLines(text)
+	}
 	return provider.History{Text: text, Cut: cut}, nil
+}
+
+// trimLines drops the spaces at the end of each line of b.
+func trimLines(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for len(b) > 0 {
+		line, rest, nl := bytes.Cut(b, []byte("\n"))
+		out = append(out, bytes.TrimRight(line, " ")...)
+		if nl {
+			out = append(out, '\n')
+		}
+		b = rest
+	}
+	return out
 }
 
 // AttachEnv is the attach client's ForcedEnv (§4.1.1): TERM=xterm-256color

@@ -85,6 +85,12 @@ type AttachCommand struct {
 	// file to it, and the attachment ends; a raw one keeps the byte as
 	// input.
 	Raw bool
+	// HoldInput: input waits for the command's first output. tmux before
+	// 3.3 (3.2a, Ubuntu 22.04's) discards its terminal's unread input as
+	// it makes the terminal raw (tcflush TCIOFLUSH; 3.3 flushes output
+	// only), and draws only after that, so keys sent before then were
+	// lost.
+	HoldInput bool
 }
 
 // TerminalProvider is §4.1. One deliberate difference from the ADR text:
@@ -162,7 +168,8 @@ type TerminalHistory interface {
 // osc52.MaxPayload; the slice is valid only during the call). A query is
 // never emitted, and nothing is kept: a set emit is not given is gone.
 // It returns ErrCopiesUnsupported, at once, where the multiplexer cannot
-// be watched soundly; CopiesSupported says so beforehand (cached).
+// be watched soundly; CopiesSupported says so beforehand (the tmux
+// version is read once; the copy directory is checked at each call).
 // PaneVisible reports whether pane is one the terminal's viewers see: in
 // the session's current window, and not hidden by another pane's zoom.
 //
@@ -186,8 +193,8 @@ type CopyInput interface {
 }
 
 // ErrCopiesUnsupported: the terminal's multiplexer cannot be watched for
-// copies (tmux before 3.2, which has no pause-after); the watch is not
-// retried.
+// copies (tmux before 3.2, the oldest measured; or a socket directory
+// whose path a pipe's command cannot hold); the watch is not retried.
 var ErrCopiesUnsupported = errors.New("program copy is not supported by this tmux")
 
 // History is one snapshot. Text is the lines, oldest first, each ended by

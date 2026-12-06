@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, clampFont, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
+    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, insertAsPaste, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, storedFont, synCopy, synCopyMember, synScroll, touchScroll, wordAt,
 } from '../term.js';
@@ -128,6 +128,28 @@ test('a selection is the cells between its ends, in either order, across rows', 
 test('a long press is LONG_PRESS ms; an unanswered scroll holds the next for SCROLL_WAIT ms', () => {
     assert.ok(LONG_PRESS >= 300 && LONG_PRESS <= 600);
     assert.ok(SCROLL_WAIT >= 50 && SCROLL_WAIT <= 300);
+});
+
+test('a long press on a blank cell is the system\'s menu where the platform took the field over the grid, else the bar', () => {
+    // The platform's long press gave the field the focus, or took the touch
+    // over (a cancel): its menu is up, and the bar would cover it.
+    assert.equal(blankPress({ layer: true, cancelled: false, focused: true }), 'system');
+    assert.equal(blankPress({ layer: true, cancelled: true, focused: false }), 'system');
+    // Lifted before the platform's own long press: the bar, so paste is
+    // still there.
+    assert.equal(blankPress({ layer: true, cancelled: false, focused: false }), 'bar');
+    // No field (a fine pointer, a touch laptop): the bar, as before.
+    assert.equal(blankPress({ layer: false, cancelled: false, focused: false }), 'bar');
+    assert.equal(blankPress({ layer: false, cancelled: true, focused: true }), 'bar');
+});
+
+test('[secure] a paste field\'s insert goes as a paste when it is more than one character or has a control', () => {
+    // A key's character, an emoji (two UTF-16 units, one character): typed.
+    for (const t of ['a', 'é', '1', ' ', '😀']) assert.equal(insertAsPaste(t), false, JSON.stringify(t));
+    // AutoFill, Scan Text, a suggestion; ESC, a line end, DEL, C1 CSI: a paste.
+    for (const t of ['ab', 'hello ', 'rm -rf x\nls', '\x1b', '\r', '\n', '\x7f', '\x9b', '\x03']) {
+        assert.equal(insertAsPaste(t), true, JSON.stringify(t));
+    }
 });
 
 test('Shift+Enter is ESC CR; every other Enter, and a composition, is left to xterm', () => {

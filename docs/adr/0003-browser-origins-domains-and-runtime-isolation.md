@@ -511,23 +511,56 @@ program's copy out of tmux by another path (implementation notes §C, "Program c
 engine"):
 
 - while a terminal has at least one attachment admitted under `terminal.attach` that takes copies,
-  the engine runs one tmux control-mode client on that terminal's session (tmux 3.2 or later, which
-  has `pause-after`; on an older tmux the engine carries no copies and does not advertise them),
-  with a fixed argv (`-N -u -S <sock> -C
-  attach-session -f ignore-size,pause-after=1 -t =lem-<id>`, the ID validated), and reads the raw
-  output of the session's panes from it (`%output`: a pane's bytes verbatim, before tmux parses
-  them). It sends that client nothing but `refresh-client -A '%N:pause'` and `'%N:continue'` for a
-  pane tmux itself named in a `%output` or `%pause`, and ends it when the last such attachment
-  goes or tmux reports it moved to another session. The client runs under a keeper (`/bin/sh`
-  with a fixed script, in a process group of its own) that holds the engine's ends of its pipes
-  and, when the watch ends or the engine dies, kills it and closes them only after tmux has let it
-  go (and should the keeper die first, the engine does the same): a control client that sees
-  its stdin end or its stdout break can make tmux 3.2 to 3.5 abort (implementation notes);
-- it reads the panes only around a user's input: from the watch's start, and for 4 s after each
-  input an attachment that takes copies writes (the frame's 3 s and a second for the network; a
-  mouse report of motion or the wheel does not count, as it does not in the frame). Otherwise the
-  panes are paused for its client, so tmux escapes nothing for it. An input that finds them paused
-  continues them, and waits for tmux's reply (100 ms at most), before it goes to the terminal;
+  the engine reads the raw output of the panes of the window that terminal's session shows (a
+  pane's bytes verbatim, before tmux parses them) through tmux's `pipe-pane -O`, never as a tmux
+  client: no control-mode client is ever attached (amended 2026-12-05; v0.1.5 to v0.1.6 ran one,
+  and tmux 3.2 to 3.6 crash on control clients three ways, each taking every session:
+  implementation notes §C, "Program copy without control mode"). tmux 3.2 or later (the versions
+  measured, 3.2a to 3.8); on an older tmux the engine carries no copies and does not advertise
+  them. Each pipe's command is fixed but for the path of a FIFO the engine made in its own runtime
+  directory (`%t/lem/copy/` on Linux, under the engine unit's own `RuntimeDirectory`, never
+  lem-tmux's, which systemd deletes whenever that unit stops; `~/.local/lib/lem/run/copy/` on
+  macOS), `0700`, checked at every watch's start and made again if it is gone: `[ -p FIFO ] &&
+  exec 3<>FIFO >FIFO && exec 3<&- && exec cat`. It writes only to a FIFO, and never waits for a
+  reader (the read-write open never blocks, and is closed before `cat` runs): with the engine
+  gone, `cat` dies at its first write and tmux closes the pipe, where a command waiting in its open would have tmux
+  hold the pane's output for it without bound. tmux expands formats in a pipe's command, so
+  nothing else goes in, and the path may hold only `[A-Za-z0-9/._-]` (a path with anything else
+  carries no copies). A process of the user's can write that FIFO, any pane's, but it can as well
+  write any pane's terminal (`/dev/pts/N` is the user's), whose output tmux then reads: what the
+  engine reads there is no more trusted than a pane's output, and it takes only what it takes from
+  the output (below), under the same checks. The engine opens a pipe only on a pane that has none,
+  in one tmux command with the check (`if-shell -F '#{?pane_pipe,,1}'`), and marks it with a token
+  of its own (the pane option `@lem-copy`, set in the same command); it closes only a pipe that
+  still carries its token, and so never replaces or closes a pipe the user opened (that pane's
+  copies are not carried while the user's pipe is there). The token comes off the pane as soon as
+  the engine's pipe ends, whoever ended it, so a pipe the user opens there is never taken for the
+  engine's. Where someone else closed the engine's pipe (the user's own `pipe-pane -o` does, when
+  a pipe is there), the engine opens none on that pane for 30 s, so the user's next `pipe-pane -o`
+  opens theirs. The tokens the engine's live watches hold are the engine's: a pipe that carries any
+  other is an earlier engine's (or one whose open or close tmux ran after the engine gave up on
+  it), and the next watch, and the engine at its start and at each reconciliation (every 30 s),
+  close it. Two terminals whose sessions show the same window (`link-window`) leave each other's
+  pipes be: the one that opened a pipe there carries its copies. Of two engine processes of one
+  user, only the one that holds the FIFO directory's lock runs program copy; the other's
+  attachments are told `"copy": false`, as they are when the directory is not usable. One gap
+  remains: a `pipe-pane` of the user's over the engine's pipe, in the milliseconds before the
+  engine's reader sees its pipe end, still carries the engine's token, and a close the engine
+  sends then closes it;
+- it reads the panes only around a user's input: for 4 s after each input an attachment that takes
+  copies writes (the frame's 3 s and a second for the network; a mouse report of motion or the
+  wheel does not count, as it does not in the frame), an attachment's arrival counting as one. A
+  watch started again (the last typist gone, or after it failed) waits for the next input.
+  Otherwise the pipes are closed: tmux holds what a pipe's reader has not read without bound, so
+  they are open only while read. A copy read from a pipe the engine is closing, or once the window
+  has passed, is dropped, whether or not tmux has closed the pipe yet; a reader still reading
+  500 ms after its pipe's close (tmux did not run it) is ended by the engine, and the pipe's `cat`
+  dies at its next write. An input that finds the pipes closed opens them, and waits for tmux
+  (300 ms at most; an open is about 3 ms) before it goes to the terminal: tmux writes a pane's
+  output to a pipe from the moment `pipe-pane` returns. While the pipes are open, the panes of the
+  window shown are listed again 250 ms after an input (once for the inputs meanwhile), so a split
+  or a window an input made or chose is read from then on, and a pane no longer in the window
+  shown (another window chosen, the pane moved elsewhere) loses its pipe;
 - from that output it takes OSC 52 sets only, `ESC ] 52 ; <targets> ; <base64>` ended by BEL or
   `ESC \`, with one bounded scanner per pane: targets the frame takes (empty, or naming the
   clipboard, the selection or cut buffer 0), strict base64 of at most 100 KB of UTF-8. A query
@@ -551,16 +584,13 @@ engine"):
   frame; one constant in the frame (`WATCH_WHEN_ASKING`) makes program copy opt-in instead, Allowed
   alone taking copies. The engine says it carries copies in its SYN reply (`"copy":true`), and the
   dashboard shows the machine's setting from then on;
-- nothing is kept: with no attachment that takes copies there is no client (an attachment that
+- nothing is kept: with no attachment that takes copies there is no watch (an attachment that
   ends, by FIN, stop or the lease's revocation, leaves the watch at once), and a copy made then is
   gone; a copy
   that cannot go in within 1 s (the output mid-sequence that long), or that finds an attachment's
   unread output over 1 MiB, is dropped;
-- bounds: four copies a second per terminal (a burst of four); the client read at 2 MiB/s, tmux
-  pausing a pane that outruns that for the client and the engine continuing it at once (the copies
-  in the gap are lost, and so is output in about the second after such a print, queued behind what
-  tmux still held; the pane itself is not held back while a browser's own client is attached);
-  64 panes and 1 MiB of base64 in progress per terminal.
+- bounds: four copies a second per terminal (a burst of four); 64 pipes per terminal; 64 panes and
+  1 MiB of base64 in progress per terminal.
 
 tmux itself still forwards, stores and answers nothing. On tmux before 3.3 (Ubuntu 22.04 and
 AlmaLinux 9 ship 3.2a) DCS passthrough is always on, so a program that wraps its OSC 52 in `ESC P
