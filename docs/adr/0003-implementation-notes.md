@@ -415,7 +415,10 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       another (2 s, doubling to 30 s), which makes the directory again (`TestCopyDirRecovers`:
       removed between watches, removed under a running one, a file in its place and then not).
       The first check that passes in a process empties it; its path may hold only
-      `[A-Za-z0-9/._-]`, and one with anything else carries no copies. A process of the user's
+      `[A-Za-z0-9/._-]`, and one with anything else carries no copies. The same check (and the
+      tmux version) stands behind the SYN reply's `"copy"`: with no usable directory (none, as
+      with `XDG_RUNTIME_DIR` unset; a macOS home whose path holds a space) an attachment is told
+      `"copy": false` (`TestCopiesSupportedNeedsCopyDir`). A process of the user's
       could write a FIFO there, any pane's, but it can as well write any pane's terminal (the PTY
       is the user's, and tmux reads what is written to it as that pane's output): the FIFO
       carries nothing more trusted than a pane's output, and the engine takes only OSC 52 sets
@@ -435,7 +438,15 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       SECURE). The engine's token comes off the pane as soon as its reader sees the end, whoever
       ended the pipe, so a user's pipe opened over the engine's (`pipe-pane` without `-o` closes
       the one there) never carries the engine's token and is never taken for an earlier
-      engine's. The user's `pipe-pane -o` with the engine's pipe there closes the engine's (that
+      engine's. Should taking it off fail (a tmux client that hangs), the token stays live, so no
+      sweep closes the user's pipe that carries it, and each sweep tries again until it is off or
+      the pane is gone (`TestWatchCopiesUnmarkFails`, SECURE). One gap is left: between the
+      user's `pipe-pane` over the engine's pipe and the engine's reader seeing its end, the pane
+      carries the user's pipe and the engine's token, so a close the engine sends in that gap
+      (the window's end, a pane leaving the window shown) passes the token's check and closes the
+      user's pipe. tmux has no condition on which pipe is there, only on the pane's options; the
+      gap is the time the reader takes to see EOF (milliseconds), and the user's pipe-pane
+      again opens theirs. The user's `pipe-pane -o` with the engine's pipe there closes the engine's (that
       is what `-o` does) and opens nothing: the engine, seeing its pipe ended by someone else on
       a pane that is still there, opens none on that pane for 30 s, so the user's next
       `pipe-pane -o` opens theirs (`TestWatchCopiesUserToggle`).
@@ -449,6 +460,18 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       (`link-window`) leave each other's pipe there be (`TestWatchCopiesLinkedWindow`). An engine
       killed leaves no process for long: each `cat` dies at the pane's next output, and tmux
       closes the pipe (`TestTerminalProgramCopyEngineKilled`).
+    - *One engine process runs program copy.* Two engine processes of one user (a `lem engine
+      run` by hand beside the service) share Lem's tmux server and the FIFO directory, and each
+      would take the other's FIFOs and tokens for an earlier engine's. The directory is held
+      under an exclusive `flock` on the directory itself, taken at the first check that passes
+      and kept for the process's life (shared by every Provider in it). The other process tells
+      its attachments `"copy": false`, starts no watch, and its sweep touches nothing; it says so
+      once in its log, and takes over at its next check once the holder's process has ended (the
+      kernel lets the lock go with it). A directory made again under the holder is locked again.
+      `flock` rather than a subdirectory per process: with subdirectories each sweep would still
+      need to know which other processes' tokens are live before closing a pipe, and a lock file
+      in the directory would be the sweep's to remove (`TestCopyDirOneEngine`, SECURE, with a
+      second process holding the lock).
     - *The window shown.* A pane in another window never gets a pipe
       (`TestWatchCopiesHiddenWindow`, SECURE); a piped pane moved to another session
       (`move-window`, `join-pane`) loses its pipe at the next list (`TestWatchCopiesSwitchedAway`,

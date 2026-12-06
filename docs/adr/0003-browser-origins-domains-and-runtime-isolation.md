@@ -541,7 +541,12 @@ engine"):
   other is an earlier engine's (or one whose open or close tmux ran after the engine gave up on
   it), and the next watch, and the engine at its start and at each reconciliation (every 30 s),
   close it. Two terminals whose sessions show the same window (`link-window`) leave each other's
-  pipes be: the one that opened a pipe there carries its copies;
+  pipes be: the one that opened a pipe there carries its copies. Of two engine processes of one
+  user, only the one that holds the FIFO directory's lock runs program copy; the other's
+  attachments are told `"copy": false`, as they are when the directory is not usable. One gap
+  remains: a `pipe-pane` of the user's over the engine's pipe, in the milliseconds before the
+  engine's reader sees its pipe end, still carries the engine's token, and a close the engine
+  sends then closes it;
 - it reads the panes only around a user's input: for 4 s after each input an attachment that takes
   copies writes (the frame's 3 s and a second for the network; a mouse report of motion or the
   wheel does not count, as it does not in the frame), an attachment's arrival counting as one. A

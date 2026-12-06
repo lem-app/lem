@@ -95,8 +95,13 @@ type Provider struct {
 	copyBackoff map[string]time.Time
 	copyLogged  time.Time
 	copyQuiet   int
+	// copyUnmark: the tokens whose removal from their pane failed when
+	// their pipe ended; they stay live (copyLive) until the sweep has taken
+	// them off or the pane is gone.
+	copyUnmark map[string]*copyPipe
 	// copyDirMu orders the checks of the FIFO directory; copySwept: the
-	// first one that passed has emptied it.
+	// first one that passed has emptied it. The directory's lock is the
+	// process's (copyLocks).
 	copyDirMu sync.Mutex
 	copySwept bool
 
