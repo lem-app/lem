@@ -502,8 +502,9 @@ from `from` back, newest first) or close (no answer); lines 1 to 1000. Answer `[
 [total u32][from u32][count u16][flags u8][text]`, at most 32768 bytes (one SWSP chunk), in request
 order; flags 1 alt (the pane is in its alternate screen: no history view, the frame uses tag 5),
 2 unavailable, 4 gone (no such snapshot now), 8 cut (older lines dropped). Open reads the session's
-active pane once, `capture-pane -p -e -J -S - ; display-message -p '#{alternate_on}'` with a fixed
-argv and the exact target, kept as that stream's snapshot (one per stream; a second open replaces
+active pane once, `capture-pane -p -e -J -S - ; display-message -p '#{alternate_on} #{version}'`
+with a fixed argv and the exact target (before tmux 3.3, whose `-J` writes each line out to the
+pane's width, the lines' trailing spaces go), kept as that stream's snapshot (one per stream; a second open replaces
 it); pages are cut from it, each starting from the default rendition (the SGR state at its first
 line is prefixed), so a page renders alone. Bounds: the read keeps the last 4 MiB, at most 20000
 lines (the kept lines copied out, so the 64 MiB counts what is held); 64 MiB of snapshots

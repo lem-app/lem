@@ -89,3 +89,15 @@ jobs:
 
       - name: tmux provider and sharing tests on tmux 3.8 (scripts/go-test.sh)
         run: LEM_GO_TEST_TMUX=3.8 ./scripts/go-test.sh
+
+  # The oldest tmux supported (Ubuntu 22.04's), beside the newest above.
+  go-tmux-32a:
+    name: go (tmux 3.2a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: tmux provider and sharing tests on tmux 3.2a (scripts/go-test.sh)
+        run: LEM_GO_TEST_TMUX=3.2a ./scripts/go-test.sh

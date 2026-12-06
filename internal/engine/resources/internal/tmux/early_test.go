@@ -43,6 +43,11 @@ import (
 // then execs it on the same PTY), and the keys are written at once, so
 // they always arrive before it has run. On a cooked PTY the ^C is the
 // waiting shell's SIGINT, and the attachment ends every time.
+//
+// tmux before 3.3 (3.2a, Ubuntu 22.04's) discards its terminal's unread
+// input as it makes it raw: there the keys reach the pane only because
+// they are held until the client's first output (HoldInput); without the
+// hold the pane's input is empty every time.
 func TestEarlyControlKeysAreInput(t *testing.T) {
 	keys := []byte{0x03, 0x1a, 0x1c, 0x04}
 	s := tmuxtest.Start(t)
