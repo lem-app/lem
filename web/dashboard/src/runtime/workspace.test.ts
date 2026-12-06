@@ -14,7 +14,7 @@
 // Public License for more details.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppItem, TerminalItem } from '@/api/types';
+import type { AppItem, ShareItem, TerminalItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import { nextLayout, Workspace, type Tab } from './workspace';
 
@@ -218,5 +218,70 @@ describe('Workspace layout', () => {
     ws.close(c);
     expect(ws.snapshot.panes).toEqual([null, a]);
     expect(ws.snapshot.focus).toBe(1);
+  });
+});
+
+describe('Workspace: a terminal shared with the user', () => {
+  const SHARE: ShareItem = {
+    id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW',
+    machine_id: 'm_owner',
+    machine_alias: 'laptop',
+    resource: 'trm_shared',
+    resource_label: 'build',
+    role: 'terminal.typist',
+    state: 'active',
+    lifetime: 3600,
+    created_at: 0,
+    invite_expires_at: 0,
+    owner_id: 'u_owner',
+    owner_name: 'Alice',
+    owner_provider: 'Google',
+  };
+  const names = { label: 'build', machine: "Alice's laptop", owner: 'Alice' };
+
+  it('opens once, connects through the share, without program copy', async () => {
+    const ws = new Workspace(CFG, {} as never, {} as never, 'u_1');
+    const id = await ws.openShared(SHARE, names);
+    expect(await ws.openShared(SHARE, names)).toBe(id);
+    const t = ws.snapshot.tabs.find((x) => x.id === id);
+    expect(t?.guest).toEqual({
+      shareId: SHARE.id,
+      role: 'terminal.typist',
+      ownerName: 'Alice',
+      ownerId: 'u_owner',
+      ownerProvider: 'Google',
+    });
+    expect(t?.machineAlias).toBe("Alice's laptop");
+    const d = (conn(t) as unknown as { d: Record<string, unknown> }).d;
+    expect(d.guest).toEqual({ shareId: SHARE.id });
+    expect(d.copy).toBeUndefined();
+    expect(d.machineId).toBe('m_owner');
+  });
+
+  it('is never written to the stored workspace, and a stored one adopted keeps it', async () => {
+    const ws = new Workspace(CFG, {} as never, {} as never, 'u_1');
+    const own = await ws.open('m_1', 'alpha', term('trm_a'));
+    const g = await ws.openShared(SHARE, names);
+    expect(ws.snapshot.panes[0]).toBe(g);
+    const doc = ws.toDoc();
+    expect(doc.tabs.map((t) => t.id)).toEqual([own]);
+    expect(doc.panes).toEqual(['', '']);
+    ws.adopt(doc);
+    expect(ws.snapshot.tabs.map((t) => t.id)).toEqual([own, g]);
+    expect(ws.snapshot.panes[0]).toBe(g);
+  });
+
+  it("the inventory leaves it alone: its names are the share's", async () => {
+    const ws = new Workspace(CFG, {} as never, {} as never, 'u_1');
+    const g = await ws.openShared(SHARE, names);
+    ws.reconcile({
+      machines: { state: 'ok', value: [] },
+      resources: {},
+      machinesRead: Number.MAX_SAFE_INTEGER,
+      read: {},
+    });
+    const t = ws.snapshot.tabs.find((x) => x.id === g);
+    expect(t?.label).toBe('build');
+    expect(t?.machineAlias).toBe("Alice's laptop");
   });
 });

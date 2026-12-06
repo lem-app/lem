@@ -361,7 +361,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
                     />
                   )}
                   {tab ? (
-                    <PaneHead tab={tab} onFull={() => enter(tab)} beside={beside(tab)} />
+                    <PaneHead tab={tab} onFull={() => enter(tab)} beside={beside(tab)} shown={visible} />
                   ) : (
                     <p className="px-3 py-2 text-xs text-muted-foreground">Empty pane: choose a tab.</p>
                   )}

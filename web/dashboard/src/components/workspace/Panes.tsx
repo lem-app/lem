@@ -28,19 +28,29 @@ import {
   DotsThreeIcon,
   HourglassIcon,
   InfoIcon,
+  KeyIcon,
   PencilSimpleIcon,
   PlugsIcon,
   PlusIcon,
+  ProhibitIcon,
+  ShareNetworkIcon,
   ShieldWarningIcon,
+  SignInIcon,
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { stepUpUrl } from '@/api/client';
+import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
+import { FullPresence, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
-import { MenuButton } from '@/components/ui/menu';
+import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useInventory } from '@/lib/inventory';
+import { newerEngineNeeded } from '@/lib/engine-features';
+import { useSharing } from '@/lib/share-store';
+import { granteeName, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, type TabStatus } from './conn';
@@ -99,79 +109,134 @@ export interface BesideAction {
 /** A pane's head: what is in it, its connection (a button: the connection
  * dialog), `+` (another tab like it), Full screen and More (the resource
  * dialog). */
-export function PaneHead({ tab, onFull, beside }: { tab: Tab; onFull: () => void; beside: BesideAction }) {
+export function PaneHead({
+  tab,
+  onFull,
+  beside,
+  shown = true,
+}: {
+  tab: Tab;
+  onFull: () => void;
+  beside: BesideAction;
+  /** The workspace is on screen (a shared terminal's presence is read then). */
+  shown?: boolean;
+}) {
   const s = useConn(tab);
   const dialogs = useDialogs();
+  const inv = useInventory();
+  const sharing = useSharing().state === 'on';
+  const mine = useSharedByMe(tab);
+  const shares = useActiveShares(tab.machineId, tab.ref.id, mine);
+  const stop = useStopSharing();
   const Icon = kindIcon(tab);
   const t = tone(s);
   const label = tab.label;
+  // A terminal shared with the user is someone else's: nothing here renames,
+  // inspects, shares or adds to it.
+  const guest = tab.guest !== undefined;
+  // Stop sharing, one click from the tab (ADR-0010 §2.6): no confirmation,
+  // no undo; a note says it is done.
+  const stops: MenuItem[] = shares.map((sh) => ({
+    label: shares.length === 1 ? 'Stop sharing' : `Stop sharing with ${granteeName(sh)}`,
+    icon: <ProhibitIcon aria-hidden="true" />,
+    onSelect: () => void stop(sh),
+  }));
+  const engine = inv.machine(tab.machineId)?.engine_version;
+  const tooOld = newerEngineNeeded('sharing', engine) !== null;
+  const more: MenuItem[] = guest
+    ? []
+    : [
+        {
+          label: 'Rename…',
+          icon: <PencilSimpleIcon aria-hidden="true" />,
+          onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
+        },
+        {
+          label: 'Details',
+          icon: <InfoIcon aria-hidden="true" />,
+          onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
+        },
+        ...(sharing && tab.ref.kind === 'terminal'
+          ? [
+              {
+                label: 'Share…',
+                icon: <ShareNetworkIcon aria-hidden="true" />,
+                onSelect: () =>
+                  dialogs.open({ kind: 'share', machineId: tab.machineId, terminalId: tab.ref.id }),
+                ...(tooOld
+                  ? {
+                      disabled: true,
+                      description: `${plain(tab.machineAlias)} needs a newer Lem Engine to share terminals.`,
+                    }
+                  : {}),
+              },
+              ...stops,
+            ]
+          : []),
+      ];
   return (
-    <div className="flex items-center gap-x-3 px-3 py-1.5 text-xs">
-      <span className="flex min-w-0 items-center gap-2">
-        <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="truncate">
-          <span className="font-medium">{label}</span>
-          {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
-          <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
+    <>
+      <div className="flex items-center gap-x-3 px-3 py-1.5 text-xs">
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate">
+            <span className="font-medium">{label}</span>
+            {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
+            <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
+          </span>
         </span>
-      </span>
-      <button
-        type="button"
-        aria-label={`Connection: ${label}`}
-        title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
-        className={cn(
-          'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          chipTone[t],
-        )}
-        onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
-      >
-        <Dot tone={t} pulse={connecting(s)} />
-        <span className="truncate">{statusLabel(s)}</span>
-      </button>
-      <span className="ml-auto flex shrink-0 gap-1">
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={beside.label}
-          title={beside.title}
-          disabled={beside.disabled}
-          onClick={beside.run}
+        <button
+          type="button"
+          aria-label={`Connection: ${label}`}
+          title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
+          className={cn(
+            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            chipTone[t],
+          )}
+          onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
         >
-          <PlusIcon aria-hidden="true" />
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={onFull}
-          aria-label={`Full screen: ${label}`}
-          title="Full screen: this pane fills the screen. Exit with the button at its top right."
-        >
-          <ArrowsOutSimpleIcon aria-hidden="true" />
-          <span className="max-sm:hidden">Full screen</span>
-        </Button>
-        <MenuButton
-          size="xs"
-          variant="ghost"
-          aria-label={`More: ${label}`}
-          title="More"
-          menuLabel={`More: ${label}`}
-          items={[
-            {
-              label: 'Rename…',
-              icon: <PencilSimpleIcon aria-hidden="true" />,
-              onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
-            },
-            {
-              label: 'Details',
-              icon: <InfoIcon aria-hidden="true" />,
-              onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
-            },
-          ]}
-        >
-          <DotsThreeIcon aria-hidden="true" />
-        </MenuButton>
-      </span>
-    </div>
+          <Dot tone={t} pulse={connecting(s)} />
+          <span className="truncate">{statusLabel(s)}</span>
+        </button>
+        <span className="ml-auto flex shrink-0 gap-1">
+          {!guest && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={beside.label}
+              title={beside.title}
+              disabled={beside.disabled}
+              onClick={beside.run}
+            >
+              <PlusIcon aria-hidden="true" />
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={onFull}
+            aria-label={`Full screen: ${label}`}
+            title="Full screen: this pane fills the screen. Exit with the button at its top right."
+          >
+            <ArrowsOutSimpleIcon aria-hidden="true" />
+            <span className="max-sm:hidden">Full screen</span>
+          </Button>
+          {more.length > 0 && (
+            <MenuButton
+              size="xs"
+              variant="ghost"
+              aria-label={`More: ${label}`}
+              title="More"
+              menuLabel={`More: ${label}`}
+              items={more}
+            >
+              <DotsThreeIcon aria-hidden="true" />
+            </MenuButton>
+          )}
+        </span>
+      </div>
+      {sharing && <SharedLine tab={tab} shown={shown} />}
+    </>
   );
 }
 
@@ -251,7 +316,8 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
       </Waiting>
     );
   if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
-  const Icon = STATE_ICON[s.status] ?? PlugsIcon;
+  const signIn = s.reauth === true && tab.guest !== undefined;
+  const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
   const conn = tab.conn;
   return (
     <div
@@ -264,23 +330,40 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
           aria-hidden="true"
           className={cn(
             'grid size-10 place-items-center rounded-full',
-            tone(s) === 'grey' ? 'bg-muted text-secondary-foreground' : 'bg-red-50 text-red-600',
+            tone(s) === 'grey'
+              ? 'bg-muted text-secondary-foreground'
+              : tone(s) === 'amber'
+                ? 'bg-amber-50 text-amber-700'
+                : 'bg-red-50 text-red-600',
           )}
         >
           <Icon className="size-5" weight="regular" />
         </span>
         <div className="flex flex-col gap-1">
-          <p className="font-medium">{statusLabel(s)}</p>
+          <p className="font-medium">{signIn ? "Confirm it's you" : statusLabel(s)}</p>
           <p className="text-sm text-muted-foreground">
-            {tab.idle === 'offline'
-              ? `${tab.machineAlias} is offline. ${tab.label} connects once it is back.`
-              : s.detail !== ''
-                ? s.detail
-                : `${where} is not connected.`}
+            {signIn && tab.guest !== undefined
+              ? `Sign in again to type in ${plain(tab.guest.ownerName)}'s terminal. You'll come back here.`
+              : tab.idle === 'offline'
+                ? `${tab.machineAlias} is offline. ${tab.label} connects once it is back.`
+                : s.detail !== ''
+                  ? s.detail
+                  : `${where} is not connected.`}
           </p>
         </div>
         {conn === null ? (
           again
+        ) : s.reauth === true && tab.guest !== undefined ? (
+          <Button size="sm" className="max-md:h-11" asChild>
+            <a
+              href={stepUpUrl(`/shared?open=${encodeURIComponent(tab.guest.shareId)}`)}
+              // This tab asked: the way back may open it (SharedPage).
+              onClick={() => tab.guest !== undefined && markPendingOpen(tabStorage(), tab.guest.shareId)}
+            >
+              <SignInIcon aria-hidden="true" />
+              Sign in again
+            </a>
+          </Button>
         ) : s.status === 'stale' ? (
           <Button size="sm" onClick={() => location.reload()}>
             <ArrowClockwiseIcon aria-hidden="true" />
@@ -327,7 +410,8 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
 /** The button that ends full screen: small, at the top right, over the pane. */
 export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
   return (
-    <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20">
+    <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20 flex items-start gap-1.5 [&>*]:pointer-events-auto">
+      <FullPresence tab={tab} />
       <Button
         size="icon-sm"
         variant="outline"

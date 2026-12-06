@@ -36,6 +36,14 @@ import { SettingsPage } from '@/components/pages/SettingsPage';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { WorkspaceView } from '@/components/WorkspaceView';
+import { InvitationPage } from '@/components/sharing/Invitation';
+import { ShareResume, SharingSignals } from '@/components/sharing/OwnerSharing';
+import { PresenceAnnouncer } from '@/components/sharing/Presence';
+import { Toasts } from '@/components/Toasts';
+import { PresenceContext, PresenceStore } from '@/lib/presence-store';
+import { ToastContext, ToastStore } from '@/lib/toasts';
+import { SharedPage } from '@/components/sharing/SharedPage';
+import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -77,11 +85,28 @@ function Page({ route }: { route: Route }) {
       return <EnrollPage />;
     case 'settings':
       return <SettingsPage />;
+    case 'shared':
+      return <SharedRoute />;
+    case 'invitation':
+      return <InvitationRoute />;
     case 'not-found':
       return <NotFound />;
     case 'workspace':
       return null;
   }
+}
+
+/** Shared with me, while sharing is on; with it off, the page is not one of Lem's. */
+function SharedRoute() {
+  const { state } = useSharing();
+  if (state === 'off') return <NotFound />;
+  return <SharedPage />;
+}
+
+function InvitationRoute() {
+  const { state } = useSharing();
+  if (state === 'off') return <NotFound />;
+  return <InvitationPage />;
 }
 
 function Layout() {
@@ -150,19 +175,57 @@ function Layout() {
   );
 }
 
+function localStorageOrNull(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
 /** The signed-in app: providers, then the layout. */
 export function AppShell({ lem }: { lem: Lem }) {
   const store = useMemo(() => new InventoryStore(lem.api), [lem.api]);
+  const userId = lem.session.user.id;
+  const sharingOn = lem.session.sharing === true;
+  const sharing = useMemo(
+    () =>
+      new SharingStore(lem.api, {
+        storage: localStorageOrNull(),
+        key: `lem-shared-seen:${userId}`,
+        on: sharingOn,
+      }),
+    [lem.api, userId, sharingOn],
+  );
+  const presence = useMemo(() => new PresenceStore(lem.api, userId), [lem.api, userId]);
+  const toasts = useMemo(() => new ToastStore(), []);
+  useEffect(() => () => presence.close(), [presence]);
+  useEffect(() => () => toasts.close(), [toasts]);
   useEffect(() => {
     store.refresh(); // the first read, unless the page's already started it
     return store.refreshOnFocus();
   }, [store]);
+  // Whether sharing is on: asked once (sharing-api.md §1).
+  useEffect(() => {
+    void sharing.refresh('owned');
+    return () => sharing.close();
+  }, [sharing]);
   return (
     <LemContext.Provider value={lem}>
       <InventoryContext.Provider value={store}>
-        <DialogsProvider>
-          <Layout />
-        </DialogsProvider>
+        <SharingContext.Provider value={sharing}>
+          <PresenceContext.Provider value={presence}>
+            <ToastContext.Provider value={toasts}>
+              <DialogsProvider>
+                <ShareResume />
+                <SharingSignals />
+                <PresenceAnnouncer />
+                <Layout />
+                <Toasts />
+              </DialogsProvider>
+            </ToastContext.Provider>
+          </PresenceContext.Provider>
+        </SharingContext.Provider>
       </InventoryContext.Provider>
     </LemContext.Provider>
   );

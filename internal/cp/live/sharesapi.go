@@ -730,9 +730,14 @@ func (h *Hub) sharedPresence(w http.ResponseWriter, r *http.Request, p auth.Prin
 
 // createReport is POST /v1/reports (ADR-0010 §9): a party to a share
 // reports it, naming the share and the other party. Who may report a
-// share is the intake's grant check (owner, grantee, addressed invitee);
-// anyone else, and an unknown share, is not_found, after the reporter's
-// limits are charged.
+// share is the intake's grant check (owner, grantee, addressed invitee,
+// or, with token, one holding an invitation's link who could accept with
+// it); anyone else, an unknown share and a link that proves nothing are
+// not_found, after the reporter's limits are charged. A link is one more
+// invitation attempt (S-09): past InvitationFailures a report with one is
+// rate_limited before it is looked at, and one that proves nothing counts
+// as a failure, so this route probes links no faster than lookup. The
+// link is neither stored nor spent: the invitee declines separately.
 func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.DecodeLimit(w, r, "report.create.request", 8192)
 	if !ok {
@@ -743,7 +748,20 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.NotFound(w)
 		return
 	}
-	ctx := r.Context()
+	ctx, wall := r.Context(), time.Now()
+	var linkHash []byte
+	if req.Token != "" {
+		raw, err := protocol.DecodeBase64URL(req.Token)
+		if err != nil || len(raw) != 32 {
+			httpx.Problem(w, "bad_request")
+			return
+		}
+		if h.inviteFails.Exceeded(p.User.ID, wall) {
+			httpx.ProblemContact(w, "rate_limited", h.cfg.AbuseContact)
+			return
+		}
+		linkHash = token.Hash(raw)
+	}
 	subject := ""
 	if s, err := h.db.ShareByID(ctx, req.ShareID); err == nil {
 		switch p.User.ID {
@@ -752,14 +770,19 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 		case s.GranteeUserID:
 			subject = s.OwnerUserID
 		default:
-			if s.State == store.ShareInvited && s.InviteEmail != "" && h.trustedEmail(p.User) == s.InviteEmail {
+			// The invitee names the owner; whether they are the invitee
+			// (by address or by link) is the grant check's to decide.
+			if s.State == store.ShareInvited && (linkHash != nil || (s.InviteEmail != "" && h.trustedEmail(p.User) == s.InviteEmail)) {
 				subject = s.OwnerUserID
 			}
 		}
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	id, err := h.reports.Submit(ctx, reports.Submission{ReporterUserID: p.User.ID, Network: httpx.Network(ip, 24, 48),
-		SubjectUserID: subject, SubjectGrantID: req.ShareID, Reason: req.Reason, Text: req.Text})
+		SubjectUserID: subject, SubjectGrantID: req.ShareID, Reason: req.Reason, Text: req.Text, LinkTokenHash: linkHash})
+	if errors.Is(err, reports.ErrNoSuchGrant) && linkHash != nil {
+		h.invitationRefused(ctx, p.User.ID, wall, "not_found", h.from(r, p))
+	}
 	switch {
 	case errors.Is(err, store.ErrBadReport):
 		httpx.Problem(w, "bad_request")

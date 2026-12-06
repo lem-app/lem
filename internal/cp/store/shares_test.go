@@ -792,25 +792,48 @@ func TestShareLists(t *testing.T) {
 	}
 }
 
-// ShareReportable: the owner, the grantee, or the invitee an invitation
-// is addressed to; anyone else, or a share that does not exist, false.
+// ShareReportable: the owner, the grantee, the invitee an invitation is
+// addressed to, or one holding a link invitation's unspent, unexpired
+// link; anyone else, a link that is wrong, another's, spent or expired,
+// or a share that does not exist, false. Nothing is spent.
 func TestShareReportable(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
 	a := w.active(t, protocol.RoleTerminalViewer)
-	inv, _ := w.invite(t, protocol.RoleTerminalViewer, "carol@example.com")
+	inv, itok := w.invite(t, protocol.RoleTerminalViewer, "carol@example.com")
+	link, ltok := w.invite(t, protocol.RoleTerminalViewer, "")
+	_, otok := w.invite(t, protocol.RoleTerminalViewer, "")
+	spent, stok := w.invite(t, protocol.RoleTerminalViewer, "")
+	if _, err := w.db.Accept(ctx, spent.ID, token.HashString(stok), bob, bobMail, w.now, store.From{}); err != nil {
+		t.Fatal(err)
+	}
+	h := token.HashString
 	for _, c := range []struct {
 		id, user, email string
+		tokenHash       []byte
+		now             time.Time
 		want            bool
 	}{
-		{a.ID, owner, "", true}, {a.ID, bob, "", true}, {a.ID, carol, "carol@example.com", false},
-		{inv.ID, carol, "Carol@example.com", true}, {inv.ID, carol, "", false}, {inv.ID, bob, bobMail, false},
-		{inv.ID, owner, "", true}, {"shr_01JDX5Q0Z8K3M4N5P6R7S8ZZZZ", owner, "", false}, {"nonsense", owner, "", false},
-		{a.ID, "", "", false},
+		{a.ID, owner, "", nil, w.now, true}, {a.ID, bob, "", nil, w.now, true}, {a.ID, carol, "carol@example.com", nil, w.now, false},
+		{inv.ID, carol, "Carol@example.com", nil, w.now, true}, {inv.ID, carol, "", nil, w.now, false}, {inv.ID, bob, bobMail, nil, w.now, false},
+		{inv.ID, owner, "", nil, w.now, true}, {"shr_01JDX5Q0Z8K3M4N5P6R7S8ZZZZ", owner, "", nil, w.now, false},
+		{"nonsense", owner, "", nil, w.now, false}, {a.ID, "", "", nil, w.now, false},
+		// A link invitation, with its link.
+		{link.ID, carol, "", h(ltok), w.now, true}, {link.ID, carol, "", nil, w.now, false},
+		{link.ID, carol, "", h(otok), w.now, false}, {link.ID, carol, "", h(token.Secret()), w.now, false},
+		{link.ID, carol, "", h(ltok), link.InviteExpiresAt, false}, {link.ID, "", "", h(ltok), w.now, false},
+		{link.ID, owner, "", h(ltok), w.now, true}, {spent.ID, carol, "", h(stok), w.now, false},
+		{"shr_01JDX5Q0Z8K3M4N5P6R7S8ZZZZ", carol, "", h(ltok), w.now, false}, {a.ID, carol, "", h(ltok), w.now, false},
+		// A bound invitation's link is proof only for its address.
+		{inv.ID, bob, bobMail, h(itok), w.now, false}, {inv.ID, carol, "", h(itok), w.now, false},
 	} {
-		if got, err := w.db.ShareReportable(ctx, c.id, c.user, c.email); err != nil || got != c.want {
-			t.Errorf("SECURE: %s by %s (%q): %v %v, want %v", c.id, c.user, c.email, got, err, c.want)
+		if got, err := w.db.ShareReportable(ctx, c.id, c.user, c.email, c.tokenHash, c.now); err != nil || got != c.want {
+			t.Errorf("SECURE: %s by %s (%q, link %t, at %s): %v %v, want %v", c.id, c.user, c.email, c.tokenHash != nil,
+				c.now, got, err, c.want)
 		}
+	}
+	if _, err := w.db.Accept(ctx, link.ID, h(ltok), carol, "", w.now, store.From{}); err != nil {
+		t.Fatalf("SECURE: the check spent the link: %v", err)
 	}
 }
 

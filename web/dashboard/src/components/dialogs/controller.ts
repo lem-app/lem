@@ -21,7 +21,8 @@
  */
 
 import { createContext, useContext } from 'react';
-import type { ResourceRef } from '@/api/types';
+import type { ResourceRef, ShareItem } from '@/api/types';
+import type { ShareDraft, Side } from '@/lib/sharing';
 
 export type DialogRequest =
   | { kind: 'create' }
@@ -38,7 +39,35 @@ export type DialogRequest =
   /** A workspace tab's connection (Tab.id of runtime/workspace.ts). */
   | { kind: 'connection'; tabId: string }
   | { kind: 'search' }
-  | { kind: 'activity' };
+  | { kind: 'activity' }
+  /** Share a terminal (the owner's): who has it, and inviting someone.
+   * confirm opens one accepted share's confirmation; draft is a form kept
+   * across a sign-in. */
+  | {
+      kind: 'share';
+      machineId: string;
+      terminalId: string;
+      confirm?: string;
+      draft?: ShareDraft;
+      /** Back from the sign-in giving access needs: it is not asked again. */
+      signedIn?: true;
+      /** An invitation whose link was lost: cancel it and make a new one
+       * with the same terms (the row's "New link"). */
+      newLink?: string;
+    }
+  /** Report a share or an invitation to the operator. */
+  | {
+      kind: 'report';
+      share: ShareItem;
+      side: Side;
+      /** The link an invitation was opened by: its decline names it. */
+      token?: string;
+      /** After the report is sent and the share ended (Also stop, leave or
+       * decline): the caller's next step (the invitation page's answer). */
+      onEnded?: () => void;
+    }
+  /** An invitation addressed to the user (Shared with me): review it. */
+  | { kind: 'invitation'; share: ShareItem };
 
 export type DialogKind = DialogRequest['kind'];
 

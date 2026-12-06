@@ -34,6 +34,20 @@ export function decodeHttp<K extends keyof HttpBodies>(name: K, text: string): H
   return parseStrictJSON(text, SCHEMA.max_depth) as HttpBodies[K];
 }
 
+/**
+ * The member of report.create.request that carries an invitation link's
+ * token, once the contract has one (a control-plane change takes the link
+ * as proof that an invitee who has not accepted is a party); null until
+ * then, and the report is sent as before.
+ */
+export function reportTokenField(contract: WireContract): string | null {
+  const http = (contract as unknown as { channels?: { http?: Record<string, { fields?: object }> } }).channels
+    ?.http;
+  const fields = http?.['report.create.request']?.fields ?? {};
+  for (const f of ['token', 'invitation_token']) if (Object.hasOwn(fields, f)) return f;
+  return null;
+}
+
 /** An HTTP request body, checked before it is sent. */
 export function encodeHttp(name: string, body: object): string {
   validate(SCHEMA, 'http', name, body);

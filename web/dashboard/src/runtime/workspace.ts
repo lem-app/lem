@@ -53,6 +53,9 @@ import type {
   MachineSummary,
   ResourceListResponse,
   ResourceRef,
+  ShareItem,
+  ShareRole,
+  TerminalItem,
   Transport,
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
@@ -79,6 +82,23 @@ interface TabBase {
   ref: ResourceRef;
   /** As last known (the inventory updates it); a placeholder until it has. */
   label: string;
+  /** Set on a terminal another user shares with this one (Shared with
+   * me): it connects as a guest, through the share. */
+  guest?: GuestInfo;
+}
+
+/** A shared terminal's tab: which share it opens, with which role, whose. */
+export interface GuestInfo {
+  shareId: string;
+  role: ShareRole;
+  /** The owner's name, as the control plane knows it (display text). */
+  ownerName: string;
+  /** The owner's account: presence calls them "owner". */
+  ownerId: string;
+  /** How the owner signed in, and their email when the provider verified
+   * it (display text): who this is, beside the owner's chosen name. */
+  ownerProvider?: string;
+  ownerEmail?: string;
 }
 
 /** A tab with its frame and connection. */
@@ -293,6 +313,46 @@ export class Workspace {
     return p;
   }
 
+  /**
+   * Opens a terminal another user shares with this one (an active share)
+   * in a new tab, or shows its tab. The tab connects as a guest (the
+   * share's ID on the connection request) and is this page's only: the
+   * stored workspace has no way to say "through a share", so it is never
+   * written there (toDoc), and a document adopted later keeps it (adopt).
+   */
+  openShared(share: ShareItem, names: { label: string; machine: string; owner: string }): Promise<string> {
+    const existing = this.view.tabs.find((t) => t.guest?.shareId === share.id);
+    if (existing) {
+      this.show(existing.id);
+      return Promise.resolve(existing.id);
+    }
+    const key = `share:${share.id}`;
+    const inFlight = this.opening.get(key);
+    if (inFlight) return inFlight;
+    if (this.full()) return this.refuse();
+    const item: TerminalItem = {
+      ref: { kind: 'terminal', id: share.resource },
+      label: names.label,
+      created_at: share.created_at,
+      updated_at: share.created_at,
+      state: 'running',
+      attached: 0,
+    };
+    const guest: GuestInfo = {
+      shareId: share.id,
+      role: share.role,
+      ownerName: names.owner,
+      ownerId: share.owner_id,
+      ...(share.owner_provider !== undefined ? { ownerProvider: share.owner_provider } : {}),
+      ...(share.owner_email !== undefined ? { ownerEmail: share.owner_email } : {}),
+    };
+    const p = this.openNew(share.machine_id, names.machine, item, 'auto', undefined, guest).finally(() =>
+      this.opening.delete(key),
+    );
+    this.opening.set(key, p);
+    return p;
+  }
+
   /** No room for another tab: those there are and those being opened. */
   private full(): boolean {
     return this.view.tabs.length + this.opening.size + this.besides.size >= MAX_TABS;
@@ -355,8 +415,9 @@ export class Workspace {
     resource: InventoryItem,
     transport: Transport,
     after?: string,
+    guest?: GuestInfo,
   ): Promise<string> {
-    const framed = await this.frame(machineId, resource, transport);
+    const framed = await this.frame(machineId, resource, transport, () => true, guest);
     // Never: an open always wants its frame.
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
     const id = newTabId();
@@ -369,6 +430,7 @@ export class Workspace {
       label: resource.label,
       idle: null,
       item: resource,
+      ...(guest === undefined ? {} : { guest }),
       ...framed,
     };
     const tabs = [...this.view.tabs];
@@ -389,6 +451,7 @@ export class Workspace {
     resource: InventoryItem,
     transport: Transport,
     wanted: () => boolean = () => true,
+    guest?: GuestInfo,
   ): Promise<{ conn: ResourceConnection; host: FrameHost } | null> {
     const closed = () => new DOMException('the workspace was closed (signed out)', 'AbortError');
     if (this.signal.aborted) throw closed();
@@ -427,7 +490,7 @@ export class Workspace {
       }
       const kind = resource.ref.kind;
       const host = new FrameHost(kind, origin, FrameHost.title(kind, resource.label));
-      const engineVersion = this.engineOf?.(machineId);
+      const engineVersion = guest === undefined ? this.engineOf?.(machineId) : undefined;
       const conn = new ResourceConnection({
         cpOrigin: this.cfg.cpOrigin,
         build: this.cfg.build,
@@ -440,7 +503,9 @@ export class Workspace {
         host,
         limiter: this.limiter,
         transport,
-        copy: this.copy,
+        // A guest's terminal never gets program copies (sharing-api.md §5):
+        // no decision of this browser's applies, and its frame says Off.
+        ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
       });
       return { conn, host };
     } finally {
@@ -573,6 +638,8 @@ export class Workspace {
     };
     let changed = false;
     const tabs = this.view.tabs.map((t): Tab => {
+      // A shared terminal is not in the user's inventory: its names are the share's.
+      if (t.guest !== undefined) return t;
       const m = machines.find((x) => x.machine_id === t.machineId);
       const list = inv.resources[t.machineId];
       const listed =
@@ -660,11 +727,13 @@ export class Workspace {
     const v = this.view;
     return sanitize({
       v: 1,
-      tabs: v.tabs.map((t) =>
-        t.ref.kind === 'app'
-          ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id }
-          : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id },
-      ),
+      tabs: v.tabs
+        .filter((t) => t.guest === undefined)
+        .map((t) =>
+          t.ref.kind === 'app'
+            ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id }
+            : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id },
+        ),
       layout: v.layout,
       panes: [v.panes[0] ?? '', v.panes[1] ?? ''],
       focus: v.focus,
@@ -700,9 +769,19 @@ export class Workspace {
         host: null,
       };
     });
+    // Shared terminals are this page's own: the document never has them.
+    const guests = this.view.tabs.filter((t) => t.guest !== undefined);
+    tabs.push(...guests.slice(0, Math.max(0, MAX_TABS - tabs.length)));
     const kept = new Set(tabs);
     const gone = this.view.tabs.filter((t) => !kept.has(t));
-    const panes: [string | null, string | null] = [d.panes[0] || null, d.panes[1] || null];
+    const isGuest = (id: string | null) => id !== null && guests.some((t) => t.id === id && kept.has(t));
+    const here = this.view.panes;
+    const panes: [string | null, string | null] = [
+      d.panes[0] || (isGuest(here[0]) ? here[0] : null),
+      d.layout === 'single'
+        ? null
+        : d.panes[1] || (isGuest(here[1]) && here[1] !== d.panes[0] ? here[1] : null),
+    ];
     const full = this.view.full !== null && panes.includes(this.view.full) ? this.view.full : null;
     this.update({ tabs, panes, layout: d.layout, focus: d.focus, full });
     for (const t of gone) t.conn?.close('user');

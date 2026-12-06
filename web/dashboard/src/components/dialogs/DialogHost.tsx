@@ -30,6 +30,9 @@ import { RenameDialog, RenameMachineDialog } from './RenameDialog';
 import { ResourceDialog } from './ResourceDialog';
 import { SearchDialog } from './SearchDialog';
 import { TerminalDialog } from './TerminalDialog';
+import { InvitationDialog } from '@/components/sharing/Invitation';
+import { ReportDialog } from '@/components/sharing/ReportDialog';
+import { ShareDialog } from '@/components/sharing/ShareDialog';
 
 function DialogHost({ request, close }: { request: DialogRequest; close: () => void }) {
   switch (request.kind) {
@@ -53,6 +56,12 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <SearchDialog request={request} close={close} />;
     case 'activity':
       return <ActivityDialog request={request} close={close} />;
+    case 'share':
+      return <ShareDialog request={request} close={close} />;
+    case 'report':
+      return <ReportDialog request={request} close={close} />;
+    case 'invitation':
+      return <InvitationDialog request={request} close={close} />;
   }
 }
 
