@@ -191,22 +191,22 @@ func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 		kept  string // a path that must still exist, relative to the library
 	}{
 		"empty": {plant: func(t *testing.T, d string) { mkdirAll(t, d) }, gone: true},
-		"engine FIFOs": {plant: func(t *testing.T, d string) {
+		"fifos": {plant: func(t *testing.T, d string) {
 			mkdirAll(t, d)
 			mkfifo(t, filepath.Join(d, token))
 			mkfifo(t, filepath.Join(d, "fedcba9876543210"))
 		}, gone: true},
-		"a regular file of the token's name": {plant: func(t *testing.T, d string) {
+		"file": {plant: func(t *testing.T, d string) {
 			mkdirAll(t, d)
 			if err := os.WriteFile(filepath.Join(d, token), []byte("mine"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}, kept: "run/copy/" + token},
-		"a FIFO of another name": {plant: func(t *testing.T, d string) {
+		"other": {plant: func(t *testing.T, d string) {
 			mkdirAll(t, d)
 			mkfifo(t, filepath.Join(d, "mine"))
 		}, kept: "run/copy/mine"},
-		"a symlink in copy/'s place": {plant: func(t *testing.T, d string) {
+		"symlink": {plant: func(t *testing.T, d string) {
 			target := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(d))), "elsewhere")
 			mkdirAll(t, target)
 			mkfifo(t, filepath.Join(target, token))
@@ -239,7 +239,7 @@ func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 			if !strings.Contains(m.Lines(), "kept "+lib) {
 				t.Errorf("the kept library is not reported:\n%s", m.Lines())
 			}
-			if name == "a symlink in copy/'s place" {
+			if name == "symlink" {
 				target := filepath.Join(filepath.Dir(lib), "elsewhere", token)
 				if _, err := os.Lstat(target); err != nil {
 					t.Fatalf("a FIFO behind the symlink was removed: %v", err)
