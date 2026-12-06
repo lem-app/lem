@@ -71,6 +71,17 @@ func DefaultSocket() string {
 	return s
 }
 
+// DefaultCopyDir is the copy watches' FIFO directory on darwin: copy/ in
+// the socket's directory, ~/.local/lib/lem/run, which the installer made
+// 0700 and checkSocketDir checked (DefaultSocket), and from which launchd
+// removes nothing. "" without a socket.
+func DefaultCopyDir(sock string) string {
+	if sock == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(sock), "copy")
+}
+
 // ReadBootID returns kern.bootsessionuuid.
 func ReadBootID() (string, error) {
 	s, err := unix.Sysctl("kern.bootsessionuuid")

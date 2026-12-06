@@ -40,7 +40,8 @@ const (
 	sep          = "|"
 	serverFormat = "lem" + sep + "S" + sep + "#{pid}" + sep + "#{start_time}"
 	paneFormat   = "lem" + sep + "P" + sep + "#{pane_id}" + sep + "#{pane_dead}" + sep +
-		"#{pane_dead_status}" + sep + "#{pane_dead_signal}" + sep + "#{session_name}"
+		"#{pane_dead_status}" + sep + "#{pane_dead_signal}" + sep + "#{pane_pipe}" + sep +
+		copyMarkerFormat + sep + "#{session_name}"
 	createFormat = "lem" + sep + "N" + sep + "#{pane_id}" + sep + "#{pid}" + sep + "#{start_time}"
 )
 
@@ -61,6 +62,8 @@ type Pane struct {
 	Dead       bool
 	DeadStatus *int // nil when the pane is live or died by a signal
 	DeadSignal *int
+	Pipe       bool   // a pipe-pane is open on it
+	CopyToken  string // the engine's token on it (@lem-copy), or ""
 	Session    string
 }
 
@@ -107,14 +110,14 @@ func parseServerLine(l string) (Server, error) {
 }
 
 func parsePaneLine(l string) (Pane, error) {
-	f := strings.SplitN(l, sep, 7)
-	if len(f) != 7 || f[0] != "lem" || f[1] != "P" {
+	f := strings.SplitN(l, sep, 9)
+	if len(f) != 9 || f[0] != "lem" || f[1] != "P" {
 		return Pane{}, fmt.Errorf("tmux: malformed pane line %q", l)
 	}
 	if !validPaneID(f[2]) {
 		return Pane{}, fmt.Errorf("tmux: pane id %q", f[2])
 	}
-	p := Pane{ID: f[2], Session: f[6]}
+	p := Pane{ID: f[2], Session: f[8], CopyToken: copyToken(f[7])}
 	switch f[3] {
 	case "0":
 	case "1":
@@ -128,6 +131,13 @@ func parsePaneLine(l string) (Pane, error) {
 	}
 	if p.DeadSignal, err = optInt(f[5]); err != nil {
 		return Pane{}, fmt.Errorf("tmux: pane_dead_signal: %w", err)
+	}
+	switch f[6] {
+	case "0":
+	case "1":
+		p.Pipe = true
+	default:
+		return Pane{}, fmt.Errorf("tmux: pane_pipe %q", f[6])
 	}
 	if p.Session == "" {
 		return Pane{}, fmt.Errorf("tmux: empty session name")
