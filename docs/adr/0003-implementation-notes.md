@@ -355,6 +355,12 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     each way a watch ends: its context, a pipe's `cat` killed, an engine stand-in killed, its group
     sent SIGTERM, and SIGINT), 300 rounds on each of the seven versions: the server lived, and no
     pipe outlived its engine by 3 s.
+    After the review fixes (the command that never waits, below), again on 3.2a, 3.5a and 3.8:
+    `stress.sh` with that command and a reader that holds the FIFO first, 1000 rounds each, the
+    server lived, 5000 pipes opened each, no `cat` and no pipe's shell left, no file made in the
+    FIFO directory (one pane still flagged `pane_pipe` on 3.2a and 3.5a, its `cat` gone: tmux
+    sees a pipe's end only at its next write after it); `TestTerminalProgramCopyEndsStress`, 150
+    rounds each, no pipe outlived its engine.
   - *The design* (`tmux/copies.go`). The window opens on an input that finds it closed (an
     attachment's arrival counts as one: the Manager gives the watch an input when an attachment's
     arrival started it, and only then; a watch started again, as the last typist leaves or after
