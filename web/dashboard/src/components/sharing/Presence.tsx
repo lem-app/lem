@@ -174,7 +174,7 @@ export function ViewSize({
       : '';
   return (
     <span
-      className="inline-block min-w-[11ch] whitespace-nowrap tabular-nums text-muted-foreground"
+      className="inline-block min-w-[11ch] whitespace-pre tabular-nums text-muted-foreground"
       title={`Sized to ${plain(owner) || 'the owner'}'s window`}
       data-testid="view-size"
     >
