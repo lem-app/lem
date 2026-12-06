@@ -33,7 +33,7 @@ import { fakeWorkspace, list, machine, OpenDialog, renderSignedIn, terminal } fr
 import { HOSTILE, SHR, share, shareN, TOKEN, TRM } from '@/test-sharing';
 import { InvitationPage } from './Invitation';
 import { AcceptedNotice, ShareResume, SharingSection, SharingSignals } from './OwnerSharing';
-import { PresenceAnnouncer, SharedLine, TabPresence } from './Presence';
+import { PresenceAnnouncer, SharedLine, TabPresence, ViewSize } from './Presence';
 import { SharedPage } from './SharedPage';
 
 const refused = (status: number, code: ProblemCode, extra: { contact?: string } = {}) =>
@@ -873,7 +873,7 @@ describe('Shared with me', () => {
     expect(screen.getByRole('list', { name: 'Ended' }).textContent).toContain('Frank stopped sharing');
   });
 
-  it("Open: a Can type terminal opens in the workspace through the share; Can view says it can't yet", async () => {
+  it('Open: Can type and Can view terminals both open in the workspace through the share', async () => {
     const openShared = vi.fn(async () => 'tab-1');
     const api = fakeApi({ mine });
     await render(<SharedPage />, api, {
@@ -889,10 +889,11 @@ describe('Shared with me', () => {
       }),
     );
     expect(location.pathname).toBe('/workspace');
-    expect((within(active).getByRole('button', { name: 'Open notes' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect(active.textContent).toContain('View-only terminals cannot be opened here yet.');
+    const notes = within(active).getByRole('button', { name: 'Open notes' }) as HTMLButtonElement;
+    expect(notes.disabled).toBe(false);
+    expect(active.textContent).not.toContain('cannot be opened here yet');
+    fireEvent.click(notes);
+    await waitFor(() => expect(openShared).toHaveBeenCalledWith(mine[3], expect.anything()));
   });
 
   it('Leave an active share; Withdraw one still waiting for the owner', async () => {
@@ -1108,23 +1109,60 @@ describe('presence on a shared tab', () => {
     expect(within(line).queryByRole('button')).toBeNull();
   });
 
-  it("a view stream: View only, and sized to the owner's window", async () => {
+  it("a view stream: View only, and the owner's window size once the frame says it", async () => {
+    let snapshot: Record<string, unknown> = {
+      status: 'open',
+      path: 'direct',
+      transport: 'auto',
+      reconnectsLeft: 3,
+      detail: '',
+      view: true,
+    };
+    const fns = new Set<() => void>();
     const conn = {
-      subscribe: () => () => {},
-      snapshot: {
-        status: 'open',
-        path: 'direct',
-        transport: 'auto',
-        reconnectsLeft: 3,
-        detail: '',
-        view: true,
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      get snapshot() {
+        return snapshot;
       },
     };
     const tab = { ...guestTab('terminal.viewer'), conn } as unknown as Tab;
     const api = fakeApi({ sharedPresence: presence({ online: true, attached_by: [] }) });
     await render(<SharedLine tab={tab} shown />, api);
-    expect((await screen.findByTestId('view-sized')).textContent).toBe("Sized to Alice's window");
-    expect(screen.getByTestId('view-only')).toBeTruthy();
+    const size = await screen.findByTestId('view-size');
+    // Before the first size: there, empty, so nothing moves when it comes.
+    expect(size.textContent).toBe('');
+    expect(size.getAttribute('title')).toBe("Sized to Alice's window");
+    expect(screen.getByTestId('view-only').textContent).toBe('View only');
+    act(() => {
+      snapshot = { ...snapshot, viewSize: { cols: 132, rows: 50 } };
+      for (const fn of fns) fn();
+    });
+    expect(size.textContent).toBe("· Sized to the owner's window: 132×50");
+    expect(size.className).toContain('min-w-');
+    expect(size.className).toContain('tabular-nums');
+  });
+
+  it('[secure] the size line shows numbers and fixed characters only', async () => {
+    const api = fakeApi();
+    for (const bad of [
+      { cols: HOSTILE.markup, rows: 50 },
+      { cols: 80, rows: '24 · owner says hi' },
+      { cols: 80.5, rows: 24 },
+    ]) {
+      await render(
+        <ViewSize size={bad as unknown as { cols: number; rows: number }} owner={HOSTILE.markup} />,
+        api,
+      );
+      const size = screen.getByTestId('view-size');
+      expect(size.textContent).toBe('');
+      expect(size.querySelector('img')).toBeNull();
+      cleanup();
+    }
+    await render(<ViewSize size={{ cols: 2, rows: 1000 }} owner={HOSTILE.markup} />, api);
+    expect(screen.getByTestId('view-size').textContent).toMatch(/^· [A-Za-z' ]+: 2×1000$/);
   });
 
   it("[secure] the guest's tab offers nothing of the owner's: no rename, details, share or new terminal", async () => {
@@ -1780,5 +1818,92 @@ describe('security review: smaller fixes (L2, L3, P3)', () => {
     fireEvent.click(within(d).getByRole('button', { name: 'Send report' }));
     await waitFor(() => expect(api.report).toHaveBeenCalled());
     expect(api.report.mock.calls[0]?.[1]).toEqual({ invitationToken: TOKEN });
+  });
+});
+
+describe("a guest's view that ended (stream_end, or a revoke)", () => {
+  const viewTab = (snapshot: Record<string, unknown>) => {
+    const conn = {
+      subscribe: () => () => {},
+      reconnect: vi.fn(async () => {}),
+      snapshot: {
+        status: 'closed',
+        path: null,
+        transport: 'auto',
+        reconnectsLeft: 3,
+        detail: '',
+        view: true,
+        ...snapshot,
+      },
+    };
+    const tab = {
+      id: 'tab-1',
+      seq: 1,
+      machineId: 'm_owner',
+      machineAlias: "Alice's laptop",
+      ref: { kind: 'terminal', id: TRM },
+      label: 'build',
+      guest: { shareId: SHR, role: 'terminal.viewer', ownerName: 'Alice', ownerId: 'u_owner' },
+      idle: null,
+      conn,
+    } as unknown as Tab;
+    return { tab, conn };
+  };
+  /** The tab's pane state, with Shared with me as `mine` says. */
+  async function shown(snapshot: Record<string, unknown>, mine: ShareItem[]) {
+    const { tab, conn } = viewTab(snapshot);
+    const r = await render(<PaneState tab={tab} place="" />, fakeApi({ mine }));
+    await act(() => r.sharing.refresh('shared'));
+    return { conn, card: screen.getByTestId('view-end') };
+  }
+  const active = share({ state: 'active', owner_name: 'Alice', not_after: Date.now() + 86400_000 });
+
+  it('refused: the engine is too old to view, said plainly, and Try again is a click', async () => {
+    const { conn, card } = await shown({ status: 'failed', viewEnd: 'refused' }, [active]);
+    expect(card.textContent).toBe(
+      "This terminal can't be viewed yet.Its machine needs a newer Lem Engine.Try again",
+    );
+    expect(conn.reconnect).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+    expect(conn.reconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('ended, the share still active: "The view ended.", and Try again', async () => {
+    const { conn, card } = await shown({ viewEnd: 'ended' }, [active]);
+    expect(card.textContent).toBe('The view ended.Try again');
+    expect(conn.reconnect).not.toHaveBeenCalled();
+  });
+
+  it('ended, and Shared with me says why: the owner stopped, access expired, the user left; no Try again', async () => {
+    for (const [state, why] of [
+      ['revoked', 'Alice stopped sharing.'],
+      ['expired', 'Access expired.'],
+      ['left', 'You left.'],
+    ] as const) {
+      const { card } = await shown({ viewEnd: 'ended' }, [share({ state, owner_name: 'Alice' })]);
+      expect(card.textContent, state).toBe(`The view ended.${why}`);
+      expect(within(card).queryByRole('button'), state).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('ended by a revoke the list does not show yet: access ended; no Try again', async () => {
+    const { card } = await shown({ viewEnd: 'ended', revoked: true }, [active]);
+    expect(card.textContent).toBe('The view ended.Your access to this terminal ended.');
+    expect(within(card).queryByRole('button')).toBeNull();
+  });
+
+  it("[secure] the owner's name in the reason is text, never markup", async () => {
+    const { card } = await shown({ viewEnd: 'ended' }, [
+      share({ state: 'revoked', owner_name: HOSTILE.markup }),
+    ]);
+    expect(card.textContent).toContain(`${HOSTILE.markup} stopped sharing.`);
+    expect(card.querySelector('img')).toBeNull();
+    expect((window as { pwned?: number }).pwned).toBeUndefined();
+  });
+
+  it("[secure] the end is the dashboard's own words: a detail set with it is not shown", async () => {
+    const { card } = await shown({ status: 'failed', viewEnd: 'ended', detail: 'anything else' }, [active]);
+    expect(card.textContent).toBe('The view ended.Try again');
   });
 });

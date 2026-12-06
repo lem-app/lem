@@ -71,6 +71,14 @@
  *      connection is direct only, which its detail says (RELAY_NOTE); a
  *      relay-only one is refused (relay_exhausted, or unavailable, which
  *      waits as in 9). Without a relay, 11 does not fall back.
+ *  13. a guest's view (a "Can view" permit: offerMode puts mode "view" on
+ *      the frame's offer, ADR-0010 §16 item 19). The frame's view_size and
+ *      stream_end are display only, taken for this attempt's cid alone: the
+ *      size is two numbers for the tab's header; the end is the tab's end
+ *      state, in the dashboard's own words. Neither sends anything to the
+ *      frame, the engine or the CP, and neither reconnects: after the end,
+ *      11 is called off, a host's close (8) and a signaling loss (9)
+ *      reconnect nothing, and Try again is the user's.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -86,7 +94,6 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api } from '@/api/client';
 import { newerEngineNeeded } from '@/lib/engine-features';
-import { GUEST_VIEW_OPENS } from '@/lib/sharing';
 import { parseVersion } from '@/lib/engine-version';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
 import type {
@@ -145,26 +152,39 @@ export interface ConnSnapshot {
   /** The stream watches only (a guest's Can view): no input reaches the
    * terminal, and the tab says so. Absent: it takes input. */
   view?: true;
+  /** A view's size, the owner's window in cells, as its frame last said
+   * (view_size). Display only: it feeds nothing sent anywhere. */
+  viewSize?: { cols: number; rows: number };
+  /** A view's stream ended, as its frame said (stream_end), or its access
+   * was revoked: the tab shows the end, and nothing reconnects by itself. */
+  viewEnd?: 'refused' | 'ended';
+  /** A guest's access ended, as the control plane said (connection.closed
+   * revoked, or the share gone while signaling was lost). */
+  revoked?: true;
 }
 
 /**
  * What the frame is told of a connection's stream mode, on its offer (the
- * message that opens the connection, after the permit): {mode: 'view'} for
- * a guest's view permit, nothing for one that controls (the frame's
- * default), and null for a permit not to be used: a guest's that does not
- * say, or a view one while the frame cannot open it (GUEST_VIEW_OPENS).
- * The owner's own connections always control.
+ * message that opens the connection, after the permit; ADR-0010 §16 item
+ * 19): {mode: 'view'} for a guest's view permit, nothing for one that
+ * controls (the frame's default), and null for a permit not to be used: a
+ * guest's that does not say. The owner's own connections always control,
+ * whatever a permit says.
  */
 export function offerMode(
   guest: boolean,
   mode: ConnectionCreateResponse['mode'],
-  viewOpens: boolean = GUEST_VIEW_OPENS,
 ): { mode: 'view' } | Record<string, never> | null {
   if (!guest) return {};
   if (mode === 'control') return {};
-  if (mode === 'view' && viewOpens) return { mode: 'view' };
+  if (mode === 'view') return { mode: 'view' };
   return null;
 }
+
+/** A view's size in cells: an integer 2..1000 (the wire's rule, checked
+ * again here before it is shown). */
+const isCells = (n: unknown): n is number =>
+  Number.isInteger(n) && (n as number) >= 2 && (n as number) <= 1000;
 
 export interface ConnectionDeps {
   cpOrigin: string;
@@ -190,6 +210,16 @@ export interface ConnectionDeps {
   guest?: { shareId: string };
 }
 
+/** What a view says when its stream ends (stream_end): fixed words, never
+ * the engine's. */
+export const VIEW_TEXT = {
+  refused: "This terminal can't be viewed yet.",
+  /** Why: an engine from before sharing, or a session from before it
+   * (ADR-0010 §16 item 19), as lib/engine-features.ts says it elsewhere. */
+  refusedWhy: 'Its machine needs a newer Lem Engine.',
+  ended: 'The view ended.',
+} as const;
+
 /** What a guest connection says when it is refused or ended. */
 export const GUEST_TEXT = {
   gone: 'This terminal is no longer shared with you.',
@@ -197,7 +227,6 @@ export const GUEST_TEXT = {
   reauth: 'Sign in again to type in this terminal.',
   limit: 'This terminal has as many people connected as its owner allows. Try again later.',
   perPerson: 'You already have this terminal open in two places.',
-  view: 'View-only terminals cannot be opened here yet.',
   mode: 'Lem did not say how to open this terminal.',
 } as const;
 
@@ -218,6 +247,12 @@ interface Attempt {
   transport: Transport;
   /** 11: the fallback's timer, until the host reports established. */
   fallback: ReturnType<typeof setTimeout> | null;
+  /** The frame was offered a view (offerMode). */
+  view: boolean;
+  /** How the view's stream ended (stream_end, or a revoke), once it has:
+   * the attempt's end stays on screen, and nothing reconnects it but the
+   * user. */
+  viewEnd: 'refused' | 'ended' | null;
 }
 
 /** 10. A relay-only reconnect refused with connection.error (by its host,
@@ -473,6 +508,9 @@ export class ResourceConnection {
       path: null,
       detail: fallingBack ? 'No direct path; trying the relay.' : '',
       reauth: undefined,
+      viewSize: undefined,
+      viewEnd: undefined,
+      revoked: undefined,
     });
     try {
       // 2. prepare, and the frame's fingerprint, accepted only now.
@@ -491,15 +529,9 @@ export class ResourceConnection {
       if (gen !== this.generation || this.closed) return;
       const mode = offerMode(this.d.guest !== undefined, resp.mode);
       if (mode === null) {
-        // Not opened: a view permit while the frame opens its stream for
-        // typing only (GUEST_VIEW_OPENS in lib/sharing.ts), or a permit
-        // that does not say.
+        // Not opened: a guest permit that does not say its mode.
         if (recovery) this.stopWaiting();
-        this.set({
-          status: 'failed',
-          path: null,
-          detail: resp.mode === 'view' ? GUEST_TEXT.view : GUEST_TEXT.mode,
-        });
+        this.set({ status: 'failed', path: null, detail: GUEST_TEXT.mode });
         return;
       }
       this.set({ view: 'mode' in mode ? true : undefined });
@@ -517,6 +549,8 @@ export class ResourceConnection {
         retry: isReconnect && !retry && transport === 'relay',
         transport,
         fallback: null,
+        view: 'mode' in mode,
+        viewEnd: null,
       };
       this.attempt = a;
       if (relayNote(a) !== '') this.set({ detail: relayNote(a) });
@@ -645,6 +679,16 @@ export class ResourceConnection {
       case 'connection.closed': {
         const revoked = m.reason === 'revoked';
         this.endAttempt(revoked ? 'revoked' : 'host');
+        if (a.viewEnd !== null) {
+          // The view had ended (stream_end): its end stays on screen, and a
+          // host's close reconnects nothing; Try again is the user's.
+          if (revoked && this.d.guest !== undefined) this.set({ revoked: true });
+          return;
+        }
+        if (revoked && this.d.guest !== undefined) {
+          this.endRevoked(a);
+          return;
+        }
         this.set({
           status: 'closed',
           path: null,
@@ -661,11 +705,24 @@ export class ResourceConnection {
     }
   }
 
+  /** A guest's access ended, as the control plane says (a revoke, or the
+   * share gone): no reconnect, and a view says it ended. */
+  private endRevoked(a: Attempt | null): void {
+    this.set({
+      status: 'closed',
+      path: null,
+      detail: GUEST_TEXT.ended,
+      revoked: true,
+      ...(a?.view === true ? { viewEnd: a.viewEnd ?? 'ended' } : {}),
+    });
+  }
+
   /** 11. The 'auto' attempt was not established in time: the relay, once,
-   * spending no reconnect. Not while signaling is lost: 9 reconnects then. */
+   * spending no reconnect. Not while signaling is lost: 9 reconnects then,
+   * and not after a view's end. */
   private fallBack(a: Attempt): void {
     a.fallback = null;
-    if (a !== this.attempt || this.closed || this.lost !== null) return;
+    if (a !== this.attempt || this.closed || this.lost !== null || a.viewEnd !== null) return;
     this.relayed = true;
     void this.connect(true, false, true);
   }
@@ -680,6 +737,12 @@ export class ResourceConnection {
     }
     if (code === USER_MISMATCH) {
       this.endForeign();
+      return;
+    }
+    if (this.attempt !== null && this.attempt.viewEnd !== null) {
+      // The view has ended: nothing to keep and nothing to reconnect. Its
+      // end stays on screen.
+      if (!reopens) this.endAttempt('error');
       return;
     }
     if (!reopens) {
@@ -759,12 +822,10 @@ export class ResourceConnection {
     l.busy = false;
     if (this.lost !== l || this.closed) return;
     if (machine?.status !== 'active') {
+      const a = this.attempt;
       this.endAttempt('revoked');
-      this.set({
-        status: 'closed',
-        path: null,
-        detail: this.d.guest !== undefined ? GUEST_TEXT.ended : 'Access was revoked.',
-      });
+      if (this.d.guest !== undefined) this.endRevoked(a);
+      else this.set({ status: 'closed', path: null, detail: 'Access was revoked.' });
       return;
     }
     // A kept connection needs the signaling socket back; after a refused
@@ -853,7 +914,8 @@ export class ResourceConnection {
       }
       case 'state': {
         const a = this.attempt;
-        if (a === null || m.cid !== a.cid) return;
+        // After a view's end, its end is what the tab shows.
+        if (a === null || m.cid !== a.cid || a.viewEnd !== null) return;
         // Display only: never a reconnect.
         if (m.s === 'open') {
           this.set({
@@ -874,6 +936,38 @@ export class ResourceConnection {
             path: null,
             detail: m.s === 'failed' ? `The connection failed. ${relayNote(a)}`.trim() : relayNote(a),
           });
+        return;
+      }
+      case 'view_size': {
+        // Display only (ADR-0010 §16 item 19): two numbers for the tab's
+        // header, from this attempt's view frame. Nothing is sent, asked or
+        // reconnected for it.
+        const a = this.attempt;
+        if (a === null || m.cid !== a.cid || !a.view || a.viewEnd !== null) return;
+        if (!isCells(m.cols) || !isCells(m.rows)) return;
+        const was = this.snap.viewSize;
+        if (was !== undefined && was.cols === m.cols && was.rows === m.rows) return;
+        this.set({ viewSize: { cols: m.cols, rows: m.rows } });
+        return;
+      }
+      case 'stream_end': {
+        // Display only, once per attempt: the view's end, in the
+        // dashboard's own words. Nothing is sent to the frame, the engine
+        // or the control plane, and nothing reconnects: the automatic
+        // relay fallback (11) is called off, a host's later close reconnects
+        // nothing, and Try again is the user's.
+        const a = this.attempt;
+        if (a === null || m.cid !== a.cid || !a.view || a.viewEnd !== null) return;
+        if (m.reason !== 'refused' && m.reason !== 'ended') return;
+        a.viewEnd = m.reason;
+        if (a.fallback !== null) clearTimeout(a.fallback);
+        a.fallback = null;
+        this.set({
+          status: m.reason === 'refused' ? 'failed' : 'closed',
+          path: null,
+          detail: m.reason === 'refused' ? `${VIEW_TEXT.refused} ${VIEW_TEXT.refusedWhy}` : VIEW_TEXT.ended,
+          viewEnd: m.reason,
+        });
         return;
       }
       case 'copy_ask':

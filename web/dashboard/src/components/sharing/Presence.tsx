@@ -155,6 +155,40 @@ function People({
   );
 }
 
+/**
+ * A view's size beside View only: "· 132×50", the owner's window in cells,
+ * as the view frame said (view_size). Two numbers and fixed characters
+ * only. Its width is that of the widest size, so the line does not move as
+ * the size changes, and it is there (empty) before the first.
+ */
+export function ViewSize({
+  size,
+  owner,
+}: {
+  size: { cols: number; rows: number } | undefined;
+  owner: string;
+}) {
+  const text =
+    size !== undefined && Number.isInteger(size.cols) && Number.isInteger(size.rows)
+      ? `${size.cols}×${size.rows}`
+      : '';
+  return (
+    <span
+      className="inline-block min-w-[11ch] whitespace-nowrap tabular-nums text-muted-foreground"
+      title={`Sized to ${plain(owner) || 'the owner'}'s window`}
+      data-testid="view-size"
+    >
+      {text !== '' && (
+        <>
+          <span aria-hidden="true">· </span>
+          <span className="sr-only">Sized to the owner&apos;s window: </span>
+          {text}
+        </>
+      )}
+    </span>
+  );
+}
+
 /** The line under a shared terminal's pane head; nothing for any other tab. */
 export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
   const dialogs = useDialogs();
@@ -198,12 +232,7 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
               Can type
             </Badge>
           )}
-          {conn.view === true && (
-            <span className="text-muted-foreground" data-testid="view-sized">
-              Sized to <Text value={g.ownerName} className="max-w-32" />
-              &apos;s window
-            </span>
-          )}
+          {conn.view === true && <ViewSize size={conn.viewSize} owner={g.ownerName} />}
         </>
       ) : (
         <button

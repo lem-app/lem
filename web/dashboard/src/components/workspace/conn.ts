@@ -17,7 +17,9 @@
 
 import { useSyncExternalStore } from 'react';
 import type { Tone } from '@/components/brand';
-import type { ConnSnapshot, ConnStatus } from '@/runtime/connection';
+import type { ShareItem } from '@/api/types';
+import { endText, isOver, stateText } from '@/lib/sharing';
+import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
 import type { Idle, Tab } from '@/runtime/workspace';
 
 /**
@@ -124,6 +126,33 @@ export function statusLabel(s: TabSnapshot): string {
   if (s.status === 'idle') return 'Not connected yet';
   if (s.status === 'offline') return 'Machine offline';
   return 'Reload needed';
+}
+
+/** A guest's view that ended, as its tab says it: what happened, why when
+ * the dashboard's own control-plane state says (its Shared with me list,
+ * or a revoke on the connection), and whether Try again makes sense. Fixed
+ * words, and the share's own (lib/sharing.ts), never the frame's or the
+ * engine's. */
+export interface ViewEnd {
+  title: string;
+  why: string | null;
+  again: boolean;
+}
+
+export function viewEndText(
+  end: 'refused' | 'ended',
+  share: ShareItem | undefined,
+  revoked: boolean,
+): ViewEnd {
+  if (end === 'refused') return { title: VIEW_TEXT.refused, why: VIEW_TEXT.refusedWhy, again: true };
+  if (share !== undefined && isOver(share))
+    return {
+      title: VIEW_TEXT.ended,
+      why: endText(share, 'grantee') ?? `${stateText(share, 'grantee')}.`,
+      again: false,
+    };
+  if (revoked) return { title: VIEW_TEXT.ended, why: GUEST_TEXT.ended, again: false };
+  return { title: VIEW_TEXT.ended, why: null, again: true };
 }
 
 /** The state as a sentence fragment: "Connected directly", "Connected
