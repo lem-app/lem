@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -326,17 +327,50 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 		t.Fatalf("SECURE: a view SYN on a version-1 session: %+v", reset)
 	}
 
-	h = newHarness(t, harnessOpts{cp: sharingCP})
+	// The guest's connection.closed reaches the new session: its leases
+	// are re-checked only once it serves. beforeServe holds the new
+	// session between its handshake and serving, where the re-check was
+	// (and the report, with no session to send it on, was lost), long
+	// enough for any close started there to have been reported.
+	//
+	// And there is no moment at which the new session is in force (its
+	// version ends every guest lease) while the guest's connection is
+	// still open (review of #198, L2): the session was installed at
+	// hello_ack, its leases re-checked only once it served, with the
+	// optional cp_clock_regression send (up to 10 s) in between.
+	var hold atomic.Bool
+	var h2 *harness
+	var gcid string // set before hold
+	var window atomic.Value
+	h = newHarness(t, harnessOpts{cp: sharingCP, hooks: hooks{beforeServe: func() {
+		if !hold.Load() {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+		a := h2.engine
+		a.mu.Lock()
+		_, open := a.conns[gcid]
+		a.mu.Unlock()
+		if open && !a.verifier.Sharing() {
+			window.Store("the new session's version was in force while the guest's connection was open")
+		}
+	}}})
+	h2 = h
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	owner = h.establish(browserOpts{res: trmA})
 	h.cp.mu.Lock()
 	h.cp.helloAckProto = wire.Version
 	h.cp.mu.Unlock()
+	gcid = g.cid
+	hold.Store(true)
 	h.session().close(wire.CloseReauth)
 	h.nextSession()
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
 		t.Fatalf("SECURE: the guest's connection after a version-1 session: %s", got)
+	}
+	if w := window.Load(); w != nil {
+		t.Fatalf("SECURE: %s", w)
 	}
 	time.Sleep(200 * time.Millisecond)
 	for _, s := range h.sent(owner.cid) {
@@ -363,5 +397,43 @@ func TestGuestExpiryFollowsReanchor(t *testing.T) {
 	h.nextSession()
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
 		t.Fatalf("SECURE: the guest outlived its share's not_after in re-anchored CP time: %s", got)
+	}
+}
+
+// Review of #198, L2: a connection that ends while no control session
+// serves is reported on the next one. Its lease ends between sessions
+// (beforeServe holds the new one after its handshake, and the clock
+// passes the lease's end there); connection.closed used to be dropped,
+// and the control plane kept the connection until it timed out.
+func TestClosedBetweenSessionsIsReported(t *testing.T) {
+	var hold atomic.Bool
+	var h2 *harness
+	var cid string // set before hold
+	h := newHarness(t, harnessOpts{fakeClock: true, hooks: hooks{beforeServe: func() {
+		if !hold.Load() {
+			return
+		}
+		h2.clock.Advance(protocol.LeaseDuration + time.Second)
+		deadline := time.Now().Add(waitLong)
+		for time.Now().Before(deadline) {
+			a := h2.engine
+			a.mu.Lock()
+			_, open := a.conns[cid]
+			a.mu.Unlock()
+			if !open {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(200 * time.Millisecond) // its report made, with no session
+	}}})
+	h2 = h
+	b := h.establish(browserOpts{res: trmA})
+	cid = b.cid
+	hold.Store(true)
+	h.session().close(4000)
+	h.nextSession()
+	if got := h.waitClosed(b.cid); got != "closed:lease" {
+		t.Fatalf("the connection that ended between sessions: %s", got)
 	}
 }

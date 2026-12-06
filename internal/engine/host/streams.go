@@ -122,8 +122,9 @@ func (r synReply) bytes() []byte {
 	return b
 }
 
-// terminalCopier is a TerminalStream whose engine can carry the terminal's
-// program copies (resources.TerminalStream, on a tmux of 3.2 or later).
+// terminalCopier is a TerminalStream that says whether the engine carries
+// the terminal's program copies to it (resources.TerminalStream: on a tmux
+// of 3.2 or later, and never to a guest's attachment).
 type terminalCopier interface {
 	CarriesCopies() bool
 }

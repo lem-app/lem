@@ -79,6 +79,12 @@ type AttachCommand struct {
 	// window by an ignore-size client when no other is attached). Zero
 	// leaves the size to the caller.
 	Cols, Rows uint16
+	// Raw: the command puts its terminal in raw mode itself (tmux's
+	// attach client), so its PTY starts raw. Until such a client has run,
+	// a cooked PTY makes an early ^C, ^Z, ^\ or ^D a signal or end of
+	// file to it, and the attachment ends; a raw one keeps the byte as
+	// input.
+	Raw bool
 }
 
 // TerminalProvider is §4.1. One deliberate difference from the ADR text:
