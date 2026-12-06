@@ -65,7 +65,9 @@
  * in it had the focus, at the same width. The dashboard ends the frame at
  * the keyboard's top (Android: the layout viewport shrinks; iOS: its
  * visualViewport handling), so a frame that shrank while its input has the
- * focus is the keyboard. An iPad with a hardware keyboard shows no
+ * focus is the keyboard. It stays up until the frame is back to about its
+ * height before (on a phone the dashboard then hides its chrome, and the
+ * frame grows back by that much). An iPad with a hardware keyboard shows no
  * on-screen keyboard (at most iPadOS's short shortcut bar), so no bar.
  * Placement: fixed at the bottom of the frame's visual viewport (tracked
  * through visualViewport's resize and scroll), and the terminal's box ends
@@ -82,10 +84,16 @@ export const KEYBAR = Object.freeze({
     repeatEvery: 50,
     // A finger that moves this far is scrolling the bar, not pressing.
     slop: 10,
-    // The least a frame shrinks for an on-screen keyboard: more than the
-    // dashboard's chrome or iPadOS's shortcut bar (about 55-70), less than
-    // any phone's or tablet's keyboard (about 160 in a phone's landscape).
+    // The least a frame shrinks for an on-screen keyboard: more than
+    // iPadOS's shortcut bar (about 55-70), less than any phone's or
+    // tablet's keyboard (about 160 in a phone's landscape). The dashboard
+    // has the same (lib/viewport.ts, KEYBOARD_MIN).
     keyboard: 150,
+    // Once up, the keyboard is down only when the frame is back within
+    // this of its height before it (rounding): on a phone the dashboard
+    // hides its chrome while the keyboard is up, so the frame grows back
+    // by the chrome's height, less than the keyboard's.
+    settle: 8,
     // The fewest pixels of terminal the bar leaves; less, and it does not show.
     minTerminal: 48,
 });
@@ -191,7 +199,10 @@ export function typedWithMods(data, mods) {
  * this width, null when unknown; low: the least height seen since it was
  * unknown). editing: the frame's input has the focus. Without the focus no
  * keyboard is up, so ref is the height now. With it, the keyboard is up
- * once the frame is min px shorter than ref. A rotation with the keyboard
+ * once the frame is min px shorter than ref, and stays up while the frame
+ * is more than KEYBAR.settle shorter (the dashboard's chrome stepping aside
+ * on a phone gives the frame back part of what the keyboard took: its
+ * lib/viewport.ts, chromeAway). A rotation with the keyboard
  * up keeps it up, its ref unknown until the frame grows by min again (the
  * keyboard went down: Android's back key leaves the focus where it was).
  */
@@ -204,7 +215,8 @@ export function keyboardState(s, { width, height, editing }, min = KEYBAR.keyboa
         const low = Math.min(s.low, height);
         return height - low >= min ? { width, ref: height, low: height, up: false } : { width, ref: null, low, up: true };
     }
-    return { width, ref: s.ref, low: Math.min(s.low, height), up: s.ref - height >= min };
+    const short = s.ref - height;
+    return { width, ref: s.ref, low: Math.min(s.low, height), up: s.up ? short > KEYBAR.settle : short >= min };
 }
 
 /**

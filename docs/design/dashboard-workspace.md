@@ -279,6 +279,16 @@ a reload, another dashboard tab or another device opens the workspace as it was 
 - **Narrow screens** (below md) show one pane, the focused one; showing a tab there moves the focus
   to the pane it is in, or puts it in the focused pane. The layout and the other pane are left as
   they are, so a phone does not undo a desktop's split. The layout button is not shown there.
+- **Typing on a phone** (little room: below md wide or 500 px high, or iOS's keyboard up), a
+  terminal focused and the on-screen keyboard up: the top bar, the machine notices, the tab strip
+  and the status bar step aside, so the terminal keeps its rows; the pane head stays (what is in
+  the pane, its connection, Full screen; a guest's line: whose terminal it is). They come back at
+  once when the keyboard goes down or the focus leaves the terminal. The keyboard is told from the
+  visible height (`visualViewport`) at least 150 px under its height with no focus, at the same
+  width (Chrome on Android shrinks the layout viewport, Safari on iOS the visual one), the same
+  rule as the frame's key bar; the chrome goes 200 ms after, so the frame sees the keyboard
+  first, and the key bar stays up while the frame is shorter than before it (`lib/viewport.ts`,
+  `keybar.js`). Not in full screen, which has its own layout.
 - **The rail** (shown or hidden) is a preference of this browser, not of the workspace: one
   `localStorage` key per user, `lem.workspace.rail.v1.<user id>`, `hidden` or absent. So are the
   open folds of the lists (§2): `lem.workspace.open.v1.<user id>.<fold>` (`removed`, `stopped`),

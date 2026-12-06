@@ -86,6 +86,10 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* The dashboard's pages are fixed to the viewport and scroll inside it
+       (AppShell, App): the document never moves, nor bounces past its
+       ends. */
+    overscroll-behavior: none;
   }
 
   ::selection {

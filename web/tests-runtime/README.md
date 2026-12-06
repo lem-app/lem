@@ -6,7 +6,7 @@ and a fake host (`fakehost/`, Go and pion, with a TURN server and a hostile test
 Playwright on Chromium, Firefox and WebKit. It covers the ADR-0003 rows that need no real engine.
 
 ```bash
-scripts/runtime-e2e.sh                                   # every spec; Firefox runs baseline, WebKit baseline, touch-paste and keybar
+scripts/runtime-e2e.sh                                   # every spec; Firefox runs baseline, WebKit baseline, touch-paste, keybar and layout
 RT_ALL_ENGINES=1 scripts/runtime-e2e.sh                  # every spec on every engine
 scripts/runtime-mutations.sh                             # each control removed: its spec must fail
 scripts/runtime-e2e.sh --project=chromium -g O-08

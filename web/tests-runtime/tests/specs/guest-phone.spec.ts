@@ -165,18 +165,35 @@ test.describe('a guest on a phone', () => {
     const line = ws.getByTestId('shared-line');
     await expect(line).toContainText('Can type');
     await f.locator('.xterm').tap();
+    const rowsDown = await rowsOf(f);
     await keyboardUp(page);
     // The key bar comes up over the keyboard: the grid refits above it.
+    await expect(keyBar(f)).toBeVisible();
+    // Typing in a terminal on a phone: the top bar and the tab strip step
+    // aside; the pane head and the guest's line stay, and so does the bar.
+    await expect(ws).toHaveAttribute('data-typing', 'true');
+    await expect(page.getByRole('banner')).toBeHidden();
+    await expect(ws.getByTestId('workspace-tabs')).toBeHidden();
+    await expect(ws.getByRole('button', { name: `Full screen: ${T.label}` })).toBeVisible();
     await expect(keyBar(f)).toBeVisible();
     await shot(page, browserName, 'type-keyboard');
     await markedAndTall(page, line, 'a typist, the keyboard up');
     await expect.poll(() => rowsOf(f), { message: 'the terminal keeps too few rows with the keyboard up' })
       .toBeGreaterThanOrEqual(ROWS);
     // Safari's visible page with its keyboard up, out of full screen: the
-    // rows left are said (the top bar and the tab strip stay).
+    // rows left are said.
     await page.setViewportSize(SAFARI);
+    await expect(keyBar(f)).toBeVisible();
     await shot(page, browserName, 'type-safari-keyboard');
+    await markedAndTall(page, line, 'a typist, Safari\'s keyboard up');
     console.log(`a typist, Safari's keyboard up, out of full screen: ${await rowsOf(f)} rows`);
+    // The keyboard goes down: the chrome is back, and the rows.
+    await page.setViewportSize(PHONE);
+    await expect(ws).not.toHaveAttribute('data-typing', /./);
+    await expect(page.getByRole('banner')).toBeVisible();
+    await expect(ws.getByTestId('workspace-tabs')).toBeVisible();
+    await expect(keyBar(f)).toBeHidden();
+    await expect.poll(() => rowsOf(f)).toBe(rowsDown);
 
     // Full screen, at Safari's visible page with its keyboard up: only the
     // guest's line over the frame; who else is here, counted; Exit.

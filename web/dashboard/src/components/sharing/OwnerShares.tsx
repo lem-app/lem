@@ -312,6 +312,8 @@ export function ConfirmPanel({
   const risky = riskyAcceptance(share, now);
   const who = granteeName(share);
   const blocked = fail?.kind === 'outdated' || fail?.kind === 'limit' || fail?.kind === 'gone';
+  // "You'll sign in again first.", while Give access is there to press.
+  const signInHint = !signedIn && fail?.kind !== 'gone';
 
   const confirm = async () => {
     // One confirm at a time: the CP refuses a second (conflict).
@@ -484,7 +486,18 @@ export function ConfirmPanel({
           )}
         </div>
       </DialogBody>
-      <DialogFooter>
+      {/* Above the buttons, never in their row: a line under Give access
+          lifted it off the others' baseline. */}
+      {signInHint && (
+        <p
+          id={`signin-${share.id}`}
+          className="shrink-0 px-5 pt-3 text-center text-xs text-muted-foreground sm:text-right"
+          data-testid="signin-hint"
+        >
+          You&apos;ll sign in again first.
+        </p>
+      )}
+      <DialogFooter className={signInHint ? 'pt-2' : undefined}>
         {onBack !== undefined && (
           <Button variant="ghost" disabled={busy !== null} onClick={onBack}>
             Back
@@ -508,38 +521,24 @@ export function ConfirmPanel({
               )}
               Decline
             </Button>
-            <span className="flex flex-col items-stretch gap-1 sm:items-end">
-              <Button
-                variant={risky ? 'outline' : 'default'}
-                disabled={busy !== null || offline || blocked}
-                aria-describedby={
-                  offline ? `offline-${share.id}` : !signedIn ? `signin-${share.id}` : undefined
-                }
-                onClick={() => void confirm()}
-                data-testid="give-access"
-              >
-                {busy === 'confirm' ? (
-                  <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                ) : fail?.kind === 'offline' ? (
-                  <ArrowClockwiseIcon aria-hidden="true" />
-                ) : (
-                  <CheckIcon aria-hidden="true" />
-                )}
-                {busy === 'confirm'
-                  ? 'Giving access…'
-                  : fail?.kind === 'offline'
-                    ? 'Try again'
-                    : 'Give access'}
-              </Button>
-              {!signedIn && (
-                <span
-                  id={`signin-${share.id}`}
-                  className="text-center text-xs text-muted-foreground sm:text-right"
-                >
-                  You&apos;ll sign in again first.
-                </span>
+            <Button
+              variant={risky ? 'outline' : 'default'}
+              disabled={busy !== null || offline || blocked}
+              aria-describedby={
+                offline ? `offline-${share.id}` : signInHint ? `signin-${share.id}` : undefined
+              }
+              onClick={() => void confirm()}
+              data-testid="give-access"
+            >
+              {busy === 'confirm' ? (
+                <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : fail?.kind === 'offline' ? (
+                <ArrowClockwiseIcon aria-hidden="true" />
+              ) : (
+                <CheckIcon aria-hidden="true" />
               )}
-            </span>
+              {busy === 'confirm' ? 'Giving access…' : fail?.kind === 'offline' ? 'Try again' : 'Give access'}
+            </Button>
           </>
         )}
       </DialogFooter>

@@ -186,7 +186,7 @@ export function TabStrip({
     return () => ro.disconnect();
   }, [current, tabs.length]);
   return (
-    <div className={cn('flex items-center gap-2', className)}>
+    <div className={cn('flex items-center gap-2', className)} data-testid="workspace-tabs">
       <div ref={strip} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5">
         {tabs.map((t) => (
           <TabButton

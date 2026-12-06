@@ -116,11 +116,13 @@ export function ResourceCard({
           <span className="flex min-w-0 items-center gap-1.5">
             <Dot tone={status.tone} pulse={status.pulse} />
             <span className="block truncate first-letter:uppercase">{status.text}</span>
-            {'upstream' in item && <code className="truncate font-mono">· {loopback(item)}</code>}
           </span>
           {status.detail !== undefined && (
             <span className="block truncate pl-3.5 first-letter:uppercase">{status.detail}</span>
           )}
+          {/* Its own line: on a narrow card the state reads whole, and the
+              address is what gives way. */}
+          {'upstream' in item && <code className="block truncate pl-3.5 font-mono">{loopback(item)}</code>}
         </div>
         <Button
           size="xs"

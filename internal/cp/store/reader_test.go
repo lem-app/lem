@@ -157,9 +157,21 @@ func TestReaderQueries(t *testing.T) {
 	if users[2].SessionsLive != 1 || users[2].Machines != 1 {
 		t.Errorf("user counts %+v", users[2])
 	}
+	for i, u := range users {
+		if want := map[string]string{seed.Users[0]: seed.Emails[0], seed.Users[1]: seed.Emails[1], seed.Users[2]: seed.Emails[2]}[u.ID]; u.Email != want {
+			t.Errorf("user %d: email %q, want %q", i, u.Email, want)
+		}
+	}
 	one, total, _ := r.Users(ctx, adminview.UserQuery{Email: "seed-person-1@lem.test", Limit: 50, Now: now})
-	if total != 1 || one[0].ID != seed.Users[1] {
+	if total != 1 || one[0].ID != seed.Users[1] || one[0].Email != seed.Emails[1] {
 		t.Errorf("by email %+v", one)
+	}
+	part, total, _ := r.Users(ctx, adminview.UserQuery{Email: "person-1@", Limit: 50, Now: now})
+	if total != 1 || part[0].ID != seed.Users[1] {
+		t.Errorf("by a part of an email %+v", part)
+	}
+	if like, total, _ := r.Users(ctx, adminview.UserQuery{Email: "seed%", Limit: 50, Now: now}); total != 0 || len(like) != 0 {
+		t.Errorf("a LIKE pattern in the email search matched %d", total)
 	}
 	pre, _, _ := r.Users(ctx, adminview.UserQuery{IDPrefix: "u_01SEEDUSER%", Limit: 50, Now: now})
 	if len(pre) != 0 {

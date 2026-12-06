@@ -21,7 +21,7 @@
  */
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
-import { useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { LemContext, useLem, type Lem } from '@/app-context';
 import { Eyebrow } from '@/components/brand';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
@@ -35,7 +35,7 @@ import { TerminalsPage } from '@/components/pages/TerminalsPage';
 import { SettingsPage } from '@/components/pages/SettingsPage';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { WorkspaceView } from '@/components/WorkspaceView';
+import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
 import { InvitationPage } from '@/components/sharing/Invitation';
 import { ShareResume, SharingSignals } from '@/components/sharing/OwnerSharing';
 import { PresenceAnnouncer } from '@/components/sharing/Presence';
@@ -119,6 +119,9 @@ function Layout() {
   const full =
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
   const kb = useKeyboardViewport();
+  // Typing in a terminal on a phone, the keyboard up: the chrome over the
+  // workspace steps aside (WorkspaceView, useChromeAway).
+  const away = useChromeAway(onWorkspace, full);
   // A page change reads the inventory again, unless it was just read.
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
@@ -130,48 +133,67 @@ function Layout() {
     workspace.setEngines((id) => inventory.machine(id)?.engine_version);
     return () => workspace.setEngines(null);
   }, [workspace, inventory]);
+  // A new page starts at its top.
+  const scroller = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (scroller.current !== null) scroller.current.scrollTop = 0;
+  }, [page]);
   return (
-    // On the workspace the page is exactly the viewport: the header, the
-    // notices and the workspace stack in it, and the workspace takes what
-    // is left (min-h-0 down to the frame), so the terminal never runs past
-    // the bottom and the page never scrolls. Safari on iOS: the keyboard
-    // covers the page, so the workspace ends above it (lib/viewport.ts).
-    // The safe-area insets keep it off the notch and the home indicator
-    // (index.html: viewport-fit=cover); not the bottom one while the
-    // keyboard is up, which covers the home indicator, so the terminal (and
-    // its key bar) reaches down to the keyboard.
+    // On every page the shell is the viewport, never more: fixed to it, so
+    // the document has no height of its own and never scrolls (nor, with
+    // overscroll-behavior: none on html and body, rubber-bands). The
+    // sidebar and the top bar stay; the page scrolls in <main>. No height
+    // from a viewport unit: a sidebar of 100dvh over the shell's bottom
+    // inset padding made the document taller than the viewport, and Safari
+    // on iPadOS 26, its toolbar over the page, can size 100dvh past the
+    // part it shows; either way the whole page scrolled.
+    // On the workspace the header, the notices and the workspace stack in
+    // it, and the workspace takes what is left (min-h-0 down to the frame),
+    // so the terminal never runs past the bottom. Safari on iOS: the
+    // keyboard covers the page, so the workspace ends above it
+    // (lib/viewport.ts). The safe-area insets keep it off the notch and the
+    // home indicator (index.html: viewport-fit=cover); not the bottom one
+    // while the keyboard is up, which covers the home indicator, so the
+    // terminal (and its key bar) reaches down to the keyboard. With the
+    // chrome away the top bar's inset is the page's, and on iOS the page
+    // starts where the visible part does (Safari may have scrolled it
+    // under the keyboard's push), so the pane head stays
+    // on screen and the frame ends at the keyboard, as in full screen.
     <div
       className={cn(
-        'flex pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
+        'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
         !(onWorkspace && kb !== null) && 'pb-[env(safe-area-inset-bottom)]',
-        onWorkspace ? 'h-dvh' : 'min-h-dvh',
+        away && 'pt-[env(safe-area-inset-top)]',
       )}
-      style={onWorkspace && kb !== null ? { height: kb.top + kb.height } : undefined}
+      style={
+        onWorkspace && kb !== null
+          ? {
+              bottom: 'auto',
+              height: kb.top + kb.height,
+              ...(away ? { paddingTop: `calc(${kb.top}px + env(safe-area-inset-top))` } : {}),
+            }
+          : undefined
+      }
+      data-chrome={away ? 'away' : undefined}
     >
-      <Sidebar
-        route={route}
-        open={open}
-        className={cn(
-          'max-md:hidden',
-          onWorkspace ? 'min-h-0' : 'sticky top-0 h-dvh self-start',
-          full && 'hidden',
-        )}
-      />
+      <Sidebar route={route} open={open} className={cn('min-h-0 max-md:hidden', full && 'hidden')} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar route={route} open={open} className={cn(full && 'hidden')} />
+        <TopBar route={route} open={open} className={cn((full || away) && 'hidden')} />
         <main
+          ref={scroller}
           className={cn(
-            'flex flex-1 flex-col',
-            onWorkspace ? 'min-h-0 p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-8',
+            'flex min-h-0 flex-1 flex-col',
+            onWorkspace ? 'p-2 md:p-3' : 'overflow-y-auto overscroll-contain px-4 py-6 md:px-8 md:py-8',
           )}
+          data-page-scroll={onWorkspace ? undefined : ''}
         >
-          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
+          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', (full || away) && 'hidden')}>
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
           </div>
-          <WorkspaceView visible={onWorkspace} />
+          <WorkspaceView visible={onWorkspace} typing={away} />
         </main>
       </div>
     </div>

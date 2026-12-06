@@ -27,7 +27,7 @@
 // in the page with page.route; the connections themselves are real.
 
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { D, RES, go, open, openConnection, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, go, open, openConnection, screenshotPage, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
@@ -45,7 +45,8 @@ async function shot(page: Page, name: string, { full = true, sizes = ['desktop',
   for (const size of sizes) {
     await page.setViewportSize(VIEWPORTS[size]);
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/${name}-${size}.png`, fullPage: full });
+    if (full) await screenshotPage(page, `${OUT}/${name}-${size}.png`);
+    else await page.screenshot({ path: `${OUT}/${name}-${size}.png` });
   }
   await page.setViewportSize(VIEWPORTS.desktop);
 }

@@ -126,22 +126,24 @@ Numbers right-aligned with tabular figures (`tabular-nums`).
 
 ```
 │ Users                                                                    42 users · ⟳ Refresh    │
-│ [ Search by user id ]  [ Find by email… ]   Status [ All ▾ ]                                    │
-│ ┌──────────────────────────┬──────────┬──────────┬───────────────┬──────────┬─────────┬────────┐ │
-│ │ User ▾                   │ Provider │ Status   │ Created ▾     │ Last seen│Machines │ Relay  │ │
-│ ├──────────────────────────┼──────────┼──────────┼───────────────┼──────────┼─────────┼────────┤ │
-│ │ u_01JE…Q3 ⧉              │ google   │ ● Active │ 2 d ago       │ 3 min ago│       3 │ 1.2 GB │ │
-│ │ u_01JD…7K ⧉              │ github   │ ○ Disabled│ 12 d ago     │ 11 d ago │       0 │     0 B│ │
-│ └──────────────────────────┴──────────┴──────────┴───────────────┴──────────┴─────────┴────────┘ │
+│ [ Search by user id ]  [ Search by email ]   Status [ All ▾ ]                                   │
+│ ┌──────────────┬────────────────────┬──────────┬───────────┬────────────┬──────────┬───┬────────┐ │
+│ │ User         │ Email              │ Provider │ Status    │ Created ▾  │ Last seen│ M │ Relay  │ │
+│ ├──────────────┼────────────────────┼──────────┼───────────┼────────────┼──────────┼───┼────────┤ │
+│ │ u_01JE…Q3 ⧉  │ user@example.org   │ google   │ ● Active  │ 2 d ago    │ 3 min ago│ 3 │ 1.2 GB │ │
+│ │ u_01JD…7K ⧉  │ other@example.org  │ github   │ ○ Disabled│ 12 d ago   │ 11 d ago │ 0 │    0 B │ │
+│ └──────────────┴────────────────────┴──────────┴───────────┴────────────┴──────────┴───┴────────┘ │
 │ 1-50 of 42                                                         [ ‹ Previous ] [ Next › ]    │
 ```
 
-- Rows are ids, never emails or names. `⧉` copies the full id (§4.3). Activating a row opens the
-  User page.
-- **Search by user id**: a prefix of the id. **Find by email**: an exact address, typed in a field
-  that does not put it in the address bar; it shows the one matching user, or "No user has this
-  email." It is how a support request ("I am alice@…, I'm stuck") becomes a user id. The search is
-  audited (§7).
+- The Users list shows emails, by the operator's decision of 2026-12-06: each row is the user's id
+  and, beside it, their email ("–" when the provider sent none); never the name. It is the only
+  list that shows an email: other lists show ids only. `⧉` copies the full id (§4.3). Activating a
+  row opens the User page.
+- **Search by user id**: a prefix of the id (in the URL). **Search by email**: a part of an
+  address, case-insensitive, held in the page and never put in the address bar; it narrows the
+  list. It is how a support request ("I am user@…, I'm stuck") becomes a user id. A search by
+  email is audited as its own view (§7), without the address.
 - Sort by Created (default, newest first), Last seen or Relay (this month). Filter by status.
 
 ### 3.3 User `/admin/users/:id`
@@ -172,8 +174,8 @@ Below Account, **Limits**: the user's plan and every limit `lem-control admin en
 its note and when, and the `entitle` command is shown for copying. Relay counts against the user's
 own allowance (the override, else the plan's).
 
-The one page that shows an email and a name: this is the detail row the operator needs to answer a
-support request. Each view is audited. The command lines are shown for copying, never run. The
+The one page that shows a name (the email is also in the Users list): this is the detail row the
+operator needs to answer a support request. Each view is audited. The command lines are shown for copying, never run. The
 workspace shows as "Workspace saved 3 min ago (revision 41)": a last-active signal, never its tabs.
 
 ### 3.4 Machines `/admin/machines`
@@ -339,7 +341,7 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 |---|---|
 | `service` | `service` (origin, version, commit, started, sign-up mode): the shell's banner on every page; no account data, not audited |
 | `overview?window=24h\|7d\|30d` | `attention[]` (`level`, `code`, `count`, `link`), `users`, `machines`, `live`, `relay`, `enrollments`, `signups`, `daily[]` (30 days of `new_users`, `sign_ins`, `machines_enrolled`), `service` |
-| `users?q=&email=&status=&sort=created\|last_seen\|relay&order=&offset=&limit=` | `items[]` (`id`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
+| `users?q=&email=&status=&sort=created\|last_seen\|relay&order=&offset=&limit=` (`email`: a part of an address) | `items[]` (`id`, `email`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
 | `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (12 months), `workspace`, `events[]` (50) |
 | `machines?q=&owner=&status=&online=&version=&sort=&order=&offset=&limit=` | `items[]` (no alias), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
 | `machines/{id}` | `machine` (with `alias`, `fingerprint`), `keys[]`, `enrollment`, `inventory` (counts only), `live`, `events[]` (50) |
@@ -394,8 +396,8 @@ progress (only their count); permits; the TURN secret, relay handles and the met
 client secrets; the permit-signing private key (only its kid and public state); a machine's
 inventory beyond counts (names, ports, states per resource); the workspace's tabs; the enrollment's
 hostname hint and start address; any client address (only its /24 or /48); provider tokens
-(never stored). Emails and names only on the User
-page and in one revealed allowlist row; a report's words only when that report's are revealed.
+(never stored). Emails only in the Users list (the operator's decision of 2026-12-06; other lists
+show ids only), on the User page and in one revealed allowlist row; names only on the User page; a report's words only when that report's are revealed.
 
 ## 9. Not built, on purpose
 
