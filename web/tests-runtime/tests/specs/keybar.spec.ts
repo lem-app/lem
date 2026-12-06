@@ -32,7 +32,8 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
-import { RES, SECURE, asViewer, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, type HostLine } from '../lib/rt.ts';
+import { RES, SECURE, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, type HostLine } from '../lib/rt.ts';
+import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 // A SYN line names its resource; the stream lines its terminal.
@@ -497,22 +498,25 @@ test.describe('key bar, touch', () => {
 });
 
 /**
- * termA open as a view (a "Can view" guest's frame: asViewer, the fake
- * engine's view stream, fakehost/view.go), its grid tapped.
+ * termA open as its "Can view" guest opens it (lib/viewer.ts: Shared with
+ * me, Open; the fake engine's view stream, fakehost/view.go), its grid
+ * tapped.
  */
-async function viewShell(page: Page): Promise<Frame> {
+async function viewShell(page: Page): Promise<{ f: Frame; v: Viewer }> {
+  // The page's own full screen, as on iPhone Safari (no element fullscreen).
+  await page.addInitScript(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
   const t0 = Date.now();
-  const replaced = await asViewer(page);
-  await signIn(page);
-  await go(page, `/machines/${RES.termA.machine}`);
-  await openButton(page, RES.termA).dispatchEvent('click');
-  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  expect(replaced(), "D's offer was rewritten, once").toBe(1);
+  const v = await openAsViewer(page);
   await expect.poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a view SYN' }).toContain('view');
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+  // Full screen: a guest's pane carries the share's header (whose terminal,
+  // who is in it), which with a phone's keyboard up leaves the frame a row
+  // or so, too little for any bar (KEYBAR.minTerminal); full screen, a bar
+  // would have the room, and only the view keeps it away.
+  await page.getByRole('button', { name: 'Full screen: shell' }).click();
   await f.locator('.xterm').tap();
-  return f;
+  return { f, v };
 }
 
 /** What the frame sent on termA's view stream since t0 other than history requests (tag 6), and its stdin. */
@@ -538,7 +542,7 @@ test.describe('key bar, a view', () => {
   });
 
   test("[secure] a view shows no key bar: the grid tapped, the keyboard's room taken", async ({ page }) => {
-    const f = await viewShell(page);
+    const { f } = await viewShell(page);
     await keyboardUp(page, PHONE);
     await page.waitForTimeout(600);
     expect(await f.evaluate(() => document.body.classList.contains('lem-keybar-on')), `${SECURE} the key bar showed in a view`).toBe(false);
@@ -546,7 +550,7 @@ test.describe('key bar, a view', () => {
   });
 
   test("[secure] a view sends nothing but tag 6 for the bar's keys: its buttons pressed, its keydowns synthesized", async ({ page }) => {
-    const f = await viewShell(page);
+    const { f } = await viewShell(page);
     await keyboardUp(page, PHONE);
     const t0 = Date.now();
     await f.evaluate(() => {
@@ -593,7 +597,7 @@ test.describe('key bar, a view', () => {
   });
 
   test('back from a view: the bar shows above the keyboard again, over a grid that fills the box above it (no letterbox, no scale)', async ({ page }) => {
-    const f = await viewShell(page);
+    const { f, v } = await viewShell(page);
     await keyboardUp(page, PHONE);
     await page.waitForTimeout(400);
     await expect(toolbar(f)).toBeHidden();
@@ -603,15 +607,17 @@ test.describe('key bar, a view', () => {
       (window as { lemSame?: boolean }).lemSame = true;
     });
     const t0 = Date.now();
-    await page.evaluate(() => {
-      (globalThis as { __lemControlOffer?: boolean }).__lemControlOffer = true;
-    });
+    // The guest's share becomes Can type: the next permit says control.
+    // (Out of full screen for the connection's dialog, and back.)
+    await page.getByRole('button', { name: /^Exit full screen: shell/ }).click();
+    v.control();
     await reconnect(page, RES.termA);
     await expect
       .poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a control stream after the reconnect' })
       .toContain('control');
     expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
     await expect(f.locator('.xterm-rows')).toContainText('$');
+    await page.getByRole('button', { name: 'Full screen: shell' }).click();
     await f.locator('.xterm').tap();
     expect(await focusIs(f)).toBe('xterm');
     await keyboardUp(page, PHONE);

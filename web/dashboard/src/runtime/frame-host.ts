@@ -38,7 +38,17 @@ export const ALLOW: Record<FrameKind, string> = {
 };
 export const ENTRY: Record<FrameKind, string> = { terminal: '/__bb/term', app: '/__bb/start' };
 
-const F_TO_D = new Set(['ready', 'fp', 'answer', 'ice', 'state', 'copy_ask', 'copy_supported']);
+const F_TO_D = new Set([
+  'ready',
+  'fp',
+  'answer',
+  'ice',
+  'state',
+  'copy_ask',
+  'copy_supported',
+  'view_size',
+  'stream_end',
+]);
 
 /** What a connection needs of its frame; tests use a fake. */
 export interface FrameHostLike {

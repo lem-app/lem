@@ -1011,6 +1011,17 @@
       }
     ]
   },
+  "dash-view-offer": {
+    "control": "ADR-0010 §16 item 19: the dashboard puts mode \"view\" on the frame's offer for a guest's view permit (runtime/connection.ts offerMode); without it the frame opens a control stream",
+    "spec": "a view frame opens a view stream",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (mode === \"view\") return { mode: \"view\" };",
+        "replace": "if (mode === \"view\") return {};"
+      }
+    ]
+  },
   "term-view-size-bounds": {
     "control": "ADR-0010 §16 item 19: view_size carries only sizes in 2..1000 (sizeMessage refuses a tag 7 outside the rules, and viewSizeMessage checks again): both checks removed",
     "spec": "view_size and stream_end carry numbers",

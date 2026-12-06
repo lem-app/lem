@@ -168,26 +168,6 @@ export function openButton(page: Page, r: Res) {
     .getByRole('button', { name: `${terminal ? 'Resume' : 'Open'} ${r.label}`, exact: true });
 }
 
-/** D's bundle with every offer carrying mode "view", until D's page sets
- * __lemControlOffer (an offer without it, as a control permit's): counts
- * the rewrites. A view frame's specs (view.spec.ts, keybar.spec.ts): this
- * build's dashboard opens no views itself. */
-export async function asViewer(page: Page): Promise<() => number> {
-  let n = 0;
-  await page.route(`${D}/assets/**`, async (route) => {
-    const res = await route.fetch();
-    if (!route.request().url().endsWith('.js')) return route.fulfill({ response: res });
-    // Unminified, its local names Rollup's (a2 for the attempt).
-    const offer = /(t: "offer",\s*cid: (\w+)\.cid,\s*sdp: \w+\.sdp,\s*ice_servers: \2\.resp\.ice_servers,(\s*)transport: \2\.transport)/g;
-    const body = (await res.text()).replace(offer, (_m, all: string, _a: string, sp: string) => {
-      n++;
-      return `${all},${sp}...(globalThis.__lemControlOffer ? {} : { mode: "view" })`;
-    });
-    return route.fulfill({ response: res, body });
-  });
-  return () => n;
-}
-
 /** Goes to the resource's machine page and presses its open button; returns at once. */
 export async function openFromMachine(page: Page, r: Res): Promise<void> {
   await go(page, `/machines/${r.machine}`);
