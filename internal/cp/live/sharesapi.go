@@ -49,6 +49,7 @@ func (h *Hub) mountSharing(r Router) {
 	r.HandleCookie("POST /v1/shares/{share_id}/confirm", h.confirmShare)
 	r.HandleCookie("POST /v1/shares/{share_id}/revoke", h.revokeShare)
 	r.HandleCookie("POST /v1/shares/{share_id}/leave", h.leaveShare)
+	r.HandleCookie("POST /v1/shares/{share_id}/dismiss", h.dismissNotice)
 	r.HandleCookie("POST /v1/invitations/lookup", h.invitation(invitationLookup))
 	r.HandleCookie("POST /v1/invitations/accept", h.invitation(invitationAccept))
 	r.HandleCookie("POST /v1/invitations/decline", h.invitation(invitationDecline))
@@ -210,7 +211,11 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 			out.Email = e
 		}
 	}
-	out.Addressed = s.InviteEmail != ""
+	// Only what giveOnAccept may do: an invitation made before the
+	// inviting session was kept promises nothing, and once the share left
+	// accepted the session is cleared (it was given, or it ended).
+	out.Addressed = s.InviteEmail != "" && s.InviteSID != ""
+	out.JoinedNotice = owner && s.State == store.ShareActive && s.OwnerNoticeAt != nil
 	final := s.State.Final()
 	var ownerEmail string
 	out.OwnerName, ownerEmail, out.OwnerProvider, _ = v.person(s.OwnerUserID)
@@ -392,7 +397,7 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.Problem(w, "conflict") // the share is not what the owner saw
 		return
 	}
-	act, err := h.activate(ctx, p, s, h.from(r, p))
+	act, err := h.activate(ctx, p, s, h.from(r, p), store.OnAccept{})
 	var refused *grantRefused
 	switch {
 	case errors.Is(err, store.ErrLimitReached):
@@ -438,9 +443,10 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 // owner's active-shares limit is counted (ErrLimitReached; counted again
 // in Activate's own transaction); then grantShare, with its one confirm
 // per share at a time, its re-read under that mark, the engine's answer
-// and the activation's checks. An engine that has no such terminal ends
-// the share (resource_gone): it can never be granted (§8.4).
-func (h *Hub) activate(ctx context.Context, p auth.Principal, s store.Share, from store.From) (store.Share, error) {
+// and the activation's checks (with on's, for a share given on its
+// acceptance). An engine that has no such terminal ends the share
+// (resource_gone): it can never be granted (§8.4).
+func (h *Hub) activate(ctx context.Context, p auth.Principal, s store.Share, from store.From, on store.OnAccept) (store.Share, error) {
 	grantee, err := h.db.UserByID(ctx, s.GranteeUserID)
 	if err != nil || !grantee.Active() {
 		return store.Share{}, store.ErrConflict
@@ -463,7 +469,7 @@ func (h *Hub) activate(ctx context.Context, p auth.Principal, s store.Share, fro
 	if over(e.ActiveShares, n) {
 		return store.Share{}, &store.LimitError{Limit: LimitActiveShares}
 	}
-	act, err := h.grantShare(ctx, p, t, s, grantee, e.ActiveShares, from)
+	act, err := h.grantShare(ctx, p, t, s, grantee, e.ActiveShares, from, on)
 	if refused := (*grantRefused)(nil); errors.As(err, &refused) && refused.code == "not_found" {
 		if ended, err := h.db.End(ctx, s.ID, store.EndResourceGone, h.now(), from); err == nil {
 			h.sharesEnded(ctx, []store.Share{ended})
@@ -480,13 +486,20 @@ func (h *Hub) activate(ctx context.Context, p auth.Principal, s store.Share, fro
 // confirm's own path, as the owner, under the session the invitation was
 // made in (the owner signed in again to make it), and only while that
 // session is live: signed out, revoked or expired, the share waits as
-// accepted and the owner confirms it, as for a link. So it does on any
-// refusal or failure (the machine offline, an engine that does not answer
-// or is too old, the owner's limit, a confirm already in flight): nothing
-// is retried, and the owner's confirm is the way on. A link invitation is
-// never given here. It returns the share as it is then. The grantee's
-// request ending does not stop it, as for a confirm, so that no engine
-// grant is left that the control plane never recorded.
+// accepted and the owner confirms it, as for a link. When more than one
+// active Lem user holds the address (two providers, or a former holder),
+// "that address's account" is ambiguous, and the owner's confirm, which
+// shows which account accepted, decides: checked here before anything is
+// sent, and again in the activation's own transaction, so that an account
+// that appears meanwhile is counted. So it does on any refusal or failure
+// (the machine offline, an engine that does not answer or is too old, the
+// owner's limit, a confirm already in flight), except an engine that has
+// no such terminal, which ends the share (resource_gone) as for a
+// confirm: nothing is retried, and the owner's confirm is the way on. A
+// link invitation is never given here. It returns the share as it is
+// then. The grantee's request ending does not stop it, as for a confirm,
+// so that no engine grant is left that the control plane never recorded.
+// A share given here carries the owner's notice of it until dismissed.
 func (h *Hub) giveOnAccept(ctx context.Context, s store.Share) store.Share {
 	if s.State != store.ShareAccepted || s.InviteEmail == "" || s.InviteSID == "" || h.sessionAs == nil {
 		return s
@@ -500,7 +513,15 @@ func (h *Hub) giveOnAccept(ctx context.Context, s store.Share) store.Share {
 		}
 		return s
 	}
-	act, err := h.activate(ctx, owner, s, store.From{SessionSID: s.InviteSID})
+	on := store.OnAccept{Holds: func(u store.User) bool { return store.NormalizeEmail(h.trustedEmail(u)) == s.InviteEmail }}
+	holders, err := h.db.EmailHolders(ctx, s.InviteEmail, on.Holds)
+	if err != nil || len(holders) != 1 || holders[0] != s.GranteeUserID {
+		if err != nil {
+			slog.Error("cp: an email invitation's acceptance: the address's holders", "share", s.ID, "err", err)
+		}
+		return s
+	}
+	act, err := h.activate(ctx, owner, s, store.From{SessionSID: s.InviteSID}, on)
 	if err == nil {
 		return act
 	}
@@ -509,6 +530,24 @@ func (h *Hub) giveOnAccept(ctx context.Context, s store.Share) store.Share {
 		return now
 	}
 	return s
+}
+
+// dismissNotice is POST /v1/shares/{share_id}/dismiss: the owner has seen
+// that the share was given on its acceptance (ADR-0010 §18), and the
+// notice of it goes. A share that is not the user's, or has no notice, is
+// the uniform not_found.
+func (h *Hub) dismissNotice(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if !httpx.EmptyBody(w, r, "share.dismiss.request") {
+		return
+	}
+	switch err := h.db.DismissShareNotice(r.Context(), r.PathValue("share_id"), p.User.ID); {
+	case errors.Is(err, store.ErrNotFound):
+		httpx.NotFound(w)
+	case err != nil:
+		httpx.Internal(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // revokeShare is POST /v1/shares/{share_id}/revoke: the owner ends a

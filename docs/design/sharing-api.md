@@ -77,6 +77,7 @@ What each side sees of the other:
 | `GET /v1/shares` | owner | `200 share.list.response` every share they made, newest first (500) | — |
 | `POST /v1/shares/{id}/confirm` `{grantee_id, role, lifetime}` | owner | `200 share.response`, the share `active` | `404` not theirs; `401 reauth_required` **always** without a step-up in the last 10 min; `409 conflict` not `accepted` (or its invitation expired, or the grantee's account is disabled, or the engine refused), **or the share is no longer what the body names**, or another confirm of the same share is still waiting for the engine; `429 limit_reached` with `limit` `shares` (active shares); `409 engine_outdated` (the machine's engine does not speak sharing: "update Lem Engine"); `503 unavailable` (machine offline, no answer within 15 s, the request abandoned while waiting, or the engine granted and recording it failed: retry is safe, and renews the grant); `400` a body missing a member or with another one |
 | `POST /v1/shares/{id}/revoke` (empty) | owner | `204` | `404` not theirs. Invitation → cancelled, accepted → declined, active → revoked (**Stop sharing**). Idempotent |
+| `POST /v1/shares/{id}/dismiss` (empty) | owner | `204` | `404` not theirs, or no notice to dismiss. Clears `joined_notice`, the owner's notice of a share given on its acceptance (ADR-0010 §18 item 5); the share is unchanged |
 | `POST /v1/shares/{id}/leave` (empty) | grantee | `204` | `404` not theirs. Accepted → declined, active → left (**Leave**). Idempotent |
 | `POST /v1/invitations/lookup` `{token}` or `{share_id}` | invitee | `200 share.response` | see below |
 | `POST /v1/invitations/accept` `{token}` or `{share_id}` | invitee | `200 share.response`: `active` for an invitation by email when access could be given at once (ADR-0010 §18), else `accepted` | see below |
@@ -101,8 +102,10 @@ user is the owner), `429 rate_limited` (10 refused attempts in 10 minutes: every
 is refused for a while, even with a valid link), `400` (both or neither). Accepting an invitation
 by link grants nothing: the owner confirms. Accepting one bound to the user's email gives access
 at once, by the confirm's path under the owner's session that made the invitation; if that cannot
-be done (the session ended, the engine offline, a limit), the share waits `accepted` for the
-owner's confirm (ADR-0010 §18). `share_item.addressed` says which. Refusals are audited for the operator (`share.invitation_refused`,
+be done (the session ended, the engine offline, a limit, or another active account holds the
+address too), the share waits `accepted` for the owner's confirm (ADR-0010 §18).
+`share_item.addressed` says, before acceptance, that it will be tried. A share given this way
+carries `joined_notice` on the owner's list until the owner dismisses it. Refusals are audited for the operator (`share.invitation_refused`,
 at most two events per user per 10 minutes).
 
 **The link** is the dashboard's to build from the `token`, which it gets once, at creation (the

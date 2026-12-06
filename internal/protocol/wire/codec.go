@@ -153,6 +153,7 @@ func init() {
 		{"share.response", ShareResponse{}}, {"share.list.response", ShareListResponse{}},
 		{"shared.list.response", SharedListResponse{}}, {"share.confirm.request", ShareConfirmRequest{}},
 		{"share.revoke.request", ShareRevokeRequest{}}, {"share.leave.request", ShareLeaveRequest{}},
+		{"share.dismiss.request", ShareDismissRequest{}},
 		{"invitation.request", InvitationRequest{}}, {"presence.response", PresenceResponse{}},
 		{"report.create.request", ReportCreateRequest{}}, {"report.create.response", ReportCreateResponse{}},
 	} {
@@ -345,6 +346,7 @@ func (*SharedListResponse) UnmarshalJSON([]byte) error         { return ErrUseDe
 func (*ShareConfirmRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ShareRevokeRequest) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*ShareLeaveRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*ShareDismissRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*InvitationRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*PresenceResponse) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*ReportCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }

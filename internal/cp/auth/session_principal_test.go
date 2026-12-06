@@ -19,6 +19,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/cptest"
@@ -56,4 +57,56 @@ func TestSessionPrincipal(t *testing.T) {
 	if _, err := h.Core.Auth.SessionPrincipal(ctx, pa.Session.SID, pa.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
 		t.Fatalf("SECURE: a signed-out session: %v", err)
 	}
+}
+
+// S1 (review of #215). SECURE: SessionPrincipal's own checks, each alone:
+// a user disabled with the session left live (status only, so that the
+// session lookup cannot be what refuses), and a session past its idle
+// expiry, and one in use past its absolute expiry, are ErrUnauthenticated.
+// On the acceptance path the signer and authz check again; here nothing
+// else does, so removing a check of SessionPrincipal's fails this test.
+func TestSessionPrincipalRefusals(t *testing.T) {
+	t.Run("disabled", func(t *testing.T) {
+		h := cptest.New(t)
+		b := h.NewBrowser()
+		b.Login("idp", cptest.Alice.Subject)
+		p := b.Principal()
+		if _, err := h.Core.DB.SQL().Exec(`UPDATE users SET status = 'disabled' WHERE id = ?`, p.User.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.Core.Auth.SessionPrincipal(t.Context(), p.Session.SID, p.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
+			t.Fatalf("SECURE: a disabled user's live session: %v", err)
+		}
+	})
+	t.Run("idle", func(t *testing.T) {
+		h := cptest.New(t, func(s *cptest.Setup) { s.Config.SessionIdle = 2 * time.Hour })
+		b := h.NewBrowser()
+		b.Login("idp", cptest.Alice.Subject)
+		p := b.Principal()
+		h.Clock.Advance(2*time.Hour + time.Minute)
+		if _, err := h.Core.Auth.SessionPrincipal(t.Context(), p.Session.SID, p.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
+			t.Fatalf("SECURE: a session past its idle expiry: %v", err)
+		}
+	})
+	t.Run("absolute", func(t *testing.T) {
+		h := cptest.New(t, func(s *cptest.Setup) {
+			s.Config.SessionIdle, s.Config.SessionAbsolute = 2*time.Hour, 5*time.Hour
+		})
+		b := h.NewBrowser()
+		b.Login("idp", cptest.Alice.Subject)
+		p := b.Principal()
+		for range 4 {
+			h.Clock.Advance(time.Hour)
+			if st, _, _ := b.Me(); st != http.StatusOK {
+				t.Fatalf("precondition: the session in use: %d", st)
+			}
+		}
+		if _, err := h.Core.Auth.SessionPrincipal(t.Context(), p.Session.SID, p.User.ID); err != nil {
+			t.Fatalf("precondition: live at 4 h: %v", err)
+		}
+		h.Clock.Advance(time.Hour + time.Minute)
+		if _, err := h.Core.Auth.SessionPrincipal(t.Context(), p.Session.SID, p.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
+			t.Fatalf("SECURE: a session past its absolute expiry: %v", err)
+		}
+	})
 }

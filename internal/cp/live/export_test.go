@@ -19,6 +19,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -77,6 +78,19 @@ func (h *Hub) BeforeEnd(f func(shareID string)) { h.beforeEnd.Store(&f) }
 // land; the activation runs with the context f returns.
 func (h *Hub) BeforeActivate(f func(ctx context.Context, shareID string) context.Context) {
 	h.beforeActivate.Store(&f)
+}
+
+// SessionAsSeen calls f with what each email acceptance's lookup of the
+// inviting session (auth.SessionPrincipal) answered, so that a test can
+// tell that check's refusal from the signer's or authz's later one. Set it
+// before the acceptance.
+func (h *Hub) SessionAsSeen(f func(error)) {
+	next := h.sessionAs
+	h.sessionAs = func(ctx context.Context, sid, user string) (auth.Principal, error) {
+		p, err := next(ctx, sid, user)
+		f(err)
+		return p, err
+	}
 }
 
 // GuestMinted runs f in each guest connection's creation after its permit

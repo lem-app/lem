@@ -17,12 +17,15 @@ package live_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/store"
@@ -45,9 +48,22 @@ func (w *sworld) acceptWith(b *cptest.Browser, tok, id string, reply func(*wire.
 	done := make(chan *cptest.Response, 1)
 	go func() { done <- invitation(b, "accept", tok, id) }()
 	if reply == nil {
+		// Nothing may reach the engine: a share.grant here is the failure
+		// the SECURE tests that pass nil are about.
 		r := <-done
-		w.ctl.Quiet(200 * time.Millisecond)
-		return r, nil, nil
+		for deadline := time.Now().Add(200 * time.Millisecond); ; {
+			v := w.ctl.Recv(time.Until(deadline))
+			if v == nil {
+				return r, nil, nil
+			}
+			if _, le := v.(*wire.LeaseExtend); le {
+				continue
+			}
+			if _, op := v.(*wire.OperationRequestMsg); op {
+				w.t.Fatalf("SECURE: a share.grant reached the engine for an acceptance that gives nothing: %s", r.Body)
+			}
+			w.t.Fatalf("unexpected %T %+v", v, v)
+		}
 	}
 	req := cptest.Expect[wire.OperationRequestMsg](w.t, w.ctl, wait)
 	doc := grantDoc(w.t, req)
@@ -138,13 +154,22 @@ func TestEmailInvitationGivesAccessOnAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The grant says it was given on the acceptance (N2): a reason of its
+	// own, the owner as actor, the session that made the invitation.
 	if len(granted) != 1 || granted[0].ActorID != w.aliceID || granted[0].GranteeID != w.bobID ||
-		granted[0].SessionSID != w.alice.Principal().Session.SID || len(accepted) != 1 || accepted[0].ActorID != w.bobID {
+		granted[0].SessionSID != w.alice.Principal().Session.SID || granted[0].Reason != "terminal.viewer.on_accept" ||
+		len(accepted) != 1 || accepted[0].ActorID != w.bobID {
 		t.Fatalf("SECURE: the audit: granted %+v accepted %+v", granted, accepted)
+	}
+	// The inviting session is read once, at the acceptance, and then
+	// forgotten (N5).
+	if s := w.stored(sv.ID); s.InviteSID != "" || s.OwnerNoticeAt == nil {
+		t.Fatalf("after the activation: invite_sid %q, notice %v", s.InviteSID, s.OwnerNoticeAt)
 	}
 	list := cptest.Body[wire.ShareListResponse](t, w.alice.Do(http.MethodGet, "/v1/shares", nil), "share.list.response")
 	if len(list.Shares) != 1 || list.Shares[0].State != "active" || list.Shares[0].GranteeName != "Bob" ||
-		list.Shares[0].GranteeEmail != cptest.Bob.Email || list.Shares[0].GranteeProvider != "IdP" || !list.Shares[0].Addressed {
+		list.Shares[0].GranteeEmail != cptest.Bob.Email || list.Shares[0].GranteeProvider != "IdP" ||
+		!list.Shares[0].JoinedNotice || list.Shares[0].Addressed {
 		t.Fatalf("Alice's list %+v", list.Shares)
 	}
 	w.snap(item(act))
@@ -201,10 +226,9 @@ func TestLinkInvitationStillNeedsTheConfirm(t *testing.T) {
 // address at a provider not trusted for email. Each is refused at
 // acceptance (invitation_mismatch by link, nothing by ID), nothing reaches
 // the engine, and the invitation is still Bob's to accept. The same
-// address in another case is the same address (ADR-0010 §5.3), and a
-// second account with it at another provider trusted for email (GitHub)
-// is a different Lem user that may accept: the first to accept is the one
-// that gets access, and the owner sees which.
+// address in another case is the same address (ADR-0010 §5.3): that
+// account may accept, but as Bob holds the address too it is not given
+// at once (TestEmailAcceptanceTwoHoldersOfTheAddress): the owner confirms.
 func TestEmailInvitationOnlyForTheVerifiedAddress(t *testing.T) {
 	w := sharingSetup(t, false)
 	for _, u := range []oidctest.User{
@@ -235,39 +259,100 @@ func TestEmailInvitationOnlyForTheVerifiedAddress(t *testing.T) {
 	if s := w.stored(sv.ID); s.State != store.ShareInvited || s.GranteeUserID != "" {
 		t.Fatalf("SECURE: after the strangers the invitation is %+v", s)
 	}
-	// Bob's address in capitals is Bob's address.
+	// Bob's address in capitals is Bob's address: that account may accept.
+	// Two accounts now hold it (Bob's too), so nothing is given at once.
 	upper, upperID := w.login("idp", "upper")
-	r, _, _ := w.acceptWith(upper, tok, "", succeeded)
-	if s := shareOf(t, r); s.State != "active" || s.GranteeID != upperID {
+	r, _, _ := w.acceptWith(upper, tok, "", nil)
+	if s := shareOf(t, r); s.State != "accepted" || s.GranteeID != upperID {
 		t.Fatalf("the address in capitals %+v", s)
 	}
-	// Bob at GitHub, his address verified there too, is another Lem user
-	// who can accept an invitation to it; Alice sees which account it was.
-	gh, ghID := w.login("gh", cptest.BobGH.Login)
-	sv2, _ := w.invite(trm2, "terminal.viewer", cptest.Bob.Email)
-	r, _, _ = w.acceptWith(gh, "", sv2.ID, succeeded)
-	if s := shareOf(t, r); s.State != "active" || s.GranteeID != ghID || ghID == w.bobID {
-		t.Fatalf("Bob at GitHub %+v", s)
-	}
-	if v := w.ownerView(sv2.ID); v.GranteeProvider != "GitHub" || v.GranteeEmail != cptest.Bob.Email {
-		t.Fatalf("Alice's view of who accepted %+v", v)
+	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("Alice's confirm: %d %s", r.Status, r.Body)
 	}
 }
 
-// SECURE: two acceptances of one email invitation at once (two tabs, or
-// Bob and Bob at GitHub) give exactly one grant: one is active with the
+// S3 (a), the owner's decision of 2026-12-06. SECURE: when more than one
+// active Lem user holds the invited address (Bob, and Bob at GitHub with
+// the same address verified), "that address's account" is ambiguous: the
+// acceptance sends nothing to the engine and waits as accepted, and the
+// owner's confirm (which shows the name, address and provider) decides.
+// With one holder the acceptance gives access. Without the check the
+// acceptance sent share.grant.
+func TestEmailAcceptanceTwoHoldersOfTheAddress(t *testing.T) {
+	w := sharingSetup(t, false)
+	one, _ := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
+	if r, _, _ := w.acceptWith(w.bob, "", one.ID, succeeded); shareOf(t, r).State != "active" {
+		t.Fatalf("one holder of the address: %s", r.Body)
+	}
+	gh, ghID := w.login("gh", cptest.BobGH.Login)
+	two, _ := w.invite(trm2, "terminal.viewer", cptest.Bob.Email)
+	r, _, _ := w.acceptWith(gh, "", two.ID, nil)
+	if s := shareOf(t, r); s.State != "accepted" || s.GranteeID != ghID {
+		t.Fatalf("SECURE: given with two holders of the address %+v", s)
+	}
+	if s := w.stored(two.ID); s.State != store.ShareAccepted || s.GrantedAt != nil || s.OwnerNoticeAt != nil {
+		t.Fatalf("SECURE: %+v", s)
+	}
+	if v := w.ownerView(two.ID); v.GranteeProvider != "GitHub" || v.GranteeEmail != cptest.Bob.Email || v.GranteeID != ghID {
+		t.Fatalf("what Alice's confirm shows %+v", v)
+	}
+	if r, _ := w.confirm(w.alice, two.ID, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("Alice's confirm: %d %s", r.Status, r.Body)
+	}
+}
+
+// S3 (a), the race. SECURE: a second holder of the address that appears
+// while the acceptance's grant is on its way (between the engine's answer
+// and the activation) is counted in the activation's own transaction: the
+// activation is refused, the engine's grant revoked at once, and the share
+// waits as accepted for the owner. Checking only before the grant missed
+// it.
+func TestEmailAcceptanceSecondHolderAppearsMeanwhile(t *testing.T) {
+	w := sharingSetup(t, false)
+	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
+	release := make(chan struct{})
+	reached := make(chan struct{}, 1)
+	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, _ string) context.Context {
+		reached <- struct{}{}
+		<-release
+		return ctx
+	})
+	done := make(chan *cptest.Response, 1)
+	go func() { done <- invitation(w.bob, "accept", tok, "") }()
+	w.answer(cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait), succeeded)
+	select {
+	case <-reached:
+	case <-time.After(wait):
+		t.Fatal("the acceptance's grant never reached its activation")
+	}
+	w.login("gh", cptest.BobGH.Login)
+	close(release)
+	if s := shareOf(t, <-done); s.State != "accepted" {
+		t.Fatalf("SECURE: given though a second holder appeared %+v", s)
+	}
+	if g, _ := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(g, sv.ID) {
+		t.Fatalf("SECURE: the engine's grant was not revoked: %v", g)
+	}
+	if s := w.stored(sv.ID); s.State != store.ShareAccepted || s.GrantedAt != nil {
+		t.Fatalf("SECURE: %+v", s)
+	}
+}
+
+// SECURE: two acceptances of one email invitation at once (two tabs: the
+// link and Shared with me) give exactly one grant: one is active with the
 // not_after the engine was sent, the other not_found, one share.grant
-// reaches the engine and nothing revokes it.
+// reaches the engine and nothing revokes it. The store's compare-and-set
+// on invited is what holds it: the second acceptance is not_found before
+// anything is given.
 func TestEmailInvitationTwoAcceptancesAtOnce(t *testing.T) {
 	w := sharingSetup(t, false)
-	gh, _ := w.login("gh", cptest.BobGH.Login)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	answers := make(chan *cptest.Response, 2)
 	start := make(chan struct{})
-	for _, b := range []*cptest.Browser{w.bob, gh} {
+	for _, ref := range [][2]string{{tok, ""}, {"", sv.ID}} {
 		go func() {
 			<-start
-			answers <- invitation(b, "accept", tok, "")
+			answers <- invitation(w.bob, "accept", ref[0], ref[1])
 		}()
 	}
 	close(start)
@@ -416,11 +501,10 @@ func TestEmailAcceptanceHoldsTheLimit(t *testing.T) {
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"shares": "1"})))
 	sa, tokA := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	sb, tokB := w.invite(trm2, "terminal.viewer", cptest.Bob.Email)
-	gh, _ := w.login("gh", cptest.BobGH.Login)
 	hook, reached, release := stall(t)
 	w.h.Core.Hub.BeforeConfirm(hook)
 	late := make(chan *cptest.Response, 1)
-	go func() { late <- invitation(gh, "accept", tokB, "") }()
+	go func() { late <- invitation(w.bob, "accept", tokB, "") }()
 	select {
 	case <-reached:
 	case <-time.After(wait):
@@ -565,5 +649,192 @@ func TestEmailAcceptanceWhileOffline(t *testing.T) {
 	}
 	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusOK {
 		t.Fatalf("the owner's confirm: %d %s", r.Status, r.Body)
+	}
+}
+
+// sessionRefused records what the acceptance's lookup of the inviting
+// session answered; check fails the test unless that lookup itself
+// (auth.SessionPrincipal) refused, once. The signer and authz check the
+// owner again later, so an outcome alone cannot show that this check
+// held: without it they would still refuse.
+func (w *sworld) sessionRefused(why string) (check func()) {
+	var mu sync.Mutex
+	var seen []error
+	w.h.Core.Hub.SessionAsSeen(func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, err)
+	})
+	return func() {
+		w.t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(seen) != 1 || !errors.Is(seen[0], auth.ErrUnauthenticated) {
+			w.t.Fatalf("SECURE: the inviting session's own check did not refuse (%s): %v", why, seen)
+		}
+	}
+}
+
+// S1. SECURE: access is given under the session that made the invitation,
+// not under any session of the owner's: Alice made the invitation in one
+// browser and signed out there (one /auth/logout), while her session in
+// another browser stays live. Bob's acceptance sends nothing to the engine
+// and waits as accepted; Alice confirms from the other browser. Minting
+// under any live session of the owner's would have given it.
+func TestEmailAcceptanceAfterTheInvitingSessionSignedOut(t *testing.T) {
+	w := sharingSetup(t, false)
+	other, _ := w.login("idp", cptest.Alice.Subject)
+	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
+	if r := w.alice.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", r.Status, r.Body)
+	}
+	if st, _, _ := other.Me(); st != http.StatusOK {
+		t.Fatalf("precondition: Alice's other session: %d", st)
+	}
+	refused := w.sessionRefused("signed out, another session live")
+	r, _, _ := w.acceptWith(w.bob, tok, "", nil)
+	refused()
+	if s := shareOf(t, r); s.State != "accepted" {
+		t.Fatalf("SECURE: given after the inviting session signed out (another of the owner's live) %+v", s)
+	}
+	if s := w.stored(sv.ID); s.State != store.ShareAccepted || s.GrantedAt != nil || s.OwnerNoticeAt != nil {
+		t.Fatalf("SECURE: %+v", s)
+	}
+	if r, _ := w.confirm(other, sv.ID, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("Alice's confirm from her other browser: %d %s", r.Status, r.Body)
+	}
+}
+
+// S1. SECURE: an owner disabled between the invitation and its acceptance
+// (the operator's disallow) gives nothing: the acceptance sends nothing to
+// the engine and the share is not active, and it is the inviting session's
+// own check that refused (sessionRefused): authz refuses an inactive owner
+// too, so the outcome alone would not show it.
+func TestEmailAcceptanceOwnerDisabled(t *testing.T) {
+	// The share sweep ends a disabled owner's shares (owner_disabled) on
+	// its own; slowed here so that the acceptance always meets the check.
+	w := sharingSetup(t, false, func(s *cptest.Setup) { s.Server.Timing.ShareSweep = time.Hour })
+	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
+	w.h.MustAdmin("disallow", "idp", w.h.IdP.Issuer(), cptest.Alice.Subject)
+	refused := w.sessionRefused("owner disabled")
+	r, _, _ := w.acceptWith(w.bob, tok, "", nil)
+	refused()
+	if r.Status == http.StatusOK && shareOf(t, r).State == "active" {
+		t.Fatalf("SECURE: given for a disabled owner %s", r.Body)
+	}
+	if s := w.stored(sv.ID); s.State == store.ShareActive || s.GrantedAt != nil {
+		t.Fatalf("SECURE: %+v", s)
+	}
+}
+
+// S1. SECURE: the inviting session past its idle expiry, or past its
+// absolute expiry, while the invitation is still open: the acceptance
+// sends nothing to the engine and waits as accepted, and it is the
+// inviting session's own check that refused (sessionRefused): the signer
+// checks the session again, so the outcome alone would not show it.
+func TestEmailAcceptanceInvitingSessionExpired(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		idle, absolute time.Duration
+		// used: Alice keeps the session in use for this long (each request
+		// moves its idle expiry on, never past the absolute one).
+		used time.Duration
+		// gone: how long after the invitation Bob accepts.
+		gone time.Duration
+	}{
+		{name: "idle", idle: 2 * time.Hour, absolute: 30 * 24 * time.Hour, gone: 3 * time.Hour},
+		{name: "absolute", idle: 2 * time.Hour, absolute: 5 * time.Hour, used: 4 * time.Hour, gone: 5*time.Hour + 30*time.Minute},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := sharingSetup(t, false, func(s *cptest.Setup) {
+				s.Config.SessionIdle, s.Config.SessionAbsolute = c.idle, c.absolute
+			})
+			sid := w.alice.Principal().Session.SID
+			sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
+			live := func() bool {
+				_, err := w.h.Core.DB.LiveSessionBySID(t.Context(), sid, w.h.Clock.Now())
+				return err == nil
+			}
+			for d := time.Duration(0); d < c.used; d += time.Hour {
+				w.h.Clock.Advance(time.Hour)
+				if st, _, _ := w.alice.Me(); st != http.StatusOK || !live() {
+					t.Fatalf("precondition: the session in use at %s: %d", d+time.Hour, st)
+				}
+			}
+			w.h.Clock.Advance(c.gone - c.used)
+			if live() {
+				t.Fatal("precondition: the inviting session is still live")
+			}
+			if !w.h.Clock.Now().Before(time.UnixMilli(sv.InviteExpiresAt)) {
+				t.Fatal("precondition: the invitation expired")
+			}
+			w.bob.Login("idp", cptest.Bob.Subject)
+			refused := w.sessionRefused(c.name + " expiry")
+			r, _, _ := w.acceptWith(w.bob, tok, "", nil)
+			refused()
+			if s := shareOf(t, r); s.State != "accepted" {
+				t.Fatalf("SECURE: given under an inviting session past its %s expiry %+v", c.name, s)
+			}
+			if s := w.stored(sv.ID); s.State != store.ShareAccepted || s.GrantedAt != nil {
+				t.Fatalf("SECURE: %+v", s)
+			}
+		})
+	}
+}
+
+// S2. The owner is told, reliably: a share given on its acceptance carries
+// the owner's notice (joined_notice) on every read of the owner's list,
+// days later too, until the owner dismisses it (POST .../dismiss), after
+// which it stays gone; Stop sharing takes it away as well. The grantee
+// never sees it, nobody else can dismiss it, and a share the owner
+// confirmed has none.
+func TestJoinedNoticeUntilDismissed(t *testing.T) {
+	w := sharingSetup(t, false)
+	a, tokA := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
+	shareOf(t, func() *cptest.Response { r, _, _ := w.acceptWith(w.bob, tokA, "", succeeded); return r }())
+	b, tokB := w.invite(trm2, "terminal.viewer", cptest.Bob.Email)
+	shareOf(t, func() *cptest.Response { r, _, _ := w.acceptWith(w.bob, tokB, "", succeeded); return r }())
+	link, tokL := w.invite(trm3, "terminal.viewer", "")
+	shareOf(t, func() *cptest.Response { r, _, _ := w.acceptWith(w.bob, tokL, "", nil); return r }())
+	if r, _ := w.confirm(w.alice, link.ID, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("confirm: %d %s", r.Status, r.Body)
+	}
+	w.h.Clock.Advance(3 * 24 * time.Hour)
+	w.alice.Login("idp", cptest.Alice.Subject)
+	w.bob.Login("idp", cptest.Bob.Subject)
+	for _, id := range []string{a.ID, b.ID} {
+		if v := w.ownerView(id); !v.JoinedNotice || v.State != "active" {
+			t.Fatalf("days later, the notice of %s: %+v", id, v)
+		}
+	}
+	if v := w.ownerView(link.ID); v.JoinedNotice {
+		t.Fatalf("a share the owner confirmed has a notice %+v", v)
+	}
+	shared := cptest.Body[wire.SharedListResponse](t, w.bob.Do(http.MethodGet, "/v1/shared", nil), "shared.list.response")
+	for _, s := range shared.Shares {
+		if s.JoinedNotice {
+			t.Fatalf("the grantee sees the owner's notice %+v", s)
+		}
+	}
+	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+a.ID+"/dismiss", nil); r.Status != http.StatusNotFound {
+		t.Fatalf("the grantee dismisses the owner's notice: %d %s", r.Status, r.Body)
+	}
+	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+a.ID+"/dismiss", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("dismiss: %d %s", r.Status, r.Body)
+	}
+	if v := w.ownerView(a.ID); v.JoinedNotice || v.State != "active" {
+		t.Fatalf("after dismiss %+v", v)
+	}
+	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+a.ID+"/dismiss", nil); r.Status != http.StatusNotFound {
+		t.Fatalf("a second dismiss: %d %s", r.Status, r.Body)
+	}
+	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+link.ID+"/dismiss", nil); r.Status != http.StatusNotFound {
+		t.Fatalf("dismiss with no notice: %d %s", r.Status, r.Body)
+	}
+	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+b.ID+"/revoke", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("Stop sharing: %d %s", r.Status, r.Body)
+	}
+	if v := w.ownerView(b.ID); v.JoinedNotice {
+		t.Fatalf("after Stop sharing %+v", v)
 	}
 }

@@ -318,9 +318,14 @@ export interface ShareItem {
   invite_expires_at: number;
   /** The address an invitation is bound to (the owner's view only). */
   email?: string;
-  /** The invitation was bound to an address (either side): accepting it
-   * gives access, with no confirm by the owner (ADR-0010 §18). */
+  /** The invitation was bound to an address under a session the control
+   * plane kept (either side): accepting it gives access, with no confirm
+   * by the owner, unless another account holds the address too (ADR-0010
+   * §18). */
   addressed?: boolean;
+  /** The owner's notice that this active share was given on its
+   * acceptance, until dismissed (the owner's view only). */
+  joined_notice?: boolean;
   owner_id: string;
   owner_name: string;
   owner_email?: string;

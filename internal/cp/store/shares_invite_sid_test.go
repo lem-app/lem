@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
@@ -94,5 +95,88 @@ func TestMigration15OnVersion14(t *testing.T) {
 	if err := old.QueryRow(`SELECT invite_email, invite_sid FROM shares`).Scan(&email, &sid); err != nil ||
 		email.String != "bob@example.com" || sid.Valid {
 		t.Fatalf("after migration 15: %v %v %v", email, sid, err)
+	}
+}
+
+// ADR-0010 §18 in the store. A share given on its acceptance
+// (ActivateOnAccept): only for the one active holder of the address (a
+// second holder makes it ErrConflict, the share still accepted); the
+// grant audited as "<role>.on_accept"; the inviting session cleared once
+// the share is active (N5); and the owner's notice raised, kept across
+// reads until DismissShareNotice, which only the owner can do and which
+// stays done. A share the owner confirmed (Activate) has no notice, and
+// its session is cleared too, as for one that ended before activation.
+func TestShareGivenOnAccept(t *testing.T) {
+	ctx := context.Background()
+	w := newShareWorld(t)
+	if _, err := w.db.SQL().Exec(`UPDATE users SET email = ?, email_verified = 1 WHERE id IN (?, ?)`, bobMail, bob, carol); err != nil {
+		t.Fatal(err)
+	}
+	holds := func(u store.User) bool { return u.EmailVerified && store.NormalizeEmail(u.Email) == bobMail }
+	on := store.OnAccept{Holds: holds}
+	accept := func() store.Share {
+		t.Helper()
+		s := w.share("m_0", term1, protocol.RoleTerminalViewer, bobMail)
+		s.InviteSID = "sid-of-the-owner"
+		tok := token.Secret()
+		if _, err := w.db.CreateInvitation(ctx, s, token.HashString(tok), store.NoInvitationLimits, store.From{}); err != nil {
+			t.Fatal(err)
+		}
+		acc, err := w.db.Accept(ctx, s.ID, token.HashString(tok), bob, bobMail, w.now, store.From{})
+		if err != nil || acc.InviteSID != "sid-of-the-owner" {
+			t.Fatalf("accepted %+v %v", acc, err)
+		}
+		return acc
+	}
+	// Two holders (bob and carol): refused, still accepted.
+	acc := accept()
+	if _, err := w.db.ActivateOnAccept(ctx, acc.ID, owner, acc.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited,
+		store.From{}, on); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("SECURE: given with two holders of the address: %v", err)
+	}
+	if s, _ := w.db.ShareByID(ctx, acc.ID); s.State != store.ShareAccepted || s.OwnerNoticeAt != nil {
+		t.Fatalf("after the refusal %+v", s)
+	}
+	// One active holder: given, with the notice, the session cleared, the
+	// reason of its own.
+	if _, err := w.db.SQL().Exec(`UPDATE users SET status = 'disabled' WHERE id = ?`, carol); err != nil {
+		t.Fatal(err)
+	}
+	act, err := w.db.ActivateOnAccept(ctx, acc.ID, owner, acc.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited,
+		store.From{SessionSID: "sid-of-the-owner"}, on)
+	if err != nil || act.State != store.ShareActive || act.OwnerNoticeAt == nil || act.InviteSID != "" {
+		t.Fatalf("given on acceptance %+v %v", act, err)
+	}
+	if ev := shareEvents(t, w.db, act.ID); ev[len(ev)-1].Type != audit.ShareGranted || ev[len(ev)-1].Reason != "terminal.viewer.on_accept" {
+		t.Fatalf("the grant's audit %+v", ev[len(ev)-1])
+	}
+	if err := w.db.DismissShareNotice(ctx, act.ID, bob); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the grantee dismisses the owner's notice: %v", err)
+	}
+	if s, _ := w.db.ShareByID(ctx, act.ID); s.OwnerNoticeAt == nil {
+		t.Fatal("the notice went without the owner")
+	}
+	if err := w.db.DismissShareNotice(ctx, act.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := w.db.ShareByID(ctx, act.ID); s.OwnerNoticeAt != nil || s.State != store.ShareActive {
+		t.Fatalf("after dismiss %+v", s)
+	}
+	if err := w.db.DismissShareNotice(ctx, act.ID, owner); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a second dismiss: %v", err)
+	}
+	// The owner's confirm: no notice, the session cleared.
+	acc2 := accept()
+	conf, err := w.db.Activate(ctx, acc2.ID, owner, acc2.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited, store.From{})
+	if err != nil || conf.OwnerNoticeAt != nil || conf.InviteSID != "" {
+		t.Fatalf("confirmed %+v %v", conf, err)
+	}
+	// Ended before activation: the session goes with it.
+	acc3 := accept()
+	if _, err := w.db.Revoke(ctx, acc3.ID, owner, w.now, store.From{}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := w.db.ShareByID(ctx, acc3.ID); s.InviteSID != "" || !s.State.Final() {
+		t.Fatalf("ended %+v", s)
 	}
 }

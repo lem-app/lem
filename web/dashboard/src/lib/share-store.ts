@@ -92,9 +92,17 @@ export function sharedBadge(snap: Pick<SharingSnapshot, 'shared' | 'sharedMore' 
   return invited + given;
 }
 
-/** The Home count: accounts that accepted and wait for the owner. */
+/** The Home count: accounts that accepted and wait for the owner, and
+ * shares given on acceptance the owner has not dismissed. */
 export function waitingBadge(snap: Pick<SharingSnapshot, 'owned'>): number {
-  return snap.owned.state === 'ok' ? snap.owned.value.filter((s) => s.state === 'accepted').length : 0;
+  return snap.owned.state === 'ok'
+    ? snap.owned.value.filter((s) => s.state === 'accepted' || joined(s)).length
+    : 0;
+}
+
+/** An active share given on its acceptance, its notice not dismissed. */
+export function joined(s: ShareItem): boolean {
+  return s.state === 'active' && s.joined_notice === true;
 }
 
 const OFF: SharingSnapshot = {

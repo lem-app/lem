@@ -1275,6 +1275,12 @@
       "ok": true
     },
     {
+      "id": "share.dismiss.request-ok",
+      "name": "share.dismiss.request",
+      "json": "",
+      "ok": true
+    },
+    {
       "id": "share.leave.request-ok",
       "name": "share.leave.request",
       "json": "",

@@ -160,6 +160,16 @@ than 10 minutes, and returns here.
 Shown on the owner's Home, in the Share dialog, and on the Sharing page. If laptop is offline:
 "Give access" is disabled with "laptop is offline. Access can be given when it is back."
 
+An invitation by email given on its acceptance (ADR-0010 §18) has no confirm. The owner is told
+on Home instead, and in the nav's count, until they dismiss it or stop sharing; the control plane
+keeps the notice, so it survives reloads and is there on the next visit:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ◐ Bob Smith joined "build" on laptop (Can view).   [ Stop sharing ] [ Dismiss ]│
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
 ### 3.6 Shared with me (grantee, route `/shared`)
 
 ```

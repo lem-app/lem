@@ -104,7 +104,9 @@ const (
 	// owner's tenant, and the grantee (GranteeID) once there is one. The
 	// actor is whoever acted (the owner, the grantee or invitee), none for
 	// what the control plane did on its own (expiry, a machine removed).
-	// Reason is the role for invited and granted, the end reason for
+	// Reason is the role for invited and granted ("<role>.on_accept" for a
+	// grant given on an email invitation's acceptance, ADR-0010 §18, with
+	// the owner as actor and the inviting session), the end reason for
 	// ended (resource_gone, machine_removed, lost_on_machine, ...), the
 	// state reached for expired (invite_expired, expired), and why for a
 	// revocation or cancellation the CP made (grantee_disabled).

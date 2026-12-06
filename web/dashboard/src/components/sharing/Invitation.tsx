@@ -116,7 +116,7 @@ export function InvitationView({
   /** In a dialog: the answers are its footer. */
   footer?: boolean;
 }) {
-  const { api } = useLem();
+  const { api, session } = useLem();
   const dialogs = useDialogs();
   const store = useSharingStore();
   const live = useLive();
@@ -172,10 +172,15 @@ export function InvitationView({
       <Alert>
         {share.addressed === true ? (
           <p>
-            It was sent to your verified email, so you get access as soon as you accept, and{' '}
-            <Text value={owner} /> sees your name and verified email. Once you&apos;re in,{' '}
-            <Text value={owner} /> and anyone else on this terminal see your name and when you&apos;re
-            connected.
+            This invitation is for{' '}
+            {session.user.email !== undefined && session.user.email !== '' ? (
+              <Text value={session.user.email} className="font-medium" />
+            ) : (
+              'your verified email'
+            )}
+            . If you accept, you get access straight away, and <Text value={owner} /> sees your name and
+            verified email. Once you&apos;re in, <Text value={owner} /> and anyone else on this terminal see
+            your name and when you&apos;re connected.
           </p>
         ) : (
           <p>

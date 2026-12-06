@@ -105,6 +105,9 @@ export interface Api {
   confirmShare(shareId: string, shown: ShareConfirmRequest): Promise<ShareItem>;
   /** POST /v1/shares/{id}/revoke: cancel, decline or Stop sharing. */
   revokeShare(shareId: string): Promise<void>;
+  /** POST /v1/shares/{id}/dismiss: the owner's notice of a share given on
+   * its acceptance, dismissed. */
+  dismissShareNotice(shareId: string): Promise<void>;
   /** POST /v1/shares/{id}/leave: the grantee's Leave. */
   leaveShare(shareId: string): Promise<void>;
   lookupInvitation(ref: InvitationRef): Promise<ShareItem>;
@@ -396,6 +399,10 @@ export class HttpApi implements Api {
 
   async revokeShare(shareId: string): Promise<void> {
     await this.call('POST', `${sharePath(shareId)}/revoke`, null, 204);
+  }
+
+  async dismissShareNotice(shareId: string): Promise<void> {
+    await this.call('POST', `${sharePath(shareId)}/dismiss`, null, 204);
   }
 
   async leaveShare(shareId: string): Promise<void> {

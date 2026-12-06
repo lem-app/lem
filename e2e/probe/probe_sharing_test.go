@@ -601,11 +601,22 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 		t.Errorf("a Can view share's default lifetime from the acceptance: not_after in %s", d)
 	}
 	Eventually(t, 10*time.Second, "the engine's share.grant for TM", func() bool { return grants() >= 1 })
-	// The owner is told, not asked: who accepted, and that it is active.
+	// The owner is told, not asked: who accepted, that it is active, and a
+	// notice kept until dismissed (the inviting session is forgotten, so
+	// addressed no longer promises anything).
 	got, _ := Find(as(t, w.owner).Shares(), s.ID)
 	if got.State != "active" || got.GranteeID != w.bob.UserID || got.GranteeName != "Bob" || got.GranteeEmail != "bob@lem.test" ||
-		got.GranteeProvider != "Test IdP" || got.Email != "bob@lem.test" || !got.Addressed {
+		got.GranteeProvider != "Test IdP" || got.Email != "bob@lem.test" || !got.JoinedNotice || got.Addressed {
 		t.Errorf("the owner's view of the share given on acceptance: %+v", got)
+	}
+	if st, code := as(t, w.bob).EndShare(s.ID, "dismiss"); st != http.StatusNotFound {
+		t.Errorf("SECURE: the grantee dismissed the owner's notice: %d %s", st, code)
+	}
+	if st, code := as(t, w.owner).EndShare(s.ID, "dismiss"); st != http.StatusNoContent {
+		t.Errorf("the owner's dismiss: %d %s", st, code)
+	}
+	if got, _ := Find(as(t, w.owner).Shares(), s.ID); got.JoinedNotice || got.State != "active" {
+		t.Errorf("after the owner's dismiss: %+v", got)
 	}
 	c := w.guest(t, act)
 	if _, err := c.OpenTerminalMode(w.tm, "view", 80, 24); err != nil {

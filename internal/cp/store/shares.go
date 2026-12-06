@@ -195,8 +195,13 @@ type Share struct {
 	// InviteSID is, for an email-bound invitation, the owner's session it
 	// was made in (signed in again just before): its acceptance is given
 	// under that session while it is live (ADR-0010 §18). "" for a
-	// link-only invitation, and once scrubbed with the address.
+	// link-only invitation, once the share left accepted (it is read only
+	// right after the acceptance), and once scrubbed with the address.
 	InviteSID string
+	// OwnerNoticeAt is when the share was given on its acceptance, while
+	// the owner has not dismissed the notice of it (ADR-0010 §18); nil for
+	// a share the owner confirmed, and once dismissed.
+	OwnerNoticeAt *time.Time
 	// GranteeUserID is the user who accepted (or declined) it; "" before.
 	GranteeUserID   string
 	CreatedAt       time.Time
@@ -237,16 +242,16 @@ var terminalIDRE = regexp.MustCompile(`^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
 
 const shareCols = `id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
 	coalesce(invite_email, ''), coalesce(grantee_user_id, ''), created_at, invite_expires_at, accepted_at, granted_at,
-	not_after, ended_at, coalesce(end_reason, ''), revoke_pending, coalesce(invite_sid, '')`
+	not_after, ended_at, coalesce(end_reason, ''), revoke_pending, coalesce(invite_sid, ''), owner_notice_at`
 
 func scanShare(row rowScanner) (Share, error) {
 	var s Share
 	var role, state string
 	var lifetime, created, expires int64
-	var accepted, granted, notAfter, ended sql.NullInt64
+	var accepted, granted, notAfter, ended, notice sql.NullInt64
 	err := row.Scan(&s.ID, &s.OwnerUserID, &s.TenantID, &s.MachineID, &s.ResourceID, &s.ResourceKind, &role, &state,
 		&lifetime, &s.InviteEmail, &s.GranteeUserID, &created, &expires, &accepted, &granted, &notAfter, &ended,
-		&s.EndReason, &s.RevokePending, &s.InviteSID)
+		&s.EndReason, &s.RevokePending, &s.InviteSID, &notice)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Share{}, ErrNotFound
 	}
@@ -257,6 +262,7 @@ func scanShare(row rowScanner) (Share, error) {
 	s.Lifetime = time.Duration(lifetime) * time.Second
 	s.CreatedAt, s.InviteExpiresAt = fromUnix(created), fromUnix(expires)
 	s.AcceptedAt, s.GrantedAt, s.NotAfter, s.EndedAt = nullUnix(accepted), nullUnix(granted), nullUnix(notAfter), nullUnix(ended)
+	s.OwnerNoticeAt = nullUnix(notice)
 	return s, nil
 }
 
@@ -438,6 +444,7 @@ type change struct {
 	notAfter      time.Time // set when not zero
 	endReason     string
 	revokePending bool
+	noticeAt      time.Time // owner_notice_at, set when not zero
 }
 
 func nullTime(t time.Time) sql.NullInt64 {
@@ -447,7 +454,9 @@ func nullTime(t time.Time) sql.NullInt64 {
 // apply moves s, as read in tx, to c.to: a compare-and-set on s's state,
 // then the audit event. The link token goes with every transition (no
 // transition leads to invited), and ended_at is set exactly in a final
-// state. ErrConflict if the state moved since s was read.
+// state. The inviting session (invite_sid) is kept only into accepted,
+// where giveOnAccept reads it once; any other state clears it.
+// ErrConflict if the state moved since s was read.
 func apply(ctx context.Context, tx *sql.Tx, s Share, c change, now time.Time, from From) (Share, error) {
 	var ended sql.NullInt64
 	if c.to.Final() {
@@ -456,10 +465,12 @@ func apply(ctx context.Context, tx *sql.Tx, s Share, c change, now time.Time, fr
 	out, err := scanShare(tx.QueryRowContext(ctx, `UPDATE shares SET state = ?, token_hash = NULL,
 		grantee_user_id = coalesce(?, grantee_user_id), accepted_at = coalesce(?, accepted_at),
 		granted_at = coalesce(?, granted_at), not_after = coalesce(?, not_after),
-		ended_at = ?, end_reason = ?, revoke_pending = ?
+		ended_at = ?, end_reason = ?, revoke_pending = ?,
+		invite_sid = CASE WHEN ? THEN invite_sid END, owner_notice_at = coalesce(?, owner_notice_at)
 		WHERE id = ? AND state = ? RETURNING `+shareCols,
 		string(c.to), nullStr(c.grantee), nullTime(c.acceptedAt), nullTime(c.grantedAt), nullTime(c.notAfter),
-		ended, nullStr(c.endReason), c.revokePending, s.ID, string(s.State)))
+		ended, nullStr(c.endReason), c.revokePending, c.to == ShareAccepted, nullTime(c.noticeAt),
+		s.ID, string(s.State)))
 	if errors.Is(err, ErrNotFound) {
 		return Share{}, ErrConflict
 	}
@@ -710,6 +721,27 @@ func (s Share) Terms() ShareTerms {
 // holding a grant the CP does not: the caller sends policy.revoke for it.
 func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, grantedAt, notAfter time.Time,
 	activeLimit int64, from From) (Share, error) {
+	return d.ActivateOnAccept(ctx, id, owner, terms, grantedAt, notAfter, activeLimit, from, OnAccept{})
+}
+
+// OnAccept is what an activation given on an email invitation's
+// acceptance (ADR-0010 §18) checks besides Activate's rules, in the same
+// transaction: Holds reports whether a user holds the invitation's address
+// as the binding compares it (a verified email at a provider trusted for
+// email); the activation is refused (ErrConflict) unless the grantee is
+// the one active user that does. Two accounts with the address (two
+// providers, or a former holder) make "that address's account" ambiguous,
+// and the owner's confirm, which shows which account it is, decides. The
+// zero value is the owner's confirm: no such check, and no notice.
+type OnAccept struct {
+	Holds func(User) bool
+}
+
+// ActivateOnAccept is Activate for a share given on its acceptance (on's
+// Holds set): the sole-holder check above, the audit reason
+// "<role>.on_accept", and the owner's notice raised (owner_notice_at).
+func (d *DB) ActivateOnAccept(ctx context.Context, id, owner string, terms ShareTerms, grantedAt, notAfter time.Time,
+	activeLimit int64, from From, on OnAccept) (Share, error) {
 	return d.transitionTx(ctx, id, grantedAt, from, func(tx *sql.Tx, s Share) (change, error) {
 		if err := ownerOnly(s, owner); err != nil {
 			return change{}, err
@@ -728,9 +760,73 @@ func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, g
 		if reached(activeLimit, n) {
 			return change{}, &LimitError{Limit: LimitActiveShares}
 		}
-		return change{to: ShareActive, event: audit.ShareGranted, actor: owner, reason: string(s.Role),
-			grantedAt: grantedAt, notAfter: notAfter}, nil
+		c := change{to: ShareActive, event: audit.ShareGranted, actor: owner, reason: string(s.Role),
+			grantedAt: grantedAt, notAfter: notAfter}
+		if on.Holds == nil {
+			return c, nil
+		}
+		holders, err := emailHolders(ctx, tx, s.InviteEmail, on.Holds)
+		if err != nil {
+			return change{}, err
+		}
+		if s.InviteEmail == "" || len(holders) != 1 || holders[0] != s.GranteeUserID {
+			return change{}, ErrConflict
+		}
+		c.reason, c.noticeAt = string(s.Role)+".on_accept", grantedAt
+		return c, nil
 	})
+}
+
+// EmailHolders is the active users that hold email as holds compares it
+// (ADR-0010 §18), by ID.
+func (d *DB) EmailHolders(ctx context.Context, email string, holds func(User) bool) ([]string, error) {
+	return emailHolders(ctx, d.db, email, holds)
+}
+
+// emailHolders reads the candidates in SQL (the address in ASCII case, and
+// every stored address with a character outside printable ASCII, which
+// SQLite's lower() does not fold as Go's does) and lets holds decide each.
+func emailHolders(ctx context.Context, q rowsQueryer, email string, holds func(User) bool) ([]string, error) {
+	if email == "" {
+		return nil, nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT `+userCols+` FROM users
+		WHERE status = 'active' AND email_verified = 1 AND (lower(email) = lower(?) OR email GLOB '*[^ -~]*')`, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var u User
+		var created int64
+		if err := rows.Scan(&u.ID, &u.Issuer, &u.Subject, &u.Email, &u.EmailVerified, &u.DisplayName, &u.Status, &created); err != nil {
+			return nil, err
+		}
+		u.CreatedAt = fromUnix(created)
+		if holds(u) {
+			out = append(out, u.ID)
+		}
+	}
+	return out, rows.Err()
+}
+
+// DismissShareNotice clears the owner's notice that share id was given on
+// its acceptance (ADR-0010 §18). ErrNotFound for anyone but its owner,
+// and for a share that has none.
+func (d *DB) DismissShareNotice(ctx context.Context, id, owner string) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE shares SET owner_notice_at = NULL
+		WHERE id = ? AND owner_user_id = ? AND owner_notice_at IS NOT NULL`, id, owner)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err == nil {
+			err = ErrNotFound
+		}
+		return err
+	}
+	return nil
 }
 
 // revokeChange is the owner's (or the CP's) end of s: an active share is
