@@ -44,6 +44,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -95,9 +96,11 @@ type Stream struct {
 	// Never called for a view attachment: Write returns first.
 	input func(p []byte)
 	// imu orders input. holding: input waits for the client's first
-	// output (provider.AttachCommand.HoldInput), held what has waited.
+	// output (provider.AttachCommand.HoldInput), held what has waited;
+	// both are written under imu, and holding is read without it by
+	// Scroll.
 	imu     sync.Mutex
-	holding bool
+	holding atomic.Bool
 	held    []byte
 
 	closeOnce sync.Once
@@ -146,7 +149,7 @@ func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 	}
 	st := &Stream{h: h, s: ms, view: view, cols: cols, rows: rows}
 	if cmd.HoldInput && !view {
-		st.holding = true
+		st.holding.Store(true)
 		go func() {
 			select {
 			case <-ms.output:
@@ -162,13 +165,15 @@ func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 
 // release sends the input held (HoldInput), and stops holding; once the
 // stream is closed, or the client has exited without output, it is
-// dropped. Under imu.
+// dropped. A Close that starts just as the first output arrives may
+// still let it through, as it may a Write that passed its check before
+// (Close). Under imu.
 func (st *Stream) release() {
-	if !st.holding {
+	if !st.holding.Load() {
 		return
 	}
 	held := st.held
-	st.holding, st.held = false, nil
+	st.held = nil
 	select {
 	case <-st.s.output:
 		if !st.s.isClosed() {
@@ -176,6 +181,7 @@ func (st *Stream) release() {
 		}
 	default:
 	}
+	st.holding.Store(false)
 }
 
 // send writes p to the client's terminal. Under imu.
@@ -268,7 +274,7 @@ func (st *Stream) Write(p []byte) (int, error) {
 	}
 	st.imu.Lock()
 	defer st.imu.Unlock()
-	if st.holding {
+	if st.holding.Load() {
 		select {
 		case <-st.s.output:
 			st.release()
@@ -279,7 +285,8 @@ func (st *Stream) Write(p []byte) (int, error) {
 			}
 			// Too much to hold: send it as it is.
 			st.send(st.held)
-			st.holding, st.held = false, nil
+			st.held = nil
+			st.holding.Store(false)
 		}
 	}
 	st.send(p)
@@ -292,8 +299,11 @@ func (st *Stream) SetScroll(f func(lines int)) { st.scroll = f }
 
 // Scroll scrolls the terminal's history by lines (provider.TerminalScroller),
 // while the attachment is open; without a scroller it does nothing.
+//
+// While input is held (HoldInput) it does nothing: nothing is drawn yet,
+// and a scroll must not overtake the keys held.
 func (st *Stream) Scroll(lines int) {
-	if st.scroll == nil || st.s.isClosed() || st.view {
+	if st.scroll == nil || st.s.isClosed() || st.view || st.holding.Load() {
 		return
 	}
 	st.scroll(lines)
