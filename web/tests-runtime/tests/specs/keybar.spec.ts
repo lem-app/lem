@@ -77,7 +77,20 @@ async function shell(page: Page): Promise<Frame> {
   return f;
 }
 
-const keyboardUp = (page: Page, s: Size) => page.setViewportSize({ width: s.viewport.width, height: s.viewport.height - s.kb });
+/**
+ * The keyboard up. On a phone, out of full screen, with a frame focused,
+ * the dashboard's chrome then steps aside (lib/viewport.ts, chromeAway):
+ * the frame grows and its bottom moves down, the bar with it. What is
+ * measured or pressed after waits for that layout.
+ */
+async function keyboardUp(page: Page, s: Size): Promise<void> {
+  await page.setViewportSize({ width: s.viewport.width, height: s.viewport.height - s.kb });
+  const ws = workspace(page);
+  const typing = s.viewport.width < 768
+    && (await ws.getAttribute('data-full')) === null
+    && (await page.evaluate(() => document.activeElement?.tagName === 'IFRAME'));
+  if (typing) await expect(ws).toHaveAttribute('data-typing', 'true');
+}
 const keyboardDown = (page: Page, s: Size) => page.setViewportSize(s.viewport);
 
 /** A fake-shell command, typed on a fresh line (the shell's line holds whatever keys came before). */
