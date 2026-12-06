@@ -19,11 +19,13 @@
  * behind Add people. The form: invite by email (the default) or create a
  * link, each said plainly; "Can view" or "Can type", each in one line; how
  * long access lasts. An engine too old to share is said before anything is
- * made. "Can type" first says what it hands over (§3.2) and needs a recent
- * sign-in: the form is kept in this tab (never the URL) across it, and
- * comes back filled in. The link is shown once, to copy or share; the owner
- * sends it. Giving access to one who accepted is the confirm step, and
- * ends with what was given.
+ * made. "Can type" first says what it hands over (§3.2). "Can type", and
+ * any invitation by email, needs a recent sign-in: the form is kept in this
+ * tab (never the URL) across it, and comes back filled in. The link is
+ * shown once, to copy or share; the owner sends it. An invitation by email
+ * gives access as soon as its invitee accepts it (ADR-0010 §18), so the
+ * sign-in to make it is the owner's yes; one by link waits for the confirm
+ * step, which ends with what was given.
  *
  * Each step change moves the focus to the dialog's heading (useStepFocus):
  * the control that had it goes with the step before.
@@ -137,10 +139,12 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const [step, setStep] = useState<Step>(
     request.confirm !== undefined
       ? { name: 'confirm', shareId: request.confirm }
-      : draft !== undefined
+      : draft?.role === 'terminal.typist'
         ? { name: 'warn' }
         : { name: 'form' },
   );
+  // Back from the sign-in an invitation by email asked for: the form, filled in.
+  const [resumed, setResumed] = useState(draft !== undefined && draft.role !== 'terminal.typist');
   const [mode, setMode] = useState<Mode>(draft !== undefined && draft.email === '' ? 'link' : 'email');
   const [email, setEmail] = useState(draft?.email ?? '');
   const [role, setRole] = useState<TerminalRole>(draft?.role ?? 'terminal.viewer');
@@ -187,6 +191,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const create = async (t: Terms, renewed = false) => {
     setBusy(true);
     setError(null);
+    setResumed(false);
     try {
       const out = await api.createShare({
         machine_id: machineId,
@@ -381,6 +386,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                 label={label}
                 alias={alias}
                 lifetime={lifetime}
+                byEmail={target !== ''}
                 resumed={draft !== undefined}
               />
             ) : (
@@ -433,6 +439,9 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                   </Button>
                 )}
               </>
+            )}
+            {step.name === 'form' && resumed && showForm && (
+              <Alert data-testid="share-resumed">You signed in again. Invite them to go on.</Alert>
             )}
             {error !== null && (
               <Alert variant="destructive">
@@ -610,7 +619,7 @@ function ShareForm({
             <FieldError id={`${ids}-email-hint`}>{emailError}</FieldError>
           ) : (
             <p id={`${ids}-email-hint`} className="text-xs text-muted-foreground">
-              They must sign in to Lem with this address.
+              They must sign in to Lem with this address. They get access as soon as they accept.
             </p>
           )}
         </div>
@@ -665,7 +674,7 @@ function ShareForm({
           ))}
         </Select>
         <p id={`${ids}-life-hint`} className="text-xs text-muted-foreground">
-          {expiryHint(role)}
+          {expiryHint(role, mode === 'email')}
         </p>
       </div>
     </div>
@@ -678,12 +687,16 @@ function TypeWarning({
   label,
   alias,
   lifetime,
+  byEmail,
   resumed,
 }: {
   who: string;
   label: string;
   alias: string;
   lifetime: number;
+  /** Invited by email: access starts when they accept, with no later
+   * confirm, so this is the last word before it. */
+  byEmail: boolean;
   resumed: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -713,7 +726,9 @@ function TypeWarning({
         contacted you offering help or support.
       </p>
       <p id={`${id}-ends`}>
-        Access ends {durationText(lifetime)} after you give it. You can stop it at any time.
+        {byEmail
+          ? `They get access as soon as they accept, and it ends ${durationText(lifetime)} later. You can stop it at any time.`
+          : `Access ends ${durationText(lifetime)} after you give it. You can stop it at any time.`}
       </p>
       {resumed && <p className="font-medium">You signed in again. Create the invitation to go on.</p>}
     </div>
@@ -790,8 +805,10 @@ function Created({
             {copied ? 'Copied' : ''}
           </span>
         </div>
-        <p className="text-sm text-muted-foreground">
-          When they accept, you&apos;ll see it on Home. You check it&apos;s them, then give access.
+        <p className="text-sm text-muted-foreground" data-testid="created-next">
+          {step.share.email !== undefined
+            ? 'Only an account signed in with this address can accept it. They get access as soon as they accept, and you can stop sharing at any time.'
+            : "When they accept, you'll see it on Home. You check it's them, then give access."}
         </p>
       </DialogBody>
       <DialogFooter>

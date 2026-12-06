@@ -66,7 +66,7 @@ func Terms(s wire.ShareView) wire.ShareConfirmRequest {
 }
 
 // EndShare is POST /v1/shares/{id}/revoke (the owner) or leave (the
-// grantee).
+// grantee); with "dismiss", the owner's dismiss of a share's notice.
 func (b *Browser) EndShare(id, how string) (int, string) {
 	b.T.Helper()
 	return b.API(http.MethodPost, "/v1/shares/"+url.PathEscape(id)+"/"+how, nil, "", nil)

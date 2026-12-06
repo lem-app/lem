@@ -116,7 +116,7 @@ export function InvitationView({
   /** In a dialog: the answers are its footer. */
   footer?: boolean;
 }) {
-  const { api } = useLem();
+  const { api, session } = useLem();
   const dialogs = useDialogs();
   const store = useSharingStore();
   const live = useLive();
@@ -157,18 +157,38 @@ export function InvitationView({
           <span className="font-medium">{ROLE_LABEL[share.role]}</span>
           <span className="block text-muted-foreground">{inviteeRoleLine(share.role, owner, machine)}</span>
           <span className="block">
-            {durationText(share.lifetime)}, starting when <Text value={owner} /> gives access
+            {share.addressed === true ? (
+              `${durationText(share.lifetime)}, starting when you accept`
+            ) : (
+              <>
+                {durationText(share.lifetime)}, starting when <Text value={owner} /> gives access
+              </>
+            )}
           </span>
         </dd>
         <dt className="text-muted-foreground">Accept by</dt>
         <dd>{dateText(share.invite_expires_at)}</dd>
       </dl>
       <Alert>
-        <p>
-          If you accept, <Text value={owner} /> sees your name and verified email, and checks it&apos;s you
-          before you get access. Once you&apos;re in, <Text value={owner} /> and anyone else on this terminal
-          see your name and when you&apos;re connected.
-        </p>
+        {share.addressed === true ? (
+          <p>
+            This invitation is for{' '}
+            {session.user.email !== undefined && session.user.email !== '' ? (
+              <Text value={session.user.email} className="font-medium" />
+            ) : (
+              'your verified email'
+            )}
+            . If you accept, you get access straight away, and <Text value={owner} /> sees your name and
+            verified email. Once you&apos;re in, <Text value={owner} /> and anyone else on this terminal see
+            your name and when you&apos;re connected.
+          </p>
+        ) : (
+          <p>
+            If you accept, <Text value={owner} /> sees your name and verified email, and checks it&apos;s you
+            before you get access. Once you&apos;re in, <Text value={owner} /> and anyone else on this
+            terminal see your name and when you&apos;re connected.
+          </p>
+        )}
         <p className="mt-1">
           If you decline, <Text value={owner} /> sees that you declined, and your name.
         </p>
@@ -242,9 +262,17 @@ function Answers({
   );
 }
 
-/** What happens after Accept: the owner is not told by Lem. */
+/** What happens after Accept: access now (an invitation to the user's
+ * email), or the owner's confirm, of which Lem does not tell the owner. */
 function AcceptedNext({ share }: { share: ShareItem }) {
   const owner = ownerName(share);
+  if (share.state === 'active')
+    return (
+      <p className="text-sm text-muted-foreground" data-testid="accepted-access">
+        <Text value={terminalName(share)} /> opens from Shared with me
+        {share.not_after !== undefined ? `, until ${dateText(share.not_after)}` : ''}.
+      </p>
+    );
   return (
     <p className="text-sm text-muted-foreground">
       Lem doesn&apos;t email <Text value={owner} />. Let them know you&apos;ve accepted. Once they give
@@ -267,7 +295,11 @@ function Answered({ outcome, share }: { outcome: Outcome; share: ShareItem }) {
   return (
     <div className="flex flex-col items-start gap-3" role="status">
       <span className="grid size-10 place-items-center rounded-full bg-highlight/30" aria-hidden="true">
-        <HourglassIcon className="size-5" />
+        {share.state === 'active' ? (
+          <CheckCircleIcon className="size-5" />
+        ) : (
+          <HourglassIcon className="size-5" />
+        )}
       </span>
       <AcceptedNext share={share} />
       <Button className="max-md:h-11" onClick={() => navigate('/shared')}>
@@ -278,8 +310,11 @@ function Answered({ outcome, share }: { outcome: Outcome; share: ShareItem }) {
 }
 
 /** The heading after an answer. */
-function answeredTitle(outcome: Outcome, owner: string): string {
-  return outcome === 'declined' ? 'Invitation declined' : `You accepted. ${owner} needs to confirm it's you.`;
+function answeredTitle(outcome: Outcome, owner: string, share: ShareItem): string {
+  if (outcome === 'declined') return 'Invitation declined';
+  return share.state === 'active'
+    ? 'You accepted. You have access now.'
+    : `You accepted. ${owner} needs to confirm it's you.`;
 }
 
 /** Signed in as another account than the invitation's: who, and a way to
@@ -345,7 +380,7 @@ export function InvitationPage() {
         <Eyebrow>Invitation</Eyebrow>
         <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
           {state.name === 'answered' && owner !== null ? (
-            answeredTitle(state.outcome, owner)
+            answeredTitle(state.outcome, owner, state.share)
           ) : owner !== null ? (
             <>
               <Text value={owner} wrap /> wants to share a terminal with you
@@ -426,7 +461,7 @@ export function InvitationDialog({ request, close }: DialogProps<'invitation'>) 
               <Text value={owner} wrap /> wants to share a terminal with you
             </>
           ) : (
-            answeredTitle(done.outcome, owner)
+            answeredTitle(done.outcome, owner, done.share)
           )}
         </DialogTitle>
         <DialogDescription>Invitation</DialogDescription>

@@ -194,7 +194,10 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	var a *auth.Service
 	hub := live.New(live.Options{Config: cfg, DB: db, Authz: az, Signer: signer, Now: now, Timing: o.Timing,
 		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now), Relay: ledger,
-		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) }})
+		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) },
+		SessionPrincipal: func(ctx context.Context, sid, user string) (auth.Principal, error) {
+			return a.SessionPrincipal(ctx, sid, user)
+		}})
 	// Revocation fans out to the live side first, then to the caller's
 	// listener; neither blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {

@@ -513,7 +513,14 @@ type ShareView struct {
 	CreatedAt       int64  `json:"created_at"`
 	InviteExpiresAt int64  `json:"invite_expires_at"`
 	// Email is the address an invitation is bound to: the owner's view only.
-	Email           string `json:"email,omitempty"`
+	Email string `json:"email,omitempty"`
+	// Addressed: the invitation's acceptance will give access with no
+	// confirm (ADR-0010 §18): bound to an address, under a session the
+	// control plane kept. Either side.
+	Addressed bool `json:"addressed,omitempty"`
+	// JoinedNotice: the owner's notice that this active share was given on
+	// its acceptance, until dismissed. The owner's view only.
+	JoinedNotice    bool   `json:"joined_notice,omitempty"`
 	OwnerID         string `json:"owner_id"`
 	OwnerName       string `json:"owner_name"`
 	OwnerEmail      string `json:"owner_email,omitempty"`
@@ -577,6 +584,9 @@ type ShareRevokeRequest struct{}
 
 // ShareLeaveRequest is the empty body of POST /v1/shares/{id}/leave.
 type ShareLeaveRequest struct{}
+
+// ShareDismissRequest is the empty body of POST /v1/shares/{id}/dismiss.
+type ShareDismissRequest struct{}
 
 // InvitationRequest names an invitation by its link token or by its ID
 // (exactly one): POST /v1/invitations/lookup, accept, decline.

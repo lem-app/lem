@@ -303,6 +303,43 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
+// SessionPrincipal is the principal of user's session sid, as Authenticate
+// would make it for a request carrying that session's cookie, while the
+// session is live now (not signed out, revoked or past either expiry) and
+// the user active; ErrUnauthenticated otherwise. No request is
+// authenticated by it: it is for the control plane carrying out what
+// that session asked for earlier and recorded, and only that. Its one
+// caller is an email invitation's acceptance, which gives access under
+// the owner's session that made the invitation (ADR-0010 §18). It never
+// touches the session (a later request of the owner's does).
+func (s *Service) SessionPrincipal(ctx context.Context, sid, user string) (Principal, error) {
+	if sid == "" || user == "" {
+		return Principal{}, ErrUnauthenticated
+	}
+	sess, err := s.db.LiveSessionBySID(ctx, sid, s.now())
+	if errors.Is(err, store.ErrNotFound) {
+		return Principal{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Principal{}, err
+	}
+	if sess.UserID != user {
+		return Principal{}, ErrUnauthenticated
+	}
+	u, err := s.db.UserByID(ctx, sess.UserID)
+	if err != nil {
+		return Principal{}, err
+	}
+	if !u.Active() {
+		return Principal{}, ErrUnauthenticated
+	}
+	t, err := s.db.PersonalTenant(ctx, u.ID)
+	if err != nil {
+		return Principal{}, err
+	}
+	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
+}
+
 // StepUpFresh reports whether the session's last successful callback, its
 // sign-in or a later step-up, was within StepUpMaxAge (ADR-0007 §3.3). The
 // provider's auth_time plays no part: a stale or absent one neither blocks

@@ -724,6 +724,7 @@ func examples() map[string][]example {
 		"http/share.confirm.request": {ex("ok", wire.ShareConfirmRequest{GranteeID: guestID, Role: "terminal.viewer", Lifetime: 604800})},
 		"http/share.revoke.request":  {ex("ok", wire.ShareRevokeRequest{})},
 		"http/share.leave.request":   {ex("ok", wire.ShareLeaveRequest{})},
+		"http/share.dismiss.request": {ex("ok", wire.ShareDismissRequest{})},
 		"http/invitation.request":    {ex("token", wire.InvitationRequest{Token: b32("link")}), ex("share-id", wire.InvitationRequest{ShareID: shareID})},
 		"http/presence.response": {ex("ok", wire.PresenceResponse{Online: true, AttachedBy: []wire.PresenceItem{
 			{Resource: termID, UserID: userID, Mode: "control", Name: "Ada"}, {Resource: termID, UserID: guestID, Mode: "view", Name: "Bob"},

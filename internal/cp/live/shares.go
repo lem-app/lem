@@ -30,7 +30,8 @@ import (
 )
 
 // Sharing between Lem users, the control plane's live half (ADR-0010 §6):
-// the share.grant the owner's confirmation sends, the revocations that
+// the share.grant the owner's confirmation sends (or, for an invitation
+// addressed to an email, its acceptance, §18), the revocations that
 // take access back (policy.revoke grants), reconciliation with the
 // engine's own list on every inventory snapshot, the leases of guest
 // connections, and the sweep that ends what expired or lost its owner,
@@ -401,14 +402,18 @@ type grantRefused struct{ code string }
 
 func (e *grantRefused) Error() string { return "live: share.grant refused: " + e.code }
 
-// grantShare is the owner's confirmation (ADR-0010 §5.2, §6.2): it mints
+// grantShare is the owner's confirmation (ADR-0010 §5.2, §6.2), reached
+// only through activate: from the owner's confirm, or from an email
+// invitation's acceptance under the owner's session that made it
+// (giveOnAccept, §18). It mints
 // an owner operation permit for share.grant over a document built here
 // from the share (never from anything a page sent), sends it to the
 // machine's engine at version 2, waits for the result, and only on
 // success marks the share active, with the not_after the engine was sent,
 // provided its terms are still those of s and the owner holds fewer than
 // activeLimit active shares (store.Activate counts them in its own
-// transaction; ErrLimitReached). t is the
+// transaction; ErrLimitReached), and, given on acceptance (on), that the
+// grantee is the one active holder of the invited address. t is the
 // owner's MachineOperate decision for the share's machine. One confirm
 // per share at a time (errConfirmInFlight). The share is held from
 // reconciliation meanwhile. A refusal by the store after the engine
@@ -422,7 +427,7 @@ func (e *grantRefused) Error() string { return "live: share.grant refused: " + e
 // share.grant (renewing the grant to its own not_after, past the one
 // recorded) and answered 200.
 func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, grantee store.User,
-	activeLimit int64, from store.From) (store.Share, error) {
+	activeLimit int64, from store.From, on store.OnAccept) (store.Share, error) {
 	if f := h.beforeConfirm.Load(); f != nil {
 		(*f)(s.ID)
 	}
@@ -503,7 +508,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(rctx), activateTimeout)
 	defer cancel()
-	act, err := h.db.Activate(actx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, activeLimit, from)
+	act, err := h.db.ActivateOnAccept(actx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, activeLimit, from, on)
 	if err == nil {
 		h.release(s.ID)
 		return act, nil

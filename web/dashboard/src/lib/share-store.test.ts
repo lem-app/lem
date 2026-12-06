@@ -90,6 +90,11 @@ describe('SharingStore', () => {
     const acc = { ...inv, state: 'accepted' as const, grantee_id: 'u_2' };
     expect(sharingEvents('owned', [inv], [acc]).map((e) => e.kind)).toEqual(['accepted']);
     expect(sharingEvents('owned', [acc], [acc])).toEqual([]);
+    // An invitation by email accepted: access given at once, the owner told.
+    const joined = { ...inv, state: 'active' as const, grantee_id: 'u_2', addressed: true };
+    expect(sharingEvents('owned', [inv], [joined]).map((e) => e.kind)).toEqual(['joined']);
+    // The owner's own confirm (accepted, then active) is not news to them.
+    expect(sharingEvents('owned', [acc], [joined])).toEqual([]);
     expect(sharingEvents('shared', [], [inv]).map((e) => e.kind)).toEqual(['invited']);
     expect(sharingEvents('shared', [acc], [{ ...acc, state: 'active' }]).map((e) => e.kind)).toEqual([
       'given',

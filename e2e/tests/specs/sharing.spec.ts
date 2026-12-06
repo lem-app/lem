@@ -78,36 +78,48 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const a = await machineId(owner, 'a');
   const r = await createTerminal(owner, a, uniq('view'));
 
-  // The owner invites bob, Can view, by email; the link is the owner's to send.
+  // The owner invites bob, Can view, by email (a sign-in first if the CP
+  // asks: an invitation by email gives access when accepted, ADR-0010 §18);
+  // the link is the owner's to send.
   const d = await shareDialog(owner, r);
   await d.getByRole('radio', { name: /Can view/ }).check({ force: true });
   await d.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
+  await expect(d).toContainText('They get access as soon as they accept.');
   await d.getByRole('button', { name: 'Invite' }).click();
   const created = owner.getByRole('dialog', { name: 'Send this link to bob@lem.test' });
-  const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue();
+  const idp = owner.locator('button[data-sub="alice"]');
+  await expect(created.or(idp)).toBeVisible({ timeout: 30_000 });
+  if (await idp.isVisible()) {
+    await idp.click();
+    const resumed = owner.getByRole('dialog', { name: `Share "${r.label}"` });
+    await expect(resumed.getByTestId('share-resumed')).toBeVisible({ timeout: 30_000 });
+    await expect(resumed.getByRole('textbox', { name: 'Email' })).toHaveValue('bob@lem.test');
+    await resumed.getByRole('button', { name: 'Invite' }).click();
+  }
+  const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
   expect(link.startsWith(`${D}/i#`), link).toBe(true);
+  await expect(created.getByTestId('created-next')).toContainText('They get access as soon as they accept');
   await owner.keyboard.press('Escape');
   await expect(created).toBeHidden();
 
-  // The grantee accepts.
+  // The grantee accepts, and has access at once: no confirm by the owner.
   await grantee.goto(link);
+  await expect(grantee.getByText('If you accept, you get access straight away', { exact: false })).toBeVisible();
   await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
-  await expect(grantee.getByRole('heading', { name: /You accepted/ })).toBeVisible();
+  await expect(grantee.getByRole('heading', { name: 'You accepted. You have access now.' })).toBeVisible({ timeout: 30_000 });
 
-  // The owner confirms: Review, Give access (a sign-in first if the CP asks).
-  const again = await shareDialog(owner, r);
-  await again.getByRole('button', { name: 'Review' }).click({ timeout: 30_000 });
-  await owner.getByTestId('give-access').click();
-  const given = owner.getByRole('dialog', { name: 'Access given' });
-  const idp = owner.locator('button[data-sub="alice"]');
-  await expect(given.or(idp)).toBeVisible({ timeout: 30_000 });
-  if (await idp.isVisible()) {
-    await idp.click();
-    await owner.getByTestId('give-access').click();
-  }
-  await expect(given).toBeVisible({ timeout: 30_000 });
-  await owner.keyboard.press('Escape');
-  await expect(given).toBeHidden();
+  // The owner is told, not asked: the share is active, with who accepted.
+  const list = await owner.request.get(`${D}/v1/shares`, { headers: await asPage(owner) });
+  const shares = ((await list.json()) as { shares: { resource: string; state: string; grantee_name?: string; grantee_email?: string }[] }).shares;
+  const made = shares.find((s) => s.resource === r.id);
+  expect(made, 'the owner\'s share of the terminal').toMatchObject({ state: 'active', grantee_name: 'Bob', grantee_email: 'bob@lem.test' });
+  // And on Home, until dismissed: who joined what.
+  await go(owner, '/');
+  const joined = owner.getByTestId('joined-notice').getByRole('status').filter({ hasText: r.label });
+  await expect(joined).toContainText(`Bob joined ${r.label}`, { timeout: 30_000 });
+  await expect(joined).toContainText('(Can view)');
+  await joined.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(joined).toBeHidden({ timeout: 30_000 });
   await go(owner, '/workspace');
   await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   const mine = await resourceFrame(owner, r);
@@ -167,4 +179,57 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await sleep(5000);
   expect(permits.length, `${SECURE} the grantee's tab reconnected after the owner stopped sharing`).toBe(before);
   await expect(end).toBeVisible();
+});
+
+test('a link invitation still waits for the owner: accept, then Review and Give access on Home, with a sign-in', async ({ people }) => {
+  test.setTimeout(240_000);
+  const { owner, grantee } = people;
+  const a = await machineId(owner, 'a');
+  const r = await createTerminal(owner, a, uniq('link'));
+
+  // The owner makes a link, with no address: whoever has it may accept.
+  const d = await shareDialog(owner, r);
+  await d.getByRole('radio', { name: /Can view/ }).check({ force: true });
+  await d.getByRole('radio', { name: 'Create a link' }).check({ force: true });
+  await expect(d.getByTestId('link-hint')).toContainText('You check who it was before they get access.');
+  await d.getByRole('button', { name: 'Create link' }).click();
+  const created = owner.getByRole('dialog', { name: 'Send this invitation link' });
+  const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
+  expect(link.startsWith(`${D}/i#`), link).toBe(true);
+  await owner.keyboard.press('Escape');
+  await expect(created).toBeHidden();
+
+  // The grantee accepts: no access yet, the owner checks who it is.
+  await grantee.goto(link);
+  await expect(grantee.getByText("checks it's you before you get access", { exact: false })).toBeVisible();
+  await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(grantee.getByRole('heading', { name: /^You accepted\. .+ needs to confirm it's you\.$/ })).toBeVisible({ timeout: 30_000 });
+  const pending = await grantee.request.get(`${D}/v1/shared`, { headers: await asPage(grantee) });
+  const mine = ((await pending.json()) as { shares: { resource: string; state: string }[] }).shares.find((s) => s.resource === r.id);
+  expect(mine?.state, `${SECURE} a link invitation gave access on its acceptance`).toBe('accepted');
+
+  // The owner: Home's notice, Review, Give access; a sign-in if the CP asks
+  // for one, which brings the confirmation back; then Give access again.
+  await go(owner, '/');
+  const waiting = owner.getByTestId('accepted-notice').getByRole('status').filter({ hasText: r.label });
+  await expect(waiting).toContainText(`Bob accepted your invitation to ${r.label}`, { timeout: 30_000 });
+  await waiting.getByRole('button', { name: 'Review' }).click();
+  const confirm = owner.getByRole('dialog', { name: 'Give access?' });
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText('bob@lem.test');
+  await confirm.getByTestId('give-access').click();
+  const given = owner.getByRole('dialog', { name: 'Access given' });
+  const idp = owner.locator('button[data-sub="alice"]');
+  await expect(given.or(idp)).toBeVisible({ timeout: 30_000 });
+  if (await idp.isVisible()) {
+    await idp.click();
+    const again = owner.getByRole('dialog', { name: 'Give access?' });
+    await expect(again).toBeVisible({ timeout: 30_000 });
+    await again.getByTestId('give-access').click();
+  }
+  await expect(given).toBeVisible({ timeout: 30_000 });
+
+  const after = await grantee.request.get(`${D}/v1/shared`, { headers: await asPage(grantee) });
+  const now = ((await after.json()) as { shares: { resource: string; state: string }[] }).shares.find((s) => s.resource === r.id);
+  expect(now?.state, "the share after the owner's Give access").toBe('active');
 });

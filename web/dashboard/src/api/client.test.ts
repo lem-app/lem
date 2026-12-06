@@ -81,6 +81,7 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
     a.createShare({ machine_id: 'm_1', resource: TRM, role: 'terminal.viewer', email: 'b@example.com' }),
   confirmShare: (a) => a.confirmShare(SHR, { grantee_id: 'u_2', role: 'terminal.viewer', lifetime: 3600 }),
   revokeShare: (a) => a.revokeShare(SHR),
+  dismissShareNotice: (a) => a.dismissShareNotice(SHR),
   leaveShare: (a) => a.leaveShare(SHR),
   lookupInvitation: (a) => a.lookupInvitation({ token: TOKEN }),
   acceptInvitation: (a) => a.acceptInvitation({ share_id: SHR }),

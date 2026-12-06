@@ -51,6 +51,7 @@ type Fake = {
     | 'createShare'
     | 'confirmShare'
     | 'revokeShare'
+    | 'dismissShareNotice'
     | 'leaveShare'
     | 'lookupInvitation'
     | 'acceptInvitation'
@@ -71,6 +72,7 @@ function fakeApi(over: Partial<Api> & { owned?: ShareItem[]; mine?: ShareItem[] 
     createShare: vi.fn<Fn<'createShare'>>(),
     confirmShare: vi.fn<Fn<'confirmShare'>>(),
     revokeShare: vi.fn<Fn<'revokeShare'>>(async () => {}),
+    dismissShareNotice: vi.fn<Fn<'dismissShareNotice'>>(async () => {}),
     leaveShare: vi.fn<Fn<'leaveShare'>>(async () => {}),
     lookupInvitation: vi.fn<Fn<'lookupInvitation'>>(),
     acceptInvitation: vi.fn<Fn<'acceptInvitation'>>(),
@@ -131,10 +133,17 @@ describe('Share dialog: inviting', () => {
     const life = within(d).getByLabelText('Access ends after') as HTMLSelectElement;
     expect(life.selectedOptions[0]?.textContent).toBe('7 days');
     expect(d.textContent).toContain('If no one accepts, the invitation expires after 7 days.');
+    // By email (the default): access starts at acceptance, and the sign-in
+    // comes before the invitation is sent (ADR-0010 §18).
+    expect(d.textContent).toContain('Starts when they accept.');
+    expect(d.textContent).toContain("You'll confirm it's you before it's sent.");
     expect(d.textContent).not.toContain("You'll confirm it's you again");
     fireEvent.click(type);
     expect(life.selectedOptions[0]?.textContent).toBe('24 hours');
     expect([...life.options].map((o) => o.textContent).at(-1)).toBe('30 days');
+    // By link: access starts at the owner's confirm, signed in again.
+    fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
+    expect(d.textContent).toContain('Starts when you give access.');
     expect(d.textContent).toContain("You'll confirm it's you again when you give access.");
     // Nothing made yet: the dialog is closed, not done.
     // The X and the footer's Close.
@@ -149,7 +158,9 @@ describe('Share dialog: inviting', () => {
     expect((within(d).getByRole('radio', { name: 'Invite by email' }) as HTMLInputElement).checked).toBe(
       true,
     );
-    expect(d.textContent).toContain('They must sign in to Lem with this address.');
+    expect(d.textContent).toContain(
+      'They must sign in to Lem with this address. They get access as soon as they accept.',
+    );
     const invite = within(d).getByRole('button', { name: 'Invite' }) as HTMLButtonElement;
     expect(invite.disabled).toBe(true);
     fireEvent.submit(invite.closest('form') as HTMLFormElement);
@@ -325,13 +336,53 @@ describe('Share dialog: inviting', () => {
     const d = await screen.findByRole('dialog', { name: 'Share "build"' });
     expect(location.search).toBe('');
     expect(d.textContent).toContain('You signed in again.');
-    expect(d.textContent).toContain('Access ends 8 hours after you give it.');
+    // By email there is no later confirm: this warning is the last word
+    // before access (ADR-0010 §18).
+    expect(d.textContent).toContain("They'll be able to run any command as you on laptop");
+    expect(d.textContent).toContain('They get access as soon as they accept, and it ends 8 hours later.');
     fireEvent.click(within(d).getByRole('button', { name: 'Create invitation' }));
     await screen.findByRole('dialog', { name: 'Send this link to bob@example.com' });
     expect(api.createShare).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'terminal.typist', lifetime: 8 * 3600, email: 'bob@example.com' }),
     );
     expect(sessionStorage.getItem('lem-share-draft')).toBeNull();
+  });
+
+  it('Can view by email: the sign-in it asks for comes back to the form, filled in, not to the typing warning', async () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    const refusing = fakeApi({
+      createShare: vi.fn(async () => Promise.reject(refused(401, 'reauth_required'))),
+    });
+    await render(<OpenDialog request={shareDialog()} />, refusing);
+    const d = await screen.findByRole('dialog', { name: 'Share "build"' });
+    fireEvent.change(within(d).getByLabelText('Email'), { target: { value: 'bob@example.com' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Invite' }));
+    await waitFor(() => expect(to).toHaveBeenCalled());
+    expect(JSON.parse(sessionStorage.getItem('lem-share-draft') ?? '{}')).toMatchObject({
+      email: 'bob@example.com',
+      role: 'terminal.viewer',
+    });
+    to.mockRestore();
+    cleanup();
+    history.replaceState(null, '', '/workspace?share=resume');
+    const api = fakeApi({
+      createShare: vi.fn(async () => ({ share: share({ email: 'bob@example.com' }), token: TOKEN })),
+    });
+    await render(<ShareResume />, api);
+    const again = await screen.findByRole('dialog', { name: 'Share "build"' });
+    expect(again.textContent).not.toContain('type in build');
+    expect(within(again).getByTestId('share-resumed').textContent).toBe(
+      'You signed in again. Invite them to go on.',
+    );
+    expect((within(again).getByLabelText('Email') as HTMLInputElement).value).toBe('bob@example.com');
+    fireEvent.click(within(again).getByRole('button', { name: 'Invite' }));
+    const ready = await screen.findByRole('dialog', { name: 'Send this link to bob@example.com' });
+    expect(within(ready).getByTestId('created-next').textContent).toContain(
+      'They get access as soon as they accept',
+    );
+    expect(api.createShare).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'terminal.viewer', email: 'bob@example.com' }),
+    );
   });
 
   it('limit reached: which limit, a way to every invitation, and no second try at once', async () => {
@@ -757,6 +808,49 @@ describe('the invitation page', () => {
     expect(document.body.textContent).toContain(
       "You can type in this terminal. Commands you run act as Alice Martin on laptop. You'll sign in again before you type.",
     );
+  });
+
+  it("an invitation to the user's email: access as soon as they accept, and after Accept, access now", async () => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const addressed = { ...invite, addressed: true };
+    const api = fakeApi({
+      lookupInvitation: vi.fn(async () => addressed),
+      acceptInvitation: vi.fn(async () => ({
+        ...addressed,
+        state: 'active' as const,
+        not_after: Date.now() + 7 * 24 * 3600 * 1000,
+      })),
+    });
+    await render(<InvitationPage />, api, {
+      session: { user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada', email: 'ada@lem.test' } },
+    });
+    await screen.findByRole('button', { name: 'Accept' });
+    expect(document.body.textContent).toContain('7 days, starting when you accept');
+    // What is true: the address it is for. Lem sends no email.
+    expect(document.body.textContent).toContain(
+      'This invitation is for ada@lem.test. If you accept, you get access straight away',
+    );
+    expect(document.body.textContent).not.toContain('sent to your');
+    expect(document.body.textContent).not.toContain("checks it's you");
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(await screen.findByRole('heading', { name: 'You accepted. You have access now.' })).toBeTruthy();
+    expect(screen.getByTestId('accepted-access').textContent).toMatch(
+      /^build opens from Shared with me, until /,
+    );
+  });
+
+  it("an invitation to the user's email that could not be given at once: the owner confirms", async () => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const addressed = { ...invite, addressed: true };
+    const api = fakeApi({
+      lookupInvitation: vi.fn(async () => addressed),
+      acceptInvitation: vi.fn(async () => ({ ...addressed, state: 'accepted' as const })),
+    });
+    await render(<InvitationPage />, api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    expect(
+      await screen.findByRole('heading', { name: "You accepted. Alice Martin needs to confirm it's you." }),
+    ).toBeTruthy();
   });
 
   it('Accept: what happens next, and the link is forgotten', async () => {
@@ -1430,6 +1524,53 @@ describe("the owner's notes and lists", () => {
     expect((await screen.findByTestId('accepted-notice')).textContent).toContain(
       'Bob Smith accepted your invitation to build on laptop (Can type).',
     );
+  });
+
+  it('the Home notice of a share given on acceptance: who joined what, Stop sharing and Dismiss, and the count', async () => {
+    const given = share({
+      state: 'active',
+      grantee_id: 'u_2',
+      grantee_name: 'Bob Smith',
+      role: 'terminal.typist',
+      joined_notice: true,
+      not_after: Date.now() + 86400_000,
+    });
+    const confirmed = shareN(2, { state: 'active', grantee_id: 'u_3', grantee_name: 'Carol' });
+    const api = fakeApi({ owned: [given, confirmed] });
+    const { sharing } = await render(<AcceptedNotice />, api);
+    const notice = await screen.findByTestId('joined-notice');
+    expect(notice.textContent).toContain('Bob Smith joined build on laptop (Can type).');
+    expect(notice.textContent).not.toContain('Carol');
+    expect(waitingBadge(sharing.getSnapshot())).toBe(1);
+    // Read again (a reload, a later visit): still there, as the server keeps it.
+    await act(async () => {
+      await sharing.refresh('owned');
+    });
+    expect(screen.getByTestId('joined-notice').textContent).toContain('Bob Smith joined');
+    // Dismiss: the server is told, and once it no longer reports it, it is gone.
+    api.shares.mockImplementation(async () => ({ shares: [{ ...given, joined_notice: false }, confirmed] }));
+    fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByTestId('joined-notice')).toBeNull());
+    expect(api.dismissShareNotice).toHaveBeenCalledWith(given.id);
+    expect(api.revokeShare).not.toHaveBeenCalled();
+    expect(waitingBadge(sharing.getSnapshot())).toBe(0);
+  });
+
+  it('the Home notice of a share given on acceptance: Stop sharing ends it', async () => {
+    const given = share({
+      state: 'active',
+      grantee_id: 'u_2',
+      grantee_name: 'Bob Smith',
+      joined_notice: true,
+    });
+    const api = fakeApi({ owned: [given] });
+    await render(<AcceptedNotice />, api);
+    const notice = await screen.findByTestId('joined-notice');
+    api.shares.mockImplementation(async () => ({ shares: [{ ...given, state: 'revoked' as const }] }));
+    fireEvent.click(within(notice).getByRole('button', { name: 'Stop sharing' }));
+    await waitFor(() => expect(screen.queryByTestId('joined-notice')).toBeNull());
+    expect(api.revokeShare).toHaveBeenCalledWith(given.id);
+    expect(api.dismissShareNotice).not.toHaveBeenCalled();
   });
 
   it('Settings → Sharing: grouped as Shared with me is, waiting first', async () => {

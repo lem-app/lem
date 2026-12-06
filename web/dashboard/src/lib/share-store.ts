@@ -57,6 +57,9 @@ export interface SharingSnapshot {
 /** What changed in a list, for the user. */
 export type SharingEvent =
   | { kind: 'accepted'; share: ShareItem }
+  /** The owner's invitation by email was accepted, which gave access
+   * (ADR-0010 §18): told, not asked. */
+  | { kind: 'joined'; share: ShareItem }
   | { kind: 'invited'; share: ShareItem }
   | { kind: 'given'; share: ShareItem };
 
@@ -72,6 +75,7 @@ export function sharingEvents(
     const b = was.get(s.id);
     if (kind === 'owned') {
       if (s.state === 'accepted' && b?.state !== 'accepted') out.push({ kind: 'accepted', share: s });
+      else if (s.state === 'active' && b?.state === 'invited') out.push({ kind: 'joined', share: s });
     } else if (s.state === 'invited' && b === undefined) out.push({ kind: 'invited', share: s });
     else if (s.state === 'active' && b !== undefined && b.state !== 'active')
       out.push({ kind: 'given', share: s });
@@ -88,9 +92,17 @@ export function sharedBadge(snap: Pick<SharingSnapshot, 'shared' | 'sharedMore' 
   return invited + given;
 }
 
-/** The Home count: accounts that accepted and wait for the owner. */
+/** The Home count: accounts that accepted and wait for the owner, and
+ * shares given on acceptance the owner has not dismissed. */
 export function waitingBadge(snap: Pick<SharingSnapshot, 'owned'>): number {
-  return snap.owned.state === 'ok' ? snap.owned.value.filter((s) => s.state === 'accepted').length : 0;
+  return snap.owned.state === 'ok'
+    ? snap.owned.value.filter((s) => s.state === 'accepted' || joined(s)).length
+    : 0;
+}
+
+/** An active share given on its acceptance, its notice not dismissed. */
+export function joined(s: ShareItem): boolean {
+  return s.state === 'active' && s.joined_notice === true;
 }
 
 const OFF: SharingSnapshot = {
