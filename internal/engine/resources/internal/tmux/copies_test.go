@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -582,18 +583,30 @@ func TestWatchCopiesGate(t *testing.T) {
 // close fails, and tmux keeps the pipe.
 type failingClose struct {
 	Runner
-	mu    sync.Mutex
-	fails int
+	mu     sync.Mutex
+	fails  int
+	passes bool // the closes run again
 }
 
 func (r *failingClose) Run(ctx context.Context, args ...string) (string, error) {
 	if len(args) == 6 && args[0] == "if-shell" && strings.HasPrefix(args[5], "pipe-pane -t ") {
 		r.mu.Lock()
-		r.fails++
+		passes := r.passes
+		if !passes {
+			r.fails++
+		}
 		r.mu.Unlock()
-		return "", errors.New("tmux if-shell: timed out")
+		if !passes {
+			return "", errors.New("tmux if-shell: timed out")
+		}
 	}
 	return r.Runner.Run(ctx, args...)
+}
+
+func (r *failingClose) pass(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.passes = on
 }
 
 // SECURE: the gate holds at the engine, whatever tmux does with a close:
@@ -1104,5 +1117,350 @@ func TestPaneVisible(t *testing.T) {
 	}
 	if _, err := p.PaneVisible(ctx, "trm_x;kill-server", first); err == nil {
 		t.Fatal("SECURE: a bad terminal ID was accepted")
+	}
+}
+
+// An attachment is told "copy": true only if a copy can come: the tmux
+// version alone is not enough, the FIFO directory must be usable too
+// (none, as with XDG_RUNTIME_DIR unset; a path a pipe's command cannot
+// hold, as a macOS home with a space; a relative one).
+func TestCopiesSupportedNeedsCopyDir(t *testing.T) {
+	s := tmuxtest.Start(t)
+	ctx := context.Background()
+	for _, c := range []struct{ name, dir string }{
+		{"none", ""},
+		{"space", filepath.Join(t.TempDir(), "Application Support", "lem", "copy")},
+		{"relative", "run/lem/copy"},
+	} {
+		p := newProv(t, s)
+		p.cfg.CopyDir = c.dir
+		if p.CopiesSupported(ctx) {
+			t.Errorf("%s (%q): CopiesSupported true, and no copy can come", c.name, c.dir)
+		}
+	}
+	if runtime.GOOS != "darwin" {
+		t.Setenv("XDG_RUNTIME_DIR", "")
+		p := New(Config{Runner: &ExecRunner{Bin: s.Bin, Sock: s.Sock, Env: s.Env()}, Bin: s.Bin, Sock: s.Sock})
+		if p.cfg.CopyDir != "" || p.CopiesSupported(ctx) {
+			t.Errorf("XDG_RUNTIME_DIR unset: copy directory %q, CopiesSupported %v", p.cfg.CopyDir, p.CopiesSupported(ctx))
+		}
+	}
+	if p := newProv(t, s); !p.CopiesSupported(ctx) {
+		t.Fatal("a usable copy directory: CopiesSupported false")
+	}
+}
+
+// failingUnmark is a Runner on which taking an ended pipe's token off its
+// pane fails while fail is set (a tmux command client that hangs).
+type failingUnmark struct {
+	Runner
+	mu    sync.Mutex
+	fail  bool
+	fails int
+}
+
+func (r *failingUnmark) Run(ctx context.Context, args ...string) (string, error) {
+	if len(args) == 6 && args[0] == "if-shell" && strings.HasPrefix(args[4], "#{==:") && strings.HasPrefix(args[5], "set-option -p -u -t ") {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.fail {
+			r.fails++
+			return "", errors.New("tmux if-shell: timed out")
+		}
+	}
+	return r.Runner.Run(ctx, args...)
+}
+
+func (r *failingUnmark) set(fail bool) (fails int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fail = fail
+	return r.fails
+}
+
+// SECURE: the user pipes a pane over the engine's pipe, and taking the
+// engine's token off that pane fails: the token stays live, so no sweep
+// takes the user's pipe (which carries it) for an earlier engine's and
+// closes it; the sweep tries again, and lets the token go once it is off.
+func TestWatchCopiesUnmarkFails(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	fu := &failingUnmark{Runner: p.cfg.Runner, fail: true}
+	p.cfg.Runner = fu
+	p.cfg.CopyInputWindow = 600 * time.Millisecond
+	a := newID()
+	create(t, p, a)
+	pane := s.Must(t, "display-message", "-p", "-t", "=lem-"+a+":", "#{pane_id}")
+	var got copies
+	stop := watch(t, p, a, &got)
+	var tok string
+	if !tmuxtest.Eventually(3*time.Second, func() bool { var pipe bool; pipe, tok = panePipe(t, s, pane); return pipe && tok != "" }) {
+		t.Fatal("no engine pipe")
+	}
+	out := filepath.Join(t.TempDir(), "user.out")
+	s.Must(t, "pipe-pane", "-O", "-t", pane, "cat >>"+out)
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return fu.set(true) > 0 }) {
+		t.Fatal("the token's removal was not tried")
+	}
+	_ = stop()
+	if pipe, now := panePipe(t, s, pane); !pipe || now != tok {
+		t.Fatalf("the user's pipe with the engine's token was to stay: pipe %v, token %q", pipe, now)
+	}
+	if _, _, err := p.Observe(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	userSees := func(marker string) bool {
+		s.Must(t, "send-keys", "-t", pane, "echo "+marker, "Enter")
+		return tmuxtest.Eventually(3*time.Second, func() bool { b, _ := os.ReadFile(out); return strings.Contains(string(b), marker) })
+	}
+	if !userSees("after-a-sweep") {
+		t.Fatal("SECURE: the sweep closed the user's pipe, which still carried a token the engine failed to take off")
+	}
+	if n := p.copyLiveCount(); n != 1 {
+		t.Fatalf("%d live tokens, want the one not yet off its pane", n)
+	}
+	fu.set(false)
+	if _, _, err := p.Observe(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if pipe, now := panePipe(t, s, pane); !pipe || now != "" {
+		t.Fatalf("after the sweep's retry: pipe %v, token %q; want the user's pipe and no token", pipe, now)
+	}
+	if n := p.copyLiveCount(); n != 0 {
+		t.Fatalf("%d live tokens after the token came off", n)
+	}
+	if !userSees("after-the-retry") {
+		t.Fatal("SECURE: the retry closed the user's pipe")
+	}
+}
+
+// The helper process of the copy directory's lock tests: another engine
+// process of the same user, holding the copy directory until its stdin
+// closes, or saying it was refused.
+func TestCopyDirLockHelper(t *testing.T) {
+	dir := os.Getenv("LEM_COPY_LOCK_HELPER")
+	if dir == "" {
+		t.Skip("helper process")
+	}
+	p := New(Config{Runner: &ExecRunner{Bin: "tmux"}, Sock: "/nonexistent/sock", CopyDir: dir})
+	if _, err := p.copyDir(); err != nil {
+		fmt.Println("refused:", err)
+		return
+	}
+	fmt.Println("held")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// SECURE: two engine processes of one user share Lem's tmux server and
+// the copy directory; one runs program copy, and the other leaves it be:
+// it tells its attachments "copy": false, starts no watch, and its sweep
+// neither removes the holder's FIFOs nor closes its pipes. Once the
+// holder's process has ended, the other takes over (and its sweep closes
+// what the ended one left).
+func TestCopyDirOneEngine(t *testing.T) {
+	s := tmuxtest.Start(t)
+	ctx := context.Background()
+	dir := s.CopyDir()
+	got, holderEnd := lockHelper(t, dir)
+	if got != "held" {
+		t.Fatalf("the other engine process: %q", got)
+	}
+	// The holder's live pipe and FIFO, as its watch would have them.
+	p := newProv(t, s)
+	a := newID()
+	create(t, p, a)
+	pane := s.Must(t, "display-message", "-p", "-t", "=lem-"+a+":", "#{pane_id}")
+	const tok = "00112233aabbccdd"
+	fifo := filepath.Join(dir, tok)
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := syscall.Open(fifo, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(hold) }()
+	if got, err := p.cfg.Runner.Run(ctx, copyOpenArgs(pane, fifo, tok)...); err != nil || strings.TrimSpace(got) != tok {
+		t.Fatalf("the holder's pipe: %q %v", got, err)
+	}
+	if p.CopiesSupported(ctx) {
+		t.Fatal("SECURE: a second engine process of the user says copies are supported while another holds the copy directory")
+	}
+	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	err = p.WatchCopies(wctx, a, func(provider.CopyInput) { t.Error("SECURE: a watch started in the second engine process") }, func(string, []byte) {})
+	cancel()
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the second engine process's watch: %v, want it refused at once", err)
+	}
+	if _, _, err := p.Observe(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pipe, now := panePipe(t, s, pane); !pipe || now != tok {
+		t.Fatalf("SECURE: the second engine process's sweep closed the holder's pipe (pipe %v, token %q)", pipe, now)
+	}
+	if _, err := os.Lstat(fifo); err != nil {
+		t.Fatalf("SECURE: the second engine process's sweep removed the holder's FIFO: %v", err)
+	}
+	// The holder ends: the lock goes with its process.
+	holderEnd()
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return p.CopiesSupported(ctx) }) {
+		t.Fatal("the holder ended, and the other engine process did not take over")
+	}
+	if _, _, err := p.Observe(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pipe, now := panePipe(t, s, pane); pipe || now != "" {
+		t.Fatalf("after the take-over, the ended engine's pipe is left: pipe %v, token %q", pipe, now)
+	}
+}
+
+// lockHelper starts TestCopyDirLockHelper on dir in a process of its own:
+// "held" (stop ends it, letting the lock go) or "refused".
+func lockHelper(t *testing.T, dir string) (got string, stop func()) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestCopyDirLockHelper$", "-test.v")
+	cmd.Env = append(os.Environ(), "LEM_COPY_LOCK_HELPER="+dir)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	stop = func() { once.Do(func() { _ = in.Close(); _ = cmd.Wait() }) }
+	t.Cleanup(stop)
+	said := make(chan string, 1)
+	go func() {
+		b := make([]byte, 4096)
+		var acc string
+		for {
+			n, err := out.Read(b)
+			acc += string(b[:n])
+			if strings.Contains(acc, "held") || strings.Contains(acc, "refused") || err != nil {
+				said <- acc
+				_, _ = io.Copy(io.Discard, out)
+				return
+			}
+		}
+	}()
+	select {
+	case acc := <-said:
+		switch {
+		case strings.Contains(acc, "held"):
+			return "held", stop
+		case strings.Contains(acc, "refused"):
+			stop()
+			return "refused", stop
+		}
+		t.Fatalf("the lock helper said %q", acc)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the lock helper said nothing")
+	}
+	return "", stop
+}
+
+// SECURE: the copy directory's lock, with no tmux (so the macOS runner
+// runs it too: flock on a directory): another process holding it refuses
+// this one; its end lets this one take it; and a directory removed and
+// made again under the holder is locked again, so a second process is
+// still refused (the lock on the removed directory's inode would hold
+// nothing).
+func TestSECURECopyLockDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run", "copy")
+	p := New(Config{Runner: &ExecRunner{Bin: "tmux"}, Sock: "/nonexistent/sock", CopyDir: dir})
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, stop := lockHelper(t, dir)
+	if got != "held" {
+		t.Fatalf("the first process: %s", got)
+	}
+	if _, err := p.copyDir(); !errors.Is(err, errCopyDirBusy) {
+		t.Fatalf("SECURE: with another process holding the directory: %v, want it refused", err)
+	}
+	stop()
+	if _, err := p.copyDir(); err != nil {
+		t.Fatalf("the holder ended: %v", err)
+	}
+	if got, _ := lockHelper(t, dir); got != "refused" {
+		t.Fatalf("SECURE: a second process %s the directory this one holds", got)
+	}
+	// Removed and made again under the holder (a new inode).
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.copyDir(); err != nil {
+		t.Fatalf("the directory made again: %v", err)
+	}
+	if got, _ := lockHelper(t, dir); got != "refused" {
+		t.Fatalf("SECURE: after the directory was made again, a second process %s it too", got)
+	}
+}
+
+// SECURE: a reader the engine itself ended (its pipe's close failed) takes
+// its token off the pane all the same: a pipe the user opens there later
+// never carries it, and no sweep closes that pipe for an earlier engine's.
+func TestWatchCopiesUnblockedUnmarks(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	fc := &failingClose{Runner: p.cfg.Runner}
+	p.cfg.Runner = fc
+	const window = 600 * time.Millisecond
+	p.cfg.CopyInputWindow = window
+	a := newID()
+	create(t, p, a)
+	pane := s.Must(t, "display-message", "-p", "-t", "=lem-"+a+":", "#{pane_id}")
+	var got copies
+	stop := watch(t, p, a, &got)
+	defer func() { _ = stop() }()
+	if !tmuxtest.Eventually(3*time.Second, func() bool { pipe, tok := panePipe(t, s, pane); return pipe && tok != "" }) {
+		t.Fatal("no engine pipe")
+	}
+	// The window ends, the close fails, and the engine ends the reader.
+	if !tmuxtest.Eventually(window+3*time.Second, func() bool { return p.copyLiveCount() == 0 }) {
+		t.Fatal("the reader was not ended")
+	}
+	if _, tok := panePipe(t, s, pane); tok != "" {
+		t.Fatalf("SECURE: the token %q stayed on the pane after the engine ended its reader", tok)
+	}
+	fc.pass(true)
+	out := filepath.Join(t.TempDir(), "user.out")
+	s.Must(t, "pipe-pane", "-O", "-t", pane, "cat >>"+out)
+	if _, _, err := p.Observe(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	s.Must(t, "send-keys", "-t", pane, "echo still-the-users", "Enter")
+	if !tmuxtest.Eventually(3*time.Second, func() bool { b, _ := os.ReadFile(out); return strings.Contains(string(b), "still-the-users") }) {
+		t.Fatal("SECURE: the sweep closed the user's pipe")
+	}
+}
+
+// With no usable copy directory the process runs no watch, but an earlier
+// engine's pipe and token are still its sweep's to close and take off.
+func TestSweepWithoutCopyDir(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	p.cfg.CopyDir = ""
+	a := newID()
+	create(t, p, a)
+	pa := "=lem-" + a + ":"
+	pane := s.Must(t, "display-message", "-p", "-t", pa, "#{pane_id}")
+	split := s.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	s.Must(t, "pipe-pane", "-O", "-t", pane, "cat >/dev/null")
+	s.Must(t, "set-option", "-p", "-t", pane, copyMarker, "fedcba9876543210")
+	s.Must(t, "set-option", "-p", "-t", split, copyMarker, "0123456789abcdef")
+	if _, _, err := p.Observe(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if pipe, tok := panePipe(t, s, pane); pipe || tok != "" {
+		t.Fatalf("an earlier engine's pipe left: pipe %v, token %q", pipe, tok)
+	}
+	if _, tok := panePipe(t, s, split); tok != "" {
+		t.Fatalf("a stale token left: %q", tok)
 	}
 }

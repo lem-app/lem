@@ -211,9 +211,11 @@ func copyToken(f string) string {
 // under a running engine is made again: it and its parent, the engine's
 // runtime directory, are made 0700 where missing and refused unless each
 // is a real directory (lstat: no symlink) of the engine's user, the
-// FIFOs' own one 0700 exactly and the parent writable by no one else. The
-// first success in a process empties it: what is there is an earlier
-// engine's. A failure is not kept: the next watch tries again.
+// FIFOs' own one 0700 exactly and the parent writable by no one else. It
+// is then locked for this process (copyLockDir): a second engine process
+// of the same user finds it held and runs no program copy. The first
+// success in a process empties it: what is there is an earlier engine's.
+// A failure is not kept: the next watch tries again.
 func (p *Provider) copyDir() (string, error) {
 	dir := p.cfg.CopyDir
 	if dir == "" {
@@ -230,6 +232,9 @@ func (p *Provider) copyDir() (string, error) {
 	if err := privateDir(dir, 0o077); err != nil {
 		return "", err
 	}
+	if err := copyLockDir(dir); err != nil {
+		return "", err
+	}
 	if !p.copySwept {
 		if ents, err := os.ReadDir(dir); err == nil {
 			for _, e := range ents {
@@ -239,6 +244,81 @@ func (p *Provider) copyDir() (string, error) {
 		p.copySwept = true
 	}
 	return dir, nil
+}
+
+// errCopyDirBusy: another engine process of the user holds the FIFO
+// directory (copyLockDir).
+var errCopyDirBusy = errors.New("tmux: program copy: another engine process of this user holds the copy directory")
+
+// copyLocks are the FIFO directories this process holds, each under an
+// exclusive flock on the directory itself, for the process's life. The
+// lock is the process's, shared by every Provider in it (an engine has
+// one; a test that restarts its engine in one process has several).
+var copyLocks struct {
+	mu   sync.Mutex
+	held map[string]*os.File
+	busy map[string]bool // the last try found it held elsewhere (logged once)
+}
+
+// copyLockDir takes dir's lock for this process unless it has it. Two
+// engine processes of one user (a second `lem engine run` beside the
+// service, say) share Lem's tmux server and this directory: each would
+// take the other's FIFOs and tokens for an earlier engine's, empty the one
+// and close the other. With the lock one of them runs program copy; the
+// other refuses it (its attachments are told "copy": false, its sweep
+// touches nothing), says so once in its log, and takes over at a later try
+// once the holder's process has ended (the kernel lets the lock go with
+// it). A directory made again under the holder (a new inode) is locked
+// again. flock, not a lock file: a file in the directory would be the
+// sweep's to remove, and it would outlive a crash.
+func copyLockDir(dir string) error {
+	copyLocks.mu.Lock()
+	defer copyLocks.mu.Unlock()
+	if f := copyLocks.held[dir]; f != nil {
+		var held, now syscall.Stat_t
+		if syscall.Fstat(int(f.Fd()), &held) == nil && syscall.Lstat(dir, &now) == nil &&
+			held.Dev == now.Dev && held.Ino == now.Ino {
+			return nil
+		}
+		_ = f.Close()
+		delete(copyLocks.held, dir)
+	}
+	// The directory itself, never through a symlink, and checked again on
+	// the descriptor: what is locked is what privateDir checked.
+	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("tmux: copy directory: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), dir)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFDIR ||
+		int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
+		_ = f.Close()
+		return fmt.Errorf("tmux: copy directory %s: not a private directory of the engine's user", dir)
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("tmux: copy directory: lock: %w", err)
+		}
+		if !copyLocks.busy[dir] {
+			if copyLocks.busy == nil {
+				copyLocks.busy = map[string]bool{}
+			}
+			copyLocks.busy[dir] = true
+			log.Printf("tmux: program copy is off in this engine process (pid %d): another engine process of this user holds %s, and runs it for Lem's terminals", os.Getpid(), dir)
+		}
+		return errCopyDirBusy
+	}
+	if copyLocks.busy[dir] {
+		delete(copyLocks.busy, dir)
+		log.Printf("tmux: program copy is on again in this engine process (pid %d): %s is free", os.Getpid(), dir)
+	}
+	if copyLocks.held == nil {
+		copyLocks.held = map[string]*os.File{}
+	}
+	copyLocks.held[dir] = f
+	return nil
 }
 
 // privateDir makes dir 0700 unless it is there, and refuses it unless it
@@ -302,6 +382,41 @@ func (p *Provider) copyUnregister(cp *copyPipe) {
 	}
 }
 
+// copyUnmarkLater: the token of cp's ended pipe could not be taken off
+// its pane (the command failed: a tmux client that hung, a server that
+// ran it late). It stays live, so that no sweep takes a pipe the user
+// opened there since for an earlier engine's and closes it; the sweep
+// tries again (sweepCopies) until the token is off or the pane is gone.
+func (p *Provider) copyUnmarkLater(cp *copyPipe) {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	if p.copyUnmark == nil {
+		p.copyUnmark = map[string]*copyPipe{}
+	}
+	p.copyUnmark[cp.token] = cp
+}
+
+// copyUnmarkPending is a copy of the tokens copyUnmarkLater holds.
+func (p *Provider) copyUnmarkPending() []*copyPipe {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	cps := make([]*copyPipe, 0, len(p.copyUnmark))
+	for _, cp := range p.copyUnmark {
+		cps = append(cps, cp)
+	}
+	return cps
+}
+
+// copyUnmarked lets cp's token go: off its pane, or the pane gone.
+func (p *Provider) copyUnmarked(cp *copyPipe) {
+	p.copyMu.Lock()
+	if p.copyUnmark[cp.token] == cp {
+		delete(p.copyUnmark, cp.token)
+	}
+	p.copyMu.Unlock()
+	p.copyUnregister(cp)
+}
+
 // copyIsLive reports whether a live watch of this engine holds token.
 func (p *Provider) copyIsLive(token string) bool {
 	p.copyMu.Lock()
@@ -349,7 +464,41 @@ func (p *Provider) copyBackedOff(pane string) bool {
 // before the pipes (v0.1.5, v0.1.6) left can still crash tmux before 3.7,
 // and the engine never detaches one (that is a crash path itself); only a
 // restart of lem-tmux.service ends it.
+//
+// A process that finds the FIFO directory held by another (copyLockDir)
+// does not sweep: that one's live tokens are not in copyLive. One with no
+// usable directory sweeps the panes, not the directory.
+// Before the rest, the tokens whose removal failed when their pipe ended
+// are tried again (copyUnmarkLater): each is let go once it is off its
+// pane, or the pane is gone.
 func (p *Provider) sweepCopies(ctx context.Context, panes []Pane) {
+	// Only a directory held elsewhere stops the sweep: with none, or one
+	// that is not usable, this process runs no watch, and an earlier
+	// engine's tokens and pipes are still its to take off and close.
+	_, err := p.copyDir()
+	if errors.Is(err, errCopyDirBusy) {
+		p.checkControlClients(ctx)
+		return
+	}
+	owned := err == nil
+	if pending := p.copyUnmarkPending(); len(pending) > 0 {
+		there := make(map[string]bool, len(panes))
+		for _, pn := range panes {
+			there[pn.ID] = true
+		}
+		for _, cp := range pending {
+			if !there[cp.pane] {
+				p.copyUnmarked(cp)
+				continue
+			}
+			cctx, cancel := context.WithTimeout(ctx, copyCmdWait)
+			_, err := p.cfg.Runner.Run(cctx, copyUnmarkArgs(cp.pane, cp.token)...)
+			cancel()
+			if err == nil {
+				p.copyUnmarked(cp)
+			}
+		}
+	}
 	for _, pn := range panes {
 		if pn.CopyToken == "" || p.copyIsLive(pn.CopyToken) {
 			continue
@@ -362,7 +511,7 @@ func (p *Provider) sweepCopies(ctx context.Context, panes []Pane) {
 		_, _ = p.cfg.Runner.Run(cctx, args...)
 		cancel()
 	}
-	if dir := p.cfg.CopyDir; dir != "" {
+	if dir := p.cfg.CopyDir; owned {
 		if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
 			if ents, err := os.ReadDir(dir); err == nil {
 				for _, e := range ents {
@@ -373,6 +522,11 @@ func (p *Provider) sweepCopies(ctx context.Context, panes []Pane) {
 			}
 		}
 	}
+	p.checkControlClients(ctx)
+}
+
+// checkControlClients logs the control-mode clients once per process.
+func (p *Provider) checkControlClients(ctx context.Context) {
 	p.mu.Lock()
 	checked := p.ctlChecked
 	p.ctlChecked = true
@@ -416,12 +570,17 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
-	if !p.CopiesSupported(ctx) {
+	if !p.copiesVersionSupported(ctx) {
 		return provider.ErrCopiesUnsupported
 	}
+	// The directory again, as it may have gone since the attachment's
+	// CopiesSupported: a failure ends this watch and the Manager starts
+	// another later (one held by another engine process is retried too).
 	dir, err := p.copyDir()
 	if err != nil {
-		p.copyLog(err)
+		if !errors.Is(err, errCopyDirBusy) { // that one is logged once
+			p.copyLog(err)
+		}
 		return err
 	}
 	// A terminal that is gone ends the watch at once (it reads nothing
@@ -789,13 +948,26 @@ func (w *pipeWatch) ended(cp *copyPipe) {
 	cp.mu.Lock()
 	unblocked, closing, closed := cp.unblocked, cp.closing, cp.closed
 	cp.mu.Unlock()
-	if !unblocked && !closed {
-		if _, err := w.run(copyUnmarkArgs(cp.pane, cp.token)...); err == nil && !closing {
+	// The token comes off unless the engine's own close took it, also for
+	// a reader the engine ended (unblocked: its close did not happen, or
+	// its open never did): only the token, never the pipe, so that a pipe
+	// the user opens there later never carries it.
+	later := false
+	if !closed {
+		_, err := w.run(copyUnmarkArgs(cp.pane, cp.token)...)
+		switch {
+		case err != nil:
+			later = true // the token stays live until it is off the pane
+		case !closing && !unblocked:
 			w.p.copyBackOff(cp.pane)
 		}
 	}
 	_ = os.Remove(cp.fifo)
-	w.p.copyUnregister(cp)
+	if later {
+		w.p.copyUnmarkLater(cp)
+	} else {
+		w.p.copyUnregister(cp)
+	}
 	w.mu.Lock()
 	delete(w.alive, cp)
 	w.mu.Unlock()
@@ -971,10 +1143,28 @@ func paneID(b []byte) (string, []byte, bool) {
 
 // CopiesSupported implements provider.TerminalCopies: false on a tmux
 // older than 3.2 (pipe-pane, pane options and the formats the watch's
-// commands use are older, but 3.2a to 3.8 are the versions measured). The
-// version is read once per process, as Capabilities reads it (a failure
-// is not kept). A version it cannot read (a build from source) is tried.
+// commands use are older, but 3.2a to 3.8 are the versions measured), and
+// false while the FIFO directory is not usable by this process (copyDir:
+// none, as with XDG_RUNTIME_DIR unset; a path a pipe's command cannot hold,
+// as a macOS home with a space; not the engine user's; or held by another
+// engine process), so that an attachment is not told "copy": true when no
+// copy can come. The version is read once per process, as Capabilities
+// reads it (a failure is not kept). A version it cannot read (a build
+// from source) is tried. The directory is checked at each call.
 func (p *Provider) CopiesSupported(ctx context.Context) bool {
+	if !p.copiesVersionSupported(ctx) {
+		return false
+	}
+	if _, err := p.copyDir(); err != nil {
+		if !errors.Is(err, errCopyDirBusy) { // that one is logged once
+			p.copyLog(err)
+		}
+		return false
+	}
+	return true
+}
+
+func (p *Provider) copiesVersionSupported(ctx context.Context) bool {
 	p.mu.Lock()
 	v := p.version
 	p.mu.Unlock()
