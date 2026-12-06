@@ -1018,8 +1018,8 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	default:
 	}
 	// The owner's presence drops bob and keeps dave, and her terminal says
-	// he left. (Its line is coalesced, at most one per 2 s; joins past three
-	// are counted, a departure never is.)
+	// he left. (Its line is coalesced, at most one per 2 s, and is per
+	// person, departures first.)
 	Eventually(t, 10*time.Second, "the owner's presence without bob on TC", func() bool {
 		_, p := as(t, w.owner).Presence(w.a, "")
 		dave := false

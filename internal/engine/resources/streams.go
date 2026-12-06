@@ -265,7 +265,7 @@ func (m *Manager) cappedLocked(id string, who presence) bool {
 // reflected in the inventory, with who attached and how (presence,
 // ADR-0010 §7.3); Close waits for every release. A guest's attach and
 // release are also shown in the session itself, as a tmux message line
-// (announce, coalesced).
+// (announceLocked, per person, coalesced).
 func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	return func() (func(), string) {
 		// The closed check and attWG.Add share the lock under which Close
@@ -291,6 +291,7 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 			m.who[id] = map[uint64]presence{}
 		}
 		m.who[id][key] = who
+		m.announceLocked(id, who, true)
 		m.attMu.Unlock()
 		// A guest who can type pauses the terminal's program copy until
 		// the last one detaches (pauseCopies): before this attachment
@@ -298,9 +299,8 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		typist := who.guest && who.mode == string(provider.AttachControl)
 		first := typist && m.pauseCopies(id)
 		m.touchAttached(id, true)
-		m.announce(id, who, true)
 		if n, ok := m.terminals.(provider.TerminalNotifier); first && ok {
-			m.note(id, n, noteEvent{who: copyPausedText, text: copyPausedText})
+			m.notice(id, n, copyPausedText)
 		}
 		return func() {
 			defer m.attWG.Done()
@@ -318,9 +318,9 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 			if len(m.who[id]) == 0 {
 				delete(m.who, id)
 			}
+			m.announceLocked(id, who, false)
 			m.attMu.Unlock()
 			m.touchAttached(id, false)
-			m.announce(id, who, false)
 		}, ""
 	}
 }
