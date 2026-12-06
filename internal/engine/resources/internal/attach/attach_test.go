@@ -210,8 +210,9 @@ func TestSECURENoInputOnceCloseHasStarted(t *testing.T) {
 
 // HoldInput (tmux before 3.3, which discards its terminal's unread input
 // as it starts): input written before the client's first output waits for
-// it. The client here reads and discards its input for 0.3 s, as tmux
-// 3.2a's tcflush does, then prints, then records its input; the keys are
+// it. The client here reads and discards its input until none comes for
+// 0.3 s (a read timeout, stty time 3), as tmux 3.2a's tcflush discards
+// it, then prints, then records its input; the keys are
 // written at once. Without the hold they go to the discarding reader.
 // Without HoldInput, nothing waits: the same keys are discarded.
 func TestHoldInput(t *testing.T) {
@@ -219,7 +220,7 @@ func TestHoldInput(t *testing.T) {
 		in := filepath.Join(t.TempDir(), "in")
 		var n atomic.Int32
 		cmd := provider.AttachCommand{
-			Argv: []string{"/bin/sh", "-c", `timeout --foreground 0.3 cat >/dev/null; printf READY; exec cat >"$0"`, in},
+			Argv: []string{"/bin/sh", "-c", `stty min 0 time 3; cat >/dev/null; stty min 1 time 0; printf READY; exec cat >"$0"`, in},
 			Env:  []string{"PATH=" + os.Getenv("PATH")}, Raw: true, HoldInput: hold,
 		}
 		s, err := Open(cmd, 80, 24, slot(&n))
