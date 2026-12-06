@@ -76,8 +76,10 @@ Overview (what needs attention, the numbers), Users and one user, Machines and o
 Enrollments, Sign-ups (the allowlist and refused sign-ins), Relay (this month's usage, per user,
 against `LEM_ADMIN_RELAY_BUDGET`, in bytes, never money), the Audit log and System (versions, the
 configuration that is not secret, the permit-signing keys' ids and states, the database).
-Lists show ids, never emails or names; an email or name appears only on a user's own page and in
-one allowlist row you reveal.
+The Users list shows emails, by the operator's decision of 2026-12-06: each user's email beside
+the id, and its search matches a part of an address (the address never goes in the page's URL).
+Other lists show ids only. Elsewhere an email appears only on a user's own page and in one
+allowlist row you reveal; a name only on the user's own page.
 
 Never shown: session cookies, enrollment codes and challenges, continuity tokens, permits, the
 TURN secret and relay credentials, the meter's key, OIDC client secrets, the permit-signing private

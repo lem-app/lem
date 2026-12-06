@@ -264,11 +264,12 @@ func (r *Reader) Versions(ctx context.Context) ([]adminview.VersionCount, error)
 
 // ---- users ------------------------------------------------------------------
 
-// Users lists users (no email or name) and counts those q selects.
+// Users lists users (with their email, never their name) and counts those q
+// selects. q.Email matches a part of the address, case-insensitively.
 func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.UserRow, int, error) {
 	q.Offset, q.Limit = clampPage(q.Offset, q.Limit)
 	where := ` FROM users u WHERE (?1 = '' OR substr(u.id, 1, length(?1)) = ?1) AND (?2 = '' OR u.status = ?2)
-		AND (?3 = '' OR lower(u.email) = ?3)`
+		AND (?3 = '' OR instr(lower(u.email), ?3) > 0)`
 	args := []any{q.IDPrefix, q.Status, q.Email}
 	var total int
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*)`+where, args...).Scan(&total); err != nil {
@@ -279,7 +280,7 @@ func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.
 		order = "u.created_at"
 	}
 	now := unix(q.Now)
-	rows, err := r.db.QueryContext(ctx, `SELECT u.id, u.issuer, u.status, u.plan, u.created_at,
+	rows, err := r.db.QueryContext(ctx, `SELECT u.id, u.email, u.issuer, u.status, u.plan, u.created_at,
 		(SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen,
 		(SELECT count(*) FROM machines m WHERE m.owner_user_id = u.id AND m.status = 'active'),
 		(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.idle_expires_at > ?4
@@ -296,7 +297,7 @@ func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.
 		var u adminview.UserRow
 		var created int64
 		var seen sql.NullInt64
-		if err := rows.Scan(&u.ID, &u.Issuer, &u.Status, &u.Plan, &created, &seen, &u.Machines, &u.SessionsLive,
+		if err := rows.Scan(&u.ID, &u.Email, &u.Issuer, &u.Status, &u.Plan, &created, &seen, &u.Machines, &u.SessionsLive,
 			&u.RelayMonthBytes); err != nil {
 			return nil, 0, err
 		}

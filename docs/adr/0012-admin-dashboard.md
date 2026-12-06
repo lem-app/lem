@@ -21,6 +21,11 @@ is not a GET. The API reads through a **read-only database handle**, and records
 `admin.viewed` audit event. The UI is a **second Vite entry in `web/dashboard`**, built to its own
 directory and served only by the admin listener.
 
+*Amended 2026-12-06:* the Users list shows emails, by the operator's decision of 2026-12-06: each
+user's email beside the id, and its search matches a part of an address. Other lists show ids
+only; a name stays on the User page only. A view of the list is still one `admin.viewed` event
+(`users`, or `user_search` when an email is searched for), and no email reaches the audit (§6).
+
 ## 2. The listener and the front door
 
 ### 2.1 A Unix socket, not a port
@@ -185,7 +190,7 @@ time, whatever the browser does. The server's own pool and writes are untouched.
 | A handler bug that writes | read-only handle, `Source` without writes | Go `SECURE:` (a write through the reader fails; every non-GET 405) |
 | The admin pages starving users | 3 s, row caps, two connections | Go: limit caps, timeout |
 | Secrets on a page | queries never select them; a test seeds every secret and greps every response | Go `SECURE:` |
-| Personal data spread | emails and names on the User page and one revealed row only; aliases on the User and Machine pages only; every address as its /24 or /48 | Go `SECURE:` (seeded emails, names, aliases and addresses absent where not allowed) |
+| Personal data spread | the Users list shows emails, by the operator's decision of 2026-12-06; other lists show ids only; an email otherwise on the User page and one revealed row only, a name on the User page only; aliases on the User and Machine pages only; every address as its /24 or /48 | Go `SECURE:` (seeded emails, names, aliases and addresses absent where not allowed; an email planted in any other list, or a name in the Users list, is caught) |
 | Views not accounted for | `admin.viewed`, de-duplicated, hidden by default in the log; a view that cannot be recorded is not served | Go `SECURE:` |
 | A process of the operator's own user on the laptop | **accepted residual risk** (§2.3): it can read the SSH key | — |
 | A compromised control container | out of scope: it holds the database already | — |
