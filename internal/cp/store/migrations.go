@@ -448,6 +448,14 @@ CREATE INDEX audit_events_grant ON audit_events (grant_id, id) WHERE grant_id IS
 -- never pruned, whatever its age, until the hold is lifted.
 ALTER TABLE reports ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1));
 `},
+	{15, "shares: the owner's session an email invitation was made in", `
+-- ADR-0010 §18 (2026-12-06): an invitation addressed to an email gives
+-- access when its invitee accepts it, under the owner's session that made
+-- it (signed in again just before), and only while that session is live.
+-- NULL for a link-only invitation, and scrubbed with the address.
+ALTER TABLE shares ADD COLUMN invite_sid TEXT
+	CHECK (invite_sid IS NULL OR (invite_email IS NOT NULL AND length(invite_sid) BETWEEN 1 AND 128));
+`},
 }
 
 func checksum(m migration) []byte {

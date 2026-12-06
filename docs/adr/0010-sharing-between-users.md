@@ -482,7 +482,7 @@ dynamically [P22]. Lem's 60-second permits plus targeted revocation of live conn
 | The CP (code, permit key plus channel) | Everything the owner can, as today, including `share.grant` | More than today: sharing adds no power | Audit; LATER owner-signed grants (§6.1) |
 | The CP database only (write, no code) | Create or alter `shares` rows; deny service | **Grant access**: the engine has no such grant; resurrect a revoked grant (reconciliation) | §6.1, S-03, S-15 |
 | A grantee's browser | Use the grantee's shares until revoked or expired: read a viewed screen; type, for "Can type" | Reach any other resource, the owner's dashboard or other users; re-share | Per-resource origin (ADR-0003); permit `cnf`; no re-share; expiry; presence |
-| A grantee's account | The same, plus accept invitations addressed to the grantee | Activate an invitation (the owner confirms); see the owner's other resources | Confirm step; grantee re-authentication for "Can type" (below); presence; expiry |
+| A grantee's account | The same, plus accept invitations addressed to the grantee, which since §18 (2026-12-06) gives the access the owner invited that address to | Activate an invitation by link (the owner confirms); see the owner's other resources | Confirm step (links); the bound address (§18); grantee re-authentication for "Can type" (below); presence; expiry |
 | The owner's account | Share everything to an attacker's account: **persistence** that survives the owner's "sign out everywhere" | Do it unseen: notices on every session, the sharing list, engine-reported grants | Re-authentication to confirm; a notice per share (ADR-0007 §3.4 pattern); sign out everywhere offers to stop recent shares (§8.3); LATER engine-local `lem share list|revoke` |
 | A malicious owner, against the grantee | Serve hostile terminal output (escape sequences, OSC 8 links, OSC 52 clipboard writes); serve a hostile app (§7.4); send unwanted invitations | Run code in the grantee's dashboard origin; reach the grantee's machines | xterm on its own origin (ADR-0003); OSC 52 off for shared terminals unless the grantee allows it (§7.3); frames on `lemhost.app` (§7.4); block, report, limits (§9) |
 | A malicious "Can type" grantee, against the owner | Anything the owner's OS account can do on that machine | Reach the owner's other machines or dashboard (except by stealing secrets stored on that machine) | Honest consent copy; default 24 h; presence; LATER per-guest container |
@@ -814,6 +814,9 @@ The owner accepted every recommendation as written. Recorded with each:
    defeats forwarded invitations and email pitfalls, keeps the owner present at the one moment
    access is granted (the future owner-signed grant needs that), and costs a click. Revisit
    auto-activation for email-bound app shares once email exists.
+   *Amended 2026-12-06 (§18):* an invitation bound to an email gives access when its invitee
+   accepts it; the owner's yes is the fresh sign-in to make it. A link invitation keeps the
+   confirm.
 2. **Default and maximum expiry:** §8.2. "Can type" 24 h (max 30 days), view and app 7 days (max
    90 days), no "never".
 3. **App sharing before frames leave `lem.gg`: no.** The second registrable domain is
@@ -1362,6 +1365,59 @@ readings, the code takes the stricter one; each is listed here. The API for the 
       mode, §16 item 19;
     - admin share counts per user on the admin pages (needs the admin API and its pages);
     - an end-to-end probe with a third user for the flows above, then the dashboard screens.
+
+## 18. An invitation by email gives access on acceptance (owner decision, 2026-12-06)
+
+**Decision.** When the owner invites by email, the invitee's acceptance makes the share active,
+with no confirm by the owner. A link invitation keeps the confirm exactly as before. This
+supersedes §14 item 1 for invitations bound to an address, and §8.1's confirm step for them.
+
+1. **Who may accept.** Unchanged (§5.3, `invitationProof` in `internal/cp/store/shares.go`): a
+   signed-in account, not the owner, whose email is verified at a provider marked
+   `email_verified_trusted`, and equal to the bound address after `NormalizeEmail` (lower case;
+   whitespace refused). Case is the same address; a `+tag`, a look-alike character, a trailing
+   dot or space is another one and is refused (`invitation_mismatch` with the link, `not_found`
+   by ID). An unverified email, or one from an untrusted provider, is refused. Two accounts at
+   two trusted providers with the same verified address are two Lem users who may each accept:
+   the first wins, the other gets the spent invitation's `not_found`, and the owner sees the
+   provider beside the name.
+2. **The owner's yes moves to the invitation.** Making any invitation by email (Can view or Can
+   type) needs the owner's fresh step-up (the confirm's rule, `h.fresh`, ADR-0007 §3.3), and the
+   dialog shows "Can type"'s warning (§7.1) before it is sent. The invitation records the
+   owner's session it was made in (`shares.invite_sid`, migration 15; NULL for a link,
+   scrubbed with the address).
+3. **Access on acceptance runs the confirm's path.** After a successful acceptance the control
+   plane runs the same activation as the confirm (`activate` in `internal/cp/live/sharesapi.go`):
+   the grantee still active, the owner's MachineOperate, the active-share limit, then
+   `grantShare` with its #207 protections (the in-flight mark, the re-read under it, the limit
+   counted in the activation's transaction, Stop sharing decided by the current state). The
+   `share.grant` permit is minted as the owner under the session that made the invitation, and
+   only while that session is live: the signer's checks (§6.2) are unchanged. Audit records the
+   activation with the owner as actor and that session's ID.
+4. **Fallback.** If access cannot be given at acceptance (the owner signed out of that session
+   or everywhere, the engine offline or refusing, a limit reached, the machine gone), the
+   acceptance stands and the share waits in `accepted` for the owner's confirm, as every share
+   did before. Nothing retries by itself. An invitation cancelled or expired before acceptance
+   never becomes active.
+5. **What the owner sees.** The share shows active, with who accepted and their provider; a
+   note says they accepted and have access; the join line on the terminal and Stop sharing work
+   as for any share. The risk box for a new or email-less account (§8.3) is no longer shown
+   before access for such a share, because there is no confirm; the address binding and the
+   invite-time warning take its place. That is the trade-off the owner chose.
+6. **Trust (§6.6).** A stolen grantee account can now gain access it was invited to without the
+   owner seeing it first; the owner can stop it at once. The row "the CP database only cannot
+   grant access" was already weaker than stated: sessions are stored as unsalted SHA-256 token
+   hashes (`internal/cp/token/token.go`), so a database writer can mint a live owner session and
+   ask for a grant; §18 adds no new path, since the grant still needs a live owner session.
+   Owner-signed grants (§6.1, LATER) would need the owner's browser to sign at invitation time
+   for an email share, a grant bounded by the address rather than by an account: a cost to
+   weigh when they are built.
+7. **Wire.** `share_item` gains `addressed` (either side: the invitation was bound to an
+   address, so acceptance gives access); `share.create.request` answers 401 `reauth_required`
+   for any invitation with an `email`. The engine is unchanged.
+8. **Tests.** `internal/cp/live/sharing_email_test.go` (each control planted and seen to fail
+   without it), `internal/cp/store/shares_invite_sid_test.go`,
+   `internal/cp/auth/session_principal_test.go`, and the probe's `email-access` step.
 
 ## Appendix A. Sources (read 2026-12-04)
 

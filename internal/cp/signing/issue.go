@@ -64,8 +64,10 @@ var (
 		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
 		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
 		// The owner's confirmation of a share (ADR-0010 §6.2): minted by
-		// the control plane itself after a fresh re-authentication, never
-		// from a document a page sent (live.grantShare).
+		// the control plane itself after a fresh re-authentication (the
+		// confirm's, or the email invitation's whose acceptance gives
+		// access under the session that made it, §18), never from a
+		// document a page sent (live.grantShare).
 		protocol.ActShareGrant: true,
 	}
 )

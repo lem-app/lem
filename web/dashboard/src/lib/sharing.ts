@@ -191,10 +191,13 @@ export function dayText(ms: number, now: number = Date.now()): string {
   });
 }
 
-/** The expiry hint under the form's "Access ends after". */
-export function expiryHint(role: TerminalRole): string {
-  const base =
-    'Starts when you give access. You can stop sharing at any time. If no one accepts, the invitation expires after 7 days.';
+/** The expiry hint under the form's "Access ends after". An invitation by
+ * email gives access when it is accepted, and the sign-in it needs comes
+ * before it is made (ADR-0010 §18); a link waits for the owner's confirm. */
+export function expiryHint(role: TerminalRole, byEmail = false): string {
+  const tail = 'You can stop sharing at any time. If no one accepts, the invitation expires after 7 days.';
+  if (byEmail) return `Starts when they accept. ${tail} You'll confirm it's you before it's sent.`;
+  const base = `Starts when you give access. ${tail}`;
   return role === 'terminal.typist' ? `${base} You'll confirm it's you again when you give access.` : base;
 }
 
@@ -449,7 +452,8 @@ export const REPORT_REASONS = [
 ] as const;
 
 /** A share being made, kept in this tab across the sign-in a "Can type"
- * invitation needs (never in the URL: the return path reaches server logs). */
+ * invitation, or one by email, needs (never in the URL: the return path
+ * reaches server logs). */
 export interface ShareDraft {
   machineId: string;
   terminalId: string;

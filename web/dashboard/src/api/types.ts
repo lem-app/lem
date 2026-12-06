@@ -312,12 +312,15 @@ export interface ShareItem {
   resource_label?: string;
   role: ShareRole;
   state: ShareState;
-  /** Seconds the grant lives once the owner confirms it. */
+  /** Seconds the grant lives once given. */
   lifetime: number;
   created_at: number;
   invite_expires_at: number;
   /** The address an invitation is bound to (the owner's view only). */
   email?: string;
+  /** The invitation was bound to an address (either side): accepting it
+   * gives access, with no confirm by the owner (ADR-0010 §18). */
+  addressed?: boolean;
   owner_id: string;
   owner_name: string;
   owner_email?: string;

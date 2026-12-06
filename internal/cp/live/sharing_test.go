@@ -712,7 +712,8 @@ func TestInvitationEmailBinding(t *testing.T) {
 	if len(shared.Shares) != 1 || shared.Shares[0].ID != bound.ID {
 		t.Fatalf("Bob's invitations %+v", shared.Shares)
 	}
-	if r := invitation(w.bob, "accept", "", bound.ID); r.Status != http.StatusOK {
+	// Addressed to his verified email: accepting gives access (ADR-0010 §18).
+	if r, _, _ := w.acceptWith(w.bob, "", bound.ID, succeeded); r.Status != http.StatusOK {
 		t.Fatalf("accept by ID: %d %s", r.Status, r.Body)
 	}
 	_ = other
@@ -769,8 +770,9 @@ func TestInvitationTokenLimits(t *testing.T) {
 
 // ---- S-10, S-11 -----------------------------------------------------------------
 
-// S-10. SECURE: "Can type" invitations and every confirmation need a
-// fresh re-authentication (reauth_required), and a confirmation from a
+// S-10. SECURE: "Can type" invitations (and every invitation addressed to
+// an email: TestEmailInvitationNeedsAFreshSignIn) and every confirmation
+// need a fresh re-authentication (reauth_required), and a confirmation from a
 // page built for another user is user_mismatch; after a step-up it goes
 // through.
 func TestShareStepUp(t *testing.T) {

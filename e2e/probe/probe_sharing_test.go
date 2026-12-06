@@ -75,6 +75,7 @@ type shareWorld struct {
 	daveSig, erinSig       *Signal
 	a, b                   string // machine IDs
 	t1, t2, tc, tt, te, tb string // terminals (see newShareWorld)
+	tm                     string
 	ghostMachine           string
 	erinRefusals           int
 
@@ -132,6 +133,7 @@ func TestSharing(t *testing.T) {
 	w.run(t, "expiry-start", w.expiryStart)
 	w.run(t, "strangers", w.strangers)
 	w.run(t, "accept-confirm", w.acceptConfirm)
+	w.run(t, "email-access", w.emailAccess)
 	w.run(t, "view", w.viewOnly)
 	w.run(t, "viewer-alone", w.viewerAlone)
 	w.run(t, "reach", w.reach)
@@ -165,19 +167,21 @@ func newShareWorld(t *testing.T) *shareWorld {
 	w.daveSig, w.erinSig = w.dave.Signal(), w.erin.Signal()
 	// T1 is shared with bob to view; T2, beside it, never; TC for the caps
 	// and the owner's revocation; TT to type; TE expires; TB is on machine
-	// b, whose engine is offline when its share is revoked.
+	// b, whose engine is offline when its share is revoked; TM is shared by
+	// email, given when bob accepts.
 	for _, x := range []struct {
 		id      *string
 		machine string
 		label   string
 	}{{&w.t1, w.a, "shared"}, {&w.t2, w.a, "private"}, {&w.tc, w.a, "caps"}, {&w.tt, w.a, "typed"},
-		{&w.te, w.a, "expires"}, {&w.tb, w.b, "offline"}} {
+		{&w.te, w.a, "expires"}, {&w.tb, w.b, "offline"}, {&w.tm, w.a, "mailed"}} {
 		*x.id = createTerminal(t, w.ownerSig, x.machine, "share-"+x.label)
 	}
 	return w
 }
 
-// stepUp re-authenticates the owner (confirm and "Can type" need it).
+// stepUp re-authenticates the owner (confirm, "Can type", and an
+// invitation by email need it).
 func (w *shareWorld) stepUp(t *testing.T) {
 	t.Helper()
 	as(t, w.owner).StepUp()
@@ -196,12 +200,29 @@ func (w *shareWorld) invite(t *testing.T, machine, resource, role, email string,
 	return c.Share, c.Token
 }
 
-// accept is b's acceptance, which must succeed.
+// accept is b's acceptance of an invitation by link, which must succeed and
+// wait for the owner's confirm.
 func accept(t *testing.T, b *Browser, req wire.InvitationRequest) wire.ShareView {
 	t.Helper()
+	return acceptAs(t, b, req, "accepted")
+}
+
+// acceptGiven is b's acceptance of an invitation to b's email, which must
+// give access at once (ADR-0010 §18).
+func acceptGiven(t *testing.T, b *Browser, req wire.InvitationRequest) wire.ShareView {
+	t.Helper()
+	s := acceptAs(t, b, req, "active")
+	if s.NotAfter == nil {
+		t.Fatalf("accept: active with no not_after: %+v", s)
+	}
+	return s
+}
+
+func acceptAs(t *testing.T, b *Browser, req wire.InvitationRequest, want string) wire.ShareView {
+	t.Helper()
 	st, code, s := as(t, b).Invitation("accept", req)
-	if st != http.StatusOK || s.State != "accepted" {
-		t.Fatalf("accept: %d %s %+v", st, code, s)
+	if st != http.StatusOK || s.State != want {
+		t.Fatalf("accept: %d %s %+v, want %s", st, code, s, want)
 	}
 	return s
 }
@@ -344,11 +365,14 @@ func (w *shareWorld) expiryStart(t *testing.T) {
 
 // strangers: an invitation bound to bob's address is refused to dave
 // (verified, another address) and to erin (bob's address, unverified) at
-// every step, and none of it changes the invitation.
+// every step, and none of it changes the invitation: an invitation by email
+// gives access when accepted (ADR-0010 §18), only ever to its address.
+// (accept-confirm then checks that the engine was sent no grant of T1.)
 func (w *shareWorld) strangers(t *testing.T) {
+	w.stepUp(t) // an invitation by email needs a fresh sign-in
 	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "bob@lem.test", 0)
 	ghost := otherID(t, s.ID)
-	if got, ok := Find(as(t, w.owner).Shares(), s.ID); !ok || got.Email != "bob@lem.test" {
+	if got, ok := Find(as(t, w.owner).Shares(), s.ID); !ok || got.Email != "bob@lem.test" || !got.Addressed {
 		t.Fatalf("the owner's list: %+v", got)
 	}
 	if got, ok := Find(as(t, w.bob).Shared(), s.ID); !ok || got.State != "invited" || got.Email != "" {
@@ -390,18 +414,20 @@ func (w *shareWorld) strangers(t *testing.T) {
 	}
 }
 
-// accept-confirm: bob accepts an invitation addressed to him; nothing is
-// granted until the owner confirms, with a fresh step-up, from her own
-// page; then the engine holds the grant.
+// accept-confirm: bob accepts an invitation by link; nothing is granted
+// until the owner confirms, with a fresh step-up, from her own page; then
+// the engine holds the grant.
 func (w *shareWorld) acceptConfirm(t *testing.T) {
-	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "bob@lem.test", 0)
+	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "", 0)
 	ghost := otherID(t, s.ID)
 	st, code, look := as(t, w.bob).Invitation("lookup", wire.InvitationRequest{Token: tok})
 	if st != http.StatusOK || look.OwnerName != "Alice" || look.OwnerEmail != "alice@lem.test" || look.Role != RoleViewer ||
-		look.Resource != w.t1 || look.MachineAlias == "" || look.Email != "" {
+		look.Resource != w.t1 || look.MachineAlias == "" || look.Email != "" || look.Addressed {
 		t.Fatalf("bob's lookup: %d %s %+v", st, code, look)
 	}
-	accept(t, w.bob, wire.InvitationRequest{ShareID: s.ID})
+	// SECURE (ADR-0010 §18): a link never gives access by itself; the
+	// acceptance waits for the owner.
+	accept(t, w.bob, wire.InvitationRequest{Token: tok})
 	if st, code, _ := as(t, w.dave).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusNotFound {
 		t.Errorf("SECURE: dave with the link bob already used: %d %s", st, code)
 	}
@@ -500,6 +526,106 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 	if now, _ := Find(as(t, w.owner).Shares(), s.ID); now.State != "active" || now.GranteeID != w.bob.UserID || now.Role != RoleViewer {
 		t.Errorf("after the confirms: %+v", now)
 	}
+}
+
+// email-access (ADR-0010 §18): an invitation to bob's email gives access
+// when he accepts it, with no confirm: one grant on the engine for two
+// acceptances at once, the owner told who it was, bob connected at once;
+// erin, with bob's address unverified, is refused and gives no access; and
+// Stop sharing ends it at once.
+func (w *shareWorld) emailAccess(t *testing.T) {
+	grant := regexp.MustCompile(`resources: share\.grant op_[0-9A-Z]+ ` + w.tm + `: succeeded`)
+	grants := func() int { return len(grant.FindAllString(top.Log("a-engine.log"), -1)) }
+	w.stepUp(t)
+	s, tok := w.invite(t, w.a, w.tm, RoleViewer, "bob@lem.test", 0)
+	ghost := otherID(t, s.ID)
+	if !s.Addressed || s.Email != "bob@lem.test" {
+		t.Fatalf("the invitation as made: %+v", s)
+	}
+	if st, code, look := as(t, w.bob).Invitation("lookup", wire.InvitationRequest{ShareID: s.ID}); st != http.StatusOK || !look.Addressed || look.Email != "" {
+		t.Fatalf("bob's lookup: %d %s %+v", st, code, look)
+	}
+	if st, code, _ := as(t, w.erin).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusForbidden || code != "invitation_mismatch" {
+		t.Errorf("SECURE: erin (bob's address, unverified) accepting an invitation to bob's email: %d %s", st, code)
+	}
+	w.erinRefusals++
+	if got, _ := Find(as(t, w.owner).Shares(), s.ID); got.State != "invited" || got.GranteeID != "" {
+		t.Errorf("SECURE: after erin's acceptance the invitation is %+v", got)
+	}
+
+	// Two acceptances at once (the link and Shared with me, two tabs): one
+	// is the acceptance, and access; the other the not_found of a spent
+	// invitation.
+	type answer struct {
+		st   int
+		body []byte
+	}
+	answers, start := make(chan answer, 2), make(chan struct{})
+	for _, req := range []wire.InvitationRequest{{Token: tok}, {ShareID: s.ID}} {
+		body, err := wire.Encode(wire.ChanHTTP, &req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			st, b := as(t, w.bob).APIRaw(http.MethodPost, "/v1/invitations/accept", body)
+			answers <- answer{st, b}
+		}()
+	}
+	close(start)
+	var act wire.ShareView
+	var sts []int
+	for range 2 {
+		select {
+		case a := <-answers:
+			sts = append(sts, a.st)
+			if a.st != http.StatusOK {
+				continue
+			}
+			v, err := wire.Decode(wire.ChanHTTP, "share.response", a.body)
+			if err != nil {
+				t.Fatalf("an acceptance's answer: %v %s", err, a.body)
+			}
+			act = v.(*wire.ShareResponse).Share
+		case <-time.After(30 * time.Second):
+			t.Fatalf("two acceptances at once: no answer in 30 s (%v so far)", sts)
+		}
+	}
+	if len(sts) != 2 || sts[0]+sts[1] != http.StatusOK+http.StatusNotFound {
+		t.Errorf("SECURE: two acceptances at once: %v, want one 200 and one 404", sts)
+	}
+	if act.State != "active" || act.NotAfter == nil {
+		t.Fatalf("the acceptance gave no access: %v %+v", sts, act)
+	}
+	if d := time.Until(time.UnixMilli(*act.NotAfter)); d < 7*24*time.Hour-time.Minute || d > 7*24*time.Hour+time.Minute {
+		t.Errorf("a Can view share's default lifetime from the acceptance: not_after in %s", d)
+	}
+	Eventually(t, 10*time.Second, "the engine's share.grant for TM", func() bool { return grants() >= 1 })
+	// The owner is told, not asked: who accepted, and that it is active.
+	got, _ := Find(as(t, w.owner).Shares(), s.ID)
+	if got.State != "active" || got.GranteeID != w.bob.UserID || got.GranteeName != "Bob" || got.GranteeEmail != "bob@lem.test" ||
+		got.GranteeProvider != "Test IdP" || got.Email != "bob@lem.test" || !got.Addressed {
+		t.Errorf("the owner's view of the share given on acceptance: %+v", got)
+	}
+	c := w.guest(t, act)
+	if _, err := c.OpenTerminalMode(w.tm, "view", 80, 24); err != nil {
+		t.Fatalf("bob's view of TM: %v", err)
+	}
+	if n := grants(); n != 1 {
+		t.Errorf("SECURE: the engine granted TM %d times for one invitation accepted twice at once", n)
+	}
+
+	begin := time.Now()
+	if st, code := as(t, w.owner).EndShare(s.ID, "revoke"); st != http.StatusNoContent {
+		t.Fatalf("stop sharing: %d %s", st, code)
+	}
+	select {
+	case <-c.Dead():
+		t.Logf("MEASURE: bob's connection closed %s after Stop sharing", time.Since(begin).Round(10*time.Millisecond))
+	case <-time.After(revokedWithin):
+		t.Errorf("SECURE: bob's connection under a share given on acceptance outlived Stop sharing by %s", revokedWithin)
+	}
+	uniform(t, "bob's connection after Stop sharing", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.tm, id) }, s.ID, ghost)
 }
 
 // view: "Can view" sees the owner's terminal live and nothing else, and
@@ -856,14 +982,14 @@ func (w *shareWorld) reach(t *testing.T) {
 	}
 }
 
-// typist: "Can type" needs the owner's step-up to invite and to confirm;
-// bob's input arrives; then he leaves, and his attachment ends.
+// typist: "Can type" needs the owner's step-up to invite; by email, bob's
+// acceptance gives access (ADR-0010 §18), and his input arrives; then he
+// leaves, and his attachment ends.
 func (w *shareWorld) typist(t *testing.T) {
 	w.stepUp(t)
 	s, _ := w.invite(t, w.a, w.tt, RoleTypist, "bob@lem.test", 0)
 	ghost := otherID(t, s.ID)
-	accept(t, w.bob, wire.InvitationRequest{ShareID: s.ID})
-	act := w.confirm(t, s.ID)
+	act := acceptGiven(t, w.bob, wire.InvitationRequest{ShareID: s.ID})
 	if d := time.Until(time.UnixMilli(*act.NotAfter)); d < 24*time.Hour-time.Minute || d > 24*time.Hour+time.Minute {
 		t.Errorf("a Can type share's default lifetime: not_after in %s", d)
 	}
@@ -1238,7 +1364,8 @@ func (w *shareWorld) expiryEnd(t *testing.T) {
 }
 
 // reauth: confirm needs a step-up every time, and so does a "Can type"
-// invitation (S-10); the owner's last one is minutes old here.
+// invitation (S-10) and any invitation by email (ADR-0010 §18); the owner's
+// last one is minutes old here.
 func (w *shareWorld) reauth(t *testing.T) {
 	w.needs(t, "guessing")
 	if d := time.Until(w.ownerAuth.Add(65 * time.Second)); d > 0 {
@@ -1249,6 +1376,9 @@ func (w *shareWorld) reauth(t *testing.T) {
 	}
 	if st, code, _ := as(t, w.owner).Invite(wire.ShareCreateRequest{MachineID: w.a, Resource: w.t1, Role: RoleTypist}); st != http.StatusUnauthorized || code != "reauth_required" {
 		t.Errorf("SECURE: a Can type invitation without a fresh step-up: %d %s", st, code)
+	}
+	if st, code, _ := as(t, w.owner).Invite(wire.ShareCreateRequest{MachineID: w.a, Resource: w.t1, Role: RoleViewer, Email: "carol@example.test"}); st != http.StatusUnauthorized || code != "reauth_required" {
+		t.Errorf("SECURE: a Can view invitation by email without a fresh step-up: %d %s", st, code)
 	}
 	if got, _ := Find(as(t, w.owner).Shares(), w.guess.ID); got.State != "accepted" {
 		t.Errorf("after the refused confirm: %+v", got)

@@ -192,6 +192,11 @@ type Share struct {
 	// InviteEmail is the lower-cased address the invitation is bound to;
 	// "" for a link-only invitation, and once scrubbed (ScrubInviteEmails).
 	InviteEmail string
+	// InviteSID is, for an email-bound invitation, the owner's session it
+	// was made in (signed in again just before): its acceptance is given
+	// under that session while it is live (ADR-0010 §18). "" for a
+	// link-only invitation, and once scrubbed with the address.
+	InviteSID string
 	// GranteeUserID is the user who accepted (or declined) it; "" before.
 	GranteeUserID   string
 	CreatedAt       time.Time
@@ -232,7 +237,7 @@ var terminalIDRE = regexp.MustCompile(`^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
 
 const shareCols = `id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
 	coalesce(invite_email, ''), coalesce(grantee_user_id, ''), created_at, invite_expires_at, accepted_at, granted_at,
-	not_after, ended_at, coalesce(end_reason, ''), revoke_pending`
+	not_after, ended_at, coalesce(end_reason, ''), revoke_pending, coalesce(invite_sid, '')`
 
 func scanShare(row rowScanner) (Share, error) {
 	var s Share
@@ -241,7 +246,7 @@ func scanShare(row rowScanner) (Share, error) {
 	var accepted, granted, notAfter, ended sql.NullInt64
 	err := row.Scan(&s.ID, &s.OwnerUserID, &s.TenantID, &s.MachineID, &s.ResourceID, &s.ResourceKind, &role, &state,
 		&lifetime, &s.InviteEmail, &s.GranteeUserID, &created, &expires, &accepted, &granted, &notAfter, &ended,
-		&s.EndReason, &s.RevokePending)
+		&s.EndReason, &s.RevokePending, &s.InviteSID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Share{}, ErrNotFound
 	}
@@ -337,6 +342,9 @@ func validInvitation(s Share, tokenHash []byte) error {
 	if s.InviteEmail != "" && NormalizeEmail(s.InviteEmail) == "" {
 		return fmt.Errorf("%w: not an email address", ErrBadShare)
 	}
+	if s.InviteSID != "" && (s.InviteEmail == "" || len(s.InviteSID) > 128) {
+		return fmt.Errorf("%w: a session is kept only for an invitation bound to an address", ErrBadShare)
+	}
 	return nil
 }
 
@@ -344,7 +352,8 @@ func validInvitation(s Share, tokenHash []byte) error {
 // owner as actor, the role as reason), in one transaction. s carries the
 // ID, owner, tenant, machine, resource (ResourceKind "terminal"), role,
 // lifetime, creation time and, for an email-bound invitation, the address
-// (stored lower-cased); every other field is set here: state invited,
+// (stored lower-cased) and the owner's session it is made in (InviteSID,
+// ADR-0010 §18; optional); every other field is set here: state invited,
 // InviteExpiresAt CreatedAt + InvitationLifetime. tokenHash is the SHA-256
 // of the link token (32 random bytes): the token itself is never stored.
 //
@@ -394,10 +403,10 @@ func (d *DB) CreateInvitation(ctx context.Context, s Share, tokenHash []byte, li
 			return &LimitError{Limit: LimitPeoplePerResource}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id,
-			resource_kind, role, state, lifetime, invite_email, token_hash, created_at, invite_expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'invited', ?, ?, ?, ?, ?)`, s.ID, s.OwnerUserID, s.TenantID, s.MachineID,
+			resource_kind, role, state, lifetime, invite_email, token_hash, created_at, invite_expires_at, invite_sid)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?)`, s.ID, s.OwnerUserID, s.TenantID, s.MachineID,
 			s.ResourceID, s.ResourceKind, string(s.Role), int64(s.Lifetime/time.Second), nullStr(s.InviteEmail),
-			tokenHash, unix(s.CreatedAt), unix(s.InviteExpiresAt)); err != nil {
+			tokenHash, unix(s.CreatedAt), unix(s.InviteExpiresAt), nullStr(s.InviteSID)); err != nil {
 			if isUniqueViolation(err) {
 				return ErrConflict
 			}
@@ -842,10 +851,10 @@ func (d *DB) Sweep(ctx context.Context, now time.Time) ([]Share, error) {
 
 // ScrubInviteEmails forgets the address of every invitation that ended
 // InviteEmailRetention or longer before now (ADR-0010 §9: delete the
-// address 30 days after an invitation ends), and returns how many. A
-// pending or active share keeps its address.
+// address 30 days after an invitation ends), and the session it was made
+// in with it, and returns how many. A pending or active share keeps both.
 func (d *DB) ScrubInviteEmails(ctx context.Context, now time.Time) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `UPDATE shares SET invite_email = NULL
+	res, err := d.db.ExecContext(ctx, `UPDATE shares SET invite_email = NULL, invite_sid = NULL
 		WHERE invite_email IS NOT NULL AND ended_at IS NOT NULL AND ended_at <= ?`, unix(now.Add(-InviteEmailRetention)))
 	if err != nil {
 		return 0, err

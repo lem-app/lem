@@ -91,6 +91,15 @@ export function SharingSignals() {
             },
           });
           return;
+        case 'joined':
+          toast({
+            text: `${granteeQuoted(s)} accepted and now has access: ${toastName(terminalName(s))} on ${toastName(machineName(s))} (${ROLE_LABEL[s.role]}).`,
+            action: {
+              label: 'Manage',
+              run: () => dialogs.open({ kind: 'share', machineId: s.machine_id, terminalId: s.resource }),
+            },
+          });
+          return;
         case 'invited':
           toast({
             text: `New invitation from ${toastName(ownerName(s))}: ${toastName(terminalName(s))}.`,

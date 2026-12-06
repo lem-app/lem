@@ -73,13 +73,13 @@ What each side sees of the other:
 
 | Call | Who | Answers | Refusals |
 |---|---|---|---|
-| `POST /v1/shares` `{machine_id, resource, role, lifetime?, email?}` | owner | `201 share.create.response {share, token}` | `404` machine not theirs, terminal not in the machine's reported inventory; `401 reauth_required` for Can type without a step-up in the last 10 min; `429 limit_reached` with `limit` `invitations_per_day`, `invitations_pending` or `people_per_resource`; `400` bad lifetime (Can type at most 30 days, Can view 90; default 24 h and 7 days) or email |
+| `POST /v1/shares` `{machine_id, resource, role, lifetime?, email?}` | owner | `201 share.create.response {share, token}` | `404` machine not theirs, terminal not in the machine's reported inventory; `401 reauth_required` for Can type, or any invitation with an `email`, without a step-up in the last 10 min (ADR-0010 §18); `429 limit_reached` with `limit` `invitations_per_day`, `invitations_pending` or `people_per_resource`; `400` bad lifetime (Can type at most 30 days, Can view 90; default 24 h and 7 days) or email |
 | `GET /v1/shares` | owner | `200 share.list.response` every share they made, newest first (500) | — |
 | `POST /v1/shares/{id}/confirm` `{grantee_id, role, lifetime}` | owner | `200 share.response`, the share `active` | `404` not theirs; `401 reauth_required` **always** without a step-up in the last 10 min; `409 conflict` not `accepted` (or its invitation expired, or the grantee's account is disabled, or the engine refused), **or the share is no longer what the body names**, or another confirm of the same share is still waiting for the engine; `429 limit_reached` with `limit` `shares` (active shares); `409 engine_outdated` (the machine's engine does not speak sharing: "update Lem Engine"); `503 unavailable` (machine offline, no answer within 15 s, the request abandoned while waiting, or the engine granted and recording it failed: retry is safe, and renews the grant); `400` a body missing a member or with another one |
 | `POST /v1/shares/{id}/revoke` (empty) | owner | `204` | `404` not theirs. Invitation → cancelled, accepted → declined, active → revoked (**Stop sharing**). Idempotent |
 | `POST /v1/shares/{id}/leave` (empty) | grantee | `204` | `404` not theirs. Accepted → declined, active → left (**Leave**). Idempotent |
 | `POST /v1/invitations/lookup` `{token}` or `{share_id}` | invitee | `200 share.response` | see below |
-| `POST /v1/invitations/accept` `{token}` or `{share_id}` | invitee | `200 share.response`, `accepted` | see below |
+| `POST /v1/invitations/accept` `{token}` or `{share_id}` | invitee | `200 share.response`: `active` for an invitation by email when access could be given at once (ADR-0010 §18), else `accepted` | see below |
 | `POST /v1/invitations/decline` `{token}` or `{share_id}` | invitee | `204` | see below |
 | `GET /v1/shared` | anyone | `200 shared.list.response {shares, invitations_total}`: shares granted to them or accepted by them, those ended in the last 14 days, and invitations addressed to their verified email (the newest 20, at most 3 from any one owner); `invitations_total` counts all those invitations, shown or not | — |
 | `GET /v1/machines/{id}/presence` | owner | `200 presence.response`, every terminal | `404` |
@@ -98,8 +98,11 @@ and show the share as it now is: never retry with the new values without showing
 Refusals: `404 not_found` (unknown, already used, expired), `403 invitation_mismatch` (bound to
 another address; or the user's address is not verified by a provider trusted for email; or the
 user is the owner), `429 rate_limited` (10 refused attempts in 10 minutes: every further attempt
-is refused for a while, even with a valid link), `400` (both or neither). Accepting grants
-nothing: the owner confirms. Refusals are audited for the operator (`share.invitation_refused`,
+is refused for a while, even with a valid link), `400` (both or neither). Accepting an invitation
+by link grants nothing: the owner confirms. Accepting one bound to the user's email gives access
+at once, by the confirm's path under the owner's session that made the invitation; if that cannot
+be done (the session ended, the engine offline, a limit), the share waits `accepted` for the
+owner's confirm (ADR-0010 §18). `share_item.addressed` says which. Refusals are audited for the operator (`share.invitation_refused`,
 at most two events per user per 10 minutes).
 
 **The link** is the dashboard's to build from the `token`, which it gets once, at creation (the
@@ -108,12 +111,13 @@ and drop it from the address bar once read.
 
 ## 4. Flows
 
-1. **Share.** Share dialog → `POST /v1/shares` (Can type: step-up first if `reauth_required`).
+1. **Share.** Share dialog → `POST /v1/shares` (Can type, or by email: step-up first if
+   `reauth_required`).
    Show the link once, with Copy. An email invitation also appears in the invitee's Shared with
    me if they sign in with that verified address.
 2. **Accept.** The invitee opens the link → sign in if needed → `lookup {token}` → show who
    shares what, with which role → Accept (`accept {token}`) or Decline. Then "Waiting for Alice
-   to confirm". **Report and decline** (an invitation they did not expect): `POST /v1/reports
+   to confirm", or, for an invitation by email, access at once (ADR-0010 §18). **Report and decline** (an invitation they did not expect): `POST /v1/reports
    {share_id, reason, text?, token}` with the link's `token`, then `decline {token}`; the report
    does not spend the link (§7).
 3. **Confirm.** The owner's Sharing list shows the accepted share with the account that accepted

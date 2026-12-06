@@ -30,7 +30,8 @@ import (
 )
 
 // Sharing between Lem users, the control plane's live half (ADR-0010 §6):
-// the share.grant the owner's confirmation sends, the revocations that
+// the share.grant the owner's confirmation sends (or, for an invitation
+// addressed to an email, its acceptance, §18), the revocations that
 // take access back (policy.revoke grants), reconciliation with the
 // engine's own list on every inventory snapshot, the leases of guest
 // connections, and the sweep that ends what expired or lost its owner,
@@ -401,7 +402,10 @@ type grantRefused struct{ code string }
 
 func (e *grantRefused) Error() string { return "live: share.grant refused: " + e.code }
 
-// grantShare is the owner's confirmation (ADR-0010 §5.2, §6.2): it mints
+// grantShare is the owner's confirmation (ADR-0010 §5.2, §6.2), reached
+// only through activate: from the owner's confirm, or from an email
+// invitation's acceptance under the owner's session that made it
+// (giveOnAccept, §18). It mints
 // an owner operation permit for share.grant over a document built here
 // from the share (never from anything a page sent), sends it to the
 // machine's engine at version 2, waits for the result, and only on

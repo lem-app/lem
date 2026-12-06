@@ -507,7 +507,10 @@ type ShareView struct {
 	CreatedAt       int64  `json:"created_at"`
 	InviteExpiresAt int64  `json:"invite_expires_at"`
 	// Email is the address an invitation is bound to: the owner's view only.
-	Email           string `json:"email,omitempty"`
+	Email string `json:"email,omitempty"`
+	// Addressed: the invitation was bound to an address, so its
+	// acceptance gives access with no confirm (ADR-0010 §18). Either side.
+	Addressed       bool   `json:"addressed,omitempty"`
 	OwnerID         string `json:"owner_id"`
 	OwnerName       string `json:"owner_name"`
 	OwnerEmail      string `json:"owner_email,omitempty"`

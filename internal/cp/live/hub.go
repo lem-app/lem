@@ -149,11 +149,15 @@ type Options struct {
 	Now    func() time.Time // wall clock for the database; nil = time.Now
 	Timing *Timing          // nil = DefaultTiming
 	// Sharing's inputs (ADR-0010), used only with config sharing.enabled:
-	// the owners' limits, the report intake, and the re-authentication
-	// rule (auth.Service.StepUpFresh; nil refuses every step-up).
-	Entitlements *entitlements.Lookup
-	Reports      *reports.Intake
-	StepUpFresh  func(store.Session) bool
+	// the owners' limits, the report intake, the re-authentication rule
+	// (auth.Service.StepUpFresh; nil refuses every step-up), and the
+	// principal of an owner's live session, under which an email
+	// invitation's acceptance gives access (auth.Service.SessionPrincipal,
+	// ADR-0010 §18; nil: the owner always confirms).
+	Entitlements     *entitlements.Lookup
+	Reports          *reports.Intake
+	StepUpFresh      func(store.Session) bool
+	SessionPrincipal func(ctx context.Context, sid, user string) (auth.Principal, error)
 }
 
 // Hub is the live side.
@@ -170,6 +174,7 @@ type Hub struct {
 	ents        *entitlements.Lookup
 	reports     *reports.Intake
 	stepUpFresh func(store.Session) bool
+	sessionAs   func(ctx context.Context, sid, user string) (auth.Principal, error)
 	inviteFails *ratelimit.Window // failed invitation attempts, per user
 
 	connectsUser     *ratelimit.Window
@@ -294,7 +299,7 @@ func New(o Options) *Hub {
 	}
 	return &Hub{
 		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, relay: o.Relay, now: now, t: t,
-		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh,
+		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh, sessionAs: o.SessionPrincipal,
 		inviteFails:      ratelimit.New(InvitationFailures, InvitationFailureWindow),
 		confirming:       map[string]confirmHold{},
 		granting:         map[string]bool{},

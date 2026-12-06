@@ -57,6 +57,9 @@ export interface SharingSnapshot {
 /** What changed in a list, for the user. */
 export type SharingEvent =
   | { kind: 'accepted'; share: ShareItem }
+  /** The owner's invitation by email was accepted, which gave access
+   * (ADR-0010 §18): told, not asked. */
+  | { kind: 'joined'; share: ShareItem }
   | { kind: 'invited'; share: ShareItem }
   | { kind: 'given'; share: ShareItem };
 
@@ -72,6 +75,7 @@ export function sharingEvents(
     const b = was.get(s.id);
     if (kind === 'owned') {
       if (s.state === 'accepted' && b?.state !== 'accepted') out.push({ kind: 'accepted', share: s });
+      else if (s.state === 'active' && b?.state === 'invited') out.push({ kind: 'joined', share: s });
     } else if (s.state === 'invited' && b === undefined) out.push({ kind: 'invited', share: s });
     else if (s.state === 'active' && b !== undefined && b.state !== 'active')
       out.push({ kind: 'given', share: s });
