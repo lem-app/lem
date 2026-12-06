@@ -72,3 +72,20 @@ jobs:
       - name: Harness script tests (scripts/harness-test.sh)
         if: '!cancelled()'
         run: ./scripts/harness-test.sh
+
+  # The tmux provider and the engine's terminal and sharing tests on tmux
+  # 3.8, built from its pinned release tarball (docker/go.Dockerfile TMUX):
+  # the image above has Debian's 3.3a, whose read-only clients cannot use
+  # copy mode, so only here do the view guard's copy-mode rewraps and
+  # refusals (ADR-0010 §16 item 7) run against a real server that needs
+  # them.
+  go-tmux:
+    name: go (tmux 3.8)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: tmux provider and sharing tests on tmux 3.8 (scripts/go-test.sh)
+        run: LEM_GO_TEST_TMUX=3.8 ./scripts/go-test.sh

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The tmux canary (scripts/tmux-canary.sh): compares the CMD_READONLY
+# commands of every tmux release from 3.2, and of tmux's master, read from
+# their source, with the view guard's audit table (viewerAudit,
+# internal/engine/resources/internal/tmux/viewaudit.go). It fails when tmux
+# releases a version Lem has not audited (Lem refuses view attachments on
+# it until then), when a release differs from the table, or when master
+# differs from the newest release in it; the failure says what to audit.
+#
+# Weekly and by hand, and on pull requests that change the canary or the
+# table, not as a merge gate for the rest: what it checks changes when tmux
+# releases, so a red here is a task, not a broken pull request. The
+# network is used only while its fetch stage builds; the comparison runs
+# with none. A schedule runs the workflow file on the default branch.
+
+name: tmux canary
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/tmux-canary.sh
+      - scripts/tmux-readonly.sh
+      - docker/tmux-canary.Dockerfile*
+      - internal/engine/resources/internal/tmux/viewaudit.go
+      - .github/workflows/tmux-canary.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tmux-canary:
+    name: tmux canary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
+
+      - name: tmux's CMD_READONLY against viewerAudit (scripts/tmux-canary.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/tmux-canary.sh
