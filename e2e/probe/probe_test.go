@@ -270,9 +270,22 @@ func TestTerminals(t *testing.T) {
 				if err := term.Resize(132, 50); err != nil {
 					t.Fatal(err)
 				}
-				_ = term.Type("stty size\r")
-				if out, err := term.Expect("50 132", 20*time.Second); err != nil {
-					t.Fatalf("resize: %v\n%q", err, out)
+				// The new size reaches the shell a moment after the input
+				// that follows it can: the attach client's SIGWINCH goes
+				// to tmux by the client process and is applied to the
+				// pane later, while what is typed goes straight to the
+				// server. A stty size typed at once may still print
+				// 24 80 (PR #216's runs): ask again, for up to 20 s.
+				deadline := time.Now().Add(20 * time.Second)
+				for {
+					_ = term.Type("stty size\r")
+					out, err := term.Expect("50 132", time.Second)
+					if err == nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("resize: %v\n%q", err, out)
+					}
 				}
 				// Close the tab: the connection goes; reattach on a new one.
 				c.Close()
