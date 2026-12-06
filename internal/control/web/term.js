@@ -88,6 +88,19 @@
  * closes). Anything typed into the field closes the bar and goes to the
  * shell, as typed into xterm; the field itself stays empty.
  *
+ * Key bar (keybar.js). On a touch screen, while the on-screen keyboard is
+ * up, a row of the keys it lacks sits just above it: esc, tab, sticky ctrl
+ * and alt, the arrows, / | \ ~ - _, home, end, pgup, pgdn, and a button
+ * that hides the keyboard. Its bytes take the one input path (onData, then
+ * send) and its keys are xterm's own (a synthesized keydown at xterm's
+ * textarea), so the cursor mode, the modified-key encodings and every gate
+ * on that path hold for it; an armed ctrl or alt applies to the next
+ * character the system keyboard types (keybar.typed in onData) or key it
+ * sends (keybar.key, in the key handler after the view's check). The
+ * terminal's box ends above the bar, so no row is under it. A view shows
+ * no bar (keyBarAllowed; setView updates it), and its gates drop a bar
+ * key's bytes as they drop a typed key's.
+ *
  * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm 5.5.0 sends
  * a bare CR for it, so a program could not tell it from Enter. ESC CR is what
  * Claude Code's /terminal-setup binds Shift+Enter to in VS Code (also
@@ -224,6 +237,7 @@
 import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from './connection.js';
+import { ctrlByte, mountKeyBar } from './keybar.js';
 
 const TAG_STDIN = 0;
 const TAG_STDOUT = 1;
@@ -610,8 +624,12 @@ export function viewKeyBytes(e, appCursor, mac = false) {
     if (clipboardKey(e, { mac, selection: false }) === 'paste' || (e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'Insert')) return null;
     const esc = e.altKey ? '\x1b' : '';
     if ([...e.key].length === 1 && !e.ctrlKey) return esc + e.key;
-    if (e.ctrlKey && !e.shiftKey && /^[a-zA-Z]$/.test(e.key)) return esc + String.fromCharCode(e.key.toLowerCase().charCodeAt(0) & 0x1f);
-    if (e.ctrlKey) return e.key === '[' ? '\x1b' : e.key === ' ' ? '\x00' : null;
+    if (e.ctrlKey) {
+        // Ctrl's control character (keybar.js, ctrlByte: the one table);
+        // Ctrl+Shift with a letter is nothing.
+        const c = e.shiftKey && /^[a-zA-Z]$/.test(e.key) ? null : ctrlByte(e.key);
+        return c === null ? null : esc + c;
+    }
     const arrow = { ArrowUp: 'A', ArrowDown: 'B', ArrowRight: 'C', ArrowLeft: 'D' }[e.key];
     if (arrow) return esc + (appCursor ? '\x1bO' : '\x1b[') + arrow;
     const keys = {
@@ -1081,6 +1099,12 @@ function main() {
     refit();
     term.write('Connecting…\r\n');
 
+    // The key bar (header comment). Never in a view: a guest types nothing,
+    // so it gets no bar (setView updates it). The bar's bytes take onData
+    // and send() in any case, whose view gates drop them.
+    const keyBarAllowed = () => !viewMode;
+    const keybar = mountKeyBar({ term, el, enabled: keyBarAllowed });
+
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     term.attachCustomKeyEventHandler((e) => {
         if (viewMode) {
@@ -1092,6 +1116,9 @@ function main() {
             }
             return false;
         }
+        // A key the system keyboard sends while the bar's ctrl or alt is
+        // on: the bar sends it again, modified, as xterm's own key.
+        if (keybar.key(e)) return false;
         const bytes = keyBytes(e);
         if (bytes !== null) {
             // Sent once, on keydown, as typed input (onData below); the
@@ -1186,6 +1213,8 @@ function main() {
     term.onData((data) => {
         if (viewMode) return;
         if (swallowed(data)) return;
+        // The bar's armed ctrl or alt on the next character typed.
+        data = keybar.typed(data);
         closeHistory();
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
@@ -2376,6 +2405,8 @@ function main() {
         }
         pasteField.hidden = on;
         document.body.classList.toggle('lem-view', on);
+        // No key bar in a view; back from one, it may show again.
+        keybar.update();
         if (!on) term.element.style.transform = '';
         if (was && !on) {
             // Back from a view: the usual font (a pinched size, else the

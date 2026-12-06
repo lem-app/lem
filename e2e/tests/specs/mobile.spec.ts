@@ -204,3 +204,52 @@ test('the history view at the prompt: time to first paint, and scroll steps with
     await expect(f.locator('.lem-history')).toBeHidden();
   }
 });
+
+// The key bar (keybar.js) over the real engine and its tmux: with the
+// on-screen keyboard up (emulated as Android's Chrome shows one, the page's
+// viewport shorter while the terminal has the focus), Up recalls the shell's
+// last command, ctrl armed then "c" typed as a phone types it (an input
+// event) interrupts a running program, and tab completes.
+test('the key bar over tmux: up recalls a command, ctrl then c interrupts a program, tab completes', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const t = await createTerminal(page, await machineId(page, 'a'));
+  const f = await resourceFrame(page, t);
+  const bar = f.getByRole('toolbar', { name: 'Terminal keys' });
+  const key = (name: string) => bar.getByRole('button', { name, exact: true });
+  await typeIn(page, f, 'echo kb-$((20+1))\r', 'kb-21');
+  await page.setViewportSize({ width: 390, height: 844 - 336 });
+  await expect(bar).toBeVisible();
+  await expect
+    .poll(() =>
+      f.evaluate(() => {
+        const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+        const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
+        return s !== undefined && b !== undefined && s.bottom <= b.top + 0.5;
+      }),
+    )
+    .toBe(true);
+
+  // Up: the shell's history, through tmux, as a hardware Up.
+  await key('Up').tap();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => ((await f.locator('.xterm-rows').innerText()).match(/^kb-21$/gm) ?? []).length).toBeGreaterThanOrEqual(2);
+
+  // ctrl armed, then c from the system keyboard: SIGINT; the next command
+  // runs at once (a sleep left running would hold it for a minute).
+  await page.keyboard.type('sleep 60\r');
+  await page.waitForTimeout(500);
+  await key('Control').tap();
+  await expect(key('Control')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.insertText('c');
+  await expect(key('Control')).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.type('echo after-$((2+3))\r');
+  await expect(f.locator('.xterm-rows')).toContainText('after-5', { timeout: 10_000 });
+
+  // Tab: the shell completes (echo /et<tab> -> /etc/).
+  await page.keyboard.type('echo /et');
+  await key('Tab').tap();
+  await page.keyboard.type('X\r');
+  await expect(f.locator('.xterm-rows')).toContainText('/etc/X');
+  expect(await f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true)).toBe(true);
+});

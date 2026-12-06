@@ -86,6 +86,65 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
 .lem-link-offer > span:last-child { display: flex; flex: none; gap: 4px; }
 .lem-copy-offer button.lem-quiet { background: transparent; border: 1px solid #555; }
 
+/* The key bar (keybar.js): the keys a phone's keyboard lacks, in one flat
+   strip just above the on-screen keyboard (keybar.js sets its bottom and
+   ends #terminal above it), scrolling sideways with no scrollbar. Plain
+   labels on the strip, evenly spaced: no key has a box, border or raised
+   background. The strip shows 40 px (a hairline at its top); each key's
+   tap area is the element's whole 44 px, its top 4 px transparent over
+   nothing (the terminal ends above the element). Pressed: a faint wash
+   behind the label. ctrl and alt: armed, the label in the accent colour;
+   locked, the accent colour and an underline (told apart without colour
+   too, with aria-pressed). A state changes colours and the underline
+   only, never a size. Nothing in it is selectable or has a callout, and
+   a touch on it pans it sideways or presses a key, nothing else. */
+.lem-keybar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 14; display: flex; align-items: stretch;
+    box-sizing: border-box; height: 44px; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    background: linear-gradient(to bottom, transparent 4px, #2a2a2a 4px, #2a2a2a 5px, #111 5px);
+    touch-action: pan-x; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.lem-keys {
+    flex: 1 1 auto; min-width: 0; display: flex; align-items: stretch; gap: 0; padding: 0 4px;
+    overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+    scrollbar-width: none; touch-action: pan-x;
+}
+.lem-keys::-webkit-scrollbar { display: none; }
+/* The label sits in the visible strip (below the 4 px), centred. */
+.lem-key {
+    flex: none; box-sizing: border-box; min-width: 40px; height: 44px; margin: 0; padding: 4px 6px 0;
+    border: 0; border-radius: 0; background: none; color: #a8a8a8;
+    font: 15px/40px -apple-system, system-ui, sans-serif; text-align: center; white-space: nowrap;
+    text-decoration-line: underline; text-decoration-thickness: 2px; text-decoration-color: transparent; text-underline-offset: 5px;
+    touch-action: pan-x; cursor: pointer; outline: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.lem-key.lem-arrow { min-width: 35px; padding: 4px 2px 0; }
+.lem-key.lem-key-char { min-width: 36px; padding: 4px 4px 0; font-family: Menlo, Monaco, "DejaVu Sans Mono", monospace; }
+.lem-key.lem-group { margin-left: 6px; }
+.lem-key.lem-down { color: #fff; background: linear-gradient(to bottom, transparent 8px, rgba(255, 255, 255, 0.08) 8px, rgba(255, 255, 255, 0.08) 40px, transparent 40px); }
+.lem-key[data-state="armed"] { color: #4c9aff; }
+.lem-key[data-state="locked"] { color: #4c9aff; text-decoration-color: #4c9aff; }
+/* Hide keyboard: an icon at the right end, after a hairline. */
+.lem-key.lem-hide {
+    display: flex; align-items: center; justify-content: center; min-width: 44px; padding: 4px 0 0;
+    color: #a8a8a8; background: linear-gradient(#2a2a2a, #2a2a2a) left 14px / 1px 20px no-repeat;
+}
+.lem-key.lem-hide.lem-down { color: #fff; }
+/* A tablet: the same strip, the labels a little roomier, left-aligned. */
+@media (min-width: 600px) {
+    .lem-key { min-width: 50px; padding: 4px 12px 0; font-size: 16px; }
+    .lem-key.lem-arrow { min-width: 46px; }
+    .lem-key.lem-key-char { min-width: 42px; }
+    .lem-key.lem-group { margin-left: 14px; }
+    .lem-key.lem-hide { min-width: 52px; }
+}
+/* What sits at the frame's bottom moves up over the bar. */
+body.lem-keybar-on .lem-note { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
+body.lem-keybar-on .lem-copy-offer { bottom: calc(52px + var(--lem-keybar-space, 0px)); }
+body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
+
 /* The history view (term.js): the pane's history as text over the grid, in
    its box and type (term.js sets them), scrolling natively. column-reverse
    starts it at the bottom and keeps what is shown in place as older pages go

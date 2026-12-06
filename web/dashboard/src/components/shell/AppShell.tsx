@@ -137,10 +137,13 @@ function Layout() {
     // the bottom and the page never scrolls. Safari on iOS: the keyboard
     // covers the page, so the workspace ends above it (lib/viewport.ts).
     // The safe-area insets keep it off the notch and the home indicator
-    // (index.html: viewport-fit=cover).
+    // (index.html: viewport-fit=cover); not the bottom one while the
+    // keyboard is up, which covers the home indicator, so the terminal (and
+    // its key bar) reaches down to the keyboard.
     <div
       className={cn(
-        'flex pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
+        'flex pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
+        !(onWorkspace && kb !== null) && 'pb-[env(safe-area-inset-bottom)]',
         onWorkspace ? 'h-dvh' : 'min-h-dvh',
       )}
       style={onWorkspace && kb !== null ? { height: kb.top + kb.height } : undefined}

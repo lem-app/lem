@@ -163,8 +163,10 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // full-screen program in that pane (no history: tag 5), on "histbad" an
 // answer outside the rules to the next history open, on "histlate" the
 // next open answered after the one that follows it, on "more" two
-// lines of output, and on "redraw" a line that the program draws over 1.5 s
-// later (other text in the same cells, as a full-screen program would).
+// lines of output, on "redraw" a line that the program draws over 1.5 s
+// later (other text in the same cells, as a full-screen program would),
+// and on "appcursor" the application cursor mode (DECCKM) on, as a
+// full-screen program sets it ("normcursor" turns it off).
 // Every input is logged, so a terminal that answered a title report would
 // show it; a mouse report is logged and not echoed. A scroll
 // (tag 5, what the engine hands tmux) is logged as "scroll".
@@ -322,6 +324,14 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		}
 		if cmd == "alt" {
 			s.termWrite(id, echo+altOutput)
+			return
+		}
+		if cmd == "appcursor" {
+			s.termWrite(id, echo+"\x1b[?1happ cursor\r\n$ ")
+			return
+		}
+		if cmd == "normcursor" {
+			s.termWrite(id, echo+"\x1b[?1lnormal cursor\r\n$ ")
 			return
 		}
 		if out, later, after, ok := copyOutput(cmd); ok {
