@@ -207,3 +207,185 @@ func TestSECURENoInputOnceCloseHasStarted(t *testing.T) {
 		t.Fatal("slot not released: the client is still running")
 	}
 }
+
+// HoldInput (tmux before 3.3, which discards its terminal's unread input
+// as it starts): input written before the client's first output waits for
+// it. The client here reads and discards its input until none comes for
+// 0.3 s (a read timeout, stty time 3), as tmux 3.2a's tcflush discards
+// it, then prints, then records its input; the keys are
+// written at once. Without the hold they go to the discarding reader.
+// Without HoldInput, nothing waits: the same keys are discarded.
+func TestHoldInput(t *testing.T) {
+	for _, hold := range []bool{true, false} {
+		in := filepath.Join(t.TempDir(), "in")
+		var n atomic.Int32
+		cmd := provider.AttachCommand{
+			Argv: []string{"/bin/sh", "-c", `stty min 0 time 3; cat >/dev/null; stty min 1 time 0; printf READY; exec cat >"$0"`, in},
+			Env:  []string{"PATH=" + os.Getenv("PATH")}, Raw: true, HoldInput: hold,
+		}
+		s, err := Open(cmd, 80, 24, slot(&n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Write([]byte("abc")); err != nil {
+			t.Fatal(err)
+		}
+		readUntil(t, s, "READY")
+		if hold {
+			// The release, not a later Write, sends what was held.
+			waitFile(t, in, "abc")
+		}
+		if _, err := s.Write([]byte("d")); err != nil {
+			t.Fatal(err)
+		}
+		want := "abcd"
+		if !hold {
+			want = "d"
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		var got []byte
+		for time.Now().Before(deadline) {
+			if got, _ = os.ReadFile(in); string(got) == want {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if string(got) != want {
+			t.Errorf("hold %v: the client's input is %q, want %q", hold, got, want)
+		}
+		_ = s.Close()
+	}
+}
+
+// waitFile waits up to 3 s for the file at path to read want.
+func waitFile(t *testing.T, path, want string) {
+	t.Helper()
+	var got []byte
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if got, _ = os.ReadFile(path); string(got) == want {
+			return
+		}
+	}
+	t.Fatalf("%s reads %q, want %q", path, got, want)
+}
+
+// SECURE: input held for a client that has not drawn yet (HoldInput) is
+// dropped when the attachment is closed (a revoked typist, a lease end):
+// it never reaches the client, even one that outlives the close and reads
+// its terminal later. And when the client exits without output, the held
+// input goes nowhere and the hold ends.
+func TestSECUREHeldInputDroppedOnClose(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "typed")
+	var n atomic.Int32
+	// The client ignores SIGHUP and SIGTERM, draws after 0.5 s, then runs
+	// each line it reads, until Close's kill after its grace period.
+	cmd := provider.AttachCommand{
+		Argv: []string{"/bin/sh", "-c", `trap '' HUP TERM; sleep 0.5; echo READY; while read -r l; do eval "$l"; done`},
+		Env:  []string{"PATH=" + os.Getenv("PATH")}, Raw: true, HoldInput: true,
+	}
+	// Close, then the stream's own drop alone: closed to its user (Close's
+	// first step) with the handler not yet reset, so the client would
+	// still get what the stream sent it; before the client's first output,
+	// and as it comes.
+	for _, close := range []struct {
+		name string
+		do   func(s *Stream)
+	}{
+		{"Close", func(s *Stream) { _ = s.Close() }},
+		{"the stream closed, the handler not reset", func(s *Stream) { s.s.close() }},
+		// The close and the first output at once: the release runs after
+		// both (it waits for imu, held here).
+		{"closed after the first output, before the release", func(s *Stream) {
+			s.imu.Lock()
+			defer s.imu.Unlock()
+			select {
+			case <-s.s.output:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no output")
+			}
+			s.s.close()
+		}},
+	} {
+		_ = os.Remove(marker)
+		s, err := Open(cmd, 80, 24, slot(&n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Write([]byte("echo typed > " + marker + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		close.do(s)
+		time.Sleep(1500 * time.Millisecond) // past the client's first output
+		if _, err := os.Stat(marker); err == nil {
+			t.Errorf("SECURE: %s: input held before it reached the client after it", close.name)
+		}
+		s.imu.Lock()
+		held, holding := len(s.held), s.holding.Load()
+		s.imu.Unlock()
+		if held != 0 || holding {
+			t.Errorf("%s: %d bytes held after, holding %v", close.name, held, holding)
+		}
+		_ = s.Close()
+	}
+
+	// No output, then exit: the hold ends with nothing sent.
+	cmd.Argv = []string{"/bin/sh", "-c", "sleep 0.3"}
+	s, err := Open(cmd, 80, 24, slot(&n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client did not exit")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for s.holding.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.imu.Lock()
+	held, holding := len(s.held), s.holding.Load()
+	s.imu.Unlock()
+	if held != 0 || holding {
+		t.Fatalf("after the client exited: %d bytes held, holding %v", held, holding)
+	}
+	_ = s.Close()
+}
+
+// While input is held (HoldInput), a Scroll does nothing: nothing is drawn
+// yet, and it must not overtake the keys held. Once the client has drawn,
+// it scrolls.
+func TestScrollWaitsForHeldInput(t *testing.T) {
+	var n atomic.Int32
+	cmd := provider.AttachCommand{
+		Argv: []string{"/bin/sh", "-c", `sleep 0.5; printf READY; exec cat >/dev/null`},
+		Env:  []string{"PATH=" + os.Getenv("PATH")}, Raw: true, HoldInput: true,
+	}
+	s, err := Open(cmd, 80, 24, slot(&n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var scrolls atomic.Int32
+	s.SetScroll(func(int) { scrolls.Add(1) })
+	if _, err := s.Write([]byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	s.Scroll(3)
+	if scrolls.Load() != 0 {
+		t.Fatal("a Scroll ran while input was held")
+	}
+	readUntil(t, s, "READY")
+	deadline := time.Now().Add(3 * time.Second)
+	for s.holding.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.Scroll(3)
+	if scrolls.Load() != 1 {
+		t.Fatalf("after the client drew: %d scrolls, want 1", scrolls.Load())
+	}
+}

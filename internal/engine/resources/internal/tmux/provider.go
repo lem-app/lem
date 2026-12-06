@@ -456,7 +456,20 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 	// ^C would end it (provider.AttachCommand.Raw). So what it prints
 	// outside its own terminal set-up (a startup error, `[exited]`) has no
 	// carriage returns: accepted (docs/fork/UPSTREAM.md).
-	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows, Raw: true}, nil
+	cmd := provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows, Raw: true}
+	if mode == provider.AttachControl {
+		cmd.HoldInput = p.flushesInput(ctx)
+	}
+	return cmd, nil
+}
+
+// flushesInput reports whether the server is a tmux that discards a
+// client terminal's unread input as it attaches: before 3.3
+// (provider.AttachCommand.HoldInput). A version that cannot be read is
+// taken as not.
+func (p *Provider) flushesInput(ctx context.Context) bool {
+	v, err := p.cfg.Runner.Run(ctx, "display-message", "-p", "#{version}")
+	return err == nil && releaseLess(strings.TrimSpace(v), "3.3")
 }
 
 // viewSize is the PTY size a view attachment opens at: the session's
@@ -1169,8 +1182,8 @@ const HistoryMaxBytes = 4 << 20
 // pane, in one tmux call and with a fixed argv: capture-pane -p (to
 // stdout) -e (SGR for colours and attributes) -J (wrapped lines joined,
 // so the frame wraps them at its own width) -S - (from the start of the
-// history) to the end of the screen, then the pane's alternate_on, last so
-// that a cut keeps it. It changes nothing in the pane: no copy mode, so
+// history) to the end of the screen, then the pane's alternate_on and the
+// server's version, last so that a cut keeps them. It changes nothing in the pane: no copy mode, so
 // other viewers see nothing of it. capture-pane writes only characters and
 // the SGR tmux generates from each cell's attributes; what the program
 // wrote (OSC 52, titles, any other escape) is not kept in the grid.
@@ -1191,15 +1204,18 @@ func (p *Provider) History(ctx context.Context, id string) (provider.History, er
 // historyArgs is History's tmux command for pane target t.
 func historyArgs(t string) []string {
 	return []string{"capture-pane", "-p", "-e", "-J", "-S", "-", "-t", t, ";",
-		"display-message", "-p", "-t", t, "#{alternate_on}"}
+		"display-message", "-p", "-t", t, "#{alternate_on} #{version}"}
 }
 
-// parseHistory splits History's output: the lines, then alternate_on. A
-// cut output starts mid-line, so its first, partial line goes.
+// parseHistory splits History's output: the lines, then alternate_on and
+// the version. A cut output starts mid-line, so its first, partial line
+// goes. tmux before 3.3 (3.2a, Ubuntu 22.04's) writes each line of
+// capture-pane -J out to the pane's full width, the blanks as spaces (3.3
+// stops at the line's last cell used): from its lines, trailing spaces go.
 func parseHistory(out []byte, cut bool) (provider.History, error) {
 	out = bytes.TrimSuffix(out, []byte("\n"))
 	i := bytes.LastIndexByte(out, '\n')
-	flag := string(out[i+1:])
+	flag, version, _ := strings.Cut(string(out[i+1:]), " ")
 	if flag != "0" && flag != "1" {
 		return provider.History{}, resource.Errorf(resource.ErrInternal, "pane history could not be read", "alternate_on "+strconv.Quote(flag))
 	}
@@ -1214,7 +1230,24 @@ func parseHistory(out []byte, cut bool) (provider.History, error) {
 			text = nil
 		}
 	}
+	if releaseLess(version, "3.3") {
+		text = trimLines(text)
+	}
 	return provider.History{Text: text, Cut: cut}, nil
+}
+
+// trimLines drops the spaces at the end of each line of b.
+func trimLines(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for len(b) > 0 {
+		line, rest, nl := bytes.Cut(b, []byte("\n"))
+		out = append(out, bytes.TrimRight(line, " ")...)
+		if nl {
+			out = append(out, '\n')
+		}
+		b = rest
+	}
+	return out
 }
 
 // AttachEnv is the attach client's ForcedEnv (§4.1.1): TERM=xterm-256color

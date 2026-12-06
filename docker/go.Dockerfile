@@ -32,16 +32,18 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # permission tests skip under root.
 #
 # With TMUX=<release> (scripts/go-test.sh with LEM_GO_TEST_TMUX, the Go
-# workflow's tmux 3.8 job) tmux is built instead from that release's
-# tarball, checked against the sha256 below, so the view guard's copy-mode
-# rewraps run against a tmux whose read-only clients may use copy mode
-# (3.7 and later; bookworm's 3.3a has none).
+# workflow's tmux 3.8 and 3.2a jobs) tmux is built instead from that
+# release's tarball, checked against the sha256 below: 3.8, the newest
+# supported, so the view guard's copy-mode rewraps run against a tmux whose
+# read-only clients may use copy mode (3.7 and later; bookworm's 3.3a has
+# none); 3.2a, the oldest (Ubuntu 22.04's).
 ARG TMUX=
 RUN set -e; apt-get update -qq; \
     if [ -z "$TMUX" ]; then \
       apt-get install -y -qq --no-install-recommends tmux >/dev/null; \
     else \
       case "$TMUX" in \
+        3.2a) sum=551553a4f82beaa8dadc9256800bcc284d7c000081e47aa6ecbb6ff36eacd05f ;; \
         3.7a) sum=8ee44ce951182845fd57ad12dd6f27fb677b1afb900e2e84df4798112ed0dbf0 ;; \
         3.8) sum=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e ;; \
         *) echo "no checksum for tmux $TMUX" >&2; exit 1 ;; \

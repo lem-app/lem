@@ -760,7 +760,17 @@ func TestNotifyIsLiteral(t *testing.T) {
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, SessionName(id)) == 1 }) {
 		t.Fatal("no client")
 	}
-	if err := p.Notify(context.Background(), id, "#(touch /tmp/x) joined"); err != nil {
+	v := strings.TrimSpace(s.Must(t, "display-message", "-p", "#{version}"))
+	err = p.Notify(context.Background(), id, "#(touch /tmp/x) joined")
+	if releaseLess(v, "3.3") {
+		// This tmux's display-message has no -c: no join line at all
+		// (TestNotifyOnTmux32a), here from the real server.
+		if !errors.Is(err, ErrNoNotify) {
+			t.Fatalf("tmux %s: notify: %v, want ErrNoNotify", v, err)
+		}
+		t.Skipf("tmux %s: no join line to check", v)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	a := p.rec.find("display-message")

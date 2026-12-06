@@ -183,14 +183,21 @@ func TestParseHistory(t *testing.T) {
 		alt  bool
 		err  bool
 	}{
-		{"a\nb\n0\n", false, "a\nb\n", false, false},
-		{"a\nb\n0", false, "a\nb\n", false, false},
-		{"a\nb\n1\n", false, "", true, false},
-		{"rtial\nb\n0\n", true, "b\n", false, false},
-		{"rtial\n0\n", true, "", false, false},
-		{"0\n", false, "", false, false},
+		{"a\nb\n0 3.8\n", false, "a\nb\n", false, false},
+		{"a\nb\n0 3.8", false, "a\nb\n", false, false},
+		{"a\nb\n1 3.8\n", false, "", true, false},
+		{"rtial\nb\n0 3.8\n", true, "b\n", false, false},
+		{"rtial\n0 3.8\n", true, "", false, false},
+		{"0 3.8\n", false, "", false, false},
 		{"a\nb\n", false, "", false, true},
 		{"", false, "", false, true},
+		{"1\n", false, "", true, false},
+		// Before 3.3, each line is the pane's width: trailing spaces go.
+		{"a b  \n \x1b[31mx\x1b[0m  \n  \n0 3.2a\n", false, "a b\n \x1b[31mx\x1b[0m\n\n", false, false},
+		{"tial  \nb  \n0 3.2a\n", true, "b\n", false, false},
+		// From 3.3, a line ends at its last cell used: kept as it is.
+		{"a  \n0 3.3a\n", false, "a  \n", false, false},
+		{"a  \n0 next-3.9\n", false, "a  \n", false, false},
 	} {
 		h, err := parseHistory([]byte(c.out), c.cut)
 		if (err != nil) != c.err || string(h.Text) != c.text || h.Alt != c.alt || (err == nil && h.Cut != c.cut) {
