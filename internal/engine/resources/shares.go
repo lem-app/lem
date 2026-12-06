@@ -275,7 +275,10 @@ const announceTimeout = 2 * time.Second
 //     after a can-type join in the same line, for one who gained and lost
 //     a can-type attachment between two lines;
 //   - `"Bob" left`: his last attachment closed. Also for one who came and
-//     went between two lines.
+//     went between two lines;
+//   - `"Bob" left (could type)`: the same, for one not shown able to type
+//     who held a can-type attachment since the last line (he joined to
+//     type, or a viewer gained one, and left before a line showed it).
 //
 // So the owner is never left believing that someone who can type cannot,
 // nor that someone present has left.
@@ -387,14 +390,14 @@ func (m *Manager) armLocked(id string, n provider.TerminalNotifier, q *noteQueue
 }
 
 // announceGap is the least time between two join lines in one terminal.
-// A line names at most maxNamedDepartures departures and counts the rest,
-// so that, with ordinary names, an 80-column line still shows what
-// follows (`Lem: "Alice" left, "Carol" left, "Dave" joined (can type), 3
-// more left` is 71 columns; tmux cuts a line at the client's width). It
-// names every can-type join, as there are at most as many as guest
-// attachments, and viewers while the line has room for maxAnnounceLines
-// entries, counting the rest. maxAnnounceName is the characters of a name
-// it shows.
+// A line names every can-type join, first, as there are at most as many
+// as guest attachments; then at most maxNamedDepartures departures,
+// counting the rest, so that, with ordinary names, an 80-column line
+// still shows what follows (`Lem: "Dave" joined (can type), "Alice" left,
+// "Carol" left, 3 more left` is 70 columns; tmux cuts a line at the
+// client's width); and viewers while the line has room for
+// maxAnnounceLines entries, counting the rest. maxAnnounceName is the
+// characters of a name it shows.
 var announceGap = 2 * time.Second
 
 const (
@@ -426,8 +429,8 @@ type change struct {
 type noteKind int
 
 const (
-	noteLeft   noteKind = iota // a departure
-	noteTyping                 // a can-type join
+	noteTyping noteKind = iota // a can-type join
+	noteLeft                   // a departure
 	noteNotice                 // a notice
 	noteOther                  // a viewer's join, a typist now viewing
 )
@@ -442,6 +445,9 @@ type noteItem struct {
 // is at cur now; sawType: they attached a can-type attachment since.
 func personItems(name string, prev, cur level, sawType bool) []noteItem {
 	if cur == gone {
+		if sawType && prev != typing {
+			return []noteItem{{noteLeft, name + " left (could type)"}}
+		}
 		return []noteItem{{noteLeft, name + " left"}}
 	}
 	var out []noteItem
@@ -459,14 +465,15 @@ func personItems(name string, prev, cur level, sawType bool) []noteItem {
 	return out
 }
 
-// noteLine is the line for items: departures first, at most
-// maxNamedDepartures of them named (tmux cuts a line at the client's
-// width, and an owner must never miss that someone left: #193's harness
-// saw "…, 4 more" hide it); then every can-type join, ahead of the
-// viewers (an owner must see who can type); the notices (the copy pause
-// follows the join it is about); viewers while the line has room; and
-// last the counts, of departures and viewers not named. No entry is ever
-// dropped: each is named or counted.
+// noteLine is the line for items. tmux cuts a line at the client's width,
+// so the order is what an owner must not miss. Every can-type join first:
+// a hidden one is the dangerous direction, and two departures with
+// 40-character names alone take more than 80 columns (verification of
+// #198). Then departures, at most maxNamedDepartures named (an owner
+// must never miss that someone left: #193's harness saw "…, 4 more" hide
+// it); the notices (the copy pause, about a can-type join); viewers while
+// the line has room; and last the counts, of departures and viewers not
+// named. No entry is ever dropped: each is named or counted.
 func noteLine(items []noteItem) string {
 	var by [noteOther + 1][]string
 	for _, it := range items {
@@ -474,8 +481,8 @@ func noteLine(items []noteItem) string {
 	}
 	left, other := by[noteLeft], by[noteOther]
 	nl := min(len(left), maxNamedDepartures)
-	parts := append([]string{}, left[:nl]...)
-	parts = append(parts, by[noteTyping]...)
+	parts := append([]string{}, by[noteTyping]...)
+	parts = append(parts, left[:nl]...)
 	parts = append(parts, by[noteNotice]...)
 	no := min(len(other), max(maxAnnounceLines-len(parts), 0))
 	parts = append(parts, other[:no]...)

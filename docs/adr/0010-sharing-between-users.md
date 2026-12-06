@@ -932,9 +932,12 @@ readings, the code takes the stricter one; each is listed here.
    after holding none, a viewer included; `now viewing` when they lose their last can-type
    attachment but still view (also after a `joined (can type)` in the same line, for one who
    could type only between two lines); `left` only when their last attachment closes, also for
-   one who came and went between two lines. So the owner is never left believing that someone
-   who can type cannot, nor that someone present has left. The line puts departures first, at
-   most two named and the rest counted (`3 more left`), then every can-type join, the copy-pause
+   one who came and went between two lines, and `left (could type)` for one not shown able to
+   type who held a can-type attachment since the last line. So the owner is never left believing
+   that someone who can type cannot, nor that someone present has left. tmux cuts a line at the
+   client's width, so the line puts every can-type join first (two departures with 40-character
+   names alone take more than 80 columns, and a hidden can-type join is the dangerous direction),
+   then departures, at most two named and the rest counted (`3 more left`), the copy-pause
    notice, viewers while there is room for three entries, and last the counts (`2 more
    viewing`); nothing is dropped.
    A name with no letter or digit, which would show as `""`, is `Someone`, as is no name. tmux
