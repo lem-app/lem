@@ -248,14 +248,21 @@ export function terminalStop(terminalId: string): OperationDoc {
   return { kind: 'terminal.stop', key: opKey(), target: { kind: 'terminal', id: terminalId }, args: {} };
 }
 
-/** app.create; listenerUid is set only when the owner approved another UID. */
+/** app.create; listenerUid is set only when the owner approved another UID;
+ * addr only when the owner picked a port app.discover listed (the address
+ * it reported), else the engine chooses (ADR-0004 §3.3). */
 export function appCreate(
   machineId: string,
   label: string,
   port: number,
   listenerUid?: number | 'none',
+  addr?: '127.0.0.1' | '::1',
 ): OperationDoc {
-  const args: { label: string; port: number; listener_uid?: number | 'none' } = { label, port };
+  const args: { label: string; port: number; addr?: '127.0.0.1' | '::1'; listener_uid?: number | 'none' } = {
+    label,
+    port,
+  };
+  if (addr !== undefined) args.addr = addr;
   if (listenerUid !== undefined) args.listener_uid = listenerUid;
   return { kind: 'app.create', key: opKey(), target: { kind: 'machine', id: machineId }, args };
 }

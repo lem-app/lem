@@ -37,12 +37,16 @@ type Outcome struct {
 	State  resource.OpState
 	Target *resource.Ref
 	Error  *resource.Error
+	// Sealed is a succeeded app.discover's answer, sealed to the request's
+	// reply_key (discover.go).
+	Sealed string
 }
 
 // Result is the operation.result for the operation.request whose envelope
 // id is requestID. The envelope is filled by wire.Encode.
 func (o Outcome) Result(requestID string) wire.OperationResult {
-	r := wire.OperationResult{RequestID: requestID, Key: o.Key, OpID: o.OpID, State: string(o.State), Error: o.Error.Wire()}
+	r := wire.OperationResult{RequestID: requestID, Key: o.Key, OpID: o.OpID, State: string(o.State), Error: o.Error.Wire(),
+		Sealed: o.Sealed}
 	if o.Target != nil {
 		r.Target = &wire.Ref{Kind: string(o.Target.Kind), ID: o.Target.ID}
 	}
@@ -77,6 +81,7 @@ type args struct {
 	ac *wire.AppCreateArgs
 	rn *wire.RenameArgs
 	sg *wire.ShareGrantArgs
+	ad *wire.AppDiscoverArgs
 }
 
 // ApplyOperation runs an operation the verifier verified
@@ -109,7 +114,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 
 	var targetKind resource.Kind
 	switch kind {
-	case resource.OpTerminalCreate, resource.OpAppCreate:
+	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover:
 		targetKind = resource.KindMachine
 	case resource.OpTerminalStop, resource.OpTerminalRename:
 		targetKind = resource.KindTerminal
@@ -126,6 +131,11 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	if err := m.admitGrant(g, m.cpLive(g), kind.Action(), req.Target); err != nil {
 		m.logAdmission(g, kind.Action(), req.Target, err)
 		return fail(resource.AsError(err))
+	}
+	if kind == resource.OpAppDiscover {
+		// Nothing is kept: no operation record, no idempotency entry, no
+		// state write (discover.go).
+		return m.appDiscover(ctx, g, req)
 	}
 
 	hash := resource.Hash(protocol.RequestHash(request))
@@ -447,6 +457,8 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest) (args, *res
 		return args{rn: &d.Args}, nil
 	case *wire.ShareGrant:
 		return args{sg: &d.Args}, nil
+	case *wire.AppDiscover:
+		return args{ad: &d.Args}, nil
 	}
 	return args{}, nil
 }

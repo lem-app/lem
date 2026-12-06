@@ -491,6 +491,8 @@ export type SignalingIn = Envelope &
         state: OpState;
         target?: Target;
         error?: OpError;
+        /** app.discover's answer, sealed to the request's reply_key (api/discover.ts). */
+        sealed?: string;
       }
     | { type: 'heartbeat'; ts: number }
   );
@@ -594,6 +596,12 @@ export type OperationDoc =
       args: { label: string; port: number; addr?: '127.0.0.1' | '::1'; listener_uid?: number | 'none' };
     }
   | { kind: 'app.delete'; key: string; target: { kind: 'app'; id: string }; args: Record<string, never> }
+  | {
+      kind: 'app.discover';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { reply_key: string };
+    }
   | {
       kind: 'terminal.rename';
       key: string;

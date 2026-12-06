@@ -21,7 +21,7 @@
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
-  D, FULL, MACHINES, asPage, ask, closeTab, connectApp, contentFrame, createTerminal, deleteApp, download, machineId, open, openButton, relayIdle,
+  D, FULL, MACHINES, asPage, ask, closeTab, connectApp, connectFoundApp, contentFrame, createTerminal, deleteApp, download, go, machineId, open, openButton, relayIdle,
   relayOnly, resourceFrame, signIn, sseUntil, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -169,6 +169,30 @@ for (const transport of ['direct', 'relay'] as const) {
     expect(echo).toBe('ping over lem');
   });
 }
+
+// App discovery (ADR-0004 §4.4): machine b's engine lists the test app's
+// port 8082, which no spec types, with the page title its GET / gave;
+// picking it connects it, the app answers, and once deleted it is listed
+// again. Its engine, at control version 3, seals the list to the page.
+test('Connect an app lists what the machine serves; picking a port connects it', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const b = await machineId(page, 'b');
+  // "lem e2e testapp · 8082 · testapp": the title, the port, the process
+  // name when the engine could read it.
+  const row = /^lem e2e testapp · 8082( · testapp)?$/;
+  const app = await connectFoundApp(page, b, row, 8082);
+  const f = await contentFrame(page, app);
+  await expect(f.locator('#port')).toHaveText('8082');
+  await closeTab(page, app);
+  await deleteApp(page, app);
+  // Deleted, it is listed again (a port that is an app is left out).
+  await go(page, `/machines/${b}`);
+  await page.getByRole('main').getByRole('button', { name: 'Connect app', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connect an app' });
+  await expect(dialog.getByRole('list', { name: 'Found on this machine' }).getByRole('button', { name: row })).toBeVisible({ timeout: 30_000 });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+});
 
 test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
   test.setTimeout(180_000);

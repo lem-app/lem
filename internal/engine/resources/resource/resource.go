@@ -175,6 +175,11 @@ const (
 	// OpShareGrant adds or renews a share (ADR-0010 §6.2): the owner's
 	// alone, the only operation that adds or widens access.
 	OpShareGrant OpKind = "share.grant"
+	// OpAppDiscover lists the loopback ports the engine could serve as an
+	// app (ADR-0004 §4.4): the owner's, never recorded as an operation;
+	// it grants nothing. Not read-only: its titles send one GET / to each
+	// of the owner's own listeners.
+	OpAppDiscover OpKind = "app.discover"
 )
 
 // Action is the permit action an operation kind needs (§6.3 step 4).

@@ -291,7 +291,8 @@ func (c PermitClaims) validateLifetime(max time.Duration) *RejectError {
 // scope applies the single-resource grammar (§8.1, §8.2 as amended). The
 // action decides the kind, and the resource must be an exact ID of that
 // kind: trm_ or app_ followed by an upper-case Crockford ULID, or, for the
-// two *.create operations, exactly this permit's machine ID.
+// two *.create operations and app.discover, exactly this permit's machine
+// ID.
 func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 	var kind Kind
 	switch typ {
@@ -306,7 +307,7 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		}
 	case TypOperation:
 		switch c.Action {
-		case ActTerminalCreate, ActAppCreate:
+		case ActTerminalCreate, ActAppCreate, ActAppDiscover:
 			kind = KindMachine
 		case ActTerminalStop, ActTerminalRename:
 			kind = KindTerminal

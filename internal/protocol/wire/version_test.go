@@ -17,6 +17,7 @@ package wire
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -87,7 +88,22 @@ func TestControlVersions(t *testing.T) {
 	if err := CheckVersion(ack, VersionSharing); err != nil {
 		t.Errorf("hello_ack on a v2 session: %v", err)
 	}
-	if _, err := Decode(ChanControl, "", []byte(`{"v":3,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
-		t.Error("v 3 accepted")
+	if _, err := Decode(ChanControl, "", []byte(`{"v":4,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
+		t.Error("v 4 accepted")
+	}
+	// App discovery (v3): operation.result's sealed is refused below 3.
+	sealed := strings.Repeat("A", 160)
+	res := &OperationResult{Envelope: id, RequestID: "01JDX5Q0Z8K3M4N5P6R7S8T9AB", Key: "k", State: "succeeded", Sealed: sealed}
+	for _, ver := range []int{Version, VersionSharing} {
+		if _, err := EncodeV(ChanControl, ver, res); err == nil {
+			t.Errorf("SECURE: sealed encoded at version %d", ver)
+		}
+		raw := `{"v":` + strconv.Itoa(ver) + `,"type":"operation.result","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","request_id":"01JDX5Q0Z8K3M4N5P6R7S8T9AB","key":"k","state":"succeeded","sealed":"` + sealed + `"}`
+		if _, err := Decode(ChanControl, "", []byte(raw)); err == nil {
+			t.Errorf("SECURE: sealed decoded at version %d", ver)
+		}
+	}
+	if b, err := EncodeV(ChanControl, VersionDiscovery, res); err != nil || !strings.Contains(string(b), `"v":3,`) {
+		t.Errorf("operation.result with sealed at 3: %s %v", b, err)
 	}
 }

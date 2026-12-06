@@ -21,14 +21,14 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [signaling](#signaling) | 10 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 40 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 17 | 80 KiB | `v: 1` in every message |
-| [operation](#operation) | 7 | 16 KiB | the carrying channel's |
-| **total** | **96** | | |
+| [operation](#operation) | 8 | 16 KiB | the carrying channel's |
+| **total** | **97** | | |
 
 ## control
 
 Engine ↔ control plane control channel. WSS /v1/engine/control; the engine dials with full TLS validation. Defined by ADR-0002 §7.1; ADR-0004 §9. Cap: 256 KiB per message.
 
-Envelope: `type` (the message name), `v` integer 1..2, `id` `ulid`, beside the message's own members.
+Envelope: `type` (the message name), `v` integer 1..3, `id` `ulid`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
@@ -43,7 +43,7 @@ Envelope: `type` (the message name), `v` integer 1..2, `id` `ulid`, beside the m
 | `inventory.snapshot` | engine→cp | after hello and whenever the reconciler sees a change (debounced 1 s); replaces the CP's view, never deletes. From v2 (sharing): grants is the engine's share list, the authority for who may connect (absent: none); attached_by is who is attached to each terminal now and how, the owner included (presence; absent: no one). It is a top-level list, not a member of each terminal item, because a list of objects there would nest five levels deep | `state_id` `id16`; `seq` `u53`; `resources` array of `inventory_item` (0..1000); `grants?` array of {id: `share_id`, resource: `resource_id`, grantee: `share_grantee`, role: `share_role`, not_after: `unix_ms`} (0..256), from v2; `attached_by?` array of {resource: `terminal_id`, sub: `str16`, mode: `"control"` \| `"view"`} (0..1024), from v2 | — | ADR-0004 §8, §9; ADR-0010 §6.2, §7.3 |
 | `inventory.ack` | cp→engine | after a snapshot is stored; carries seq and nothing else | `seq` `u53` | — | ADR-0004 §6.3, §9 |
 | `operation.request` | cp→engine | the owner asked for an operation; request is base64url of the exact operation document bytes the CP hashed into the permit's rqh | `request` string base64url 2..21846 B; `permit` `permit` | — | ADR-0004 §9; ADR-0002 §8.2 |
-| `operation.result` | engine→cp | on accept (queued/running) and on finish; also not_found for a refused request. request_id echoes the operation.request envelope id, so a refusal before the key is known is still correlated; reason is the §8.3 audit code of a refused permit or document and is never relayed | `request_id` `ulid`; `key?` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`; `reason?` `audit_reason` | — | ADR-0004 §9; ADR-0002 §8.3 |
+| `operation.result` | engine→cp | on accept (queued/running) and on finish; also not_found for a refused request. request_id echoes the operation.request envelope id, so a refusal before the key is known is still correlated; reason is the §8.3 audit code of a refused permit or document and is never relayed. From v3 (app discovery): sealed is the succeeded app.discover's answer, sealed to the reply_key its document carried, so the CP relays bytes it cannot read; on no other result | `request_id` `ulid`; `key?` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`; `reason?` `audit_reason`; `sealed?` string base64url 110..77824 B, from v3 | — | ADR-0004 §9; ADR-0002 §8.3; ADR-0004 §4.4 |
 | `policy.revoke` | cp→engine | a revocation event (ADR-0002 §10 table); epoch only ever raises policy_epoch_max. From v2 (sharing): grants are shares the engine deletes, keeping each ID as a tombstone for 180 s of CP time so it is never added again, and closing every connection admitted under them (stop sharing, leave, block, account disabled, reconciliation) | `epoch` `u53`; `permit_ids` array of `id16` (0..1000); `grants?` array of `share_id` (0..1000), from v2 | — | ADR-0004 §9; ADR-0002 §10; ADR-0010 §6.2 |
 | `lease.extend` | cp→engine | every 120 s while the connection's own user, session and opening signaling socket are valid | `cid` `id16` | — | ADR-0002 §10 |
 | `connection.request` | cp→engine | a browser opened a connection (signaling connection.open); the only connection entry | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers` | 16 KiB | ADR-0002 §9 |
@@ -71,7 +71,7 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | `connection.established` | cp→browser | the host reported the connection established | `cid` `id16` | — | ADR-0002 §9 |
 | `connection.closed` | cp→browser | the host ended the connection; a reconnect is the dashboard's decision (3 per resource per 5 min) | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"` | — | ADR-0003 §5 |
 | `connection.client_error` | browser→cp | the browser aborted: host identity check failed, or the answer's fingerprint was not fp_B | `cid` `id16`; `code` `"host_identity_check_failed"` \| `"answer_fingerprint_mismatch"` | — | ADR-0002 §9 |
-| `operation.result` | cp→browser | the engine's operation.result, relayed to the session that requested the operation and to no other. error.message comes from the engine (format-checked on intake): the dashboard renders it as text, never as markup | `machine_id` `str16`; `key` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error` | — | ADR-0004 §9 (relay: this contract) |
+| `operation.result` | cp→browser | the engine's operation.result, relayed to the session that requested the operation and to no other. error.message comes from the engine (format-checked on intake): the dashboard renders it as text, never as markup. sealed is relayed as the engine sent it, on an app.discover's result only | `machine_id` `str16`; `key` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`; `sealed?` `sealed` | — | ADR-0004 §9 (relay: this contract); ADR-0004 §4.4 |
 | `heartbeat` | both | keepalive | `ts` `unix_ms` | — | this contract |
 
 ## http
@@ -160,6 +160,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `terminal.create` | browser→engine | create a terminal; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, cols: integer 2..1000, rows: integer 2..1000, cwd?: string path 1..4096 B} | — | ADR-0004 §3.2, §9 |
 | `terminal.stop` | browser→engine | stop a terminal | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
 | `app.create` | browser→engine | publish an app route; target is the machine | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {label: `label`, port: `port`, addr?: `"127.0.0.1"` \| `"::1"`, listener_uid?: one of integer 0..4294967295 \| `"none"`} | — | ADR-0004 §3.3, §9 |
+| `app.discover` | browser→engine | the owner's Connect an app asks which loopback ports the machine could serve now (ADR-0004 §4.4): run only when asked, nothing kept. Not read-only: listing reads tables only, but titles send one HTTP GET / to each of the owner's own listeners not on the engine's skip list on every request, and a listener that serves one client only (nc -l, a debugger waiting for its client) can be used up by it. reply_key is a P-256 key the dashboard made for this request alone; the engine seals its answer to it (operation.result sealed) and the CP relays what it cannot read. It grants nothing: connecting an entry is app.create, with all its checks. Only an engine whose session negotiated v3 is sent one | `key` `str16`; `target` {kind: `"machine"`, id: `str16`}; `args` {reply_key: `p256_pub`} | — | ADR-0004 §4.4, §9 |
 | `app.delete` | browser→engine | remove an app route | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` `{}` | — | ADR-0004 §3.4, §9 |
 | `terminal.rename` | browser→engine | rename a terminal in any state it is listed in (a stopped or exited one keeps a name); only its label and updated_at change: its session, streams and origin (derived from IDs) are untouched. A label another terminal on the machine holds is refused name_taken; the terminal's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"terminal"`, id: `terminal_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
 | `app.rename` | browser→engine | rename an app; only its label and updated_at change: its route, origin (derived from IDs) and open connections are untouched. A label another app on the machine holds is refused name_taken; the app's own name, in any case or spacing, is not | `key` `str16`; `target` {kind: `"app"`, id: `app_id`}; `args` {label: `label`} | — | ADR-0004 §3.4, §9; notes R |
@@ -170,12 +171,14 @@ Envelope: `kind` (the message name), beside the message's own members.
 | Type | Definition |
 |---|---|
 | `anchors` | array of {kid: `str16`, pub: `b64_32`} (1..8) |
+| `app_discovery` | {v: `1`, listeners: array of `discovered_listener` (0..200), truncated: boolean}. app.discover's answer, the plaintext of operation.result sealed (ADR-0004 §4.4): the TCP listeners the engine could serve as an app now, one per port: the engine user's own first, then other users', each by port; truncated when there were more than 200, other users' cut first. Ports already an app on the machine and the engine's own sockets are left out |
 | `app_id` | string `^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `audit_reason` | `"size"` \\| `"malformed"` \\| `"header"` \\| `"signature"` \\| `"claims"` \\| `"binding"` \\| `"time"` \\| `"epoch"` \\| `"revoked"` \\| `"replay"` \\| `"scope"` \\| `"resource"` \\| `"principal"` \\| `"operation"` \\| `"lease"`. ADR-0002 §8.3 reason codes, for the CP's audit only and never relayed to a browser |
 | `b64_32` | string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`. 32 bytes in base64url |
 | `b64_64` | string `^[A-Za-z0-9_-]{85}[AQgw]$`. 64 bytes in base64url (an Ed25519 signature) |
 | `build` | string `^[0-9a-f]{12}$`. the runtime build stamp |
 | `candidate` | string `^(candidate:[\x20-\x7e]+)?$` 0..2048 B. an ICE candidate attribute value (no a= prefix); empty marks the end of candidates. Every candidate belongs to the single data m-line: receivers add it with sdpMid "0" and sdpMLineIndex 0 |
+| `discovered_listener` | {port: `port`, addr: `"127.0.0.1"` \\| `"::1"`, foreign: boolean, uid?: integer 0..4294967295, user?: `printable64`, process?: string `^[\x20-\x7e]{1,64}$`, title?: string text 1..120 B}. one port: addr is the address app.create would pin, by its own precedence less the connect (ADR-0004 §3.3); foreign when the listener is not the engine's user's, with uid and user when it is one other user (absent when several users listen); process, a process name only (no command line, arguments, environment or path), and title, the first <title> of the page its GET / answered, made plain (at most 80 characters): both only for the engine's user's own listeners and only when the engine could get them. title is text a local program chose: shown as text, never as markup or a link |
 | `family` | `"v4"` \\| `"v6"` |
 | `hints` | {hostname?: string text 1..64 B, os?: string `^[a-z0-9_.-]{1,32}$`, engine_version?: `printable64`} |
 | `https_url` | string `^https://[\x21-\x7e]{1,500}$` |
@@ -190,6 +193,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `op_id` | string `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `op_state` | `"queued"` \\| `"running"` \\| `"succeeded"` \\| `"failed"` |
 | `origin` | string origin. serialized https origin (ADR-0002 §5) |
+| `p256_pub` | string `^B[A-Za-z0-9_-]{85}[AEIMQUYcgkosw048]$`. an uncompressed P-256 public key, 0x04 ‖ X ‖ Y (65 bytes), in base64url |
 | `permit` | string `^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$` 0..16384 B. compact JWS, ADR-0002 §8 |
 | `port` | integer 1..65535 |
 | `principal` | {iss: `origin`, sub: `str16`, ten: `str16`} |
@@ -198,6 +202,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `resource_id` | string `^(trm\\|app)_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `resource_ref` | one of {kind: `"terminal"`, id: `terminal_id`} \\| {kind: `"app"`, id: `app_id`} |
 | `sdp` | string `^[\x20-\x7e\r\n]+$` 0..65536 B. printable ASCII, CR and LF only |
+| `sealed` | string base64url 110..77824 B. a reply sealed to a p256_pub the request carried: base64url of E ‖ AES-256-GCM ciphertext and tag (protocol/app-discover-v1-vectors.json); only the holder of the request's private key can read it |
 | `share_grantee` | {kind: `"user"`, sub: `str16`}. a Lem user, by user ID (ADR-0010 §5.1); publishing's grantee kinds come with its own version |
 | `share_id` | string `^shr_[0-7][0-9A-HJKMNP-TV-Z]{25}$`. a share (ADR-0010 §5.1): shr_ and a ULID |
 | `share_item` | {id: `share_id`, machine_id: `str16`, machine_alias?: `label`, resource: `terminal_id`, resource_label?: `label`, role: `share_role`, state: `share_state`, lifetime: `u53`, created_at: `unix_ms`, invite_expires_at: `unix_ms`, email?: string text 3..254 B, owner_id: `str16`, owner_name: string text 1..128 B, owner_email?: string text 3..254 B, owner_provider: string text 1..64 B, grantee_id?: `str16`, grantee_name?: string text 1..128 B, grantee_email?: string text 3..254 B, grantee_provider?: string text 1..64 B, grantee_since?: `unix_ms`, not_after?: `unix_ms`, ended_at?: `unix_ms`, end_reason?: `"resource_gone"` \\| `"machine_removed"` \\| `"lost_on_machine"` \\| `"owner_disabled"` \\| `"grantee_disabled"` \\| `"sharing_off"`}. one share as the owner or the grantee sees it (ADR-0010 §5.2, §8.3). lifetime is how long, in seconds, the grant lives once the owner confirms it; not_after is when it ends, CP time, once active. email is the address an invitation is bound to, shown to the owner only. owner_email and grantee_email are present only when a provider trusted for email (email_verified_trusted) verified them, and never, for the other party, once the share is in a final state; grantee_* are present once someone accepted or declined, and 30 days after a share ended only grantee_id remains. Names and emails are as the CP knows them, never text the other party typed |
@@ -286,7 +291,11 @@ engines upgrade apart from the CP. The dashboard and frames are served by the CP
 - The versions: **1**, everything not marked otherwise; **2**, sharing between Lem users (ADR-0010
   §6.2): `policy.revoke.grants`, `inventory.snapshot.grants` and `attached_by`, the `share.grant`
   operation and guest permits (`pv` 2, `grt`, `terminal.view`), which the CP sends and mints only on
-  a session that chose 2.
+  a session that chose 2; **3**, app discovery (ADR-0004 §4.4): `operation.result.sealed`, which
+  carries the answer of the `app.discover` operation sealed to the `reply_key` its document named.
+  The CP sends `app.discover` only on a session that chose 3 (else the dashboard's request is 409
+  `engine_outdated`), and the engine refuses it on any other. Versions are cumulative, so the CP
+  offers 3 only where it offers 2, with sharing on.
 
 ## Routing rules (control plane)
 
@@ -389,6 +398,42 @@ the lines already read), close drops it. The text is SGR and characters only, an
 starts from the default attributes. Answers come in request order, one DAT each; close has none.
 Vectors: `protocol/vectors/wire/terminal-history.json` and, for tag 7,
 `protocol/vectors/wire/terminal-size.json`. Limits and permits: ADR-0004 §4.1.3.
+
+## App discovery's sealed answer (not readable by the control plane)
+
+`app.discover` travels as every operation does, through the CP, but its answer must not be
+readable there: the machine's listening ports, their owners and process names are the owner's
+(ADR-0004 §4.4). The dashboard makes a P-256 key pair for each request (WebCrypto, private key
+not extractable) and sends the public key as `args.reply_key`. The engine answers in
+`operation.result.sealed`:
+
+```
+Z      = ECDH(e, R)                    e a fresh ephemeral key, E its public key, R = reply_key
+okm    = HKDF-SHA256(Z, salt = E ‖ R, info = "lem-app-discover-v1" ‖ 0x00 ‖ key, 44 bytes)
+sealed = E ‖ AES-256-GCM(okm[0:32], nonce = okm[32:44], plaintext, no associated data)
+```
+
+`key` is the document's idempotency key, so an answer opens only for the request it answers.
+The plaintext is one `app_discovery` value (Types), validated against the schema after it opens:
+at most 200 listeners, the engine user's own first, each the port, the address `app.create`
+would pin, whether another user listens (with that UID and user name when it is one user) and,
+for the engine's user's own listeners only, a process name and the page title its `GET /`
+answered (fetched through the dial guard, bounded, made plain; ADR-0004 §4.4). The title is text
+a local program chose: it is shown as text, never as markup or a link. The CP relays `sealed`
+only on the result of the `app.discover` it relayed, to the session that asked, and keeps nothing
+of it; the engine records no operation for it and keeps no answer. Vectors:
+`protocol/app-discover-v1-vectors.json`.
+
+`app.discover` is not read-only. Listing reads the listener tables only. Titles make one HTTP
+`GET /` to each of the owner's own listeners not on the engine's skip list, each time the
+dialog is opened or refreshed, and a listener that serves one client only (`nc -l`, a debugger
+waiting for its client) can be used up by it.
+
+The seal keeps the list from a passive or curious control plane (relay, logs, database). It does
+not protect against an active, compromised one, which holds the permit signing key: it can mint
+its own `app.discover` with its own `reply_key`, or seal a forged list to the page (ADR-0002,
+compromised CP: full owner authority). The answer is not padded, so the CP sees its size and
+timing.
 
 ## Decoding
 

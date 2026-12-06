@@ -60,6 +60,9 @@ type env struct {
 	key     bool // key material present
 	origins Origins
 	maxRes  int
+	selfPID int // app.discover's own process: 0 is the test process
+	// discover: app.discover's scan (nil: loopback.Discover)
+	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
 	// copyWindow: the copy watch's window after an input (0: the
 	// default), for a start or restart after it is set.
 	copyWindow time.Duration
@@ -101,7 +104,7 @@ func (e *env) start() {
 		MachineID: machineID, Owner: owner,
 		CPNow: func() (time.Time, bool) { return e.cp, true },
 		Store: store, Opened: opened, Journal: state.OpenJournal(e.dir),
-		terminals: e.provider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes,
+		terminals: e.provider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
 	})
 	if err != nil {

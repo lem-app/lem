@@ -20,3 +20,7 @@ package loopback
 // systemTables is darwin's listener table; elsewhere (ok false) the
 // tables are /proc/net/tcp and tcp6.
 func systemTables() (Tables, bool, error) { return Tables{}, false, nil }
+
+// processName is darwin's process name by PID; elsewhere names come from
+// /proc (discover.go), and a darwin table (a test's) gets none.
+func processName(int32, uint32) (string, bool) { return "", false }
