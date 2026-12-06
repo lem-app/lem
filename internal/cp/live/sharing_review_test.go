@@ -726,3 +726,203 @@ func TestMeSaysSharing(t *testing.T) {
 		t.Fatalf("me with sharing on: %+v", me)
 	}
 }
+
+// ---- reports on a link invitation ------------------------------------------------
+
+// reportShare is b's POST /v1/reports naming share, with the invitation's
+// link token when tok is not "".
+func reportShare(b *cptest.Browser, share, tok, reason string) *cptest.Response {
+	body := map[string]string{"share_id": share, "reason": reason, "text": "a link I did not ask for"}
+	if tok != "" {
+		body["token"] = tok
+	}
+	return b.Do(http.MethodPost, "/v1/reports", body)
+}
+
+func (w *sworld) storedReports() []store.Report {
+	w.t.Helper()
+	rs, err := w.h.Core.DB.Reports(w.t.Context())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return rs
+}
+
+// A link invitation is what a scam sends, and the person who opened one
+// is no party to it until they accept or decline. SECURE: signed in and
+// holding the link, they report it with its token (without it, not_found
+// as before): the report names them, the owner and the share, and
+// nothing of the token; reporting does not spend the link, which still
+// declines, and after the decline they report as its grantee.
+func TestReportLinkInvitationWithToken(t *testing.T) {
+	w := sharingSetup(t, false)
+	link, tok := w.invite(trm, "terminal.viewer", "")
+	carol, carolID := w.login("idp", cptest.Carol.Subject)
+	if r := invitation(carol, "lookup", tok, ""); r.Status != http.StatusOK {
+		t.Fatalf("lookup: %d %s", r.Status, r.Body)
+	}
+	if r := reportShare(carol, link.ID, "", "phishing"); r.Status != http.StatusNotFound {
+		t.Fatalf("SECURE: without the link Carol is no party: %d %s", r.Status, r.Body)
+	}
+	r := reportShare(carol, link.ID, tok, "phishing")
+	if r.Status != http.StatusCreated {
+		t.Fatalf("SECURE: the link's holder reports it: %d %s", r.Status, r.Body)
+	}
+	id := cptest.Body[wire.ReportCreateResponse](t, r, "report.create.response").ID
+	rs := w.storedReports()
+	if len(rs) != 1 || rs[0].ID != id || rs[0].ReporterUserID != carolID || rs[0].SubjectUserID != w.aliceID ||
+		rs[0].SubjectGrantID != link.ID || rs[0].Reason != "phishing" || rs[0].Text != "a link I did not ask for" {
+		t.Fatalf("stored %+v", rs)
+	}
+	raw, err := protocol.DecodeBase64URL(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{rs[0].ID, rs[0].ReporterUserID, rs[0].SubjectUserID, rs[0].SubjectGrantID, rs[0].Reason, rs[0].Text} {
+		if strings.Contains(v, tok) || strings.Contains(v, protocol.EncodeBase64URL(token.Hash(raw))) {
+			t.Fatalf("SECURE: the report holds the token: %+v", rs[0])
+		}
+	}
+	if s := w.stored(link.ID); s.State != store.ShareInvited {
+		t.Fatalf("SECURE: the report spent the invitation: %+v", s)
+	}
+	if r := invitation(carol, "decline", tok, ""); r.Status != http.StatusNoContent {
+		t.Fatalf("decline after the report: %d %s", r.Status, r.Body)
+	}
+	if r := reportShare(carol, link.ID, "", "phishing"); r.Status != http.StatusCreated {
+		t.Fatalf("the decliner reports as grantee: %d %s", r.Status, r.Body)
+	}
+}
+
+// SECURE: a token proves nothing it does not hold: a wrong token, another
+// invitation's, a spent link (accepted), a cancelled one, one bound to
+// another address, an expired one, or a token naming no share, each
+// refused exactly as a share that does not exist, and nothing stored or
+// spent. Signed out, the valid link and a guessed one get the same
+// refusal.
+func TestReportTokenRefusedUniformly(t *testing.T) {
+	w := sharingSetup(t, false)
+	link, tok := w.invite(trm, "terminal.viewer", "")
+	_, tok2 := w.invite(trm2, "terminal.viewer", "")
+	spent, tok3 := w.invite(trm3, "terminal.viewer", "")
+	w.accept(w.bob, tok3)
+	cancelled, tok4 := w.invite(trm2, "terminal.viewer", "")
+	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+cancelled.ID+"/revoke", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("cancel: %d %s", r.Status, r.Body)
+	}
+	bound, tokB := w.invite(trm3, "terminal.viewer", "someone@example.test")
+	old, tokOld := w.invite(trm, "terminal.viewer", "")
+	carol, _ := w.login("idp", cptest.Carol.Subject)
+	base := reportShare(carol, noShare, "", "spam")
+	if base.Status != http.StatusNotFound {
+		t.Fatalf("no such share: %d %s", base.Status, base.Body)
+	}
+	guess := protocol.EncodeBase64URL(token.Random(32))
+	for name, c := range map[string][2]string{
+		"no token": {link.ID, ""}, "a guessed token": {link.ID, guess}, "another invitation's token": {link.ID, tok2},
+		"a spent link": {spent.ID, tok3}, "a cancelled invitation": {cancelled.ID, tok4},
+		"bound to another address": {bound.ID, tokB}, "no such share": {noShare, tok},
+	} {
+		if r := reportShare(carol, c[0], c[1], "spam"); !same(r, base) {
+			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+		}
+	}
+	anon := w.h.NewBrowser()
+	if a, b := reportShare(anon, link.ID, tok, "spam"), reportShare(anon, link.ID, guess, "spam"); !same(a, b) ||
+		a.Status == http.StatusCreated {
+		t.Errorf("SECURE: signed out: %d %s, %d %s", a.Status, a.Body, b.Status, b.Body)
+	}
+	if rs := w.storedReports(); len(rs) != 0 {
+		t.Fatalf("SECURE: a refused report was stored: %+v", rs)
+	}
+	if s := w.stored(link.ID); s.State != store.ShareInvited {
+		t.Fatalf("a refusal changed the invitation: %+v", s)
+	}
+	// Past its 7 days the link is no proof either.
+	w.h.Clock.Advance(4 * 24 * time.Hour)
+	carol.Me()
+	w.h.Clock.Advance(3*24*time.Hour + time.Minute)
+	if r := reportShare(carol, old.ID, tokOld, "spam"); !same(r, base) {
+		t.Errorf("SECURE: an expired link: %d %s", r.Status, r.Body)
+	}
+	if rs := w.storedReports(); len(rs) != 0 {
+		t.Fatalf("SECURE: a refused report was stored: %+v", rs)
+	}
+}
+
+// S-09 on the report route. SECURE: a report whose token proves nothing
+// counts toward the user's invitation failures, so reports cannot probe
+// links faster than lookup can: nine such reports and one failed lookup
+// refuse the valid link to lookup, and a report with it is rate_limited
+// (naming the abuse mailbox) and not stored. Another user is not limited.
+func TestReportTokenMissesCount(t *testing.T) {
+	w := sharingSetup(t, false)
+	link, tok := w.invite(trm, "terminal.viewer", "")
+	carol, _ := w.login("idp", cptest.Carol.Subject)
+	for range 9 {
+		if r := reportShare(carol, link.ID, protocol.EncodeBase64URL(token.Random(32)), "spam"); r.Status != http.StatusNotFound {
+			t.Fatalf("a guessed token: %d %s", r.Status, r.Body)
+		}
+	}
+	if r := invitation(carol, "lookup", protocol.EncodeBase64URL(token.Random(32)), ""); r.Status != http.StatusNotFound {
+		t.Fatalf("a guessed link: %d %s", r.Status, r.Body)
+	}
+	if r := invitation(carol, "lookup", tok, ""); r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited" {
+		t.Fatalf("SECURE: the reports' misses did not count: lookup with the valid link: %d %s", r.Status, r.Body)
+	}
+	r := reportShare(carol, link.ID, tok, "spam")
+	v, err := wire.Decode(wire.ChanHTTP, "problem", r.Body)
+	if err != nil {
+		t.Fatalf("%v %s", err, r.Body)
+	}
+	if p := v.(*wire.Problem); r.Status != http.StatusTooManyRequests || p.Code != "rate_limited" || p.Contact != "abuse@lem.test" {
+		t.Fatalf("SECURE: a report with the link past the limit: %d %s", r.Status, r.Body)
+	}
+	if rs := w.storedReports(); len(rs) != 0 {
+		t.Fatalf("SECURE: stored past the limit: %+v", rs)
+	}
+	if r := reportShare(w.bob, link.ID, tok, "spam"); r.Status != http.StatusCreated {
+		t.Fatalf("Bob is not limited by Carol's failures: %d %s", r.Status, r.Body)
+	}
+}
+
+// SECURE: the owner holding their own link reports as themself, naming
+// no one (there is no grantee yet), never as the invitee or about
+// themself. A csam report with the link keeps the csam rules: refused
+// as any other without standing (charging none of the csam limits),
+// stored whole with it, and held by its reporter's daily csam limit.
+func TestReportTokenOwnerAndCSAM(t *testing.T) {
+	w := sharingSetup(t, false)
+	link, tok := w.invite(trm, "terminal.viewer", "")
+	if r := reportShare(w.alice, link.ID, tok, "spam"); r.Status != http.StatusCreated {
+		t.Fatalf("the owner's report: %d %s", r.Status, r.Body)
+	}
+	rs := w.storedReports()
+	if len(rs) != 1 || rs[0].ReporterUserID != w.aliceID || rs[0].SubjectUserID != "" {
+		t.Fatalf("SECURE: the owner's report with the link: %+v", rs)
+	}
+	carol, carolID := w.login("idp", cptest.Carol.Subject)
+	for range 3 {
+		if r := reportShare(carol, link.ID, protocol.EncodeBase64URL(token.Random(32)), "csam"); r.Status != http.StatusNotFound {
+			t.Fatalf("SECURE: csam with a guessed token: %d %s", r.Status, r.Body)
+		}
+	}
+	for i := range 4 {
+		r := reportShare(carol, link.ID, tok, "csam")
+		if i < 3 && r.Status != http.StatusCreated {
+			t.Fatalf("SECURE: csam report %d with the link: %d %s", i, r.Status, r.Body)
+		}
+		if i == 3 && (r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited") {
+			t.Fatalf("SECURE: the fourth csam report in a day: %d %s", r.Status, r.Body)
+		}
+	}
+	n := 0
+	for _, r := range w.storedReports() {
+		if r.ReporterUserID == carolID && r.Reason == "csam" && r.Text == "a link I did not ask for" && r.SubjectUserID == w.aliceID {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Fatalf("SECURE: %d of Carol's csam reports stored whole, want 3", n)
+	}
+}

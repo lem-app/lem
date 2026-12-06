@@ -1508,7 +1508,7 @@ describe('security review: return paths never act by themselves (P1)', () => {
   });
 
   it("[secure] another share's marker does not open this one", async () => {
-    sessionStorage.setItem(`lem-pending-open:${SHR}`, '1');
+    sessionStorage.setItem(`lem-pending-open:${SHR}`, String(Date.now()));
     history.replaceState(null, '', `/shared?open=${active.id}`);
     const openShared = vi.fn(async () => 'tab-1');
     await render(<SharedPage />, fakeApi({ mine: [active] }), {
@@ -1519,10 +1519,25 @@ describe('security review: return paths never act by themselves (P1)', () => {
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(openShared).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(`lem-pending-open:${SHR}`)).toBeNull();
+  });
+
+  it('[secure] ?open= for a share not in the list still uses up every marker', async () => {
+    sessionStorage.setItem(`lem-pending-open:${SHR}`, String(Date.now()));
+    sessionStorage.setItem(`lem-pending-open:${active.id}`, String(Date.now()));
+    history.replaceState(null, '', '/shared?open=shr_nope');
+    const openShared = vi.fn(async () => 'tab-1');
+    await render(<SharedPage />, fakeApi({ mine: [active] }), {
+      workspace: { openShared, subscribe: () => () => {}, snapshot: { tabs: [] } },
+    });
+    await screen.findByTestId(`shared-${active.id}`);
+    await waitFor(() => expect(location.search).toBe(''));
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith('lem-pending-open:'))).toEqual([]);
+    expect(openShared).not.toHaveBeenCalled();
   });
 
   it('back from the sign-in this tab asked for: opens it, once (the marker is used up)', async () => {
-    sessionStorage.setItem(`lem-pending-open:${active.id}`, '1');
+    sessionStorage.setItem(`lem-pending-open:${active.id}`, String(Date.now()));
     history.replaceState(null, '', `/shared?open=${active.id}`);
     const openShared = vi.fn(async () => 'tab-1');
     await render(<SharedPage />, fakeApi({ mine: [active] }), {
@@ -1560,7 +1575,7 @@ describe('security review: return paths never act by themselves (P1)', () => {
     const link = screen.getByRole('link', { name: 'Sign in again' });
     link.addEventListener('click', (e) => e.preventDefault());
     fireEvent.click(link);
-    expect(sessionStorage.getItem(`lem-pending-open:${SHR}`)).toBe('1');
+    expect(Number(sessionStorage.getItem(`lem-pending-open:${SHR}`))).toBeGreaterThan(Date.now() - 60_000);
   });
 
   it('[secure] ?share=resume opens the kept form and creates nothing by itself', async () => {

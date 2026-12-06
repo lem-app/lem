@@ -260,7 +260,9 @@ func TestUntrustedControlPlaneIsRefused(t *testing.T) {
 }
 
 // One-way inventory: a snapshot follows hello, and another follows a
-// change, debounced.
+// change at once: Changed is already debounced (the resources manager's
+// 1 s), and a second debounce here put an attach 2 s from the owner's
+// presence (S-18's bound).
 func TestInventorySnapshots(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	first := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
@@ -273,8 +275,12 @@ func TestInventorySnapshots(t *testing.T) {
 	att := 0
 	h.res.items = []wire.InventoryItem{{Ref: wire.Ref{Kind: "terminal", ID: trmA}, Label: "work", CreatedAt: created, UpdatedAt: created, State: "running", Attached: &att}}
 	h.res.mu.Unlock()
+	signalled := time.Now()
 	h.res.changed <- struct{}{}
 	next := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "second snapshot").(*wire.InventorySnapshot)
+	if d := time.Since(signalled); d > 500*time.Millisecond {
+		t.Errorf("SECURE: a change, already debounced, reached the control plane %s after it was signalled (presence, S-18)", d)
+	}
 	if next.Seq != 7 || len(next.Resources) != 1 {
 		t.Fatalf("%+v", next)
 	}

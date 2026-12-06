@@ -1086,6 +1086,22 @@ readings, the code takes the stricter one; each is listed here. The API for the 
     purpose, and the abuse mailbox remains.
 15. **Reports** name the other party as subject: the owner reporting names the grantee, the
     grantee or an addressed invitee names the owner. Who may report is the intake's grant check.
+    **A link invitation is reported with its link** (2026-12-05, a review finding: whoever
+    opened one is no party until they accept or decline, yet a link is what a scam sends and
+    the page offers "Report and decline"). `report.create.request` takes an optional `token`,
+    the link's, as `invitation.request` does; it makes the signed-in user a party while the
+    invitation is `invited` and unexpired and they could accept with that link (item 7's
+    proof: never the owner; a bound invitation only for its address), and then the report names
+    the owner. The link is compared with the stored hash in constant time, after the reporter's
+    and network's report limits are charged, as any grant check. A link that proves nothing is
+    the uniform `not_found` and counts toward S-09's 10 refused attempts, and past them a report
+    with a link is `rate_limited` (with the abuse contact) before the link is looked at, so the
+    report route probes links no faster than lookup. The report holds the reporter, the owner
+    and the share, never the link, and does not spend it: the page declines separately, since
+    a decline is the invitee's own transition with its own refusals, a report a limit turns away
+    must leave the link usable, and declining first already makes the decliner the grantee, who
+    reports without the link. The csam rules are unchanged (a refused csam report charges no
+    csam limit).
 16. **Not built in phase 1:** blocking (S-14's third case), notices of share events, renewal,
     the email channel, the per-owner program-copy prompt (S-19), admin share counts, app sharing.
 17. **Follow-ups:**

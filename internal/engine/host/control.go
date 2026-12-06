@@ -461,7 +461,10 @@ func (c *ctrl) keepalive() {
 	}
 }
 
-// inventory sends a snapshot after each change, debounced to 1 s.
+// inventory sends a snapshot after each change. Changed is already
+// debounced (the resources manager's 1 s): a second delay here held every
+// attach and detach back another second, past the owner's presence bound
+// (ADR-0010 S-18, 2 s).
 func (c *ctrl) inventory() {
 	changed := c.a.cfg.Resources.Changed()
 	for {
@@ -469,18 +472,6 @@ func (c *ctrl) inventory() {
 		case <-c.done:
 			return
 		case <-changed:
-		}
-		t := time.NewTimer(time.Second)
-	debounce:
-		for {
-			select {
-			case <-c.done:
-				t.Stop()
-				return
-			case <-changed:
-			case <-t.C:
-				break debounce
-			}
 		}
 		c.sendSnapshot()
 	}

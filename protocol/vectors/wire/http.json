@@ -1383,6 +1383,12 @@
       "ok": true
     },
     {
+      "id": "report.create.request-link",
+      "name": "report.create.request",
+      "json": "{\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"reason\":\"phishing\",\"text\":\"a link from a stranger\",\"token\":\"3SZR_YsXTOPNVFtGtMNoKm1KIOqu7H3y7jvxBJQH6cE\"}",
+      "ok": true
+    },
+    {
       "id": "report.create.response-ok",
       "name": "report.create.response",
       "json": "{\"id\":\"rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP\"}",
@@ -1853,6 +1859,13 @@
       "json": "{\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"reason\":\"spam\",\"subject_user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\"}",
       "ok": false,
       "note": "the share names the other party"
+    },
+    {
+      "id": "report-create-short-token",
+      "name": "report.create.request",
+      "json": "{\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"reason\":\"spam\",\"token\":\"abc\"}",
+      "ok": false,
+      "note": "a link token is 32 bytes"
     },
     {
       "id": "report-id-underscore",

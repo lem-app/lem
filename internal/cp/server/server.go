@@ -188,7 +188,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		return nil, err
 	}
 	intake := reports.New(reports.Options{DB: db, Now: now, AbuseContact: cfg.AbuseContact,
-		GrantExists: reportableShare(cfg, db)})
+		GrantExists: reportableShare(cfg, db, now)})
 	// auth is built after the hub (its revocation listener is the hub's);
 	// the hub reads the re-authentication rule through this.
 	var a *auth.Service
@@ -229,14 +229,15 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 }
 
 // reportableShare is the report intake's grant check with sharing on: the
-// share exists and the reporter is its owner, its grantee, or the invitee
-// it is addressed to by a verified email at an email-trusted issuer
+// share exists and the reporter is its owner, its grantee, the invitee it
+// is addressed to by a verified email at an email-trusted issuer, or one
+// holding its unspent, unexpired link (linkHash) who could accept with it
 // (store.DB.ShareReportable). nil with sharing off.
-func reportableShare(cfg *config.Config, db *store.DB) reports.GrantCheck {
+func reportableShare(cfg *config.Config, db *store.DB, now func() time.Time) reports.GrantCheck {
 	if !cfg.Sharing.Enabled {
 		return nil
 	}
-	return func(ctx context.Context, grantID, reporter string) (bool, error) {
+	return func(ctx context.Context, grantID, reporter string, linkHash []byte) (bool, error) {
 		if reporter == "" {
 			return false, nil
 		}
@@ -247,7 +248,7 @@ func reportableShare(cfg *config.Config, db *store.DB) reports.GrantCheck {
 		if err != nil {
 			return false, err
 		}
-		return db.ShareReportable(ctx, grantID, reporter, cfg.TrustedEmail(u.Issuer, u.Email, u.EmailVerified))
+		return db.ShareReportable(ctx, grantID, reporter, cfg.TrustedEmail(u.Issuer, u.Email, u.EmailVerified), linkHash, now())
 	}
 }
 
