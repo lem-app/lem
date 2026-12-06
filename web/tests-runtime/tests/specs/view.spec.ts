@@ -14,50 +14,35 @@
 // Public License for more details.
 
 // A view frame (term.js view mode, ADR-0010 §7.2, §16 items 18 and 19): a
-// "Can view" guest's window onto someone else's terminal. The dashboard
-// says mode "view" on the frame's offer for a connection whose permit only
-// views; this build's dashboard does not open them yet (its sharing pages
-// are their own change), so each test rewrites D's bundle on the way in
-// (asViewer) to add exactly that member to the offer. The fake engine answers a view SYN as the engine does
-// (fakehost/view.go): the window's size (100 x 30), history, no scroll; it
-// logs every DAT the frame sends on it ("view-in"), and the owner's side is
-// driven from its test API (/view). Whatever the page does, the frame must
-// send nothing but history requests (tag 6).
+// "Can view" guest's window onto someone else's terminal, opened the way a
+// guest opens it: Shared with me, Open. The dashboard says mode "view" on
+// the frame's offer for a connection whose permit only views. The fake CP
+// has no sharing, so the sharing answers are given here as the control
+// plane gives them (asViewer): GET /v1/me says sharing is on, Shared with me
+// lists termA as a Can view share, and the guest's permit request (which
+// names the share) reaches the fake without it, answered with mode "view".
+// The fake engine answers a view SYN as the engine does (fakehost/view.go):
+// the window's size (100 x 30), history, no scroll; it logs every DAT the
+// frame sends on it ("view-in"), and the owner's side is driven from its
+// test API (/view). Whatever the page does, the frame must send nothing but
+// history requests (tag 6); the dashboard shows the size and the view's end,
+// and asks for nothing because of them.
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { D, HOST_API, RES, SECURE, hostLog, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
+import { HOST_API, RES, SECURE, hostLog, reconnect, resourceFrame, tab, workspace } from '../lib/rt.ts';
 import { grid } from '../lib/touch.ts';
+import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const T = RES.termA;
 
-/** D's bundle with every offer carrying mode "view", until D's page sets
- * __lemControlOffer (an offer without it, as a control permit's): counts
- * the rewrites. */
-async function asViewer(page: Page): Promise<() => number> {
-  let n = 0;
-  await page.route(`${D}/assets/**`, async (route) => {
-    const res = await route.fetch();
-    if (!route.request().url().endsWith('.js')) return route.fulfill({ response: res });
-    // Unminified, its local names Rollup's (a2 for the attempt).
-    const offer = /(t: "offer",\s*cid: (\w+)\.cid,\s*sdp: \w+\.sdp,\s*ice_servers: \2\.resp\.ice_servers,(\s*)transport: \2\.transport)/g;
-    const body = (await res.text()).replace(offer, (_m, all: string, _a: string, sp: string) => {
-      n++;
-      return `${all},${sp}...(globalThis.__lemControlOffer ? {} : { mode: "view" })`;
-    });
-    return route.fulfill({ response: res, body });
-  });
-  return () => n;
-}
-
-/** Signs in as the viewer, opens termA, checks that the frame opened a view
- * stream (every test: the frame offered a view opens nothing else), and
- * waits for the view's first output. */
-async function viewer(page: Page, { output = true } = {}): Promise<Frame> {
+/** Signs in as the viewer, opens termA from Shared with me (lib/viewer.ts),
+ * checks that the frame opened a view stream (every test: the frame
+ * offered a view opens nothing else), and waits for the view's first
+ * output. */
+async function viewerWith(page: Page, { output = true } = {}): Promise<{ f: Frame; v: Viewer }> {
   const t0 = Date.now();
-  const replaced = await asViewer(page);
-  await signIn(page);
-  await open(page, T);
-  expect(replaced(), "D's offer was rewritten, once").toBe(1);
+  const v = await openAsViewer(page, { expectOpen: output });
+  await expect.poll(() => v.permits(), { message: 'one permit, through the share' }).toBe(1);
   const syns = async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id);
   await expect.poll(async () => (await syns()).length, { message: 'no terminal SYN' }).toBeGreaterThan(0);
   const s = await syns();
@@ -65,7 +50,11 @@ async function viewer(page: Page, { output = true } = {}): Promise<Frame> {
     .toEqual(s.map(() => ['view', false]));
   const f = await resourceFrame(page, T);
   if (output) await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
-  return f;
+  return { f, v };
+}
+
+async function viewer(page: Page, opts: { output?: boolean } = {}): Promise<Frame> {
+  return (await viewerWith(page, opts)).f;
 }
 
 /** The owner's side (fakehost/view.go viewAPI). */
@@ -380,15 +369,78 @@ test('a frame offered control after a view takes its usual font again, not the o
       // Storage refused: the test's check below says so.
     }
   });
-  const f = await viewer(page);
+  const { f, v } = await viewerWith(page);
   await expect.poll(async () => (await grid(f)).font, { message: 'the view fitted below the chosen size' }).toBeLessThan(20);
   // The same frame (not a reload, which would start at the chosen size).
   await f.evaluate(() => { (window as { lemSame?: boolean }).lemSame = true; });
   const t0 = Date.now();
-  await page.evaluate(() => { (globalThis as { __lemControlOffer?: boolean }).__lemControlOffer = true; });
+  // The next permit controls (as a Can type share's): D's offer says no mode.
+  v.control();
   await reconnect(page, T);
   await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id).map((l) => l.mode),
     { message: 'a control stream after the reconnect' }).toContain('control');
   expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
   await expect.poll(async () => (await grid(f)).font, { message: 'the chosen size after the view' }).toBe(20);
+});
+
+// ---- the dashboard's side: view_size and stream_end, display only ----------
+
+const ENGINE_WORDS = /onerror|viewing ended|owned/;
+
+test("the guest's tab: someone else's terminal, View only and the owner's window size, which follows tag 7 without moving the line", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await viewer(page);
+  const ws = workspace(page);
+  await expect(ws.getByTestId('guest-marker')).toHaveText("Someone else's terminal");
+  await expect(ws.getByTestId('view-only')).toHaveText('View only');
+  const size = ws.getByTestId('view-size');
+  await expect(size).toHaveText(/100×30$/);
+  const before = await size.boundingBox();
+  await owner('do=size&cols=120&rows=40');
+  await expect(size).toHaveText(/120×40$/);
+  await owner('do=size&cols=9&rows=7');
+  await expect(size).toHaveText(/9×7$/);
+  const after = await size.boundingBox();
+  expect([after?.x, after?.y, after?.width], 'the size line kept its place and width').toEqual([before?.x, before?.y, before?.width]);
+  // Nothing for a viewer to answer: no program-copy question in its pane.
+  await expect(page.getByTestId('copy-ask')).toHaveCount(0);
+});
+
+test('[secure] the view ended: the dashboard says so in its own words, and reconnects nothing by itself', async ({ page }) => {
+  const { v } = await viewerWith(page);
+  await owner('do=end');
+  const end = workspace(page).getByTestId('view-end');
+  await expect(end).toHaveAttribute('data-reason', 'ended');
+  await expect(end).toHaveText('The view ended.Try again');
+  expect(await workspace(page).innerText(), `${SECURE} the engine's words reached the dashboard`).not.toMatch(ENGINE_WORDS);
+  await page.waitForTimeout(4000);
+  expect(v.permits(), `${SECURE} the view's end made a permit request (a reconnect)`).toBe(1);
+  await expect(end).toBeVisible();
+  // Try again is the user's: one permit, a view again.
+  await end.getByRole('button', { name: 'Try again' }).click();
+  await expect(tab(page, T)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  expect(v.permits()).toBe(2);
+  await expect(end).toHaveCount(0);
+});
+
+test('[secure] a refused view: the engine is too old to view, said plainly; nothing is tried again by itself', async ({ page }) => {
+  await owner('do=refuse-next');
+  const { v } = await viewerWith(page, { output: false });
+  const end = workspace(page).getByTestId('view-end');
+  await expect(end).toHaveAttribute('data-reason', 'refused', { timeout: 30_000 });
+  await expect(end).toHaveText("This terminal can't be viewed yet.Its machine needs a newer Lem Engine.Try again");
+  expect(await workspace(page).innerText(), `${SECURE} the engine's words reached the dashboard`).not.toMatch(ENGINE_WORDS);
+  await page.waitForTimeout(4000);
+  expect(v.permits(), `${SECURE} a refused view made a permit request (a reconnect)`).toBe(1);
+});
+
+test('the view ended and Shared with me says the owner stopped sharing: the reason, and no Try again', async ({ page }) => {
+  const { v } = await viewerWith(page);
+  v.share({ state: 'revoked', ended_at: Date.now() });
+  await owner('do=end');
+  const end = workspace(page).getByTestId('view-end');
+  // The shell reads Shared with me every 10 s.
+  await expect(end).toHaveText('The view ended.Alice Martin stopped sharing.', { timeout: 15_000 });
+  await expect(end.getByRole('button')).toHaveCount(0);
+  expect(v.permits()).toBe(1);
 });

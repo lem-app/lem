@@ -26,7 +26,8 @@
 // is a live one.
 
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { D, RES, U1, U2, go, open, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, U1, U2, go, open, signIn, tab, workspace } from '../lib/rt.ts';
+import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
@@ -500,6 +501,38 @@ test('sharing: a guest in a terminal shared with them', async ({ page }) => {
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${RES.termA.label}` }).click();
   await expect(workspace(page).getByRole('link', { name: 'Sign in again' })).toBeVisible({ timeout: 30_000 });
   await shot(page, '51-guest-sign-in-again', { full: false });
+});
+
+test('sharing: a guest viewing a terminal (Can view): live, refused, ended', async ({ page }) => {
+  // The fake engine is the owner's side (fakehost/view.go): its window is
+  // 100 x 30 until it says otherwise.
+  const owner = async (q: string) => expect((await fetch(`${HOST_API}/view?${q}`)).status).toBe(200);
+  const v = await openAsViewer(page);
+  const ws = workspace(page);
+  const end = ws.getByTestId('view-end');
+  await owner('do=size&cols=132&rows=50');
+  await expect(ws.getByTestId('view-size')).toHaveText(/132×50$/);
+  await shot(page, '52-guest-view-live', { full: false });
+
+  // Refused: the engine resets the view before its reply (too old to view).
+  await owner('do=end');
+  await expect(end).toHaveAttribute('data-reason', 'ended');
+  await owner('do=refuse-next');
+  await end.getByRole('button', { name: 'Try again' }).click();
+  await expect(end).toHaveAttribute('data-reason', 'refused', { timeout: 30_000 });
+  await shot(page, '53-guest-view-refused', { full: false });
+
+  // Ended, the share still active: Try again.
+  await end.getByRole('button', { name: 'Try again' }).click();
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await owner('do=end');
+  await expect(end).toHaveText('The view ended.Try again');
+  await shot(page, '54-guest-view-ended', { full: false });
+
+  // Ended, and Shared with me says the owner stopped sharing.
+  v.share({ state: 'revoked', ended_at: Date.now() });
+  await expect(end).toHaveText(/stopped sharing\.$/, { timeout: 15_000 });
+  await shot(page, '55-guest-view-ended-stopped', { full: false });
 });
 
 test('sharing: the invitation page', async ({ page }) => {

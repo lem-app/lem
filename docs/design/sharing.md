@@ -207,6 +207,18 @@ Grantee's tab:
 - A viewer's tab shows "viewing: typing is off" and the keyboard row (mobile) is hidden.
 - When access ends, the tab is replaced by: "Alice stopped sharing *build*." or "Your access to
   *build* expired." with **Close tab**.
+- *Built 2026-12-05 (a "Can view" tab, ADR-0010 §16 item 19):* beside **View only**, the owner's
+  window size in cells (`· 132×50`, from the frame's `view_size`, the space kept before the first so
+  nothing moves). When the view's stream ends (`stream_end`), a card over the pane:
+  - refused: "This terminal can't be viewed yet." / "Its machine needs a newer Lem Engine.",
+    **Try again**;
+  - ended: "The view ended.", then why when the dashboard knows it from its own state (Shared with
+    me: "Alice stopped sharing.", "Access expired.", "You left."; a revoke on the connection: "Your
+    access to this terminal ended."), and **Try again** only while the share is still active.
+
+  Both are display only: nothing is sent and nothing reconnects because of them. The tab keeps the
+  "Someone else's terminal" mark and Full screen; it has no `+`, More, Paste (the frame's, hidden in
+  view mode) or program-copy question.
 
 ### 3.8 Sharing page (owner, Settings & security → Sharing)
 
