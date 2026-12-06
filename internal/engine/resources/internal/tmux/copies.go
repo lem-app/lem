@@ -827,17 +827,27 @@ func (w *pipeWatch) sync() {
 	}
 }
 
+// newCopyToken is a pipe's token and its FIFO's name: 16 lowercase hex
+// digits. lem uninstall removes only FIFOs of this shape from run/copy on
+// darwin (install.copyFIFORE); TestCopyFIFOShape pins it.
+func newCopyToken() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
 // openPipe opens one pipe on pane, onto a fresh FIFO, unless the pane
 // has a pipe by then. Its token is live before its FIFO is made, and the
 // engine holds the FIFO open for reading before the pipe's command runs.
 // It reports false when the watch cannot go on (its FIFO directory is
 // gone: the watch fails, and the next one makes it again).
 func (w *pipeWatch) openPipe(pane string) bool {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	token, err := newCopyToken()
+	if err != nil {
 		return true
 	}
-	token := hex.EncodeToString(b[:])
 	fifo := filepath.Join(w.dir, token)
 	if !copyPathRe.MatchString(fifo) {
 		return true

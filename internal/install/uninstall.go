@@ -290,7 +290,7 @@ func (s *session) removeAll() (kept int, err error) {
 }
 
 // copyFIFORE is the name the engine gives a copy FIFO: a 16-hex-digit
-// token (tmux pipeWatch.openPipe).
+// token (tmux newCopyToken; TestCopyFIFOShape pins it there).
 var copyFIFORE = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 // removeCopyFIFOs removes run/copy, the directory the engine makes at its
@@ -299,28 +299,45 @@ var copyFIFORE = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // this, every uninstall after an engine ran keeps run/ and the library.
 // A symlink there is not followed, and anything else in it is kept (and
 // with it the directory and the library, which removeAll then reports).
-// The jobs are booted out by now, so no engine makes another FIFO.
+// The directory must be what the engine itself accepts (copyLockDir): a
+// directory of this user with no group or other bits. The jobs are booted
+// out by now; an engine process that still runs (one started by hand)
+// holds the directory's flock, and then nothing in it is touched.
 func (s *session) removeCopyFIFOs(rd *dir) error {
 	cd, err := rd.sub(copyFIFODir)
 	if err != nil {
 		return nil // none, or not a real directory: left as it is
 	}
+	defer cd.close()
+	var st unix.Stat_t
+	if err := unix.Fstat(cd.fd(), &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR ||
+		int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
+		s.in.say("kept %s: it is not the engine's (a directory of this user with mode 0700), so the installer leaves it", cd.path)
+		return nil
+	}
+	if err := unix.Flock(cd.fd(), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			s.in.say("kept %s: an engine process still runs and holds it; stop that process, then run lem uninstall again", cd.path)
+		} else {
+			s.in.say("kept %s: lock: %v", cd.path, err)
+		}
+		return nil
+	}
 	names, err := cd.names()
 	if err != nil {
-		cd.close()
 		return nil
 	}
 	for _, n := range names {
 		if st, ok, _ := cd.lstat(n); ok && st.Mode&unix.S_IFMT == unix.S_IFIFO && copyFIFORE.MatchString(n) {
 			if err := cd.unlink(n); err != nil {
-				cd.close()
 				return err
 			}
 		}
 	}
-	cd.close()
-	if _, err := rd.rmdir(copyFIFODir); err != nil {
+	if gone, err := rd.rmdir(copyFIFODir); err != nil {
 		s.in.say("note: %v", err)
+	} else if !gone {
+		s.in.say("kept %s: it holds files the engine did not make", cd.path)
 	}
 	return nil
 }

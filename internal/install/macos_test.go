@@ -181,14 +181,16 @@ func TestMacUninstallKeepsANonSocket(t *testing.T) {
 // its start (tmux.DefaultCopyDir), with no record of it: uninstall removes
 // the engine's FIFOs and the directory, so that run/ and the library go
 // too. What the engine does not make there is kept: a regular file, a
-// FIFO of another name, and a symlink in copy/'s place (its target is not
-// touched).
+// FIFO of another name, a symlink in copy/'s place (its target is not
+// touched), a copy/ with group bits (the engine refuses it too), and a
+// copy/ whose flock an engine process still holds.
 func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 	const token = "0123456789abcdef"
 	for name, tc := range map[string]struct {
 		plant func(t *testing.T, copyDir string)
 		gone  bool   // the library is gone
 		kept  string // a path that must still exist, relative to the library
+		say   string // what uninstall says of run/copy, if anything
 	}{
 		"empty": {plant: func(t *testing.T, d string) { mkdirAll(t, d) }, gone: true},
 		"fifos": {plant: func(t *testing.T, d string) {
@@ -214,6 +216,27 @@ func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, kept: "run/copy"},
+		// Not what the engine accepts (copyLockDir): group bits.
+		"mode": {plant: func(t *testing.T, d string) {
+			mkdirAll(t, d)
+			mkfifo(t, filepath.Join(d, token))
+			if err := os.Chmod(d, 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}, kept: "run/copy/" + token, say: "it is not the engine's"},
+		// An engine process still runs and holds the directory's flock.
+		"held": {plant: func(t *testing.T, d string) {
+			mkdirAll(t, d)
+			mkfifo(t, filepath.Join(d, token))
+			f, err := os.Open(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.Close() })
+			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+				t.Fatal(err)
+			}
+		}, kept: "run/copy/" + token, say: "an engine process still runs and holds it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, in := macMachine(t)
@@ -238,6 +261,9 @@ func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 			}
 			if !strings.Contains(m.Lines(), "kept "+lib) {
 				t.Errorf("the kept library is not reported:\n%s", m.Lines())
+			}
+			if tc.say != "" && !strings.Contains(m.Lines(), "kept "+filepath.Join(lib, "run", "copy")+": "+tc.say) {
+				t.Errorf("uninstall did not say why it kept run/copy (%q):\n%s", tc.say, m.Lines())
 			}
 			if name == "symlink" {
 				target := filepath.Join(filepath.Dir(lib), "elsewhere", token)

@@ -369,10 +369,14 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.engine)" = 0 ]; then
     bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null && [ "$2" != "$3" ] && ! kill -0 "$3" 2>/dev/null' _ "$rc" "$ntpid" "$tpid"
   # launchd has the new PID before tmux has bound its socket (run 47622567017:
   # "error connecting to .../run/tmux.sock (No such file or directory)" 8 ms
-  # after the PID check): wait for the socket, then the session must work.
-  for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.2; done
-  check "a session on the restarted server" bash -c '
-    tmux -N -S "$1" new-session -d -s lemprobe2 && tmux -N -S "$1" kill-session -t lemprobe2' _ "$SOCK"
+  # after the PID check): the session is tried for up to 10 s, and must
+  # then be made and killed on that server.
+  probe=no
+  for _ in $(seq 1 50); do
+    tmux -N -S "$SOCK" new-session -d -s lemprobe2 2>/dev/null && { probe=yes; break; }
+    sleep 0.2
+  done
+  check "a session on the restarted server" bash -c '[ "$1" = yes ] && tmux -N -S "$2" kill-session -t lemprobe2' _ "$probe" "$SOCK"
 else
   bad "lem update on macOS: no healthy enrolled engine to update (runtime $runtime)"
 fi

@@ -1464,3 +1464,18 @@ func TestSweepWithoutCopyDir(t *testing.T) {
 		t.Fatalf("a stale token left: %q", tok)
 	}
 }
+
+// TestCopyFIFOShape pins the copy FIFOs' names: lem uninstall removes from
+// run/copy only FIFOs of exactly this shape (install.copyFIFORE,
+// internal/install/uninstall.go). A change here must change that too.
+func TestCopyFIFOShape(t *testing.T) {
+	for range 100 {
+		tok, err := newCopyToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tok) != 16 || strings.Trim(tok, "0123456789abcdef") != "" {
+			t.Fatalf("copy token %q is not 16 lowercase hex digits (install.copyFIFORE)", tok)
+		}
+	}
+}
