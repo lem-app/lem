@@ -406,18 +406,37 @@ func (e *grantRefused) Error() string { return "live: share.grant refused: " + e
 // from the share (never from anything a page sent), sends it to the
 // machine's engine at version 2, waits for the result, and only on
 // success marks the share active, with the not_after the engine was sent,
-// provided its terms are still those of s (store.Activate). t is the
+// provided its terms are still those of s and the owner holds fewer than
+// activeLimit active shares (store.Activate counts them in its own
+// transaction; ErrLimitReached). t is the
 // owner's MachineOperate decision for the share's machine. One confirm
 // per share at a time (errConfirmInFlight). The share is held from
 // reconciliation meanwhile. A refusal by the store after the engine
 // granted revokes the grant at once, unless the share, read again, is
 // active on the same terms (then the engine's grant is the share's).
+//
+// s was read before the confirm was marked in flight, so another confirm
+// may have run to its end since: the share is read again under the mark,
+// and one no longer accepted on the same terms is conflict before
+// anything is minted or sent. Without it the later confirm sent a second
+// share.grant (renewing the grant to its own not_after, past the one
+// recorded) and answered 200.
 func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, grantee store.User,
-	from store.From) (store.Share, error) {
+	activeLimit int64, from store.From) (store.Share, error) {
+	if f := h.beforeConfirm.Load(); f != nil {
+		(*f)(s.ID)
+	}
 	if !h.beginConfirm(s.ID) {
 		return store.Share{}, errConfirmInFlight
 	}
 	defer h.endConfirm(s.ID)
+	cur, err := h.db.ShareByID(ctx, s.ID)
+	if err != nil {
+		return store.Share{}, err
+	}
+	if cur.State != store.ShareAccepted || cur.Terms() != s.Terms() || !h.now().Before(cur.InviteExpiresAt) {
+		return store.Share{}, store.ErrConflict
+	}
 	a := h.engine(s.MachineID)
 	if a == nil {
 		return store.Share{}, errOffline
@@ -484,7 +503,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(rctx), activateTimeout)
 	defer cancel()
-	act, err := h.db.Activate(actx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, from)
+	act, err := h.db.Activate(actx, s.ID, s.OwnerUserID, s.Terms(), h.now(), notAfter, activeLimit, from)
 	if err == nil {
 		h.release(s.ID)
 		return act, nil
@@ -493,7 +512,8 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		h.release(s.ID)
 		return now, nil // activated by another confirm: the grant is the share's
 	}
-	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrBadShare) || errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrBadShare) || errors.Is(err, store.ErrNotFound) ||
+		errors.Is(err, store.ErrLimitReached) {
 		// A real refusal: the engine holds a grant the control plane
 		// does not, and never will.
 		h.release(s.ID)

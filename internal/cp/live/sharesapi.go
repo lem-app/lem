@@ -72,7 +72,7 @@ func (h *Hub) limits(ctx context.Context, userID string) (entitlements.Entitleme
 // The limits limit_reached names beyond the store's (problem limit): the
 // entitlements' keys, and the per-person guest connection rule.
 const (
-	LimitActiveShares              = "shares"
+	LimitActiveShares              = store.LimitActiveShares
 	LimitGuestConnections          = "guest_connections"
 	LimitGuestConnectionsPerPerson = "guest_connections_per_person"
 )
@@ -414,9 +414,14 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.LimitReached(w, LimitActiveShares)
 		return
 	}
-	act, err := h.grantShare(ctx, p, t, s, grantee, h.from(r, p))
+	act, err := h.grantShare(ctx, p, t, s, grantee, e.ActiveShares, h.from(r, p))
 	var refused *grantRefused
 	switch {
+	case errors.Is(err, store.ErrLimitReached):
+		// Counted again in the activation's transaction: another share
+		// confirmed meanwhile took the last place (the grant is revoked).
+		httpx.LimitReached(w, LimitActiveShares)
+		return
 	case errors.Is(err, errOffline), errors.Is(err, errGrantTimeout), errors.Is(err, errActivateUnsettled):
 		httpx.Problem(w, "unavailable")
 		return
@@ -467,14 +472,14 @@ func (h *Hub) revokeShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 	if !ok {
 		return
 	}
-	ctx, now, from := r.Context(), h.now(), h.from(r, p)
-	var out store.Share
-	var err error
-	if s.State == store.ShareAccepted {
-		out, err = h.db.DeclineAcceptance(ctx, s.ID, p.User.ID, now, from)
-	} else {
-		out, err = h.db.Revoke(ctx, s.ID, p.User.ID, now, from)
+	if f := h.beforeEnd.Load(); f != nil {
+		(*f)(s.ID)
 	}
+	// Declined, revoked or cancelled by the state the share is in when the
+	// store ends it, not as read above: a confirm may have activated it
+	// since (ErrConflict here is only a share already ended).
+	ctx := r.Context()
+	out, err := h.db.StopSharing(ctx, s.ID, p.User.ID, h.now(), h.from(r, p))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		httpx.NotFound(w)

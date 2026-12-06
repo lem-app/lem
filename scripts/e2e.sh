@@ -221,7 +221,9 @@ serve_requests() {
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
-      "${COMPOSE[@]}" exec -T dns sh -c 'echo "$1" >"/logs/ctl/$2.done" && rm -f "/logs/ctl/$3"' sh "$res" "$id" "$req"
+      # Written under another name and renamed: the probe reads the answer
+      # as soon as <id>.done exists, and `echo >file` creates it empty first.
+      "${COMPOSE[@]}" exec -T dns sh -c 'echo "$1" >"/logs/ctl/$2.done.tmp" && mv "/logs/ctl/$2.done.tmp" "/logs/ctl/$2.done" && rm -f "/logs/ctl/$3"' sh "$res" "$id" "$req"
     done
     sleep 1
   done
