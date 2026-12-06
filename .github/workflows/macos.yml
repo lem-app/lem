@@ -92,8 +92,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          # The toolchain of docker/go.Dockerfile's golang:1.25 image.
-          go-version: '1.25.14'
+          # The toolchain of docker/go.Dockerfile's golang:1.27 image.
+          go-version: '1.27.4'
           cache: false
 
       # A second, standard (non-admin) local user, as the owner of the

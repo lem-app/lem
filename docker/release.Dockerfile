@@ -14,7 +14,7 @@
 #     --build-arg LEM_COMMIT=<sha> --output type=local,dest=DIR \
 #     --file docker/release.Dockerfile CONTEXT
 
-# golang:1.25-bookworm, the digest docker/go.Dockerfile pins: Go, git, GNU
+# golang:1.27-bookworm, the digest docker/go.Dockerfile pins: Go, git, GNU
 # tar and gzip.
 FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS src
 ARG LEM_VERSION

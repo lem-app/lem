@@ -11,7 +11,7 @@
 # Build context: the repository root, narrowed by the .dockerignore beside
 # this file. The network is used only while it builds (apt, go mod).
 
-# golang:1.25-bookworm, the digest docker/release.Dockerfile pins, so the
+# golang:1.27-bookworm, the digest docker/release.Dockerfile pins, so the
 # test builds with the release builder's toolchain, git and GNU tar.
 FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
 RUN apt-get update -qq \

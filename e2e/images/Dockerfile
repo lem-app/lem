@@ -12,7 +12,7 @@
 # the deployment bundle reads too; e2e/compose.yaml passes it to every build.
 ARG COTURN_IMAGE
 
-# golang:1.25-bookworm, the same digest as docker/go.Dockerfile.
+# golang:1.27-bookworm, the same digest as docker/go.Dockerfile.
 FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 WORKDIR /src
