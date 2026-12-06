@@ -471,7 +471,7 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       its attachments `"copy": false`, starts no watch, and its sweep touches nothing; it says so
       once in its log, and takes over at its next check once the holder's process has ended (the
       kernel lets the lock go with it). A directory made again under the holder is locked again
-      (`TestCopyLockDir`, with no tmux, so the macOS runner checks `flock` on a directory too). A
+      (`TestSECURECopyLockDir`, with no tmux, so the macOS runner checks `flock` on a directory too). A
       process with no usable directory runs no watch, but its sweep still closes an earlier
       engine's pipes and takes off its tokens (`TestSweepWithoutCopyDir`).
       `flock` rather than a subdirectory per process: with subdirectories each sweep would still

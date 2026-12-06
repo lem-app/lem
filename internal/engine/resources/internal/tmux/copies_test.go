@@ -1370,7 +1370,7 @@ func lockHelper(t *testing.T, dir string) (got string, stop func()) {
 // made again under the holder is locked again, so a second process is
 // still refused (the lock on the removed directory's inode would hold
 // nothing).
-func TestCopyLockDir(t *testing.T) {
+func TestSECURECopyLockDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "run", "copy")
 	p := New(Config{Runner: &ExecRunner{Bin: "tmux"}, Sock: "/nonexistent/sock", CopyDir: dir})
 	if err := os.MkdirAll(dir, 0o700); err != nil {
