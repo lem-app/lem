@@ -438,7 +438,9 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       SECURE). The engine's token comes off the pane as soon as its reader sees the end, whoever
       ended the pipe, so a user's pipe opened over the engine's (`pipe-pane` without `-o` closes
       the one there) never carries the engine's token and is never taken for an earlier
-      engine's. Should taking it off fail (a tmux client that hangs), the token stays live, so no
+      engine's; so is the token of a reader the engine ended itself (its close did not happen:
+      only the token comes off, never the pipe; `TestWatchCopiesUnblockedUnmarks`, SECURE).
+      Should taking it off fail (a tmux client that hangs), the token stays live, so no
       sweep closes the user's pipe that carries it, and each sweep tries again until it is off or
       the pane is gone (`TestWatchCopiesUnmarkFails`, SECURE). One gap is left: between the
       user's `pipe-pane` over the engine's pipe and the engine's reader seeing its end, the pane
@@ -463,11 +465,15 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     - *One engine process runs program copy.* Two engine processes of one user (a `lem engine
       run` by hand beside the service) share Lem's tmux server and the FIFO directory, and each
       would take the other's FIFOs and tokens for an earlier engine's. The directory is held
-      under an exclusive `flock` on the directory itself, taken at the first check that passes
-      and kept for the process's life (shared by every Provider in it). The other process tells
+      under an exclusive `flock` on the directory itself (opened `O_NOFOLLOW|O_DIRECTORY` and
+      checked again on the descriptor), taken at the first check that passes and kept for the
+      process's life (shared by every Provider in it). The other process tells
       its attachments `"copy": false`, starts no watch, and its sweep touches nothing; it says so
       once in its log, and takes over at its next check once the holder's process has ended (the
-      kernel lets the lock go with it). A directory made again under the holder is locked again.
+      kernel lets the lock go with it). A directory made again under the holder is locked again
+      (`TestCopyLockDir`, with no tmux, so the macOS runner checks `flock` on a directory too). A
+      process with no usable directory runs no watch, but its sweep still closes an earlier
+      engine's pipes and takes off its tokens (`TestSweepWithoutCopyDir`).
       `flock` rather than a subdirectory per process: with subdirectories each sweep would still
       need to know which other processes' tokens are live before closing a pipe, and a lock file
       in the directory would be the sweep's to remove (`TestCopyDirOneEngine`, SECURE, with a

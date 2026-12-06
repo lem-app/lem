@@ -162,7 +162,8 @@ type TerminalHistory interface {
 // osc52.MaxPayload; the slice is valid only during the call). A query is
 // never emitted, and nothing is kept: a set emit is not given is gone.
 // It returns ErrCopiesUnsupported, at once, where the multiplexer cannot
-// be watched soundly; CopiesSupported says so beforehand (cached).
+// be watched soundly; CopiesSupported says so beforehand (the tmux
+// version is read once; the copy directory is checked at each call).
 // PaneVisible reports whether pane is one the terminal's viewers see: in
 // the session's current window, and not hidden by another pane's zoom.
 //
