@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 22 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 10 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 40 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 15 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 17 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 7 | 16 KiB | the carrying channel's |
-| **total** | **94** | | |
+| **total** | **96** | | |
 
 ## control
 
@@ -133,7 +133,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 |---|---|---|---|---|---|
 | `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off (ADR-0003 §7, §9.1) | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}} | — | ADR-0003 §5, App. B |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — | ADR-0003 §5 |
-| `offer` | D→frame | only after D verified HP | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport` | — | ADR-0003 §5 |
+| `offer` | D→frame | only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share, ADR-0010 §7.2); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6); no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport`; `mode?` `"view"` | — | ADR-0003 §5; ADR-0010 §7.2 |
 | `ice` | both | trickled candidates; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0003 §5 |
 | `close` | D→frame | D ends the connection | `cid` `id16`; `reason` `"user"` \| `"host"` \| `"revoked"` \| `"signout"` \| `"error"` | — | ADR-0003 §5 |
 | `copy` | D→frame | a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says ("copy":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D) | `allow` boolean; `off?` boolean | — | ADR-0003 §9.1 |
@@ -142,6 +142,8 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — | ADR-0003 §5 |
 | `state` | frame→D | display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate) | `cid` `id16`; `s` `"open"` \| `"closed"` \| `"failed"`; `path?` `"direct"` \| `"relay"` | — | ADR-0003 §5; path: 0003-implementation-notes.md |
 | `copy_ask` | frame→D | a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome | none | — | ADR-0003 §9.1 |
+| `view_size` | frame→D | a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7 (ADR-0010 §16 item 18). Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them | `cid` `id16`; `cols` integer 2..1000; `rows` integer 2..1000 | — | ADR-0010 §16 item 19 |
+| `stream_end` | frame→D | a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal | `cid` `id16`; `reason` `"refused"` \| `"ended"` | — | ADR-0010 §16 item 19 |
 | `copy_supported` | frame→D | a terminal's: the engine said in its SYN reply that it carries program copies ("copy":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing | none | — | ADR-0003 §7, §9.1 |
 | `clear` | D→clear page | sign-out cleanup; acted on only from window.parent === window.top with origin D | none | — | ADR-0003 §9.4 |
 | `cleared` | clear page→D | the origin's storage was cleared: caches and IndexedDB read back empty | none | — | ADR-0003 §9.4 |
@@ -355,7 +357,7 @@ resets its stream with the same `busy`. The reset names no limit.
 
 ### Terminal stream (ADR-0004 §4.1.3)
 
-SYN `{"type":"terminal","resource":<trm_ id>,"mode":"control","cols","rows"[,"copy":false]}`;
+SYN `{"type":"terminal","resource":<trm_ id>,"mode":"control"|"view","cols","rows"[,"copy":false]}`;
 `"copy":false` declines the terminal's program copies (the browser has them Off for the machine):
 the engine starts no watch for that attachment and hands it no copy. Absent (or true), the attachment
 takes them; any other value is refused `invalid_argument`; an engine without program copy (v0.1.4 and
@@ -363,10 +365,13 @@ older) ignores the member. The engine's SYN reply says what it takes beyond tags
 `{"scroll":true}` tag 5, `"history":true` tag 6, `"copy":true` it carries program copies (an OSC 52
 set in tag 1, ADR-0003 §7), whatever this attachment asked; an engine that takes none replies empty
 (v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). `"mode":"view"` (control
-version 2, ADR-0010 §7.2) is a read-only attachment: the engine drops tags 0 and 4 and takes no
-tag 5; it opens the attachment at the window's own size, never the SYN's, and its reply carries that
-size, `"cols","rows"`, for the frame to draw at. DAT payloads start with a
-tag byte; integers are little-endian.
+version 2, ADR-0010 §7.2) is a read-only attachment: the engine passes only tag 6 from the frame
+(tags 0, 4, 5 and any other are dropped); it opens the attachment at the window's own size, never
+the SYN's, and its reply carries that size, `"cols","rows"`, for the frame to draw at. When the
+window's size changes, the engine resizes the view's PTY itself and first sends tag 7 with the new
+size; the frame redraws at it and sends nothing back. The frame opens a view stream when the
+dashboard's `offer` for the connection says `"mode":"view"`. DAT payloads start with a tag
+byte; integers are little-endian.
 
 | Tag | Direction | Payload |
 |---|---|---|
@@ -376,12 +381,14 @@ tag byte; integers are little-endian.
 | 5 scroll | frame→engine | lines i16: > 0 back into the pane's history (tmux copy mode), < 0 forward, 0 the live screen; a pane in its alternate screen gets Up or Down keys |
 | 6 history | frame→engine | exactly 12 bytes: op u8 (1 open, 2 page, 3 close), snap u32, from u32, lines u16 (1..1000; 0 for close) |
 | 6 history | engine→frame | op u8, snap u32, total u32, from u32, count u16, flags u8 (1 alternate screen, 2 unavailable, 4 gone, 8 cut), then count lines ended by `\n`; at most 32 KiB in all |
+| 7 size | engine→frame | view streams only: exactly 5 bytes, cols u16, rows u16 (each 2..1000): the window's new size |
 
 Tag 6 is the history view's: open takes a snapshot of the active pane's history and screen
 (`capture-pane -p -e -J`), page reads it a page at a time from the newest line back (from counts
 the lines already read), close drops it. The text is SGR and characters only, and each answer
 starts from the default attributes. Answers come in request order, one DAT each; close has none.
-Vectors: `protocol/vectors/wire/terminal-history.json`. Limits and permits: ADR-0004 §4.1.3.
+Vectors: `protocol/vectors/wire/terminal-history.json` and, for tag 7,
+`protocol/vectors/wire/terminal-size.json`. Limits and permits: ADR-0004 §4.1.3.
 
 ## Decoding
 

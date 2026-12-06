@@ -814,15 +814,20 @@ func (r tmux32a) Run(ctx context.Context, args ...string) (string, error) {
 	return r.Runner.Run(ctx, args...)
 }
 
-// On tmux 3.2a the join line goes once to the session's client.
+// SECURE: on tmux 3.2a, whose display-message has no -c, there is no join
+// line at all. Without -c the line would go to the client tmux picks (the
+// one used last), which may be attached to another terminal: there, its
+// people would read who joined this one. Two sessions, a client on each:
+// no display-message is sent, to anyone.
 func TestNotifyOnTmux32a(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	p.rec.Runner = tmux32a{p.rec.Runner}
-	id := newID()
+	id, other := newID(), newID()
 	create(t, p, id)
-	for range 2 {
-		cmd := exec.Command(s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-t", "="+SessionName(id))
+	create(t, p, other)
+	for _, sess := range []string{id, other} {
+		cmd := exec.Command(s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-t", "="+SessionName(sess))
 		cmd.Env = s.Env()
 		tty, err := pty.Start(cmd)
 		if err != nil {
@@ -830,23 +835,19 @@ func TestNotifyOnTmux32a(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = tty.Close() })
 		go func() { _, _ = io.Copy(io.Discard, tty) }()
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, SessionName(id)) == 2 }) {
-		t.Fatal("no clients")
-	}
-	if err := p.Notify(context.Background(), id, "Bob joined"); err != nil {
-		t.Fatalf("notify: %v", err)
-	}
-	var to []string
-	p.rec.mu.Lock()
-	for _, a := range p.rec.args {
-		if a[0] == "display-message" && a[1] == "-t" {
-			to = append(to, a[2])
+		if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, SessionName(sess)) == 1 }) {
+			t.Fatal("no client")
 		}
 	}
-	p.rec.mu.Unlock()
-	if len(to) != 1 || to[0] != "="+SessionName(id)+":" {
-		t.Fatalf("display-message -t: %q", to)
+	if err := p.Notify(context.Background(), id, "Bob joined"); !errors.Is(err, ErrNoNotify) {
+		t.Fatalf("notify: %v", err)
+	}
+	p.rec.mu.Lock()
+	defer p.rec.mu.Unlock()
+	for _, a := range p.rec.args {
+		if a[0] == "display-message" && a[1] != "-c" {
+			t.Fatalf("SECURE: a join line without its client: %q", a)
+		}
 	}
 }
 
