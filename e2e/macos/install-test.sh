@@ -367,16 +367,30 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.engine)" = 0 ]; then
   ntpid="$(row gg.lem.tmux | cut -d' ' -f1)"
   check "--restart-terminals: exit 0, gg.lem.tmux runs again under a new PID ($tpid -> $ntpid)" \
     bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null && [ "$2" != "$3" ] && ! kill -0 "$3" 2>/dev/null' _ "$rc" "$ntpid" "$tpid"
-  check "a session on the restarted server" bash -c '
-    tmux -N -S "$1" new-session -d -s lemprobe2 && tmux -N -S "$1" kill-session -t lemprobe2' _ "$SOCK"
+  # launchd has the new PID before tmux has bound its socket (run 47622567017:
+  # "error connecting to .../run/tmux.sock (No such file or directory)" 8 ms
+  # after the PID check): the session is tried for up to 10 s, and must
+  # then be made and killed on that server.
+  probe=no
+  for _ in $(seq 1 50); do
+    tmux -N -S "$SOCK" new-session -d -s lemprobe2 2>/dev/null && { probe=yes; break; }
+    sleep 0.2
+  done
+  check "a session on the restarted server" bash -c '[ "$1" = yes ] && tmux -N -S "$2" kill-session -t lemprobe2' _ "$probe" "$SOCK"
 else
   bad "lem update on macOS: no healthy enrolled engine to update (runtime $runtime)"
 fi
 
 "$HOME/.local/bin/lem" uninstall --yes >"$OUTD/uninstall-3.log" 2>&1
-check "lem uninstall --yes after the enrolled run: exit 0, both jobs gone, the state directory kept" \
+rc=$?
+sed 's/^/    | /' "$OUTD/uninstall-3.log"
+# The engine made run/copy (its program-copy FIFOs) at its start; uninstall
+# must take it, or run/ and the library stay ("kept ...: it still holds
+# files the installer did not write").
+check "lem uninstall --yes after the enrolled run: exit 0, both jobs gone, the library gone (run/copy too), the state directory kept" \
   bash -c '[ "$1" = 0 ] && [ "$2" = 113 ] && [ "$3" = 113 ] && [ ! -e "$4" ] && [ -f "$5" ]' _ \
-  "$?" "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.engine)" "$LIB" "$HOME/.local/state/lem/enrollment.json"
+  "$rc" "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.engine)" "$LIB" "$HOME/.local/state/lem/enrollment.json"
+[ -e "$LIB" ] && ls -laR "$LIB" | sed 's/^/    left | /'
 
 echo "install-test: $n checks, $fails failed"
 [ "$fails" = 0 ]

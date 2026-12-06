@@ -45,7 +45,10 @@ on:
       - 'cmd/lem/**'
       - 'internal/install/**'
       - 'internal/release/**'
-      - 'internal/engine/resources/internal/tmux/units/**'
+      # The whole tmux package, not only units/: the engine makes run/copy
+      # (DefaultCopyDir, platform_darwin.go; copies.go) inside the library,
+      # which lem uninstall must take (#206 changed it and this job did not run).
+      - 'internal/engine/resources/internal/tmux/**'
       - 'scripts/release/**'
       - 'e2e/macos/**'
       - 'e2e/installer/fixture/**'

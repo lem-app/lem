@@ -161,3 +161,17 @@ func TestDarwinSupervisor(t *testing.T) {
 		t.Fatalf("capabilities %+v", c)
 	}
 }
+
+// TestDarwinDefaultCopyDir pins the copy FIFO directory to copy/ beside the
+// socket, ~/.local/lib/lem/run/copy: lem uninstall removes it there
+// (install.copyFIFODir, internal/install/uninstall.go removeCopyFIFOs). A
+// change here must change that too.
+func TestDarwinDefaultCopyDir(t *testing.T) {
+	sock := "/Users/u/.local/lib/lem/run/tmux.sock"
+	if got, want := DefaultCopyDir(sock), filepath.Join(filepath.Dir(sock), "copy"); got != want {
+		t.Fatalf("DefaultCopyDir(%q) = %q, want %q (install.copyFIFODir)", sock, got, want)
+	}
+	if got := DefaultCopyDir(""); got != "" {
+		t.Fatalf("DefaultCopyDir(\"\") = %q, want \"\"", got)
+	}
+}
