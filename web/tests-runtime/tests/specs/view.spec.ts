@@ -26,7 +26,7 @@
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { D, HOST_API, RES, SECURE, hostLog, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
-import { grid } from '../lib/touch.ts';
+import { Finger, blankAfterPrompt, grid, type Pt } from '../lib/touch.ts';
 
 const T = RES.termA;
 
@@ -391,4 +391,71 @@ test('a frame offered control after a view takes its usual font again, not the o
     { message: 'a control stream after the reconnect' }).toContain('control');
   expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
   await expect.poll(async () => (await grid(f)).font, { message: 'the chosen size after the view' }).toBe(20);
+});
+
+// A view on a phone (term.js "Touch paste"): the paste field that lies over
+// the grid on a touch screen is not there in a view, so a long press opens
+// no system menu with a Paste; it comes back with control.
+test.describe('a view on a touch screen', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    deviceScaleFactor: 3,
+    isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+  });
+
+  /** The paste field: shown, under p (frame coordinates), and over the whole grid. */
+  const layerAt = (f: Frame, p: Pt) =>
+    f.evaluate(({ x, y }) => {
+      const l = document.querySelector('.lem-paste-layer');
+      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const r = l?.getBoundingClientRect();
+      return {
+        shown: l !== null && getComputedStyle(l).display !== 'none',
+        under: document.elementFromPoint(x, y)?.classList.contains('lem-paste-layer') ?? false,
+        covers: r !== undefined && s !== undefined && r.width > 0 && r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom,
+      };
+    }, p);
+
+  test('[secure] a view has no paste field over the grid: a long press on a blank cell offers no Paste, and a paste sends nothing; control brings the field back', async ({ page, browserName }) => {
+    const t0 = Date.now();
+    const f = await viewer(page);
+    const at = await blankAfterPrompt(f, 4);
+    expect(await layerAt(f, at), `${SECURE} the paste field is over a view's grid`).toEqual({ shown: false, under: false, covers: false });
+
+    const finger = await Finger.on(page, f, browserName);
+    await finger.press(at);
+    const after = await f.evaluate(() => {
+      const a = document.activeElement;
+      const bar = document.querySelector('.lem-selbar') as HTMLElement | null;
+      return { field: a instanceof HTMLTextAreaElement && !a.readOnly, bar: bar !== null && !bar.hidden };
+    });
+    expect(after, `${SECURE} a long press in a view focused a field that takes a paste, or opened the bar`).toEqual({ field: false, bar: false });
+
+    // The system's Paste, had one been offered: at the field, and at the bar's.
+    if (browserName !== 'firefox') {
+      await f.evaluate(() => {
+        for (const sel of ['.lem-paste-layer', '.lem-paste']) {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', 'pasted\r');
+          document.querySelector(sel)?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        }
+      });
+    }
+    expect(await sentSince(t0), `${SECURE} the view frame sent input`).toEqual([]);
+
+    // Control on the same frame (not a reload): the field is back, over the
+    // whole grid, now drawn at its own size and unscaled again.
+    await f.evaluate(() => { (window as { lemSame?: boolean }).lemSame = true; });
+    const t1 = Date.now();
+    await page.evaluate(() => { (globalThis as { __lemControlOffer?: boolean }).__lemControlOffer = true; });
+    await reconnect(page, T);
+    await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t1 && l.resource === T.id).map((l) => l.mode),
+      { message: 'a control stream after the reconnect' }).toContain('control');
+    expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
+    await expect(f.locator('.xterm-rows')).toContainText('$ ');
+    await expect.poll(async () => layerAt(f, await blankAfterPrompt(f)), { message: 'the paste field did not come back with control' })
+      .toEqual({ shown: true, under: true, covers: true });
+    expect(await f.evaluate(() => getComputedStyle(document.querySelector('.xterm') as Element).transform), 'the view\'s scale stayed').toBe('none');
+  });
 });

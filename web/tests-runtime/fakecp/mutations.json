@@ -459,6 +459,17 @@
       }
     ]
   },
+  "term-view-paste-layer": {
+    "control": "ADR-0010 §7.2: a view frame has no paste field over the grid on a touch screen, so a long press there opens no system menu with a Paste",
+    "spec": "a view has no paste field over the grid",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        pasteLayer.hidden = on;\n",
+        "replace": "        pasteLayer.hidden = false;\n"
+      }
+    ]
+  },
   "term-touch-paste-layer-exec": {
     "control": "ADR-0003 §9.1: the one-step touch paste starts no paste of its own (execCommand('paste') in the field the platform focused)",
     "spec": "the touch paste reads no clipboard",

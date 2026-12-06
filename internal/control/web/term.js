@@ -209,7 +209,9 @@
  *     to a program (DA, a cursor report), which xterm does not even make
  *     (disableStdin, a second layer). The engine drops all of it anyway;
  *   - no touch keyboard (the textarea is read-only, inputmode none), no
- *     Paste in the touch bar, no program copy (OSC 52 is dropped, nothing is
+ *     Paste in the touch bar and no paste field over the grid (so a long
+ *     press on a blank cell opens no system menu, and nothing at all), no
+ *     program copy (OSC 52 is dropped, nothing is
  *     asked, copy_supported is not sent: copies are off for guests), no
  *     blinking cursor. Selection and Copy of what is on screen stay, and so
  *     does the history view (tag 6 reads the pane's history); a drag the
@@ -1775,14 +1777,15 @@ function main() {
     });
     // A long press: the word under the finger, extended as it moves on; on
     // a blank cell nothing: the platform's own long press on the field over
-    // the grid (native), else the bar with Paste alone once lifted (menu).
+    // the grid (native), else the bar with Paste alone once lifted (menu);
+    // in a view, which pastes nothing, nothing at all (blank).
     const startSelect = (g) => {
         clearTimeout(g.timer);
         stopGlide();
         const p = cellAt(g.x0, g.y0);
         const c = term.buffer.active.getLine(p[1])?.getCell(p[0]);
         if (c === undefined || (c.getWidth() !== 0 && c.getChars().trim() === '')) {
-            g.kind = layerShown() ? 'native' : 'menu';
+            g.kind = viewMode ? 'blank' : layerShown() ? 'native' : 'menu';
             if (sel !== null) {
                 term.clearSelection();
                 hideSel();
@@ -2315,13 +2318,14 @@ function main() {
             gesture = null;
             return;
         }
-        // A long press lifted (the bar), or the bar closed by a tap: no click
-        // follows (no keyboard, nothing to xterm).
-        const pressed = gesture.kind === 'select' || gesture.kind === 'menu' || gesture.kind === 'native';
+        // A long press lifted (the bar; in a view, on a blank cell, nothing),
+        // or the bar closed by a tap: no click follows (no keyboard, nothing
+        // to xterm).
+        const pressed = ['select', 'menu', 'native', 'blank'].includes(gesture.kind);
         if (pressed || (gesture.kind === 'pending' && gesture.hadSel && e.type === 'touchend')) {
             if (e.cancelable) e.preventDefault();
-            if (pressed) openMenu(gesture.x0, gesture.y0);
-            else closeMenu();
+            if (pressed && gesture.kind !== 'blank') openMenu(gesture.x0, gesture.y0);
+            else if (!pressed) closeMenu();
             gesture = null;
             return;
         }
@@ -2353,7 +2357,7 @@ function main() {
     // browser's menu; on a blank cell over the field, the platform's own (its
     // Paste). Never xterm's right-click handling.
     el.addEventListener('contextmenu', (e) => {
-        if (gesture === null || !['pending', 'select', 'menu', 'native'].includes(gesture.kind)) return;
+        if (gesture === null || !['pending', 'select', 'menu', 'native', 'blank'].includes(gesture.kind)) return;
         if (gesture.kind === 'pending') startSelect(gesture);
         if (gesture.kind !== 'native') e.preventDefault();
         e.stopPropagation();
@@ -2466,6 +2470,11 @@ function main() {
             else term.textarea.removeAttribute('inputmode');
         }
         pasteField.hidden = on;
+        // No field over the grid in a view, so a long press there opens no
+        // system menu with a Paste (and no paste lands in it); it comes back
+        // with control.
+        if (on && document.activeElement === pasteLayer) pasteLayer.blur();
+        pasteLayer.hidden = on;
         document.body.classList.toggle('lem-view', on);
         if (!on) term.element.style.transform = '';
         if (was && !on) {
