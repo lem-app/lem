@@ -2346,12 +2346,16 @@ function main() {
         const t = e.touches[0];
         carry = 0;
         // Should the platform's long press give the field over the grid the
-        // focus, the keyboard stays as it is (header comment, Touch paste).
-        // Empty, too: the system's menu on an empty field is Paste (and
-        // AutoFill), and nothing is left in it to select or send.
+        // focus, the keyboard stays as it is (header comment, Touch paste):
+        // up with xterm's input focused, or the bar's Paste focused with it
+        // up (inputmode text). Empty, too: the system's menu on an empty
+        // field is Paste (and AutoFill), and nothing is left in it to select
+        // or send.
         if (document.activeElement !== pasteLayer) {
+            const a = document.activeElement;
+            const up = a === term.textarea || (a === pasteField && pasteField.inputMode === 'text');
             pasteLayer.value = '';
-            pasteLayer.inputMode = document.activeElement === term.textarea ? 'text' : 'none';
+            pasteLayer.inputMode = up ? 'text' : 'none';
         }
         const g = {
             kind: 'pending', x0: t.clientX, y0: t.clientY, y: t.clientY, samples: [[performance.now(), t.clientY]],

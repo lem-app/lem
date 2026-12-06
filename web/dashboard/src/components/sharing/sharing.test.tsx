@@ -28,6 +28,7 @@ import { PresenceStore } from '@/lib/presence-store';
 import { sharedBadge, SharingStore, waitingBadge } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { leavePage, toastName } from '@/lib/sharing';
+import { COMPACT_QUERY } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { fakeWorkspace, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
 import { HOSTILE, SHR, share, shareN, TOKEN, TRM } from '@/test-sharing';
@@ -1672,6 +1673,117 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
     expect((await screen.findByTestId('guest-marker')).textContent).toBe("Someone else's terminal");
+  });
+
+  /** A phone (or a short viewport): the compact media query matches. */
+  const asPhone = () =>
+    vi.stubGlobal(
+      'matchMedia',
+      (query: string) =>
+        ({
+          matches: query === COMPACT_QUERY,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+
+  it("[secure] on a phone: the marker and the owner's name on one line, no one else's names or the email", async () => {
+    asPhone();
+    try {
+      const api = fakeApi({
+        sharedPresence: vi.fn(
+          async (): Promise<PresenceResponse> => ({
+            online: true,
+            attached_by: [{ resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' }],
+          }),
+        ),
+      });
+      await render(<SharedLine tab={guestTab} shown />, api);
+      const line = await screen.findByTestId('shared-line');
+      expect(line.getAttribute('data-compact')).toBe('true');
+      expect(within(line).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+      // The name, as text, whole in its title; "Shared by" still read out.
+      expect(within(line).getByTestId('share-owner').textContent).toBe('Shared by Lem');
+      expect(within(line).getByTitle('Lem')).toBeTruthy();
+      expect(line.textContent).toContain('Can type');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      expect(line.textContent).not.toContain('alice@example.com');
+      expect(line.textContent).not.toContain('(owner)');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("[secure] a guest's full screen: the marker, the owner and Exit on a line of their own, not over the frame", async () => {
+    asPhone();
+    try {
+      const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
+      await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
+      const bar = await screen.findByTestId('guest-bar');
+      expect(bar.className).not.toMatch(/\babsolute\b/);
+      expect(within(bar).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+      expect(within(bar).getByTestId('share-owner').textContent).toBe('Shared by Lem');
+      expect(within(bar).getByTestId('exit-full')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('[secure] on a phone a sentence-shaped owner name comes after a visible "by", and a tap shows who it is in full', async () => {
+    asPhone();
+    try {
+      const hostile = {
+        ...guestTab,
+        guest: { ...guestTab.guest, ownerName: 'Your own terminal‮' },
+      } as unknown as Tab;
+      const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
+      await render(<SharedLine tab={hostile} shown />, api);
+      const line = await screen.findByTestId('shared-line');
+      // Lem's mark first, then "by" (shown, not only read out), then the name as text.
+      expect(line.textContent?.startsWith("Someone else's terminalShared by Your own terminal")).toBe(true);
+      const by = within(line).getByText('by');
+      expect(by.className).not.toContain('sr-only');
+      const owner = within(line).getByTestId('share-owner');
+      expect(owner.tagName).toBe('BUTTON');
+      expect(line.textContent).not.toContain('‮');
+      fireEvent.click(owner);
+      const details = await screen.findByTestId('owner-details');
+      expect(details.textContent).toContain('Your own terminal');
+      expect(details.textContent).toContain('GitHub');
+      expect(details.textContent).toContain('alice@example.com');
+      expect(details.textContent).toContain('Can type');
+      expect(details.querySelector('img, script, a')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a guest's full screen on a phone counts who else is connected beside Exit", async () => {
+    asPhone();
+    try {
+      const api = fakeApi({
+        sharedPresence: vi.fn(
+          async (): Promise<PresenceResponse> => ({
+            online: true,
+            attached_by: [
+              { resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' },
+              { resource: TRM, user_id: 'u_bob', mode: 'view', name: 'Bob' },
+            ],
+          }),
+        ),
+      });
+      await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
+      const pill = await screen.findByTestId('presence-pill');
+      expect(pill.textContent).toBe('2');
+      expect(within(pill).getByRole('status').getAttribute('aria-label')).toBe(
+        'Connected now: Lem (owner), Bob (viewing)',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("[secure] the tab chip: a fixed mark and tint, and read out as someone else's", async () => {

@@ -223,6 +223,14 @@ Grantee's tab:
   nothing reconnects by itself. The size's tooltip names no one. The tab keeps the
   "Someone else's terminal" mark and Full screen; it has no `+`, More, Paste (the frame's, hidden in
   view mode) or program-copy question.
+- *Built 2026-12-06:* where there is little room (a phone, a viewport under 500 px high, iOS's
+  keyboard up) the guest's line is one line: the mark, "by" and the owner's name, View only or Can
+  type, and the size; no provider, email or people (the tab chip counts them). The name is a
+  button: who shared it in full (name, provider, email, what the guest may do). Short of room the
+  size goes first, then the name is cut; the mark and the badge never are: below that the line
+  wraps. A guest's full screen keeps that line above the frame, then a count of who else is
+  connected and Exit, which nothing on the line can push out; the mark and the owner's name are
+  never drawn over the terminal's output.
 
 ### 3.8 Sharing page (owner, Settings & security → Sharing)
 

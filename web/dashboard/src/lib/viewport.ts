@@ -83,3 +83,35 @@ function subscribeNarrow(fn: () => void): () => void {
 export function useNarrow(): boolean {
   return useSyncExternalStore(subscribeNarrow, () => narrowQuery()?.matches === true);
 }
+
+/** A phone's width, or a phone's height (landscape, or Android's keyboard,
+ * which shrinks the viewport itself). */
+export const COMPACT_QUERY = '(max-width: 767.98px), (max-height: 499.98px)';
+
+function compactQuery(): MediaQueryList | null {
+  return typeof window.matchMedia === 'function' ? window.matchMedia(COMPACT_QUERY) : null;
+}
+
+function subscribeCompact(fn: () => void): () => void {
+  const q = compactQuery();
+  q?.addEventListener('change', fn);
+  const off = subscribe(fn);
+  return () => {
+    q?.removeEventListener('change', fn);
+    off();
+  };
+}
+
+/** Whether there is little room over a pane (useCompact), as a boolean:
+ * a keyboard's every move (the visual viewport scrolls) changes nothing. */
+export function compactNow(): boolean {
+  if (compactQuery()?.matches === true) return true;
+  return keyboardViewport(window.visualViewport ?? null, window.innerHeight) !== null;
+}
+
+/** Little room over a pane: a phone, a short viewport, or an on-screen
+ * keyboard up (iOS's, which leaves the viewport as it is). What sits over
+ * a pane goes on one line then. */
+export function useCompact(): boolean {
+  return useSyncExternalStore(subscribeCompact, compactNow);
+}
