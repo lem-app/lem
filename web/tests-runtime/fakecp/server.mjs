@@ -116,7 +116,7 @@ function runtimeFile(name) {
 // serve.go sharedFiles, roleFiles, rVendor.
 const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
-const R_FILES = new Set([...COMMON, 'term.js', 'term.css']);
+const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css']);
 const R_VENDOR = ['vendor/xterm-5.5.0/', 'vendor/addon-fit-0.10.0/'];
 const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.has(name) || R_VENDOR.some((v) => name.startsWith(v)));
 

@@ -423,7 +423,7 @@ script` gets a script only on an a-host, at exactly `/__bitbang__/label-sw.js`, 
   lem-wire-frame.js device-shim.js ws-shim.js clear.js`; any other path outside `/__bb/` → the start page.
 - **r-hosts:** `/__bb/term` → `term.html` (`default-src 'none'; script-src 'self'; style-src 'self'
   'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors <D>`,
-  `Origin-Agent-Cluster: ?1`); `/__bitbang__/` + `term.js term.css connection.js lem-frame.js
+  `Origin-Agent-Cluster: ?1`); `/__bitbang__/` + `term.js keybar.js term.css connection.js lem-frame.js
   lem-label.js lem-config.js lem-protocol.js lem-wire.js lem-wire-frame.js
   vendor/xterm-5.5.0/lib/xterm.js vendor/xterm-5.5.0/css/xterm.css
   vendor/addon-fit-0.10.0/lib/addon-fit.js`; nothing else.

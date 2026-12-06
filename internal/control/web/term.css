@@ -82,6 +82,59 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     border: 0; border-radius: 4px; padding: 8px 14px; min-height: 36px; cursor: pointer;
 }
 
+/* The key bar (keybar.js): the keys a phone's keyboard lacks, in one row
+   that scrolls sideways (no scrollbar), fixed just above the on-screen
+   keyboard; keybar.js sets its bottom and ends #terminal above it. 44 px
+   tall keys; the arrows narrower, so esc, tab, ctrl, alt and the four
+   arrows fit a phone's first screenful. ctrl and alt: off, armed (a ring),
+   locked (filled, with a bar under the label); a state changes colours
+   only, never a size. Nothing in it is selectable or has a callout, and
+   a touch on it pans it sideways or presses a key, nothing else. */
+.lem-keybar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 14; display: flex; align-items: center;
+    box-sizing: border-box; height: 50px; padding: 0 max(2px, env(safe-area-inset-right)) 0 max(2px, env(safe-area-inset-left));
+    background: #161616; border-top: 1px solid #333;
+    touch-action: pan-x; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.lem-keys {
+    flex: 1 1 auto; min-width: 0; height: 100%; display: flex; align-items: center; gap: 3px; padding: 0 2px;
+    overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+    scrollbar-width: none; touch-action: pan-x;
+}
+.lem-keys::-webkit-scrollbar { display: none; }
+.lem-key {
+    flex: none; box-sizing: border-box; min-width: 40px; height: 44px; margin: 0; padding: 0 6px;
+    border: 0; border-radius: 6px; background: #2a2a2a; color: #eee;
+    font: 15px/44px -apple-system, system-ui, sans-serif; text-align: center; white-space: nowrap;
+    touch-action: pan-x; cursor: pointer; outline: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.lem-key.lem-arrow { min-width: 30px; padding: 0; font-size: 17px; }
+.lem-key.lem-key-char { min-width: 32px; padding: 0; font-family: Menlo, Monaco, "DejaVu Sans Mono", monospace; }
+.lem-key.lem-group { margin-left: 5px; }
+.lem-key.lem-down { background: #444; }
+.lem-key[data-state="armed"] { background: #1d2f4f; color: #fff; box-shadow: inset 0 0 0 1.5px #4c9aff; }
+.lem-key[data-state="locked"] { background: #4c9aff; color: #06162f; box-shadow: inset 0 -3px 0 #0b2a5c; font-weight: 600; }
+.lem-key.lem-hide {
+    display: flex; align-items: center; justify-content: center; min-width: 42px; padding: 0;
+    margin-left: 2px; background: none; color: #bbb; border-left: 1px solid #333; border-radius: 0;
+}
+.lem-key.lem-hide.lem-down { color: #fff; background: #2a2a2a; }
+/* A tablet: more room for each key. */
+@media (min-width: 600px) {
+    .lem-key { min-width: 54px; padding: 0 10px; font-size: 16px; }
+    .lem-key.lem-arrow { min-width: 46px; }
+    .lem-key.lem-key-char { min-width: 44px; }
+    .lem-keys { gap: 6px; }
+    .lem-key.lem-group { margin-left: 10px; }
+    .lem-key.lem-hide { min-width: 52px; }
+}
+/* What sits at the frame's bottom moves up over the bar. */
+body.lem-keybar-on .lem-note { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
+body.lem-keybar-on .lem-copy-offer { bottom: calc(52px + var(--lem-keybar-space, 0px)); }
+body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
+
 /* The history view (term.js): the pane's history as text over the grid, in
    its box and type (term.js sets them), scrolling natively. column-reverse
    starts it at the bottom and keeps what is shown in place as older pages go
