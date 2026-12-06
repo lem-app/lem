@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// A guest's pane on a phone (docs/design/sharing.md §3.7): with the
+// on-screen keyboard up, or in landscape, Lem's mark of someone else's
+// terminal and the owner's name stay on screen, above the frame (never over
+// what the terminal draws), on one line, and the terminal keeps a usable
+// height; in full screen that line is all that is left over the frame. The
+// keyboard is emulated as in keybar.spec.ts: the page's viewport loses its
+// height (Android's Chrome shrinks it so). RT_SCREENS=1 also takes the
+// screens (out/playwright/screens/guest-phone/).
+
+import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
+import { RES, SECURE, resourceFrame, workspace } from '../lib/rt.ts';
+import { openAsViewer } from '../lib/viewer.ts';
+
+const T = RES.termA;
+const PHONE = { width: 390, height: 844 };
+/** An on-screen keyboard's height, about an iPhone's. */
+const KB = 300;
+/** Safari's visible page on that phone, portrait, and its keyboard with
+ * the suggestions row (keybar.spec.ts): the tightest case, 390 x 328. */
+const SAFARI = { width: 390, height: 664 - 336 };
+/** The fewest rows a guest's terminal keeps, the keyboard up. */
+const ROWS = 8;
+/** The frame's least height, in CSS pixels, at a phone's size. */
+const FLOOR = 150;
+const OUT = './results/screens/guest-phone';
+
+test.use({
+  viewport: PHONE,
+  hasTouch: true,
+  deviceScaleFactor: 3,
+  // Firefox has no isMobile; hasTouch alone gives it touch events.
+  isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+});
+
+const keyboardUp = (page: Page) => page.setViewportSize({ width: PHONE.width, height: PHONE.height - KB });
+
+async function shot(page: Page, browserName: string, name: string): Promise<void> {
+  if (process.env.RT_SCREENS !== '1' || browserName !== 'chromium') return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/${name}.png` });
+}
+
+const rowsOf = (f: Frame) => f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
+const keyBar = (f: Frame) => f.getByRole('toolbar', { name: 'Terminal keys' });
+
+/**
+ * The guest's line (the pane head's, or full screen's bar): on one line,
+ * Lem's mark on screen and above the frame (never over it, where the
+ * terminal's own output is drawn), the owner's name in it; and the frame at
+ * least FLOOR high.
+ */
+async function markedAndTall(page: Page, line: Locator, what: string): Promise<void> {
+  const marker = line.getByTestId('guest-marker');
+  const owner = line.getByTestId('share-owner');
+  await expect(line).toHaveAttribute('data-compact', 'true');
+  await expect(marker, `${SECURE} ${what}: no mark of someone else's terminal`).toBeVisible();
+  await expect(marker).toHaveText("Someone else's terminal");
+  await expect(owner, `${SECURE} ${what}: the owner's name is not shown`).toBeVisible();
+  await expect(owner).toHaveText('Shared by Alice Martin');
+  await expect(owner.getByTitle('Alice Martin')).toBeVisible();
+  const vp = page.viewportSize();
+  const m = await marker.boundingBox();
+  const o = await owner.boundingBox();
+  const l = await line.boundingBox();
+  const s = await page.getByTestId(`slot-${T.id}`).boundingBox();
+  if (vp === null || m === null || o === null || l === null || s === null) throw new Error('no box');
+  const onScreen = (b: { x: number; y: number; width: number; height: number }) =>
+    b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width + 0.5 && b.y + b.height <= vp.height + 0.5;
+  expect(onScreen(m), `${SECURE} ${what}: the mark runs off the screen: ${JSON.stringify({ m, vp })}`).toBe(true);
+  expect(onScreen(o) && o.width >= 40, `${SECURE} ${what}: the owner's name runs off the screen or is cut to nothing: ${JSON.stringify({ o, vp })}`).toBe(true);
+  expect(m.y + m.height <= s.y + 0.5, `${SECURE} ${what}: the mark is not above the frame: ${JSON.stringify({ m, s })}`).toBe(true);
+  // One line: the mark and the name side by side, the line no taller than
+  // a touch target (full screen's has Exit in it).
+  expect(Math.abs(m.y + m.height / 2 - (o.y + o.height / 2)), `${what}: the name is not beside the mark`).toBeLessThanOrEqual(4);
+  expect(l.height, `${what}: the line takes more than one line`).toBeLessThanOrEqual(44);
+  expect(s.height, `${what}: the frame is ${s.height} px high`).toBeGreaterThanOrEqual(FLOOR);
+}
+
+test.describe('a guest on a phone', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (no isMobile on Firefox)');
+
+  test('[secure] a Can view guest, the keyboard up or in landscape: the mark and the owner on one line over the pane, the frame usable', async ({ page, browserName }) => {
+    await openAsViewer(page);
+    const f = await resourceFrame(page, T);
+    await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+    const line = workspace(page).getByTestId('shared-line');
+    await expect(line.getByTestId('view-only')).toBeVisible();
+    await expect(line.getByTestId('view-size')).toHaveText(/100×30$/);
+    await shot(page, browserName, 'view-portrait');
+    await keyboardUp(page);
+    await shot(page, browserName, 'view-keyboard');
+    await markedAndTall(page, line, 'a viewer, the keyboard up');
+    await page.setViewportSize({ width: PHONE.height, height: PHONE.width });
+    await shot(page, browserName, 'view-landscape');
+    await markedAndTall(page, line, 'a viewer, in landscape');
+  });
+
+  test('[secure] a Can type guest, the keyboard up: the mark and the owner on one line over the pane, and the terminal keeps its rows; full screen keeps only that line', async ({ page, browserName }) => {
+    await openAsViewer(page, { typist: true });
+    const f = await resourceFrame(page, T);
+    await expect(f.locator('.xterm-rows')).toContainText('$');
+    const ws = workspace(page);
+    const line = ws.getByTestId('shared-line');
+    await expect(line).toContainText('Can type');
+    await f.locator('.xterm').tap();
+    await keyboardUp(page);
+    // The key bar comes up over the keyboard: the grid refits above it.
+    await expect(keyBar(f)).toBeVisible();
+    await shot(page, browserName, 'type-keyboard');
+    await markedAndTall(page, line, 'a typist, the keyboard up');
+    await expect.poll(() => rowsOf(f), { message: 'the terminal keeps too few rows with the keyboard up' })
+      .toBeGreaterThanOrEqual(ROWS);
+    // Safari's visible page with its keyboard up, out of full screen: the
+    // rows left are said (the top bar and the tab strip stay).
+    await page.setViewportSize(SAFARI);
+    await shot(page, browserName, 'type-safari-keyboard');
+    console.log(`a typist, Safari's keyboard up, out of full screen: ${await rowsOf(f)} rows`);
+
+    // Full screen, at Safari's visible page with its keyboard up: only the
+    // guest's line over the frame, Exit at its end.
+    // Safari on an iPhone has no element fullscreen: the page's own full
+    // screen is all there is (and a window in the browser's cannot be
+    // resized here).
+    await page.evaluate(() => {
+      Element.prototype.requestFullscreen = () => Promise.reject(new Error('no fullscreen on this phone'));
+    });
+    await page.setViewportSize({ width: PHONE.width, height: 664 });
+    await ws.getByRole('button', { name: `Full screen: ${T.label}` }).click();
+    await expect(ws).toHaveAttribute('data-full', 'page');
+    const bar = ws.getByTestId('guest-bar');
+    await expect(bar).toBeVisible();
+    await expect(bar.getByTestId('exit-full')).toBeVisible();
+    await f.locator('.xterm').tap();
+    await page.setViewportSize(SAFARI);
+    await expect(keyBar(f)).toBeVisible();
+    await shot(page, browserName, 'type-full-safari-keyboard');
+    await markedAndTall(page, bar, 'a typist in full screen, Safari\'s keyboard up');
+    await expect.poll(() => rowsOf(f), { message: 'full screen keeps too few rows with the keyboard up' })
+      .toBeGreaterThanOrEqual(ROWS);
+    await bar.getByTestId('exit-full').click();
+    await expect(bar).toHaveCount(0);
+  });
+});

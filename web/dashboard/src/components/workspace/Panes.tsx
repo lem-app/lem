@@ -43,7 +43,7 @@ import {
 import { useEffect, useRef, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
-import { FullPresence, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
+import { FullPresence, GuestBar, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
@@ -464,22 +464,29 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
   );
 }
 
-/** The button that ends full screen: small, at the top right, over the pane. */
+/** The button that ends full screen: small, at the top right, over the
+ * pane; for a guest, at the end of the guest's line over the frame. */
 export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
+  const exit = (
+    <Button
+      size="icon-sm"
+      variant="outline"
+      className="pointer-events-auto opacity-60 shadow-sm hover:opacity-100 focus-visible:opacity-100"
+      aria-label={`Exit full screen: ${tab.label} on ${tab.machineAlias}`}
+      title="Exit full screen"
+      onClick={onExit}
+      data-testid="exit-full"
+    >
+      <ArrowsInSimpleIcon aria-hidden="true" />
+    </Button>
+  );
+  // Someone else's terminal keeps Lem's mark and its owner's name in full
+  // screen, above the frame: nothing the terminal draws is under them.
+  if (tab.ref.kind === 'terminal' && tab.guest !== undefined) return <GuestBar tab={tab} exit={exit} />;
   return (
     <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20 flex items-start gap-1.5 [&>*]:pointer-events-auto">
       <FullPresence tab={tab} />
-      <Button
-        size="icon-sm"
-        variant="outline"
-        className="pointer-events-auto opacity-60 shadow-sm hover:opacity-100 focus-visible:opacity-100"
-        aria-label={`Exit full screen: ${tab.label} on ${tab.machineAlias}`}
-        title="Exit full screen"
-        onClick={onExit}
-        data-testid="exit-full"
-      >
-        <ArrowsInSimpleIcon aria-hidden="true" />
-      </Button>
+      {exit}
     </div>
   );
 }

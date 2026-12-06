@@ -28,6 +28,7 @@ import { PresenceStore } from '@/lib/presence-store';
 import { sharedBadge, SharingStore, waitingBadge } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { leavePage, toastName } from '@/lib/sharing';
+import { COMPACT_QUERY } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { fakeWorkspace, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
 import { HOSTILE, SHR, share, shareN, TOKEN, TRM } from '@/test-sharing';
@@ -1672,6 +1673,63 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
     expect((await screen.findByTestId('guest-marker')).textContent).toBe("Someone else's terminal");
+  });
+
+  /** A phone (or a short viewport): the compact media query matches. */
+  const asPhone = () =>
+    vi.stubGlobal(
+      'matchMedia',
+      (query: string) =>
+        ({
+          matches: query === COMPACT_QUERY,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+
+  it("[secure] on a phone: the marker and the owner's name on one line, no one else's names or the email", async () => {
+    asPhone();
+    try {
+      const api = fakeApi({
+        sharedPresence: vi.fn(
+          async (): Promise<PresenceResponse> => ({
+            online: true,
+            attached_by: [{ resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' }],
+          }),
+        ),
+      });
+      await render(<SharedLine tab={guestTab} shown />, api);
+      const line = await screen.findByTestId('shared-line');
+      expect(line.getAttribute('data-compact')).toBe('true');
+      expect(within(line).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+      // The name, as text, whole in its title; "Shared by" still read out.
+      expect(within(line).getByTestId('share-owner').textContent).toBe('Shared by Lem');
+      expect(within(line).getByTitle('Lem')).toBeTruthy();
+      expect(line.textContent).toContain('Can type');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      expect(line.textContent).not.toContain('alice@example.com');
+      expect(line.textContent).not.toContain('(owner)');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("[secure] a guest's full screen: the marker, the owner and Exit on a line of their own, not over the frame", async () => {
+    asPhone();
+    try {
+      const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
+      await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
+      const bar = await screen.findByTestId('guest-bar');
+      expect(bar.className).not.toMatch(/\babsolute\b/);
+      expect(within(bar).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+      expect(within(bar).getByTestId('share-owner').textContent).toBe('Shared by Lem');
+      expect(within(bar).getByTestId('exit-full')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("[secure] the tab chip: a fixed mark and tint, and read out as someone else's", async () => {

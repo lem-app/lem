@@ -16,15 +16,15 @@
 /**
  * Who is in a shared terminal, wherever its tab is (docs/design/sharing.md
  * §3.7; ADR-0010 §2.6, "at all times"): a line under the pane head, a pill
- * beside Exit full screen, a mark on the tab chip, and a note when someone
- * joins or leaves. On the owner's side each name is a menu with Stop
+ * beside Exit full screen (a guest's full screen keeps the line instead),
+ * a mark on the tab chip, and a note when someone joins or leaves. On the owner's side each name is a menu with Stop
  * sharing. Presence is read through lib/presence-store.ts: fast while the
  * tab is shown, slowly while it is open but not, never while the page is
  * hidden; an unshared terminal costs no request.
  */
 
 import { EyeIcon, KeyboardIcon, ProhibitIcon, UsersIcon, UsersThreeIcon } from '@phosphor-icons/react';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import type { PresenceEntry, ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -36,6 +36,7 @@ import { useSharing } from '@/lib/share-store';
 import { granteeName, plain, toastName } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
+import { useCompact } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { useActiveShares, useStopSharing } from './actions';
 import { Text } from './bits';
@@ -162,14 +163,20 @@ function People({
  * the size changes, and it is there (empty) before the first. Its tooltip
  * names no one: fixed words only.
  */
-export function ViewSize({ size }: { size: { cols: number; rows: number } | undefined }) {
+export function ViewSize({
+  size,
+  className,
+}: {
+  size: { cols: number; rows: number } | undefined;
+  className?: string;
+}) {
   const text =
     size !== undefined && Number.isInteger(size.cols) && Number.isInteger(size.rows)
       ? `${size.cols}×${size.rows}`
       : '';
   return (
     <span
-      className="inline-block min-w-[11ch] whitespace-pre tabular-nums text-muted-foreground"
+      className={cn('inline-block min-w-[11ch] whitespace-pre tabular-nums text-muted-foreground', className)}
       title="Sized to the owner's window"
       data-testid="view-size"
     >
@@ -184,6 +191,76 @@ export function ViewSize({ size }: { size: { cols: number; rows: number } | unde
   );
 }
 
+/**
+ * A guest's side of the line: Lem's mark, whose terminal it is, View only
+ * or Can type, and a view's size. Compact (a phone, a short viewport, the
+ * keyboard up) it is one line: smaller, the owner's name cut first (whole
+ * in its title, "Shared by" read out), no provider or email.
+ */
+function GuestParts({ tab, compact }: { tab: Tab; compact: boolean }) {
+  const conn = useConn(tab);
+  const g = tab.guest;
+  if (g === undefined) return null;
+  const small = compact ? 'px-1.5 text-[11px]' : '';
+  return (
+    <>
+      <GuestMarker className={small} />
+      <span
+        className={cn('flex min-w-0 shrink items-center gap-1 whitespace-nowrap', compact && 'min-w-12')}
+        data-testid="share-owner"
+      >
+        <span className={cn(compact && 'sr-only')}>Shared by </span>
+        <Text value={g.ownerName} className={cn('font-medium', compact ? 'min-w-0' : 'max-w-32')} />
+        {!compact && g.ownerProvider !== undefined && (
+          <span className="whitespace-pre text-muted-foreground">
+            {' ('}
+            <Text value={g.ownerProvider} className="max-w-24" />)
+          </span>
+        )}
+      </span>
+      {!compact && g.ownerEmail !== undefined && (
+        <Text value={g.ownerEmail} className="max-w-48 text-muted-foreground" />
+      )}
+      {g.role === 'terminal.viewer' || conn.view === true ? (
+        <Badge variant="warning" className={cn('shrink-0', small)} data-testid="view-only">
+          <EyeIcon className="size-3" aria-hidden="true" />
+          View only
+        </Badge>
+      ) : (
+        <Badge variant="outline" className={cn('shrink-0', small)}>
+          <KeyboardIcon className="size-3" aria-hidden="true" />
+          Can type
+        </Badge>
+      )}
+      {conn.view === true && (
+        <ViewSize size={conn.viewSize} className={cn(compact && 'min-w-0 shrink-0 text-[11px]')} />
+      )}
+    </>
+  );
+}
+
+/**
+ * Full screen for a guest: the pane head's line alone, on one line over
+ * the frame (never over the terminal's own output), with who else is
+ * connected where there is room, and Exit full screen.
+ */
+export function GuestBar({ tab, exit }: { tab: Tab; exit: ReactNode }) {
+  const compact = useCompact();
+  return (
+    <div
+      className="flex min-w-0 shrink-0 items-center gap-x-1.5 overflow-hidden border-b border-border bg-surface px-2 py-1 text-xs text-foreground"
+      data-testid="guest-bar"
+      data-compact={compact ? 'true' : undefined}
+    >
+      <GuestParts tab={tab} compact={compact} />
+      <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {!compact && <PresencePill tab={tab} />}
+        {exit}
+      </span>
+    </div>
+  );
+}
+
 /** The line under a shared terminal's pane head; nothing for any other tab. */
 export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
   const dialogs = useDialogs();
@@ -191,44 +268,25 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
   const mine = useSharedByMe(tab);
   const p = usePresence(tab, shown);
   const shares = useActiveShares(tab.machineId, tab.ref.id, mine);
-  const conn = useConn(tab);
+  const compact = useCompact();
   const g = tab.guest;
   if (g === undefined && !mine) return null;
   const ownerId = g === undefined ? session.user.id : g.ownerId;
   const typing = someoneTypes(p, ownerId);
+  // A guest's line, compact: one line, no one else's names (the tab chip
+  // counts them), so the terminal keeps its rows.
+  const oneLine = g !== undefined && compact;
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/70 px-3 py-1 text-xs"
+      className={cn(
+        'flex min-w-0 items-center border-t border-border/70 px-3 py-1 text-xs',
+        oneLine ? 'gap-x-1.5 overflow-hidden' : 'flex-wrap gap-x-2 gap-y-1',
+      )}
       data-testid="shared-line"
+      data-compact={oneLine ? 'true' : undefined}
     >
       {g !== undefined ? (
-        <>
-          <GuestMarker />
-          <span className="flex min-w-0 shrink items-center gap-1 whitespace-nowrap">
-            Shared by <Text value={g.ownerName} className="max-w-32 font-medium" />
-            {g.ownerProvider !== undefined && (
-              <span className="whitespace-pre text-muted-foreground">
-                {' ('}
-                <Text value={g.ownerProvider} className="max-w-24" />)
-              </span>
-            )}
-          </span>
-          {g.ownerEmail !== undefined && (
-            <Text value={g.ownerEmail} className="max-w-48 text-muted-foreground" />
-          )}
-          {g.role === 'terminal.viewer' || conn.view === true ? (
-            <Badge variant="warning" className="shrink-0" data-testid="view-only">
-              <EyeIcon className="size-3" aria-hidden="true" />
-              View only
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="shrink-0">
-              <KeyboardIcon className="size-3" aria-hidden="true" />
-              Can type
-            </Badge>
-          )}
-          {conn.view === true && <ViewSize size={conn.viewSize} />}
-        </>
+        <GuestParts tab={tab} compact={compact} />
       ) : (
         <button
           type="button"
@@ -242,7 +300,7 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
           </Badge>
         </button>
       )}
-      {p !== null && <People p={p} ownerId={ownerId} shares={g === undefined ? shares : []} />}
+      {p !== null && !oneLine && <People p={p} ownerId={ownerId} shares={g === undefined ? shares : []} />}
     </div>
   );
 }
@@ -376,17 +434,11 @@ export function PresenceAnnouncer() {
   return null;
 }
 
-/** The pill's place beside Exit full screen, for any shared tab. */
+/** The pill's place beside Exit full screen, for the user's own shared
+ * terminal (a guest's full screen has its GuestBar instead). */
 export function FullPresence({ tab }: { tab: Tab | null }) {
-  if (tab === null || tab.ref.kind !== 'terminal') return null;
-  if (tab.guest === undefined) return <PresencePill tab={tab} />;
-  // A guest's full screen keeps Lem's mark: someone else's terminal.
-  return (
-    <div className="flex items-start gap-1.5">
-      <GuestMarker className="h-8 shadow-sm max-md:h-11" />
-      <PresencePill tab={tab} />
-    </div>
-  );
+  if (tab === null || tab.ref.kind !== 'terminal' || tab.guest !== undefined) return null;
+  return <PresencePill tab={tab} />;
 }
 
 /** Lem's own mark of a terminal shared with the user: fixed words, never

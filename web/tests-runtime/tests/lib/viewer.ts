@@ -94,10 +94,15 @@ export async function asViewer(page: Page): Promise<Viewer> {
   };
 }
 
-/** Signs in and opens termA from Shared with me, as its Can view guest;
- * expectOpen: waits for its tab to say open. */
-export async function openAsViewer(page: Page, { expectOpen = true } = {}): Promise<Viewer> {
+/** Signs in and opens termA from Shared with me, as its Can view guest
+ * (typist: its Can type guest, the permit saying control); expectOpen:
+ * waits for its tab to say open. */
+export async function openAsViewer(page: Page, { expectOpen = true, typist = false } = {}): Promise<Viewer> {
   const v = await asViewer(page);
+  if (typist) {
+    v.control();
+    v.share({ role: 'terminal.typist' });
+  }
   await signIn(page);
   await go(page, '/shared');
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${T.label}` }).click();
