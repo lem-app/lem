@@ -129,7 +129,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(ctx.CPNow, 0), 0), Sharing: true, Discovery: true})
+	v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(ctx.CPNow, 0), 0), Sharing: true, Discovery: true, AppSharing: true})
 	h.v = v
 	return h
 }

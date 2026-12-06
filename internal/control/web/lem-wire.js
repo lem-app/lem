@@ -255,6 +255,10 @@ function check(contract, spec, v, path) {
     if (spec.one_of) {
         let n = 0;
         for (const alt of spec.one_of) {
+            // An alternative of a later version than the message's is never
+            // matched (schema since on a one_of alternative).
+            if (alt !== null && typeof alt === 'object' && alt.since !== undefined &&
+                contract.version !== undefined && alt.since > contract.version) continue;
             try { check(contract, alt, v, path); n++; } catch (e) { if (!(e instanceof WireError)) throw e; }
         }
         if (n !== 1) fail(path, `matches ${n} of ${spec.one_of.length} alternatives, want exactly 1`);
@@ -352,9 +356,11 @@ function checkMembers(contract, fields, optional, v, path) {
 
 // The version a message's members are checked against: its envelope v
 // when that is an integer (the envelope's own spec refuses one the channel
-// does not define), else no gating. The contract is wrapped, not changed.
-function versioned(contract, value) {
-    const v = Object.prototype.hasOwnProperty.call(value, 'v') ? value.v : undefined;
+// does not define), else the version the caller names (an operation
+// document's, that of the session carrying it), else no gating. The
+// contract is wrapped, not changed.
+function versioned(contract, value, version) {
+    const v = Object.prototype.hasOwnProperty.call(value, 'v') ? value.v : version;
     // The contract is frozen: its version is shadowed, not assigned.
     return Object.create(contract, { version: { value: Number.isInteger(v) ? v : undefined } });
 }
@@ -362,9 +368,11 @@ function versioned(contract, value) {
 /**
  * Validates a parsed value against a channel. For the http channel, name
  * is the body expected; for enveloped channels the discriminator names the
- * message and name is null. Returns the message name.
+ * message and name is null. version, optional, is the control version an
+ * operation document is checked at (the session's that carries it; it has
+ * no v of its own): without it, no version gating. Returns the message name.
  */
-export function validate(contract, channel, name, value) {
+export function validate(contract, channel, name, value, version) {
     const c = contract.channels[channel];
     if (c === undefined) fail(channel, 'unknown channel');
     if (!c.envelope) {
@@ -381,9 +389,11 @@ export function validate(contract, channel, name, value) {
     if (typeof t !== 'string' || t === '') fail(`${channel}.${d}`, 'missing or not a string');
     if (!Object.prototype.hasOwnProperty.call(c.messages, t)) fail(`${channel}.${d}`, `unknown message type ${JSON.stringify(t)}`);
     const m = c.messages[t];
-    const ctx = versioned(contract, value);
+    const ctx = versioned(contract, value, version);
     // auth.*, hello and hello_ack are always version 1 (schema frozen).
     if (m.frozen && ctx.version !== undefined && ctx.version !== 1) fail(`${t}.v`, 'frozen at version 1');
+    // A message of a later version than this one (schema since).
+    if (m.since !== undefined && ctx.version !== undefined && m.since > ctx.version) fail(t, `a message of version ${m.since}`);
     const base = Object.assign(Object.create(null), { [d]: { type: 'string', min_len: 1 } });
     for (const [k, s] of Object.entries(c.envelope.members)) if (k !== d) base[k] = s;
     checkMessage(ctx, base, m, value, t);
@@ -403,8 +413,11 @@ export function validateType(contract, typeName, value) {
     return typeName;
 }
 
-/** Validates message text: size caps, strict parse, then validate. */
-export function validateText(contract, channel, name, text) {
+/**
+ * Validates message text: size caps, strict parse, then validate (version
+ * as there).
+ */
+export function validateText(contract, channel, name, text, version) {
     const c = contract.channels[channel];
     if (c === undefined) fail(channel, 'unknown channel');
     const n = utf8Length(text);
@@ -421,7 +434,7 @@ export function validateText(contract, channel, name, text) {
         return validate(contract, channel, name, parseStrictJSON(text, contract.max_depth));
     }
     const v = parseStrictJSON(text, contract.max_depth);
-    const got = validate(contract, channel, null, v);
+    const got = validate(contract, channel, null, v, version);
     const m = c.messages[got];
     if (m.max_bytes && n > m.max_bytes) fail(got, 'message over its cap');
     return got;

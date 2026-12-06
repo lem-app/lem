@@ -240,6 +240,10 @@ type ShareItem struct {
 	Grantee  ShareGrantee `json:"grantee"`
 	Role     string       `json:"role"`
 	NotAfter int64        `json:"not_after"`
+	// Held is HeldListenerChanged while the app's port is served by a
+	// program other than the one pinned for guests (v4 only, an app grant
+	// only); empty when the grant is not held.
+	Held string `json:"held,omitempty"`
 }
 
 // ShareGrantee is a share's grantee: a Lem user, by user ID.
@@ -249,7 +253,8 @@ type ShareGrantee struct {
 }
 
 // Attachment is one live attachment to a terminal in inventory.snapshot
-// (v2): who (a user ID, the owner included) and how (control or view).
+// (v2): who (a user ID, the owner included) and how (control or view);
+// from v4 also one connection using an app, mode ModeUse.
 type Attachment struct {
 	Resource string `json:"resource"`
 	Sub      string `json:"sub"`
@@ -502,16 +507,19 @@ type ConnectionCreateResponse struct {
 // ShareView is one share as its owner or its grantee sees it (the
 // schema's share_item). Names and emails are as the CP knows them.
 type ShareView struct {
-	ID              string `json:"id"`
-	MachineID       string `json:"machine_id"`
-	MachineAlias    string `json:"machine_alias,omitempty"`
-	Resource        string `json:"resource"`
-	ResourceLabel   string `json:"resource_label,omitempty"`
-	Role            string `json:"role"`
-	State           string `json:"state"`
-	Lifetime        int64  `json:"lifetime"` // seconds
-	CreatedAt       int64  `json:"created_at"`
-	InviteExpiresAt int64  `json:"invite_expires_at"`
+	ID            string `json:"id"`
+	MachineID     string `json:"machine_id"`
+	MachineAlias  string `json:"machine_alias,omitempty"`
+	Resource      string `json:"resource"` // a terminal's or an app's ID
+	ResourceLabel string `json:"resource_label,omitempty"`
+	// Upstream is an app share's port and family, to both parties, while
+	// the app is in the machine's inventory: the guest's frame init.
+	Upstream        *FrameUpstream `json:"upstream,omitempty"`
+	Role            string         `json:"role"`
+	State           string         `json:"state"`
+	Lifetime        int64          `json:"lifetime"` // seconds
+	CreatedAt       int64          `json:"created_at"`
+	InviteExpiresAt int64          `json:"invite_expires_at"`
 	// Email is the address an invitation is bound to: the owner's view only.
 	Email string `json:"email,omitempty"`
 	// Addressed: the invitation's acceptance will give access with no
@@ -531,12 +539,17 @@ type ShareView struct {
 	GranteeProvider string `json:"grantee_provider,omitempty"`
 	GranteeSince    *int64 `json:"grantee_since,omitempty"`
 	NotAfter        *int64 `json:"not_after,omitempty"`
-	EndedAt         *int64 `json:"ended_at,omitempty"`
-	EndReason       string `json:"end_reason,omitempty"`
+	// Held is HeldListenerChanged on an active app share while its engine
+	// reports the grant held; to both parties.
+	Held      string `json:"held,omitempty"`
+	EndedAt   *int64 `json:"ended_at,omitempty"`
+	EndReason string `json:"end_reason,omitempty"`
 }
 
 // ShareCreateRequest is POST /v1/shares: the owner invites someone to a
-// terminal, by verified email or (Email empty) by link only.
+// terminal or an app, by verified email or (Email empty) by link only.
+// Resource and Role pair by kind (the schema's variants): a terminal with
+// terminal.viewer or terminal.typist, an app with app.user.
 type ShareCreateRequest struct {
 	MachineID string `json:"machine_id"`
 	Resource  string `json:"resource"`
@@ -588,6 +601,10 @@ type ShareLeaveRequest struct{}
 // ShareDismissRequest is the empty body of POST /v1/shares/{id}/dismiss.
 type ShareDismissRequest struct{}
 
+// ShareRepinRequest is the empty body of POST /v1/shares/{id}/repin: the
+// owner's Continue sharing for a held app share (ADR-0013 §5.2).
+type ShareRepinRequest struct{}
+
 // InvitationRequest names an invitation by its link token or by its ID
 // (exactly one): POST /v1/invitations/lookup, accept, decline.
 type InvitationRequest struct {
@@ -595,9 +612,10 @@ type InvitationRequest struct {
 	ShareID string `json:"share_id,omitempty"`
 }
 
-// PresenceItem is one attachment to a terminal: who, and how. UserID and
+// PresenceItem is one attachment to a terminal (mode control or view) or
+// one connection using an app (mode ModeUse): who, and how. UserID and
 // Name are absent for an attachment the CP cannot name: a user who is
-// neither the owner nor the grantee of an active share of that terminal.
+// neither the owner nor the grantee of an active share of that resource.
 type PresenceItem struct {
 	Resource string `json:"resource"`
 	UserID   string `json:"user_id,omitempty"`
@@ -682,6 +700,10 @@ type MeResponse struct {
 	// Sharing is true when sharing between users is on (ADR-0010):
 	// the sharing routes exist. Absent when it is off.
 	Sharing bool `json:"sharing,omitempty"`
+	// AppSharing is true when apps can be shared too (ADR-0013 §7.1):
+	// sharing is on and the deployment's resource frames are cross-site
+	// with its dashboard. Absent otherwise; never without Sharing.
+	AppSharing bool `json:"app_sharing,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
@@ -1052,6 +1074,10 @@ type ShareGrantArgs struct {
 	Role     string       `json:"role"`
 	NotAfter int64        `json:"not_after"`
 	Display  string       `json:"display,omitempty"`
+	// Repin (v4, an app grant only) is the owner's Continue sharing: pin
+	// the program that serves the app's port now for the guests of a share
+	// the engine holds with these same values (ADR-0013 §5.2).
+	Repin bool `json:"repin,omitempty"`
 }
 
 var _ json.Marshaler = ListenerUID{}

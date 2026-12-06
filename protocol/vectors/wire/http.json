@@ -461,6 +461,12 @@
       "ok": true
     },
     {
+      "id": "connection.create.request-guest-app",
+      "name": "connection.create.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"fp_b\":\"qMugNm2KN30aLWbSsrIcWvEyGNEk2lDUp6bMXUnhWPw\",\"transport\":\"auto\",\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\"}",
+      "ok": true
+    },
+    {
       "id": "connection.create.response-ok",
       "name": "connection.create.response",
       "json": "{\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"permit\":\"eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.bxDkHxrZdkdHxwY4-0tr4p1bay5tMZJnUdn1EO6Y4I7b0U2N-KydgorZQTQ9ADWITn9QUS-ggCWzSd1RqBWA3lfNqkdUFw_iz87hJsv8PGcURCd4OojEZu06a60NNjlZfIszeMpWtwcM3pQPi7NpgM3kEnvfJ4rFA0FVWAUh6ahOSznGRKZJ1BQm98hrPG1_IyjLsVVzp_NzdsXaXrQVZMBjFlLVGminMC3c9Q_mXOlIraNq3SPUWtGV9qGC7gwsev5me2G0B-aQVJOvC9yjL4yeTCgLQfyn6WNB3O__iLIlB_l-KYg4hZNfw2E1_PNWKfF1niVwvV_aEcCfa-UYYRf7us66in-382M0BmG3GTR-STy_0wD8bQIrURZqy_-VLxDvaLNoExy1C5VF.Ey-uRcMA7hui2iYwf5hTRgOONv5LOu1HC2a-uIB9SIeUE_FAUbIdJgmtv7Pt1QgHEqoQ8l3A5lPxMZZiVEBXUQ\",\"host_key\":{\"pub\":\"WGrO3cmgcYqUgN3aAk3LsDwuZ8MiW0H7sDLBos-5nyU\",\"key_version\":1},\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
@@ -766,6 +772,12 @@
       "id": "me.response-sharing",
       "name": "me.response",
       "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"sharing\":true}",
+      "ok": true
+    },
+    {
+      "id": "me.response-app-sharing",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"sharing\":true,\"app_sharing\":true}",
       "ok": true
     },
     {
@@ -1103,6 +1115,12 @@
       "ok": true
     },
     {
+      "id": "share.create.request-app",
+      "name": "share.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"role\":\"app.user\",\"lifetime\":604800,\"email\":\"bob@example.com\"}",
+      "ok": true
+    },
+    {
       "id": "share.create.response-ok",
       "name": "share.create.response",
       "json": "{\"share\":{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"},\"token\":\"3SZR_YsXTOPNVFtGtMNoKm1KIOqu7H3y7jvxBJQH6cE\"}",
@@ -1133,6 +1151,12 @@
       "json": "{\"share\":{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"},\"token\":\"3SZR_YsXTOPNVFtGtMNoKm1KIOqu7H3y7jvxBJQH6cE\",\"Token\":\"3SZR_YsXTOPNVFtGtMNoKm1KIOqu7H3y7jvxBJQH6cE\"}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "share.create.response-app",
+      "name": "share.create.response",
+      "json": "{\"share\":{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"resource_label\":\"grafana\",\"upstream\":{\"port\":3000,\"family\":\"v4\"},\"role\":\"app.user\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"Google\"},\"token\":\"IMXavZh7TrshrDXUZbCQifF6CddMSuPPly-JRtEZX7g\"}",
+      "ok": true
     },
     {
       "id": "share.response-accepted",
@@ -1167,6 +1191,13 @@
       "ok": true
     },
     {
+      "id": "share.response-app-held",
+      "name": "share.response",
+      "json": "{\"share\":{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"resource_label\":\"grafana\",\"upstream\":{\"port\":3000,\"family\":\"v4\"},\"role\":\"app.user\",\"state\":\"active\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"Google\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"GitHub\",\"not_after\":1796404810000,\"held\":\"listener_changed\"}}",
+      "ok": true,
+      "note": "an active app share while another program serves its port: guests are paused until the owner continues"
+    },
+    {
       "id": "share.list.response-ok",
       "name": "share.list.response",
       "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VT\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VZ\",\"role\":\"terminal.viewer\",\"state\":\"ended\",\"lifetime\":604800,\"created_at\":1795713610000,\"invite_expires_at\":1796318410000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"Google\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Google\",\"not_after\":1796318410000,\"ended_at\":1795800010000,\"end_reason\":\"resource_gone\"}]}",
@@ -1196,6 +1227,12 @@
       "id": "share.list.response-none",
       "name": "share.list.response",
       "json": "{\"shares\":[]}",
+      "ok": true
+    },
+    {
+      "id": "share.list.response-apps",
+      "name": "share.list.response",
+      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"resource_label\":\"grafana\",\"upstream\":{\"port\":3000,\"family\":\"v4\"},\"role\":\"app.user\",\"state\":\"active\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"Google\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"GitHub\",\"not_after\":1796404810000,\"held\":\"listener_changed\"},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"resource_label\":\"grafana\",\"upstream\":{\"port\":3000,\"family\":\"v4\"},\"role\":\"app.user\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"Google\"},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000}]}",
       "ok": true
     },
     {
@@ -1229,6 +1266,12 @@
       "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"terminal.typist\",\"state\":\"active\",\"lifetime\":86400,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"GitHub\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"Microsoft\",\"not_after\":1795886410000},{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"resource_label\":\"build\",\"role\":\"terminal.viewer\",\"state\":\"invited\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"email\":\"bob@example.com\",\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada Lovelace\",\"owner_email\":\"ada@example.com\",\"owner_provider\":\"Google\"}],\"invitations_total\":1,\"Invitations_total\":1}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "shared.list.response-app",
+      "name": "shared.list.response",
+      "json": "{\"shares\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"machine_alias\":\"build box\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"resource_label\":\"grafana\",\"upstream\":{\"port\":3000,\"family\":\"v4\"},\"role\":\"app.user\",\"state\":\"active\",\"lifetime\":604800,\"created_at\":1795800010000,\"invite_expires_at\":1796404810000,\"owner_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"owner_name\":\"Ada\",\"owner_provider\":\"Google\",\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"grantee_name\":\"Bob\",\"grantee_provider\":\"GitHub\",\"not_after\":1796404810000,\"held\":\"listener_changed\"}],\"invitations_total\":0}",
+      "ok": true
     },
     {
       "id": "share.confirm.request-ok",
@@ -1269,6 +1312,12 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "share.confirm.request-app",
+      "name": "share.confirm.request",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"role\":\"app.user\",\"lifetime\":604800}",
+      "ok": true
+    },
+    {
       "id": "share.revoke.request-ok",
       "name": "share.revoke.request",
       "json": "",
@@ -1277,6 +1326,12 @@
     {
       "id": "share.dismiss.request-ok",
       "name": "share.dismiss.request",
+      "json": "",
+      "ok": true
+    },
+    {
+      "id": "share.repin.request-ok",
+      "name": "share.repin.request",
       "json": "",
       "ok": true
     },
@@ -1349,6 +1404,13 @@
       "name": "presence.response",
       "json": "{\"online\":false,\"attached_by\":[]}",
       "ok": true
+    },
+    {
+      "id": "presence.response-app",
+      "name": "presence.response",
+      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"use\",\"name\":\"Ada\"},{\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"mode\":\"use\",\"name\":\"Ada\"},{\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"mode\":\"use\",\"name\":\"Bob\"}]}",
+      "ok": true,
+      "note": "an app's connections, mode use: the owner in two tabs and a guest"
     },
     {
       "id": "report.create.request-ok",
@@ -1797,11 +1859,116 @@
       "note": "the 409 conflict only"
     },
     {
-      "id": "share-create-app",
+      "id": "share-create-app-terminal-role",
       "name": "share.create.request",
-      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"role\":\"app.user\"}",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"role\":\"terminal.viewer\"}",
       "ok": false,
-      "note": "phase 1 shares terminals only"
+      "note": "an app is shared Can use only (ADR-0013 §4)"
+    },
+    {
+      "id": "share-create-terminal-app-role",
+      "name": "share.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"role\":\"app.user\"}",
+      "ok": false,
+      "note": "app.user is an app's role"
+    },
+    {
+      "id": "share-create-app-role-unknown",
+      "name": "share.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"role\":\"app.viewer\"}",
+      "ok": false,
+      "note": "no view-only role for apps (ADR-0013 §4)"
+    },
+    {
+      "id": "share-create-app-port",
+      "name": "share.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"role\":\"app.user\",\"port\":3000}",
+      "ok": false,
+      "note": "a share names the app by ID, never a port (ADR-0013 §5.1)"
+    },
+    {
+      "id": "share-repin-with-body",
+      "name": "share.repin.request",
+      "json": "{}",
+      "ok": false,
+      "note": "the share is in the path; the body is empty"
+    },
+    {
+      "id": "share-repin-program",
+      "name": "share.repin.request",
+      "json": "{\"program\":\"python3 -m http.server\"}",
+      "ok": false,
+      "note": "the CP never learns which program serves the port"
+    },
+    {
+      "id": "share-held-other",
+      "name": "share.response",
+      "json": "{\"share\":{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"role\":\"app.user\",\"state\":\"active\",\"lifetime\":1,\"created_at\":1,\"invite_expires_at\":1,\"owner_id\":\"u\",\"owner_name\":\"A\",\"owner_provider\":\"G\",\"held\":\"paused\"}}",
+      "ok": false,
+      "note": "the reasons a share is held are fixed"
+    },
+    {
+      "id": "share-upstream-port-0",
+      "name": "share.response",
+      "json": "{\"share\":{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":0,\"family\":\"v4\"},\"role\":\"app.user\",\"state\":\"active\",\"lifetime\":1,\"created_at\":1,\"invite_expires_at\":1,\"owner_id\":\"u\",\"owner_name\":\"A\",\"owner_provider\":\"G\"}}",
+      "ok": false,
+      "note": "a port is 1..65535"
+    },
+    {
+      "id": "share-upstream-address",
+      "name": "share.response",
+      "json": "{\"share\":{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":3000,\"family\":\"v4\",\"addr\":\"127.0.0.1\"},\"role\":\"app.user\",\"state\":\"active\",\"lifetime\":1,\"created_at\":1,\"invite_expires_at\":1,\"owner_id\":\"u\",\"owner_name\":\"A\",\"owner_provider\":\"G\"}}",
+      "ok": false,
+      "note": "port and family only, as the frame's init"
+    },
+    {
+      "id": "share-confirm-role-unknown",
+      "name": "share.confirm.request",
+      "json": "{\"grantee_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"role\":\"app.admin\",\"lifetime\":604800}",
+      "ok": false,
+      "note": "the roles are fixed"
+    },
+    {
+      "id": "share-lifetime-app-long",
+      "name": "share.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"role\":\"app.user\",\"lifetime\":7776001}",
+      "ok": false,
+      "note": "at most 90 days"
+    },
+    {
+      "id": "presence-use-on-terminal",
+      "name": "presence.response",
+      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"mode\":\"use\"}]}",
+      "ok": false,
+      "note": "use is an app's mode"
+    },
+    {
+      "id": "presence-view-on-app",
+      "name": "presence.response",
+      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"mode\":\"view\"}]}",
+      "ok": false,
+      "note": "an app connection's mode is use"
+    },
+    {
+      "id": "presence-name-129",
+      "name": "presence.response",
+      "json": "{\"online\":true,\"attached_by\":[{\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"user_id\":\"u\",\"mode\":\"use\",\"name\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"}]}",
+      "ok": false,
+      "note": "a name is at most 128 bytes"
+    },
+    {
+      "id": "me-app-sharing-string",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u\",\"issuer\":\"https://id.example\",\"name\":\"A\"},\"tenant\":{\"id\":\"t\",\"name\":\"T\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.test\",\"sharing\":true,\"app_sharing\":\"true\"}",
+      "ok": false,
+      "note": "app_sharing is a boolean"
+    },
+    {
+      "id": "connection-app-mode-use",
+      "name": "connection.create.response",
+      "json": "{\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"permit\":\"eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.bxDkHxrZdkdHxwY4-0tr4p1bay5tMZJnUdn1EO6Y4I7b0U2N-KydgorZQTQ9ADWITn9QUS-ggCWzSd1RqBWA3lfNqkdUFw_iz87hJsv8PGcURCd4OojEZu06a60NNjlZfIszeMpWtwcM3pQPi7NpgM3kEnvfJ4rFA0FVWAUh6ahOSznGRKZJ1BQm98hrPG1_IyjLsVVzp_NzdsXaXrQVZMBjFlLVGminMC3c9Q_mXOlIraNq3SPUWtGV9qGC7gwsev5me2G0B-aQVJOvC9yjL4yeTCgLQfyn6WNB3O__iLIlB_l-KYg4hZNfw2E1_PNWKfF1niVwvV_aEcCfa-UYYRf7us66in-382M0BmG3GTR-STy_0wD8bQIrURZqy_-VLxDvaLNoExy1C5VF.Ey-uRcMA7hui2iYwf5hTRgOONv5LOu1HC2a-uIB9SIeUE_FAUbIdJgmtv7Pt1QgHEqoQ8l3A5lPxMZZiVEBXUQ\",\"host_key\":{\"pub\":\"WGrO3cmgcYqUgN3aAk3LsDwuZ8MiW0H7sDLBos-5nyU\",\"key_version\":1},\"ice_servers\":[],\"mode\":\"use\"}",
+      "ok": false,
+      "note": "an app connection carries no mode"
     },
     {
       "id": "share-create-lifetime-long",

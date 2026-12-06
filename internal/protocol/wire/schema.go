@@ -82,7 +82,12 @@ type Message struct {
 	Empty    bool
 	// Frozen: always version 1, whatever the session negotiates (the
 	// control channel's auth.* and hello exchange, sent before the choice).
-	Frozen   bool
+	Frozen bool
+	// Since is the channel version that first defines the message (0: the
+	// first): in a message of an earlier version it is refused. An
+	// operation document has the version of the session that carries it
+	// (ValidateAt).
+	Since    int
 	Fields   []Field
 	Optional map[string]bool
 	Variants []Variant // if any, exactly one must match, beside Fields
@@ -406,6 +411,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 			MaxBytes int             `json:"max_bytes"`
 			Empty    bool            `json:"empty"`
 			Frozen   bool            `json:"frozen"`
+			Since    int             `json:"since"`
 			Fields   json.RawMessage `json:"fields"`
 			Optional []string        `json:"optional"`
 			Variants []struct {
@@ -421,7 +427,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 			return nil, fmt.Errorf("%s: %w", kv.key, err)
 		}
 		m := &Message{Name: kv.key, Dir: mj.Dir, When: mj.When, ADR: mj.ADR, Endpoint: mj.Endpoint,
-			MaxBytes: mj.MaxBytes, Empty: mj.Empty, Frozen: mj.Frozen, Fields: f, Optional: map[string]bool{}}
+			MaxBytes: mj.MaxBytes, Empty: mj.Empty, Frozen: mj.Frozen, Since: mj.Since, Fields: f, Optional: map[string]bool{}}
 		for _, o := range mj.Optional {
 			m.Optional[o] = true
 		}
@@ -467,6 +473,11 @@ func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string, v int) err
 	if len(sp.OneOf) > 0 {
 		n := 0
 		for _, o := range sp.OneOf {
+			// An alternative of a later version than the message's is
+			// never matched (since on a one_of alternative).
+			if o.Since > v {
+				continue
+			}
 			if s.validate(o, raw, path, v) == nil {
 				n++
 			}
@@ -638,8 +649,12 @@ func (s *Schema) checkMembers(fields []Field, optional map[string]bool, m map[st
 	return nil
 }
 
-// sameScalar compares a JSON string or integer with a schema constant.
+// sameScalar compares a JSON string, integer or boolean with a schema
+// constant.
 func sameScalar(raw, want json.RawMessage) bool {
+	if w := string(want); w == "true" || w == "false" {
+		return string(raw) == w
+	}
 	if len(want) > 0 && want[0] == '"' {
 		a, err1 := decodeString(raw)
 		var b string

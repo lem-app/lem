@@ -38,7 +38,9 @@ export function computeWire(schema, vectors) {
         for (const c of cases) {
             let r;
             try {
-                r = { ok: true, name: validateText(schema, channel, channel === 'http' ? c.name : null, c.json) };
+                // version: the control version an operation document is
+                // checked at (the session's), when the case names one.
+                r = { ok: true, name: validateText(schema, channel, channel === 'http' ? c.name : null, c.json, c.version) };
             } catch (e) {
                 if (!(e instanceof WireError)) throw e;
                 r = { ok: false, name: '' };

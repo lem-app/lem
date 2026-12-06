@@ -64,8 +64,30 @@ const (
 	// sealed to a key the dashboard made, which the CP relays without
 	// reading. Versions are cumulative: a session at 3 has sharing's too.
 	VersionDiscovery = 3
+	// VersionAppSharing adds sharing apps between Lem users (ADR-0013
+	// §10.1): share.grant on an app (app.user) and its repin, the
+	// inventory's held grants and app presence (attached_by mode use), and
+	// app guest permits. Engines at 2 and 3 accept an app grant without the
+	// controls sharing an app needs (ADR-0013 §3 F1), so the CP sends app
+	// grants and mints app guest permits only on a session at 4, and an
+	// engine refuses both on any other.
+	VersionAppSharing = 4
 	// MaxVersion is the newest control-channel version this code defines.
-	MaxVersion = VersionDiscovery
+	MaxVersion = VersionAppSharing
+)
+
+// Values of the app-sharing members (VersionAppSharing).
+const (
+	// HeldListenerChanged is a grant's held, in inventory.snapshot and
+	// share_item: a program other than the one pinned for guests serves
+	// the app's port, and the guests' requests are refused.
+	HeldListenerChanged = "listener_changed"
+	// ModeUse is an app connection's mode in attached_by and presence.
+	ModeUse = "use"
+	// AppChangedText is the fixed body of the 502 a guest's HTTP request
+	// gets while its grant is held, and the message of the reset a guest's
+	// WebSocket SYN gets then (catalogue, "Sharing apps").
+	AppChangedText = "app changed"
 )
 
 // Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
@@ -153,7 +175,7 @@ func init() {
 		{"share.response", ShareResponse{}}, {"share.list.response", ShareListResponse{}},
 		{"shared.list.response", SharedListResponse{}}, {"share.confirm.request", ShareConfirmRequest{}},
 		{"share.revoke.request", ShareRevokeRequest{}}, {"share.leave.request", ShareLeaveRequest{}},
-		{"share.dismiss.request", ShareDismissRequest{}},
+		{"share.dismiss.request", ShareDismissRequest{}}, {"share.repin.request", ShareRepinRequest{}},
 		{"invitation.request", InvitationRequest{}}, {"presence.response", PresenceResponse{}},
 		{"report.create.request", ReportCreateRequest{}}, {"report.create.response", ReportCreateResponse{}},
 	} {
@@ -188,6 +210,52 @@ func init() {
 // For the http channel the caller names the body it expects (name); for
 // enveloped channels the discriminator names it and name must be "".
 func Validate(channel, name string, raw []byte) (string, error) {
+	return validateAt(channel, name, raw, 0)
+}
+
+// ValidateOperationAt validates an operation document at version, the
+// control version of the session that carries it (operation.request), and
+// returns its kind. An operation document has no v of its own: Validate
+// checks it at MaxVersion, so it answers only whether some version accepts
+// it. ValidateOperationAt also refuses what that session's version does
+// not define: share.grant below VersionSharing, app.discover below
+// VersionDiscovery, and an app share.grant (or its repin) below
+// VersionAppSharing. The CP checks a document with it before it sends one
+// (EncodeOperationAt), and the engine when it receives one.
+func ValidateOperationAt(raw []byte, version int) (string, error) {
+	if version < Version || version > MaxVersion {
+		return "", errAt(ChanOperation, "no control version %d", version)
+	}
+	return validateAt(ChanOperation, "", raw, version)
+}
+
+// DecodeOperationAt is Decode for an operation document carried on a
+// session of version (ValidateOperationAt).
+func DecodeOperationAt(raw []byte, version int) (any, error) {
+	if _, err := ValidateOperationAt(raw, version); err != nil {
+		return nil, err
+	}
+	return Decode(ChanOperation, "", raw)
+}
+
+// EncodeOperationAt is Encode for an operation document that a session of
+// version will carry: a document that version does not define is refused,
+// so the CP cannot build an app share.grant for an engine below
+// VersionAppSharing (ADR-0013 §3 F1).
+func EncodeOperationAt(version int, doc any) ([]byte, error) {
+	b, err := Encode(ChanOperation, doc)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := ValidateOperationAt(b, version); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// validateAt is Validate; at, when not 0, is the version an operation
+// document is checked at.
+func validateAt(channel, name string, raw []byte, at int) (string, error) {
 	c, ok := theSchema.Channel(channel)
 	if !ok {
 		return "", errAt(channel, "unknown channel")
@@ -240,13 +308,18 @@ func Validate(channel, name string, raw []byte) (string, error) {
 	// own spec refuses a v the channel does not define. A frozen message is
 	// always version 1.
 	v := MaxVersion
-	if raw, ok := doc["v"]; ok {
+	if at != 0 {
+		v = at
+	} else if raw, ok := doc["v"]; ok {
 		if n, err := strconv.Atoi(string(raw)); err == nil && canonicalUint.Match(raw) {
 			v = n
 		}
 	}
 	if m.Frozen && v != Version {
 		return "", errAt(disc+".v", "frozen at version 1")
+	}
+	if m.Since > v {
+		return "", errAt(disc, "a message of version %d, not %d", m.Since, v)
 	}
 	base := append([]Field{{Name: c.Discriminator, Spec: &Spec{Type: "string", MinLen: 1}}}, c.Envelope...)
 	return disc, theSchema.checkMessage(base, m, doc, disc, v)
@@ -347,6 +420,7 @@ func (*ShareConfirmRequest) UnmarshalJSON([]byte) error        { return ErrUseDe
 func (*ShareRevokeRequest) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*ShareLeaveRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*ShareDismissRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*ShareRepinRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*InvitationRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*PresenceResponse) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*ReportCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
