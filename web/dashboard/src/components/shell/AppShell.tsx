@@ -35,7 +35,7 @@ import { TerminalsPage } from '@/components/pages/TerminalsPage';
 import { SettingsPage } from '@/components/pages/SettingsPage';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { WorkspaceView } from '@/components/WorkspaceView';
+import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
 import { InvitationPage } from '@/components/sharing/Invitation';
 import { ShareResume, SharingSignals } from '@/components/sharing/OwnerSharing';
 import { PresenceAnnouncer } from '@/components/sharing/Presence';
@@ -119,6 +119,9 @@ function Layout() {
   const full =
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
   const kb = useKeyboardViewport();
+  // Typing in a terminal on a phone, the keyboard up: the chrome over the
+  // workspace steps aside (WorkspaceView, useChromeAway).
+  const away = useChromeAway(onWorkspace, full);
   // A page change reads the inventory again, unless it was just read.
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
@@ -139,14 +142,27 @@ function Layout() {
     // The safe-area insets keep it off the notch and the home indicator
     // (index.html: viewport-fit=cover); not the bottom one while the
     // keyboard is up, which covers the home indicator, so the terminal (and
-    // its key bar) reaches down to the keyboard.
+    // its key bar) reaches down to the keyboard. With the chrome away the
+    // top bar's inset is the page's, and on iOS the page starts where the
+    // visible part does (Safari may have scrolled it under the keyboard's
+    // push), so the pane head stays on screen and the frame ends at the
+    // keyboard, as in full screen.
     <div
       className={cn(
         'flex pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
         !(onWorkspace && kb !== null) && 'pb-[env(safe-area-inset-bottom)]',
+        away && 'pt-[env(safe-area-inset-top)]',
         onWorkspace ? 'h-dvh' : 'min-h-dvh',
       )}
-      style={onWorkspace && kb !== null ? { height: kb.top + kb.height } : undefined}
+      style={
+        onWorkspace && kb !== null
+          ? {
+              height: kb.top + kb.height,
+              ...(away ? { paddingTop: `calc(${kb.top}px + env(safe-area-inset-top))` } : {}),
+            }
+          : undefined
+      }
+      data-chrome={away ? 'away' : undefined}
     >
       <Sidebar
         route={route}
@@ -158,20 +174,20 @@ function Layout() {
         )}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar route={route} open={open} className={cn(full && 'hidden')} />
+        <TopBar route={route} open={open} className={cn((full || away) && 'hidden')} />
         <main
           className={cn(
             'flex flex-1 flex-col',
             onWorkspace ? 'min-h-0 p-2 md:p-3' : 'px-4 py-6 md:px-8 md:py-8',
           )}
         >
-          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', full && 'hidden')}>
+          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', (full || away) && 'hidden')}>
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
           </div>
-          <WorkspaceView visible={onWorkspace} />
+          <WorkspaceView visible={onWorkspace} typing={away} />
         </main>
       </div>
     </div>

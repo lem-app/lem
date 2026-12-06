@@ -153,6 +153,36 @@ test('the keyboard is up once the focused frame is KEYBAR.keyboard shorter than 
     assert.equal(s.up, false);
 });
 
+test('the keyboard stays up while the frame grows back by less than it took (the dashboard\'s chrome stepping aside on a phone)', () => {
+    const w = 390;
+    let s = keyboardState(null, { width: w, height: 470, editing: false });
+    s = keyboardState(s, { width: w, height: 470, editing: true });
+    s = keyboardState(s, { width: w, height: 134, editing: true });
+    assert.equal(s.up, true);
+    // The chrome goes: the frame gets back 181 of the keyboard's 336.
+    s = keyboardState(s, { width: w, height: 315, editing: true });
+    assert.equal(s.up, true);
+    // Still up a little past KEYBAR.settle short.
+    s = keyboardState(s, { width: w, height: 470 - KEYBAR.settle - 1, editing: true });
+    assert.equal(s.up, true);
+    // The keyboard goes with the focus kept: the frame is taller than
+    // before for a moment (the chrome still away), then back as it was.
+    s = keyboardState(s, { width: w, height: 651, editing: true });
+    assert.equal(s.up, false);
+    s = keyboardState(s, { width: w, height: 470, editing: true });
+    assert.equal(s.up, false);
+    // Coming up again needs a whole keyboard, not the settle.
+    s = keyboardState(s, { width: w, height: 470 - KEYBAR.settle - 1, editing: true });
+    assert.equal(s.up, false);
+    s = keyboardState(s, { width: w, height: 470 - (KEYBAR.keyboard - 1), editing: true });
+    assert.equal(s.up, false);
+    s = keyboardState(s, { width: w, height: 134, editing: true });
+    assert.equal(s.up, true);
+    // Back within the settle: down.
+    s = keyboardState(s, { width: w, height: 470 - KEYBAR.settle, editing: true });
+    assert.equal(s.up, false);
+});
+
 test('a rotation with the keyboard up keeps it up until the frame grows by a keyboard', () => {
     let s = keyboardState(null, { width: 390, height: 700, editing: false });
     s = keyboardState(s, { width: 390, height: 380, editing: true });

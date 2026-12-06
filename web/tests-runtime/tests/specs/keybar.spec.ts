@@ -32,7 +32,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
-import { RES, SECURE, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, type HostLine } from '../lib/rt.ts';
+import { RES, SECURE, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -140,6 +140,12 @@ test.describe('key bar, touch', () => {
     const rowsBefore = await f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
+    // On a phone the dashboard's chrome over the pane steps aside once the
+    // frame has seen the keyboard: the frame grows back by that much, less
+    // than the keyboard took, and the bar stays (KEYBAR.settle).
+    await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
+    await expect(page.getByRole('banner')).toBeHidden();
+    await expect(toolbar(f)).toBeVisible();
     // Laid out once the terminal has refitted to the box above the bar.
     await expect.poll(() => f.evaluate(() => {
       const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
@@ -183,17 +189,21 @@ test.describe('key bar, touch', () => {
     expect(hideKey?.left ?? 0).toBeGreaterThanOrEqual(g.row.right - 0.5);
     expect(hideKey?.right ?? Infinity).toBeLessThanOrEqual(g.width + 0.5);
     // The grid lost rows to the keyboard and the bar, and said so to the host.
-    const rowsUp = await f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
+    // (Once the grid has settled: the chrome stepping aside refits it once more.)
+    const rowsNow = () => f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
+    await expect.poll(async () => (termA(await hostLog('resize'), 0).at(-1)?.rows ?? -1) === (await rowsNow())).toBe(true);
+    const rowsUp = await rowsNow();
     expect(rowsUp).toBeLessThan(rowsBefore);
-    await expect.poll(async () => termA(await hostLog('resize'), 0).at(-1)?.rows).toBe(rowsUp);
     // The whole bar is in the page's viewport, at the frame's bottom.
     const frameBox = await (await f.frameElement()).boundingBox();
     const vh = PHONE.viewport.height - PHONE.kb;
     expect((frameBox?.y ?? 0) + g.bar.bottom).toBeLessThanOrEqual(vh + 0.5);
 
-    // The keyboard goes down: the bar goes, the rows come back.
+    // The keyboard goes down: the bar goes, the chrome and the rows come back.
     await keyboardDown(page, PHONE);
     await expect(toolbar(f)).toBeHidden();
+    await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
+    await expect(page.getByRole('banner')).toBeVisible();
     await expect.poll(() => f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length)).toBe(rowsBefore);
     // Without the focus, no keyboard: a shorter frame alone shows no bar.
     await f.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
