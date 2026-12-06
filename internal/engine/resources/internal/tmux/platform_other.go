@@ -44,6 +44,20 @@ func DefaultSocket() string {
 	return filepath.Join(rt, "lem-tmux", "tmux.sock")
 }
 
+// DefaultCopyDir is the copy watches' FIFO directory: copy/ in the
+// engine's own runtime directory, %t/lem (lem-engine.service's
+// RuntimeDirectory=lem, 0700), never in lem-tmux's, which systemd deletes
+// whenever lem-tmux.service stops or restarts while the engine runs on.
+// The engine makes it where it is missing (an engine run by hand). "" when
+// XDG_RUNTIME_DIR is unset.
+func DefaultCopyDir(string) string {
+	rt := os.Getenv("XDG_RUNTIME_DIR")
+	if rt == "" || !filepath.IsAbs(rt) {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(rt), "lem", "copy")
+}
+
 // ReadBootID returns /proc/sys/kernel/random/boot_id.
 func ReadBootID() (string, error) {
 	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")

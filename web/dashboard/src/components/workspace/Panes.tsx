@@ -26,6 +26,7 @@ import {
   ArrowsOutSimpleIcon,
   CircleNotchIcon,
   DotsThreeIcon,
+  EyeSlashIcon,
   HourglassIcon,
   InfoIcon,
   KeyIcon,
@@ -53,7 +54,7 @@ import { useSharing } from '@/lib/share-store';
 import { granteeName, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
-import { chipTone, connecting, statusLabel, tone, useConn, type TabStatus } from './conn';
+import { chipTone, connecting, statusLabel, tone, useConn, viewEndText, type TabStatus } from './conn';
 import { CopyAsk } from './CopyAsk';
 import { kindIcon } from './TabStrip';
 
@@ -316,6 +317,8 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
       </Waiting>
     );
   if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
+  if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)
+    return <ViewEnded tab={tab} at={at} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />;
   const signIn = s.reauth === true && tab.guest !== undefined;
   const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
   const conn = tab.conn;
@@ -382,6 +385,59 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   );
 }
 
+/**
+ * Over a guest's view that ended (the frame's stream_end, or a revoke):
+ * what happened, in fixed words, and why when the dashboard's own state
+ * says (Shared with me, or the control plane's revoke). Nothing here is
+ * done by itself: Try again is a click, and only while the share can still
+ * be used.
+ */
+function ViewEnded({
+  tab,
+  at,
+  end,
+  revoked,
+  conn,
+}: {
+  tab: Tab;
+  at: string;
+  end: 'refused' | 'ended';
+  revoked: boolean;
+  conn: NonNullable<Tab['conn']>;
+}) {
+  const s = useConn(tab);
+  const { shared } = useSharing();
+  const id = tab.guest?.shareId;
+  const share = shared.state === 'ok' ? shared.value.find((x) => x.id === id) : undefined;
+  const t = viewEndText(end, share, revoked);
+  return (
+    <div
+      className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      data-testid="view-end"
+      data-reason={end}
+    >
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
+        <span
+          aria-hidden="true"
+          className="grid size-10 place-items-center rounded-full bg-muted text-secondary-foreground"
+        >
+          <EyeSlashIcon className="size-5" weight="regular" />
+        </span>
+        <div className="flex flex-col gap-1" role="status">
+          <p className="font-medium">{t.title}</p>
+          {t.why !== null && <p className="text-sm text-muted-foreground">{t.why}</p>}
+        </div>
+        {t.again && (
+          <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
+            <ArrowClockwiseIcon aria-hidden="true" />
+            Try again
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** A tab's frame. Mounted once, where the tab's slot is, once the tab has
  * one (a kept tab gets it when first shown); only its classes change after
  * that. */
@@ -402,7 +458,8 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
       data-tab={tab.id}
     >
       <div ref={ref} className="min-h-0 flex-1" />
-      {tab.ref.kind === 'terminal' && <CopyAsk tab={tab} />}
+      {/* A guest's terminal never takes program copies: no question. */}
+      {tab.ref.kind === 'terminal' && tab.guest === undefined && <CopyAsk tab={tab} />}
     </div>
   );
 }
