@@ -498,9 +498,9 @@ for (const [name, device] of [
       await platformTakes(f);
       await finger.fire('end', [at]);
       await expect(f.locator(LAYER)).toBeFocused();
-      await expect(bar(f)).toBeHidden();
       await systemPaste(f, 'hello', LAYER);
       await expect.poll(() => typedSince(t)).toBe('hello');
+      await expect(bar(f)).toBeHidden();
       expect(await focusIs(f), 'the keyboard stayed down after the paste').toBe('xterm');
     });
 
