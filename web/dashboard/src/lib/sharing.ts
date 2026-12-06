@@ -37,18 +37,6 @@ export const SHARE_POLL_MS = 10_000;
 /** How often presence is read while a shared terminal's tab is shown (§6). */
 export const PRESENCE_POLL_MS = 2_000;
 
-/**
- * Whether the terminal frame can open a "Can view" stream. It cannot yet:
- * the frame (internal/control/web/term.js) always opens its terminal stream
- * with mode "control", and its offer message (the wire contract's frame
- * channel) has no member to say "view", so the engine would refuse a
- * viewer's stream. Until both carry the mode, a "Can view" share is listed
- * but not opened. Once they do, this turns true and nothing else changes:
- * runtime/connection.ts offerMode puts mode "view" on the frame's offer
- * for a permit that says view, and the tab shows itself view only.
- */
-export const GUEST_VIEW_OPENS = false;
-
 /** The free plan's sharing limits (sharing-api.md §8): the refusal does not
  * say which limit it hit, so the dashboard tells them apart by its lists. */
 export const FREE_LIMITS = { pending: 20, perTerminal: 10, active: 25 } as const;

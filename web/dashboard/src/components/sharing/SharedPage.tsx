@@ -49,7 +49,6 @@ import { usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {
   endText,
   failText,
-  GUEST_VIEW_OPENS,
   isOver,
   isShareId,
   ownerName,
@@ -63,9 +62,10 @@ import {
 import type { Workspace } from '@/runtime/workspace';
 import { Group, RoleBadge, Text } from './bits';
 
-/** Whether this browser can open the share's terminal now. */
+/** Whether this browser can open the share's terminal now: any active
+ * share, "Can view" or "Can type". */
 export function canOpenShared(s: ShareItem): boolean {
-  return s.state === 'active' && (s.role !== 'terminal.viewer' || GUEST_VIEW_OPENS);
+  return s.state === 'active';
 }
 
 /** Opens an active share's terminal in the workspace, and goes there. */
@@ -91,7 +91,6 @@ function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolea
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const why = endText(share, 'grantee');
-  const viewOnlyBlocked = share.state === 'active' && !canOpenShared(share);
 
   const leave = async () => {
     setBusy(true);
@@ -148,9 +147,6 @@ function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolea
           )}
         </p>
         {why !== null && <p className="text-xs text-muted-foreground">{why}</p>}
-        {viewOnlyBlocked && (
-          <p className="text-xs text-muted-foreground">View-only terminals cannot be opened here yet.</p>
-        )}
         {error !== null && (
           <p role="alert" className="text-xs text-red-700">
             {error}

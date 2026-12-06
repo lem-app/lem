@@ -516,6 +516,12 @@ export type FrameIn =
   | { v: 1; t: 'state'; cid: string; s: 'open' | 'closed' | 'failed'; path?: 'direct' | 'relay' }
   | { v: 1; t: 'copy_ask' }
   | { v: 1; t: 'copy_supported' }
+  /** A view frame's size: the owner's window, in cells, each 2..1000
+   * (ADR-0010 §16 item 19). Display only. */
+  | { v: 1; t: 'view_size'; cid: string; cols: number; rows: number }
+  /** A view frame's stream ended: refused before the engine's SYN reply,
+   * or ended after it. Display only. */
+  | { v: 1; t: 'stream_end'; cid: string; reason: 'refused' | 'ended' }
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
@@ -558,8 +564,7 @@ export type FrameOut =
       ice_servers: IceServer[];
       transport: Transport;
       /** A guest's view permit (runtime/connection.ts offerMode): the
-       * frame's terminal stream watches only. Absent: control. Sent only
-       * once the frame takes it (lib/sharing.ts GUEST_VIEW_OPENS). */
+       * frame's terminal stream watches only. Absent: control. */
       mode?: 'view';
     }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
