@@ -16,7 +16,7 @@
 
 # golang:1.25-bookworm, the digest docker/go.Dockerfile pins: Go, git, GNU
 # tar and gzip.
-FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS src
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS src
 ARG LEM_VERSION
 ARG LEM_COMMIT
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=mod LC_ALL=C TZ=UTC
@@ -38,13 +38,13 @@ RUN go mod download && go mod verify && go mod vendor
 # The dashboard and the admin pages (ADR-0012 §4), as web/dashboard/Dockerfile
 # builds them (their reproducibility is informational until proven, ADR-0005
 # §13): two builds, two directories.
-FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS dashboard
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dashboard
 RUN npm install -g --silent pnpm@10.34.9
 COPY --from=src /w/src /w/src
 WORKDIR /w/src/web/dashboard
 RUN pnpm install --frozen-lockfile --silent && pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
-FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS package
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS package
 ARG LEM_VERSION
 ARG LEM_COMMIT
 RUN : >/etc/lem-release-builder
