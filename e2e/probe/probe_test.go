@@ -307,8 +307,9 @@ func TestTerminalSurvivesEngineRestart(t *testing.T) {
 	_ = term.Type("export SURVIVOR=$$; echo pid-$SURVIVOR\r")
 	// The pid is the echo's output, digits: the command line echoed before
 	// it also shows "pid-" (then "$SURVIVOR"), which is no pid, and the
-	// same-$SURVIVOR line typed below would match it.
-	pidRe := regexp.MustCompile(`pid-([0-9]+)`)
+	// same-$SURVIVOR line typed below would match it. A non-digit after the
+	// digits: an output frame may end inside the number.
+	pidRe := regexp.MustCompile(`pid-([0-9]+)[^0-9]`)
 	out, err := term.Until("pid-<digits>", 20*time.Second, pidRe.MatchString)
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +335,10 @@ func TestTerminalSurvivesEngineRestart(t *testing.T) {
 		t.Fatalf("reattach after the restart: %v", err)
 	}
 	_ = term2.Type("echo same-$SURVIVOR\r")
-	if o, err := term2.Expect("same-"+pid, 20*time.Second); err != nil {
+	// The whole pid: same-<pid> then a non-digit, not a longer number it
+	// begins.
+	sameRe := regexp.MustCompile(`same-` + pid + `[^0-9]`)
+	if o, err := term2.Until("same-"+pid, 20*time.Second, sameRe.MatchString); err != nil {
 		t.Fatalf("SECURE: not the same shell after the engine restarted: %v\n%q", err, o)
 	}
 }
