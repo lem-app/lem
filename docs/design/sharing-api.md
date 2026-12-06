@@ -154,21 +154,28 @@ user, whose owner and machine are active. Refusals:
 
 The response's **`mode`** is `view` (Can view) or `control` (Can type). The frame must open the
 terminal stream with exactly that mode: SYN `{"type":"terminal","resource":…,"mode":"view",…}`;
-the engine refuses any other. In **view** mode:
+the engine refuses any other. The dashboard tells the frame on that connection's `offer`:
+`mode: "view"` for `view`, nothing for `control` (ADR-0010 §16 item 19). In **view** mode:
 
 - the engine opens the attachment at the window's own size and the SYN reply carries it
   (`"cols","rows"`): **draw at that size** (scale or letterbox, never resize the terminal);
 - a viewer **never sends resize** (tag 4), stdin (tag 0) or scroll (tag 5): the engine drops them
   anyway; history (tag 6) works;
-- the window's size can change while viewing; phase 1 has no message for it, so the view keeps
-  the size it opened at until reopened (ADR-0010 §17 follow-up).
+- when the window's size changes while viewing, the engine resizes the view itself and sends the
+  frame terminal tag 7 (`cols`, `rows`); the frame draws at the new size and sends nothing back
+  (ADR-0010 §16 item 18);
+- the frame tells the dashboard, for display only, `view_size` `{cid, cols, rows}` (on the SYN
+  reply and each tag 7) and, once, `stream_end` `{cid, reason}` with `reason` `refused` (reset
+  before the SYN reply) or `ended` (after). Numbers and that enum only; none of the engine's words
+  (ADR-0010 §16 item 19).
 
 Program copies (OSC 52) are off for every guest attachment, and the owner's are paused while a
-typist is attached (ADR-0010 §16 item 5). When a guest attaches, every other client of that
-terminal sees a tmux status line such as `Lem: "Bob" joined (viewing)` or `(can type)`; the
+typist is attached, and for 3 s after the last one leaves (ADR-0010 §16 item 5). When a guest
+attaches, every other client of that terminal sees a tmux status line such as `Lem: "Bob" joined (viewing)` or `(can type)`; the
 engine quotes the name, reduces it to letters, digits, combining marks, space and
 `. , ' " - _ ( ) @ + & : ! ? /` (dropping the name's own `"`), cuts it at 40 characters, and
-shows `Someone` for no name or one with no letter or digit (ADR-0010 §16 item 9). What the dashboard shows
+shows `Someone` for no name or one with no letter or digit (ADR-0010 §16 item 9). On tmux 3.2a,
+which has no `display-message -c`, no line is shown at all; presence is the only notice. What the dashboard shows
 as the name may therefore be longer than what tmux shows.
 
 ## 6. Presence
@@ -229,5 +236,4 @@ shows them anyway). A deployment may set the plan's limits unlimited.
 - **Renewal**: extending an active share; share again instead.
 - **The email channel**: the control plane sends no email; the owner sends the link.
 - **Admin share counts** on the admin pages.
-- App sharing (phase 1b), the per-owner program-copy prompt (S-19), and a live resize of a
-  viewer's view.
+- App sharing (phase 1b) and the per-owner program-copy prompt (S-19).

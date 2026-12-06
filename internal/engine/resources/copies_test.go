@@ -354,7 +354,8 @@ func waitRunning(t *testing.T, e *env, id string) {
 
 func waitWatch(t *testing.T, e *env, id string, n int) {
 	t.Helper()
-	// A watch reads from its start: its pipes are open then.
+	// A watch an attachment's arrival started reads from its start: its
+	// pipes are open then (one started again waits for an input: waitRunning).
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		p := e.srv.Pipes(t, "lem-"+id)
 		return (n > 0) == (p > 0) && e.srv.ControlClients(t, "lem-"+id) == 0
