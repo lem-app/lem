@@ -478,6 +478,32 @@ for (const [name, device] of [
       expect(await typedSince(t), 'selecting or copying typed into the shell').toBe('hello');
     });
 
+    test('the bar\'s Paste focused with the keyboard up, then a long press on a blank cell: the keyboard stays up, and the focus goes back to xterm after the paste', async ({ page, browserName }) => {
+      const { f, finger } = await shell(page, browserName);
+      await run(page, f, 'pick alpha-beta gamma', 'pick alpha-beta gamma');
+      expect(await focusIs(f), 'the tap did not focus xterm').toBe('xterm');
+      // A long press on text: the bar, its Paste focused, the keyboard kept up.
+      await finger.press(await cellOf(f, 'alpha-beta', 3));
+      await expect(bar(f)).toBeVisible();
+      await expect(pasteField(f)).toBeFocused();
+      await expect(pasteField(f)).toHaveAttribute('inputmode', 'text');
+
+      // Then a long press on a blank cell, as the bar's Paste has the focus:
+      // the platform's own, on the field over the grid.
+      const at = await blankAfterPrompt(f);
+      const t = Date.now();
+      await finger.fire('start', [at]);
+      await page.waitForTimeout(600);
+      await expect(f.locator(LAYER), 'the keyboard would go down for the field over the grid').toHaveAttribute('inputmode', 'text');
+      await platformTakes(f);
+      await finger.fire('end', [at]);
+      await expect(f.locator(LAYER)).toBeFocused();
+      await expect(bar(f)).toBeHidden();
+      await systemPaste(f, 'hello', LAYER);
+      await expect.poll(() => typedSince(t)).toBe('hello');
+      expect(await focusIs(f), 'the keyboard stayed down after the paste').toBe('xterm');
+    });
+
     test('the bar goes on a tap elsewhere, a key (which goes to the shell), Escape and a drag (which still scrolls); Cmd+V and Ctrl+V are left to the browser', async ({ page, browserName }) => {
       const { f, finger } = await shell(page, browserName);
       await run(page, f, 'lines', 'line-200');
