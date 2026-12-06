@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -256,96 +257,267 @@ func (m *Manager) shareDisplay(id string) string {
 // announceTimeout bounds the one tmux call of a join or leave line.
 const announceTimeout = 2 * time.Second
 
-// announce shows, inside the terminal, that a guest joined or left
-// (ADR-0010 §7.3: a person at the machine sees it too). Best effort and
-// off the caller's path: a failed message changes no access.
-func (m *Manager) announce(id string, who presence, joined bool) {
+// Join lines (ADR-0010 §7.3: a person at the machine sees who is there
+// too). Lines are about people, never attachments: one guest may hold
+// several attachments (MaxGuestStreams), a typist may also open view
+// ones, and two people may show the same name (every unnamed guest is
+// Someone; a grantee chooses their own). So what a line says of a guest
+// is derived from their live attachments in m.who, keyed by subject, and
+// compared with what the owner was last told (review of #198, M1):
+//
+//   - `"Bob" joined (viewing)`: present, after being gone;
+//   - `"Bob" joined (can type)`: holds a can-type attachment, after
+//     holding none, whether he was gone or viewing;
+//   - `"Bob" now viewing`: views, after being shown able to type; also
+//     after a can-type join in the same line, for one who gained and lost
+//     a can-type attachment between two lines;
+//   - `"Bob" left`: his last attachment closed. Also for one who came and
+//     went between two lines.
+//
+// So the owner is never left believing that someone who can type cannot,
+// nor that someone present has left.
+
+// level is what a guest can do in a terminal, from their live
+// attachments: nothing (gone), view, or type (a control attachment).
+type level int
+
+const (
+	gone level = iota
+	viewing
+	typing
+)
+
+// levelLocked is sub's level in terminal id now; attMu held.
+func (m *Manager) levelLocked(id, sub string) level {
+	l := gone
+	for _, p := range m.who[id] {
+		if !p.guest || p.sub != sub {
+			continue
+		}
+		if p.mode == string(provider.AttachControl) {
+			return typing
+		}
+		l = viewing
+	}
+	return l
+}
+
+// shownName is how a line names a guest. A display name is the guest's
+// own words: it is quoted, with no quote of its own, so that a name such
+// as `Bob left, Carol joined (can type)` cannot pass for the line's own
+// text (review of #190, low (c)). The provider keeps every letter and
+// digit and may drop the rest (tmux's notifyText), so a name with neither
+// would show as "": it is Someone, as is no name.
+func shownName(display string) string {
+	d := strings.ReplaceAll(display, `"`, "")
+	if !strings.ContainsFunc(d, isLetterOrDigit) {
+		return "Someone"
+	}
+	if r := []rune(d); len(r) > maxAnnounceName {
+		d = string(r[:maxAnnounceName]) + "…"
+	}
+	return `"` + d + `"`
+}
+
+// announceLocked records, with attMu held and m.who already changed, that
+// guest who's attachments to terminal id changed: attached, or released.
+// Under attMu, so that a line (takeNoteLine, which reads m.who under the
+// same lock) sees every change it is told of, and is told of every change
+// it sees. Best effort: a failed line changes no access.
+func (m *Manager) announceLocked(id string, who presence, attached bool) {
 	n, ok := m.terminals.(provider.TerminalNotifier)
 	if !ok || !who.guest {
 		return
 	}
-	// A display name is the guest's own words: it is quoted, with no quote
-	// of its own, so that a name such as `Bob left, Carol joined (can
-	// type)` cannot pass for the line's own text (review of #190, low (c)).
-	// The provider keeps every letter and digit and may drop the rest
-	// (tmux's notifyText), so a name with neither would show as "": it is
-	// Someone, as is no name.
-	name := "Someone"
-	if d := strings.ReplaceAll(who.display, `"`, ""); strings.ContainsFunc(d, isLetterOrDigit) {
-		if r := []rune(d); len(r) > maxAnnounceName {
-			d = string(r[:maxAnnounceName]) + "…"
-		}
-		name = `"` + d + `"`
+	m.noteMu.Lock()
+	defer m.noteMu.Unlock()
+	q := m.queueLocked(id)
+	c := q.changed[who.sub]
+	if c == nil {
+		c = &change{}
+		q.changed[who.sub] = c
+		q.order = append(q.order, who.sub)
 	}
-	text := name + " left"
-	if joined {
-		how := "viewing"
-		if who.mode == string(provider.AttachControl) {
-			how = "can type"
-		}
-		text = name + " joined (" + how + ")"
+	c.name = shownName(who.display)
+	if attached && who.mode == string(provider.AttachControl) {
+		c.sawType = true
 	}
-	m.note(id, n, text)
+	m.armLocked(id, n, q)
 }
 
 // copyPausedText is the line a terminal shows as its first typist joins
 // (pauseCopies), after the join.
 const copyPausedText = "program copy is paused while someone else can type here"
 
-// note queues one event of terminal id's next line.
-func (m *Manager) note(id string, n provider.TerminalNotifier, text string) {
-	// Coalesced (review finding 2, #190): at most one line per terminal
-	// every announceGap, carrying what happened since, so a guest who
-	// opens and closes streams in a loop cannot flood the owner's screen.
+// notice queues text, a notice of terminal id's next line, once.
+func (m *Manager) notice(id string, n provider.TerminalNotifier, text string) {
 	m.noteMu.Lock()
+	defer m.noteMu.Unlock()
+	q := m.queueLocked(id)
+	if !slices.Contains(q.notices, text) {
+		q.notices = append(q.notices, text)
+	}
+	m.armLocked(id, n, q)
+}
+
+// queueLocked is terminal id's queue; noteMu held.
+func (m *Manager) queueLocked(id string) *noteQueue {
 	q := m.notes[id]
 	if q == nil {
-		q = &noteQueue{}
+		q = &noteQueue{shown: map[string]level{}, changed: map[string]*change{}}
 		m.notes[id] = q
 	}
-	if len(q.lines) < maxAnnounceLines {
-		q.lines = append(q.lines, text)
-	} else {
-		q.more++
-	}
-	if q.armed {
-		m.noteMu.Unlock()
+	return q
+}
+
+// armLocked schedules q's line; noteMu held. Coalesced (review finding 2,
+// #190): at most one line per terminal every announceGap, carrying what
+// changed since, so a guest who opens and closes streams in a loop cannot
+// flood the owner's screen.
+func (m *Manager) armLocked(id string, n provider.TerminalNotifier, q *noteQueue) {
+	if q.armed || m.hooks.holdNotes {
 		return
 	}
 	q.armed = true
 	wait := announceGap - time.Since(q.last)
-	m.noteMu.Unlock()
 	time.AfterFunc(max(wait, 0), func() { m.flushNotes(id, n) })
 }
 
-// announceGap is the least time between two join lines in one terminal;
-// maxAnnounceLines the events one line names (the rest are counted), and
-// maxAnnounceName the characters of a name it shows.
+// announceGap is the least time between two join lines in one terminal.
+// A line names at most maxNamedDepartures departures and counts the rest,
+// so that, with ordinary names, an 80-column line still shows what
+// follows (`Lem: "Alice" left, "Carol" left, "Dave" joined (can type), 3
+// more left` is 71 columns; tmux cuts a line at the client's width). It
+// names every can-type join, as there are at most as many as guest
+// attachments, and viewers while the line has room for maxAnnounceLines
+// entries, counting the rest. maxAnnounceName is the characters of a name
+// it shows.
 var announceGap = 2 * time.Second
 
 const (
-	maxAnnounceLines = 3
-	maxAnnounceName  = 40
+	maxNamedDepartures = 2
+	maxAnnounceLines   = 3
+	maxAnnounceName    = 40
 )
 
-// noteQueue is one terminal's join and leave lines not yet shown.
+// noteQueue is one terminal's join lines: what the owner was last told,
+// and what changed since.
 type noteQueue struct {
-	lines []string
-	more  int
-	armed bool      // a flush is scheduled
-	last  time.Time // the last flush
+	shown   map[string]level   // each guest the last lines showed present, by subject
+	changed map[string]*change // guests whose attachments changed since, by subject
+	order   []string           // changed's subjects, in the order of their first change
+	notices []string           // notices not yet shown, in order
+	armed   bool               // a line is scheduled
+	last    time.Time          // the last line
 }
 
-// flushNotes shows a terminal's pending join and leave lines as one line.
-func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
-	m.noteMu.Lock()
-	q := m.notes[id]
-	text := strings.Join(q.lines, ", ")
-	if q.more > 0 {
-		text += ", " + strconv.Itoa(q.more) + " more"
+// change is one guest's since the last line: the name to show (from
+// their latest attachment's share), and whether they attached a can-type
+// attachment.
+type change struct {
+	name    string
+	sawType bool
+}
+
+// noteKind orders a line's entries.
+type noteKind int
+
+const (
+	noteLeft   noteKind = iota // a departure
+	noteTyping                 // a can-type join
+	noteNotice                 // a notice
+	noteOther                  // a viewer's join, a typist now viewing
+)
+
+// noteItem is one entry of a line.
+type noteItem struct {
+	kind noteKind
+	text string
+}
+
+// personItems is what a line says of one guest who was shown at prev and
+// is at cur now; sawType: they attached a can-type attachment since.
+func personItems(name string, prev, cur level, sawType bool) []noteItem {
+	if cur == gone {
+		return []noteItem{{noteLeft, name + " left"}}
 	}
-	q.lines, q.more, q.armed, q.last = nil, 0, false, time.Now()
-	m.noteMu.Unlock()
+	var out []noteItem
+	gained := prev != typing && (cur == typing || sawType)
+	if gained {
+		out = append(out, noteItem{noteTyping, name + " joined (can type)"})
+	}
+	switch {
+	case cur == typing:
+	case prev == typing || gained:
+		out = append(out, noteItem{noteOther, name + " now viewing"})
+	case prev == gone:
+		out = append(out, noteItem{noteOther, name + " joined (viewing)"})
+	}
+	return out
+}
+
+// noteLine is the line for items: departures first, at most
+// maxNamedDepartures of them named (tmux cuts a line at the client's
+// width, and an owner must never miss that someone left: #193's harness
+// saw "…, 4 more" hide it); then every can-type join, ahead of the
+// viewers (an owner must see who can type); the notices (the copy pause
+// follows the join it is about); viewers while the line has room; and
+// last the counts, of departures and viewers not named. No entry is ever
+// dropped: each is named or counted.
+func noteLine(items []noteItem) string {
+	var by [noteOther + 1][]string
+	for _, it := range items {
+		by[it.kind] = append(by[it.kind], it.text)
+	}
+	left, other := by[noteLeft], by[noteOther]
+	nl := min(len(left), maxNamedDepartures)
+	parts := append([]string{}, left[:nl]...)
+	parts = append(parts, by[noteTyping]...)
+	parts = append(parts, by[noteNotice]...)
+	no := min(len(other), max(maxAnnounceLines-len(parts), 0))
+	parts = append(parts, other[:no]...)
+	if more := len(left) - nl; more > 0 {
+		parts = append(parts, strconv.Itoa(more)+" more left")
+	}
+	if more := len(other) - no; more > 0 {
+		parts = append(parts, strconv.Itoa(more)+" more viewing")
+	}
+	return strings.Join(parts, ", ")
+}
+
+// takeNoteLine is terminal id's next line, from what changed since the
+// last; what it says is recorded as shown.
+func (m *Manager) takeNoteLine(id string) string {
+	m.attMu.Lock()
+	defer m.attMu.Unlock()
+	m.noteMu.Lock()
+	defer m.noteMu.Unlock()
+	q := m.notes[id]
+	if q == nil {
+		return ""
+	}
+	var items []noteItem
+	for _, sub := range q.order {
+		c := q.changed[sub]
+		cur := m.levelLocked(id, sub)
+		items = append(items, personItems(c.name, q.shown[sub], cur, c.sawType)...)
+		if cur == gone {
+			delete(q.shown, sub)
+		} else {
+			q.shown[sub] = cur
+		}
+	}
+	for _, t := range q.notices {
+		items = append(items, noteItem{noteNotice, t})
+	}
+	clear(q.changed)
+	q.order, q.notices, q.armed, q.last = nil, nil, false, time.Now()
+	return noteLine(items)
+}
+
+// flushNotes shows a terminal's next line.
+func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
+	text := m.takeNoteLine(id)
 	if text == "" || m.isClosed() {
 		return
 	}

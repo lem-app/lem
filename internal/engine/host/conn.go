@@ -516,7 +516,7 @@ func (hc *hostConn) close(r closeReason) {
 	}
 	a.mu.Unlock()
 	if est {
-		a.send(&wire.ConnectionClosed{Envelope: env(), CID: hc.cid, Reason: r.wire})
+		a.sendClosed(&wire.ConnectionClosed{Envelope: env(), CID: hc.cid, Reason: r.wire})
 	} else {
 		a.sendConnError(hc.cid, r.audit)
 	}

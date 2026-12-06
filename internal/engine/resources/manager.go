@@ -145,8 +145,8 @@ type Manager struct {
 	views     map[*attach.Stream]struct{}
 	viewGuard bool
 
-	// notes is each terminal's join and leave lines waiting to be shown,
-	// under noteMu (announce).
+	// notes is each terminal's join lines: what was shown, what changed
+	// since (shares.go). Under noteMu; taken after attMu when both are.
 	noteMu sync.Mutex
 	notes  map[string]*noteQueue
 
@@ -165,6 +165,7 @@ type hooks struct {
 	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
 	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
 	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
+	holdNotes        bool                  // no join line is scheduled: the test takes them (takeNoteLine)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
