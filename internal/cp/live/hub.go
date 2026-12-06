@@ -209,6 +209,10 @@ type Hub struct {
 	// beforeAttach, if set (tests), runs in an engine handshake after its
 	// hello_ack is queued and before the session is attached.
 	beforeAttach atomic.Pointer[func()]
+	// beforeConfirm, if set (tests), runs in a confirm after the share was
+	// read and checked and before the confirm is marked in flight, where
+	// another confirm could run to its end.
+	beforeConfirm atomic.Pointer[func(shareID string)]
 	// beforeActivate, if set (tests), runs in a confirm after the engine
 	// granted and before the share is activated; the context it returns
 	// stands for the request's from there on.

@@ -463,11 +463,13 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 	close(start)
 	var act wire.ShareView
 	var sts []int
+	oks := 0
 	for range 2 {
 		select {
 		case a := <-answers:
 			sts = append(sts, a.st)
 			if a.st == http.StatusOK {
+				oks++
 				v, err := wire.Decode(wire.ChanHTTP, "share.response", a.body)
 				if err != nil {
 					t.Fatalf("a confirm's answer: %v %s", err, a.body)
@@ -480,6 +482,9 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 		case <-time.After(30 * time.Second):
 			t.Fatalf("two confirms at once: no answer in 30 s (%v so far)", sts)
 		}
+	}
+	if oks != 1 {
+		t.Errorf("SECURE: two confirms at once: %v, want one 200 and one 409 conflict", sts)
 	}
 	if act.State != "active" || act.NotAfter == nil {
 		t.Fatalf("two confirms at once: none made the share active: %v %+v", sts, act)

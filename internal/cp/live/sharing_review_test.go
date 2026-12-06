@@ -20,6 +20,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,6 +184,81 @@ func TestConcurrentConfirms(t *testing.T) {
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareActive {
 		t.Fatalf("SECURE: the share %+v", s)
+	}
+}
+
+// SECURE: of two confirms at once, the one that read the share (accepted)
+// before the other activated it, and was marked in flight only after the
+// other ended, sends no share.grant: it is conflict, as for a share
+// already active. Without the re-read under the mark it sent a second
+// share.grant, renewing the grant on the engine to its own not_after (past
+// the one recorded), and answered 200 (the probe's accept-confirm,
+// intermittently).
+func TestConfirmAfterAnotherConfirmEnded(t *testing.T) {
+	w := sharingSetup(t, false)
+	sv, tok := w.invite(trm, "terminal.viewer", "")
+	w.accept(w.bob, tok)
+	body := w.terms(sv.ID)
+	reached, goOn := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(goOn) })
+	t.Cleanup(release)
+	var stalled atomic.Bool
+	w.h.Core.Hub.BeforeConfirm(func(string) {
+		if stalled.CompareAndSwap(false, true) {
+			close(reached)
+			<-goOn
+		}
+	})
+	late := make(chan *cptest.Response, 1)
+	go func() { late <- w.alice.Do(http.MethodPost, "/v1/shares/"+sv.ID+"/confirm", body) }()
+	select {
+	case <-reached:
+	case <-time.After(wait):
+		t.Fatal("the late confirm never reached the mark")
+	}
+	// The other confirm runs to its end: one share.grant, active.
+	if r, _ := w.confirmWith(w.alice, sv.ID, body, succeeded); r.Status != http.StatusOK {
+		t.Fatalf("the other confirm: %d %s", r.Status, r.Body)
+	}
+	release()
+	var grants int
+	var revoked []string
+	var r *cptest.Response
+	deadline := time.After(2 * wait)
+	for r == nil {
+		select {
+		case r = <-late:
+		case <-deadline:
+			t.Fatal("the late confirm never answered")
+		default:
+			switch m := w.ctl.Recv(50 * time.Millisecond).(type) {
+			case *wire.PolicyRevoke:
+				revoked = append(revoked, m.Grants...)
+			case *wire.OperationRequestMsg:
+				grants++
+				raw, _ := protocol.DecodeBase64URL(m.Request)
+				v, err := wire.Decode(wire.ChanOperation, "", raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res := succeeded(v.(*wire.ShareGrant)) // the engine renews, as it does
+				res.Envelope, res.RequestID = cptest.Env(), m.ID
+				w.ctl.Send(res)
+			}
+		}
+	}
+	if grants != 0 {
+		t.Errorf("SECURE: the late confirm sent %d share.grant for a share another confirm activated", grants)
+	}
+	if r.Status != http.StatusConflict || r.Error() != "conflict" {
+		t.Errorf("SECURE: the late confirm: %d %s, want 409 conflict", r.Status, r.Body)
+	}
+	g, _ := revocations(w.ctl, 300*time.Millisecond)
+	if g = append(revoked, g...); slices.Contains(g, sv.ID) {
+		t.Errorf("SECURE: the share's grant was revoked: %v", g)
+	}
+	if s := w.stored(sv.ID); s.State != store.ShareActive {
+		t.Fatalf("the share %+v", s)
 	}
 }
 

@@ -412,12 +412,29 @@ func (e *grantRefused) Error() string { return "live: share.grant refused: " + e
 // reconciliation meanwhile. A refusal by the store after the engine
 // granted revokes the grant at once, unless the share, read again, is
 // active on the same terms (then the engine's grant is the share's).
+//
+// s was read before the confirm was marked in flight, so another confirm
+// may have run to its end since: the share is read again under the mark,
+// and one no longer accepted on the same terms is conflict before
+// anything is minted or sent. Without it the later confirm sent a second
+// share.grant (renewing the grant to its own not_after, past the one
+// recorded) and answered 200.
 func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, grantee store.User,
 	from store.From) (store.Share, error) {
+	if f := h.beforeConfirm.Load(); f != nil {
+		(*f)(s.ID)
+	}
 	if !h.beginConfirm(s.ID) {
 		return store.Share{}, errConfirmInFlight
 	}
 	defer h.endConfirm(s.ID)
+	cur, err := h.db.ShareByID(ctx, s.ID)
+	if err != nil {
+		return store.Share{}, err
+	}
+	if cur.State != store.ShareAccepted || cur.Terms() != s.Terms() || !h.now().Before(cur.InviteExpiresAt) {
+		return store.Share{}, store.ErrConflict
+	}
 	a := h.engine(s.MachineID)
 	if a == nil {
 		return store.Share{}, errOffline
