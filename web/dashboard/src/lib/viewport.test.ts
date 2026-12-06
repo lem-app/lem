@@ -13,8 +13,19 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { describe, expect, it } from 'vitest';
-import { keyboardViewport } from './viewport';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  chromeAway,
+  KEYBOARD_MIN,
+  keyboardState,
+  keyboardUpNow,
+  keyboardViewport,
+  resetKeyboardState,
+  takesText,
+  useHeld,
+  useKeyboardUp,
+} from './viewport';
 
 describe('keyboardViewport', () => {
   it('is null with no keyboard, or where the layout viewport shrinks itself (Chrome on Android)', () => {
@@ -32,5 +43,187 @@ describe('keyboardViewport', () => {
 
   it('ignores pinch zoom, which is no keyboard', () => {
     expect(keyboardViewport({ height: 422, offsetTop: 100, scale: 2 }, 844)).toBeNull();
+  });
+});
+
+describe('keyboardState', () => {
+  it('is up once the focused page is KEYBOARD_MIN shorter than with no focus, at the same width', () => {
+    const w = 390;
+    let s = keyboardState(null, { width: w, height: 844, editing: false });
+    expect(s.up).toBe(false);
+    // Focus, no keyboard yet (or a hardware keyboard: no change).
+    s = keyboardState(s, { width: w, height: 844, editing: true });
+    expect(s.up).toBe(false);
+    // A browser's bars, or iPadOS's shortcut bar: under the threshold.
+    s = keyboardState(s, { width: w, height: 844 - (KEYBOARD_MIN - 1), editing: true });
+    expect(s.up).toBe(false);
+    s = keyboardState(s, { width: w, height: 544, editing: true });
+    expect(s.up).toBe(true);
+    // It goes down with the focus kept (Android's back key).
+    s = keyboardState(s, { width: w, height: 844, editing: true });
+    expect(s.up).toBe(false);
+    // Up again, then the focus goes: down at once.
+    s = keyboardState(s, { width: w, height: 544, editing: true });
+    expect(s.up).toBe(true);
+    s = keyboardState(s, { width: w, height: 544, editing: false });
+    expect(s).toEqual({ width: w, ref: 544, low: 544, up: false });
+  });
+
+  it('a rotation with the keyboard up keeps it up until the page grows by a keyboard', () => {
+    let s = keyboardState(null, { width: 390, height: 844, editing: false });
+    s = keyboardState(s, { width: 390, height: 544, editing: true });
+    s = keyboardState(s, { width: 844, height: 190, editing: true });
+    expect(s.up).toBe(true);
+    expect(s.ref).toBeNull();
+    s = keyboardState(s, { width: 844, height: 190 + KEYBOARD_MIN, editing: true });
+    expect(s.up).toBe(false);
+  });
+});
+
+describe('takesText', () => {
+  it('a frame, a field or an editable element; not a button, a checkbox or a read-only field', () => {
+    const make = <K extends keyof HTMLElementTagNameMap>(
+      tag: K,
+      set: (e: HTMLElementTagNameMap[K]) => void = () => {},
+    ) => {
+      const e = document.createElement(tag);
+      set(e);
+      return e;
+    };
+    expect(takesText(make('iframe'))).toBe(true);
+    expect(takesText(make('textarea'))).toBe(true);
+    expect(takesText(make('input'))).toBe(true);
+    expect(takesText(make('input', (e) => (e.type = 'search')))).toBe(true);
+    expect(takesText(make('input', (e) => (e.type = 'checkbox')))).toBe(false);
+    expect(takesText(make('input', (e) => (e.readOnly = true)))).toBe(false);
+    expect(takesText(make('button'))).toBe(false);
+    expect(takesText(document.body)).toBe(false);
+    expect(takesText(null)).toBe(false);
+  });
+});
+
+/** A visual viewport the test sizes, and the window's sizes with it. */
+function fakeViewport(width: number, height: number) {
+  const vv = Object.assign(new EventTarget(), { width, height, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('visualViewport', vv);
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('innerHeight', height);
+  return {
+    vv,
+    /** Android's Chrome: the layout viewport shrinks with the visual one. */
+    android(h: number) {
+      vv.height = h;
+      vi.stubGlobal('innerHeight', h);
+      vv.dispatchEvent(new Event('resize'));
+    },
+    /** Safari on iOS: only the visual viewport shrinks (and may scroll). */
+    ios(h: number, top = 0) {
+      vv.height = h;
+      vv.offsetTop = top;
+      vv.dispatchEvent(new Event('resize'));
+    },
+  };
+}
+
+describe('useKeyboardUp', () => {
+  let frame: HTMLIFrameElement;
+  beforeEach(() => {
+    resetKeyboardState();
+    frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+  });
+  afterEach(() => {
+    cleanup();
+    frame.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("Android's Chrome: up while a frame has the focus and the page is a keyboard shorter; down with the keyboard", () => {
+    const v = fakeViewport(390, 844);
+    const { result } = renderHook(() => useKeyboardUp());
+    expect(result.current).toBe(false);
+    act(() => frame.focus());
+    expect(document.activeElement).toBe(frame);
+    act(() => v.android(544));
+    expect(result.current).toBe(true);
+    act(() => v.android(844));
+    expect(result.current).toBe(false);
+  });
+
+  it('a shorter page with nothing focused (a split screen) is no keyboard', () => {
+    const v = fakeViewport(390, 844);
+    const { result } = renderHook(() => useKeyboardUp());
+    act(() => v.android(544));
+    expect(result.current).toBe(false);
+  });
+
+  it('Safari on iOS: the visual viewport a keyboard shorter than the layout viewport is up, with no reference needed', () => {
+    const v = fakeViewport(390, 664);
+    act(() => frame.focus());
+    // First looked at with the keyboard already up: no height without it.
+    v.ios(328, 120);
+    const { result } = renderHook(() => useKeyboardUp());
+    expect(result.current).toBe(true);
+    act(() => v.ios(664));
+    expect(result.current).toBe(false);
+  });
+
+  it('pinch zoom is no keyboard', () => {
+    const v = fakeViewport(390, 664);
+    act(() => frame.focus());
+    v.vv.scale = 2;
+    v.ios(332, 100);
+    expect(keyboardUpNow()).toBe(false);
+  });
+
+  it('a boolean: the keyboard scrolling the page re-renders nothing', () => {
+    const v = fakeViewport(390, 664);
+    act(() => frame.focus());
+    let renders = 0;
+    renderHook(() => {
+      renders++;
+      return useKeyboardUp();
+    });
+    act(() => v.ios(328, 0));
+    const after = renders;
+    act(() => v.ios(328, 40));
+    act(() => v.ios(328, 80));
+    expect(renders).toBe(after);
+  });
+});
+
+describe('chromeAway', () => {
+  const on = { onWorkspace: true, full: false, compact: true, keyboard: true, terminal: true };
+  it('only on a phone, the keyboard up, a terminal focused, on the workspace, out of full screen', () => {
+    expect(chromeAway(on)).toBe(true);
+    expect(chromeAway({ ...on, compact: false })).toBe(false);
+    expect(chromeAway({ ...on, keyboard: false })).toBe(false);
+    expect(chromeAway({ ...on, terminal: false })).toBe(false);
+    expect(chromeAway({ ...on, full: true })).toBe(false);
+    expect(chromeAway({ ...on, onWorkspace: false })).toBe(false);
+  });
+});
+
+describe('useHeld', () => {
+  afterEach(() => vi.useRealTimers());
+  it('true once want has held for ms, false at once when it stops', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(({ want }) => useHeld(want, 200), {
+      initialProps: { want: false },
+    });
+    expect(result.current).toBe(false);
+    rerender({ want: true });
+    expect(result.current).toBe(false);
+    act(() => vi.advanceTimersByTime(199));
+    expect(result.current).toBe(false);
+    act(() => vi.advanceTimersByTime(1));
+    expect(result.current).toBe(true);
+    rerender({ want: false });
+    expect(result.current).toBe(false);
+    // Again: waits again.
+    rerender({ want: true });
+    expect(result.current).toBe(false);
+    act(() => vi.advanceTimersByTime(200));
+    expect(result.current).toBe(true);
   });
 });

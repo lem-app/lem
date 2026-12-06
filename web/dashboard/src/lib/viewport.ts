@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 export interface KeyboardViewport {
   /** The visible part of the page, from the layout viewport's top, in CSS pixels. */
@@ -114,4 +114,176 @@ export function compactNow(): boolean {
  * a pane goes on one line then. */
 export function useCompact(): boolean {
   return useSyncExternalStore(subscribeCompact, compactNow);
+}
+
+/** The least an on-screen keyboard takes off the page's height, in CSS
+ * pixels: the terminal frame's key bar has the same (KEYBAR.keyboard in
+ * internal/control/web/keybar.js), so the two agree on whether one is up.
+ * More than a browser's own bars coming and going, less than any phone's
+ * keyboard. */
+export const KEYBOARD_MIN = 150;
+
+/** keyboardState's memory: the visible height with no keyboard at this
+ * width (ref; null when unknown), the least height seen since it was
+ * unknown (low), and whether a keyboard is up. */
+export interface KeyboardState {
+  width: number;
+  ref: number | null;
+  low: number;
+  up: boolean;
+}
+
+/**
+ * Whether an on-screen keyboard is up, from the visible height and the
+ * focus, as keybar.js's keyboardState decides it in the frame. Without the
+ * focus in something that takes text no keyboard is up, so ref is the
+ * height now. With it, the keyboard is up once the page is min px shorter
+ * than ref at the same width: Chrome on Android shrinks the layout viewport
+ * (index.html), Safari on iOS the visual viewport; either way the visible
+ * height drops. A rotation with the keyboard up keeps it up, its ref
+ * unknown until the page grows by min again (the keyboard went down:
+ * Android's back key leaves the focus where it was).
+ */
+export function keyboardState(
+  s: KeyboardState | null,
+  { width, height, editing }: { width: number; height: number; editing: boolean },
+  min = KEYBOARD_MIN,
+): KeyboardState {
+  if (!editing) return { width, ref: height, low: height, up: false };
+  if (s === null || width !== s.width) {
+    return s !== null && s.up
+      ? { width, ref: null, low: height, up: true }
+      : { width, ref: height, low: height, up: false };
+  }
+  if (s.ref === null) {
+    const low = Math.min(s.low, height);
+    return height - low >= min
+      ? { width, ref: height, low: height, up: false }
+      : { width, ref: null, low, up: true };
+  }
+  return { width, ref: s.ref, low: Math.min(s.low, height), up: s.ref - height >= min };
+}
+
+const NO_TEXT = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
+/** Whether the focus on el can raise a keyboard: a field, or a frame (what
+ * has the focus inside a frame cannot be seen from here; a terminal's is
+ * its input). */
+export function takesText(el: Element | null): boolean {
+  if (el instanceof HTMLIFrameElement || el instanceof HTMLTextAreaElement) return true;
+  if (el instanceof HTMLInputElement) return !el.readOnly && !el.disabled && !NO_TEXT.has(el.type);
+  // (jsdom has no isContentEditable: undefined there.)
+  return el instanceof HTMLElement && el.isContentEditable === true;
+}
+
+/** The viewport's and the focus's changes. A focus move settles before the
+ * next look (focusout comes before the new element has the focus; a frame
+ * taking it shows here as the window's blur). */
+function subscribeFocus(fn: () => void): () => void {
+  let queued = 0;
+  const soon = () => {
+    fn();
+    if (queued === 0) {
+      queued = window.setTimeout(() => {
+        queued = 0;
+        fn();
+      }, 0);
+    }
+  };
+  document.addEventListener('focusin', soon);
+  document.addEventListener('focusout', soon);
+  window.addEventListener('focus', soon);
+  window.addEventListener('blur', soon);
+  const off = subscribe(fn);
+  return () => {
+    document.removeEventListener('focusin', soon);
+    document.removeEventListener('focusout', soon);
+    window.removeEventListener('focus', soon);
+    window.removeEventListener('blur', soon);
+    window.clearTimeout(queued);
+    off();
+  };
+}
+
+let kbState: KeyboardState | null = null;
+
+/** Whether an on-screen keyboard is up now (useKeyboardUp). Pinch zoom (a
+ * scale other than 1) shrinks the visual viewport and is no keyboard. */
+export function keyboardUpNow(): boolean {
+  const vv = window.visualViewport ?? null;
+  if (vv === null || Math.abs(vv.scale - 1) > 0.01) return false;
+  const height = Math.round(vv.height);
+  kbState = keyboardState(kbState, {
+    width: window.innerWidth,
+    height,
+    editing: takesText(document.activeElement),
+  });
+  // Safari on iOS: its keyboard leaves the layout viewport as it is, so the
+  // visual viewport alone says so, with no reference needed.
+  return kbState.up || window.innerHeight - height >= KEYBOARD_MIN;
+}
+
+/** For tests: forget the reference height. */
+export function resetKeyboardState(): void {
+  kbState = null;
+}
+
+/** An on-screen keyboard is up, as a boolean: a keyboard's every move
+ * re-renders nothing. */
+export function useKeyboardUp(): boolean {
+  return useSyncExternalStore(subscribeFocus, keyboardUpNow);
+}
+
+/** The element with the focus (a frame, while the focus is inside it). */
+export function useFocusedElement(): Element | null {
+  return useSyncExternalStore(subscribeFocus, () => document.activeElement);
+}
+
+/**
+ * Whether the dashboard's chrome over the workspace (the top bar, the
+ * machine notices, the tab strip, the status bar) steps aside: on the
+ * workspace, out of full screen, where there is little room (useCompact),
+ * with an on-screen keyboard up for a terminal that has the focus. The
+ * pane head stays: what is in the pane, its connection, Full screen, and a
+ * guest's line (whose terminal it is). The keyboard going down brings it
+ * all back.
+ */
+export function chromeAway(s: {
+  onWorkspace: boolean;
+  full: boolean;
+  compact: boolean;
+  keyboard: boolean;
+  terminal: boolean;
+}): boolean {
+  return s.onWorkspace && !s.full && s.compact && s.keyboard && s.terminal;
+}
+
+/** How long after a keyboard comes up the chrome steps aside: the frame
+ * first sees itself shrink by the keyboard (its key bar shows), then grow
+ * by the chrome (keybar.js keeps the bar while it stays shorter). */
+export const CHROME_AWAY_AFTER = 200;
+
+/** want, once it has held for ms; false as soon as it does not. */
+export function useHeld(want: boolean, ms: number): boolean {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!want) return;
+    const t = window.setTimeout(() => setHeld(true), ms);
+    return () => {
+      window.clearTimeout(t);
+      setHeld(false);
+    };
+  }, [want, ms]);
+  return want && held;
 }

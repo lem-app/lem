@@ -17,14 +17,20 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import { useDialogs } from '@/components/dialogs/controller';
-import { WorkspaceView } from '@/components/WorkspaceView';
+import { useLem } from '@/app-context';
+import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
 import type { CreateOutcome } from '@/components/dialogs/create';
 import type { ConnSnapshot } from '@/runtime/connection';
 import { railKey } from '@/runtime/persist';
 import type { WorkspaceDoc } from '@/runtime/workspace-doc';
 import { FULL_NOTICE, Workspace, WorkspaceFull, type Tab } from '@/runtime/workspace';
+import { SharingStore } from '@/lib/share-store';
+import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
 import { list, machine, renderSignedIn } from '@/test-utils';
+import { share } from '@/test-sharing';
+import type { Api } from '@/api/client';
+import { useSyncExternalStore } from 'react';
 
 // The connection is faked: it mounts its frame where it is started, and its
 // state is set by the test. `made` lists the resource of each one made.
@@ -874,6 +880,171 @@ describe('The tab strip', () => {
       rects.mockRestore();
       if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollLeft', before);
       else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;
+    }
+  });
+});
+
+/** The workspace as the shell lays it out: the chrome steps aside as
+ * useChromeAway says (AppShell). */
+function Shell() {
+  const { workspace } = useLem();
+  const full = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null);
+  const away = useChromeAway(true, full);
+  return <WorkspaceView visible typing={away} />;
+}
+
+describe('Typing on a phone', () => {
+  /** A phone's width (or not), its page 390 x 844, as Android's Chrome sizes it. */
+  const phone = (compact = true) => {
+    vi.stubGlobal(
+      'matchMedia',
+      (query: string) =>
+        ({
+          matches: compact && query === COMPACT_QUERY,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+    const vv = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, scale: 1 });
+    vi.stubGlobal('visualViewport', vv);
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    /** The keyboard up (or down): the page shrinks by it. */
+    return (up: boolean) =>
+      act(() => {
+        const h = up ? 544 : 844;
+        vv.height = h;
+        vi.stubGlobal('innerHeight', h);
+        vv.dispatchEvent(new Event('resize'));
+      });
+  };
+
+  async function shell(compact = true) {
+    const keyboard = phone(compact);
+    const api = {
+      machines: async () => ({ machines: [ALPHA] }),
+      resources: async (id: string) => list(id, [SHELL, WEB]),
+      shares: async () => ({ shares: [] }),
+    };
+    const sharing = new SharingStore(api as unknown as Api, { on: true });
+    await sharing.refresh('owned');
+    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+    const r = renderSignedIn(<Shell />, { api, lem: { workspace: ws }, sharing });
+    await screen.findByRole('region', { name: 'Workspace' });
+    return { ...r, ws, keyboard };
+  }
+
+  const region = () => screen.getByRole('region', { name: 'Workspace' });
+  const hidden = (el: HTMLElement) => classes(el).includes('hidden');
+  /** The chrome over the pane: shown, or stepped aside. */
+  const chrome = () => ({
+    away: region().getAttribute('data-typing') === 'true',
+    strip: !hidden(screen.getByTestId('workspace-tabs')),
+    status: !hidden(screen.getByTestId('workspace-status')),
+  });
+
+  beforeEach(() => resetKeyboardState());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a terminal focused, the keyboard up: no tab strip or status bar; the pane head stays; all back with the keyboard', async () => {
+    const { ws, keyboard } = await shell();
+    const t = await open(ws, SHELL);
+    expect(chrome()).toEqual({ away: false, strip: true, status: true });
+    act(() => el(t).focus());
+    expect(document.activeElement).toBe(el(t));
+    keyboard(true);
+    await waitFor(() => expect(chrome()).toEqual({ away: true, strip: false, status: false }));
+    // What is in the pane, its connection and Full screen stay.
+    expect(within(region()).getByRole('button', { name: 'Full screen: shell' })).toBeTruthy();
+    expect(within(region()).getByRole('button', { name: 'Connection: shell' })).toBeTruthy();
+    keyboard(false);
+    expect(chrome()).toEqual({ away: false, strip: true, status: true });
+  });
+
+  it('comes back at once when the focus leaves the terminal, the keyboard still up', async () => {
+    const { ws, keyboard } = await shell();
+    const t = await open(ws, SHELL);
+    act(() => el(t).focus());
+    keyboard(true);
+    await waitFor(() => expect(chrome().away).toBe(true));
+    act(() => el(t).blur());
+    await waitFor(() => expect(chrome()).toEqual({ away: false, strip: true, status: true }));
+  });
+
+  it('not on a phone, the keyboard down, or an app focused: the chrome stays', async () => {
+    const wide = await shell(false);
+    const t = await open(wide.ws, SHELL);
+    act(() => el(t).focus());
+    wide.keyboard(true);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(chrome()).toEqual({ away: false, strip: true, status: true });
+    cleanup();
+    vi.unstubAllGlobals();
+    resetKeyboardState();
+
+    const down = await shell();
+    const t2 = await open(down.ws, SHELL);
+    act(() => el(t2).focus());
+    await new Promise((r) => setTimeout(r, 400));
+    expect(chrome()).toEqual({ away: false, strip: true, status: true });
+    cleanup();
+    vi.unstubAllGlobals();
+    resetKeyboardState();
+
+    const app = await shell();
+    const a = await open(app.ws, WEB);
+    act(() => el(a).focus());
+    app.keyboard(true);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(chrome()).toEqual({ away: false, strip: true, status: true });
+  });
+
+  it('full screen keeps its own layout', async () => {
+    const { ws, keyboard } = await shell();
+    const t = await open(ws, SHELL);
+    act(() => ws.maximize(t.id));
+    act(() => el(t).focus());
+    keyboard(true);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(region().getAttribute('data-typing')).toBeNull();
+    expect(region().getAttribute('data-full')).toBe('page');
+  });
+
+  it("[secure] a guest's terminal: the line saying whose it is stays over the pane", async () => {
+    const { ws, keyboard } = await shell();
+    let id = '';
+    await act(async () => {
+      id = await ws.openShared(
+        share({
+          id: 'shr_g',
+          machine_id: 'm_o',
+          resource: 'trm_g',
+          role: 'terminal.typist',
+          state: 'active',
+          owner_id: 'u_o',
+          owner_name: 'Alice',
+        }),
+        {
+          label: 'theirs',
+          machine: 'their-laptop',
+          owner: 'Alice',
+        },
+      );
+    });
+    const t = ws.snapshot.tabs.find((x) => x.id === id);
+    if (t === undefined) throw new Error('no tab');
+    act(() => el(t).focus());
+    keyboard(true);
+    await waitFor(() => expect(chrome()).toEqual({ away: true, strip: false, status: false }));
+    const line = within(region()).getByTestId('shared-line');
+    expect(line.getAttribute('data-compact')).toBe('true');
+    expect(within(line).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+    expect(within(line).getByTestId('share-owner').textContent).toBe('Shared by Alice');
+    expect(within(line).getByTestId('can-type')).toBeTruthy();
+    // Nothing over the line is hidden: no hidden ancestor up to the region.
+    for (let n: HTMLElement | null = line; n !== null && n !== region(); n = n.parentElement) {
+      expect(hidden(n), n.className).toBe(false);
     }
   });
 });

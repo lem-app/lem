@@ -54,7 +54,16 @@ import { TabStrip } from '@/components/workspace/TabStrip';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
-import { useKeyboardViewport, useNarrow } from '@/lib/viewport';
+import {
+  CHROME_AWAY_AFTER,
+  chromeAway,
+  useCompact,
+  useFocusedElement,
+  useHeld,
+  useKeyboardUp,
+  useKeyboardViewport,
+  useNarrow,
+} from '@/lib/viewport';
 import { WorkspaceFull, narrowTab, type Layout, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
@@ -193,7 +202,37 @@ function EmptyWorkspace() {
   );
 }
 
-export function WorkspaceView({ visible }: { visible: boolean }) {
+/**
+ * Typing in a terminal on a phone, the on-screen keyboard up: whether the
+ * chrome over the workspace steps aside so the terminal keeps its rows
+ * (lib/viewport.ts, chromeAway). It goes once the frame has had time to
+ * see the keyboard (CHROME_AWAY_AFTER: its key bar shows), and comes back
+ * at once with the keyboard's going or the focus's leaving the terminal.
+ * onWorkspace: the workspace is the page; full: a tab is full screen.
+ */
+export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
+  const { workspace } = useLem();
+  const compact = useCompact();
+  const keyboard = useKeyboardUp();
+  const focused = useFocusedElement();
+  const terminal = useSyncExternalStore(workspace.subscribe, () =>
+    workspace.snapshot.tabs.some(
+      (t) => t.ref.kind === 'terminal' && t.host !== null && t.host.el === focused,
+    ),
+  );
+  return useHeld(chromeAway({ onWorkspace, full, compact, keyboard, terminal }), CHROME_AWAY_AFTER);
+}
+
+export function WorkspaceView({
+  visible,
+  typing = false,
+}: {
+  visible: boolean;
+  /** Typing in a terminal on a phone, the keyboard up (AppShell,
+   * chromeAway): no tab strip or status bar, so the terminal keeps its
+   * rows; the pane head (and a guest's line) stays. */
+  typing?: boolean;
+}) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
   const section = useRef<HTMLElement>(null);
@@ -310,13 +349,14 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
       aria-label="Workspace"
       data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
       data-layout={view.layout}
+      data-typing={typing && !full ? 'true' : undefined}
     >
       {full && <ExitFull tab={fullTab} onExit={exit} />}
       <p role="status" className="sr-only">
         {said}
       </p>
       <TabStrip
-        className={cn(full && 'hidden')}
+        className={cn((full || typing) && 'hidden')}
         tabs={view.tabs}
         active={(id) => paneOf(id) !== null}
         current={shownPanes[focus] ?? null}
@@ -389,7 +429,7 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
       <StatusBar
         tab={empty ? null : tabIn(focus)}
         unsaved={status === 'unsaved'}
-        className={cn(((empty && status !== 'unsaved') || full) && 'hidden')}
+        className={cn(((empty && status !== 'unsaved') || full || typing) && 'hidden')}
       />
     </section>
   );
