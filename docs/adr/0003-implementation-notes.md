@@ -323,8 +323,9 @@ shapes. Each such place is listed here. Items marked **contract change** edit
        lane's server in CI (run 47542805591, SIGSEGV on 3.3a; gdb in a container showed
        `control_state` NULL). A fence in the engine (PR #194) narrowed it but cannot cover the
        user's own tmux commands.
-    3. *A client that leaves while identifying* (`control_stop`, 3.2a to 3.6a; 3.7 returns early
-       when `control_state` is NULL): `server_client_lost` frees through the same NULL. A process
+    3. *A client that leaves while identifying* (`control_stop`, 3.2 to 3.6b; tmux issue 5004,
+       fixed in 3.7 by 31c93c483a, which returns early when `control_state` is NULL):
+       `server_client_lost` frees through the same NULL. A process
        that sends `MSG_IDENTIFY_FLAGS` with `CLIENT_CONTROL` and closes its socket takes the
        server every time (measured: 3.2a, 3.3a, 3.5a and 3.6a gone, SIGSEGV; 3.7 and 3.8 alive);
        an engine's watch killed at its start could do the same.
@@ -345,7 +346,10 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     `stress.sh` (each round: a session with a guarded pipe, an attached client, a flood and a set,
     three closes and opens, copy mode with a copy, a split, a window, `select-*`, a pane killed,
     the previous round's `cat`s killed, a reader killed, the oldest session killed with its pipes
-    open, a detach): SPIKE_STRESS.
+    open, a detach; every tmux command under a 10 s timeout), 5000 rounds on each of the seven
+    versions: the server lived on every one, with 23488 to 24999 pipes opened per version. Command
+    clients that hung and were killed at 10 s: 0 on 3.2a, 305 to 443 on 3.3a and later. Such a hang
+    reproduces with no pipe at all; the engine runs every tmux command with a timeout.
     `TestTerminalProgramCopyEndsStress` (opt-in, `LEM_COPY_STRESS=<n>`: a 1 MB/s redraw and a
     500 KB/s split, a browser attached, the user's own copy mode, split, window and detach between
     each way a watch ends: its context, a pipe's `cat` killed, an engine stand-in killed, its group
