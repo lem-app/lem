@@ -509,6 +509,9 @@ for (const [name, device] of [
       const t = Date.now();
       await finger.drag({ x, y: g.top + 3 * ch }, { x, y: g.top + 9 * ch });
       await expect(f.locator('.lem-history')).toBeVisible();
+      // The view is over the field: a touch there is the view's (its native
+      // scrolling, its selection), not the field's.
+      expect((await under(f, { x, y: g.top + 6 * ch }))?.layer, 'the field lies over the history view').toBe(false);
       await expect(f.locator('.lem-live')).toHaveClass(/lem-new/, { timeout: 5000 });
       await systemPaste(f, 'pasted-while-stale', field);
       await expect(f.locator('.lem-history')).toBeHidden();

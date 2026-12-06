@@ -33,11 +33,13 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
    press on a field, with its menu and Paste. Drawn as nothing (no text,
    background or caret to see) but opaque, at full size and on screen:
    WebKit gives no menu to a transparent, clipped or tiny field. 16 px: iOS
-   zooms the page into a focused field set any smaller. */
+   zooms the page into a focused field set any smaller. z-index 4: over the
+   grid's rows, under everything of term.js's over the grid (the history
+   view's 5 and up), as no stacking context lies between them. */
 .lem-paste-layer { display: none; }
 @media (pointer: coarse) {
     .xterm .lem-paste-layer {
-        display: block; position: absolute; inset: 0; z-index: 8; box-sizing: border-box;
+        display: block; position: absolute; inset: 0; z-index: 4; box-sizing: border-box;
         width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: none;
         resize: none; overflow: hidden; -webkit-appearance: none; appearance: none;
         font: 16px/20px -apple-system, system-ui, sans-serif;
