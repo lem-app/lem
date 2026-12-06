@@ -61,9 +61,12 @@ DECRQM and DECRQSS queries, OSC 52), `do=alt` (tmux's alternate screen, the hist
 turn), `do=lag-end` (a backlog, a tag 7, FIN), `do=link` (an OSC 8 link whose text is not its
 target) and `do=end` (markup in the engine's words, then FIN) on every open view stream, and
 `do=refuse-next` (the next view SYN is reset, with such words). The
-dashboard in this tree does not open view terminals yet, so `specs/view.spec.ts` rewrites D's
-bundle on its way to the page (Playwright's `page.route`) to add `mode: "view"` to the frame's
-`offer`, and checks that it made exactly one such edit.
+fake CP has no sharing, so `specs/view.spec.ts` opens termA the way a "Can view" guest does,
+from Shared with me, with the control plane's sharing answers given in the page
+(`tests/lib/viewer.ts`, Playwright's `page.route`): sharing on, a Can view share of termA, and
+the guest's permit request, which names the share, passed to the fake CP without it and answered
+`mode: "view"`. The dashboard puts `mode: "view"` on the frame's `offer` itself (mutation
+`dash-view-offer` takes it out), and its tab shows the frame's `view_size` and `stream_end`.
 
 ## Skips
 

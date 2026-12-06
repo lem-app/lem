@@ -564,8 +564,9 @@ viewer's browser from sending what the engine would drop.
   copied, and what) and the per-machine Allowed setting (Off, or Ask, keeps every copy off the
   clipboard). The watch comes back a fixed 3 s after the last typist detaches, not at once, and
   a typist who returns within that time keeps the pause without a restart: a reconnecting typist
-  does not restart the watch's control client each time (`copyResumeDelay`,
-  `TestTypistReturnKeepsCopyPause`).
+  does not stop and start the watch each time (`copyResumeDelay`,
+  `TestTypistReturnKeepsCopyPause`). The watch started again reads nothing until the owner's next
+  input (ADR-0003 §7).
 - **Recording:** none in phase 1. If added (phase 2, opt-in), recordings stay on the owner's
   machine; the CP never stores terminal bytes.
 
@@ -991,7 +992,7 @@ readings, the code takes the stricter one; each is listed here.
      request; the main job's Debian tmux is 3.3a. A `go (tmux 3.2a)` job beside it runs the same
      tests on the oldest tmux supported (Ubuntu 22.04's) (*2026-12-05*).
 8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
-9. **The join line** is `display-message` on each attached client but the engine's control-mode
+9. **The join line** is `display-message` on each attached client but a control-mode
    one, prefixed `Lem: `. Only guests are announced. A guest's display name is quoted and loses
    any `"` of its own (*2026-12-05*), so a name like `Bob left, Carol joined (can type)` reads as
    one name, never as the line's own words. Its text is reduced to letters, digits,
@@ -1046,8 +1047,8 @@ readings, the code takes the stricter one; each is listed here.
 11. **Grantee kinds:** version 2 has only `user`; `link`, `people` and `public` come with app
     sharing (phase 1b), in the version that defines them.
 12. **A viewer never sizes the window.** tmux ignores an `ignore-size` client only while an
-    ordinary one is attached (`resize.c`, `ignore_client_size`; the engine's control-mode client
-    does not count), so a viewer alone would size the owner's window to the guest's browser. The
+    ordinary one is attached (`resize.c`, `ignore_client_size`; a control-mode client does not
+    count), so a viewer alone would size the owner's window to the guest's browser. The
     view attachment opens its PTY at the window's own size, plus the status lines, never the
     SYN's, and the SYN reply carries that size (`cols`, `rows`) for the frame to draw at; outside
     2 to 1000 it is refused. Its resize is dropped (layer 1). One case remains: if the owner
@@ -1097,9 +1098,9 @@ readings, the code takes the stricter one; each is listed here.
     from the frame but 6 (item 8), a frame's own tag 7 included.
     - **A poll, not an event.** tmux tells only control-mode clients of a size change
       (`%layout-change`, `%client-session-changed`); a viewer's client is an ordinary one, and the
-      engine's control-mode client runs only while an attachment takes copies (item 5), which a
-      guest's never does. A control-mode client per viewed terminal just for this would add a
-      process per terminal with tmux's abort hazard (a client that stops reading). The poll runs
+      engine attaches no control-mode client at all (program copy reads through `pipe-pane`,
+      ADR-0003 §7). One per viewed terminal just for this would bring back tmux's control-client
+      crashes (3.2 to 3.6) and abort hazard (a client that stops reading). The poll runs
       only while a view of that terminal is open (one goroutine per viewed terminal, ended with
       the last view), costs one `display-message` per terminal per 250 ms whatever the number of
       viewers, and its timeout is 2 s.

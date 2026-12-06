@@ -82,6 +82,7 @@ func newProv(t *testing.T, s *tmuxtest.Server) *testProv {
 		Supervisor: func() error { return nil },
 		BootID:     func() (string, error) { tp.mu.Lock(); defer tp.mu.Unlock(); return tp.boot, nil },
 		Env:        s.Env(),
+		CopyDir:    s.CopyDir(),
 	})
 	return tp
 }

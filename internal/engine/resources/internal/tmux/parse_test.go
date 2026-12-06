@@ -27,9 +27,9 @@ import (
 
 func TestParseObserve(t *testing.T) {
 	out := "lem|S|42|1795857079\n" +
-		"lem|P|%0|0|||lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV\n" +
-		"lem|P|%1|1|3||lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV\n" +
-		"lem|P|%2|1||9|user|name with|bars\n"
+		"lem|P|%0|0|||0||lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV\n" +
+		"lem|P|%1|1|3||1|0123456789abcdef|lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV\n" +
+		"lem|P|%2|1||9|1|-|user|name with|bars\n"
 	srv, panes, err := ParseObserve(out)
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +43,14 @@ func TestParseObserve(t *testing.T) {
 	if panes[2].DeadStatus != nil || *panes[2].DeadSignal != 9 || panes[2].Session != "user|name with|bars" {
 		t.Fatalf("free-text session name must be last and intact: %+v", panes[2])
 	}
+	// The pipe flag, and the engine's token (copyMarkerFormat: hex digits
+	// or "-"; anything but a token's 16 is no token, nor is "").
+	if panes[0].Pipe || panes[0].CopyToken != "" || !panes[1].Pipe || panes[1].CopyToken != "0123456789abcdef" || !panes[2].Pipe || panes[2].CopyToken != "" {
+		t.Fatalf("pipe or token misparsed: %+v %+v %+v", panes[0], panes[1], panes[2])
+	}
+	if _, p, err := ParseObserve("lem|S|42|1\nlem|P|%0|0|||1|0123|x"); err != nil || p[0].CopyToken != "" {
+		t.Fatalf("a short marker: %+v %v", p, err)
+	}
 	// An empty server (list-panes -a fails "no current target") prints
 	// only the server line.
 	if _, p, err := ParseObserve("lem|S|42|1795857079"); err != nil || len(p) != 0 {
@@ -50,15 +58,17 @@ func TestParseObserve(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"",
-		"lem|P|%0|0|||x",                         // no server line first
-		"lem|S|42",                               // short
-		"lem|S|042|1",                            // non-canonical pid
-		"lem|S|42|1\nlem|P|0|0|||x",              // pane id without %
-		"lem|S|42|1\nlem|P|%0|2|||x",             // pane_dead not 0/1
-		"lem|S|42|1\nlem|P|%0|1|-1||x",           // signed status
-		"lem|S|42|1\nlem_P_%0_0___x",             // tabs or separators mangled
-		"lem|S|42|1\nlem|P|%0|0|||",              // empty session name
-		"lem|S|42|1\nlem\tP\t%0\t0\t\t\tlem-trm", // the ADR's tab format is not ours
+		"lem|P|%0|0|||0||x",                           // no server line first
+		"lem|S|42",                                    // short
+		"lem|S|042|1",                                 // non-canonical pid
+		"lem|S|42|1\nlem|P|0|0|||0||x",                // pane id without %
+		"lem|S|42|1\nlem|P|%0|2|||0||x",               // pane_dead not 0/1
+		"lem|S|42|1\nlem|P|%0|1|-1||0||x",             // signed status
+		"lem|S|42|1\nlem|P|%0|0|||2||x",               // pane_pipe not 0/1
+		"lem|S|42|1\nlem|P|%0|0|||x",                  // the format before pane_pipe
+		"lem|S|42|1\nlem_P_%0_0___0__x",               // tabs or separators mangled
+		"lem|S|42|1\nlem|P|%0|0|||0||",                // empty session name
+		"lem|S|42|1\nlem\tP\t%0\t0\t\t\t0\t\tlem-trm", // the ADR's tab format is not ours
 	} {
 		if _, _, err := ParseObserve(bad); err == nil {
 			t.Errorf("accepted %q", bad)
@@ -77,8 +87,8 @@ func TestParseCreate(t *testing.T) {
 }
 
 func FuzzParseObserve(f *testing.F) {
-	f.Add("lem|S|42|1795857079\nlem|P|%0|0|||lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
-	f.Add("lem|S|1|1\nlem|P|%1|1|255|9|a|b|c\n")
+	f.Add("lem|S|42|1795857079\nlem|P|%0|0|||0||lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
+	f.Add("lem|S|1|1\nlem|P|%1|1|255|9|1|0123456789abcdef|a|b|c\n")
 	f.Add("lem_S_1_1\n")
 	f.Fuzz(func(t *testing.T, s string) {
 		srv, panes, err := ParseObserve(s)
@@ -94,6 +104,9 @@ func FuzzParseObserve(f *testing.F) {
 			}
 			if strings.Contains(p.ID, sep) || strings.Contains(p.ID, "\n") {
 				t.Fatalf("separator inside a fixed field: %+v", p)
+			}
+			if p.CopyToken != "" && !copyTokenRe.MatchString(p.CopyToken) {
+				t.Fatalf("accepted token %+v", p)
 			}
 		}
 	})

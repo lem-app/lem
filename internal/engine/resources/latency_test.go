@@ -20,7 +20,6 @@ import (
 	"fmt"
 	mrand "math/rand/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime/pprof"
 	"slices"
@@ -250,19 +249,18 @@ func selfCPU() time.Duration {
 }
 
 type latResult struct {
-	name        string
-	mode        string
-	probes      int
-	lat         []time.Duration
-	stamp       []time.Duration
-	bytes       int64
-	window      time.Duration
-	engine      time.Duration // this process: the engine (and the harness's reader)
-	server      time.Duration // the tmux server
-	clients     time.Duration // tmux clients: the attach client, the watch's
-	loadCPU     time.Duration
-	floodTime   time.Duration
-	controlSeen int
+	name      string
+	mode      string
+	probes    int
+	lat       []time.Duration
+	stamp     []time.Duration
+	bytes     int64
+	window    time.Duration
+	engine    time.Duration // this process: the engine (and the harness's reader)
+	server    time.Duration // the tmux server
+	clients   time.Duration // tmux clients: the attach client
+	loadCPU   time.Duration
+	floodTime time.Duration
 }
 
 func pct(d []time.Duration, p float64) time.Duration {
@@ -312,34 +310,6 @@ func runScenario(t *testing.T, e *env, sc scenario, mode string, d time.Duration
 	want := 0
 	if mode != "off" {
 		want = 1
-	}
-	if flags, ok := map[string]string{"ext": "ignore-size,pause-after=1", "ext-nopause": "ignore-size", "ext-noout": "ignore-size,no-output"}[mode]; ok {
-		// A control client of tmux's alone, its output to /dev/null: what
-		// tmux spends on it, without the engine's reader.
-		null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer null.Close()
-		inR, inW, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command(e.srv.Bin, "-N", "-u", "-S", e.srv.Sock, "-C", "attach-session", "-f", flags, "-t", "=lem-"+a)
-		cmd.Env, cmd.Stdin, cmd.Stdout = e.srv.Env(), inR, null
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		_ = inR.Close()
-		// Ended as the engine ends its own: by a kill, and its stdin
-		// closed only once the server has let it go (tmux can abort on a
-		// control client's stdin ending).
-		defer func() {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.ControlClients(t, "lem-"+a) == 0 })
-			_ = inW.Close()
-		}()
 	}
 	waitWatch(t, e, a, want)
 
@@ -500,7 +470,6 @@ func runScenario(t *testing.T, e *env, sc scenario, mode string, d time.Duration
 	mu.Unlock()
 	res.window = el
 	res.engine = s1 - s0
-	res.controlSeen = e.srv.ControlClients(t, "lem-"+a)
 	return res
 }
 

@@ -230,6 +230,31 @@ of an upgrade, say): that works, and the engine's log says to run the installer 
 - macOS: `launchctl print gui/$(id -u)/gg.lem.engine`; the log is
   `~/.local/state/lem/engine.log`, which `lem status` prints as `engine log:`.
 
+## Machines that ran v0.1.5 or v0.1.6: tmux control clients
+
+v0.1.5 and v0.1.6 read program copies through a tmux control-mode client, one per watched
+terminal. Later engines attach no tmux client at all (they read through `pipe-pane`, ADR-0003 §7),
+because control clients crash tmux 3.2 to 3.6, and every terminal with it
+([implementation notes](../adr/0003-implementation-notes.md), "Program copy without control mode").
+
+- **The upgrade ends the old clients.** The engine's restart stops `lem-engine.service`, and
+  systemd ends every process in its cgroup (no `KillMode=` is set, so `control-group`), the
+  clients and v0.1.6's keepers included. On macOS, v0.1.6's keeper ends its client itself once
+  the engine is gone (the engine's end of a pipe it holds closes).
+- **What can stay behind** is tmux's own record of a client whose output broke under v0.1.5 (no
+  keeper): tmux keeps it until the server stops, and on tmux before 3.7 it can still be the
+  client one of those crashes needs. The engine never detaches or kills one (on those versions
+  that is a crash path too). At its start it looks, and logs one line if it finds any (one of the
+  user's own, `tmux -CC` say, counts too): `tmux: N control-mode client(s) attached to Lem's tmux
+  server (pids …)`. Check with
+  `journalctl --user -u lem-engine.service | grep control-mode` (macOS: `grep control-mode
+  ~/.local/state/lem/engine.log`).
+- **To clear them**, restart Lem's tmux server when no terminal is in use: `systemctl --user
+  restart lem-tmux.service` (macOS: `launchctl kickstart -k gui/$(id -u)/gg.lem.tmux`). This
+  ends every terminal and its programs. The engine does not need a restart: program copy works
+  again on the new server by itself (its FIFOs are in the engine's own runtime directory, which a
+  `lem-tmux` restart leaves alone).
+
 ## Migration 13: entitlements and abuse reports
 
 The first release with ADR-0011 §20 step 1 runs **migration 13** when `lem-control` starts. It adds
