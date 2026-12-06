@@ -965,6 +965,44 @@
       }
     ]
   },
+  "term-view-keybar": {
+    "control": "a view frame shows no key bar: keyBarAllowed and the read-only textarea (the bar shows only while an editable input has the focus) removed together, as either alone keeps it hidden",
+    "spec": "a view shows no key bar",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    const keyBarAllowed = () => !viewMode;\n",
+        "replace": "    const keyBarAllowed = () => true;\n"
+      },
+      {
+        "find": "            term.textarea.readOnly = on;\n",
+        "replace": "            term.textarea.readOnly = false;\n"
+      }
+    ]
+  },
+  "term-view-keybar-input": {
+    "control": "ADR-0010 §7.2: a bar key in a view frame types nothing: the layers a bar key's bytes meet (the key handler, xterm's disableStdin, onData and onBinary, the send gate) removed together",
+    "spec": "a view sends nothing but tag 6 for the bar",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (stream === null || (viewMode && !viewSends(tag))) return;",
+        "replace": "        if (stream === null) return;"
+      },
+      {
+        "find": "        if (viewMode) return;\n        if (swallowed(data)) return;",
+        "replace": "        if (swallowed(data)) return;"
+      },
+      {
+        "find": "        term.options.disableStdin = on;\n",
+        "replace": "        term.options.disableStdin = false;\n"
+      },
+      {
+        "find": "    term.attachCustomKeyEventHandler((e) => {\n        if (viewMode) {",
+        "replace": "    term.attachCustomKeyEventHandler((e) => {\n        if (false) {"
+      }
+    ]
+  },
   "term-view-answers": {
     "control": "ADR-0010 §7.2: a view frame makes no answer to a program (DA, a cursor report, focus and mouse reports): the send gate, disableStdin, and onData and onBinary removed together",
     "spec": "a view frame sends no answers",

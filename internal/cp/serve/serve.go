@@ -313,7 +313,7 @@ var (
 	roleFiles = map[string]map[string]bool{
 		"a": fileSet(append([]string{"label-sw.js", "runtime-common.js", "app-frame.js", "clear.js", "device-shim.js",
 			"ws-shim.js"}, sharedFiles...)),
-		"r": fileSet(append([]string{"term.js", "term.css"}, sharedFiles...)),
+		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css"}, sharedFiles...)),
 	}
 	// rVendor is the terminal's third-party code, served under vendor/ to r
 	// hosts only.

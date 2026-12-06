@@ -54,6 +54,7 @@ func serving(t *testing.T) *cptest.Harness {
 		"label-sw.js":                     "// worker",
 		"app-frame.js":                    "// app frame",
 		"term.js":                         "// terminal",
+		"keybar.js":                       "// key bar",
 		"clear.js":                        "// clear",
 		"vendor/xterm-5.5.0/lib/xterm.js": "// xterm",
 		"connection.js":                   "// connection",
@@ -262,6 +263,7 @@ func TestLabelHostRules(t *testing.T) {
 	refused("term page on an app host", get(t, h, app, "/__bb/term", iframe))
 	refused("start page on a terminal host", get(t, h, term, "/__bb/start", iframe))
 	refused("terminal code on an app host", get(t, h, app, "/__bitbang__/term.js", nil))
+	refused("the key bar on an app host", get(t, h, app, "/__bitbang__/keybar.js", nil))
 	refused("app code on a terminal host", get(t, h, term, "/__bitbang__/app-frame.js", nil))
 	for _, f := range []string{"ws-shim.js", "device-shim.js", "runtime-common.js", "clear.js"} {
 		refused("app runtime on a terminal host: "+f, get(t, h, term, "/__bitbang__/"+f, nil))
@@ -270,7 +272,7 @@ func TestLabelHostRules(t *testing.T) {
 	refused("a runtime file on no role's list", get(t, h, app, "/__bitbang__/sw.js", nil))
 	refused("another runtime file as a worker", get(t, h, app, "/__bitbang__/connection.js", http.Header{"Service-Worker": {"script"}}))
 	for host, files := range map[string][]string{
-		term: {"term.js", "connection.js", "lem-frame.js", "vendor/xterm-5.5.0/lib/xterm.js"},
+		term: {"term.js", "keybar.js", "connection.js", "lem-frame.js", "vendor/xterm-5.5.0/lib/xterm.js"},
 		app:  {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},
 	} {
 		for _, f := range files {

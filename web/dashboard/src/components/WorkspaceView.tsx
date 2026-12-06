@@ -296,7 +296,9 @@ export function WorkspaceView({ visible }: { visible: boolean }) {
         full
           ? cn(
               'fixed inset-0 z-40 gap-0',
-              'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
+              'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
+              // The keyboard covers the home indicator (AppShell).
+              kb === null && 'pb-[env(safe-area-inset-bottom)]',
               fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
             )
           : 'gap-2',
