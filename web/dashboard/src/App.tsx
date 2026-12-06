@@ -33,6 +33,7 @@ import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
 import { forgetOnSignOut, INVITATION_PATH, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
+import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
 import type { Workspace } from '@/runtime/workspace';
 import type { WorkspaceSync } from '@/runtime/workspace-sync';
@@ -128,7 +129,7 @@ export function SignedOut({
   // Arriving from an invitation's link (its token waits in this tab).
   const invited = location.pathname === INVITATION_PATH;
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
+    <Viewport className="px-4 py-10">
       <div className="flex w-full max-w-[400px] flex-col gap-6">
         {site !== null ? (
           <a href={site} aria-label="Lem home" className="self-center rounded-sm">
@@ -210,6 +211,20 @@ export function SignedOut({
           </p>
         )}
       </div>
+    </Viewport>
+  );
+}
+
+/**
+ * A page on its own (signing in, starting), fixed to the viewport and
+ * centred in it, scrolling inside when it does not fit: the document never
+ * scrolls, as under the signed-in shell (AppShell), so no viewport unit
+ * Safari sizes past what it shows can make it.
+ */
+function Viewport({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div className="fixed inset-0 overflow-y-auto overscroll-contain" data-page-scroll="">
+      <div className={cn('flex min-h-full flex-col items-center justify-center', className)}>{children}</div>
     </div>
   );
 }
@@ -240,10 +255,10 @@ function SignedOutNotices({ notice, pending, left }: { notice?: string; pending:
 /** The whole page while Lem starts, or when it could not. */
 function Splash({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4">
+    <Viewport className="gap-6 px-4">
       <LemLogo className="h-7" />
       {children}
-    </div>
+    </Viewport>
   );
 }
 

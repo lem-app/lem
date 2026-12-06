@@ -235,6 +235,23 @@ export async function go(page: Page, path: string): Promise<void> {
   }, path);
 }
 
+/** A screenshot of the whole page: the page scrolls inside its own scroller
+ * (AppShell), not the document, so the viewport is made as tall as the
+ * page, for as long as the picture takes. */
+export async function screenshotPage(page: Page, path: string): Promise<void> {
+  const size = page.viewportSize();
+  const more = await page.evaluate(() => {
+    const s = document.querySelector<HTMLElement>('[data-page-scroll]');
+    return s === null ? 0 : s.scrollHeight - s.clientHeight;
+  });
+  if (size !== null && more > 0) {
+    await page.setViewportSize({ width: size.width, height: size.height + more });
+    await page.waitForTimeout(200);
+  }
+  await page.screenshot({ path, fullPage: true });
+  if (size !== null && more > 0) await page.setViewportSize(size);
+}
+
 export function tab(page: Page, r: Res) {
   return page.getByTestId(`tab-${r.id}`);
 }
