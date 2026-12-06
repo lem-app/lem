@@ -405,24 +405,65 @@ test.describe('key bar, touch', () => {
     await sent(t, '\x1b', 'esc');
   });
 
-  test('screens: the key bar on a phone and a tablet (idle, ctrl armed, ctrl locked, scrolled)', async ({ page, browserName }) => {
+  test('a modifier\'s state moves no key: off, armed and locked lay out the same; the strip is flat, the keys 44 px tall', async ({ page }) => {
+    const f = await shell(page);
+    await keyboardUp(page, PHONE);
+    await expect(toolbar(f)).toBeVisible();
+    const layout = () =>
+      f.evaluate(() =>
+        [...document.querySelectorAll('.lem-keybar .lem-key')].map((k) => {
+          const r = k.getBoundingClientRect();
+          return [Math.round(r.left * 10), Math.round(r.top * 10), Math.round(r.width * 10), Math.round(r.height * 10)].join(',');
+        }),
+      );
+    const off = await layout();
+    await key(f, 'Control').tap();
+    expect(await modState(f, 'Control')).toBe('armed');
+    expect(await layout(), 'arming ctrl moved a key').toEqual(off);
+    // A slow second tap: off; then a double tap: locked.
+    await page.waitForTimeout(600);
+    await key(f, 'Control').tap();
+    expect(await modState(f, 'Control')).toBe('off');
+    await key(f, 'Control').tap();
+    await key(f, 'Control').tap();
+    expect(await modState(f, 'Control')).toBe('locked');
+    expect(await layout(), 'locking ctrl moved a key').toEqual(off);
+    await key(f, 'Control').tap();
+    expect(await modState(f, 'Control')).toBe('off');
+    // Flat: no key has a background, border or shadow at rest, and each
+    // key's tap area is 44 px tall.
+    const look = await f.evaluate(() =>
+      [...document.querySelectorAll('.lem-keybar .lem-key')].map((k) => {
+        const c = getComputedStyle(k);
+        return { h: k.getBoundingClientRect().height, bg: c.backgroundColor, border: c.borderTopWidth, shadow: c.boxShadow };
+      }),
+    );
+    for (const k of look) expect(k).toMatchObject({ h: 44, bg: 'rgba(0, 0, 0, 0)', border: '0px', shadow: 'none' });
+  });
+
+  test('screens: the key bar on a phone and a tablet (no keyboard, idle, ctrl armed, ctrl locked, scrolled)', async ({ page, browserName }) => {
     test.skip(process.env.RT_SCREENS !== '1' || browserName !== 'chromium', 'screenshots only: RT_SCREENS=1, Chromium');
     const phone: Size = { viewport: { width: 390, height: 844 }, kb: 336 };
     await page.setViewportSize(phone.viewport);
     const f = await shell(page);
     await command(page, f, 'ruler', 'ruler done');
-    await keyboardUp(page, phone);
-    await expect(toolbar(f)).toBeVisible();
-    await page.waitForTimeout(400);
     // CDP's capture, not page.screenshot: Playwright's took the focus from
     // the frame (its cursor went hollow and the bar went, as with the
-    // keyboard down).
+    // keyboard down). The strip's second look (flat labels): -v2.
     const cdp = await page.context().newCDPSession(page);
     mkdirSync('./results/screens', { recursive: true });
     const shot = async (name: string) => {
       const { data } = (await cdp.send('Page.captureScreenshot', { format: 'png' })) as { data: string };
-      writeFileSync(`./results/screens/keybar-${name}.png`, Buffer.from(data, 'base64'));
+      writeFileSync(`./results/screens/keybar-${name}-v2.png`, Buffer.from(data, 'base64'));
     };
+    // The grid focused, no keyboard: no bar.
+    await page.waitForTimeout(400);
+    await expect(toolbar(f)).toBeHidden();
+    await shot('phone-no-keyboard');
+    // The keyboard up (the page's viewport ends at its top, as on a phone).
+    await keyboardUp(page, phone);
+    await expect(toolbar(f)).toBeVisible();
+    await page.waitForTimeout(400);
     await shot('phone-idle');
     await key(f, 'Control').tap();
     await shot('phone-ctrl-armed');

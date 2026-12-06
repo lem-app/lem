@@ -483,7 +483,8 @@ export function mountKeyBar({ term, el, enabled = () => true }) {
         const show = want && win.innerHeight - below - h >= KEYBAR.minTerminal;
         bar.hidden = !show;
         if (show) {
-            el.style.bottom = `${4 + below + h}px`;
+            // The bar's transparent top is the grid's margin there.
+            el.style.bottom = `${below + h}px`;
             doc.body.style.setProperty('--lem-keybar-space', `${below + h}px`);
         } else {
             el.style.bottom = '';
