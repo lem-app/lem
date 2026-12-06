@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -748,12 +750,373 @@ func TestJoinLinesCoalesced(t *testing.T) {
 	if limit := int(elapsed/announceGap) + 2; len(msgs) > limit {
 		t.Fatalf("SECURE: %d join lines in %v (at most %d): %q", len(msgs), elapsed, limit, msgs)
 	}
-	more := false
-	for _, m := range msgs {
-		more = more || strings.HasSuffix(m, " more")
+	// Coalesced: a line carries each event once, as it last happened, so
+	// the last line ends with her leaving (#193's harness: "…, N more"
+	// hid a departure).
+	if len(msgs) == 0 || !strings.HasSuffix(msgs[len(msgs)-1], `"Mallory" left`) {
+		t.Fatalf("the last line does not end with her leaving: %q", msgs)
 	}
-	if !more {
-		t.Fatalf("no coalesced line: %q", msgs)
+}
+
+// Every departure is shown, named or counted, however many events a line
+// carries (#193's harness: in the caps step the owner's terminal showed
+// three joins and "4 more", and never that bob left). Four guests join
+// and all leave, within one or two lines' gaps: the lines show four
+// departures, each once.
+func TestJoinLinesShowEveryDeparture(t *testing.T) {
+	e, rec, id := lineEnv(t)
+	names := []string{"Ann", "Ben", "Cat", "Dan"}
+	shares := []string{shrA, shrB, "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC", "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SD"}
+	var views []*attach.Stream
+	for i, name := range names {
+		p := guest
+		p.Subject = fmt.Sprintf("u_guest%d", i)
+		if e.grantShare(shares[i], id, p.Subject, protocol.RoleTerminalViewer, time.Hour, name).State != resource.OpSucceeded {
+			t.Fatal("share.grant")
+		}
+		v, err := e.m.openTerminal(context.Background(), e.guestLease(p, shares[i], trm(id), protocol.ActTerminalView), trm(id), provider.AttachView, 80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		views = append(views, v)
+	}
+	for _, v := range views {
+		_ = v.Close()
+		_, _ = drain(v)
+	}
+	time.Sleep(2*announceGap + time.Second)
+	named, counted := map[string]int{}, 0
+	for _, l := range rec.seen() {
+		for _, m := range regexp.MustCompile(`"(\w+)" left`).FindAllStringSubmatch(l, -1) {
+			named[m[1]]++
+		}
+		if m := regexp.MustCompile(`(\d+) more left`).FindStringSubmatch(l); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			counted += n
+		}
+	}
+	total := counted
+	for name, n := range named {
+		if n != 1 {
+			t.Errorf("%s left %d times", name, n)
+		}
+		total += n
+	}
+	if total != len(names) {
+		t.Fatalf("SECURE: %d departures shown, want %d: %q", total, len(names), rec.seen())
+	}
+}
+
+// The line's shape: every can-type join first (a hidden one is the
+// dangerous direction: verification of #198); then departures, at most
+// maxNamedDepartures named (review of #198, L1); notices; viewers while
+// there is room; then the counts, departures first. Nothing is dropped.
+func TestNoteLine(t *testing.T) {
+	l := func(s string) noteItem { return noteItem{noteLeft, s + " left"} }
+	ty := func(s string) noteItem { return noteItem{noteTyping, s + " joined (can type)"} }
+	v := func(s string) noteItem { return noteItem{noteOther, s + " joined (viewing)"} }
+	paused := noteItem{noteNotice, copyPausedText}
+	for _, tc := range []struct {
+		items []noteItem
+		want  string
+	}{
+		{nil, ""},
+		{[]noteItem{v("A"), v("B")}, "A joined (viewing), B joined (viewing)"},
+		{[]noteItem{v("A"), v("B"), v("C"), v("D"), v("E")}, "A joined (viewing), B joined (viewing), C joined (viewing), 2 more viewing"},
+		{[]noteItem{v("B"), v("C"), v("D"), l("A")}, "A left, B joined (viewing), C joined (viewing), 1 more viewing"},
+		{[]noteItem{l("A"), ty("T")}, "T joined (can type), A left"},
+		{[]noteItem{v("V"), ty("T")}, "T joined (can type), V joined (viewing)"},
+		{[]noteItem{ty("T"), paused, v("V")}, "T joined (can type), " + copyPausedText + ", V joined (viewing)"},
+		{[]noteItem{v("V"), ty("T"), paused, v("W")}, "T joined (can type), " + copyPausedText + ", V joined (viewing), 1 more viewing"},
+		// Many departures: two named, the rest counted, and a can-type
+		// join still shown (the line is cut at the client's width).
+		{[]noteItem{v("V"), l("A"), l("B"), ty("T"), l("C"), l("D"), l("E"), v("W")},
+			"T joined (can type), A left, B left, 3 more left, 2 more viewing"},
+		// Every can-type join is named, past the line's room.
+		{[]noteItem{ty("T1"), ty("T2"), ty("T3"), l("A"), ty("T4")},
+			"T1 joined (can type), T2 joined (can type), T3 joined (can type), T4 joined (can type), A left"},
+	} {
+		if got := noteLine(tc.items); got != tc.want {
+			t.Errorf("noteLine(%v) =\n %q, want\n %q", tc.items, got, tc.want)
+		}
+	}
+}
+
+// Verification of #198: two grantees with 40-character names leave in
+// the window in which a third joins to type. tmux cuts the line at the
+// client's width, and on an 80-column client the departures took ~107
+// columns and pushed the can-type join off it. It is within the first 80
+// columns.
+func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
+	long := func(c string) string { return shownName(strings.Repeat(c, maxAnnounceName)) }
+	var items []noteItem
+	items = append(items, personItems(long("A"), viewing, gone, false)...)
+	items = append(items, personItems(long("B"), viewing, gone, false)...)
+	items = append(items, personItems(`"Carol"`, gone, typing, true)...)
+	line := "Lem: " + noteLine(items)
+	shown := string([]rune(line)[:min(80, len([]rune(line)))])
+	if !strings.Contains(shown, `"Carol" joined (can type)`) {
+		t.Fatalf("SECURE: the can-type join is past column 80 of %q", line)
+	}
+}
+
+// What a line says of one guest, by what the owner was last told (prev),
+// what they can do now (cur), and whether they attached a can-type
+// attachment since (review of #198, M1).
+func TestPersonItems(t *testing.T) {
+	const (
+		joinedV = `"Bob" joined (viewing)`
+		joinedT = `"Bob" joined (can type)`
+		nowV    = `"Bob" now viewing`
+		left    = `"Bob" left`
+		leftT   = `"Bob" left (could type)`
+	)
+	for _, tc := range []struct {
+		prev, cur level
+		sawType   bool
+		want      string
+	}{
+		{gone, gone, false, left}, // came and went between two lines
+		{gone, gone, true, leftT}, // ... and could type meanwhile
+		{viewing, gone, false, left},
+		{viewing, gone, true, leftT},
+		{typing, gone, false, left},
+		{typing, gone, true, left},
+		{gone, viewing, false, joinedV},
+		{gone, viewing, true, joinedT + ", " + nowV}, // could type for a moment
+		{gone, typing, true, joinedT},
+		{viewing, viewing, false, ""},
+		{viewing, viewing, true, joinedT + ", " + nowV},
+		{viewing, typing, true, joinedT}, // a viewer who can now type
+		{typing, viewing, false, nowV},
+		{typing, viewing, true, nowV},
+		{typing, typing, false, ""},
+		{typing, typing, true, ""},
+	} {
+		var texts []string
+		for _, it := range personItems(`"Bob"`, tc.prev, tc.cur, tc.sawType) {
+			texts = append(texts, it.text)
+		}
+		if got := strings.Join(texts, ", "); got != tc.want {
+			t.Errorf("%d -> %d (saw type %v): %q, want %q", tc.prev, tc.cur, tc.sawType, got, tc.want)
+		}
+	}
+}
+
+// One guest with two attachments (MaxGuestStreams), opened and closed in
+// every order, of every pair of modes (review of #198, M1). With a line
+// after each step, each line says exactly what changed for him; with all
+// the steps so far within one line, it says where he ends up, never that
+// he left while an attachment is open, and that he could type if he did.
+// Lines are taken by the test (holdNotes); the copy-pause notice is left
+// out.
+func TestJoinLinesOneGuestEveryOrder(t *testing.T) {
+	e := newEnv(t)
+	e.m.hooks.holdNotes = true
+	id := e.createTerminal("t")
+	line := func() string {
+		var keep []string
+		for _, p := range strings.Split(e.m.takeNoteLine(id), ", ") {
+			if p != copyPausedText && p != "" {
+				keep = append(keep, p)
+			}
+		}
+		return strings.Join(keep, ", ")
+	}
+	type step struct {
+		at   int // attachment 0 or 1
+		open bool
+	}
+	orders := [][]step{
+		{{0, true}, {1, true}, {0, false}, {1, false}},
+		{{0, true}, {1, true}, {1, false}, {0, false}},
+		{{1, true}, {0, true}, {0, false}, {1, false}},
+		{{1, true}, {0, true}, {1, false}, {0, false}},
+		{{0, true}, {0, false}, {1, true}, {1, false}},
+		{{1, true}, {1, false}, {0, true}, {0, false}},
+	}
+	c, v := provider.AttachControl, provider.AttachView
+	pairs := [][2]provider.AttachMode{{c, v}, {v, c}, {v, v}, {c, c}}
+	n := 0
+	// run applies order[:k] for a new guest, taking a line after each step
+	// (each) or once at the end, and checks each line.
+	run := func(modes [2]provider.AttachMode, order []step, k int, each bool) {
+		n++
+		sub := fmt.Sprintf("u_bob%d", n)
+		where := fmt.Sprintf("%v %v[:%d] each=%v", modes, order, k, each)
+		var rel [2]func()
+		shown, sawType := gone, false
+		lvl := func() level {
+			l := gone
+			for i, r := range rel {
+				switch {
+				case r == nil:
+				case modes[i] == c:
+					return typing
+				default:
+					l = viewing
+				}
+			}
+			return l
+		}
+		check := func(got string) {
+			t.Helper()
+			cur := lvl()
+			var want string
+			switch {
+			case cur == gone && sawType && shown != typing:
+				want = `"Bob" left (could type)`
+			case cur == gone:
+				want = `"Bob" left`
+			case cur == typing && shown != typing:
+				want = `"Bob" joined (can type)`
+			case cur == viewing && shown == typing:
+				want = `"Bob" now viewing`
+			case cur == viewing && sawType:
+				want = `"Bob" joined (can type), "Bob" now viewing`
+			case cur == viewing && shown == gone:
+				want = `"Bob" joined (viewing)`
+			}
+			if got != want {
+				t.Errorf("%s: line %q, want %q", where, got, want)
+			}
+			if cur != gone && strings.Contains(got, "left") {
+				t.Errorf("SECURE: %s: shown leaving while attached: %q", where, got)
+			}
+			shown, sawType = cur, false
+		}
+		for _, s := range order[:k] {
+			if s.open {
+				rel[s.at] = e.hold(id, guestAt(sub, "Bob", modes[s.at]))
+				sawType = sawType || modes[s.at] == c
+			} else {
+				rel[s.at]()
+				rel[s.at] = nil
+			}
+			if each {
+				check(line())
+			}
+		}
+		if !each {
+			check(line())
+		}
+		for i, r := range rel {
+			if r != nil {
+				r()
+				rel[i] = nil
+			}
+		}
+		if got := line(); lvl() == gone && shown != gone && got != `"Bob" left` {
+			t.Errorf("%s: after: %q", where, got)
+		}
+		_ = line()
+	}
+	for _, modes := range pairs {
+		for _, order := range orders {
+			run(modes, order, len(order), true)
+			for k := 1; k <= len(order); k++ {
+				run(modes, order, k, false)
+			}
+		}
+	}
+}
+
+// lineEnv is a terminal with its owner attached, whose join lines
+// countingRunner records.
+func lineEnv(t *testing.T) (*env, *countingRunner, string) {
+	t.Helper()
+	e := newEnv(t)
+	rec := &countingRunner{Runner: e.runner}
+	e.runner = rec
+	e.restart()
+	id := e.createTerminal("t")
+	own, _ := e.attach(id)
+	t.Cleanup(func() { _ = own.Close() })
+	go func() { _, _ = drain(own) }()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, tmux.SessionName(id)) == 1 }) {
+		t.Fatal("the owner never attached")
+	}
+	return e, rec, id
+}
+
+// guestAt is a guest's attachment as acquire counts it: sub, the display
+// name their share carries, control or view.
+func guestAt(sub, display string, mode provider.AttachMode) presence {
+	role := protocol.RoleTerminalViewer
+	if mode == provider.AttachControl {
+		role = protocol.RoleTerminalTypist
+	}
+	return presence{sub: sub, mode: string(mode), guest: true, role: role, display: display}
+}
+
+// hold acquires an attachment for who, as openTerminal would, and returns
+// its release (once; the test's end releases it otherwise).
+func (e *env) hold(id string, who presence) func() {
+	e.t.Helper()
+	release, msg := e.m.acquire(id, who)()
+	if release == nil {
+		e.t.Fatalf("acquire %+v: %s", who, msg)
+	}
+	once := sync.OnceFunc(release)
+	e.t.Cleanup(once)
+	return once
+}
+
+// nextLine waits for line n (from 0) and returns it.
+func nextLine(t *testing.T, rec *countingRunner, n int) string {
+	t.Helper()
+	if !tmuxtest.Eventually(2*announceGap+time.Second, func() bool { return len(rec.seen()) > n }) {
+		t.Fatalf("no line %d: %q", n, rec.seen())
+	}
+	return rec.seen()[n]
+}
+
+// Review of #198, M1 (a): the lines are per person. A typist who also
+// opens and closes a view attachment still can type, and is never shown
+// leaving: the line said `"Bob" left` while his can-type attachment was
+// live (events were merged by name, one per attachment).
+func TestJoinLinesTypistWithAView(t *testing.T) {
+	e, rec, id := lineEnv(t)
+	typing := e.hold(id, guestAt("u_bob", "Bob", provider.AttachControl))
+	if l := nextLine(t, rec, 0); !strings.Contains(l, `"Bob" joined (can type)`) {
+		t.Fatalf("first line %q", l)
+	}
+	// Within the next line's gap: a view attachment opens and closes.
+	e.hold(id, guestAt("u_bob", "Bob", provider.AttachView))()
+	time.Sleep(announceGap + time.Second)
+	for _, l := range rec.seen() {
+		if strings.Contains(l, `"Bob" left`) {
+			t.Fatalf("SECURE: the owner was told Bob left while he can type: %q", rec.seen())
+		}
+	}
+	typing()
+	if !tmuxtest.Eventually(2*announceGap, func() bool {
+		s := rec.seen()
+		return strings.HasSuffix(s[len(s)-1], `"Bob" left`)
+	}) {
+		t.Fatalf("his leaving was never shown: %q", rec.seen())
+	}
+}
+
+// Review of #198, M1 (b): two people who show the same name are two
+// entries. One leaves as the other joins, within one line: both are
+// shown (a join erased the other's departure). Unnamed guests all show
+// as Someone.
+func TestJoinLinesSameNameTwoPeople(t *testing.T) {
+	for _, tc := range []struct{ display, shown string }{{"Bob", `"Bob"`}, {"", "Someone"}} {
+		t.Run(tc.shown, func(t *testing.T) {
+			e, rec, id := lineEnv(t)
+			first := e.hold(id, guestAt("u_a", tc.display, provider.AttachView))
+			if l := nextLine(t, rec, 0); l != "Lem: "+tc.shown+" joined (viewing)" {
+				t.Fatalf("first line %q", l)
+			}
+			first()
+			e.hold(id, guestAt("u_b", tc.display, provider.AttachView))
+			l := nextLine(t, rec, 1)
+			if !strings.Contains(l, tc.shown+" left") || !strings.Contains(l, tc.shown+" joined (viewing)") {
+				t.Fatalf("SECURE: one person's join hid another's departure: %q", l)
+			}
+		})
 	}
 }
 

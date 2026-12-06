@@ -376,6 +376,16 @@ type ShellHandler struct {
 	// TestViewerCannotResizeWhileControlAttached.
 	ViewOnly bool
 
+	// RawPTY starts the PTY in raw mode, for a command that puts its
+	// terminal in raw mode itself, such as tmux's attach client. In the
+	// default cooked mode a ^C, ^Z, ^\ or ^D that arrives before the
+	// command has done so is the line discipline's signal or end of file
+	// to the command, not input: an attachment that received one in its
+	// first moments ended. In raw mode the byte waits in the PTY until
+	// the command reads it. Ignored for ConPTY, which has no line
+	// discipline.
+	RawPTY bool
+
 	// AcquireSlot, if non-nil, replaces the process-wide MaxConcurrent
 	// gate with a caller-owned admission policy (bitbang share: one
 	// controller slot, N viewer slots). Return a non-nil release func
@@ -729,6 +739,14 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 			h.sendShellError(s, "pty resize failed: "+err.Error())
 			return nil
 		}
+		if h.RawPTY {
+			if err := makeRaw(terminal); err != nil {
+				_ = terminal.Close()
+				h.mu.Unlock()
+				h.sendShellError(s, "pty raw mode failed: "+err.Error())
+				return nil
+			}
+		}
 		ptyCmd := terminal.Command(argv[0], argv[1:]...)
 		ptyCmd.Env = cmd.Env
 		ptyCmd.Dir = cmd.Dir
@@ -901,6 +919,17 @@ func (h *ShellHandler) pumpReader(s Stream, r io.Reader, tag byte, cancelled <-c
 			return
 		}
 	}
+}
+
+// makeRaw puts a Unix PTY's terminal side in raw mode (RawPTY). A ConPTY
+// has no line discipline and is left as it is.
+func makeRaw(p ptylib.Pty) error {
+	u, ok := p.(ptylib.UnixPty)
+	if !ok {
+		return nil
+	}
+	_, err := term.MakeRaw(int(u.Slave().Fd()))
+	return err
 }
 
 // OnDAT processes inbound DAT frames. The first byte selects the

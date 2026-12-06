@@ -71,6 +71,12 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	if typ.WantsCopies() || view.WantsCopies() {
 		t.Errorf("SECURE: a guest attachment takes copies (typist %v, viewer %v)", typ.WantsCopies(), view.WantsCopies())
 	}
+	// The SYN reply's "copy" (CarriesCopies): true for the owner, whose
+	// attachment the engine can carry copies to; false for a guest's, which
+	// never carries them (#193's harness).
+	if !own.CarriesCopies() || typ.CarriesCopies() || view.CarriesCopies() {
+		t.Errorf("copy in the SYN reply: owner %v, typist %v, viewer %v; want true, false, false", own.CarriesCopies(), typ.CarriesCopies(), view.CarriesCopies())
+	}
 	// The pane prints while the watch reads it, then a quiet spell closes it.
 	if _, err := own.Write([]byte("echo first-$((40+2))\r")); err != nil {
 		t.Fatal(err)

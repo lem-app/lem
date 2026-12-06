@@ -39,6 +39,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // ErrRevoked is returned by Run when the control plane closed the session
@@ -87,6 +88,7 @@ type hooks struct {
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
 	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
 	noViewFilter                bool                       // a view stream without layer 3 (S-06: each layer alone)
+	beforeServe                 func()                     // between a session's handshake and its serving
 }
 
 // Engine is one running engine.
@@ -99,6 +101,9 @@ type Engine struct {
 	enr   devstate.Enrollment // current: continuity token and anchors rotate
 	ctrl  *ctrl               // the authenticated control session, nil between sessions
 	conns map[string]*hostConn
+	// closedKept is the connection.closed reports made while no session
+	// served, for the next one (sendClosed).
+	closedKept []*wire.ConnectionClosed
 
 	policyGen atomic.Uint64 // bumped on every persisted policy change
 	opsCtx    context.Context
@@ -274,6 +279,43 @@ func (a *Engine) send(msg any) {
 	if err := c.send(msg); err != nil {
 		a.logf("control: send %T: %v", msg, err)
 	}
+}
+
+// maxClosedKept bounds the connection.closed reports kept for the next
+// control session.
+const maxClosedKept = 256
+
+// sendClosed reports that an established connection ended. The control
+// plane keeps a machine's connections across its control sessions (it
+// takes a report for any connection it assigned to the machine), so a
+// report made while no session serves, or lost with a session that
+// ended, is kept, up to maxClosedKept, and sent once the next one serves
+// (serve). Without it the control plane kept the connection until its
+// lease lapsed (review of #198, L2). A report it no longer needs, for a
+// connection it forgot, it ignores.
+func (a *Engine) sendClosed(m *wire.ConnectionClosed) {
+	a.mu.Lock()
+	c := a.ctrl
+	if c == nil {
+		a.keepClosedLocked(m)
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	if err := c.send(m); err != nil {
+		a.logf("control: send %T: %v", m, err)
+		a.mu.Lock()
+		a.keepClosedLocked(m)
+		a.mu.Unlock()
+	}
+}
+
+func (a *Engine) keepClosedLocked(m *wire.ConnectionClosed) {
+	if len(a.closedKept) >= maxClosedKept {
+		a.logf("control: connection.closed for %s not kept: %d already wait for a session", m.CID, maxClosedKept)
+		return
+	}
+	a.closedKept = append(a.closedKept, m)
 }
 
 // sharesOf is the verifier's share list: the resource side's, if it has

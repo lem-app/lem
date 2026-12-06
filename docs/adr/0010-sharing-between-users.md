@@ -932,7 +932,21 @@ readings, the code takes the stricter one; each is listed here.
    status line through styles (`#[...]`), so with neither `#` nor `%` nothing applies in any
    version; control characters, bidi and other format characters (Unicode Cf) and line
    separators go too. A name is cut at 40 characters. Lines are coalesced per terminal: at most
-   one every 2 s, naming up to three events and counting the rest.
+   one every 2 s. *2026-12-05:* a line is about people, not attachments (one guest may hold two, a
+   typist may also view, and two guests may show the same name): what it says of a guest is
+   derived from that guest's live attachments, by subject, against what the last line showed.
+   `joined (viewing)` when they appear; `joined (can type)` when they hold a can-type attachment
+   after holding none, a viewer included; `now viewing` when they lose their last can-type
+   attachment but still view (also after a `joined (can type)` in the same line, for one who
+   could type only between two lines); `left` only when their last attachment closes, also for
+   one who came and went between two lines, and `left (could type)` for one not shown able to
+   type who held a can-type attachment since the last line. So the owner is never left believing
+   that someone who can type cannot, nor that someone present has left. tmux cuts a line at the
+   client's width, so the line puts every can-type join first (two departures with 40-character
+   names alone take more than 80 columns, and a hidden can-type join is the dangerous direction),
+   then departures, at most two named and the rest counted (`3 more left`), the copy-pause
+   notice, viewers while there is room for three entries, and last the counts (`2 more
+   viewing`); nothing is dropped.
    A name with no letter or digit, which would show as `""`, is `Someone`, as is no name. tmux
    3.2a (Ubuntu 22.04) parses `display-message -c` as a flag with no client; on its usage error
    the line goes once to the session, to the client tmux picks.
