@@ -97,12 +97,24 @@ func TestHistory(t *testing.T) {
 	}
 	esc := escapes(h.Text)
 	t.Logf("escapes: %v", esc)
-	for k := range esc {
-		// tmux 3.4 and later keep a hyperlink (OSC 8) per cell; the frame
-		// renders SGR only and drops the rest.
-		if k != "sgr" && !strings.HasPrefix(k, `"]8;`) {
+	osc8, st := 0, 0
+	for k, n := range esc {
+		// tmux 3.4 and later keep a hyperlink (OSC 8) per cell and end each
+		// with ST (ESC \), no more ST than OSC 8; the frame renders SGR only
+		// and drops the rest. (Seen on 3.4 to 3.8 when the Go workflow's
+		// tmux 3.8 job first ran this; CI's 3.3a has no hyperlinks.)
+		switch {
+		case k == "sgr":
+		case strings.HasPrefix(k, `"]8;`):
+			osc8 += n
+		case strings.HasPrefix(k, `"\\`):
+			st += n
+		default:
 			t.Fatalf("SECURE: the history carries an escape the program wrote: %s", k)
 		}
+	}
+	if st > osc8 {
+		t.Fatalf("SECURE: %d ST, %d OSC 8", st, osc8)
 	}
 	// (The command line itself, echoed by the shell, names them as text.)
 	if strings.Contains(text, "\x1b]52") || strings.Contains(text, "\x1b]0;") {

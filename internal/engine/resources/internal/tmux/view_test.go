@@ -17,7 +17,9 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,7 +141,7 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	s.Must(t, "bind-key", "-T", "lemtest", "x", "copy-mode")
 	s.Must(t, "bind-key", "-T", "lemtest", "y", "send-keys", "-X", "cancel")
 	_, err := p.Attach(context.Background(), id, provider.AttachView)
-	if p.viewerCopyMode(context.Background()) {
+	if serverCopyMode(t, s) {
 		if resource.CodeOf(err) != resource.ErrUnavailable {
 			t.Errorf("SECURE: view attach with copy-mode bound in a table of the user's: %v", err)
 		}
@@ -168,7 +170,7 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 // any of them is prefix d's, alone. 3.6a and later click the status line
 // with switch-client -t =, 3.8 binds prefix g to switch-client -T move
 // (viewerHarmless). On 3.7a and 3.8 copy-mode and send-keys are read-only
-// commands (viewerCopyMode): there every binding refused for them is one
+// commands (viewerAudit): there every binding refused for them is one
 // viewerCopyKeys rewraps, in one of viewerCopyTables, and nothing else is.
 func TestViewerUnsafeStockBindings(t *testing.T) {
 	files, err := filepath.Glob("testdata/list-keys-*.txt")
@@ -181,18 +183,20 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 			t.Fatal(err)
 		}
 		v := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "list-keys-"), ".txt")
-		copyMode := viewerCopyModeVersion("tmux " + v)
+		ro := auditedReadOnly(t, v)
+		copyMode := ro["copy-mode"] || ro["send-keys"]
 		if want := v == "3.7a" || v == "3.8"; copyMode != want {
 			t.Errorf("%s: copy mode for read-only clients %v", v, copyMode)
 		}
-		if bad := viewerUnsafe(string(b), false); bad != "" {
+		// As a tmux before 3.7 reads them, none is refused.
+		if bad := viewerUnsafe(string(b), auditedReadOnly(t, "3.6a")); bad != "" {
 			t.Errorf("%s: a stock binding is refused: %q", f, bad)
 		}
 		// With copy mode: what is refused is only what viewerCopyKeys
 		// rebinds.
 		rest, wrapped := string(b), 0
 		for {
-			bad := viewerUnsafe(rest, copyMode)
+			bad := viewerUnsafe(rest, ro)
 			if bad == "" {
 				break
 			}
@@ -220,7 +224,7 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 			"bind-key    -T prefix       g                    switch-client -T move -r",
 			"bind-key    -T x            g                    switch-client -T move",
 		} {
-			if viewerUnsafe(string(b)+extra+"\n", copyMode) == "" {
+			if viewerUnsafe(string(b)+extra+"\n", ro) == "" {
 				t.Errorf("SECURE: %s with %q: not refused", f, extra)
 			}
 		}
@@ -228,25 +232,41 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 }
 
 // viewerCopyRebind wraps a binding that runs copy-mode or send-keys as a
-// command of its own, keeps its repeat flag, escapes a key that ends in ;
-// and leaves what it cannot pass back as it was printed.
+// command of its own, keeps its repeat flag and note, escapes a key that
+// ends in ; and leaves what it cannot pass back as it was printed: a \;
+// that may be an argument (send-keys \; types a semicolon) rather than a
+// separator included (review of #199, L2).
 func TestViewerCopyRebind(t *testing.T) {
+	commands := map[string]bool{}
+	for _, c := range []string{"copy-mode", "send-keys", "send", "select-pane", "selectp", "if-shell", "display-menu", "switch-client"} {
+		commands[c] = true
+	}
 	for line, want := range map[string][]string{
-		"0 [ copy-mode":                                     {"bind-key", "-T", "t", "[", "if-shell", "-F", "1", "copy-mode "},
-		"1 Up send-keys -X cursor-up":                       {"bind-key", "-r", "-T", "t", "Up", "if-shell", "-F", "1", "send-keys -X cursor-up"},
-		"0 ; send-keys -X jump-again":                       {"bind-key", "-T", "t", `\;`, "if-shell", "-F", "1", "send-keys -X jump-again"},
-		"0 M-; send -X jump-again":                          {"bind-key", "-T", "t", `M-\;`, "if-shell", "-F", "1", "send -X jump-again"},
-		`0 MouseDown1Pane select-pane -t = \; send-keys -M`: {"bind-key", "-T", "t", "MouseDown1Pane", "if-shell", "-F", "1", "select-pane -t = ; send-keys -M"},
-		`0 x send-keys "a \; b" \; copy-mode`:               nil, // a \; that may be quoted
-		"0 x send-keys \\;":                                 nil, // ends in ;
-		"0 x if-shell -F 1 { copy-mode }":                   nil, // nested: not the binding's
-		`0 x display-menu -T "send-keys" x`:                 nil,
-		"0 x select-pane":                                   nil,
-		"0 x":                                               nil,
-		"2 x copy-mode":                                     nil,
-		"":                                                  nil,
+		"0  [ copy-mode":                                     {"bind-key", "-T", "t", "[", "if-shell", "-F", "1", "copy-mode "},
+		`0 Enter\ copy\ mode [ copy-mode`:                    {"bind-key", "-N", "Enter copy mode", "-T", "t", "[", "if-shell", "-F", "1", "copy-mode "},
+		`0 a\\b\"c\;\ d PPage copy-mode -u`:                  {"bind-key", "-N", `a\b"c; d`, "-T", "t", "PPage", "if-shell", "-F", "1", "copy-mode -u"},
+		"1  Up send-keys -X cursor-up":                       {"bind-key", "-r", "-T", "t", "Up", "if-shell", "-F", "1", "send-keys -X cursor-up"},
+		"0  ; send-keys -X jump-again":                       {"bind-key", "-T", "t", `\;`, "if-shell", "-F", "1", "send-keys -X jump-again"},
+		"0  M-; send -X jump-again":                          {"bind-key", "-T", "t", `M-\;`, "if-shell", "-F", "1", "send -X jump-again"},
+		`0  MouseDown1Pane select-pane -t = \; send-keys -M`: {"bind-key", "-T", "t", "MouseDown1Pane", "if-shell", "-F", "1", "select-pane -t = ; send-keys -M"},
+		`0  x send-keys -X a  \;  copy-mode`:                 {"bind-key", "-T", "t", "x", "if-shell", "-F", "1", "send-keys -X a  ;  copy-mode"},
+		`0  x send-keys "a \; b" \; copy-mode`:               nil, // a \; that may be quoted
+		`0  x send-keys \;`:                                  nil, // ends in ;
+		`0  x send-keys \; Enter`:                            nil, // a ; key, not a separator
+		`0  x send-keys \; \; copy-mode`:                     nil, // two in a row
+		`0  x send-keys a \; nosuchcommand`:                  nil,
+		`0  x send-keys a \;\; copy-mode`:                    nil,
+		"0  x if-shell -F 1 { copy-mode }":                   nil, // nested: not the binding's
+		`0  x display-menu -T "send-keys" x`:                 nil,
+		"0  x select-pane":                                   nil,
+		"0  x nosuchcommand copy-mode":                       nil,
+		"0  x":                                               nil,
+		"0 x copy-mode":                                      nil, // no note field
+		`0 a\`:                                               nil,
+		"2  x copy-mode":                                     nil,
+		"":                                                   nil,
 	} {
-		got, ok := viewerCopyRebind("t", line)
+		got, ok := viewerCopyRebind("t", line, commands)
 		if ok != (want != nil) || !slices.Equal(got, want) {
 			t.Errorf("%q: %q %v, want %q", line, got, ok, want)
 		}
@@ -282,7 +302,11 @@ func TestViewerCopyKeys(t *testing.T) {
 	id := newID()
 	create(t, p, id)
 	sess := "=" + SessionName(id)
-	s.Must(t, viewerKeys...) // rebound on every tmux
+	notes := s.Must(t, "list-keys", "-N") // the prefix ? list, before any rebind
+	s.Must(t, viewerKeys...)              // rebound on every tmux
+	if got := s.Must(t, "list-keys", "-N"); got != notes {
+		t.Errorf("viewerKeys lost a note:\n%s\nwas\n%s", got, notes)
+	}
 	before := map[string][]string{}
 	for _, table := range viewerCopyTables {
 		before[table] = tableBindings(t, s, table)
@@ -290,7 +314,11 @@ func TestViewerCopyKeys(t *testing.T) {
 	if _, err := p.Attach(context.Background(), id, provider.AttachView); err != nil {
 		t.Fatalf("view attach: %v", err)
 	}
-	copyMode := p.viewerCopyMode(context.Background())
+	if got := s.Must(t, "list-keys", "-N"); got != notes {
+		t.Errorf("the rebinds lost a note (review of #199, L1):\n%s\nwas\n%s", got, notes)
+	}
+	ro := serverReadOnly(t, s)
+	copyMode := ro["copy-mode"] || ro["send-keys"]
 	t.Logf("%s: copy mode for read-only clients %v", strings.TrimSpace(s.Must(t, "display-message", "-p", "#{version}")), copyMode)
 	for _, table := range viewerCopyTables {
 		after := tableBindings(t, s, table)
@@ -305,7 +333,7 @@ func TestViewerCopyKeys(t *testing.T) {
 					t.Errorf("%s rebound on a tmux without copy mode for viewers: %q", table, l)
 				}
 			}
-			if bad := viewerUnsafe(l, copyMode); bad != "" && !viewerHarmless[l] {
+			if bad := viewerUnsafe(l, ro); bad != "" && !viewerHarmless[l] {
 				t.Errorf("SECURE: still runnable by a viewer: %q", l)
 			}
 		}
@@ -417,8 +445,12 @@ func TestViewerUnsafe(t *testing.T) {
 		`not a binding`: true,
 		``:              false,
 	} {
-		if got := viewerUnsafe(line, false) != ""; got != bad {
-			t.Errorf("SECURE: %s: unsafe %v", line, got)
+		// (send-keys here stands for a command no read-only client runs:
+		// so it is before 3.7, below.)
+		for _, v := range []string{"3.2a", "3.6a"} {
+			if got := viewerUnsafe(line, auditedReadOnly(t, v)) != ""; got != bad {
+				t.Errorf("SECURE: %s: %s: unsafe %v", v, line, got)
+			}
 		}
 	}
 	// copy-mode and send-keys are refused only where a read-only client
@@ -437,10 +469,10 @@ func TestViewerUnsafe(t *testing.T) {
 		`bind-key    -T copy-mode    q                    if-shell -F 1 "send-keys -X cancel"`:             false,
 		`bind-key    -T root         WheelUpPane          if-shell -F 1 { send-keys -M } { copy-mode -e }`: false,
 	} {
-		if got := viewerUnsafe(line, true) != ""; got != bad {
+		if got := viewerUnsafe(line, auditedReadOnly(t, "3.7")) != ""; got != bad {
 			t.Errorf("SECURE: %s: unsafe %v with copy mode", line, got)
 		}
-		if viewerUnsafe(line, false) != "" {
+		if viewerUnsafe(line, auditedReadOnly(t, "3.6b")) != "" {
 			t.Errorf("%s: refused where copy mode is not the viewer's", line)
 		}
 	}
@@ -457,26 +489,251 @@ func TestViewerUnsafe(t *testing.T) {
 		`bind-key -r -T prefix       g                    switch-client -T move`:  true,
 		`bind-key    -T prefix       g                    switchc -T move`:        true,
 	} {
-		for _, copyMode := range []bool{false, true} {
-			if got := viewerUnsafe(line, copyMode) != ""; got != bad {
-				t.Errorf("SECURE: %s: unsafe %v", line, got)
+		for _, v := range []string{"3.6a", "3.8"} {
+			if got := viewerUnsafe(line, auditedReadOnly(t, v)) != ""; got != bad {
+				t.Errorf("SECURE: %s: %s: unsafe %v", v, line, got)
 			}
 		}
 	}
 }
 
-// The versions whose read-only clients may use copy mode: 3.7 and later,
-// and any tmux whose version cannot be read.
-func TestViewerCopyModeVersion(t *testing.T) {
-	for v, want := range map[string]bool{
-		"tmux 3.2a": false, "tmux 3.5a": false, "tmux 3.6": false, "tmux 3.6b": false,
-		"tmux 3.7": true, "tmux 3.7a": true, "tmux 3.8": true, "tmux 4.0": true,
-		"tmux next-3.9": true, "tmux master": true, "": true,
-	} {
-		if got := viewerCopyModeVersion(v); got != want {
-			t.Errorf("%q: %v", v, got)
+// auditedReadOnly is viewerAudit's read-only set for release v.
+func auditedReadOnly(t *testing.T, v string) map[string]bool {
+	t.Helper()
+	ro, why := viewerAudited(v)
+	if why != "" {
+		t.Fatalf("%s: %s", v, why)
+	}
+	return ro
+}
+
+// serverReadOnly is the read-only set of the test's tmux server, by the
+// server's own version.
+func serverReadOnly(t *testing.T, s *tmuxtest.Server) map[string]bool {
+	t.Helper()
+	return auditedReadOnly(t, strings.TrimSpace(s.Must(t, "display-message", "-p", "#{version}")))
+}
+
+func serverCopyMode(t *testing.T, s *tmuxtest.Server) bool {
+	t.Helper()
+	ro := serverReadOnly(t, s)
+	return ro["copy-mode"] || ro["send-keys"]
+}
+
+// The audit table: releases, oldest first; every command in a set is one
+// the guard refuses (by name and by alias), detach-client with an
+// argument; copy-mode and send-keys from 3.7 exactly. A version not in it
+// is refused, newer ones with "update Lem" (review of #199, M2).
+func TestViewerAudited(t *testing.T) {
+	for i, a := range viewerAudit {
+		if !releaseRe.MatchString(a.version) {
+			t.Errorf("%q is not a release", a.version)
+		}
+		if i > 0 && !releaseLess(viewerAudit[i-1].version, a.version) {
+			t.Errorf("%s after %s", a.version, viewerAudit[i-1].version)
+		}
+		if !slices.IsSorted(a.readOnly) {
+			t.Errorf("%s: not sorted: %q", a.version, a.readOnly)
+		}
+		ro := auditedReadOnly(t, a.version)
+		for _, c := range a.readOnly {
+			if !viewerCommandUnsafe(c, []string{"-x"}, ro) {
+				t.Errorf("SECURE: %s: %s is read-only and not refused", a.version, c)
+			}
+		}
+		for alias, c := range tmuxAliases {
+			if ro[c] && !viewerCommandUnsafe(alias, []string{"-x"}, ro) {
+				t.Errorf("SECURE: %s: alias %s of %s not refused", a.version, alias, c)
+			}
+		}
+		if want := !releaseLess(a.version, "3.7"); ro["copy-mode"] != want || ro["send-keys"] != want {
+			t.Errorf("%s: copy-mode %v, send-keys %v", a.version, ro["copy-mode"], ro["send-keys"])
 		}
 	}
+	for _, v := range []string{"3.2", "3.3a", "3.6b", "3.7c", "3.8", " 3.8\n"} {
+		if _, why := viewerAudited(v); why != "" {
+			t.Errorf("%q: %s", v, why)
+		}
+	}
+	for v, newer := range map[string]bool{
+		"3.8a": true, "3.9": true, "3.10": true, "4.0": true,
+		"next-3.9": false, "master": false, "openbsd-7.5": false, "3.8-rc": false,
+		"3.2b": false, "3.1c": false, "": false,
+	} {
+		ro, why := viewerAudited(v)
+		if ro != nil || why == "" {
+			t.Errorf("SECURE: %q: served", v)
+			continue
+		}
+		if got := strings.Contains(why, "newer than Lem has checked"); got != newer {
+			t.Errorf("%q: %s", v, why)
+		}
+		if !strings.Contains(why, "update Lem") {
+			t.Errorf("%q: %s", v, why)
+		}
+	}
+	if !releaseLess("3.9", "3.10") || releaseLess("3.10", "3.9") || !releaseLess("3.7c", "3.8") || releaseLess("3.8", "3.8") {
+		t.Error("releaseLess")
+	}
+}
+
+// versionRunner reports a tmux -V (the binary on PATH) and, if server is
+// set, a server #{version}, each as told; the rest goes to the server.
+type versionRunner struct {
+	Runner
+	client string
+	server *string
+}
+
+func (r versionRunner) Version(context.Context) (string, error) { return "tmux " + r.client, nil }
+
+func (r versionRunner) Run(ctx context.Context, args ...string) (string, error) {
+	if r.server != nil && len(args) == 3 && args[0] == "display-message" && args[2] == "#{version}" {
+		return *r.server + "\n", nil
+	}
+	return r.Runner.Run(ctx, args...)
+}
+
+// The guard goes by the tmux server's own version, read at each attach and
+// each check, never by tmux -V of the binary on PATH (review of #199, M1):
+// a tmux upgraded under a running engine starts a newer server.
+func TestViewerServerVersion(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	id := newID()
+	create(t, p, id)
+	ctx := context.Background()
+	copyMode := serverCopyMode(t, s)
+	// The binary on PATH says the opposite of the server.
+	lie := "3.8"
+	if copyMode {
+		lie = "3.6a"
+	}
+	p.rec.Runner = versionRunner{Runner: p.rec.Runner, client: lie}
+	p.mu.Lock()
+	p.version = ""
+	p.mu.Unlock()
+	s.Must(t, "bind-key", "-T", "lemtest", "x", "copy-mode")
+	_, err := p.Attach(ctx, id, provider.AttachView)
+	if copyMode {
+		if resource.CodeOf(err) != resource.ErrUnavailable {
+			t.Errorf("SECURE: a 3.7+ server, tmux -V %s: view attach with copy-mode bound: %v", lie, err)
+		}
+		if got := keyCommand(t, s, "prefix", "["); !strings.HasPrefix(got, "if-shell") {
+			t.Errorf("SECURE: a 3.7+ server, tmux -V %s: prefix [ not rewrapped: %q", lie, got)
+		}
+	} else if err != nil {
+		t.Errorf("a server before 3.7, tmux -V %s: %v", lie, err)
+	}
+	s.Must(t, "unbind-key", "-T", "lemtest", "x")
+	if _, err := p.Attach(ctx, id, provider.AttachView); err != nil {
+		t.Fatalf("view attach: %v", err)
+	}
+
+	// The server is replaced mid-share: each check reads it again. One
+	// not in viewerAudit is refused, with the reason logged once.
+	real := strings.TrimSpace(s.Must(t, "display-message", "-p", "#{version}"))
+	server := real
+	p.rec.Runner = versionRunner{Runner: p.rec.Runner, client: lie, server: &server}
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	if err := p.CheckViewers(ctx); err != nil {
+		t.Fatalf("check on %s: %v", real, err)
+	}
+	for _, v := range []string{"3.9", "3.9", "next-3.9"} {
+		server = v
+		err := p.CheckViewers(ctx)
+		var re *resource.Error
+		if !errors.As(err, &re) || re.Code != resource.ErrUnavailable || !strings.Contains(re.Detail, "update Lem") {
+			t.Errorf("SECURE: check on tmux %s: %v", v, err)
+		}
+		if _, err := p.Attach(ctx, id, provider.AttachView); resource.CodeOf(err) != resource.ErrUnavailable {
+			t.Errorf("SECURE: view attach on tmux %s: %v", v, err)
+		}
+	}
+	if n := strings.Count(logged.String(), "view attachments refused: tmux 3.9 is newer than Lem has checked"); n != 1 {
+		t.Errorf("logged %d times:\n%s", n, logged.String())
+	}
+	if !strings.Contains(logged.String(), `tmux version "next-3.9" is not one Lem has checked`) {
+		t.Errorf("not logged:\n%s", logged.String())
+	}
+	server = real
+	if err := p.CheckViewers(ctx); err != nil {
+		t.Fatalf("check on %s again: %v", real, err)
+	}
+}
+
+// The tmux canary (.github/workflows/tmux-canary.yml, scripts/tmux-canary.sh)
+// runs this with LEM_TMUX_READONLY naming docker/tmux-canary.Dockerfile's
+// readonly.txt: CMD_READONLY of every tmux release from 3.2 and of master,
+// read from their source. It fails when a release is not in viewerAudit or
+// differs from it, when master differs from the newest, or when an alias
+// is not in tmuxAliases. Elsewhere it is skipped.
+func TestViewerAuditCanary(t *testing.T) {
+	path := os.Getenv("LEM_TMUX_READONLY")
+	if path == "" {
+		t.Skip("LEM_TMUX_READONLY not set (the tmux canary sets it)")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest string
+	sets := map[string][]string{}
+	var releases []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 2 && f[0] == "latest":
+			latest = f[1]
+		case len(f) == 2 && f[0] == "release":
+			releases = append(releases, f[1])
+		case len(f) == 3:
+			sets[f[0]] = append(sets[f[0]], f[1])
+			if f[2] != "-" && tmuxAliases[f[2]] != f[1] {
+				t.Errorf("%s: alias %s of %s is not in tmuxAliases (viewaudit.go)", f[0], f[2], f[1])
+			}
+		default:
+			t.Fatalf("readonly.txt: %q", line)
+		}
+	}
+	if latest == "" || len(releases) < len(viewerAudit) || len(sets["master"]) == 0 {
+		t.Fatalf("readonly.txt: latest %q, %d releases, master %q", latest, len(releases), sets["master"])
+	}
+	audited := map[string][]string{}
+	for _, a := range viewerAudit {
+		audited[a.version] = a.readOnly
+	}
+	what := "read its CMD_READONLY commands (cmd-*.c), how a read-only client's keys and mouse reach a binding " +
+		"(server_client_key_callback, key_bindings_dispatch) and its default bindings (list-keys), then add it to " +
+		"viewerAudit (internal/engine/resources/internal/tmux/viewaudit.go), testdata/list-keys-<v>.txt and ADR-0010 §16 item 7"
+	if _, ok := audited[latest]; !ok {
+		t.Errorf("tmux %s is released and Lem refuses view attachments on it until it is audited: %s", latest, what)
+	}
+	for _, v := range releases {
+		got := sets[v]
+		slices.Sort(got)
+		want, ok := audited[v]
+		switch {
+		case !ok:
+			t.Errorf("tmux %s (CMD_READONLY %q) is not in viewerAudit: %s", v, got, what)
+		case !slices.Equal(got, want):
+			t.Errorf("SECURE: tmux %s: CMD_READONLY %q, viewerAudit says %q: correct viewerAudit, and audit the difference", v, got, want)
+		}
+	}
+	for v := range audited {
+		if !slices.Contains(releases, v) {
+			t.Errorf("viewerAudit has %s, which tmux has not released", v)
+		}
+	}
+	newest := viewerAudit[len(viewerAudit)-1]
+	m := sets["master"]
+	slices.Sort(m)
+	if !slices.Equal(m, newest.readOnly) {
+		t.Errorf("tmux master: CMD_READONLY %q, %s's %q: the next release will differ; audit the change before it ships", m, newest.version, newest.readOnly)
+	}
+	t.Logf("latest %s; %d releases checked; master %q", latest, len(releases), sets["master"])
 }
 
 // The join line: display-message on each client of the session, its text

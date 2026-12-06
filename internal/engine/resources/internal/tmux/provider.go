@@ -80,6 +80,8 @@ type Provider struct {
 	mu       sync.Mutex
 	seenDead map[string]bool // panes dead at the last Observe (Classify)
 	version  string          // tmux -V, once read
+	// viewRefusal is the last unaudited-version refusal logged (viewerReadOnly).
+	viewRefusal string
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
@@ -489,33 +491,69 @@ func parseViewSize(out string) (uint16, uint16, bool) {
 // whole Lem tmux server, the owner's clients included. units/tmux.conf is
 // left as it was, so that an update asks for no terminal server restart:
 // the rebind is applied here, before every view attachment.
+// Each keeps its default note (-N; list-keys -N, the prefix ? list),
+// the same in 3.2a to 3.8.
 var viewerKeys = []string{
-	"bind-key", "-T", "prefix", "(", "if-shell", "-F", "1", "switch-client -p", ";",
-	"bind-key", "-T", "prefix", ")", "if-shell", "-F", "1", "switch-client -n", ";",
-	"bind-key", "-T", "prefix", "L", "if-shell", "-F", "1", "switch-client -l",
+	"bind-key", "-N", "Switch to previous client", "-T", "prefix", "(", "if-shell", "-F", "1", "switch-client -p", ";",
+	"bind-key", "-N", "Switch to next client", "-T", "prefix", ")", "if-shell", "-F", "1", "switch-client -n", ";",
+	"bind-key", "-N", "Switch to the last client", "-T", "prefix", "L", "if-shell", "-F", "1", "switch-client -l",
 }
 
-// hardenViewers applies viewerKeys (and, on a tmux whose read-only
-// clients may use copy mode, viewerCopyKeys) and then refuses
-// (unavailable) if any binding in any key table still runs a command
-// viewerUnsafe names: a binding added at run time, say. Two tmux calls per
-// view attachment, and up to five more on tmux 3.7 and later.
+// hardenViewers reads the server's version (viewerReadOnly: a tmux not
+// in viewerAudit gets no view attachment), applies viewerKeys (and, on a
+// tmux whose read-only clients may use copy mode, viewerCopyKeys) and then
+// refuses (unavailable) if any binding in any key table still runs a
+// command viewerUnsafe names: a binding added at run time, say. Three tmux
+// calls per view attachment, and up to seven more on tmux 3.7 and later.
 func (p *Provider) hardenViewers(ctx context.Context) error {
-	fail := func(err error) error {
-		if Unreachable(err) {
-			return unavailable(err)
-		}
-		return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", err.Error())
+	ro, err := p.viewerReadOnly(ctx)
+	if err != nil {
+		return err
 	}
 	if _, err := p.cfg.Runner.Run(ctx, viewerKeys...); err != nil {
-		return fail(err)
+		return viewerFail(err)
 	}
-	if p.viewerCopyMode(ctx) {
+	if ro["copy-mode"] || ro["send-keys"] {
 		if err := p.viewerCopyKeys(ctx); err != nil {
-			return fail(err)
+			return viewerFail(err)
 		}
 	}
-	return p.CheckViewers(ctx)
+	return p.checkViewers(ctx, ro)
+}
+
+func viewerFail(err error) error {
+	if Unreachable(err) {
+		return unavailable(err)
+	}
+	return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", err.Error())
+}
+
+// viewerReadOnly reads the tmux server's own version (#{version}), each
+// time: the tmux binary on PATH (tmux -V, which Capabilities keeps) may
+// have been upgraded since the server started, and the server may be
+// restarted from a newer one at any time (it exits with its last
+// terminal); the engine's check every few seconds (CheckViewers) then
+// reads the new one. It returns the server's CMD_READONLY commands
+// (viewerAudit), or, for a version not in that table (newer, a build from
+// master, one it cannot read), refuses: the reason, which says what to do,
+// is logged once per version and kept in the error's detail.
+func (p *Provider) viewerReadOnly(ctx context.Context) (map[string]bool, error) {
+	out, err := p.cfg.Runner.Run(ctx, "display-message", "-p", "#{version}")
+	if err != nil {
+		return nil, viewerFail(err)
+	}
+	ro, why := viewerAudited(out)
+	if why == "" {
+		return ro, nil
+	}
+	p.mu.Lock()
+	logIt := p.viewRefusal != why
+	p.viewRefusal = why
+	p.mu.Unlock()
+	if logIt {
+		log.Printf("tmux: view attachments refused: %s", why)
+	}
+	return nil, resource.Errorf(resource.ErrUnavailable, "view attachment not possible", why)
 }
 
 // viewerCopyTables are the key tables whose default bindings run
@@ -534,6 +572,14 @@ var viewerCopyTables = []string{"prefix", "root", "copy-mode", "copy-mode-vi"}
 // binding it cannot pass back unchanged is left; CheckViewers then refuses
 // the view attachment.
 func (p *Provider) viewerCopyKeys(ctx context.Context) error {
+	names, err := p.cfg.Runner.Run(ctx, "list-commands", "-F", "#{command_list_name} #{command_list_alias}")
+	if err != nil {
+		return err
+	}
+	commands := map[string]bool{}
+	for _, w := range strings.Fields(names) {
+		commands[w] = true
+	}
 	var batch []string
 	flush := func() error {
 		if len(batch) == 0 {
@@ -545,7 +591,7 @@ func (p *Provider) viewerCopyKeys(ctx context.Context) error {
 	}
 	size := 0
 	for _, table := range viewerCopyTables {
-		out, err := p.cfg.Runner.Run(ctx, "list-keys", "-T", table, "-F", "#{key_repeat} #{key_string} #{key_command}")
+		out, err := p.cfg.Runner.Run(ctx, "list-keys", "-T", table, "-F", viewerCopyFormat)
 		if err != nil {
 			if stderrIs(err, "table "+table+" doesn't exist") {
 				continue // no binding in that table
@@ -553,7 +599,7 @@ func (p *Provider) viewerCopyKeys(ctx context.Context) error {
 			return err
 		}
 		for _, line := range strings.Split(out, "\n") {
-			bind, ok := viewerCopyRebind(table, line)
+			bind, ok := viewerCopyRebind(table, line, commands)
 			if !ok {
 				continue
 			}
@@ -579,21 +625,36 @@ func (p *Provider) viewerCopyKeys(ctx context.Context) error {
 	return flush()
 }
 
+// viewerCopyFormat is viewerCopyKeys' list-keys -F line: repeat, note,
+// key, command. The note is shell-quoted (q:), so it has no blank but an
+// escaped one; key_string is a key's name, with no blank.
+const viewerCopyFormat = "#{key_repeat} #{q:key_note} #{key_string} #{key_command}"
+
 // viewerCopyRebind is the bind-key that wraps one line of viewerCopyKeys'
-// list-keys -F ("repeat key command") through if-shell -F 1, if that
-// binding runs copy-mode or send-keys as a command of its own.
+// list-keys -F (viewerCopyFormat) through if-shell -F 1, with the same
+// note, if that binding runs copy-mode or send-keys as a command of its
+// own; commands are the server's command names and aliases.
 //
 // list-keys prints a binding's commands apart by \; (as a configuration
 // file reads them), and if-shell reads its argument as a command line in
 // which the separator is ; alone, so each \; that is a word of its own,
-// outside quotes and { } (bareWords), becomes ;. A line with a \; that
-// may be inside quotes, or whose command ends in ; (an argument ending in
-// ; is a separator to tmux), is left as it is. A one-word command gets a
-// trailing blank, so that tmux prints it quoted, never as a bare word that
-// viewerUnsafe would read as a command of the binding.
-func viewerCopyRebind(table, line string) ([]string, bool) {
+// outside quotes and { } (bareWords), becomes ;. But list-keys prints an
+// argument that is ; alone (send-keys \; types a semicolon) the same way.
+// So a line is rewrapped only if every bare \; is followed by a command's
+// name (list-keys prints a command by its name), and none is \;\;; a line
+// with a \; that may be inside quotes, or whose command ends in ; (an
+// argument ending in ; is a separator to tmux), is left as it is too. A
+// line left is refused by CheckViewers: a view attachment fails rather
+// than a binding being rewrapped into something else. A one-word command
+// gets a trailing blank, so that tmux prints it quoted, never as a bare
+// word that viewerUnsafe would read as a command of the binding.
+func viewerCopyRebind(table, line string, commands map[string]bool) ([]string, bool) {
 	rep, rest, ok := strings.Cut(line, " ")
 	if !ok || (rep != "0" && rep != "1") {
+		return nil, false
+	}
+	note, rest, ok := cutQuoted(rest)
+	if !ok {
 		return nil, false
 	}
 	key, cmd, ok := strings.Cut(rest, " ")
@@ -601,14 +662,24 @@ func viewerCopyRebind(table, line string) ([]string, bool) {
 		return nil, false
 	}
 	words, ok := bareWords(cmd)
-	if !ok || !slices.ContainsFunc(words, isCopyCommand) {
+	if !ok || !slices.ContainsFunc(words, isCopyCommand) || !commands[words[0]] {
 		return nil, false
+	}
+	for i, w := range words {
+		if w == `\;\;` || w == `\;` && (i+1 == len(words) || !commands[words[i+1]]) {
+			return nil, false
+		}
 	}
 	sep := func(w string) bool { return w == `\;` }
 	if countFunc(strings.Fields(cmd), sep) != countFunc(words, sep) {
 		return nil, false
 	}
+	// Every \; is a bare word, none next to another (checked above), so
+	// each has a blank on both sides; check that each was replaced.
 	cmd = strings.ReplaceAll(cmd, ` \; `, " ; ")
+	if slices.ContainsFunc(strings.Fields(cmd), sep) {
+		return nil, false
+	}
 	if !strings.Contains(cmd, " ") {
 		cmd += " "
 	}
@@ -620,7 +691,32 @@ func viewerCopyRebind(table, line string) ([]string, bool) {
 	if rep == "1" {
 		argv = append(argv, "-r")
 	}
+	if note != "" {
+		argv = append(argv, "-N", note)
+	}
 	return append(argv, "-T", table, key, "if-shell", "-F", "1", cmd), true
+}
+
+// cutQuoted cuts s at its first blank that no backslash escapes and
+// returns the part before it unescaped (#{q:...}: a backslash before
+// every special character), and the rest.
+func cutQuoted(s string) (string, string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			if i+1 == len(s) {
+				return "", "", false
+			}
+			i++
+			b.WriteByte(s[i])
+		case ' ':
+			return b.String(), s[i+1:], true
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return "", "", false
 }
 
 func countFunc(s []string, f func(string) bool) int {
@@ -637,50 +733,29 @@ func isCopyCommand(w string) bool {
 	return w == "copy-mode" || w == "send-keys" || w == "send"
 }
 
-// viewerCopyMode: whether this tmux runs copy-mode and send-keys for a
-// read-only client (CMD_READONLY from 3.7: "Allow copy mode to work for
-// readonly clients"). A version it cannot read is taken to (a build from
-// source, master or next): the rebinds only cost the owner nothing.
-func (p *Provider) viewerCopyMode(ctx context.Context) bool {
-	p.mu.Lock()
-	v := p.version
-	p.mu.Unlock()
-	if v == "" {
-		var err error
-		if v, err = p.cfg.Runner.Version(ctx); err != nil {
-			return true
-		}
-		p.mu.Lock()
-		p.version = v
-		p.mu.Unlock()
-	}
-	return viewerCopyModeVersion(v)
-}
-
-func viewerCopyModeVersion(v string) bool {
-	m := versionRe.FindStringSubmatch(v)
-	if m == nil {
-		return true
-	}
-	major, _ := strconv.Atoi(m[1])
-	minor, _ := strconv.Atoi(m[2])
-	return major > 3 || major == 3 && minor >= 7
-}
-
 // CheckViewers implements provider.ViewerGuard: one list-keys, refused as
 // hardenViewers refuses. The engine runs it every few seconds while any
 // view attachment is open, so that a binding added mid-share (the owner
 // sourcing a tmux.conf whose plugin binds switch-client, say) ends the
 // view attachments instead of letting a viewer hop sessions with it.
+//
+// Each check reads the server's version again (viewerReadOnly), so a
+// server restarted from a newer tmux mid-share is checked as that one.
 func (p *Provider) CheckViewers(ctx context.Context) error {
+	ro, err := p.viewerReadOnly(ctx)
+	if err != nil {
+		return err
+	}
+	return p.checkViewers(ctx, ro)
+}
+
+// checkViewers is CheckViewers on a server whose read-only commands are ro.
+func (p *Provider) checkViewers(ctx context.Context, ro map[string]bool) error {
 	out, err := p.cfg.Runner.Run(ctx, "list-keys")
 	if err != nil {
-		if Unreachable(err) {
-			return unavailable(err)
-		}
-		return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", err.Error())
+		return viewerFail(err)
 	}
-	if bad := viewerUnsafe(out, p.viewerCopyMode(ctx)); bad != "" {
+	if bad := viewerUnsafe(out, ro); bad != "" {
 		return resource.Errorf(resource.ErrUnavailable, "view attachment not possible", "a key binding a read-only client can run: "+bad)
 	}
 	return nil
@@ -693,7 +768,10 @@ func (p *Provider) CheckViewers(ctx context.Context) error {
 // name, since either may change at run time.
 //
 // tmux runs a binding for a read-only client only if all its commands are
-// CMD_READONLY; this refuses if any one is, which is stricter. Unsafe:
+// CMD_READONLY; this refuses if any one is, which is stricter. ro is the
+// server's CMD_READONLY set (viewerAudit), every command of which is
+// refused, but detach-client alone; switch-client, attach-session and
+// list-clients are refused on every version. Unsafe:
 //
 //   - switch-client: moves the client to another session, and -r clears
 //     its read-only flag;
@@ -705,7 +783,7 @@ func (p *Provider) CheckViewers(ctx context.Context) error {
 //     owner's account, -P hangs up the client's parent, -a and -s detach
 //     other clients.
 //
-// With copyMode (tmux 3.7 and later, viewerCopyMode) also:
+// From tmux 3.7 (copy-mode and send-keys in ro) also:
 //
 //   - copy-mode: puts the pane, shared with the owner, into copy mode (the
 //     owner's keys then go to copy mode);
@@ -729,7 +807,7 @@ func (p *Provider) CheckViewers(ctx context.Context) error {
 // anywhere in it as a bare word, outside quotes and { } (bareWords), or
 // detach-client followed by a bare word other than \;, and if its quotes
 // or braces do not close (review of #190, low (b)).
-func viewerUnsafe(listKeys string, copyMode bool) string {
+func viewerUnsafe(listKeys string, ro map[string]bool) string {
 	for _, line := range strings.Split(listKeys, "\n") {
 		f := strings.Fields(line)
 		if len(f) == 0 || viewerHarmless[strings.Join(f, " ")] {
@@ -756,7 +834,7 @@ func viewerUnsafe(listKeys string, copyMode bool) string {
 			if i+1 < len(words) && words[i+1] != `\;` && words[i+1] != `\;\;` {
 				args = words[i+1 : i+2]
 			}
-			if viewerCommandUnsafe(w, args, copyMode) {
+			if viewerCommandUnsafe(w, args, ro) {
 				return line
 			}
 		}
@@ -772,7 +850,7 @@ func viewerUnsafe(listKeys string, copyMode bool) string {
 			if end < 0 {
 				end = len(cmds)
 			}
-			if end > 0 && viewerCommandUnsafe(cmds[0], cmds[1:end], copyMode) {
+			if end > 0 && viewerCommandUnsafe(cmds[0], cmds[1:end], ro) {
 				return line
 			}
 			if end == len(cmds) {
@@ -856,17 +934,18 @@ func bareWords(line string) (words []string, ok bool) {
 }
 
 // viewerCommandUnsafe is viewerUnsafe's rule for one command, by its name
-// or alias.
-func viewerCommandUnsafe(name string, args []string, copyMode bool) bool {
-	switch name {
-	case "switch-client", "switchc", "attach-session", "attach", "list-clients", "lsc":
-		return true
-	case "detach-client", "detach":
-		return len(args) > 0
-	case "copy-mode", "send-keys", "send":
-		return copyMode
+// or alias, on a server whose CMD_READONLY commands are ro.
+func viewerCommandUnsafe(name string, args []string, ro map[string]bool) bool {
+	if c, ok := tmuxAliases[name]; ok {
+		name = c
 	}
-	return false
+	switch name {
+	case "switch-client", "attach-session", "list-clients":
+		return true
+	case "detach-client":
+		return len(args) > 0
+	}
+	return ro[name]
 }
 
 // viewerHarmless are default bindings (list-keys' words, joined by one
@@ -971,30 +1050,69 @@ const MaxScroll = 1000
 //     what xterm sends for a wheel there.
 //
 // The target is the exact session (§4.1.2); lines is clamped to MaxScroll.
+//
+// From tmux 3.7, send-keys run from outside tmux with no -c acts for the
+// client used last, and refuses keys (not -X) for a read-only one ("client
+// is read-only"): a viewer that was used last would stop the owner's
+// scroll in an alternate screen. On that error the command runs again with
+// -c naming a client of the session that is neither read-only nor in
+// control mode (writableClient); with none, the scroll does nothing. Older
+// tmux never refuses so, and before 3.4 send-keys has no -c.
 func (p *Provider) Scroll(ctx context.Context, id string, lines int) error {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
-	_, err := p.cfg.Runner.Run(ctx, scrollArgs(exact(id)+":", lines)...)
+	t := exact(id) + ":"
+	_, err := p.cfg.Runner.Run(ctx, scrollArgs(t, "", lines)...)
+	if stderrIs(err, "client is read-only") {
+		var c string
+		if c, err = p.writableClient(ctx, id); err == nil {
+			_, err = p.cfg.Runner.Run(ctx, scrollArgs(t, c, lines)...)
+		}
+	}
 	if err != nil && Unreachable(err) {
 		return unavailable(err)
 	}
 	return err
 }
 
-// scrollArgs is Scroll's tmux command for pane target t.
-func scrollArgs(t string, lines int) []string {
+// clientNameRe is a tmux client's name as Scroll puts it into a command
+// line: a terminal's path (/dev/pts/3), nothing tmux would read as more.
+var clientNameRe = regexp.MustCompile(`^/dev/[A-Za-z0-9/._-]+$`)
+
+// writableClient is the name of a client attached to the session that is
+// neither read-only nor in control mode, for send-keys -c.
+func (p *Provider) writableClient(ctx context.Context, id string) (string, error) {
+	out, err := p.cfg.Runner.Run(ctx, "list-clients", "-t", exact(id), "-F", "#{client_readonly}#{client_control_mode} #{client_name}")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if c, ok := strings.CutPrefix(line, "00 "); ok && clientNameRe.MatchString(c) {
+			return c, nil
+		}
+	}
+	return "", resource.Errorf(resource.ErrUnavailable, "no client that can type is attached", id)
+}
+
+// scrollArgs is Scroll's tmux command for pane target t, its send-keys
+// acting for client c ("": tmux's choice).
+func scrollArgs(t, c string, lines int) []string {
 	lines = min(max(lines, -MaxScroll), MaxScroll)
 	n := strconv.Itoa(max(lines, -lines))
+	send := "send-keys -t " + t
+	if c != "" {
+		send = "send-keys -c " + c + " -t " + t
+	}
 	switch {
 	case lines > 0:
 		return []string{"if-shell", "-F", "-t", t, "#{?pane_in_mode,0,#{alternate_on}}",
-			"send-keys -t " + t + " -N " + n + " Up",
+			send + " -N " + n + " Up",
 			"copy-mode -e -t " + t + " ; send-keys -X -t " + t + " -N " + n + " scroll-up"}
 	case lines < 0:
 		return []string{"if-shell", "-F", "-t", t, "#{pane_in_mode}",
 			"send-keys -X -t " + t + " -N " + n + " scroll-down",
-			"if-shell -F -t " + t + " '#{alternate_on}' 'send-keys -t " + t + " -N " + n + " Down'"}
+			"if-shell -F -t " + t + " '#{alternate_on}' '" + send + " -N " + n + " Down'"}
 	}
 	return []string{"if-shell", "-F", "-t", t, "#{pane_in_mode}", "send-keys -X -t " + t + " cancel"}
 }

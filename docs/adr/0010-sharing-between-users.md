@@ -918,10 +918,56 @@ readings, the code takes the stricter one; each is listed here.
      fields, so nothing is read from the wrong word. For the owner the keys do what they did
      (measured: copy mode in, scroll, out; a click selects the pane); a binding the engine cannot
      pass back unchanged, or one in another table, is refused as before. Also from 3.7, `send-keys`
-     from outside tmux picks the client used last, which may be a viewer, and is then refused; the
-     engine sends no keys.
+     from outside tmux picks the client used last, which may be a viewer, and refuses keys for it.
+     The engine does send keys: its scroll (`Scroll`, a touch drag) sends Up and Down to a
+     full-screen program. On that refusal it runs again with `-c` naming a client of the session
+     that is neither read-only nor in control mode; with none, the scroll does nothing
+     (`TestScrollWithViewerLast`).
    The word after `-T` is now never read as a command (it is the table's name, or its first word),
    as tables `copy-mode` and `copy-mode-vi` carry a command's name.
+   *2026-12-06, review of #199:*
+   - **The server's version, each time.** The read-only set is the tmux *server's*
+     (`display-message -p '#{version}'`), read at every view attachment and every check (every few
+     seconds while one is open), never `tmux -V` of the binary on `PATH`, which Capabilities
+     keeps: a tmux upgraded under a running engine starts a newer server when the last terminal
+     closes, and the engine would otherwise go on rewrapping (or not) for the old one.
+   - **Audited versions only.** The set comes from one table in code, `viewerAudit`
+     (`internal/engine/resources/internal/tmux/viewaudit.go`): for every tmux release from 3.2 to
+     3.8 (3.2, 3.2a, 3.3, 3.3a, 3.4, 3.5, 3.5a, 3.6, 3.6a, 3.6b, 3.7, 3.7a, 3.7b, 3.7c, 3.8), the
+     commands its `cmd-*.c` marks `CMD_READONLY`, as the table above has them. Every command of
+     the server's set is refused (but `detach-client` alone), and `switch-client`,
+     `attach-session` and `list-clients` on every version. A server whose version is not in the
+     table gets no view attachment: a newer release ("tmux 3.9 is newer than Lem has checked for
+     view-only sharing (newest checked: 3.8); update Lem"), a build from master or a next branch
+     (`next-3.9`), anything it cannot read. The guest sees "view attachment not possible", as for
+     any other refusal of the guard; the reason is in the engine's log (once per version) and
+     the error's local detail, and the guard's check ends open view attachments with it.
+   - **The tmux canary** (`.github/workflows/tmux-canary.yml`, `scripts/tmux-canary.sh`; weekly,
+     by hand, and on pull requests that change it or the table) reads `CMD_READONLY` from the
+     source of every tmux release from 3.2 and of master (`scripts/tmux-readonly.sh`) and fails
+     when a release is missing from `viewerAudit` or differs from it, when master differs from
+     the newest, or when an alias is unknown, saying what to audit. It is not a merge gate: a
+     tmux release, not a pull request, turns it red. The network is used only while its fetch
+     stage builds.
+   - **Notes kept.** The rewraps keep each binding's note (`-N`, the prefix `?` list), read as
+     `#{q:key_note}`; so do `(`, `)` and `L`.
+   - **A `\;` that may be an argument.** `list-keys` prints a `;` argument (`send-keys \;`
+     types a semicolon) as it prints a separator, so a binding is rewrapped only if each bare
+     `\;` is followed by the name of one of the server's commands (`list-commands`) and none is
+     `\;\;`; any other is left, and refused.
+   - **What stays and what can slip.** The rewraps live in the owner's tmux server until it exits:
+     the owner's own `list-keys` shows them as `if-shell -F 1 "..."`, and they do for the owner
+     what the bindings did. Between the engine's `list-keys` and its `bind-key` batch the owner
+     may change a binding; the batch then writes the older command back over it (a lost update,
+     for the owner only; the check that follows still reads what is there). Client hooks
+     (`client-attached`, `client-session-changed`, and others) run for a viewer's events as for
+     anyone's, with the viewer as the client; a hook is the owner's own configuration and runs
+     no binding.
+   - **A tmux 3.8 job in CI.** The Go workflow's `go (tmux 3.8)` job builds tmux 3.8 from its
+     pinned tarball (`docker/go.Dockerfile`, `TMUX`) and runs the tmux provider's tests and the
+     engine's terminal and sharing tests on it (`LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh`), so the
+     rewraps and the copy-mode refusals run against a real server that needs them on every pull
+     request; the main job's Debian tmux is 3.3a.
 8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
 9. **The join line** is `display-message` on each attached client but the engine's control-mode
    one, prefixed `Lem: `. Only guests are announced. A guest's display name is quoted and loses

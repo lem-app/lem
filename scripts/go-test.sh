@@ -53,6 +53,11 @@
 #
 #   scripts/go-test.sh              # go build, go vet, darwin cross-checks, node --test, go test -race (protocol, cp, engine), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
+#   LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh
+#                                   # the tmux provider's and the engine's terminal and
+#                                   # sharing tests only, on that tmux release built from its
+#                                   # pinned tarball (docker/go.Dockerfile TMUX): the view
+#                                   # guard's copy-mode rewraps need a 3.7+ server
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -64,7 +69,12 @@ cd "$REPO_ROOT"
 
 # This checkout's tag (scripts/lib/build.sh); the run uses the image by the
 # ID just built, so a build elsewhere moving a tag cannot change what runs.
-IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}"
+TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
+case "$TMUX_RELEASE" in
+  "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
+  3.7a|3.8) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
+  *) echo "LEM_GO_TEST_TMUX: no pinned tarball for tmux $TMUX_RELEASE (docker/go.Dockerfile)" >&2; exit 2 ;;
+esac
 NETWORK="lem-go-test-$$"
 CONTAINER="lem-go-test-$$"
 IIDFILE="$(mktemp)"
@@ -72,6 +82,7 @@ IIDFILE="$(mktemp)"
 lem_builder
 docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
+  --build-arg TMUX="$TMUX_RELEASE" \
   --file docker/go.Dockerfile --tag "$IMAGE" .
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
@@ -91,6 +102,25 @@ trap 'exit 143' INT TERM HUP
 
 docker network create --internal --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null
+
+if [ -n "$TMUX_RELEASE" ]; then
+  # The tmux provider whole, and the engine's terminal and sharing tests
+  # (view attachments, guests, typists, S-06), under the race detector.
+  docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+    --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+    --network "$NETWORK" \
+    --security-opt no-new-privileges \
+    "$IMAGE_ID" \
+    sh -c 'set -e
+      echo "==> $(tmux -V)"
+      echo "==> go vet ./internal/engine/resources/..."; go vet ./internal/engine/resources/...
+      echo "==> go test -race ./internal/engine/resources/internal/tmux/..."
+      go test -race -count=1 "$@" ./internal/engine/resources/internal/tmux/...
+      echo "==> go test -race ./internal/engine/resources/ (terminals, views, sharing)"
+      go test -race -count=1 -run "Terminal|View|S06|Guest|Typist|Share|Presence|Scroll|Follow|Copies|ProgramCopy" "$@" ./internal/engine/resources/' \
+    go-test "$@"
+  exit 0
+fi
 
 # Each step prints its name so a failure in CI says which gate went red.
 # Extra script arguments become `go test` arguments ("$@" inside sh -c).
