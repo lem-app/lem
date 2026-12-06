@@ -425,7 +425,9 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 	}
 	argv = append(argv, "-t", exact(id))
 	// Raw: the client makes its terminal raw once it runs; before then a
-	// ^C would end it (provider.AttachCommand.Raw).
+	// ^C would end it (provider.AttachCommand.Raw). So what it prints
+	// outside its own terminal set-up (a startup error, `[exited]`) has no
+	// carriage returns: accepted (docs/fork/UPSTREAM.md).
 	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows, Raw: true}, nil
 }
 

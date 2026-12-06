@@ -35,10 +35,14 @@ import (
 // default cooked mode, a ^C, ^Z, ^\ or ^D sent at once was the line
 // discipline's SIGINT, SIGTSTP, SIGQUIT or end of file to the client, and
 // the attachment ended (the engine logged "signal=interrupt"): an owner's
-// reconnecting tab with a key held, or a grantee's first keys. Sent the
-// instant the attachment opens, the four bytes reach the pane as input on
-// a control attachment and nowhere on a view one, and both attachments
-// stay.
+// reconnecting tab with a key held, or a grantee's first keys. Sent before
+// the client runs, the four bytes reach the pane as input on a control
+// attachment and nowhere on a view one, and both attachments stay.
+//
+// Deterministic: the client starts half a second late (a shell sleeps,
+// then execs it on the same PTY), and the keys are written at once, so
+// they always arrive before it has run. On a cooked PTY the ^C is the
+// waiting shell's SIGINT, and the attachment ends every time.
 func TestEarlyControlKeysAreInput(t *testing.T) {
 	keys := []byte{0x03, 0x1a, 0x1c, 0x04}
 	s := tmuxtest.Start(t)
@@ -61,6 +65,7 @@ func TestEarlyControlKeysAreInput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: attach: %v", mode, err)
 		}
+		cmd.Argv = append([]string{"/bin/sh", "-c", `sleep 0.5; exec "$@"`, "sh"}, cmd.Argv...)
 		open := attach.Open
 		if mode == provider.AttachView {
 			open = attach.OpenView
@@ -73,7 +78,7 @@ func TestEarlyControlKeysAreInput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: open: %v", mode, err)
 		}
-		// At once: before the client can have made its terminal raw.
+		// At once: before the client has run.
 		if _, err := st.Write(keys); err != nil {
 			t.Fatalf("%s: write: %v", mode, err)
 		}
