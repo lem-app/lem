@@ -197,6 +197,14 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "app.discover-at-v3",
+      "name": "app.discover",
+      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "ok": true,
+      "note": "on a version 3 session, the first that defines it",
+      "version": 3
+    },
+    {
       "id": "app.delete-ok",
       "name": "app.delete",
       "json": "{\"key\":\"opkey-8\",\"kind\":\"app.delete\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{}}",
@@ -383,6 +391,140 @@
       "name": "share.grant",
       "json": "{\"key\":\"opkey-13\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.viewer\",\"not_after\":1795886410000}}",
       "ok": true
+    },
+    {
+      "id": "share.grant-at-v2",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-13\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.viewer\",\"not_after\":1795886410000}}",
+      "ok": true,
+      "note": "a terminal grant on a version 2 session, as before",
+      "version": 2
+    },
+    {
+      "id": "share.grant-app",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000}}",
+      "ok": true,
+      "note": "an app, Can use: only on a version 4 session (ADR-0013 §10.1); no display",
+      "version": 4
+    },
+    {
+      "id": "share.grant-app-repin",
+      "name": "share.grant",
+      "json": "{\"key\":\"opkey-16\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000,\"repin\":true}}",
+      "ok": true,
+      "note": "Continue sharing: the held share's own values, unchanged, with repin",
+      "version": 4
+    },
+    {
+      "id": "share-app-at-v3",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
+      "ok": false,
+      "note": "SECURE: an app grant only on a version 4 session: engines at 2 and 3 share an app without its controls (ADR-0013 §3 F1)",
+      "version": 3
+    },
+    {
+      "id": "share-app-at-v2",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
+      "ok": false,
+      "note": "SECURE: as at 3",
+      "version": 2
+    },
+    {
+      "id": "share-repin-at-v3",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1,\"repin\":true}}",
+      "ok": false,
+      "note": "repin is version 4",
+      "version": 3
+    },
+    {
+      "id": "share-grant-at-v1",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"terminal.viewer\",\"not_after\":1}}",
+      "ok": false,
+      "note": "share.grant is version 2",
+      "version": 1
+    },
+    {
+      "id": "app-discover-at-v2",
+      "name": "app.discover",
+      "json": "{\"key\":\"k\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "ok": false,
+      "note": "app.discover is version 3",
+      "version": 2
+    },
+    {
+      "id": "share-repin-terminal",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"terminal.viewer\",\"not_after\":1,\"repin\":true}}",
+      "ok": false,
+      "note": "repin is an app grant's only"
+    },
+    {
+      "id": "share-app-terminal-role",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"terminal.viewer\",\"not_after\":1}}",
+      "ok": false,
+      "note": "an app is shared Can use only"
+    },
+    {
+      "id": "share-terminal-app-role",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
+      "ok": false,
+      "note": "the role goes with the target's kind (before version 4's contract, the engine refused this itself)"
+    },
+    {
+      "id": "share-app-role-unknown",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.viewer\",\"not_after\":1}}",
+      "ok": false,
+      "note": "no view-only role for apps (ADR-0013 §4)"
+    },
+    {
+      "id": "share-app-id-terminal",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
+      "ok": false,
+      "note": "a terminal ID under kind app"
+    },
+    {
+      "id": "share-repin-false",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1,\"repin\":false}}",
+      "ok": false,
+      "note": "repin is true or absent"
+    },
+    {
+      "id": "share-repin-string",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1,\"repin\":\"true\"}}",
+      "ok": false,
+      "note": "repin is the boolean true"
+    },
+    {
+      "id": "share-repin-program",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1,\"repin\":true,\"program\":\"python3\"}}",
+      "ok": false,
+      "note": "the CP never names the program: the engine pins what listens"
+    },
+    {
+      "id": "share-app-display-129",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1,\"display\":\"ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}}",
+      "ok": false,
+      "note": "display is at most 128 bytes"
+    },
+    {
+      "id": "share-app-port",
+      "name": "share.grant",
+      "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"port\":3000},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
+      "ok": false,
+      "note": "a grant names the app by ID, never a port"
     },
     {
       "id": "share-grantee-public",

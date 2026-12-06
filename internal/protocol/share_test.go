@@ -330,3 +330,100 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 		t.Fatalf("share.grant refused on a sharing session: %v", err)
 	}
 }
+
+// SECURE (ADR-0013 §3 F1, §10.1): sharing an app needs a session at
+// control version 4. Below it the engine admits no guest permit for an app
+// and no share.grant on an app, and ends the app guest leases admitted
+// before; terminal sharing and the owner's own app connections are
+// unchanged.
+func TestSECUREAppSharingNeedsVersion4(t *testing.T) {
+	g := newGuestFixture(t)
+	var app Ref
+	for _, c := range g.f.Connection {
+		if c.ID == "conn-ok-app" {
+			var cl ConnectionClaims
+			if err := json.Unmarshal([]byte(c.Payload), &cl); err != nil {
+				t.Fatal(err)
+			}
+			app = Ref{Kind: KindApp, ID: cl.Resource}
+		}
+	}
+	if app.ID == "" || !g.h.res[app] {
+		t.Fatal("no app in the permit vectors' context")
+	}
+	const shareApp = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP"
+	g.h.shares.put(Share{ID: shareApp, Subject: guestSub, Resource: app, Role: RoleAppUser, NotAfter: g.now.Add(100 * time.Second)})
+	appGuest := g.base
+	appGuest.Subject, appGuest.Version, appGuest.Grant, appGuest.Action, appGuest.Resource = guestSub, PermitVersionGuest, shareApp, ActAppOpen, app.ID
+	appOwner := g.base
+	appOwner.Action, appOwner.Resource = ActAppOpen, app.ID
+
+	guestLease := g.connectAs(t, appGuest) // the session is at 4
+	termLease := g.connectAs(t, g.claims())
+	ownerLease := g.connectAs(t, appOwner)
+
+	grant := func(res Ref) error {
+		t.Helper()
+		op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
+		op.Resource, op.Action = res.ID, ActShareGrant
+		doc := []byte(`{"key":"k1","kind":"share.grant","target":{"kind":"` + string(res.Kind) + `","id":"` + res.ID + `"},"args":{}}`)
+		h := RequestHash(doc)
+		op.RequestHash = EncodeBase64URL(h[:])
+		jti := make([]byte, 16)
+		_, _ = rand.Read(jti)
+		op.PermitID = EncodeBase64URL(jti)
+		op.PermitClaims.setTimes(g.now, OpPermitLifetime)
+		tok, err := signJWS(TypOperation, g.kid, g.key, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = g.h.v.VerifyOperationRequest([]byte(tok), doc)
+		return err
+	}
+	var re *RejectError
+	if err := grant(app); errors.As(err, &re) && re.Reason == ReasonScope {
+		t.Fatalf("an app share.grant refused on a version 4 session: %v", err)
+	}
+
+	// The same machine's next session is at 3 (an older CP, or one that
+	// chose 3).
+	g.h.v.mu.Lock()
+	s := *g.h.v.session
+	g.h.v.mu.Unlock()
+	s.AppSharing = false
+	g.h.v.SetSession(s)
+	g.h.v.PolicyChanged()
+	if !isClosed(guestLease.Done()) {
+		t.Fatal("SECURE: an app guest lease survived a session below 4")
+	}
+	if isClosed(termLease.Done()) || isClosed(ownerLease.Done()) {
+		t.Fatal("a terminal guest's or the owner's lease ended with app sharing")
+	}
+	_, err := g.verify(t, appGuest)
+	if !errors.As(err, &re) || re.Reason != ReasonPrincipal {
+		t.Fatalf("SECURE: an app guest permit on a session below 4: %v", err)
+	}
+	// Item 9 refuses it itself, before a lease exists: the check after
+	// registration (shareLive) is the second line, not the only one.
+	below := &Session{Sharing: true, Discovery: true}
+	appScope := Scope{Resource: app, Actions: []Action{ActAppOpen}}
+	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr == nil || rerr.Reason != ReasonPrincipal {
+		t.Fatalf("SECURE: item 9 admitted an app guest permit below 4: %v", rerr)
+	}
+	below.AppSharing = true
+	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr != nil {
+		t.Fatalf("item 9 refused an app guest permit at 4: %v", rerr)
+	}
+	if err := grant(app); !errors.As(err, &re) || re.Reason != ReasonScope {
+		t.Fatalf("SECURE: an app share.grant on a session below 4: %v", err)
+	}
+	if err := grant(g.trm); errors.As(err, &re) && re.Reason == ReasonScope {
+		t.Fatalf("a terminal share.grant refused below 4: %v", err)
+	}
+	if _, err := g.verify(t, g.claims()); err != nil {
+		t.Fatalf("a terminal guest refused below 4: %v", err)
+	}
+	if _, err := g.verify(t, appOwner); err != nil {
+		t.Fatalf("the owner's own app connection refused below 4: %v", err)
+	}
+}

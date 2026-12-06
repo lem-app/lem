@@ -32,6 +32,9 @@ type vcase struct {
 	Name string `json:"name"`
 	JSON string `json:"json"`
 	OK   bool   `json:"ok"`
+	// Version, on an operation document only, is the control version it
+	// is checked at (the carrying session's); 0: none, the newest.
+	Version int `json:"version"`
 }
 
 func loadCases(t testing.TB, channel string) []vcase {
@@ -55,6 +58,12 @@ func loadCases(t testing.TB, channel string) []vcase {
 
 // validateCase is what an implementation decides for a vector.
 func validateCase(channel string, c vcase) (string, error) {
+	if c.Version != 0 {
+		if channel != ChanOperation {
+			return "", errAt(channel, "a vector version on a channel whose messages carry v")
+		}
+		return ValidateOperationAt([]byte(c.JSON), c.Version)
+	}
 	name := ""
 	if channel == ChanHTTP {
 		name = c.Name

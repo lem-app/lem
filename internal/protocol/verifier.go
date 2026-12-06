@@ -87,6 +87,12 @@ type Session struct {
 	// version (ADR-0004 §4.4): without it app.discover is refused, since
 	// operation.result could not carry its sealed answer.
 	Discovery bool
+	// AppSharing is whether the session negotiated sharing apps' control
+	// version, 4 (ADR-0013 §10.1). Without it the engine admits no
+	// share.grant on an app and no guest permit for an app, and the app
+	// guest leases end: an engine at 2 or 3 would share an app without the
+	// controls version 4 brings (§3 F1), so neither end does it below 4.
+	AppSharing bool
 }
 
 // PermitVerifier verifies permits on the host (§8.3) and holds the
@@ -194,6 +200,15 @@ func (v *PermitVerifier) Sharing() bool {
 	return v.session != nil && v.session.Sharing
 }
 
+// AppSharing reports whether the current control session negotiated
+// sharing apps' version (Session.AppSharing); false before the first
+// session.
+func (v *PermitVerifier) AppSharing() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.session != nil && v.session.AppSharing
+}
+
 // Owner returns the principal pinned at enrollment.
 func (v *PermitVerifier) Owner() Principal { return v.cfg.Owner }
 
@@ -274,7 +289,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	if !v.cfg.Resources(scope.Resource) {
 		return nil, reject(ReasonResource, "no such resource")
 	}
-	if rerr := v.checkConnPrincipal(c, scope, now, sess.Sharing); rerr != nil { // 9, as ADR-0010 §6.3 amends it
+	if rerr := v.checkConnPrincipal(c, scope, now, sess); rerr != nil { // 9, as ADR-0010 §6.3 and ADR-0013 §10.1 amend it
 		return nil, rerr
 	}
 	cnf, _ := decodeBase64URLN(c.Confirmation.X5tS256, 32)
@@ -503,6 +518,9 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	if c.Action == ActShareGrant && !sess.Sharing {
 		return Grant{}, "", reject(ReasonScope, "share.grant on a session that did not negotiate sharing")
 	}
+	if c.Action == ActShareGrant && scope.Resource.Kind == KindApp && !sess.AppSharing {
+		return Grant{}, "", reject(ReasonScope, "share.grant on an app on a session that did not negotiate sharing apps")
+	}
 	if c.Action == ActAppDiscover && !sess.Discovery {
 		return Grant{}, "", reject(ReasonScope, "app.discover on a session that did not negotiate discovery")
 	}
@@ -632,8 +650,9 @@ func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
 // sub, whose resource is res, whose role includes act, and whose
 // not_after is after now in CP time. iss and ten were checked in item 5:
 // a guest's permit carries the owner's tenant and its own sub (ADR-0010
-// §5.4).
-func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now time.Time, sharing bool) *RejectError {
+// §5.4). A guest's permit for an app also needs a session at version 4
+// (ADR-0013 §10.1).
+func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now time.Time, sess *Session) *RejectError {
 	owner := Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant} == v.cfg.Owner
 	switch {
 	case owner && (c.Grant != "" || c.Version != PermitVersion):
@@ -642,8 +661,10 @@ func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now
 		return nil
 	case c.Grant == "" || c.Version != PermitVersionGuest:
 		return reject(ReasonPrincipal, "principal is not the owner and the permit names no share")
-	case !sharing:
+	case !sess.Sharing:
 		return reject(ReasonPrincipal, "a guest permit on a session that did not negotiate sharing")
+	case scope.Resource.Kind == KindApp && !sess.AppSharing:
+		return reject(ReasonPrincipal, "a guest permit for an app on a session that did not negotiate sharing apps")
 	case v.cfg.Shares == nil:
 		return reject(ReasonPrincipal, "this engine holds no shares")
 	}
@@ -661,8 +682,13 @@ func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now
 // in the engine's list and admits the lease's subject, resource and action
 // at the current CP time (ADR-0010 §6.3: the engine ends a guest's
 // connection at not_after, and at a revocation, with no word from the CP).
+// An app guest's lease also needs the session at version 4 (ADR-0013
+// §10.1).
 func (v *PermitVerifier) shareLive(g Grant) bool {
 	if g.Via == "" || v.cfg.Shares == nil || len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || !v.Sharing() {
+		return false
+	}
+	if g.Scopes[0].Resource.Kind == KindApp && !v.AppSharing() {
 		return false
 	}
 	sh, ok := v.cfg.Shares.Share(g.Via)

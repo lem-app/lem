@@ -79,6 +79,10 @@ type Case struct {
 	JSON string `json:"json"`
 	OK   bool   `json:"ok"`
 	Note string `json:"note,omitempty"`
+	// Version, on an operation document only, is the control version it is
+	// checked at: the version of the session that carries it. Absent, the
+	// newest (wire.Validate).
+	Version int `json:"version,omitempty"`
 }
 
 type vectorFile struct {
@@ -124,7 +128,16 @@ func generate() (map[string][]byte, error) {
 					return nil, fmt.Errorf("%s/%s example %d: %w", c.Name, m.Name, i, err)
 				}
 				id := m.Name + "-" + e.id
-				cases = append(cases, Case{ID: id, Name: m.Name, JSON: string(b), OK: true, Note: e.note})
+				opVersion := 0
+				if c.Name == wire.ChanOperation && e.version != 0 {
+					// An operation document is checked at its session's
+					// version: the example must pass there.
+					if _, err := wire.ValidateOperationAt(b, e.version); err != nil {
+						return nil, fmt.Errorf("%s/%s example %d at version %d: %w", c.Name, m.Name, i, e.version, err)
+					}
+					opVersion = e.version
+				}
+				cases = append(cases, Case{ID: id, Name: m.Name, JSON: string(b), OK: true, Note: e.note, Version: opVersion})
 				if i == 0 && !m.Empty {
 					rej, err := derivedRejects(c, m, b)
 					if err != nil {
@@ -512,6 +525,7 @@ const (
 	tenantID  = "t_01JDX5Q0Z8K3M4N5P6R7S8T9CD"
 	termID    = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW"
 	shareID   = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS"
+	appShare  = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP"
 	guestID   = "u_01JDX5Q0Z8K3M4N5P6R7S8T9GB"
 	appID     = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX"
 	opID      = "op_01JDX5Q0Z8K3M4N5P6R7S8T9QP"
@@ -557,7 +571,7 @@ func uid(n uint32) *wire.ListenerUID { return &wire.ListenerUID{UID: n} }
 type example struct {
 	id, note string
 	v        any
-	version  int // the control channel's v; 0 is wire.Version
+	version  int // the control channel's v; 0 is wire.Version. An operation document's: the session's it is checked at
 }
 
 func ex(id string, v any) example { return example{id: id, v: v} }
@@ -593,6 +607,15 @@ var (
 		Role: "terminal.viewer", State: "ended", Lifetime: 604800, CreatedAt: now - 86400000, InviteExpiresAt: now + 6*86400000,
 		OwnerID: userID, OwnerName: "Ada", OwnerProvider: "Google", GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "Google",
 		NotAfter: ptr(int64(now + 6*86400000)), EndedAt: ptr(int64(now)), EndReason: "resource_gone"}
+	// Sharing apps (ADR-0013): an app share, Can use, invited by link, and
+	// the same active and held (another program serves its port).
+	invitedAppShare = wire.ShareView{ID: appShare, MachineID: machineID, MachineAlias: "build box", Resource: appID, ResourceLabel: "grafana",
+		Upstream: &wire.FrameUpstream{Port: 3000, Family: "v4"}, Role: "app.user", State: "invited", Lifetime: 604800, CreatedAt: now,
+		InviteExpiresAt: now + 7*86400000, OwnerID: userID, OwnerName: "Ada", OwnerProvider: "Google"}
+	heldAppShare = wire.ShareView{ID: appShare, MachineID: machineID, MachineAlias: "build box", Resource: appID, ResourceLabel: "grafana",
+		Upstream: &wire.FrameUpstream{Port: 3000, Family: "v4"}, Role: "app.user", State: "active", Lifetime: 604800, CreatedAt: now,
+		InviteExpiresAt: now + 7*86400000, OwnerID: userID, OwnerName: "Ada", OwnerProvider: "Google",
+		GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "GitHub", NotAfter: ptr(int64(now + 7*86400000)), Held: wire.HeldListenerChanged}
 )
 
 func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflict {
@@ -643,7 +666,16 @@ func examples() map[string][]example {
 		"control/inventory.snapshot": {ex("ok", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 8, Resources: []wire.InventoryItem{termItem, exited, appItem}}), ex("empty", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 9, Resources: []wire.InventoryItem{}}),
 			exV(wire.VersionSharing, "shares-v2", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 10, Resources: []wire.InventoryItem{termItem},
 				Grants:     []wire.ShareItem{{ID: shareID, Resource: termID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}},
-				AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: termID, Sub: guestID, Mode: "view"}}})},
+				AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: termID, Sub: guestID, Mode: "view"}}}),
+			{id: "app-grant-v3", version: wire.VersionDiscovery, note: "an app grant reported at version 3 (an engine of ADR-0013 §3 F1): the contract still accepts the report, and the CP's reconciliation revokes the grant",
+				v: wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 11, Resources: []wire.InventoryItem{appItem},
+					Grants: []wire.ShareItem{{ID: appShare, Resource: appID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000}}}},
+			{id: "apps-v4", version: wire.VersionAppSharing, note: "sharing apps: an app grant held (another program serves its port), and app presence, one entry per connection",
+				v: wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 12, Resources: []wire.InventoryItem{termItem, appItem},
+					Grants: []wire.ShareItem{{ID: shareID, Resource: termID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000},
+						{ID: appShare, Resource: appID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Held: wire.HeldListenerChanged}},
+					AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: appID, Sub: userID, Mode: wire.ModeUse},
+						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}}},
 		"control/inventory.ack":     {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {ex("ok", wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(opDoc)), Permit: permit})},
 		"control/operation.result": {
@@ -711,25 +743,36 @@ func examples() map[string][]example {
 			ex("ipv6", wire.EnrollmentLookupResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", Hints: hints, KeyFingerprint: "ABCD-EFGH-IJKL-MNOP-QRST", StartNetwork: "2001:db8:1::/48", ExpiresAt: now + 600000})},
 		"http/enrollment.approve.request": {ex("ok", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, Alias: "build box"}), ex("replace", wire.EnrollmentApproveRequest{UserCode: "BCDFGHJK", EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", TenantID: tenantID, ReplacesMachineID: machineID})},
 		"http/connection.create.request": {ex("ok", wire.ConnectionCreateRequest{UserID: userID, MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto"}),
-			ex("guest", wire.ConnectionCreateRequest{UserID: guestID, MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto", ShareID: shareID})},
+			ex("guest", wire.ConnectionCreateRequest{UserID: guestID, MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto", ShareID: shareID}),
+			ex("guest-app", wire.ConnectionCreateRequest{UserID: guestID, MachineID: machineID, Resource: appID, FPB: b32("fp_b"), Transport: "auto", ShareID: appShare})},
 		"http/connection.create.response": {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice}),
 			ex("relay-exhausted", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: []wire.ICEServer{{URLs: []string{"stun:turn.lem.example:3478"}}}, Relay: "exhausted"}),
 			ex("guest-view", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: wire.HostKey{Pub: b32("host"), KeyVersion: 1}, ICEServers: ice, Mode: "view"})},
 		"http/share.create.request": {ex("ok", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.viewer", Lifetime: 604800, Email: "bob@example.com"}),
-			ex("link", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.typist"})},
-		"http/share.create.response": {ex("ok", wire.ShareCreateResponse{Share: invitedShare, Token: b32("link")})},
-		"http/share.response":        {ex("accepted", wire.ShareResponse{Share: acceptedShare}), ex("active", wire.ShareResponse{Share: activeShare})},
-		"http/share.list.response":   {ex("ok", wire.ShareListResponse{Shares: []wire.ShareView{activeShare, invitedShare, endedShare}}), ex("none", wire.ShareListResponse{Shares: []wire.ShareView{}})},
-		"http/shared.list.response":  {ex("ok", wire.SharedListResponse{Shares: []wire.ShareView{activeShare, invitedShare}, InvitationsTotal: 1})},
-		"http/share.confirm.request": {ex("ok", wire.ShareConfirmRequest{GranteeID: guestID, Role: "terminal.viewer", Lifetime: 604800})},
+			ex("link", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.typist"}),
+			ex("app", wire.ShareCreateRequest{MachineID: machineID, Resource: appID, Role: "app.user", Lifetime: 604800, Email: "bob@example.com"})},
+		"http/share.create.response": {ex("ok", wire.ShareCreateResponse{Share: invitedShare, Token: b32("link")}),
+			ex("app", wire.ShareCreateResponse{Share: invitedAppShare, Token: b32("app link")})},
+		"http/share.response": {ex("accepted", wire.ShareResponse{Share: acceptedShare}), ex("active", wire.ShareResponse{Share: activeShare}),
+			{id: "app-held", note: "an active app share while another program serves its port: guests are paused until the owner continues", v: wire.ShareResponse{Share: heldAppShare}}},
+		"http/share.list.response": {ex("ok", wire.ShareListResponse{Shares: []wire.ShareView{activeShare, invitedShare, endedShare}}), ex("none", wire.ShareListResponse{Shares: []wire.ShareView{}}),
+			ex("apps", wire.ShareListResponse{Shares: []wire.ShareView{heldAppShare, invitedAppShare, activeShare}})},
+		"http/shared.list.response": {ex("ok", wire.SharedListResponse{Shares: []wire.ShareView{activeShare, invitedShare}, InvitationsTotal: 1}),
+			ex("app", wire.SharedListResponse{Shares: []wire.ShareView{heldAppShare}, InvitationsTotal: 0})},
+		"http/share.confirm.request": {ex("ok", wire.ShareConfirmRequest{GranteeID: guestID, Role: "terminal.viewer", Lifetime: 604800}),
+			ex("app", wire.ShareConfirmRequest{GranteeID: guestID, Role: "app.user", Lifetime: 604800})},
 		"http/share.revoke.request":  {ex("ok", wire.ShareRevokeRequest{})},
 		"http/share.leave.request":   {ex("ok", wire.ShareLeaveRequest{})},
 		"http/share.dismiss.request": {ex("ok", wire.ShareDismissRequest{})},
+		"http/share.repin.request":   {ex("ok", wire.ShareRepinRequest{})},
 		"http/invitation.request":    {ex("token", wire.InvitationRequest{Token: b32("link")}), ex("share-id", wire.InvitationRequest{ShareID: shareID})},
 		"http/presence.response": {ex("ok", wire.PresenceResponse{Online: true, AttachedBy: []wire.PresenceItem{
 			{Resource: termID, UserID: userID, Mode: "control", Name: "Ada"}, {Resource: termID, UserID: guestID, Mode: "view", Name: "Bob"},
 			{Resource: termID, Mode: "view"}}}),
-			ex("offline", wire.PresenceResponse{Online: false, AttachedBy: []wire.PresenceItem{}})},
+			ex("offline", wire.PresenceResponse{Online: false, AttachedBy: []wire.PresenceItem{}}),
+			{id: "app", note: "an app's connections, mode use: the owner in two tabs and a guest", v: wire.PresenceResponse{Online: true, AttachedBy: []wire.PresenceItem{
+				{Resource: appID, UserID: userID, Mode: wire.ModeUse, Name: "Ada"}, {Resource: appID, UserID: userID, Mode: wire.ModeUse, Name: "Ada"},
+				{Resource: appID, UserID: guestID, Mode: wire.ModeUse, Name: "Bob"}}}}},
 		"http/report.create.request": {ex("ok", wire.ReportCreateRequest{ShareID: shareID, Reason: "spam", Text: "an invitation I did not ask for"}),
 			ex("no-text", wire.ReportCreateRequest{ShareID: shareID, Reason: "impersonation"}),
 			ex("link", wire.ReportCreateRequest{ShareID: shareID, Reason: "phishing", Text: "a link from a stranger", Token: b32("link")})},
@@ -766,6 +809,8 @@ func examples() map[string][]example {
 				LatestEngineVersion: "v0.1.4"}),
 			ex("sharing", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, Sharing: true}),
+			ex("app-sharing", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, Sharing: true, AppSharing: true}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},
@@ -835,7 +880,9 @@ func examples() map[string][]example {
 		},
 		"operation/app.delete": {ex("ok", wire.AppDelete{Key: "opkey-8", Target: wire.Ref{Kind: "app", ID: appID}})},
 		"operation/app.discover": {ex("ok", wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID},
-			Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}})},
+			Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}}),
+			{id: "at-v3", version: wire.VersionDiscovery, note: "on a version 3 session, the first that defines it",
+				v: wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}}}},
 		"operation/terminal.rename": {
 			ex("ok", wire.TerminalRename{Key: "opkey-9", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
 			ex("unicode", wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
@@ -844,7 +891,16 @@ func examples() map[string][]example {
 		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", Target: wire.Ref{Kind: "terminal", ID: termID},
 			Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.typist", NotAfter: now + 86400000, Display: "Bob"}}),
 			ex("no-display", wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
-				Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}})},
+				Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}),
+			{id: "at-v2", version: wire.VersionSharing, note: "a terminal grant on a version 2 session, as before",
+				v: wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
+					Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}},
+			{id: "app", version: wire.VersionAppSharing, note: "an app, Can use: only on a version 4 session (ADR-0013 §10.1); no display",
+				v: wire.ShareGrant{Key: "opkey-15", Target: wire.Ref{Kind: "app", ID: appID},
+					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000}}},
+			{id: "app-repin", version: wire.VersionAppSharing, note: "Continue sharing: the held share's own values, unchanged, with repin",
+				v: wire.ShareGrant{Key: "opkey-16", Target: wire.Ref{Kind: "app", ID: appID},
+					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Repin: true}}}},
 	}
 }
 
@@ -868,6 +924,13 @@ func limitProblem(limit string) wire.Problem {
 
 func rj(id, name, text, note string) Case {
 	return Case{ID: id, Name: name, JSON: text, OK: false, Note: note}
+}
+
+// rjV is a refused operation document checked at a session's version.
+func rjV(version int, id, name, text, note string) Case {
+	c := rj(id, name, text, note)
+	c.Version = version
+	return c
 }
 
 func handRejects(channel string) []Case {
@@ -906,6 +969,13 @@ func handRejects(channel string) []Case {
 			rj("revoke-grant-not-share", "policy.revoke", `{"type":"policy.revoke","v":2,"id":"`+msgID+`","epoch":1,"permit_ids":[],"grants":["`+termID+`"]}`, "shr_ IDs only"),
 			rj("share-grantee-link", "inventory.snapshot", `{"type":"inventory.snapshot","v":2,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+shareID+`","resource":"`+termID+`","grantee":{"kind":"link"},"role":"terminal.viewer","not_after":1}]}`, "a Lem user only in this version"),
 			rj("attached-mode-other", "inventory.snapshot", `{"type":"inventory.snapshot","v":2,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"attached_by":[{"resource":"`+termID+`","sub":"u","mode":"admin"}]}`, "control or view"),
+			rj("held-at-v3", "inventory.snapshot", `{"type":"inventory.snapshot","v":3,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":"listener_changed"}]}`, "a member of version 4 in a version 3 message"),
+			rj("attached-app-at-v3", "inventory.snapshot", `{"type":"inventory.snapshot","v":3,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"attached_by":[{"resource":"`+appID+`","sub":"u","mode":"use"}]}`, "app presence is version 4"),
+			rj("attached-use-on-terminal", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"attached_by":[{"resource":"`+termID+`","sub":"u","mode":"use"}]}`, "use is an app's mode"),
+			rj("attached-control-on-app", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"attached_by":[{"resource":"`+appID+`","sub":"u","mode":"control"}]}`, "an app connection's mode is use"),
+			rj("held-other", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":"program_changed"}]}`, "the reasons a grant is held are fixed"),
+			rj("held-empty", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":""}]}`, "a grant not held has no held member"),
+			rj("held-program", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":"listener_changed","program":"python3"}]}`, "the program pin never leaves the engine"),
 			rj("proto-2", "hello", `{"type":"hello",`+e+`,"engine_version":"0.1.0","proto":[2],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, ""),
 			rj("item-mixed", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"label":"x","created_at":1,"updated_at":1,"state":"running","attached":0,"published":true}]}`, "a terminal item with an app member"),
 			rj("item-label-hash", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a#b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "labels have no #"),
@@ -985,7 +1055,22 @@ func handRejects(channel string) []Case {
 			rj("workspace-response-no-user", "workspace.response", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the document says whose it is"),
 			rj("workspace-conflict-no-user", "workspace.conflict", `{"type":"about:blank","title":"Conflict","status":409,"code":"conflict","revision":1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the conflict says whose document it carries"),
 			rj("workspace-conflict-other-code", "workspace.conflict", `{"type":"about:blank","title":"Not found","status":404,"code":"not_found","user_id":"`+userID+`","revision":1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the 409 conflict only"),
-			rj("share-create-app", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+appID+`","role":"app.user"}`, "phase 1 shares terminals only"),
+			rj("share-create-app-terminal-role", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+appID+`","role":"terminal.viewer"}`, "an app is shared Can use only (ADR-0013 §4)"),
+			rj("share-create-terminal-app-role", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+termID+`","role":"app.user"}`, "app.user is an app's role"),
+			rj("share-create-app-role-unknown", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+appID+`","role":"app.viewer"}`, "no view-only role for apps (ADR-0013 §4)"),
+			rj("share-create-app-port", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+appID+`","role":"app.user","port":3000}`, "a share names the app by ID, never a port (ADR-0013 §5.1)"),
+			rj("share-repin-with-body", "share.repin.request", `{}`, "the share is in the path; the body is empty"),
+			rj("share-repin-program", "share.repin.request", `{"program":"python3 -m http.server"}`, "the CP never learns which program serves the port"),
+			rj("share-held-other", "share.response", `{"share":{"id":"`+appShare+`","machine_id":"`+machineID+`","resource":"`+appID+`","role":"app.user","state":"active","lifetime":1,"created_at":1,"invite_expires_at":1,"owner_id":"u","owner_name":"A","owner_provider":"G","held":"paused"}}`, "the reasons a share is held are fixed"),
+			rj("share-upstream-port-0", "share.response", `{"share":{"id":"`+appShare+`","machine_id":"`+machineID+`","resource":"`+appID+`","upstream":{"port":0,"family":"v4"},"role":"app.user","state":"active","lifetime":1,"created_at":1,"invite_expires_at":1,"owner_id":"u","owner_name":"A","owner_provider":"G"}}`, "a port is 1..65535"),
+			rj("share-upstream-address", "share.response", `{"share":{"id":"`+appShare+`","machine_id":"`+machineID+`","resource":"`+appID+`","upstream":{"port":3000,"family":"v4","addr":"127.0.0.1"},"role":"app.user","state":"active","lifetime":1,"created_at":1,"invite_expires_at":1,"owner_id":"u","owner_name":"A","owner_provider":"G"}}`, "port and family only, as the frame's init"),
+			rj("share-confirm-role-unknown", "share.confirm.request", `{"grantee_id":"`+guestID+`","role":"app.admin","lifetime":604800}`, "the roles are fixed"),
+			rj("share-lifetime-app-long", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+appID+`","role":"app.user","lifetime":7776001}`, "at most 90 days"),
+			rj("presence-use-on-terminal", "presence.response", `{"online":true,"attached_by":[{"resource":"`+termID+`","mode":"use"}]}`, "use is an app's mode"),
+			rj("presence-view-on-app", "presence.response", `{"online":true,"attached_by":[{"resource":"`+appID+`","mode":"view"}]}`, "an app connection's mode is use"),
+			rj("presence-name-129", "presence.response", `{"online":true,"attached_by":[{"resource":"`+appID+`","user_id":"u","mode":"use","name":"`+strings.Repeat("n", 129)+`"}]}`, "a name is at most 128 bytes"),
+			rj("me-app-sharing-string", "me.response", `{"user":{"id":"u","issuer":"https://id.example","name":"A"},"tenant":{"id":"t","name":"T"},"step_up_fresh":true,"cp_origin":"https://app.lem.test","sharing":true,"app_sharing":"true"}`, "app_sharing is a boolean"),
+			rj("connection-app-mode-use", "connection.create.response", `{"cid":"`+cid+`","permit":"`+permit+`","host_key":{"pub":"`+b32("host")+`","key_version":1},"ice_servers":[],"mode":"use"}`, "an app connection carries no mode"),
 			rj("share-create-lifetime-long", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+termID+`","role":"terminal.viewer","lifetime":7776001}`, "at most 90 days"),
 			rj("share-create-grantee", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+termID+`","role":"terminal.viewer","grantee":"`+guestID+`"}`, "an invitation names an address or nothing, never a user"),
 			rj("share-create-message", "share.create.request", `{"machine_id":"`+machineID+`","resource":"`+termID+`","role":"terminal.viewer","message":"hi"}`, "no free-text message (ADR-0010 §9)"),
@@ -1053,7 +1138,30 @@ func handRejects(channel string) []Case {
 			rj("padded-over-cap", "prepare", `{"v":1,"t":"prepare"`+strings.Repeat(" ", 81920)+`}`, "valid except for size: the 80 KiB frame cap"),
 		}
 	case wire.ChanOperation:
+		grant := func(target, args string) string {
+			return `{"key":"k","kind":"share.grant","target":` + target + `,"args":` + args + `}`
+		}
+		app := `{"kind":"app","id":"` + appID + `"}`
+		trm := `{"kind":"terminal","id":"` + termID + `"}`
+		appArgs := func(extra string) string {
+			return `{"grant_id":"` + appShare + `","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1` + extra + `}`
+		}
 		return []Case{
+			rjV(wire.VersionDiscovery, "share-app-at-v3", "share.grant", grant(app, appArgs("")), "SECURE: an app grant only on a version 4 session: engines at 2 and 3 share an app without its controls (ADR-0013 §3 F1)"),
+			rjV(wire.VersionSharing, "share-app-at-v2", "share.grant", grant(app, appArgs("")), "SECURE: as at 3"),
+			rjV(wire.VersionDiscovery, "share-repin-at-v3", "share.grant", grant(app, appArgs(`,"repin":true`)), "repin is version 4"),
+			rjV(wire.Version, "share-grant-at-v1", "share.grant", grant(trm, `{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1}`), "share.grant is version 2"),
+			rjV(wire.VersionSharing, "app-discover-at-v2", "app.discover", `{"key":"k","kind":"app.discover","target":{"kind":"machine","id":"m"},"args":{"reply_key":"`+replyKey()+`"}}`, "app.discover is version 3"),
+			rj("share-repin-terminal", "share.grant", grant(trm, `{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1,"repin":true}`), "repin is an app grant's only"),
+			rj("share-app-terminal-role", "share.grant", grant(app, `{"grant_id":"`+appShare+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1}`), "an app is shared Can use only"),
+			rj("share-terminal-app-role", "share.grant", grant(trm, `{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1}`), "the role goes with the target's kind (before version 4's contract, the engine refused this itself)"),
+			rj("share-app-role-unknown", "share.grant", grant(app, `{"grant_id":"`+appShare+`","grantee":{"kind":"user","sub":"u"},"role":"app.viewer","not_after":1}`), "no view-only role for apps (ADR-0013 §4)"),
+			rj("share-app-id-terminal", "share.grant", grant(`{"kind":"app","id":"`+termID+`"}`, appArgs("")), "a terminal ID under kind app"),
+			rj("share-repin-false", "share.grant", grant(app, appArgs(`,"repin":false`)), "repin is true or absent"),
+			rj("share-repin-string", "share.grant", grant(app, appArgs(`,"repin":"true"`)), "repin is the boolean true"),
+			rj("share-repin-program", "share.grant", grant(app, appArgs(`,"repin":true,"program":"python3"`)), "the CP never names the program: the engine pins what listens"),
+			rj("share-app-display-129", "share.grant", grant(app, appArgs(`,"display":"`+strings.Repeat("d", 129)+`"`)), "display is at most 128 bytes"),
+			rj("share-app-port", "share.grant", grant(`{"kind":"app","id":"`+appID+`","port":3000}`, appArgs("")), "a grant names the app by ID, never a port"),
 			rj("share-grantee-public", "share.grant", `{"key":"k","kind":"share.grant","target":{"kind":"terminal","id":"`+termID+`"},"args":{"grant_id":"`+shareID+`","grantee":{"kind":"public"},"role":"terminal.viewer","not_after":1}}`, "a Lem user only in this version (ADR-0010 §6.3)"),
 			rj("share-on-machine", "share.grant", `{"key":"k","kind":"share.grant","target":{"kind":"machine","id":"m"},"args":{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1}}`, "a share names a terminal or an app"),
 			rj("share-role-other", "share.grant", `{"key":"k","kind":"share.grant","target":{"kind":"terminal","id":"`+termID+`"},"args":{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.owner","not_after":1}}`, "roles are fixed"),
