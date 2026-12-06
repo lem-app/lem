@@ -128,6 +128,14 @@ type ViewerGuard interface {
 	CheckViewers(ctx context.Context) error
 }
 
+// ViewSizer is an optional TerminalProvider extension: the size a view
+// attachment of a terminal opens at now (AttachCommand's Cols and Rows),
+// read again while view attachments are open so that they follow the
+// window as its owner resizes it (ADR-0010 §16 item 18). It only reads.
+type ViewSizer interface {
+	ViewSize(ctx context.Context, id string) (cols, rows uint16, err error)
+}
+
 // TerminalScroller is an optional TerminalProvider extension: it scrolls
 // what a terminal's active pane shows, for a touch screen's drag (term.js,
 // terminal stream tag 5, ADR-0004 §4.1.3). lines > 0 goes back into the

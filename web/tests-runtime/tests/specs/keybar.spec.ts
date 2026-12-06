@@ -32,9 +32,11 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
-import { RES, go, hostLog, open, openButton, resourceFrame, signIn, tab, type HostLine } from '../lib/rt.ts';
+import { RES, SECURE, asViewer, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, type HostLine } from '../lib/rt.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
+// A SYN line names its resource; the stream lines its terminal.
+const synsOf = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.resource === RES.termA.id);
 const typedSince = async (t0: number) => termA(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
 
 interface Size {
@@ -450,6 +452,165 @@ test.describe('key bar, touch', () => {
     await shot('tablet-idle');
     await key(f, 'Alt').tap();
     await shot('tablet-alt-armed');
+  });
+});
+
+/**
+ * termA open as a view (a "Can view" guest's frame: asViewer, the fake
+ * engine's view stream, fakehost/view.go), its grid tapped.
+ */
+async function viewShell(page: Page): Promise<Frame> {
+  const t0 = Date.now();
+  const replaced = await asViewer(page);
+  await signIn(page);
+  await go(page, `/machines/${RES.termA.machine}`);
+  await openButton(page, RES.termA).dispatchEvent('click');
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  expect(replaced(), "D's offer was rewritten, once").toBe(1);
+  await expect.poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a view SYN' }).toContain('view');
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+  await f.locator('.xterm').tap();
+  return f;
+}
+
+/** What the frame sent on termA's view stream since t0 other than history requests (tag 6), and its stdin. */
+async function viewSentSince(t0: number): Promise<{ tags: number[]; stdin: string }> {
+  await new Promise((r) => setTimeout(r, 1000)); // what is in flight lands first
+  const tags = termA(await hostLog('view-in'), t0)
+    .filter((l) => l.tag !== 6)
+    .map((l) => Number(l.tag));
+  return { tags, stdin: await typedSince(t0) };
+}
+
+// A view (term.js view mode): the guest types nothing, so no bar
+// (keyBarAllowed, and the view's read-only input, which is no editing for
+// the bar), and whatever a bar key would send meets the view's gates (the
+// key handler, onData, send), as a typed key does.
+test.describe('key bar, a view', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
+  test.use({
+    viewport: PHONE.viewport,
+    deviceScaleFactor: 3,
+    hasTouch: true,
+    isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+  });
+
+  test("[secure] a view shows no key bar: the grid tapped, the keyboard's room taken", async ({ page }) => {
+    const f = await viewShell(page);
+    await keyboardUp(page, PHONE);
+    await page.waitForTimeout(600);
+    expect(await f.evaluate(() => document.body.classList.contains('lem-keybar-on')), `${SECURE} the key bar showed in a view`).toBe(false);
+    await expect(toolbar(f), `${SECURE} the key bar showed in a view`).toBeHidden();
+  });
+
+  test("[secure] a view sends nothing but tag 6 for the bar's keys: its buttons pressed, its keydowns synthesized", async ({ page }) => {
+    const f = await viewShell(page);
+    await keyboardUp(page, PHONE);
+    const t0 = Date.now();
+    await f.evaluate(() => {
+      // The bar's buttons, hidden in a view, pressed anyway: ctrl, alt and
+      // every key, as a tap (pointer events) and as a click.
+      const buttons = [...document.querySelectorAll('.lem-keybar .lem-key')].filter((b) => b.getAttribute('aria-label') !== 'Hide keyboard');
+      for (const b of buttons) {
+        for (const type of ['pointerdown', 'pointerup']) {
+          b.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true }));
+        }
+      }
+      for (const b of buttons) b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      // What the bar dispatches for a key (keybar.js sendKey), at xterm's
+      // input: esc, tab, enter, the arrows, home, end, the page keys, ctrl+c
+      // and alt+b.
+      const ta = document.querySelector('.xterm-helper-textarea');
+      const keys: [string, string, number, boolean, boolean][] = [
+        ['Escape', 'Escape', 27, false, false],
+        ['Tab', 'Tab', 9, false, false],
+        ['Enter', 'Enter', 13, false, false],
+        ['ArrowLeft', 'ArrowLeft', 37, false, false],
+        ['ArrowUp', 'ArrowUp', 38, false, false],
+        ['ArrowRight', 'ArrowRight', 39, true, false],
+        ['ArrowDown', 'ArrowDown', 40, false, false],
+        ['Home', 'Home', 36, false, false],
+        ['End', 'End', 35, false, false],
+        ['PageUp', 'PageUp', 33, false, false],
+        ['PageDown', 'PageDown', 34, false, false],
+        ['c', 'KeyC', 67, true, false],
+        ['b', 'KeyB', 66, false, true],
+      ];
+      for (const [key, code, keyCode, ctrlKey, altKey] of keys) {
+        for (const type of ['keydown', 'keyup']) {
+          const e = new KeyboardEvent(type, { key, code, keyCode, which: keyCode, ctrlKey, altKey, bubbles: true, cancelable: true } as KeyboardEventInit);
+          if (e.keyCode !== keyCode) {
+            Object.defineProperty(e, 'keyCode', { get: () => keyCode });
+            Object.defineProperty(e, 'which', { get: () => keyCode });
+          }
+          ta?.dispatchEvent(e);
+        }
+      }
+    });
+    expect(await viewSentSince(t0), `${SECURE} a view sent a bar key upstream`).toEqual({ tags: [], stdin: '' });
+  });
+
+  test('back from a view: the bar shows above the keyboard again, over a grid that fills the box above it (no letterbox, no scale)', async ({ page }) => {
+    const f = await viewShell(page);
+    await keyboardUp(page, PHONE);
+    await page.waitForTimeout(400);
+    await expect(toolbar(f)).toBeHidden();
+    await keyboardDown(page, PHONE);
+    // The same frame offered control (not a reload).
+    await f.evaluate(() => {
+      (window as { lemSame?: boolean }).lemSame = true;
+    });
+    const t0 = Date.now();
+    await page.evaluate(() => {
+      (globalThis as { __lemControlOffer?: boolean }).__lemControlOffer = true;
+    });
+    await reconnect(page, RES.termA);
+    await expect
+      .poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a control stream after the reconnect' })
+      .toContain('control');
+    expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
+    await expect(f.locator('.xterm-rows')).toContainText('$');
+    await f.locator('.xterm').tap();
+    expect(await focusIs(f)).toBe('xterm');
+    await keyboardUp(page, PHONE);
+    await expect(toolbar(f)).toBeVisible();
+    const box = () =>
+      f.evaluate(() => {
+        const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+        const p = document.getElementById('terminal')?.getBoundingClientRect();
+        const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
+        const x = document.querySelector<HTMLElement>('.xterm');
+        const rows = document.querySelectorAll('.xterm-rows > div').length;
+        return {
+          view: document.body.classList.contains('lem-view'),
+          hatched: getComputedStyle(document.getElementById('terminal') as Element).backgroundImage.includes('gradient'),
+          transform: x?.style.transform ?? '',
+          // The grid at the box's top left, its last row within a row of
+          // the box's bottom, and the box above the bar.
+          topLeft: s !== undefined && p !== undefined && Math.abs(s.left - p.left) <= 1 && Math.abs(s.top - p.top) <= 1,
+          filled: s !== undefined && p !== undefined && rows > 0 && p.bottom - s.bottom < s.height / rows + 1,
+          above: s !== undefined && p !== undefined && b !== undefined && s.bottom <= b.top + 0.5 && p.bottom <= b.top + 0.5,
+          rows,
+        };
+      });
+    await expect
+      .poll(
+        async () => {
+          const g = await box();
+          return g.topLeft && g.filled && g.above;
+        },
+        { message: 'the grid refitted above the bar' },
+      )
+      .toBe(true);
+    const g = await box();
+    expect(g, "the view's letterbox or scale is gone").toMatchObject({ view: false, hatched: false, transform: '' });
+    // The control stream has the grid's size, not the view's 100 x 30.
+    await expect.poll(async () => termA(await hostLog('resize'), t0).at(-1)?.rows).toBe(g.rows);
+    // And the bar types again.
+    const t1 = Date.now();
+    await key(f, 'Tab').tap();
+    await sent(t1, '\t', 'tab after the view');
   });
 });
 

@@ -96,8 +96,10 @@
  * textarea), so the cursor mode, the modified-key encodings and every gate
  * on that path hold for it; an armed ctrl or alt applies to the next
  * character the system keyboard types (keybar.typed in onData) or key it
- * sends (keybar.key, first in the key handler). The terminal's box ends
- * above the bar, so no row is under it.
+ * sends (keybar.key, in the key handler after the view's check). The
+ * terminal's box ends above the bar, so no row is under it. A view shows
+ * no bar (keyBarAllowed; setView updates it), and its gates drop a bar
+ * key's bytes as they drop a typed key's.
  *
  * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm 5.5.0 sends
  * a bare CR for it, so a program could not tell it from Enter. ESC CR is what
@@ -181,16 +183,54 @@
  * (v0.1.4 and older) the drag is tag 5 as above. Otherwise a mouse wheel
  * on the desktop is xterm's, as before.
  *
+ * View mode (ADR-0010 §7.2, "Can view"). A connection whose offer says
+ * mode "view" (the dashboard's, when the permit only views; lem-frame.js
+ * session.mode) opens the stream as a view stream and makes this frame,
+ * for that connection, a window onto someone else's terminal:
+ *   - its size is the engine's: the SYN reply's cols and rows, then each
+ *     tag 7 as the owner's window changes size. The grid is set to that
+ *     size, never fitted to the pane, in the largest font up to the usual
+ *     one at which the whole window fits (fitFont), centred, with the rest
+ *     of the pane hatched (term.css); past VIEW_FONT_MIN it is scaled down.
+ *     Nothing of it is cropped;
+ *   - nothing goes upstream but history requests (tag 6, viewSends: one
+ *     gate in send, which every write passes): no keys, paste, mouse or
+ *     focus reports, no resize, no scroll, and none of xterm's own answers
+ *     to a program (DA, a cursor report), which xterm does not even make
+ *     (disableStdin, a second layer). The engine drops all of it anyway;
+ *   - no touch keyboard (the textarea is read-only, inputmode none), no
+ *     Paste in the touch bar, no program copy (OSC 52 is dropped, nothing is
+ *     asked, copy_supported is not sent: copies are off for guests), no
+ *     blinking cursor. Selection and Copy of what is on screen stay, and so
+ *     does the history view (tag 6 reads the pane's history); a drag the
+ *     history cannot take (a full-screen program) does nothing, since a
+ *     viewer has no tag 5. Over a program that tracks the mouse, a drag is
+ *     a report xterm drops, so Shift-drag (Option-drag on a Mac) selects.
+ *   - it tells the dashboard, for display only: view_size {cid, cols, rows}
+ *     on the SYN reply and on each tag 7, and stream_end {cid, reason}
+ *     ('refused' before the SYN reply, 'ended' after) once. Numbers and an
+ *     enum only (viewSizeMessage, streamEndMessage): none of the engine's or
+ *     the pane's words reach the dashboard through them.
+ *   - tag 7 is coalesced: one with a later one behind it is skipped, a
+ *     stream's frames wait behind a tag 7 that comes within VIEW_SIZE_GAP
+ *     of the last (at most VIEW_SIZE_HELD_MAX of them: SizeHold), and a
+ *     size applies only to the stream it came on.
+ *   - an OSC 8 link asks before it opens, showing its target (offerLink).
+ *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
- *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control", cols, rows
- *         [, copy:false]}: copy:false declines program copies (synCopyMember)
+ *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control"|"view",
+ *         cols, rows[, copy:false]}: copy:false declines program copies
+ *         (synCopyMember; a view always declines)
  *        reply: {"scroll":true[,"history":true][,"copy":true]} where the
- *        engine takes tag 5 (and 6, and carries copies), else empty
+ *        engine takes tag 5 (and 6, and carries copies), else empty; a
+ *        view's: {["history":true,]"cols":C,"rows":R}
  *   DAT  out: [0 stdin | 4 resize (cols u16 LE, rows u16 LE)
  *              | 5 scroll (lines i16 LE: > 0 back into history, 0 live)
  *              | 6 history (op u8, snap u32, from u32, lines u16; LE)][bytes]
+ *              (a view: 6 only)
  *        in:  [1 stdout | 2 stderr | 6 history (op, snap, total, from,
- *              count, flags; then count lines)][bytes]
+ *              count, flags; then count lines)
+ *              | 7 size (cols u16 LE, rows u16 LE; a view's only)][bytes]
  *   FIN  the attachment ended
  */
 
@@ -205,6 +245,7 @@ const TAG_STDERR = 2;
 const TAG_RESIZE = 4;
 const TAG_SCROLL = 5;
 const TAG_HISTORY = 6;
+const TAG_SIZE = 7;
 
 /** What the link handler opens: http and https only. */
 export function safeLink(uri) {
@@ -364,14 +405,164 @@ export function synCopyMember(allowed, off, watchWhenAsking = WATCH_WHEN_ASKING)
     return { copy: false };
 }
 
-/** A terminal's SYN reply: whether its engine takes tag 6, the history view. */
-export function synHistory(payload) {
+/** A terminal's SYN reply: whether its engine takes tag 6, the history view.
+ * A view stream's reply has no scroll (a viewer has no tag 5): history alone. */
+export function synHistory(payload, view = false) {
     try {
         const v = JSON.parse(new TextDecoder().decode(payload));
-        return v !== null && typeof v === 'object' && v.scroll === true && v.history === true;
+        return v !== null && typeof v === 'object' && v.history === true && (view || v.scroll === true);
     } catch (e) {
         return false;
     }
+}
+
+/** The stream mode a session's connection was offered (ADR-0010 §7.2,
+ * lem-frame.js session.mode): 'view' or 'control'. The schema lets an offer
+ * carry nothing else (lem-wire-frame.js: any other mode is no offer, and no
+ * connection); absent is 'control'. */
+export function sessionMode(session) {
+    return session !== null && typeof session === 'object' && session.mode === 'view' ? 'view' : 'control';
+}
+
+/** Whether a view frame sends a DAT of this tag: history requests only. */
+export function viewSends(tag) {
+    return tag === TAG_HISTORY;
+}
+
+/** Whether cols x rows is a terminal size (2 to 1000 each, ADR-0004 §4.1.3). */
+const cells = (n) => Number.isInteger(n) && n >= 2 && n <= 1000;
+
+/** A view stream's SYN reply: the size the engine opened it at, or null. */
+export function synSize(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        if (v === null || typeof v !== 'object' || !cells(v.cols) || !cells(v.rows)) return null;
+        return { cols: v.cols, rows: v.rows };
+    } catch (e) {
+        return null;
+    }
+}
+
+/** A tag 7 payload, tag included (wire/termsize.go; the vectors in
+ * protocol/vectors/wire/terminal-size.json): { cols, rows }, or null. */
+export function sizeMessage(p) {
+    if (p.byteLength !== 5 || p[0] !== TAG_SIZE) return null;
+    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    const cols = v.getUint16(1, true);
+    const rows = v.getUint16(3, true);
+    return cells(cols) && cells(rows) ? { cols, rows } : null;
+}
+
+/** view_size for the dashboard (ADR-0010 §16 item 19): the frame's own cid
+ * and a size the frame draws at, each 2 to 1000; else null, and nothing is
+ * sent. */
+export function viewSizeMessage(cid, size) {
+    if (typeof cid !== 'string' || size === null || typeof size !== 'object' || !cells(size.cols) || !cells(size.rows)) return null;
+    return { v: 1, t: 'view_size', cid, cols: size.cols, rows: size.rows };
+}
+
+/** stream_end for the dashboard: 'refused' when the stream never had its
+ * SYN reply, 'ended' when it had. Nothing the engine said is carried. */
+export function streamEndMessage(cid, opened) {
+    if (typeof cid !== 'string') return null;
+    return { v: 1, t: 'stream_end', cid, reason: opened === true ? 'ended' : 'refused' };
+}
+
+/** A tag 7 that arrives within this many ms of the last one is held, with
+ * everything after it, until the time is up (SizeHold). The engine sends
+ * one every 250 ms at most, so only a flood (a hostile engine), or two
+ * bunched by the network, waits; nothing is reordered. */
+export const VIEW_SIZE_GAP = 100;
+
+/** At most this many frames wait behind a tag 7 (SizeHold): one more and
+ * they all go on at once, in order. So a hostile engine that sends a tag 7
+ * within VIEW_SIZE_GAP of the last and then a flood of output holds no
+ * more than this in the tab while it waits; past it, output is drawn as
+ * it comes, as it is with no tag 7 at all. */
+export const VIEW_SIZE_HELD_MAX = 256;
+
+/**
+ * The frames of a view's stream held behind a tag 7 (VIEW_SIZE_GAP). take
+ * passes each frame on (deliver), or holds it: a tag 7 that comes within
+ * gap of the last one passed on (sized), and every frame after it while
+ * one is held. The held frames go on, in order, when the gap is up, or at
+ * once when more than max are held. deliver returns false to drop the
+ * rest (their stream has ended). now and the timer are the page's, or a
+ * test's.
+ */
+export class SizeHold {
+    constructor(deliver, { gap = VIEW_SIZE_GAP, max = VIEW_SIZE_HELD_MAX, now = () => performance.now(),
+        setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (t) => clearTimeout(t) } = {}) {
+        this.deliver = deliver;
+        this.gap = gap;
+        this.max = max;
+        this.now = now;
+        this.setTimer = setTimer;
+        this.clearTimer = clearTimer;
+        this.at = -Infinity; // when the last tag 7 was passed on
+        this.held = null; // the frames held, in order
+        this.timer = 0;
+    }
+
+    /** A tag 7 was passed on, now. */
+    sized() {
+        this.at = this.now();
+    }
+
+    /** f, the open stream's next frame; size: it is a tag 7 of a view. */
+    take(f, size) {
+        if (this.held !== null) {
+            this.held.push(f);
+            if (this.held.length > this.max) this.release();
+            return;
+        }
+        if (size && this.now() - this.at < this.gap) {
+            this.held = [f];
+            this.timer = this.setTimer(() => this.release(), Math.max(0, this.at + this.gap - this.now()));
+            return;
+        }
+        this.deliver(f);
+    }
+
+    /** Passes the held frames on, in order. */
+    release() {
+        this.clearTimer(this.timer);
+        this.timer = 0;
+        const q = this.held;
+        this.held = null;
+        if (q === null) return;
+        for (const g of q) {
+            if (this.deliver(g) === false) return;
+        }
+    }
+
+    /** Drops the held frames (their stream is gone). */
+    drop() {
+        this.held = null;
+        this.clearTimer(this.timer);
+        this.timer = 0;
+    }
+}
+
+/** The smallest font a view is drawn in before it is scaled instead. */
+export const VIEW_FONT_MIN = 4;
+
+/**
+ * The largest half pixel from lo to hi at which fits(size) holds (fits is
+ * monotonic: a smaller font fits whatever a larger one does), or null when
+ * not even lo fits.
+ */
+export function fitFont(fits, lo, hi) {
+    const n = Math.round((hi - lo) * 2);
+    if (n < 0 || !fits(lo)) return null;
+    let a = 0;
+    let b = n;
+    while (a < b) {
+        const mid = Math.ceil((a + b) / 2);
+        if (fits(lo + mid / 2)) a = mid;
+        else b = mid - 1;
+    }
+    return lo + a / 2;
 }
 
 /**
@@ -827,10 +1018,23 @@ function main() {
             getWinSizeChars: false, getScreenSizeChars: false, getIconTitle: false,
             getWinTitle: false, pushTitle: false, popTitle: false, setWinLines: false,
         },
+        // OSC 8 links: http(s) only, opened with no opener and no referrer,
+        // by a click. The pointer shows where one goes; in a view (another
+        // user's terminal, whose text a program there chooses) a click asks
+        // first, showing the target (linkOffer).
         linkHandler: {
             activate(event, uri) {
                 const href = safeLink(uri);
-                if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+                if (href === null) return;
+                if (viewMode) offerLink(href);
+                else window.open(href, '_blank', 'noopener,noreferrer');
+            },
+            hover(event, uri) {
+                const href = safeLink(uri);
+                if (href !== null) el.title = href;
+            },
+            leave() {
+                el.removeAttribute('title');
             },
         },
     });
@@ -838,11 +1042,44 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
+    // View mode (header comment): set per connection, before its stream
+    // opens (setView). viewSize is the engine's size for the grid, null
+    // until its SYN reply.
+    let viewMode = false;
+    let viewSize = null;
+    // The owner's window, whole: the grid at viewSize, in the largest font up
+    // to the usual one (a pinch's, else the desktop's) at which it fits the
+    // pane, centred by term.css. Past VIEW_FONT_MIN it is scaled down, so
+    // it still fits (xterm's own mouse selection is then off by the scale;
+    // a touch selection is not: cellAt reads the drawn box).
+    const layoutView = () => {
+        if (el.clientWidth <= 0 || el.clientHeight <= 0 || viewSize === null) return;
+        const { cols, rows } = viewSize;
+        if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
+        const size = fitFont((s) => {
+            term.options.fontSize = s;
+            const p = fit.proposeDimensions();
+            return p !== undefined && p.cols >= cols && p.rows >= rows;
+        }, VIEW_FONT_MIN, Math.max(VIEW_FONT_MIN, chosen ?? FONT.desktop));
+        term.options.fontSize = size ?? VIEW_FONT_MIN;
+        term.element.style.transform = '';
+        if (size !== null) return;
+        requestAnimationFrame(() => {
+            const screen = term.element?.querySelector('.xterm-screen');
+            if (!screen || screen.offsetWidth <= 0 || screen.offsetHeight <= 0) return;
+            const k = Math.min(1, el.clientWidth / screen.offsetWidth, el.clientHeight / screen.offsetHeight);
+            term.element.style.transform = k < 1 ? `scale(${k})` : '';
+        });
+    };
     // On a touch screen with no pinched size, the default follows the
     // width (rotation), not the height (a keyboard opening).
     let autoWidth = -1;
     const refit = () => {
         if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
+        if (viewMode) {
+            layoutView();
+            return;
+        }
         if (chosen === null && coarse()) {
             if (el.clientWidth !== autoWidth) {
                 autoWidth = el.clientWidth;
@@ -862,16 +1099,23 @@ function main() {
     refit();
     term.write('Connecting…\r\n');
 
-    // The key bar (header comment). Whether it may show at all: always here.
-    // VIEW MODE HOOK (feat/sharing-view-frame, a view-only terminal for a
-    // sharing guest): make this () => !viewMode and call keybar.update()
-    // from setView, so a guest gets no bar. The bar's bytes take onData and
-    // send(), so that branch's gate there covers them in any case.
-    const keyBarAllowed = () => true;
+    // The key bar (header comment). Never in a view: a guest types nothing,
+    // so it gets no bar (setView updates it). The bar's bytes take onData
+    // and send() in any case, whose view gates drop them.
+    const keyBarAllowed = () => !viewMode;
     const keybar = mountKeyBar({ term, el, enabled: keyBarAllowed });
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     term.attachCustomKeyEventHandler((e) => {
+        if (viewMode) {
+            // A viewer's keys type nothing: a copy key copies the
+            // selection, and xterm handles no key at all.
+            if (clipboardKey(e, { mac, selection: term.hasSelection() }) === 'copy' && e.type === 'keydown') {
+                e.preventDefault();
+                copySelection();
+            }
+            return false;
+        }
         // A key the system keyboard sends while the bar's ctrl or alt is
         // on: the bar sends it again, modified, as xterm's own key.
         if (keybar.key(e)) return false;
@@ -935,6 +1179,13 @@ function main() {
     // one sink for xterm's textarea (keys, the context menu) and the touch
     // bar's Paste (pasteField), behind the stale guard on document.
     const pasteIn = (e) => {
+        if (viewMode) {
+            // A viewer pastes nothing, and the browser puts nothing in the
+            // textarea either.
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
         const text = e.clipboardData?.getData('text/plain');
         if (typeof text !== 'string') return;
         e.preventDefault();
@@ -950,14 +1201,17 @@ function main() {
     });
 
     let stream = null;   // { id, swsp }
+    // Every DAT this frame sends: a view sends history requests and nothing
+    // else (viewSends), whatever asked for it.
     const send = (tag, bytes) => {
-        if (stream === null) return;
+        if (stream === null || (viewMode && !viewSends(tag))) return;
         const buf = new Uint8Array(1 + bytes.length);
         buf[0] = tag;
         buf.set(bytes, 1);
         stream.swsp.queueOnStream(stream, stream.id, [[FLAG_DAT, buf]]);
     };
     term.onData((data) => {
+        if (viewMode) return;
         if (swallowed(data)) return;
         // The bar's armed ctrl or alt on the next character typed.
         data = keybar.typed(data);
@@ -966,6 +1220,7 @@ function main() {
         send(TAG_STDIN, new TextEncoder().encode(data));
     });
     term.onBinary((data) => {
+        if (viewMode) return;
         if (swallowed(data)) return;
         closeHistory();
         live();
@@ -1005,6 +1260,10 @@ function main() {
         window.addEventListener(type, inputAt, { capture: true, passive: true });
     }
     let copyAllowed = false;
+    // The dashboard's word (init, then copy messages), which copyAllowed and
+    // copyOff follow while the connection controls; a view's are off.
+    let dCopyAllowed = false;
+    let dCopyOff = false;
     // copyOff: this browser has program copy Off for the machine (init's
     // copy_off, then copy messages' off); the next SYN declines copies.
     let copyOff = false;
@@ -1051,6 +1310,48 @@ function main() {
         clearTimeout(offerTimer);
         offerTimer = setTimeout(hideOffer, PROGRAM_COPY.offerFor);
     };
+    // A link in a view (linkHandler): its target, in full, and Open, whose
+    // click opens it. The target is text (textContent), never markup.
+    const linkOffer = document.createElement('div');
+    linkOffer.className = 'lem-copy-offer lem-link-offer';
+    linkOffer.setAttribute('role', 'dialog');
+    linkOffer.setAttribute('aria-label', 'Open link');
+    linkOffer.hidden = true;
+    const linkLine = document.createElement('span');
+    const linkTarget = document.createElement('span');
+    linkTarget.className = 'lem-link-target';
+    linkLine.append('Open ', linkTarget, '?');
+    const linkOpen = document.createElement('button');
+    linkOpen.type = 'button';
+    linkOpen.textContent = 'Open';
+    const linkCancel = document.createElement('button');
+    linkCancel.type = 'button';
+    linkCancel.className = 'lem-quiet';
+    linkCancel.textContent = 'Cancel';
+    const linkButtons = document.createElement('span');
+    linkButtons.append(linkCancel, linkOpen);
+    linkOffer.append(linkLine, linkButtons);
+    document.body.append(linkOffer);
+    let linkHref = null;
+    let linkTimer = 0;
+    const hideLink = () => {
+        linkHref = null;
+        linkOffer.hidden = true;
+        clearTimeout(linkTimer);
+    };
+    const offerLink = (href) => {
+        linkHref = href;
+        linkTarget.textContent = href;
+        linkOffer.hidden = false;
+        clearTimeout(linkTimer);
+        linkTimer = setTimeout(hideLink, 15000);
+    };
+    linkOpen.addEventListener('click', () => {
+        const href = linkHref;
+        hideLink();
+        if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+    });
+    linkCancel.addEventListener('click', hideLink);
     offerButton.addEventListener('mousedown', (e) => e.preventDefault());
     offerButton.addEventListener('click', () => {
         const text = offered;
@@ -1097,6 +1398,9 @@ function main() {
     // nothing here reads the clipboard (the frame's allow is clipboard-write
     // alone). Always handled (true), so xterm does nothing more with it.
     term.parser.registerOscHandler(52, (data) => {
+        // Copies are off for a viewer (ADR-0010 §7.3): dropped, and nothing
+        // is asked.
+        if (viewMode) return true;
         const r = programCopy(data);
         if (r.kind === 'query' || r.kind === 'invalid') return true;
         const now = performance.now();
@@ -1156,7 +1460,7 @@ function main() {
         if (dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) === 'tmux') {
             if (canScroll === null) return;
             if (!canScroll) {
-                if (stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine, then reopen this terminal.');
+                if (!viewMode && stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine, then reopen this terminal.');
                 return;
             }
             tmuxLines += steps;
@@ -1297,6 +1601,12 @@ function main() {
     // On the long press's lift (a user gesture): the bar, and the focus on
     // Paste, with the keyboard as it was (header comment).
     const openMenu = (x, y) => {
+        if (viewMode) {
+            // Copy alone: a viewer has no Paste, and the field never takes
+            // the focus (no keyboard).
+            if (sel !== null) showSel();
+            return;
+        }
         if (sel !== null) showSel();
         else placeBar(x, y);
         if (bar.hidden) return;
@@ -1771,6 +2081,9 @@ function main() {
             if (sel !== null) copyText(sel);
             return;
         }
+        // A viewer's keys type nothing: the view stays as it is, and its
+        // own keys (arrows, Page Up) scroll it.
+        if (viewMode) return;
         // Output came while the view was open: the key goes live, no
         // further (not to xterm either, nor as a paste).
         if (hist.state === 'open' && stale()) {
@@ -1806,6 +2119,11 @@ function main() {
     // Otherwise a paste in the view (the browser's menu, or Cmd+V) is the
     // shell's, as xterm's own (the listener on el).
     document.addEventListener('paste', (e) => {
+        if (viewMode) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
         if (hist === null && !swallowing()) return;
         if (swallowing() || (hist?.state === 'open' && stale())) {
             e.preventDefault();
@@ -1995,6 +2313,109 @@ function main() {
     // full screen or comes back: they go to the grid, not to the body.
     window.addEventListener('focus', () => term.focus());
 
+    // view_size and stream_end, built by their own functions (numbers and
+    // an enum), go to the dashboard only from a view.
+    const postView = (m) => {
+        if (viewMode && m !== null) frame.post(m);
+    };
+    // The owner's size from tag 7 (the security review's L1, L2), applied
+    // as xterm reaches it in the output (term.write's callback), so the
+    // redraw after it is drawn at it. A tag 7 with a later one already
+    // received behind it is skipped (a flood arriving at once costs one
+    // resize). A tag 7 that arrives within VIEW_SIZE_GAP of the last is
+    // held, and the stream's frames after it too, until the gap is up; then
+    // they go on in order, together, so a flood costs one resize per gap
+    // and the redraw after the last size is still drawn at it. A size
+    // applies only to the stream it came on, in a view, so one parsed after
+    // that stream ended (behind a backlog) never resizes the next
+    // connection's grid (a control connection would send that size on).
+    // The same size again changes nothing and says nothing. At most
+    // VIEW_SIZE_HELD_MAX frames are held (SizeHold).
+    let sizeSeq = 0; // tag 7s passed to xterm
+    const isSize = (f) => {
+        const b = new Uint8Array(f.payload);
+        return b.byteLength > 0 && b[0] === TAG_SIZE;
+    };
+    // Held frames go on only while their stream is the open one.
+    const sizeHold = new SizeHold((g) => {
+        if (stream === null || g.streamId !== stream.id) return false;
+        streamData(g);
+        return true;
+    });
+    const dropSize = () => sizeHold.drop();
+    const applySize = (s, z, n) => {
+        if (!viewMode || stream !== s || n !== sizeSeq) return;
+        if (viewSize !== null && viewSize.cols === z.cols && viewSize.rows === z.rows) return;
+        viewSize = z;
+        layoutView();
+        postView(viewSizeMessage(s.cid, z));
+    };
+    // A DAT (or FIN) of the open stream, in order (onStreamFrame, through
+    // sizeHold, which may hold it behind a tag 7 for a while).
+    const streamData = (f) => {
+        const view = new Uint8Array(f.payload);
+        if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
+            term.write(view.subarray(1));
+            if (scrollWait !== 0) scrollAnswered();
+            if (hist !== null) newOutput();
+        }
+        if (view.byteLength > 0 && view[0] === TAG_HISTORY) {
+            const a = historyAnswer(view);
+            if (a !== null) onHistory(a);
+        }
+        // The owner's window changed size: the grid follows once the
+        // output before it is drawn (xterm parses writes in order,
+        // and the redraw at the new size comes after), and nothing
+        // goes back.
+        const z = viewMode && view.byteLength > 0 && view[0] === TAG_SIZE ? sizeMessage(view) : null;
+        if (z !== null) {
+            const s = stream;
+            const n = ++sizeSeq;
+            sizeHold.sized();
+            term.write(new Uint8Array(0), () => applySize(s, z, n));
+        }
+        if (f.flags & FLAG_FIN) {
+            closeHistory();
+            stream.swsp.dropCredit(f.streamId);
+            if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
+            stream = null;
+            term.write('\r\n[session ended]\r\n');
+        }
+    };
+    // This connection's mode, before its stream opens (header comment). A
+    // later connection may be offered the other mode (the dashboard's, by
+    // its permit), so each undoes the other.
+    const setView = (on) => {
+        const was = viewMode;
+        viewMode = on;
+        viewSize = null;
+        dropSize();
+        hideLink();
+        // A view keeps less of its own scrollback: each resize reflows it.
+        term.options.scrollback = on ? 1000 : 5000;
+        copyAllowed = on ? false : dCopyAllowed;
+        copyOff = on ? true : dCopyOff;
+        copyPending = null;
+        term.options.disableStdin = on;
+        term.options.cursorBlink = !on;
+        if (term.textarea) {
+            term.textarea.readOnly = on;
+            if (on) term.textarea.setAttribute('inputmode', 'none');
+            else term.textarea.removeAttribute('inputmode');
+        }
+        pasteField.hidden = on;
+        document.body.classList.toggle('lem-view', on);
+        // No key bar in a view; back from one, it may show again.
+        keybar.update();
+        if (!on) term.element.style.transform = '';
+        if (was && !on) {
+            // Back from a view: the usual font (a pinched size, else the
+            // desktop's, else refit's automatic one), not the fitted one.
+            term.options.fontSize = chosen ?? FONT.desktop;
+            autoWidth = -1;
+        }
+        refit();
+    };
     const frame = new ResourceFrame({
         kind: 'terminal',
         win: window,
@@ -2005,14 +2426,19 @@ function main() {
             // between sending scrolls the engine may drop and showing a note.
             onInit(init) {
                 byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
-                copyAllowed = init.copy === true;
-                copyOff = init.copy_off === true;
+                dCopyAllowed = init.copy === true;
+                dCopyOff = init.copy_off === true;
+                copyAllowed = dCopyAllowed;
+                copyOff = dCopyOff;
             },
             // The dashboard's decision for this machine. After Allow (a click
             // in the dashboard, which then hands this frame the focus) the
             // write that asked goes on, if it is recent and no other write
             // came after it; Not now and Ask drop it.
             onCopy(m) {
+                dCopyAllowed = m.allow === true;
+                dCopyOff = m.off === true;
+                if (viewMode) return;
                 copyAllowed = m.allow === true;
                 // Off takes effect at the next attachment (a reconnect):
                 // the engine reads the SYN once.
@@ -2024,9 +2450,12 @@ function main() {
                 }
             },
             onSession(session) {
+                setView(sessionMode(session) === 'view');
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
-                stream = { id, swsp };
+                // cid: the connection's, from D's own offer (never the
+                // engine's); opened: the SYN reply came.
+                stream = { id, swsp, cid: session.cid, opened: false };
                 canScroll = null;
                 closeHistory();
                 canHistory = false;
@@ -2039,7 +2468,9 @@ function main() {
                 scrolledBack = 0;
                 swsp.openCredit(id);
                 swsp.send(id, FLAG_SYN, JSON.stringify({
-                    type: 'terminal', resource: frame.resourceId, mode: 'control', cols: term.cols, rows: term.rows,
+                    type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
+                    cols: term.cols, rows: term.rows,
+                    // A view has copyOff set (setView): it declines copies.
                     ...synCopyMember(copyAllowed, copyOff),
                 }));
                 term.reset();
@@ -2049,38 +2480,38 @@ function main() {
                 if (stream === null || f.streamId !== stream.id) return;
                 stream.swsp.onArrived(f, true);
                 if (f.flags & FLAG_SYN) {
-                    canScroll = touchScroll(synScroll(f.payload), byVersion);
-                    canHistory = synHistory(f.payload);
+                    stream.opened = true;
+                    canScroll = viewMode ? false : touchScroll(synScroll(f.payload), byVersion);
+                    canHistory = synHistory(f.payload, viewMode);
                     // The dashboard shows the machine's setting once an
-                    // engine says it carries copies. It grants nothing.
-                    if (synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
+                    // engine says it carries copies. It grants nothing; a
+                    // viewer takes no copies.
+                    if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
+                    if (viewMode) {
+                        const z = synSize(f.payload);
+                        if (z !== null) {
+                            viewSize = z;
+                            layoutView();
+                            postView(viewSizeMessage(stream.cid, z));
+                        }
+                    }
                     return;
                 }
-                const view = new Uint8Array(f.payload);
-                if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
-                    term.write(view.subarray(1));
-                    if (scrollWait !== 0) scrollAnswered();
-                    if (hist !== null) newOutput();
-                }
-                if (view.byteLength > 0 && view[0] === TAG_HISTORY) {
-                    const a = historyAnswer(view);
-                    if (a !== null) onHistory(a);
-                }
-                if (f.flags & FLAG_FIN) {
-                    closeHistory();
-                    stream.swsp.dropCredit(f.streamId);
-                    stream = null;
-                    term.write('\r\n[session ended]\r\n');
-                }
+                sizeHold.take(f, viewMode && isSize(f));
             },
+            // why (the engine's words) goes nowhere: the dashboard is told
+            // refused or ended, by whether the SYN reply came.
             onStreamReset(id) {
                 if (stream !== null && id === stream.id) {
+                    dropSize();
                     closeHistory();
+                    if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
                     stream = null;
                     term.write('\r\n[session ended]\r\n');
                 }
             },
             onSessionEnd() {
+                dropSize();
                 closeHistory();
                 if (stream !== null) term.write('\r\n[disconnected]\r\n');
                 stream = null;

@@ -192,6 +192,12 @@
       "note": "one version per channel"
     },
     {
+      "id": "offer-view",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}],\"transport\":\"auto\",\"mode\":\"view\"}",
+      "ok": true
+    },
+    {
       "id": "ice-ok",
       "name": "ice",
       "json": "{\"v\":1,\"t\":\"ice\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"candidate\":\"candidate:842163049 1 udp 1677729535 203.0.113.7 46154 typ srflx raddr 0.0.0.0 rport 0 generation 0\"}",
@@ -588,6 +594,132 @@
       "note": "one version per channel"
     },
     {
+      "id": "view_size-ok",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":120,\"rows\":40}",
+      "ok": true
+    },
+    {
+      "id": "view_size-unknown-member",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":120,\"rows\":40,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "view_size-missing-v",
+      "name": "view_size",
+      "json": "{\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":120,\"rows\":40}",
+      "ok": false
+    },
+    {
+      "id": "view_size-missing-t",
+      "name": "view_size",
+      "json": "{\"v\":1,\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":120,\"rows\":40}",
+      "ok": false
+    },
+    {
+      "id": "view_size-missing-cid",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cols\":120,\"rows\":40}",
+      "ok": false
+    },
+    {
+      "id": "view_size-missing-cols",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"rows\":40}",
+      "ok": false
+    },
+    {
+      "id": "view_size-missing-rows",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":120}",
+      "ok": false
+    },
+    {
+      "id": "view_size-case-folded-duplicate",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":120,\"rows\":40,\"Rows\":40}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "view_size-other-version",
+      "name": "view_size",
+      "json": "{\"v\":2,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":120,\"rows\":40}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "view_size-smallest",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":2,\"rows\":2}",
+      "ok": true
+    },
+    {
+      "id": "view_size-largest",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":1000,\"rows\":1000}",
+      "ok": true
+    },
+    {
+      "id": "stream_end-refused",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"refused\"}",
+      "ok": true
+    },
+    {
+      "id": "stream_end-unknown-member",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"refused\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "stream_end-missing-v",
+      "name": "stream_end",
+      "json": "{\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"refused\"}",
+      "ok": false
+    },
+    {
+      "id": "stream_end-missing-t",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"refused\"}",
+      "ok": false
+    },
+    {
+      "id": "stream_end-missing-cid",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"reason\":\"refused\"}",
+      "ok": false
+    },
+    {
+      "id": "stream_end-missing-reason",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "stream_end-case-folded-duplicate",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"refused\",\"Reason\":\"refused\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "stream_end-other-version",
+      "name": "stream_end",
+      "json": "{\"v\":2,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"refused\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "stream_end-ended",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"ended\"}",
+      "ok": true
+    },
+    {
       "id": "copy_supported-ok",
       "name": "copy_supported",
       "json": "{\"v\":1,\"t\":\"copy_supported\"}",
@@ -763,6 +895,83 @@
       "json": "{\"v\":1,\"t\":\"fp\",\"fp_b\":\"7crJwkUYsLB1k7B_KxthVEMr1fjzALti77irtBsUzuA\",\"__proto__\":{}}",
       "ok": false,
       "note": "an own __proto__ key"
+    },
+    {
+      "id": "offer-mode-control",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":\"control\"}",
+      "ok": false,
+      "note": "mode is view or absent"
+    },
+    {
+      "id": "offer-mode-unknown",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":\"View\"}",
+      "ok": false,
+      "note": "mode is view or absent"
+    },
+    {
+      "id": "offer-mode-empty",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":\"\"}",
+      "ok": false,
+      "note": "mode is view or absent"
+    },
+    {
+      "id": "offer-mode-bool",
+      "name": "offer",
+      "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\",\"mode\":true}",
+      "ok": false,
+      "note": "mode is a string"
+    },
+    {
+      "id": "view_size-cols-1",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":1,\"rows\":24}",
+      "ok": false,
+      "note": "cols is 2..1000"
+    },
+    {
+      "id": "view_size-cols-1001",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":1001,\"rows\":24}",
+      "ok": false,
+      "note": "cols is 2..1000"
+    },
+    {
+      "id": "view_size-rows-65535",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":80,\"rows\":65535}",
+      "ok": false,
+      "note": "rows is 2..1000"
+    },
+    {
+      "id": "view_size-fraction",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":80.5,\"rows\":24}",
+      "ok": false,
+      "note": "cols is an integer"
+    },
+    {
+      "id": "view_size-string",
+      "name": "view_size",
+      "json": "{\"v\":1,\"t\":\"view_size\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"cols\":\"80\",\"rows\":24}",
+      "ok": false,
+      "note": "cols is a number"
+    },
+    {
+      "id": "stream_end-reason-other",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"view guard\"}",
+      "ok": false,
+      "note": "reason is refused or ended"
+    },
+    {
+      "id": "stream_end-message",
+      "name": "stream_end",
+      "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"ended\",\"message\":\"from the engine\"}",
+      "ok": false,
+      "note": "no text from the engine"
     },
     {
       "id": "offer-sdp-oversize",

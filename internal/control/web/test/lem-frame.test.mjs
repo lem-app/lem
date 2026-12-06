@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MAX_ICE_PER_CID, ResourceFrame, selectedPath } from '../lem-frame.js';
+import { MAX_ICE_PER_CID, ResourceFrame, offerMode, selectedPath } from '../lem-frame.js';
 import { FLAG_SYN, SwspChannel } from '../connection.js';
 import { encodeBase64Url } from '../lem-protocol.js';
 
@@ -347,6 +347,48 @@ test('session.hello, connect, ready: then open with the path', async () => {
     assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'open', path: 'direct' });
     assert.equal(s.sessions.length, 1);
     assert.equal(s.frame.swsp.version, 4);
+});
+
+// ADR-0010 §7.2: the offer of a connection whose permit only views says
+// mode "view"; the terminal's session carries it, and term.js opens a view
+// stream for that connection.
+async function sessionFor(over) {
+    const s = await ready();
+    s.send(offer(over));
+    await settle();
+    const pc = FakePC.instances[1];
+    if (pc === undefined) return { s, session: undefined };
+    const dc = { readyState: 'open', send() {}, close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    return { s, session: s.sessions[0] };
+}
+
+test('[secure] an offer with mode view gives a view session; none gives control; any other mode is no offer', async () => {
+    assert.equal((await sessionFor({ mode: 'view' })).session?.mode, 'view');
+    assert.equal((await sessionFor({})).session?.mode, 'control');
+    for (const mode of ['control', 'View', '', true, null]) {
+        const { session } = await sessionFor({ mode });
+        assert.equal(session, undefined, JSON.stringify(mode));
+        assert.equal(FakePC.instances.length, 1, `${JSON.stringify(mode)}: only the throwaway PC`);
+    }
+    assert.equal(offerMode({ mode: 'view' }), 'view');
+    assert.equal(offerMode({}), 'control');
+    assert.equal(offerMode(null), 'control');
+});
+
+test('[secure] an app frame offered mode view makes no connection', async () => {
+    const s = setup({ kind: 'app', host: byId('base-app').host });
+    s.send(initFor('base-app', 'app'));
+    await settle();
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    s.send(offer({ mode: 'view' }));
+    await settle();
+    assert.equal(FakePC.instances.length, 1, 'only the throwaway PC');
+    assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'failed' });
 });
 
 test('close ends the connection; a new prepare makes a new certificate', async () => {

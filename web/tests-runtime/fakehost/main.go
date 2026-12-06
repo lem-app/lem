@@ -434,6 +434,7 @@ type stream struct {
 	received int
 	acked    int
 	rx       []byte // a websocket message's pieces
+	view     bool   // a terminal opened with mode "view" (view.go)
 }
 
 func (s *session) frame(b []byte) {
@@ -489,6 +490,12 @@ func (s *session) frame(b []byte) {
 	case "websocket":
 		s.wsData(id, st, flags, payload)
 	case "terminal":
+		if st.view {
+			if flags&flagFIN == 0 && len(payload) > 0 {
+				s.viewData(id, st, payload)
+			}
+			return
+		}
 		s.termData(id, st, flags, payload)
 	}
 }
@@ -505,7 +512,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	}
 	line := map[string]any{"machine": s.c.m.id, "cid": s.cid, "type": st.kind, "resource": res,
 		"pathname": str(st.syn, "pathname"), "method": str(st.syn, "method"), "headers": sent, "permit_res": s.claims.Res,
-		"cols": st.syn["cols"], "rows": st.syn["rows"]}
+		"cols": st.syn["cols"], "rows": st.syn["rows"], "mode": st.syn["mode"]}
 	// A terminal SYN's copy member, only when it has one (copy:false: the
 	// browser declines program copies; absent: it takes them).
 	if v, ok := st.syn["copy"]; ok {
@@ -542,6 +549,13 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		b, _ := json.Marshal(map[string]any{"protocol": proto})
 		s.send(id, flagSYN, b)
 	case "terminal":
+		if str(st.syn, "mode") == "view" {
+			s.mu.Lock()
+			st.view = true
+			s.mu.Unlock()
+			s.openView(id, st)
+			return
+		}
 		// m_alpha's engine says it takes tags 5 and 6 (the history view,
 		// history.go) and carries program copies; m_beta's SYN reply is
 		// empty, as v0.1.3's and the released v0.1.4's are: the frame then

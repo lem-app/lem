@@ -444,6 +444,7 @@ func main() {
 	mux.HandleFunc("/log", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(logbook.get(r.URL.Query().Get("kind")))
 	})
+	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}

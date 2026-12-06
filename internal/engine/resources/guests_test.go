@@ -209,12 +209,60 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 		t.Fatalf("SECURE: the watch is back with a typist attached (%d)", n)
 	}
 	_ = typs[1].Close()
+	// Not at once: copyResumeDelay after the last typist left.
+	time.Sleep(copyResumeDelay / 3)
+	if n := e.m.CopyWatches(); n != 0 || e.srv.ControlClients(t, "lem-"+a) != 0 {
+		t.Fatalf("the watch is back before copyResumeDelay (%d)", n)
+	}
 	waitWatch(t, e, a, 1)
 	if _, err := own.Write([]byte(printfSet("after they left", "al"))); err != nil {
 		t.Fatal(err)
 	}
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has(osc("after they left")) }) {
 		t.Fatal("no copy after the last typist left")
+	}
+}
+
+// A typist who comes back within copyResumeDelay (a reload) keeps the
+// pause: the watch is not started and stopped again, and the pause is not
+// said again. One who stays away gets it back after the delay.
+func TestTypistReturnKeepsCopyPause(t *testing.T) {
+	e := newEnv(t)
+	a := e.createTerminal("a")
+	own, _ := e.attach(a)
+	defer own.Close()
+	go func() { _, _ = drain(own) }()
+	waitWatch(t, e, a, 1)
+	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Ann").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	typist := func() *attach.Stream {
+		s, err := e.m.openTerminal(context.Background(), e.guestLease(guest, shrA, trm(a), protocol.ActTerminalAttach), trm(a), provider.AttachControl, 80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _, _ = drain(s) }()
+		return s
+	}
+	first := typist()
+	waitWatch(t, e, a, 0)
+	_ = first.Close()
+	waitClients(t, e, a, 1, 3*time.Second)
+	time.Sleep(copyResumeDelay / 3)
+	second := typist()
+	defer second.Close()
+	// Past the first one's delay: no watch was started meanwhile.
+	deadline := time.Now().Add(copyResumeDelay)
+	for time.Now().Before(deadline) {
+		if n := e.m.CopyWatches(); n != 0 || e.srv.ControlClients(t, "lem-"+a) != 0 {
+			t.Fatalf("the watch started while a typist was back (%d)", n)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = second.Close()
+	waitClients(t, e, a, 1, 3*time.Second)
+	if !tmuxtest.Eventually(copyResumeDelay+5*time.Second, func() bool { return e.srv.ControlClients(t, "lem-"+a) == 1 }) {
+		t.Fatal("no watch after the typist stayed away")
 	}
 }
 
