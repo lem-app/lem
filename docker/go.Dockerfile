@@ -30,11 +30,33 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # tmux >= 3.2; bookworm has 3.3a). The tests run as an unprivileged user:
 # root writes through any file mode and connects to any socket, so the
 # permission tests skip under root.
-RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends tmux >/dev/null \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --uid 10001 --create-home --home-dir /home/lem lem \
- && install -d -o lem -g lem /src
+#
+# With TMUX=<release> (scripts/go-test.sh with LEM_GO_TEST_TMUX, the Go
+# workflow's tmux 3.8 job) tmux is built instead from that release's
+# tarball, checked against the sha256 below, so the view guard's copy-mode
+# rewraps run against a tmux whose read-only clients may use copy mode
+# (3.7 and later; bookworm's 3.3a has none).
+ARG TMUX=
+RUN set -e; apt-get update -qq; \
+    if [ -z "$TMUX" ]; then \
+      apt-get install -y -qq --no-install-recommends tmux >/dev/null; \
+    else \
+      case "$TMUX" in \
+        3.7a) sum=8ee44ce951182845fd57ad12dd6f27fb677b1afb900e2e84df4798112ed0dbf0 ;; \
+        3.8) sum=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e ;; \
+        *) echo "no checksum for tmux $TMUX" >&2; exit 1 ;; \
+      esac; \
+      apt-get install -y -qq --no-install-recommends libevent-dev libncurses-dev bison pkg-config >/dev/null; \
+      curl -fsSL -o /tmp/tmux.tar.gz "https://github.com/tmux/tmux/releases/download/$TMUX/tmux-$TMUX.tar.gz"; \
+      echo "$sum  /tmp/tmux.tar.gz" | sha256sum -c - >/dev/null; \
+      mkdir /tmp/tmux && tar -xzf /tmp/tmux.tar.gz -C /tmp/tmux --strip-components=1; \
+      (cd /tmp/tmux && ./configure --prefix=/usr/local >/dev/null && make -j"$(nproc)" >/dev/null && make install >/dev/null); \
+      rm -rf /tmp/tmux /tmp/tmux.tar.gz; \
+      test "$(tmux -V)" = "tmux $TMUX"; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*; \
+    useradd --uid 10001 --create-home --home-dir /home/lem lem; \
+    install -d -o lem -g lem /src
 
 # Never download a different toolchain because of a go.mod `toolchain` line.
 # LEM_REQUIRE_NODE turns TestGoAndJSAgree's skip-without-node into a failure.
