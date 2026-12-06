@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
+    FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, insertAsPaste, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, storedFont, synCopy, synCopyMember, synScroll, touchScroll, wordAt,
 } from '../term.js';
@@ -141,6 +141,15 @@ test('a long press on a blank cell is the system\'s menu where the platform took
     // No field (a fine pointer, a touch laptop): the bar, as before.
     assert.equal(blankPress({ layer: false, cancelled: false, focused: false }), 'bar');
     assert.equal(blankPress({ layer: false, cancelled: true, focused: true }), 'bar');
+});
+
+test('[secure] a paste field\'s insert goes as a paste when it is more than one character or has a control', () => {
+    // A key's character, an emoji (two UTF-16 units, one character): typed.
+    for (const t of ['a', 'é', '1', ' ', '😀']) assert.equal(insertAsPaste(t), false, JSON.stringify(t));
+    // AutoFill, Scan Text, a suggestion; ESC, a line end, DEL, C1 CSI: a paste.
+    for (const t of ['ab', 'hello ', 'rm -rf x\nls', '\x1b', '\r', '\n', '\x7f', '\x9b', '\x03']) {
+        assert.equal(insertAsPaste(t), true, JSON.stringify(t));
+    }
 });
 
 test('Shift+Enter is ESC CR; every other Enter, and a composition, is left to xterm', () => {

@@ -442,6 +442,15 @@ test.describe('a view on a touch screen', () => {
         }
       });
     }
+    // And the system's own insert (AutoFill, Scan Text): a paste in all but
+    // name, and a key's character.
+    await f.evaluate(() => {
+      for (const sel of ['.lem-paste-layer', '.lem-paste']) {
+        for (const data of ['one\x1b[201~two\nrm -rf x', 'y']) {
+          document.querySelector(sel)?.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }));
+        }
+      }
+    });
     expect(await sentSince(t0), `${SECURE} the view frame sent input`).toEqual([]);
 
     // Control on the same frame (not a reload): the field is back, over the

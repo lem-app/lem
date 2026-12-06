@@ -109,7 +109,10 @@
  * user gesture), with the same inputmode rule: a tap on it then opens the
  * system's menu. With a keyboard, Cmd+V or Ctrl+V pastes in either field.
  * Anything typed into either closes the menu and goes to the shell, as
- * typed into xterm; the fields stay empty.
+ * typed into xterm; text the system puts in at once (AutoFill, Scan Text,
+ * Writing Tools, a suggestion, an IME's commit: more than one character, or
+ * a control) goes as a paste (insertAsPaste, pasteText), never typed. The
+ * fields stay empty.
  *
  * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm 5.5.0 sends
  * a bare CR for it, so a program could not tell it from Enter. ESC CR is what
@@ -730,6 +733,18 @@ export const LONG_PRESS = 450;
  */
 export function blankPress({ layer, cancelled, focused }) {
     return layer && (cancelled || focused) ? 'system' : 'bar';
+}
+
+/**
+ * Whether text a paste field takes as an insert (beforeinput insertText or
+ * insertReplacementText, or an IME's commit) goes as a paste: more than one
+ * character (AutoFill, Scan Text, Writing Tools, a suggestion), or any
+ * control (C0, DEL, C1). A paste has ESC removed and is bracketed when the
+ * program asked; typed, a newline in it would run what precedes it.
+ */
+export function insertAsPaste(text) {
+    // eslint-disable-next-line no-control-regex
+    return [...text].length > 1 || /[\x00-\x1f\x7f-\x9f]/.test(text);
 }
 
 /** How long, in ms, a scroll the engine has not answered holds the next one. */
@@ -1559,7 +1574,10 @@ function main() {
     pasteField.rows = 1;
     pasteField.placeholder = 'Paste';
     pasteField.setAttribute('aria-label', 'Paste');
-    for (const [k, v] of Object.entries({ autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' })) {
+    // No suggestions, corrections or Writing Tools of the system's own: the
+    // fields only take a paste (or a key, for the shell).
+    const FIELD_ATTRS = { autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', writingsuggestions: 'false' };
+    for (const [k, v] of Object.entries(FIELD_ATTRS)) {
         pasteField.setAttribute(k, v);
     }
     bar.append(copyButton, pasteField);
@@ -1578,7 +1596,7 @@ function main() {
     pasteLayer.tabIndex = -1;
     pasteLayer.inputMode = 'none';
     pasteLayer.setAttribute('aria-label', 'Paste');
-    for (const [k, v] of Object.entries({ autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' })) {
+    for (const [k, v] of Object.entries(FIELD_ATTRS)) {
         pasteLayer.setAttribute(k, v);
     }
     term.element.querySelector('.xterm-screen').append(pasteLayer);
@@ -1602,6 +1620,7 @@ function main() {
         const m = menu;
         menu = null;
         pasteField.value = '';
+        pasteLayer.value = '';
         if (m !== null && document.activeElement === pasteField) {
             if (m.refocus) term.focus();
             else pasteField.blur();
@@ -1715,6 +1734,10 @@ function main() {
     // included: term.input is xterm's onData).
     for (const field of [pasteField, pasteLayer]) field.addEventListener('keydown', (e) => {
         if (e.isComposing || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        // An IME's key (Android's keyboards send 229, Unidentified): its text
+        // comes after, as an insert or a composition's end (below), and the
+        // field keeps the focus until then, or the first character is lost.
+        if (e.keyCode === 229 || e.key === 'Unidentified') return;
         const k = clipboardKey(e, { mac, selection: sel !== null && term.hasSelection() });
         if (k === 'copy') {
             e.preventDefault();
@@ -1730,23 +1753,60 @@ function main() {
         term.focus();
         term.input(bytes);
     });
+    // Text that is a paste in all but name: a field's insert of more than
+    // one character or of a control (insertAsPaste: AutoFill, Scan Text,
+    // Writing Tools, a keyboard's suggestion), or an IME's commit. As a
+    // paste: nothing in a view, nothing while the history view is stale (it
+    // goes live, as the stale guard on document does for a paste event),
+    // else ESC removed and bracketed when the program asked, never typed.
+    const pasteText = (text) => {
+        if (viewMode) return;
+        if (swallowing() || (hist?.state === 'open' && stale())) {
+            closeHistory();
+            return;
+        }
+        term.paste(cleanPaste(text));
+    };
+    // Text from a field, after its menu closes: one character as typed, the
+    // rest as a paste.
+    const fieldText = (text) => {
+        closeMenu();
+        if (typeof text !== 'string' || text === '') return;
+        if (insertAsPaste(text)) {
+            pasteText(text);
+            return;
+        }
+        term.focus();
+        term.input(text);
+    };
     // Text a phone keyboard puts in without a key: to the shell the same
     // way; nothing ever stays in the field (a paste that is not text, too).
+    // A composition is left to run, and its end (below) carries its text.
     for (const field of [pasteField, pasteLayer]) field.addEventListener('beforeinput', (e) => {
+        if (e.isComposing || e.inputType === 'insertCompositionText') return;
         if (e.cancelable) e.preventDefault();
         if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') return;
         const t = e.inputType;
-        const bytes = t === 'insertText' || t === 'insertReplacementText' ? e.data
-            : t === 'insertLineBreak' || t === 'insertParagraph' ? '\r'
-                : t === 'deleteContentBackward' ? '\x7f' : null;
+        if (t === 'insertText' || t === 'insertReplacementText') {
+            fieldText(e.data ?? e.dataTransfer?.getData('text/plain'));
+            return;
+        }
+        const bytes = t === 'insertLineBreak' || t === 'insertParagraph' ? '\r'
+            : t === 'deleteContentBackward' ? '\x7f' : null;
         closeMenu();
-        if (typeof bytes !== 'string' || bytes === '') return;
+        if (bytes === null) return;
         term.focus();
         term.input(bytes);
     });
-    for (const field of [pasteField, pasteLayer]) field.addEventListener('input', () => {
-        field.value = '';
-    });
+    for (const field of [pasteField, pasteLayer]) {
+        field.addEventListener('compositionend', (e) => {
+            field.value = '';
+            fieldText(e.data);
+        });
+        field.addEventListener('input', (e) => {
+            if (!e.isComposing) field.value = '';
+        });
+    }
     // A handle moves its end; the other end stays where it was.
     handles.forEach((h, i) => {
         let fixed = null;
@@ -2247,7 +2307,12 @@ function main() {
         carry = 0;
         // Should the platform's long press give the field over the grid the
         // focus, the keyboard stays as it is (header comment, Touch paste).
-        if (document.activeElement !== pasteLayer) pasteLayer.inputMode = document.activeElement === term.textarea ? 'text' : 'none';
+        // Empty, too: the system's menu on an empty field is Paste (and
+        // AutoFill), and nothing is left in it to select or send.
+        if (document.activeElement !== pasteLayer) {
+            pasteLayer.value = '';
+            pasteLayer.inputMode = document.activeElement === term.textarea ? 'text' : 'none';
+        }
         const g = {
             kind: 'pending', x0: t.clientX, y0: t.clientY, y: t.clientY, samples: [[performance.now(), t.clientY]],
             hadSel: menuOpen(), timer: 0,

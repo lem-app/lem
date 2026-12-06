@@ -470,6 +470,17 @@
       }
     ]
   },
+  "term-touch-insert-paste": {
+    "control": "ADR-0003 §9.1: text a paste field takes as an insert of more than one character or of a control (AutoFill, Scan Text, Writing Tools) goes as a paste (ESC removed, bracketed), never typed",
+    "spec": "text the system inserts at once",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (insertAsPaste(text)) {\n",
+        "replace": "        if (false) {\n"
+      }
+    ]
+  },
   "term-touch-paste-layer-exec": {
     "control": "ADR-0003 §9.1: the one-step touch paste starts no paste of its own (execCommand('paste') in the field the platform focused)",
     "spec": "the touch paste reads no clipboard",

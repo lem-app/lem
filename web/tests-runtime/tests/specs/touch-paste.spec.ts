@@ -265,6 +265,84 @@ for (const [name, device] of [
       expect(await f.evaluate((sel) => (document.querySelector(sel) as HTMLTextAreaElement).value, LAYER)).toBe('');
     });
 
+    test('[secure] text the system inserts at once (AutoFill, Scan Text, Writing Tools) goes as a paste, in either field: bracketed, ESC removed, never typed', async ({ page, browserName }) => {
+      const { f, finger } = await shell(page, browserName);
+      await run(page, f, 'alt', 'alt screen');   // bracketed paste on
+      await keyboardDown(f);
+      const insert = (at: string, data: string) =>
+        f.evaluate(({ at, data }) => {
+          document.querySelector(at)?.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }));
+        }, { at, data });
+      const sent = '\x1b[200~one[201~two\rrm -rf x\x1b[201~';
+
+      // The field over the grid, the system's menu up.
+      const at = await blankAfterPrompt(f);
+      let t = Date.now();
+      await finger.fire('start', [at]);
+      await page.waitForTimeout(600);
+      await platformTakes(f);
+      await finger.fire('end', [at]);
+      await expect(f.locator(LAYER)).toBeFocused();
+      await insert(LAYER, 'one\x1b[201~two\nrm -rf x');
+      await expect.poll(() => typedSince(t)).not.toBe('');
+      await page.waitForTimeout(300);
+      expect(await typedSince(t), `${SECURE} a multi-line insert in the field over the grid was typed, not pasted`).toBe(sent);
+      expect(await focusIs(f), 'the keyboard came up').toBe('none');
+
+      // The bar's field.
+      t = Date.now();
+      await finger.press(await blankAfterPrompt(f));
+      await expect(pasteField(f)).toBeFocused();
+      await insert(BAR_FIELD, 'one\x1b[201~two\nrm -rf x');
+      await expect.poll(() => typedSince(t)).not.toBe('');
+      await page.waitForTimeout(300);
+      expect(await typedSince(t), `${SECURE} a multi-line insert in the bar's field was typed, not pasted`).toBe(sent);
+      await expect(bar(f)).toBeHidden();
+    });
+
+    test('an IME\'s key (229) does not close the field: its insert, or its composition\'s end, types the character once', async ({ page, browserName }) => {
+      const { f, finger } = await shell(page, browserName);
+      await run(page, f, 'echo ready', 'ready');
+      expect(await focusIs(f)).toBe('xterm');   // the keyboard is up
+      const at = await blankAfterPrompt(f);
+      const hold = async () => {
+        await finger.fire('start', [at]);
+        await page.waitForTimeout(600);
+        await platformTakes(f);
+        await finger.fire('end', [at]);
+        await expect(f.locator(LAYER)).toBeFocused();
+      };
+      const key229 = () =>
+        f.evaluate((sel) => {
+          const e = new KeyboardEvent('keydown', { key: 'Unidentified', keyCode: 229, bubbles: true, cancelable: true } as KeyboardEventInit);
+          document.querySelector(sel)?.dispatchEvent(e);
+        }, LAYER);
+
+      await hold();
+      let t = Date.now();
+      await key229();
+      expect(await focusIs(f), 'the IME\'s key closed the field before its text came').toBe('layer');
+      await f.evaluate((sel) => {
+        document.querySelector(sel)?.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'a', bubbles: true, cancelable: true }));
+      }, LAYER);
+      await expect.poll(() => typedSince(t)).toBe('a');
+      expect(await focusIs(f)).toBe('xterm');
+
+      await hold();
+      t = Date.now();
+      await key229();
+      await f.evaluate((sel) => {
+        const field = document.querySelector(sel) as HTMLTextAreaElement;
+        field.dispatchEvent(new CompositionEvent('compositionstart', { data: '', bubbles: true }));
+        field.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertCompositionText', data: 'ü', isComposing: true, bubbles: true }));
+        field.dispatchEvent(new CompositionEvent('compositionend', { data: 'ü', bubbles: true }));
+      }, LAYER);
+      await expect.poll(() => typedSince(t)).toBe('ü');
+      await page.waitForTimeout(300);
+      expect(await typedSince(t), 'the composition was sent more than once').toBe('ü');
+      expect(await focusIs(f)).toBe('xterm');
+    });
+
     test('a tap goes through the field to xterm; a tap elsewhere or a drag closes the system\'s menu, the drag still scrolls, and nothing types', async ({ page, browserName }) => {
       const { f, finger } = await shell(page, browserName);
       await run(page, f, 'lines', 'line-200');
