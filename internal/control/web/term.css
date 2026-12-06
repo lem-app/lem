@@ -24,8 +24,30 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
    The page under it neither pans, zooms nor double-tap zooms. */
 #terminal { touch-action: none; }
 /* iOS: no callout of its own on a long press, which is term.js's selection
-   and bar (xterm.css already makes the grid unselectable). */
+   and bar (xterm.css already makes the grid unselectable), but for the paste
+   field over the grid (below). */
 #terminal { -webkit-touch-callout: none; }
+
+/* Touch paste (term.js, pasteLayer): on a touch screen, an empty field over
+   the whole grid, so a long press on a blank cell is the platform's own long
+   press on a field, with its menu and Paste. Drawn as nothing (no text,
+   background or caret to see) but opaque, at full size and on screen:
+   WebKit gives no menu to a transparent, clipped or tiny field. 16 px: iOS
+   zooms the page into a focused field set any smaller. z-index 4: over the
+   grid's rows, under everything of term.js's over the grid (the history
+   view's 5 and up), as no stacking context lies between them. */
+.lem-paste-layer { display: none; }
+@media (pointer: coarse) {
+    .xterm .lem-paste-layer {
+        display: block; position: absolute; inset: 0; z-index: 4; box-sizing: border-box;
+        width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: none;
+        resize: none; overflow: hidden; -webkit-appearance: none; appearance: none;
+        font: 16px/20px -apple-system, system-ui, sans-serif;
+        color: transparent; background: transparent; caret-color: transparent; opacity: 1;
+        cursor: inherit; -webkit-tap-highlight-color: transparent;
+        -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+    }
+}
 
 /* Touch selection and paste (term.js): the bar with Copy and Paste, the
    handles at the ends, and a passing note. Fixed in the frame, above the

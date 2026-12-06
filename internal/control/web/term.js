@@ -63,30 +63,56 @@
  * select over such a program at all). The context menu's Copy is the
  * browser's, through the same copy event.
  *
- * Touch selection and paste. A long press (LONG_PRESS ms, still) selects the
+ * Touch selection. A long press (LONG_PRESS ms, still) on text selects the
  * word under the finger, and moving on without lifting extends it; once
  * lifted, a bar with Copy and Paste shows over it, with a handle at each end
- * to drag. On a blank cell (after the prompt, say) it selects nothing, and
- * the bar has Paste alone. Copy copies (copySelection, on the tap: a user
- * gesture) and clears; a tap anywhere else on the terminal, a drag, a pinch
- * or a key closes the bar without typing or raising the keyboard. Android's
- * long-press contextmenu is cancelled: the bar is the menu.
+ * to drag. Copy copies (copySelection, on the tap: a user gesture) and
+ * clears; a tap anywhere else on the terminal, a drag, a pinch or a key
+ * closes the bar without typing or raising the keyboard. Android's
+ * long-press contextmenu is cancelled there: the bar is the menu.
  *
- * Paste in the bar is not a button: no page script may read the clipboard
- * here (no clipboard-read, no navigator.clipboard.read or readText, no
- * execCommand('paste')), so a button could only ask. It is an editable
- * field drawn as the bar's button (pasteField), given the focus on the long
- * press's lift, a user gesture (iOS gives the focus, and so its own edit
- * menu, only in one). A tap on it then opens the system's own menu (iOS's
- * callout, Android's toolbar; a press and hold does too), whose Paste is
- * the user's, and arrives as a paste event: the same sink as every other
- * paste (pasteIn: ESC removed, bracketed when the program asked, dropped
- * while the history view is stale), after which the bar closes. With a
- * keyboard, Cmd+V or Ctrl+V pastes there too. The field takes the focus
- * with inputmode none, so no keyboard comes up, unless xterm had it (the
- * keyboard was up: it stays, and the focus goes back to xterm as the bar
- * closes). Anything typed into the field closes the bar and goes to the
- * shell, as typed into xterm; the field itself stays empty.
+ * Touch paste. No page script may read the clipboard here (no
+ * clipboard-read, no navigator.clipboard.read or readText, no
+ * execCommand('paste')), so a Paste button could only ask. The system's own
+ * menu (iOS's callout, Android's toolbar) has a Paste that is the user's,
+ * and it arrives as a paste event: the same sink as every other paste
+ * (pasteIn: ESC removed, bracketed when the program asked, dropped while
+ * the history view is stale). That menu opens only on an editable field, by
+ * the platform's own gestures: a page cannot open it, iOS gives a field the
+ * focus only in a user gesture, and WebKit gives no menu to a field that is
+ * transparent (opacity), off screen or tiny, as xterm's own textarea is.
+ *
+ * So on a touch screen (pointer: coarse) an empty field lies over the whole
+ * grid (pasteLayer), drawn as nothing (transparent text, background and
+ * caret) but opaque. It has to be there before the finger lands: WebKit
+ * looks at what is under a touch as it starts, before the page's touchstart
+ * runs. A long press on a blank cell (after the prompt, say) is then the
+ * platform's own long press on that field: it takes the focus and opens the
+ * system's menu, and one tap on its Paste pastes (blankPress); a click the
+ * platform may still make of that press (Chromium makes a tap of a press
+ * shorter than its own long press) is dropped. The field has
+ * inputmode none, so no keyboard comes up, unless xterm had the focus as the
+ * finger landed (the keyboard was up: it stays, and the focus goes back to
+ * xterm after the paste). On text the field is hidden from LONG_PRESS until
+ * the finger lifts, so the press is the selection above, not the system's
+ * menu. A tap goes through: the field cancels its mousedown, so it takes no
+ * focus, and the mouse events bubble on to xterm (the field is in xterm's
+ * screen): the keyboard comes up, a program gets its click, a link opens. A
+ * drag scrolls (below). A tap elsewhere, a drag or a pinch closes the
+ * system's menu, as they close the bar.
+ *
+ * Where the platform did not take a long press on a blank cell (the finger
+ * lifted before its own long press, or there is no field: a touch laptop's
+ * pointer is fine), the bar opens with Paste alone. The bar's Paste, there
+ * and over a selection (a full-screen program may leave no blank cell), is
+ * an editable field drawn as a button (pasteField), focused on the lift (a
+ * user gesture), with the same inputmode rule: a tap on it then opens the
+ * system's menu. With a keyboard, Cmd+V or Ctrl+V pastes in either field.
+ * Anything typed into either closes the menu and goes to the shell, as
+ * typed into xterm; text the system puts in at once (AutoFill, Scan Text,
+ * Writing Tools, a suggestion, an IME's commit: more than one character, or
+ * a control) goes as a paste (insertAsPaste, pasteText), never typed. The
+ * fields stay empty.
  *
  * Key bar (keybar.js). On a touch screen, while the on-screen keyboard is
  * up, a row of the keys it lacks sits just above it: esc, tab, sticky ctrl
@@ -96,8 +122,11 @@
  * textarea), so the cursor mode, the modified-key encodings and every gate
  * on that path hold for it; an armed ctrl or alt applies to the next
  * character the system keyboard types (keybar.typed in onData) or key it
- * sends (keybar.key, in the key handler after the view's check). The
- * terminal's box ends above the bar, so no row is under it. A view shows
+ * sends (keybar.key, in the key handler after the view's check). A key or
+ * character typed at a paste field (Touch paste) takes it the same way, and
+ * Escape there only closes the field. The bar takes no focus, so a bar key
+ * leaves a focused paste field as it was. The terminal's box ends above
+ * the bar, so no row is under it, nor the paste field over the grid. A view shows
  * no bar (keyBarAllowed; setView updates it), and its gates drop a bar
  * key's bytes as they drop a typed key's.
  *
@@ -199,7 +228,9 @@
  *     to a program (DA, a cursor report), which xterm does not even make
  *     (disableStdin, a second layer). The engine drops all of it anyway;
  *   - no touch keyboard (the textarea is read-only, inputmode none), no
- *     Paste in the touch bar, no program copy (OSC 52 is dropped, nothing is
+ *     Paste in the touch bar and no paste field over the grid (so a long
+ *     press on a blank cell opens no system menu, and nothing at all), no
+ *     program copy (OSC 52 is dropped, nothing is
  *     asked, copy_supported is not sent: copies are off for guests), no
  *     blinking cursor. Selection and Copy of what is on screen stay, and so
  *     does the history view (tag 6 reads the pane's history); a drag the
@@ -713,6 +744,29 @@ export const MOMENTUM = Object.freeze({ friction: 0.995, min: 0.05, start: 0.3, 
 
 /** A still finger this long, in ms, starts a selection (iOS's and Android's long press is about 500). */
 export const LONG_PRESS = 450;
+
+/**
+ * What a long press on a blank cell comes to as the touch ends (header
+ * comment, Touch paste): 'system' where the platform took it (the field
+ * over the grid has the focus, or the touch was cancelled: the platform
+ * took it over), so its own menu is up and nothing here opens; else 'bar',
+ * the bar with Paste. layer: the field is there (pointer: coarse).
+ */
+export function blankPress({ layer, cancelled, focused }) {
+    return layer && (cancelled || focused) ? 'system' : 'bar';
+}
+
+/**
+ * Whether text a paste field takes as an insert (beforeinput insertText or
+ * insertReplacementText, or an IME's commit) goes as a paste: more than one
+ * character (AutoFill, Scan Text, Writing Tools, a suggestion), or any
+ * control (C0, DEL, C1). A paste has ESC removed and is bracketed when the
+ * program asked; typed, a newline in it would run what precedes it.
+ */
+export function insertAsPaste(text) {
+    // eslint-disable-next-line no-control-regex
+    return [...text].length > 1 || /[\x00-\x1f\x7f-\x9f]/.test(text);
+}
 
 /** How long, in ms, a scroll the engine has not answered holds the next one. */
 export const SCROLL_WAIT = 150;
@@ -1552,7 +1606,10 @@ function main() {
     pasteField.rows = 1;
     pasteField.placeholder = 'Paste';
     pasteField.setAttribute('aria-label', 'Paste');
-    for (const [k, v] of Object.entries({ autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' })) {
+    // No suggestions, corrections or Writing Tools of the system's own: the
+    // fields only take a paste (or a key, for the shell).
+    const FIELD_ATTRS = { autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', writingsuggestions: 'false' };
+    for (const [k, v] of Object.entries(FIELD_ATTRS)) {
         pasteField.setAttribute(k, v);
     }
     bar.append(copyButton, pasteField);
@@ -1563,6 +1620,21 @@ function main() {
         return h;
     });
     document.body.append(bar, ...handles);
+    // Touch paste (header comment): the empty field over the grid, in
+    // xterm's screen, shown on a touch screen only (term.css). Out of the
+    // tab order; inputmode is set as each finger lands.
+    const pasteLayer = document.createElement('textarea');
+    pasteLayer.className = 'lem-paste-layer';
+    pasteLayer.tabIndex = -1;
+    pasteLayer.inputMode = 'none';
+    pasteLayer.setAttribute('aria-label', 'Paste');
+    for (const [k, v] of Object.entries(FIELD_ATTRS)) {
+        pasteLayer.setAttribute(k, v);
+    }
+    term.element.querySelector('.xterm-screen').append(pasteLayer);
+    const layerShown = () => getComputedStyle(pasteLayer).display !== 'none';
+    // A tap is xterm's: the field takes no focus, and the event bubbles on.
+    pasteLayer.addEventListener('mousedown', (e) => e.preventDefault());
     const select = (a, b) => {
         sel = before(b, a) ? [b, a] : [a, b];
         const r = selectRange(sel[0], sel[1], term.cols);
@@ -1580,11 +1652,20 @@ function main() {
         const m = menu;
         menu = null;
         pasteField.value = '';
+        pasteLayer.value = '';
         if (m !== null && document.activeElement === pasteField) {
             if (m.refocus) term.focus();
             else pasteField.blur();
         }
+        // The system's menu on the field over the grid closes with it; the
+        // keyboard as it was when the finger landed (its inputmode).
+        if (document.activeElement === pasteLayer) {
+            if (pasteLayer.inputMode === 'text') term.focus();
+            else pasteLayer.blur();
+        }
     };
+    // A menu is open: a selection, the bar, or the system's on the field.
+    const menuOpen = () => sel !== null || menu !== null || document.activeElement === pasteLayer;
     // The bar with Paste alone, over the cell at x, y (below it where there
     // is no room above).
     const placeBar = (x, y) => {
@@ -1671,19 +1752,24 @@ function main() {
         else if (copySelection()) say('Copied');
         closeMenu();
     });
-    // Paste's paste event: the sink (pasteIn), and the bar closes. The
-    // close is on window, ahead of the stale guard on document, which may
-    // stop the event there.
+    // Paste's paste event: the sink (pasteIn; the field over the grid is in
+    // el, whose listener takes it), and the menu closes. The close is on
+    // window, ahead of the stale guard on document, which may stop the
+    // event there.
     window.addEventListener('paste', (e) => {
-        if (e.target === pasteField) closeMenu();
+        if (e.target === pasteField || e.target === pasteLayer) closeMenu();
     }, true);
     pasteField.addEventListener('paste', pasteIn);
-    // Keys in Paste: a paste key pastes there (the browser's); a copy key
-    // copies the selection; Escape closes the bar; anything else closes it
-    // and goes to the shell as it would from xterm (the sink's guards
+    // Keys in either field: a paste key pastes there (the browser's); a copy
+    // key copies the selection; Escape closes the menu; anything else closes
+    // it and goes to the shell as it would from xterm (the sink's guards
     // included: term.input is xterm's onData).
-    pasteField.addEventListener('keydown', (e) => {
+    for (const field of [pasteField, pasteLayer]) field.addEventListener('keydown', (e) => {
         if (e.isComposing || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        // An IME's key (Android's keyboards send 229, Unidentified): its text
+        // comes after, as an insert or a composition's end (below), and the
+        // field keeps the focus until then, or the first character is lost.
+        if (e.keyCode === 229 || e.key === 'Unidentified') return;
         const k = clipboardKey(e, { mac, selection: sel !== null && term.hasSelection() });
         if (k === 'copy') {
             e.preventDefault();
@@ -1692,6 +1778,14 @@ function main() {
             return;
         }
         if (k === 'paste' || e.metaKey || (e.shiftKey && e.key === 'Insert')) return;
+        // The key bar's armed ctrl or alt on a key (Enter, an arrow): sent
+        // as xterm's own modified key, as at xterm's input. A character
+        // takes it in onData (keybar.typed), after term.input below.
+        if (e.key !== 'Escape' && keybar.key(e)) {
+            closeMenu();
+            term.focus();
+            return;
+        }
         e.preventDefault();
         const bytes = e.key === 'Escape' ? null : viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);
         closeMenu();
@@ -1699,23 +1793,60 @@ function main() {
         term.focus();
         term.input(bytes);
     });
+    // Text that is a paste in all but name: a field's insert of more than
+    // one character or of a control (insertAsPaste: AutoFill, Scan Text,
+    // Writing Tools, a keyboard's suggestion), or an IME's commit. As a
+    // paste: nothing in a view, nothing while the history view is stale (it
+    // goes live, as the stale guard on document does for a paste event),
+    // else ESC removed and bracketed when the program asked, never typed.
+    const pasteText = (text) => {
+        if (viewMode) return;
+        if (swallowing() || (hist?.state === 'open' && stale())) {
+            closeHistory();
+            return;
+        }
+        term.paste(cleanPaste(text));
+    };
+    // Text from a field, after its menu closes: one character as typed, the
+    // rest as a paste.
+    const fieldText = (text) => {
+        closeMenu();
+        if (typeof text !== 'string' || text === '') return;
+        if (insertAsPaste(text)) {
+            pasteText(text);
+            return;
+        }
+        term.focus();
+        term.input(text);
+    };
     // Text a phone keyboard puts in without a key: to the shell the same
     // way; nothing ever stays in the field (a paste that is not text, too).
-    pasteField.addEventListener('beforeinput', (e) => {
+    // A composition is left to run, and its end (below) carries its text.
+    for (const field of [pasteField, pasteLayer]) field.addEventListener('beforeinput', (e) => {
+        if (e.isComposing || e.inputType === 'insertCompositionText') return;
         if (e.cancelable) e.preventDefault();
         if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') return;
         const t = e.inputType;
-        const bytes = t === 'insertText' || t === 'insertReplacementText' ? e.data
-            : t === 'insertLineBreak' || t === 'insertParagraph' ? '\r'
-                : t === 'deleteContentBackward' ? '\x7f' : null;
+        if (t === 'insertText' || t === 'insertReplacementText') {
+            fieldText(e.data ?? e.dataTransfer?.getData('text/plain'));
+            return;
+        }
+        const bytes = t === 'insertLineBreak' || t === 'insertParagraph' ? '\r'
+            : t === 'deleteContentBackward' ? '\x7f' : null;
         closeMenu();
-        if (typeof bytes !== 'string' || bytes === '') return;
+        if (bytes === null) return;
         term.focus();
         term.input(bytes);
     });
-    pasteField.addEventListener('input', () => {
-        pasteField.value = '';
-    });
+    for (const field of [pasteField, pasteLayer]) {
+        field.addEventListener('compositionend', (e) => {
+            field.value = '';
+            fieldText(e.data);
+        });
+        field.addEventListener('input', (e) => {
+            if (!e.isComposing) field.value = '';
+        });
+    }
     // A handle moves its end; the other end stays where it was.
     handles.forEach((h, i) => {
         let fixed = null;
@@ -1745,20 +1876,25 @@ function main() {
         h.addEventListener('touchcancel', end);
     });
     // A long press: the word under the finger, extended as it moves on; on
-    // a blank cell nothing, and the bar with Paste alone once lifted.
+    // a blank cell nothing: the platform's own long press on the field over
+    // the grid (native), else the bar with Paste alone once lifted (menu);
+    // in a view, which pastes nothing, nothing at all (blank).
     const startSelect = (g) => {
         clearTimeout(g.timer);
         stopGlide();
         const p = cellAt(g.x0, g.y0);
         const c = term.buffer.active.getLine(p[1])?.getCell(p[0]);
         if (c === undefined || (c.getWidth() !== 0 && c.getChars().trim() === '')) {
-            g.kind = 'menu';
+            g.kind = viewMode ? 'blank' : layerShown() ? 'native' : 'menu';
             if (sel !== null) {
                 term.clearSelection();
                 hideSel();
             }
             return;
         }
+        // Text: the selection's, so the platform's long press finds no field
+        // (shown again as the finger lifts).
+        pasteLayer.style.visibility = 'hidden';
         g.kind = 'select';
         g.word = wordCells(p);
         select(g.word[0], g.word[1]);
@@ -1874,7 +2010,7 @@ function main() {
     let histOpens = 0;
     let histWait = 0;
     const openHistory = (pending) => {
-        if (sel !== null || menu !== null) closeMenu();
+        if (menuOpen()) closeMenu();
         const h = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false, newer: false };
         hist = h;
         histOpens++;
@@ -2199,18 +2335,27 @@ function main() {
         if (e.touches.length >= 2) {
             if (gesture?.kind !== 'pinch') {
                 clearTimeout(gesture?.timer);
-                if (sel !== null || menu !== null) closeMenu();
+                if (menuOpen()) closeMenu();
                 gesture = { kind: 'pinch', d0: spread(e.touches), s0: term.options.fontSize };
             }
             e.preventDefault();   // the page's zoom, and mouse events
             return;
         }
         if (gesture !== null) return;
+        pressClickUntil = 0;
         const t = e.touches[0];
         carry = 0;
+        // Should the platform's long press give the field over the grid the
+        // focus, the keyboard stays as it is (header comment, Touch paste).
+        // Empty, too: the system's menu on an empty field is Paste (and
+        // AutoFill), and nothing is left in it to select or send.
+        if (document.activeElement !== pasteLayer) {
+            pasteLayer.value = '';
+            pasteLayer.inputMode = document.activeElement === term.textarea ? 'text' : 'none';
+        }
         const g = {
             kind: 'pending', x0: t.clientX, y0: t.clientY, y: t.clientY, samples: [[performance.now(), t.clientY]],
-            hadSel: sel !== null || menu !== null, timer: 0,
+            hadSel: menuOpen(), timer: 0,
         };
         g.timer = setTimeout(() => {
             if (gesture === g && g.kind === 'pending') startSelect(g);
@@ -2245,7 +2390,7 @@ function main() {
                 && dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) === 'tmux');
             // A scroll moves the text under a selection, which would then
             // name other text: it goes, and the bar with it.
-            if (gesture.kind === 'drag' && (sel !== null || menu !== null)) closeMenu();
+            if (gesture.kind === 'drag' && menuOpen()) closeMenu();
         }
         if (gesture.kind !== 'drag') return;
         e.preventDefault();
@@ -2257,6 +2402,7 @@ function main() {
         else travel(dy, t.clientX, t.clientY);
     });
     const touchEnd = once((e) => {
+        if (e.touches.length === 0) pasteLayer.style.visibility = '';
         if (gesture === null) return;
         if (gesture.kind === 'pinch') {
             if (e.touches.length >= 2) return;
@@ -2266,13 +2412,25 @@ function main() {
         }
         if (e.touches.length > 0) return;
         clearTimeout(gesture.timer);
-        // A long press lifted (the bar), or the bar closed by a tap: no click
-        // follows (no keyboard, nothing to xterm).
-        const pressed = gesture.kind === 'select' || gesture.kind === 'menu';
+        // A long press on a blank cell that the platform took: its menu is
+        // up, and nothing here opens (blankPress).
+        if (gesture.kind === 'native'
+            && blankPress({ layer: true, cancelled: e.type === 'touchcancel', focused: document.activeElement === pasteLayer }) === 'system') {
+            // The touch end is left alone (cancelling it could cancel the
+            // platform's menu); a click it may still make of the press is not
+            // (pressClickUntil).
+            pressClickUntil = performance.now() + 1000;
+            gesture = null;
+            return;
+        }
+        // A long press lifted (the bar; in a view, on a blank cell, nothing),
+        // or the bar closed by a tap: no click follows (no keyboard, nothing
+        // to xterm).
+        const pressed = ['select', 'menu', 'native', 'blank'].includes(gesture.kind);
         if (pressed || (gesture.kind === 'pending' && gesture.hadSel && e.type === 'touchend')) {
             if (e.cancelable) e.preventDefault();
-            if (pressed) openMenu(gesture.x0, gesture.y0);
-            else closeMenu();
+            if (pressed && gesture.kind !== 'blank') openMenu(gesture.x0, gesture.y0);
+            else if (!pressed) closeMenu();
             gesture = null;
             return;
         }
@@ -2285,15 +2443,28 @@ function main() {
         }
         gesture = null;
     });
+    // A long press the platform took may still end in a click (Chromium
+    // makes a tap of a press shorter than its own long press): that click
+    // is not xterm's, and does not take the focus from the field (its menu)
+    // or raise the keyboard. For a moment, or until the next touch.
+    let pressClickUntil = 0;
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+        el.addEventListener(type, (e) => {
+            if (performance.now() >= pressClickUntil) return;
+            e.preventDefault();
+            e.stopPropagation();
+        }, { capture: true });
+    }
     el.addEventListener('touchmove', touchMove, { capture: true, passive: false });
     el.addEventListener('touchend', touchEnd, { capture: true });
     el.addEventListener('touchcancel', touchEnd, { capture: true });
-    // A long press's own contextmenu (Android's): the bar, not the browser's
-    // menu, nor xterm's right-click handling.
+    // A long press's own contextmenu (Android's): on text, the bar, not the
+    // browser's menu; on a blank cell over the field, the platform's own (its
+    // Paste). Never xterm's right-click handling.
     el.addEventListener('contextmenu', (e) => {
-        if (gesture === null || (gesture.kind !== 'pending' && gesture.kind !== 'select' && gesture.kind !== 'menu')) return;
+        if (gesture === null || !['pending', 'select', 'menu', 'native', 'blank'].includes(gesture.kind)) return;
         if (gesture.kind === 'pending') startSelect(gesture);
-        e.preventDefault();
+        if (gesture.kind !== 'native') e.preventDefault();
         e.stopPropagation();
     }, { capture: true });
     // Safari's own pinch events: the page's zoom, cancelled.
@@ -2404,6 +2575,11 @@ function main() {
             else term.textarea.removeAttribute('inputmode');
         }
         pasteField.hidden = on;
+        // No field over the grid in a view, so a long press there opens no
+        // system menu with a Paste (and no paste lands in it); it comes back
+        // with control.
+        if (on && document.activeElement === pasteLayer) pasteLayer.blur();
+        pasteLayer.hidden = on;
         document.body.classList.toggle('lem-view', on);
         // No key bar in a view; back from one, it may show again.
         keybar.update();

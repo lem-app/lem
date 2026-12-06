@@ -337,6 +337,64 @@ test.describe('key bar, touch', () => {
     expect(await focusIs(f)).toBe('xterm');
   });
 
+  // The paste field over the grid (term.js "Touch paste"), focused where a
+  // long press on a blank cell would have the platform focus it.
+  test('with the paste field over the grid: it ends above the bar; a bar key reaches the shell and the keyboard stays; an armed ctrl applies to a character or a key typed at the field', async ({ page }) => {
+    const f = await shell(page);
+    await keyboardUp(page, PHONE);
+    await expect(toolbar(f)).toBeVisible();
+    // Once the terminal has refitted to the box above the bar.
+    await expect.poll(() => f.evaluate(() => {
+      const l = (document.querySelector('.lem-paste-layer') as HTMLElement).getBoundingClientRect();
+      const top = (document.querySelector('.lem-keybar') as HTMLElement).getBoundingClientRect().top;
+      const keys = [...document.querySelectorAll('.lem-key')].map((k) => k.getBoundingClientRect())
+        .filter((r) => r.left >= 0 && r.right <= innerWidth)
+        .map((r) => (document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)?.closest('.lem-keybar') ?? null) !== null);
+      return { field: l.height > 0, above: l.bottom <= top + 0.5, keys: keys.length > 0 && keys.every(Boolean) };
+    }), { message: 'the paste field is over the grid, ends above the bar, and no key is under it' }).toEqual({ field: true, above: true, keys: true });
+
+    const focusField = () => f.evaluate(() => {
+      const l = document.querySelector('.lem-paste-layer') as HTMLTextAreaElement;
+      l.inputMode = 'text';
+      l.focus();
+    });
+    const editing = () => f.evaluate(() => {
+      const a = document.activeElement;
+      return a?.classList.contains('lem-paste-layer') ? 'field' : a?.classList.contains('xterm-helper-textarea') ? 'xterm' : String(a?.tagName);
+    });
+    await focusField();
+    await page.waitForTimeout(100);
+    await expect(toolbar(f)).toBeVisible();
+
+    // A bar key is a key: it reaches the shell, and the focus stays in the
+    // field or goes to xterm's input (the bar's keepFocus), the keyboard up.
+    let t = Date.now();
+    await key(f, 'Tab').tap();
+    await sent(t, '\t', 'tab on the bar with the paste field focused');
+    expect(['field', 'xterm'], 'the focus left the terminal\'s inputs').toContain(await editing());
+    await expect(toolbar(f)).toBeVisible();
+
+    // ctrl armed, then the field focused (a long press), then typed at it.
+    const ctrl = key(f, 'Control');
+    await ctrl.tap();
+    await focusField();
+    expect(await editing()).toBe('field');
+    t = Date.now();
+    await page.keyboard.insertText('c');
+    await sent(t, '\x03', 'ctrl armed, then c typed at the paste field');
+    await expect(ctrl).toHaveAttribute('aria-pressed', 'false');
+    expect(await focusIs(f)).toBe('xterm');
+
+    await ctrl.tap();
+    await focusField();
+    expect(await editing()).toBe('field');
+    t = Date.now();
+    await page.keyboard.press('ArrowUp');
+    await sent(t, '\x1b[1;5A', 'ctrl armed, then ↑ at the paste field');
+    await expect(ctrl).toHaveAttribute('aria-pressed', 'false');
+    expect(await focusIs(f)).toBe('xterm');
+  });
+
   test('a held arrow repeats until let go; a sideways drag on the bar scrolls it and types nothing; hide keyboard takes the focus away', async ({ page, browserName }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
