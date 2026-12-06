@@ -305,10 +305,15 @@ func TestTerminalSurvivesEngineRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = term.Type("export SURVIVOR=$$; echo pid-$SURVIVOR\r")
-	out, err := term.Expect("pid-", 20*time.Second)
+	// The pid is the echo's output, digits: the command line echoed before
+	// it also shows "pid-" (then "$SURVIVOR"), which is no pid, and the
+	// same-$SURVIVOR line typed below would match it.
+	pidRe := regexp.MustCompile(`pid-([0-9]+)`)
+	out, err := term.Until("pid-<digits>", 20*time.Second, pidRe.MatchString)
 	if err != nil {
 		t.Fatal(err)
 	}
+	pid := pidRe.FindStringSubmatch(out)[1]
 	top.Ask(t, "restart a-engine", 2*time.Minute)
 	select {
 	case <-c.Dead():
@@ -328,8 +333,6 @@ func TestTerminalSurvivesEngineRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reattach after the restart: %v", err)
 	}
-	pid := out[strings.LastIndex(out, "pid-")+4:]
-	pid = strings.TrimSpace(strings.SplitN(pid, "\r", 2)[0])
 	_ = term2.Type("echo same-$SURVIVOR\r")
 	if o, err := term2.Expect("same-"+pid, 20*time.Second); err != nil {
 		t.Fatalf("SECURE: not the same shell after the engine restarted: %v\n%q", err, o)
