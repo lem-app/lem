@@ -60,7 +60,7 @@
  * not here).
  *
  * When it shows (keyboardState): the primary pointer is coarse (a touch
- * screen; no user-agent sniffing), the terminal's input has the focus, and
+ * screen; no browser sniffing), the terminal's input has the focus, and
  * the frame is at least KEYBAR.keyboard px shorter than it was when nothing
  * in it had the focus, at the same width. The dashboard ends the frame at
  * the keyboard's top (Android: the layout viewport shrinks; iOS: its
