@@ -137,14 +137,16 @@ Numbers right-aligned with tabular figures (`tabular-nums`).
 ```
 
 - The Users list shows emails, by the operator's decision of 2026-12-06: each row is the user's id
-  and, beside it, their email ("–" when the provider sent none); never the name. It is the only
-  list that shows an email: other lists show ids only. `⧉` copies the full id (§4.3). Activating a
-  row opens the User page.
+  and, beside it, their email ("–" when the provider sent none); never the name. Every other list
+  and page shows a user's email beside their id too, and a machine's name beside its id (the
+  operator's decision of 2026-12-06). `⧉` copies the full id (§4.3). Activating a row opens
+  the User page.
 - **Search by user id**: a prefix of the id (in the URL). **Search by email**: a part of an
   address, case-insensitive, held in the page and never put in the address bar; it narrows the
   list. It is how a support request ("I am user@…, I'm stuck") becomes a user id. A search by
   email is audited as its own view (§7), without the address.
-- Sort by Created (default, newest first), Last seen or Relay (this month). Filter by status.
+- Sort by Created (default, newest first), Last seen, Relay (this month) or Email. Filter by
+  status.
 
 ### 3.3 User `/admin/users/:id`
 
@@ -174,22 +176,24 @@ Below Account, **Limits**: the user's plan and every limit `lem-control admin en
 its note and when, and the `entitle` command is shown for copying. Relay counts against the user's
 own allowance (the override, else the plan's).
 
-The one page that shows a name (the email is also in the Users list): this is the detail row the
-operator needs to answer a support request. Each view is audited. The command lines are shown for copying, never run. The
+The one page that shows a name: this is the detail row the operator needs to answer a support
+request. Each view is audited. The command lines are shown for copying, never run. The
 workspace shows as "Workspace saved 3 min ago (revision 41)": a last-active signal, never its tabs.
 
 ### 3.4 Machines `/admin/machines`
 
 A version strip above the table: "Engine versions in the field", one bar per version (active
 machines), the latest release marked "latest"; activating a bar filters the table to it. The
-table: machine id, owner (user id), status (`Active`, `Removed`), online (a dot and the word),
-engine version (with a `Behind` outline badge), enrolled, last seen. Filters: status, online, version;
-search by machine id prefix or owner user id. The machine's alias is not in the list (an owner's
-own words); it is on the Machine page.
+table: machine id, name (the alias its owner gave it), owner (user id and email), status
+(`Active`, `Removed`), online (a dot and the word), engine version (with a `Behind` outline badge),
+enrolled, last seen. Filters: status, online, version; search by machine id prefix (in the URL),
+owner user id (in the URL), or a part of the name or of the owner's email, case-insensitive, held
+in the page and never put in the address bar (audited as its own view, without the text, §7). Sort
+by Enrolled (default), Last seen, Engine, Name or Owner (by email).
 
 ### 3.5 Machine `/admin/machines/:id`
 
-Identity (alias, id, owner, tenant, status, online, engine version, key version, policy epoch, key
+Identity (name, id, owner with their email, tenant, status, online, engine version, key version, policy epoch, key
 fingerprint, enrolled, removed, last seen), Keys (every key the machine held: version, fingerprint,
 state, added), Enrollment (the one it came from, while kept), Resources (counts only: "3 terminals:
 2 running, 1 exited · 1 app: running · updated 4 min ago"; never names, ports or anything else from
@@ -203,7 +207,8 @@ Every enrollment the control plane still keeps (pending ones, and others for 24 
 expire, longer when a machine came from one: ADR-0002 §6): id, status (`Pending`, `Approved`,
 `Confirmed`, `Denied`, and `Expired` when a pending or approved one passed its expiry), OS and engine
 version the machine said, the network it started from (/24 or /48, never the address), started,
-expires, last poll, approver (user id), the machine it became or replaces. Filter by status. A
+expires, last poll, approver (user id and email), the machine it became or replaces (id and
+name). Filter by status. A
 pending one older than its poll interval × 3 shows "Not polling". The hostname hint is not shown.
 
 ### 3.7 Sign-ups `/admin/signups`
@@ -212,19 +217,21 @@ Mode first ("Sign-up is allowlist: only allowed accounts can sign up"), the prov
 then three sections:
 
 - **Allowlist** (`n` entries): entry id, provider, kind (`Email`, `Account`), bound (to a user id,
-  linked) or "Not signed in yet" (an invited person who never came: the "stuck" signal), added.
-  An email entry's address is hidden; `Show email` reveals it in that row (one audited read per
-  entry, §7). The command to remove an entry is shown for copying.
+  linked, with that user's email) or "Not signed in yet" (an invited person who never came: the
+  "stuck" signal), added. An email entry's own address is hidden; `Show email` reveals it in that
+  row (one audited read per entry, §7): an invited person is not a user, so their address is never
+  in a list. The command to remove an entry is shown for copying.
 - **Refused sign-ups** (the newest 50 of the 1,000 the control plane keeps): time and network.
   Counts for 24 hours and 7 days. The text says where the identity to `allow` is: "The provider
   and subject of each refusal are in lem-control's log (`docker compose logs control`), never in
   the database."
-- **Users no entry admits** (signed up while sign-up was open, or disallowed).
+- **Users no entry admits** (signed up while sign-up was open, or disallowed): id and email.
 
 ### 3.7a Reports `/admin/reports`
 
 Abuse reports (ADR-0010 §9, ADR-0011 §12.3), newest first: id, received, reason, reporter (a user,
-linked, or "anonymous visitor"), subject (a user, linked, and/or a grant id). A report's own words
+linked, with their email, or "anonymous visitor"), subject (a user, linked, with their email,
+and/or a grant id). A report's own words
 are hidden; `Show text` reveals them in that row (one audited read per report, §7), as given but
 with every character the wire's display-text rule refuses (controls, bidirectional controls, line
 and paragraph separators, zero-width and other invisible characters, tags) shown as U+FFFD, so
@@ -238,7 +245,7 @@ closed`, `Alert`, `Off`), why, and the last report ("4 s ago"); its report strea
 process: boot id prefix, last sequence, last seen). Month to date, projection to the end of the
 month (linear: month to date ÷ elapsed fraction; labelled "projected" and absent in a month's first
 day), and the budget when configured. A 12-month bar chart of totals. The table: users by bytes
-this month, with their own allowance (the plan's, or the operator's override, marked "custom";
+this month (id and email), with their own allowance (the plan's, or the operator's override, marked "custom";
 "unlimited" has no share) and their share of it (a small bar and the percentage), `Over` /
 `Near` badges at 100% / 80%. Live: connections now and how many asked for relay only (the control
 plane cannot tell whether an `auto` connection fell back to the relay; it says so).
@@ -267,8 +274,9 @@ Newest first, 50 a page, by event id. Groups: Sign-in (`session.*`), Accounts an
 Security (floods, locked codes, refused confirms, clone or rollback, duplicate sessions, failed
 machine sign-ins, permits rejected, signing keys, client errors), Admin views (`admin.viewed`).
 "All but admin views" is the default, so reading the log does not fill the page with its own
-reads. An address is shown as its network (/24 or /48), here and on every page; the machine
-aliases an event carries are on the User and Machine pages' event lists. Filters are in the URL (ids,
+reads. The user is shown with their email and the machine with its name now. An address is shown
+as its network (/24 or /48), here and on every page; the machine's names at the event (as added,
+renamed from and to) are on the User and Machine pages' event lists. Filters are in the URL (ids,
 types, times: never an email).
 
 ### 3.10 System `/admin/system`
@@ -341,17 +349,17 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 |---|---|
 | `service` | `service` (origin, version, commit, started, sign-up mode): the shell's banner on every page; no account data, not audited |
 | `overview?window=24h\|7d\|30d` | `attention[]` (`level`, `code`, `count`, `link`), `users`, `machines`, `live`, `relay`, `enrollments`, `signups`, `daily[]` (30 days of `new_users`, `sign_ins`, `machines_enrolled`), `service` |
-| `users?q=&email=&status=&sort=created\|last_seen\|relay&order=&offset=&limit=` (`email`: a part of an address) | `items[]` (`id`, `email`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
+| `users?q=&email=&status=&sort=created\|last_seen\|relay\|email&order=&offset=&limit=` (`email`: a part of an address) | `items[]` (`id`, `email`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
 | `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (12 months), `workspace`, `events[]` (50) |
-| `machines?q=&owner=&status=&online=&version=&sort=&order=&offset=&limit=` | `items[]` (no alias), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
-| `machines/{id}` | `machine` (with `alias`, `fingerprint`), `keys[]`, `enrollment`, `inventory` (counts only), `live`, `events[]` (50) |
-| `enrollments?status=&id=&offset=&limit=` | `items[]` (no hostname, no address, no code), `total`, `retention_s` |
-| `signups` | `mode`, `providers[]`, `entries[]` (no email), `refused` (`recent[]` 50, `in_24h`, `in_7d`, `kept_max`), `without_entry[]` |
+| `machines?q=&owner=&search=&status=&online=&version=&sort=enrolled\|last_seen\|version\|name\|owner&order=&offset=&limit=` (`search`: a part of the name or of the owner's email) | `items[]` (`id`, `name`, `owner_user_id`, `owner_email`, `status`, `online`, `engine_version`, `behind`, `key_version`, `enrolled_ms`, `last_seen_ms`, `revoked_ms`), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
+| `machines/{id}` | `machine` (with `name`, `owner_email`, `fingerprint`), `keys[]`, `enrollment`, `inventory` (counts only), `live`, `events[]` (50) |
+| `enrollments?status=&id=&offset=&limit=` | `items[]` (with `approver_email`, `machine_name`, `replaces_machine_name`; no hostname, no address, no code), `total`, `retention_s` |
+| `signups` | `mode`, `providers[]`, `entries[]` (with the bound user's `user_email`; never the entry's own email), `refused` (`recent[]` 50, `in_24h`, `in_7d`, `kept_max`), `without_entry[]` (with `user_email`) |
 | `signups/entries/{id}/email` | `email` (one entry; audited) |
-| `reports?offset=&limit=` | `items[]` (`id`, `created_ms`, `reason`, `reporter_user_id`, `subject_user_id`, `subject_grant_id`, `text_bytes`; no text), `total`, `reasons[]` |
+| `reports?offset=&limit=` | `items[]` (`id`, `created_ms`, `reason`, `reporter_user_id`, `reporter_email`, `subject_user_id`, `subject_email`, `subject_grant_id`, `text_bytes`; no text), `total`, `reasons[]` |
 | `reports/{id}/text` | `text` (one report's words, made printable; audited) |
-| `relay?month=YYYY-MM` | `enabled`, `allowance_bytes`, `budget_bytes`, `month`, `months[]`, `month_bytes`, `projected_bytes`, `totals[]` (12 months), `users[]` (top 100, each with its own `allowance_bytes`, -1 unlimited, and `overridden`), `meter`, `live` |
-| `audit?group=&type=&user=&machine=&enrollment=&since_ms=&until_ms=&before=&limit=` | `items[]` (address as network, no alias), `next_before`, `types[]`, `groups[]` |
+| `relay?month=YYYY-MM` | `enabled`, `allowance_bytes`, `budget_bytes`, `month`, `months[]`, `month_bytes`, `projected_bytes`, `totals[]` (12 months), `users[]` (top 100, each with its `user_email`, its own `allowance_bytes`, -1 unlimited, and `overridden`), `meter`, `live` |
+| `audit?group=&type=&user=&machine=&enrollment=&since_ms=&until_ms=&before=&limit=` | `items[]` (with `actor_email`, `machine_name`; address as network; no `alias`, `previous_alias`), `next_before`, `types[]`, `groups[]` |
 | `system` | `version`, `commit`, `started_ms`, `latest_engine_version`, `config` (not secret), `redacted[]`, `database`, `signing_keys[]`, `live` |
 
 ### 6.1 Attention conditions
@@ -378,7 +386,7 @@ past that the overview says "counted over the newest 100,000 events".
 ## 7. Audit of the operator's views
 
 Every API read that returns account data records one `admin.viewed` event. Its reason is the view
-(`overview`, `users`, `user`, `user_search`, `machines`, `machine`, `enrollments`, `signups`,
+(`overview`, `users`, `user`, `user_search`, `machines`, `machine_search`, `machine`, `enrollments`, `signups`,
 `signup_email`, `reports`, `report`, `relay`, `audit`, `system`), then the uid of the operator's SSH
 login on the server, from the socket's peer credentials (`user.uid1000`), then for a revealed report
 its id when the audit's reason grammar can carry it (`report.uid1000=01JE…`, an alphanumeric id).
@@ -396,8 +404,10 @@ progress (only their count); permits; the TURN secret, relay handles and the met
 client secrets; the permit-signing private key (only its kid and public state); a machine's
 inventory beyond counts (names, ports, states per resource); the workspace's tabs; the enrollment's
 hostname hint and start address; any client address (only its /24 or /48); provider tokens
-(never stored). Emails only in the Users list (the operator's decision of 2026-12-06; other lists
-show ids only), on the User page and in one revealed allowlist row; names only on the User page; a report's words only when that report's are revealed.
+(never stored). A user's email only beside that user's id, and a machine's name only beside that
+machine's id (the operator's decisions of 2026-12-06: every list and page that shows one), and an
+allowlist entry's own address only in its revealed row; names only on the User page; a report's
+words only when that report's are revealed.
 
 ## 9. Not built, on purpose
 

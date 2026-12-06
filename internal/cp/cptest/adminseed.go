@@ -27,17 +27,17 @@ import (
 )
 
 // AdminSeed is what SeedAdmin wrote: the ids to look up, and every value
-// the admin dashboard must never show (Secrets) or must show only on a
-// user's or machine's own page (Personal), each as it would appear in a
-// response.
+// the admin dashboard must never show (Secrets) or must show only where
+// allowed (Personal), each as it would appear in a response.
 type AdminSeed struct {
 	Users, Tenants, Machines, Enrollments, Entries []string
 	// Disabled is a disabled user; Revoked a removed machine.
 	Disabled, Revoked string
 	// Secrets: never in any admin response, in any encoding.
 	Secrets []string
-	// Personal: emails, names, aliases, addresses; never in a list view but
-	// the Users list's emails.
+	// Personal: emails, names, aliases, addresses. A user's email and a
+	// machine's alias (its name) only beside that user's or machine's id;
+	// a name only on its own User page; an address never.
 	Emails, Names, Aliases, Addresses []string
 	// Month is the relay month seeded.
 	Month string

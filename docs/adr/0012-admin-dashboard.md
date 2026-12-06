@@ -22,9 +22,18 @@ is not a GET. The API reads through a **read-only database handle**, and records
 directory and served only by the admin listener.
 
 *Amended 2026-12-06:* the Users list shows emails, by the operator's decision of 2026-12-06: each
-user's email beside the id, and its search matches a part of an address. Other lists show ids
-only; a name stays on the User page only. A view of the list is still one `admin.viewed` event
-(`users`, or `user_search` when an email is searched for), and no email reaches the audit (§6).
+user's email beside the id, and its search matches a part of an address. A name stays on the User
+page only. A view of the list is still one `admin.viewed` event (`users`, or `user_search` when an
+email is searched for), and no email reaches the audit (§6).
+
+*Amended again 2026-12-06:* by the operator's further decision of 2026-12-06, every other list and
+page shows a user's email beside each user id (machine owners, enrollment approvers, allowlist
+entries' users, relay usage, report reporters and subjects, audit actors) and a machine's name
+beside each machine id (the Machines list, enrollments, audit rows). The Machines list's search
+matches a part of a machine's name or of its owner's email, held out of the page's address and
+audited as its own view (`machine_search`) without the text. The store reads them with joins in
+the same query; a user or machine no longer there leaves the id alone. An allowlist entry's own
+address (an invited person, not yet a user) is still shown only one row at a time, on asking.
 
 ## 2. The listener and the front door
 
@@ -190,7 +199,7 @@ time, whatever the browser does. The server's own pool and writes are untouched.
 | A handler bug that writes | read-only handle, `Source` without writes | Go `SECURE:` (a write through the reader fails; every non-GET 405) |
 | The admin pages starving users | 3 s, row caps, two connections | Go: limit caps, timeout |
 | Secrets on a page | queries never select them; a test seeds every secret and greps every response | Go `SECURE:` |
-| Personal data spread | the Users list shows emails, by the operator's decision of 2026-12-06; other lists show ids only; an email otherwise on the User page and one revealed row only, a name on the User page only; aliases on the User and Machine pages only; every address as its /24 or /48 | Go `SECURE:` (seeded emails, names, aliases and addresses absent where not allowed; an email planted in any other list, or a name in the Users list, is caught) |
+| Personal data spread | by the operator's decisions of 2026-12-06, a user's email only beside that user's id and a machine's name only beside that machine's id, in the field named for it; an entry's own address in one revealed row only; a name on the User page only; a machine's names at an event on the User and Machine pages only; every address as its /24 or /48 | Go `SECURE:` (each seeded email and machine name checked field by field: absent where not allowed; one planted in another response, another field, beside another id, or an invited person's address in any list, is caught; a name made of markup reaches the page as escaped text) |
 | Views not accounted for | `admin.viewed`, de-duplicated, hidden by default in the log; a view that cannot be recorded is not served | Go `SECURE:` |
 | A process of the operator's own user on the laptop | **accepted residual risk** (§2.3): it can read the SSH key | — |
 | A compromised control container | out of scope: it holds the database already | — |

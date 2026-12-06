@@ -261,6 +261,166 @@ func TestReaderQueries(t *testing.T) {
 	}
 }
 
+// Wherever a list shows a user's or a machine's id, the user's email or
+// the machine's name is read beside it, by a join (the operator's decisions
+// of 2026-12-06); a user or machine no longer there leaves the id alone.
+func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
+	db, r, seed, now := openReader(t)
+	ctx := context.Background()
+	// Enrollments[2] re-keys the removed machine; an event names a user and
+	// a machine that are not there.
+	for _, q := range []string{
+		`UPDATE enrollments SET replaces_machine_id = '` + seed.Machines[1] + `' WHERE id = '` + seed.Enrollments[2] + `'`,
+		`INSERT INTO audit_events (at, type, actor_user_id, machine_id) VALUES (1, 'machine.renamed', 'u_gone', 'm_gone')`,
+	} {
+		if _, err := db.SQL().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	email := map[string]string{"": ""}
+	for i, u := range seed.Users {
+		email[u] = seed.Emails[i]
+	}
+	name := map[string]string{"": ""}
+	for i, m := range seed.Machines {
+		name[m] = seed.Aliases[i]
+	}
+
+	ms, _, err := r.Machines(ctx, adminview.MachineQuery{Limit: 50})
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("machines %+v %v", ms, err)
+	}
+	for _, m := range ms {
+		if m.Name != name[m.ID] || m.OwnerEmail != email[m.OwnerUserID] || m.OwnerEmail == "" {
+			t.Errorf("machine %s: name %q owner email %q", m.ID, m.Name, m.OwnerEmail)
+		}
+	}
+	for search, want := range map[string]int{"seed-alias-1": 1, "alias": 2, "person-0@": 2, "lem.test": 2, "person-1": 0,
+		"seed%": 0, "seed_alias": 0, "nobody": 0} {
+		got, total, err := r.Machines(ctx, adminview.MachineQuery{Search: search, Limit: 50})
+		if err != nil || total != want || len(got) != want {
+			t.Errorf("machines searched for %q: %d (%d rows), want %d (%v)", search, total, len(got), want, err)
+		}
+	}
+	// The search is case-insensitive: the handler lower-cases it, the query
+	// the name and the address.
+	if _, err := db.SQL().Exec(`UPDATE machines SET alias = 'Studio-BOX' WHERE id = ?`, seed.Machines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got, total, _ := r.Machines(ctx, adminview.MachineQuery{Search: "studio-box", Limit: 50}); total != 1 || got[0].ID != seed.Machines[0] {
+		t.Errorf("a case-insensitive name search: %+v", got)
+	}
+	name[seed.Machines[0]] = "Studio-BOX"
+	for _, c := range []struct {
+		sort  string
+		desc  bool
+		first string
+	}{{"name", false, seed.Machines[1]}, {"name", true, seed.Machines[0]}, {"owner", false, seed.Machines[0]}} {
+		got, _, err := r.Machines(ctx, adminview.MachineQuery{Sort: c.sort, Desc: c.desc, Limit: 50})
+		if err != nil || len(got) != 2 || got[0].ID != c.first {
+			t.Errorf("machines by %s (desc %v): %+v %v", c.sort, c.desc, got, err)
+		}
+	}
+	users, _, err := r.Users(ctx, adminview.UserQuery{Sort: "email", Desc: true, Limit: 50, Now: now})
+	if err != nil || len(users) != 3 || users[0].ID != seed.Users[2] || users[2].ID != seed.Users[0] {
+		t.Errorf("users by email: %+v %v", users, err)
+	}
+
+	md, err := r.Machine(ctx, seed.Machines[0], now)
+	if err != nil || md.Machine.Name != "Studio-BOX" || md.Machine.OwnerEmail != seed.Emails[0] || md.Enrollment == nil ||
+		md.Enrollment.ApproverEmail != seed.Emails[0] || md.Enrollment.MachineName != "Studio-BOX" {
+		t.Errorf("machine detail %+v %+v (%v)", md.Machine, md.Enrollment, err)
+	}
+	for _, e := range md.Events {
+		if e.MachineName != "Studio-BOX" || e.ActorEmail != email[e.ActorUserID] {
+			t.Errorf("machine event %+v", e)
+		}
+	}
+
+	es, _, err := r.Enrollments(ctx, adminview.EnrollmentQuery{Limit: 50, Now: now})
+	if err != nil || len(es) != 5 {
+		t.Fatalf("enrollments %+v %v", es, err)
+	}
+	for _, e := range es {
+		if e.ApproverEmail != email[e.ApproverUserID] || e.MachineName != name[e.MachineID] ||
+			e.ReplacesMachineName != name[e.ReplacesMachineID] {
+			t.Errorf("enrollment %+v", e)
+		}
+		if e.ID == seed.Enrollments[2] && (e.ReplacesMachineID != seed.Machines[1] || e.ReplacesMachineName != seed.Aliases[1] ||
+			e.ApproverUserID != "" || e.ApproverEmail != "") {
+			t.Errorf("the re-keying enrollment %+v", e)
+		}
+	}
+
+	s, err := r.Signups(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range s.Entries {
+		if e.UserEmail != email[e.UserID] {
+			t.Errorf("entry %s: user email %q", e.ID, e.UserEmail)
+		}
+		if e.ID == seed.Entries[3] && (e.UserID != "" || e.UserEmail != "") {
+			t.Errorf("the invitation never bound carries a user: %+v", e)
+		}
+	}
+	if _, err := db.SQL().Exec(`DELETE FROM allowlist WHERE id = ?`, seed.Entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.Signups(ctx, now); len(s.WithoutEntry) != 1 || s.WithoutEntry[0].UserID != seed.Users[1] ||
+		s.WithoutEntry[0].UserEmail != seed.Emails[1] {
+		t.Errorf("users without an entry %+v", s.WithoutEntry)
+	}
+
+	rel, err := r.Relay(ctx, seed.Month, 7_000_000_000)
+	if err != nil || len(rel.Users) != 3 {
+		t.Fatalf("relay %+v %v", rel, err)
+	}
+	for _, u := range rel.Users {
+		if u.UserEmail != email[u.UserID] || u.UserEmail == "" {
+			t.Errorf("relay user %+v", u)
+		}
+	}
+
+	reps, _, err := r.Reports(ctx, 0, 50)
+	if err != nil || len(reps) != 2 || reps[1].ReporterEmail != seed.Emails[1] || reps[1].SubjectEmail != seed.Emails[0] ||
+		reps[0].ReporterEmail != "" || reps[0].SubjectEmail != "" {
+		t.Errorf("reports %+v %v", reps, err)
+	}
+
+	ev, err := r.Audit(ctx, adminview.AuditQuery{Limit: 100})
+	if err != nil || len(ev) == 0 {
+		t.Fatalf("audit %d %v", len(ev), err)
+	}
+	var gone, named bool
+	for _, e := range ev {
+		if e.ActorUserID == "u_gone" {
+			gone = e.ActorEmail == "" && e.MachineID == "m_gone" && e.MachineName == ""
+			continue
+		}
+		if e.ActorEmail != email[e.ActorUserID] || e.MachineName != name[e.MachineID] {
+			t.Errorf("event %+v", e)
+		}
+		named = named || (e.MachineName != "" && e.ActorEmail != "")
+	}
+	if !gone || !named {
+		t.Errorf("the gone user's event shows ids alone: %v; an event names both: %v", gone, named)
+	}
+	byMachine, _ := r.Audit(ctx, adminview.AuditQuery{Limit: 100, MachineID: seed.Machines[0], Types: []string{"machine.enrolled"}})
+	if len(byMachine) != 1 || byMachine[0].MachineName != "Studio-BOX" || byMachine[0].Alias != seed.Aliases[0] {
+		t.Errorf("the machine's events filtered: %+v", byMachine)
+	}
+	ud, err := r.User(ctx, seed.Users[0], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ud.Events {
+		if e.ActorEmail != email[e.ActorUserID] || e.MachineName != name[e.MachineID] {
+			t.Errorf("user event %+v", e)
+		}
+	}
+}
+
 // Every list is capped (ADR-0012 §5), whatever is asked.
 func TestReaderBounds(t *testing.T) {
 	db, r, _, now := openReader(t)

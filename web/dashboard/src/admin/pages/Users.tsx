@@ -30,7 +30,7 @@ import { offsetOf, oneOf, PAGE, sortOf, sortQuery } from '../lib/paging';
 import { useResource } from '../lib/resource';
 import { userPath, useQuery } from '../router';
 
-const SORTS = ['created', 'last_seen', 'relay'] as const;
+const SORTS = ['created', 'last_seen', 'relay', 'email'] as const;
 const DEFAULT_SORT: Sort = { key: 'created', order: 'desc' };
 
 function columns(now: number): Column<UserRow>[] {
@@ -39,6 +39,8 @@ function columns(now: number): Column<UserRow>[] {
     {
       key: 'email',
       header: 'Email',
+      sort: 'email',
+      firstOrder: 'asc',
       cell: (u) => (u.email !== '' ? u.email : <span className="text-muted-foreground">–</span>),
     },
     { key: 'provider', header: 'Provider', cell: (u) => u.provider },

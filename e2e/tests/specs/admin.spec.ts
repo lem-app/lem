@@ -86,7 +86,7 @@ async function api<T>(page: Page, p: string): Promise<T> {
   return (await r.json()) as T;
 }
 
-type Paged = { items: { id: string }[]; total: number };
+type Paged<T = { id: string }> = { items: T[]; total: number };
 
 // Watches a page: every request stays on the admin origin, no CSP
 // violation, every API answer 200.
@@ -139,7 +139,7 @@ async function paste(page: Page, t: string) {
 
 test('every admin page loads, within its CSP, and is screenshot at desktop and laptop width', async ({ page }) => {
   const users = await api<Paged>(page, 'users?limit=5');
-  const machines = await api<Paged>(page, 'machines?limit=5');
+  const machines = await api<Paged<{ id: string; name: string; owner_email: string }>>(page, 'machines?limit=5');
   expect(users.items.length, 'the earlier phases made users').toBeGreaterThan(0);
   expect(machines.items.length, 'the earlier phases enrolled machines').toBeGreaterThan(0);
   const pages: [string, string][] = [
@@ -193,14 +193,16 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   }
   expect(problems, 'requests elsewhere, CSP violations or failed API calls').toEqual([]);
 
-  // The email reveal: one entry, its email only after asking.
+  // The email reveal: one entry, its email only after asking (bound
+  // entries already show their user's email beside the user id).
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${A}/admin/signups`);
   await loaded(page);
   const show = page.getByRole('button', { name: /show email/i }).first();
   if (await show.count()) {
+    const before = await page.getByText(/@lem\.test/).count();
     await show.click();
-    await expect(page.getByText(/@lem\.test/).first()).toBeVisible();
+    await expect.poll(() => page.getByText(/@lem\.test/).count()).toBeGreaterThan(before);
     await page.screenshot({ path: path.join(SCREENS, 'desktop-signups-email-shown.png'), fullPage: true });
   }
   // The Users list shows each user's email (the operator's decision of
@@ -216,6 +218,22 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   expect(page.url(), `${SECURE} an email searched for is in the URL`).not.toContain('alice');
   expect(page.url()).not.toContain('%40');
   await page.screenshot({ path: path.join(SCREENS, 'desktop-users-email-search.png'), fullPage: true });
+
+  // The Machines list shows each machine's name and its owner's email
+  // (the operator's decision of 2026-12-06); its search matches a part of
+  // either, and never goes in the page's URL.
+  const m0 = machines.items[0]!;
+  expect(m0.owner_email, 'the first machine has an owner with an email').toContain('@');
+  await page.goto(`${A}/admin/machines`);
+  await loaded(page);
+  await expect(page.locator('table tbody').getByText(m0.owner_email).first()).toBeVisible();
+  if (m0.name !== '') await expect(page.locator('table tbody').getByText(m0.name).first()).toBeVisible();
+  await page.getByLabel('Search by name or owner email').fill(m0.owner_email.toUpperCase());
+  await expect(page.locator('table tbody tr').first()).toContainText(m0.owner_email);
+  await expect(page.locator('table tbody tr').filter({ hasNotText: m0.owner_email })).toHaveCount(0);
+  expect(page.url(), `${SECURE} an email searched for is in the URL`).not.toContain(m0.owner_email.split('@')[0]!);
+  expect(page.url()).not.toContain('%40');
+  await page.screenshot({ path: path.join(SCREENS, 'desktop-machines-search.png'), fullPage: true });
 });
 
 test('the public listener serves no admin path', async ({ page }) => {

@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -341,7 +342,8 @@ func TestSecurityHeaders(t *testing.T) {
 func (e *env) crawl(t *testing.T) map[string]string {
 	t.Helper()
 	paths := []string{"service", "overview", "overview?window=7d", "overview?window=30d", "users", "users?sort=relay&order=desc",
-		"users?status=disabled", "machines", "machines?online=1", "machines?status=revoked", "enrollments",
+		"users?status=disabled", "users?sort=email&order=asc", "machines", "machines?online=1", "machines?status=revoked",
+		"machines?search=seed", "machines?sort=name&order=asc", "machines?sort=owner", "enrollments",
 		"enrollments?status=pending", "signups", "relay", "relay?month=" + e.seed.Month, "audit", "audit?group=all",
 		"audit?group=security", "audit?user=" + e.seed.Users[0], "system", "reports", "reports?offset=1&limit=1"}
 	for _, u := range e.seed.Users {
@@ -377,11 +379,13 @@ func (e *env) crawl(t *testing.T) map[string]string {
 // admin.md §8): session, enrollment and continuity hashes, codes,
 // challenges, keys, the PKCE verifier, relay handles, the TURN and client
 // secrets, workspace tabs, resource names. No response carries a person's
-// address. Emails appear in the Users list (the operator's decision of
-// 2026-12-06), on the User page of their own user and in one revealed
-// allowlist row, and nowhere else: no other list carries one. Names appear
-// on the User page of their own user only; machine aliases only on the User
-// and Machine pages.
+// address. A user's email appears beside that user's id (the operator's
+// decisions of 2026-12-06: the Users list, then every list and page that
+// shows a user id), in the field named for it, and in one revealed allowlist
+// row; an invited person's address only in its revealed row. A machine's
+// name appears beside that machine's id, likewise; its names at an event
+// only on the User and Machine pages. Names appear on the User page of
+// their own user only.
 func TestNoSecretsOrPersonalData(t *testing.T) {
 	e := newEnv(t, nil, "")
 	bodies := e.crawl(t)
@@ -398,19 +402,117 @@ func TestNoSecretsOrPersonalData(t *testing.T) {
 		t.Errorf("the revealed text is not made printable: %s", bodies["reports/"+e.seed.Reports[1]+"/text"])
 	}
 	// And the pages that show them do: the control above is not vacuous.
-	if !strings.Contains(bodies["users/"+e.seed.Users[0]], e.seed.Emails[0]) || !strings.Contains(bodies["users"], e.seed.Emails[0]) ||
-		!strings.Contains(bodies["machines/"+e.seed.Machines[0]], e.seed.Aliases[0]) {
-		t.Fatal("the User page or the Users list lacks the user's email, or the Machine page its alias")
+	for p, want := range map[string][]string{
+		"users/" + e.seed.Users[0]:       {e.seed.Emails[0], e.seed.Aliases[0]},
+		"users":                          {e.seed.Emails[0], e.seed.Emails[1], e.seed.Emails[2]},
+		"machines":                       {e.seed.Emails[0], e.seed.Aliases[0], e.seed.Aliases[1]},
+		"machines/" + e.seed.Machines[0]: {e.seed.Emails[0], e.seed.Aliases[0]},
+		"enrollments":                    {e.seed.Emails[0], e.seed.Aliases[0], e.seed.Aliases[1]},
+		"signups":                        {e.seed.Emails[0], e.seed.Emails[1], e.seed.Emails[2]},
+		"relay":                          {e.seed.Emails[0], e.seed.Emails[1], e.seed.Emails[2]},
+		"reports":                        {e.seed.Emails[0], e.seed.Emails[1]},
+		"audit":                          {e.seed.Emails[0], e.seed.Aliases[0]},
+	} {
+		for _, w := range want {
+			if !strings.Contains(bodies[p], `"`+w+`"`) {
+				t.Errorf("%s lacks %q", p, w)
+			}
+		}
 	}
 }
 
-// usersList is a path of the Users list (not one user's page).
-func usersList(p string) bool { return p == "users" || strings.HasPrefix(p, "users?") }
+// emailBeside is, for each field that may carry a user's email, the field
+// beside it that holds that user's id; nameBeside likewise for a machine's
+// name. Any other place an email or a machine name appears is a leak.
+var (
+	emailBeside = map[string]string{"email": "id", "owner_email": "owner_user_id", "actor_email": "actor_user_id",
+		"approver_email": "approver_user_id", "user_email": "user_id", "reporter_email": "reporter_user_id",
+		"subject_email": "subject_user_id"}
+	nameBeside = map[string]string{"name": "id", "alias": "id", "machine_name": "machine_id",
+		"replaces_machine_name": "replaces_machine_id"}
+)
+
+// placed lists each seeded email and machine name in body that is not where
+// it may be: as the whole value of a field of emailBeside (nameBeside)
+// whose neighbour is its own user's (machine's) id. An event's names at the
+// time (alias, previous_alias beside machine_id) are allowed on a detail
+// page; an email in its revealed allowlist row is checked by the caller. A
+// body that is not JSON is a leak wherever it carries one.
+func placed(e *env, p, body string, revealed func(i int) bool) []string {
+	var out []string
+	detail := strings.HasPrefix(p, "users/") || strings.HasPrefix(p, "machines/")
+	type mark struct {
+		kind, text, id string // id: the user's or machine's; "" for an invited person
+		beside         map[string]string
+	}
+	var marks []mark
+	for i, em := range e.seed.Emails {
+		if revealed(i) {
+			continue
+		}
+		id := ""
+		if i < len(e.seed.Users) {
+			id = e.seed.Users[i]
+		}
+		marks = append(marks, mark{"email", em, id, emailBeside})
+	}
+	for i, a := range e.seed.Aliases {
+		marks = append(marks, mark{"machine name", a, e.seed.Machines[i], nameBeside})
+	}
+	var v any
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		for _, m := range marks {
+			if strings.Contains(strings.ToLower(body), strings.ToLower(m.text)) {
+				out = append(out, fmt.Sprintf("SECURE: %s (not JSON) carries the %s %s", p, m.kind, m.text))
+			}
+		}
+		return out
+	}
+	check := func(s string, obj map[string]any, key string) {
+		for _, m := range marks {
+			if !strings.Contains(strings.ToLower(s), strings.ToLower(m.text)) {
+				continue
+			}
+			ok := obj != nil && s == m.text && m.id != "" &&
+				(m.beside[key] != "" && obj[m.beside[key]] == m.id ||
+					m.kind == "machine name" && detail && (key == "alias" || key == "previous_alias") && obj["machine_id"] == m.id)
+			if !ok {
+				out = append(out, fmt.Sprintf("SECURE: %s carries the %s %s in %q", p, m.kind, m.text, key))
+			}
+		}
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, c := range v {
+				check(k, nil, k)
+				if s, ok := c.(string); ok {
+					check(s, v, k)
+				} else {
+					walk(c)
+				}
+			}
+		case []any:
+			for _, c := range v {
+				if s, ok := c.(string); ok {
+					check(s, nil, "")
+				} else {
+					walk(c)
+				}
+			}
+		case string:
+			check(v, nil, "")
+		}
+	}
+	walk(v)
+	return out
+}
 
 // leaks lists what the responses carry that they may not: a secret, an
-// address, an email outside the Users list, its own User page and its
-// revealed allowlist row, a name outside its own User page, an alias outside
-// the User and Machine pages, a report's text outside its reveal.
+// address, an email or a machine name anywhere but beside its own id (and
+// an email in its revealed allowlist row), a name outside its own User
+// page, a report's text outside its reveal.
 func leaks(e *env, bodies map[string]string) []string {
 	var out []string
 	secrets := append(append([]string{}, e.seed.Secrets...), clientSecret, turnSecret, testToken)
@@ -425,23 +527,14 @@ func leaks(e *env, bodies map[string]string) []string {
 				out = append(out, fmt.Sprintf("SECURE: %s carries the address %s", p, a))
 			}
 		}
-		userPage := strings.HasPrefix(p, "users/")
-		for i, em := range e.seed.Emails {
-			allowed := (userPage && i < len(e.seed.Users) && p == "users/"+e.seed.Users[i]) ||
-				(usersList(p) && i < len(e.seed.Users)) ||
-				(strings.HasPrefix(p, "signups/entries/") && strings.Contains(p, e.seed.Entries[min(i, len(e.seed.Entries)-1)]))
-			if strings.Contains(strings.ToLower(b), strings.ToLower(em)) && !allowed {
-				out = append(out, fmt.Sprintf("SECURE: %s carries the email %s", p, em))
-			}
+		// An allowlist entry's revealed row carries its own email.
+		revealed := func(i int) bool {
+			return p == "signups/entries/"+e.seed.Entries[min(i, len(e.seed.Entries)-1)]+"/email"
 		}
+		out = append(out, placed(e, p, b, revealed)...)
 		for i, n := range e.seed.Names {
 			if strings.Contains(b, n) && p != "users/"+e.seed.Users[i] {
 				out = append(out, fmt.Sprintf("SECURE: %s carries the name %q", p, n))
-			}
-		}
-		for _, a := range e.seed.Aliases {
-			if strings.Contains(b, a) && !userPage && !strings.HasPrefix(p, "machines/") {
-				out = append(out, fmt.Sprintf("SECURE: %s carries the alias %q", p, a))
 			}
 		}
 		for i, w := range e.seed.ReportTexts {
@@ -488,33 +581,186 @@ func TestUsersListShowsEmails(t *testing.T) {
 	}
 }
 
-// SECURE: the narrowed control is not vacuous: with the Users list allowed
-// its emails, an email planted in any other list's response is still
-// caught, and so is a name planted in the Users list or an invited
-// person's address (never a user's) in it.
+// SECURE: the narrowed control is not vacuous: with emails and machine
+// names allowed beside their own ids, each planted anywhere else is still
+// caught: in a response that shows none (the overview, the system page), in
+// another field (a key, a reason, the audit log's names at the event), as
+// part of a value, beside another user's or machine's id, an invited
+// person's address in any list, a name in the Users list.
 func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 	e := newEnv(t, nil, "")
 	bodies := e.crawl(t)
 	if l := leaks(e, bodies); len(l) != 0 {
 		t.Fatalf("leaks before planting: %v", l)
 	}
-	invited := e.seed.Emails[len(e.seed.Emails)-1]
-	for _, plant := range []struct{ path, text string }{
-		{"machines", e.seed.Emails[0]},
-		{"machines?online=1", e.seed.Emails[1]},
-		{"enrollments", e.seed.Emails[1]},
-		{"signups", e.seed.Emails[0]},
-		{"relay", strings.ToUpper(e.seed.Emails[2])},
-		{"audit", e.seed.Emails[0]},
-		{"reports", e.seed.Emails[2]},
-		{"overview", e.seed.Emails[0]},
-		{"users", e.seed.Names[0]},
-		{"users", invited},
+	em, al := e.seed.Emails, e.seed.Aliases
+	invited := em[len(em)-1]
+	q := func(s string) string { return `"` + s + `"` }
+	for _, plant := range []struct{ path, from, to string }{
+		// Where no email or machine name belongs.
+		{"overview", `"`, `"` + em[0]},
+		{"overview", `"`, `"` + al[0]},
+		{"system", `"`, `"` + em[1]},
+		{"machines", `"`, `"` + em[0]},
+		{"relay", `"`, `"` + strings.ToUpper(em[2])},
+		{"reports", `"reason":"phishing"`, `"reason":` + q(em[2])},
+		{"audit", `"reason":"seed"`, `"reason":` + q(al[0])},
+		// The audit log, a list, shows no machine's name at the event.
+		{"audit", `"alias":""`, `"alias":` + q(al[0])},
+		{"audit?machine=" + e.seed.Machines[0], `"alias":""`, `"alias":` + q(al[0])},
+		// Beside another user's or machine's id.
+		{"machines", q(em[0]), q(em[1])},
+		{"machines/" + e.seed.Machines[0], q(em[0]), q(em[2])},
+		{"machines", q(al[0]), q(al[1])},
+		{"enrollments", q(em[0]), q(em[2])},
+		{"enrollments", q(al[1]), q(al[0])},
+		{"relay", q(em[1]), q(em[0])},
+		{"reports", q(em[1]), q(em[0])},
+		{"signups", q(em[2]), q(em[0])},
+		{"audit", q(em[0]), q(em[1])},
+		{"audit", q(al[0]), q(al[1])},
+		{"users/" + e.seed.Users[0], q(al[0]), q(al[1])},
+		// In the right field, but more than the value.
+		{"machines", q(em[0]), q(em[0] + " " + em[1])},
+		{"relay", q(em[2]), q(strings.ToUpper(em[2]))},
+		// An email where a name goes, a name where an email goes.
+		{"users", q(em[0]), q(al[0])},
+		{"machines", q(al[0]), q(em[0])},
+		// An invited person's address, never a user's, in any list.
+		{"signups", `"user_email":""`, `"user_email":` + q(invited)},
+		{"users", q(em[0]), q(invited)},
+		{"users", `"`, `"` + e.seed.Names[0]},
 	} {
+		if !strings.Contains(bodies[plant.path], plant.from) {
+			t.Fatalf("%s has no %s to plant in", plant.path, plant.from)
+		}
 		planted := maps.Clone(bodies)
-		planted[plant.path] = strings.Replace(planted[plant.path], `"`, `"`+plant.text, 1)
+		planted[plant.path] = strings.Replace(planted[plant.path], plant.from, plant.to, 1)
 		if len(leaks(e, planted)) == 0 {
-			t.Errorf("SECURE: %q planted in %s went unnoticed", plant.text, plant.path)
+			t.Errorf("SECURE: %s replaced by %s in %s went unnoticed", plant.from, plant.to, plant.path)
+		}
+	}
+}
+
+// Wherever a list or page shows a user's or a machine's id, the user's
+// email or the machine's name is beside it (the operator's decisions of
+// 2026-12-06). The Machines list's search matches a part of a machine's
+// name or of its owner's email, case-insensitively, and is audited as its
+// own view, without what was searched for.
+func TestEmailsAndNamesBesideIDs(t *testing.T) {
+	e := newEnv(t, nil, "")
+	row := func(items any, key, id string) map[string]any {
+		t.Helper()
+		for _, it := range items.([]any) {
+			if r := it.(map[string]any); r[key] == id {
+				return r
+			}
+		}
+		t.Fatalf("no row with %s %s in %v", key, id, items)
+		return nil
+	}
+	m := row(e.get(t, "/admin/api/v1/machines")["items"], "id", e.seed.Machines[1])
+	if m["name"] != e.seed.Aliases[1] || m["owner_email"] != e.seed.Emails[0] {
+		t.Errorf("machine row %v", m)
+	}
+	md := e.get(t, "/admin/api/v1/machines/"+e.seed.Machines[0])
+	if mm := md["machine"].(map[string]any); mm["name"] != e.seed.Aliases[0] || mm["owner_email"] != e.seed.Emails[0] {
+		t.Errorf("machine page %v", mm)
+	}
+	if en := md["enrollment"].(map[string]any); en["approver_email"] != e.seed.Emails[0] || en["machine_name"] != e.seed.Aliases[0] {
+		t.Errorf("machine page's enrollment %v", en)
+	}
+	en := row(e.get(t, "/admin/api/v1/enrollments")["items"], "id", e.seed.Enrollments[1])
+	if en["approver_email"] != e.seed.Emails[0] || en["machine_name"] != e.seed.Aliases[1] {
+		t.Errorf("enrollment row %v", en)
+	}
+	s := e.get(t, "/admin/api/v1/signups")
+	if r := row(s["entries"], "id", e.seed.Entries[1]); r["user_email"] != e.seed.Emails[1] {
+		t.Errorf("allowlist row %v", r)
+	}
+	if r := row(s["entries"], "id", e.seed.Entries[3]); r["user_email"] != "" || r["user_id"] != "" {
+		t.Errorf("an invitation never bound shows a user: %v", r)
+	}
+	if r := row(e.get(t, "/admin/api/v1/relay")["users"], "user_id", e.seed.Users[2]); r["user_email"] != e.seed.Emails[2] {
+		t.Errorf("relay row %v", r)
+	}
+	if r := row(e.get(t, "/admin/api/v1/reports")["items"], "id", e.seed.Reports[0]); r["reporter_email"] != e.seed.Emails[1] ||
+		r["subject_email"] != e.seed.Emails[0] {
+		t.Errorf("report row %v", r)
+	}
+	ev := row(e.get(t, "/admin/api/v1/audit?type=machine.enrolled")["items"], "machine_id", e.seed.Machines[0])
+	if ev["actor_email"] != e.seed.Emails[0] || ev["machine_name"] != e.seed.Aliases[0] || ev["alias"] != "" {
+		t.Errorf("audit row %v", ev)
+	}
+
+	before := e.views(t)
+	for q, want := range map[string][]string{
+		"seed-alias-1": {e.seed.Machines[1]}, "SEED-ALIAS": e.seed.Machines, "Seed-Person-0@": e.seed.Machines, "person-1": nil,
+		"seed%": nil,
+	} {
+		l := e.get(t, "/admin/api/v1/machines?search="+url.QueryEscape(q))
+		var got []string
+		for _, it := range l["items"].([]any) {
+			got = append(got, it.(map[string]any)["id"].(string))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) || l["total"].(float64) != float64(len(want)) {
+			t.Errorf("machines searched for %q: %v, want %v", q, got, want)
+		}
+	}
+	var searches int
+	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE type = 'admin.viewed' AND reason = 'machine_search'`).
+		Scan(&searches); err != nil || searches != 1 || e.views(t) != before+1 {
+		t.Errorf("SECURE: machine searches recorded as %d machine_search views (%v), %d views in all", searches, err, e.views(t)-before)
+	}
+	for _, c := range []struct{ sort, first string }{{"name&order=desc", e.seed.Machines[1]}, {"name&order=asc", e.seed.Machines[0]},
+		{"owner&order=asc", e.seed.Machines[0]}} {
+		l := e.get(t, "/admin/api/v1/machines?sort="+c.sort)
+		if id := l["items"].([]any)[0].(map[string]any)["id"]; id != c.first {
+			t.Errorf("machines sorted by %s: %v first", c.sort, id)
+		}
+	}
+	l := e.get(t, "/admin/api/v1/users?sort=email&order=asc")
+	if id := l["items"].([]any)[0].(map[string]any)["id"]; id != e.seed.Users[0] {
+		t.Errorf("users sorted by email: %v first", id)
+	}
+
+	// A user or machine no longer there: the id alone.
+	if _, err := e.db.SQL().Exec(`INSERT INTO audit_events (at, type, actor_user_id, machine_id, reason)
+		VALUES (?, 'machine.renamed', 'u_gone', 'm_gone', 'seed')`, e.clock.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if r := row(e.get(t, "/admin/api/v1/audit?type=machine.renamed")["items"], "actor_user_id", "u_gone"); r["actor_email"] != "" ||
+		r["machine_id"] != "m_gone" || r["machine_name"] != "" {
+		t.Errorf("an event of a user and a machine gone: %v", r)
+	}
+}
+
+// SECURE: a machine's name is its owner's words and an email the
+// provider's: a name made of markup reaches the pages as JSON text, its
+// angle brackets escaped, never as markup (the pages render it as text:
+// web/dashboard/src/admin/pages/Machines.test.tsx).
+func TestHostileNameIsText(t *testing.T) {
+	e := newEnv(t, nil, "")
+	hostile := `<img src=x onerror=alert(1)>`
+	if _, err := e.db.SQL().Exec(`UPDATE machines SET alias = ? WHERE id = ?`, hostile, e.seed.Machines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SQL().Exec(`UPDATE users SET email = ? WHERE id = ?`, `"><script>x</script>@example.com`, e.seed.Users[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"machines", "machines/" + e.seed.Machines[0], "enrollments", "audit", "relay", "users",
+		"machines?search=" + url.QueryEscape("<img")} {
+		r := e.do(http.MethodGet, "/admin/api/v1/"+p, nil)
+		if r.status != http.StatusOK || r.header.Get("Content-Type") != "application/json" ||
+			r.header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: %d %q", p, r.status, r.header.Get("Content-Type"))
+		}
+		if strings.Contains(r.body, "<") || strings.Contains(r.body, ">") {
+			t.Errorf("SECURE: %s carries markup unescaped: %s", p, r.body)
+		}
+		if !strings.Contains(r.body, `\u003cimg src=x onerror=alert(1)\u003e`) && !strings.Contains(r.body, `\u003cscript\u003e`) {
+			t.Errorf("%s lacks the escaped name or email", p)
 		}
 	}
 }
@@ -553,6 +799,7 @@ func TestViewsAudited(t *testing.T) {
 		{"signups/entries/" + e.seed.Entries[3] + "/email", "signup_email", "allowlist_id", e.seed.Entries[3]},
 		{"enrollments?id=" + e.seed.Enrollments[2], "enrollments", "enrollment_id", e.seed.Enrollments[2]},
 		{"users?email=seed-person-0@lem.test", "user_search", "", ""},
+		{"machines?search=seed-person-0@lem.test", "machine_search", "", ""},
 		{"overview", "overview", "", ""}, {"users", "users", "", ""}, {"machines", "machines", "", ""},
 		{"signups", "signups", "", ""}, {"relay", "relay", "", ""}, {"audit", "audit", "", ""}, {"system", "system", "", ""},
 		{"reports", "reports", "", ""},
@@ -584,8 +831,8 @@ func TestViewsAudited(t *testing.T) {
 		AND tenant_id = ?`, e.seed.Tenants[0]).Scan(&reveals); err != nil || reveals != 2 {
 		t.Errorf("SECURE: two reports of one user revealed: %d records (%v), want 2", reveals, err)
 	}
-	// Neither the email searched for nor those the Users list showed is in
-	// an audit row.
+	// Neither the emails searched for nor those the lists showed are in an
+	// audit row.
 	var leak int
 	_ = e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,'') || coalesce(tenant_id,'') ||
 		coalesce(machine_id,'') || coalesce(enrollment_id,'') || coalesce(allowlist_id,''), '@') > 0`).Scan(&leak)
@@ -693,7 +940,9 @@ func TestBoundsAndParameters(t *testing.T) {
 	if n := len(a["items"].([]any)); n > store.MaxPage {
 		t.Errorf("audit %d items", n)
 	}
-	for _, p := range []string{"users?limit=x", "users?limit=0", "users?offset=-1", "users?status=gone", "users?sort=email",
+	for _, p := range []string{"users?limit=x", "users?limit=0", "users?offset=-1", "users?status=gone", "users?sort=name",
+		"machines?sort=alias", "machines?sort=email", "machines?search=a%20b", "machines?search=a%E2%80%AEb",
+		"machines?search=" + strings.Repeat("a", 321),
 		"users?order=sideways", "users?email=a%20b", "users?email=a%E2%80%AEb", "users?email=" + strings.Repeat("a", 321), "users?q=a%20b", "machines?online=maybe", "machines?status=x",
 		"enrollments?status=x", "relay?month=2026-13", "relay?month=26-01", "audit?type=no.such", "audit?group=x",
 		"audit?before=0", "audit?since_ms=x", "overview?window=1y"} {

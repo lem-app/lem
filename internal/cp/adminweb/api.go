@@ -329,10 +329,11 @@ func ms(t time.Time) adminview.Ms { return t.UnixMilli() }
 var (
 	idRE    = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
 	monthRE = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
-	// emailPartRE is what the Users list's email search takes: a part of an
-	// address, printable and without spaces.
-	emailPartRE = regexp.MustCompile(`^[^\s\p{Cc}\p{Cf}]{1,320}$`)
-	verRE       = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
+	// partRE is what a list's text search takes (the Users list's email,
+	// the Machines list's name or owner's email): a part of an address or a
+	// name, printable and without spaces.
+	partRE = regexp.MustCompile(`^[^\s\p{Cc}\p{Cf}]{1,320}$`)
+	verRE  = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
 )
 
 // behind reports an engine version strictly older than latest, both
@@ -697,7 +698,7 @@ func (h *Handler) users(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	if e := q.Get("email"); e != "" {
-		if !emailPartRE.MatchString(e) {
+		if !partRE.MatchString(e) {
 			return nil, errBadRequest
 		}
 		uq.Email = store.NormalEmail(e)
@@ -705,7 +706,7 @@ func (h *Handler) users(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if uq.Status, err = oneOf(r, "status", "active", "disabled"); err != nil {
 		return nil, err
 	}
-	if uq.Sort, err = oneOf(r, "sort", "created", "last_seen", "relay"); err != nil {
+	if uq.Sort, err = oneOf(r, "sort", "created", "last_seen", "relay", "email"); err != nil {
 		return nil, err
 	}
 	if uq.Desc, err = order(r); err != nil {
@@ -801,11 +802,17 @@ func (h *Handler) machines(_ http.ResponseWriter, r *http.Request) (any, error) 
 	default:
 		return nil, errBadRequest
 	}
+	if s := r.URL.Query().Get("search"); s != "" {
+		if !partRE.MatchString(s) {
+			return nil, errBadRequest
+		}
+		mq.Search = store.NormalEmail(s)
+	}
 	mq.Version = r.URL.Query().Get("version")
 	if mq.Version != "" && !regexp.MustCompile(`^[\x20-\x7e]{1,64}$`).MatchString(mq.Version) {
 		return nil, errBadRequest
 	}
-	if mq.Sort, err = oneOf(r, "sort", "enrolled", "last_seen", "version"); err != nil {
+	if mq.Sort, err = oneOf(r, "sort", "enrolled", "last_seen", "version", "name", "owner"); err != nil {
 		return nil, err
 	}
 	if mq.Desc, err = order(r); err != nil {
@@ -828,7 +835,11 @@ func (h *Handler) machines(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := h.record(ctx, View{Name: "machines"}); err != nil {
+	view := "machines"
+	if mq.Search != "" {
+		view = "machine_search"
+	}
+	if err := h.record(ctx, View{Name: view}); err != nil {
 		return nil, err
 	}
 	for i := range items {
@@ -1126,7 +1137,9 @@ func (h *Handler) audit(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := h.record(r.Context(), View{Name: "audit"}); err != nil {
 		return nil, err
 	}
-	// The log is a list: an address as its network, no alias.
+	// The log is a list: an address as its network; the machine's name now
+	// (machine_name), not its names at the event (those on the user's and
+	// machine's pages).
 	for i := range items {
 		items[i].Client = network(items[i].Client)
 		items[i].Alias, items[i].PreviousAlias = "", ""

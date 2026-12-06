@@ -13,8 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A machine (docs/design/admin.md §3.5). Resources are counts only: never a
-// name, a port or anything else from the inventory.
+// A machine (docs/design/admin.md §3.5): its name, its owner with their
+// email. Resources are counts only: never a name, a port or anything else
+// from the inventory.
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
@@ -33,11 +34,12 @@ import {
   Section,
   StatusBadge,
   Time,
+  UserRef,
 } from '../components/bits';
 import { Empty, ErrorAlert, isNotFound, NotFoundCard, SkeletonRows } from '../components/states';
 import { count, plural } from '../lib/format';
 import { useResource } from '../lib/resource';
-import { BASE, userPath, withQuery } from '../router';
+import { BASE, withQuery } from '../router';
 
 /** "3 terminals: 2 running, 1 exited". */
 export function resourceLine(kind: 'terminal' | 'app', byState: Record<string, number>): string {
@@ -93,8 +95,8 @@ export function MachinePage({ id }: { id: string }) {
     <>
       <PageTop
         back={back}
-        title={m !== undefined && m.alias !== '' ? m.alias : <Id id={id} full />}
-        description={m !== undefined && m.alias !== '' ? <Id id={id} full /> : undefined}
+        title={m !== undefined && m.name !== '' ? m.name : <Id id={id} full />}
+        description={m !== undefined && m.name !== '' ? <Id id={id} full /> : undefined}
         actions={
           m !== undefined ? (
             <span className="flex items-center gap-3 text-sm">
@@ -116,7 +118,7 @@ export function MachinePage({ id }: { id: string }) {
             <Section title="Identity">
               <KeyValues
                 rows={[
-                  ['Owner', <Id id={m.owner_user_id} href={userPath(m.owner_user_id)} full />],
+                  ['Owner', <UserRef id={m.owner_user_id} email={m.owner_email} full />],
                   ['Tenant', <Id id={m.tenant_id} full />],
                   [
                     'Engine',
@@ -210,14 +212,7 @@ export function MachinePage({ id }: { id: string }) {
                   ['Approved', <FullTime ms={d.enrollment.approved_ms} now={d.now_ms} />],
                   [
                     'Approver',
-                    <Id
-                      id={d.enrollment.approver_user_id}
-                      href={
-                        d.enrollment.approver_user_id === ''
-                          ? undefined
-                          : userPath(d.enrollment.approver_user_id)
-                      }
-                    />,
+                    <UserRef id={d.enrollment.approver_user_id} email={d.enrollment.approver_email} />,
                   ],
                 ]}
               />
