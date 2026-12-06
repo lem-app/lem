@@ -171,15 +171,24 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off (ADR-0003 §7, §9.1)"
         },
         "offer": {
-          "adr": "ADR-0003 §5",
+          "adr": "ADR-0003 §5; ADR-0010 §7.2",
           "dir": "D→frame",
           "fields": {
             "cid": "id16",
             "ice_servers": "ice_servers",
+            "mode": {
+              "enum": [
+                "view"
+              ],
+              "type": "string"
+            },
             "sdp": "sdp",
             "transport": "transport"
           },
-          "when": "only after D verified HP"
+          "optional": [
+            "mode"
+          ],
+          "when": "only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share, ADR-0010 §7.2); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6); no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection"
         },
         "prepare": {
           "adr": "ADR-0003 §5",
@@ -220,6 +229,39 @@ export const FRAME_CONTRACT = Object.freeze({
             "path"
           ],
           "when": "display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate)"
+        },
+        "stream_end": {
+          "adr": "ADR-0010 §16 item 19",
+          "dir": "frame→D",
+          "fields": {
+            "cid": "id16",
+            "reason": {
+              "enum": [
+                "refused",
+                "ended"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal"
+        },
+        "view_size": {
+          "adr": "ADR-0010 §16 item 19",
+          "dir": "frame→D",
+          "fields": {
+            "cid": "id16",
+            "cols": {
+              "max": 1000,
+              "min": 2,
+              "type": "integer"
+            },
+            "rows": {
+              "max": 1000,
+              "min": 2,
+              "type": "integer"
+            }
+          },
+          "when": "a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7 (ADR-0010 §16 item 18). Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them"
         }
       },
       "title": "Dashboard (D) ↔ resource frame postMessage",

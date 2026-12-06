@@ -19,9 +19,10 @@ package host
 // (ADR-0004 §4.1.3, §4.2, §6.3), as the browser runtime speaks it
 // (internal/control/web/term.js and connection.js):
 //
-//	terminal   SYN  {type:"terminal", resource, mode:"control", cols, rows[, copy]}
+//	terminal   SYN  {type:"terminal", resource, mode:"control"|"view", cols, rows[, copy]}
 //	           DAT  in:  [0 stdin | 4 resize (cols u16 LE, rows u16 LE)][bytes]
-//	                out: [1 stdout][bytes]
+//	                out: [1 stdout][bytes]; on a view stream also
+//	                     [7 size (cols u16 LE, rows u16 LE)], wire.TagSize
 //	           FIN  either way ends the attachment; ours carries the exit trailer
 //	http       SYN  {type:"http", resource, method, pathname, headers, contentLength?}
 //	           DAT* the request body, FIN its end (SYN|FIN: no body)
@@ -105,6 +106,14 @@ type terminalSizer interface {
 	Size() (cols, rows uint16)
 }
 
+// terminalFollower is a view TerminalStream whose PTY follows the window's
+// size (resources.TerminalStream, ADR-0010 §16 item 18): WatchSize sets
+// what it tells of each new size, before the PTY takes it, and returns the
+// size it has now.
+type terminalFollower interface {
+	WatchSize(f func(cols, rows uint16)) (cols, rows uint16)
+}
+
 func (r synReply) bytes() []byte {
 	if r == (synReply{}) {
 		return nil
@@ -113,8 +122,9 @@ func (r synReply) bytes() []byte {
 	return b
 }
 
-// terminalCopier is a TerminalStream whose engine can carry the terminal's
-// program copies (resources.TerminalStream, on a tmux of 3.2 or later).
+// terminalCopier is a TerminalStream that says whether the engine carries
+// the terminal's program copies to it (resources.TerminalStream: on a tmux
+// of 3.2 or later, and never to a guest's attachment).
 type terminalCopier interface {
 	CarriesCopies() bool
 }
@@ -205,14 +215,24 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
 		reply.Copy = true
 	}
-	if sz, ok := ts.(terminalSizer); ok && h.mode == AttachView {
+	// A view stream's size: the reply's, then tag 7 for each change, never
+	// before the reply (synSent). The frame sends nothing back for it.
+	synSent := make(chan struct{})
+	if fo, ok := ts.(terminalFollower); ok && h.mode == AttachView {
+		reply.Cols, reply.Rows = fo.WatchSize(func(cols, rows uint16) {
+			<-synSent
+			_ = s.WriteDAT(wire.EncodeSize(cols, rows))
+		})
+	} else if sz, ok := ts.(terminalSizer); ok && h.mode == AttachView {
 		reply.Cols, reply.Rows = sz.Size()
 	}
 	h.mu.Lock()
 	h.ts = ts
 	h.hist = hist
 	h.mu.Unlock()
-	if err := s.WriteSYN(reply.bytes()); err != nil {
+	err = s.WriteSYN(reply.bytes())
+	close(synSent)
+	if err != nil {
 		h.closeHistory()
 		_ = ts.Close()
 		return nil

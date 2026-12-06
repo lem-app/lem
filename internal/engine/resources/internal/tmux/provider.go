@@ -24,6 +24,7 @@ package tmux
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -86,6 +87,7 @@ var _ provider.TerminalProvider = (*Provider)(nil)
 var _ provider.TerminalScroller = (*Provider)(nil)
 var _ provider.TerminalHistory = (*Provider)(nil)
 var _ provider.ViewerGuard = (*Provider)(nil)
+var _ provider.ViewSizer = (*Provider)(nil)
 var _ provider.TerminalNotifier = (*Provider)(nil)
 
 // New returns a provider. It does not touch tmux.
@@ -424,16 +426,24 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 		argv = append(argv, "-f", "read-only,ignore-size")
 	}
 	argv = append(argv, "-t", exact(id))
-	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows}, nil
+	// Raw: the client makes its terminal raw once it runs; before then a
+	// ^C would end it (provider.AttachCommand.Raw). So what it prints
+	// outside its own terminal set-up (a startup error, `[exited]`) has no
+	// carriage returns: accepted (docs/fork/UPSTREAM.md).
+	return provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows, Raw: true}, nil
 }
 
 // viewSize is the PTY size a view attachment opens at: the session's
 // window, plus the status lines tmux takes from a client's height. tmux
-// ignores an ignore-size client only while an ordinary client is attached
-// (resize.c, ignore_client_size; the engine's control-mode client does not
-// count), so a viewer alone would otherwise size the owner's window to the
-// guest's browser. Out of 2..1000 it is refused: no attachment is better
-// than one that resizes the window.
+// ignores an ignore-size client only while some client without
+// ignore-size is attached to the session (resize.c, ignore_client_size).
+// A control-mode client without ignore-size (the engine's copy watch)
+// counts for that, so the viewer is then ignored, while the control
+// client is itself left out of the size (it set none); with no client of
+// either kind, the viewer alone sizes the window. So a viewer could
+// otherwise size the owner's window to the guest's browser. Out of
+// 2..1000 it is refused: no attachment is better than one that resizes
+// the window.
 func (p *Provider) viewSize(ctx context.Context, id string) (uint16, uint16, error) {
 	out, err := p.cfg.Runner.Run(ctx, "display-message", "-p", "-t", exact(id)+":", "#{window_width} #{window_height} #{status}")
 	if err != nil {
@@ -447,6 +457,15 @@ func (p *Provider) viewSize(ctx context.Context, id string) (uint16, uint16, err
 		return 0, 0, resource.Errorf(resource.ErrUnavailable, "view attachment not possible", "window size: "+strings.TrimSpace(out))
 	}
 	return cols, rows, nil
+}
+
+// ViewSize implements provider.ViewSizer: viewSize, in one tmux call,
+// for a well-formed terminal ID.
+func (p *Provider) ViewSize(ctx context.Context, id string) (uint16, uint16, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return 0, 0, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	return p.viewSize(ctx, id)
 }
 
 // parseViewSize reads "width height status" (status off, on or 2 to 5
@@ -706,10 +725,12 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 		_, err := p.cfg.Runner.Run(ctx, "display-message", "-c", c, "-d", "5000", msg)
 		if stderrIs(err, "usage:") {
 			// tmux 3.2a (Ubuntu 22.04) parses display-message's -c as a
-			// flag with no client: there the line goes to the client tmux
-			// picks for the session (the one used last), once.
-			_, err = p.cfg.Runner.Run(ctx, "display-message", "-t", exact(id)+":", "-d", "5000", msg)
-			return err
+			// flag with no client. Without -c, the line goes to the client
+			// tmux picks, the one used last, whatever its session: possibly
+			// another terminal's, whose owner or guest would read who joined
+			// this one. So there is no join line on such a tmux; the tab's
+			// presence (attached_by) still says who is here.
+			return ErrNoNotify
 		}
 		if err != nil {
 			return err
@@ -717,6 +738,10 @@ func (p *Provider) Notify(ctx context.Context, id, text string) error {
 	}
 	return nil
 }
+
+// ErrNoNotify: this tmux cannot show a line to one client (display-message
+// has no -c before 3.3), so Notify showed nothing.
+var ErrNoNotify = errors.New("tmux: no join line: display-message -c is not available on this tmux")
 
 // notifyText keeps of text only what display-message shows as itself:
 // letters, digits and combining marks, the space, and . , ' " - _ ( ) @ + & :

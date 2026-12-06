@@ -16,8 +16,10 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,6 +165,55 @@ func TestS06ViewStreamFilterAlone(t *testing.T) {
 	}
 }
 
+// ADR-0010 §16 item 18: a view stream's SYN reply carries the size the
+// attachment opened at, and each size the resource side follows after it
+// comes as tag 7, after the reply. A frame that answers with its own tag
+// 7, a resize, input or a scroll reaches nothing: the view filter passes
+// only tag 6. A control stream is never given a size: its frame sizes it.
+func TestViewStreamSizeMessages(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: sharingCP})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	resp, reset := g.open(1, viewSYN(trmA))
+	if reset != nil {
+		t.Fatalf("view: %+v", reset)
+	}
+	var reply struct{ Cols, Rows uint16 }
+	if err := json.Unmarshal(resp.Payload, &reply); err != nil || reply.Cols != 97 || reply.Rows != 31 {
+		t.Fatalf("SYN reply %s (%v)", resp.Payload, err)
+	}
+	term := h.res.lastTerm()
+	term.follow(120, 40)
+	f := g.nextOn(1)
+	if c, r, err := wire.DecodeSize(f.Payload); err != nil || c != 120 || r != 40 || f.Flags&(swsp.FlagSYN|swsp.FlagFIN) != 0 {
+		t.Fatalf("tag 7: % x (%v)", f.Payload, err)
+	}
+	for _, p := range [][]byte{wire.EncodeSize(30, 10), {4, 30, 0, 10, 0}, append([]byte{0}, "typed"...), {5, 3, 0}} {
+		g.send(1, swsp.FlagDAT, p)
+	}
+	if f := g.quiet(1, 500*time.Millisecond); f != nil {
+		t.Fatalf("SECURE: a viewer's answer reached the terminal: % x", f.Payload)
+	}
+	h.res.mu.Lock()
+	resized := len(h.res.resizes)
+	h.res.mu.Unlock()
+	if resized != 0 {
+		t.Fatalf("SECURE: a viewer resized the terminal %d times", resized)
+	}
+
+	owner := h.establish(browserOpts{res: trmA})
+	if _, reset := owner.open(1, terminalSYN(trmA)); reset != nil {
+		t.Fatalf("control: %+v", reset)
+	}
+	ot := h.res.lastTerm()
+	ot.sizeMu.Lock()
+	watched := ot.watched
+	ot.sizeMu.Unlock()
+	if watched {
+		t.Fatal("a control stream follows the window's size")
+	}
+}
+
 // S-07 (engine part): policy.revoke's grants, on a version-2 session,
 // delete the share and close the guest's connection at once; the owner's
 // stays.
@@ -276,17 +327,50 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 		t.Fatalf("SECURE: a view SYN on a version-1 session: %+v", reset)
 	}
 
-	h = newHarness(t, harnessOpts{cp: sharingCP})
+	// The guest's connection.closed reaches the new session: its leases
+	// are re-checked only once it serves. beforeServe holds the new
+	// session between its handshake and serving, where the re-check was
+	// (and the report, with no session to send it on, was lost), long
+	// enough for any close started there to have been reported.
+	//
+	// And there is no moment at which the new session is in force (its
+	// version ends every guest lease) while the guest's connection is
+	// still open (review of #198, L2): the session was installed at
+	// hello_ack, its leases re-checked only once it served, with the
+	// optional cp_clock_regression send (up to 10 s) in between.
+	var hold atomic.Bool
+	var h2 *harness
+	var gcid string // set before hold
+	var window atomic.Value
+	h = newHarness(t, harnessOpts{cp: sharingCP, hooks: hooks{beforeServe: func() {
+		if !hold.Load() {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+		a := h2.engine
+		a.mu.Lock()
+		_, open := a.conns[gcid]
+		a.mu.Unlock()
+		if open && !a.verifier.Sharing() {
+			window.Store("the new session's version was in force while the guest's connection was open")
+		}
+	}}})
+	h2 = h
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	owner = h.establish(browserOpts{res: trmA})
 	h.cp.mu.Lock()
 	h.cp.helloAckProto = wire.Version
 	h.cp.mu.Unlock()
+	gcid = g.cid
+	hold.Store(true)
 	h.session().close(wire.CloseReauth)
 	h.nextSession()
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
 		t.Fatalf("SECURE: the guest's connection after a version-1 session: %s", got)
+	}
+	if w := window.Load(); w != nil {
+		t.Fatalf("SECURE: %s", w)
 	}
 	time.Sleep(200 * time.Millisecond)
 	for _, s := range h.sent(owner.cid) {
@@ -313,5 +397,43 @@ func TestGuestExpiryFollowsReanchor(t *testing.T) {
 	h.nextSession()
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
 		t.Fatalf("SECURE: the guest outlived its share's not_after in re-anchored CP time: %s", got)
+	}
+}
+
+// Review of #198, L2: a connection that ends while no control session
+// serves is reported on the next one. Its lease ends between sessions
+// (beforeServe holds the new one after its handshake, and the clock
+// passes the lease's end there); connection.closed used to be dropped,
+// and the control plane kept the connection until it timed out.
+func TestClosedBetweenSessionsIsReported(t *testing.T) {
+	var hold atomic.Bool
+	var h2 *harness
+	var cid string // set before hold
+	h := newHarness(t, harnessOpts{fakeClock: true, hooks: hooks{beforeServe: func() {
+		if !hold.Load() {
+			return
+		}
+		h2.clock.Advance(protocol.LeaseDuration + time.Second)
+		deadline := time.Now().Add(waitLong)
+		for time.Now().Before(deadline) {
+			a := h2.engine
+			a.mu.Lock()
+			_, open := a.conns[cid]
+			a.mu.Unlock()
+			if !open {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(200 * time.Millisecond) // its report made, with no session
+	}}})
+	h2 = h
+	b := h.establish(browserOpts{res: trmA})
+	cid = b.cid
+	hold.Store(true)
+	h.session().close(4000)
+	h.nextSession()
+	if got := h.waitClosed(b.cid); got != "closed:lease" {
+		t.Fatalf("the connection that ended between sessions: %s", got)
 	}
 }

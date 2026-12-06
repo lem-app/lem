@@ -179,7 +179,10 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		})
 	}
 	if tc, ok := m.terminals.(provider.TerminalCopies); ok {
-		s.SetCopies(tc.CopiesSupported(ctx), copies)
+		// A guest's attachment never carries the copies (above), so its
+		// SYN reply says "copy":false: a frame that trusted true would
+		// offer a feature that never works (#193's harness).
+		s.SetCopies(!guest && tc.CopiesSupported(ctx), copies)
 		if s.WantsCopies() {
 			// The watch reads the panes around this attachment's input.
 			id := ref.ID
@@ -200,14 +203,14 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	// A view attachment: the bindings are checked again while it is open
 	// (views.go).
 	if mode == provider.AttachView {
-		m.addView(s)
+		m.addView(ref.ID, s)
 	}
 	go func() {
 		select {
 		case <-l.Done():
 		case <-s.Done():
 		}
-		m.removeView(s)
+		m.removeView(ref.ID, s)
 		m.removeCopySink(ref.ID, s)
 		_ = s.Close()
 		unregister()
@@ -262,7 +265,7 @@ func (m *Manager) cappedLocked(id string, who presence) bool {
 // reflected in the inventory, with who attached and how (presence,
 // ADR-0010 §7.3); Close waits for every release. A guest's attach and
 // release are also shown in the session itself, as a tmux message line
-// (announce, coalesced).
+// (announceLocked, per person, coalesced).
 func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	return func() (func(), string) {
 		// The closed check and attWG.Add share the lock under which Close
@@ -288,6 +291,7 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 			m.who[id] = map[uint64]presence{}
 		}
 		m.who[id][key] = who
+		m.announceLocked(id, who, true)
 		m.attMu.Unlock()
 		// A guest who can type pauses the terminal's program copy until
 		// the last one detaches (pauseCopies): before this attachment
@@ -295,9 +299,8 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		typist := who.guest && who.mode == string(provider.AttachControl)
 		first := typist && m.pauseCopies(id)
 		m.touchAttached(id, true)
-		m.announce(id, who, true)
 		if n, ok := m.terminals.(provider.TerminalNotifier); first && ok {
-			m.note(id, n, copyPausedText)
+			m.notice(id, n, copyPausedText)
 		}
 		return func() {
 			defer m.attWG.Done()
@@ -315,9 +318,9 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 			if len(m.who[id]) == 0 {
 				delete(m.who, id)
 			}
+			m.announceLocked(id, who, false)
 			m.attMu.Unlock()
 			m.touchAttached(id, false)
-			m.announce(id, who, false)
 		}, ""
 	}
 }

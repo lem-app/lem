@@ -80,10 +80,17 @@ type Stream struct {
 	// attachment (SetCopies); wants: the attachment asked for them.
 	copies, wants bool
 	// view: a view attachment (OpenView). Write, Resize and Scroll do
-	// nothing.
+	// nothing; only Follow sizes its PTY.
 	view bool
-	// cols, rows: the PTY's size at open (Size).
+	// The PTY's size and, for a view attachment, the window size it is
+	// to follow (Follow), under fmu: cols, rows is the size the PTY has
+	// or is being set to; want the latest asked; following whether
+	// followLoop runs; sink what it tells of each new size (WatchSize).
+	fmu        sync.Mutex
 	cols, rows uint16
+	want       [2]uint16
+	following  bool
+	sink       func(cols, rows uint16)
 	// input is told of each input before it is written (SetInput), or nil.
 	// Never called for a view attachment: Write returns first.
 	input func(p []byte)
@@ -109,6 +116,7 @@ func OpenView(cmd provider.AttachCommand, cols, rows uint16, acquire func() (rel
 func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release func(), errMsg string), view bool) (*Stream, error) {
 	h := streamtype.NewShell(cmd.Argv, false)
 	h.ViewOnly = view
+	h.RawPTY = cmd.Raw
 	h.ForcedEnv = cmd.Env
 	h.StdoutMirror, h.StderrMirror = nil, nil
 	h.MaxConcurrent = 0
@@ -130,9 +138,66 @@ func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 	return &Stream{h: h, s: ms, view: view, cols: cols, rows: rows}, nil
 }
 
-// Size is the PTY's size at open: for a view attachment, which never
-// resizes, its size for good.
-func (st *Stream) Size() (cols, rows uint16) { return st.cols, st.rows }
+// Size is the PTY's size: at open, and for a view attachment the last
+// size Follow set.
+func (st *Stream) Size() (cols, rows uint16) {
+	st.fmu.Lock()
+	defer st.fmu.Unlock()
+	return st.cols, st.rows
+}
+
+// WatchSize sets what a view attachment tells of each size Follow gives
+// its PTY, before the PTY is resized (so the frame has the size before
+// the redraw at it), and returns the size the PTY has now: a size set
+// before f was, f is not told of. f may block (the stream's flow
+// control): it holds up this attachment's following only. Called once,
+// by the stream's user, before it reads.
+func (st *Stream) WatchSize(f func(cols, rows uint16)) (cols, rows uint16) {
+	st.fmu.Lock()
+	defer st.fmu.Unlock()
+	st.sink = f
+	return st.cols, st.rows
+}
+
+// Follow sizes a view attachment's PTY to cols x rows, the window it
+// views (ADR-0010 §16 item 18): the engine's own resize, never the
+// frame's (Resize drops those). Sizes outside 2..1000, and any call on a
+// control attachment, are ignored. It does not block: one goroutine per
+// attachment applies the latest size asked, so sizes asked faster than
+// they are applied are coalesced, the last one winning.
+func (st *Stream) Follow(cols, rows uint16) {
+	if !st.view || cols < 2 || cols > 1000 || rows < 2 || rows > 1000 || st.s.isClosed() {
+		return
+	}
+	st.fmu.Lock()
+	st.want = [2]uint16{cols, rows}
+	if st.following || st.want == [2]uint16{st.cols, st.rows} {
+		st.fmu.Unlock()
+		return
+	}
+	st.following = true
+	st.fmu.Unlock()
+	go st.followLoop()
+}
+
+func (st *Stream) followLoop() {
+	for {
+		st.fmu.Lock()
+		w := st.want
+		if w == [2]uint16{st.cols, st.rows} || st.s.isClosed() {
+			st.following = false
+			st.fmu.Unlock()
+			return
+		}
+		st.cols, st.rows = w[0], w[1]
+		sink := st.sink
+		st.fmu.Unlock()
+		if sink != nil {
+			sink(w[0], w[1])
+		}
+		st.resize(w[0], w[1])
+	}
+}
 
 // Read returns terminal output. It returns io.EOF once the attach client
 // has exited and its output is drained, or after Close.
@@ -192,7 +257,14 @@ func (st *Stream) History(ctx context.Context) ([]byte, bool, bool, error) {
 
 // Resize sets this attachment's PTY size.
 func (st *Stream) Resize(cols, rows uint16) {
-	if st.s.isClosed() || st.view {
+	if st.view {
+		return
+	}
+	st.resize(cols, rows)
+}
+
+func (st *Stream) resize(cols, rows uint16) {
+	if st.s.isClosed() {
 		return
 	}
 	frame := make([]byte, 5)
@@ -253,13 +325,16 @@ const (
 func (st *Stream) Copy(seq []byte) bool { return st.s.copy(seq, time.Now()) }
 
 // SetCopies records, before the stream is handed out, whether the engine
-// can carry program copies on this terminal (can) and whether this
-// attachment asked for them (wants: its SYN did not say "copy":false).
+// can carry program copies to this attachment (can: false for a guest's,
+// which never takes them, whatever the terminal supports) and whether
+// this attachment asked for them (wants: its SYN did not say
+// "copy":false).
 func (st *Stream) SetCopies(can, wants bool) { st.copies, st.wants = can, wants }
 
-// CarriesCopies reports whether the engine can carry program copies on
-// this terminal: the SYN reply says "copy":true then, whether or not this
-// attachment asked for them.
+// CarriesCopies reports whether the engine can carry program copies to
+// this attachment: the SYN reply says "copy":true then, whether or not it
+// asked for them. False for a guest's attachment, even on a terminal that
+// supports them.
 func (st *Stream) CarriesCopies() bool { return st.copies }
 
 // WantsCopies reports whether this attachment takes the terminal's

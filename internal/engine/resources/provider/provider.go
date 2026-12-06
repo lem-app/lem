@@ -79,6 +79,12 @@ type AttachCommand struct {
 	// window by an ignore-size client when no other is attached). Zero
 	// leaves the size to the caller.
 	Cols, Rows uint16
+	// Raw: the command puts its terminal in raw mode itself (tmux's
+	// attach client), so its PTY starts raw. Until such a client has run,
+	// a cooked PTY makes an early ^C, ^Z, ^\ or ^D a signal or end of
+	// file to it, and the attachment ends; a raw one keeps the byte as
+	// input.
+	Raw bool
 }
 
 // TerminalProvider is §4.1. One deliberate difference from the ADR text:
@@ -120,6 +126,14 @@ type TerminalNotifier interface {
 // it could not tell; the engine then ends every view attachment.
 type ViewerGuard interface {
 	CheckViewers(ctx context.Context) error
+}
+
+// ViewSizer is an optional TerminalProvider extension: the size a view
+// attachment of a terminal opens at now (AttachCommand's Cols and Rows),
+// read again while view attachments are open so that they follow the
+// window as its owner resizes it (ADR-0010 §16 item 18). It only reads.
+type ViewSizer interface {
+	ViewSize(ctx context.Context, id string) (cols, rows uint16, err error)
 }
 
 // TerminalScroller is an optional TerminalProvider extension: it scrolls

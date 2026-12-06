@@ -49,6 +49,22 @@ attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a 
 every established connection. `engine:<machine>:<version>` gives that machine an `engine_version`
 in the session's machine list (none otherwise): the terminal's touch scroll goes by it.
 
+**View streams.** A terminal SYN with `mode: "view"` (ADR-0010 §7.2) is answered by the fake host
+as the engine answers one (`fakehost/view.go`): the window's size (100 x 30) and history, no
+scroll. Every DAT the frame sends on it is logged as `view-in` (its tag and length) and only a
+history request is acted on. A viewer types nothing, so the owner's side is the fake host's test
+API: `GET :8091/view?do=size&cols=C&rows=R` (tag 7, then the screen redrawn at that size),
+`do=burst` (40 sizes at once, ending at 90 x 28), `do=probe` (output asking for every answer a
+terminal makes: DA, a cursor and a status report, focus and mouse reports, a title, colour,
+DECRQM and DECRQSS queries, OSC 52), `do=alt` (tmux's alternate screen, the history behind it),
+`do=badsize` (tag 7s outside the rules), `do=storm` (3000 tag 7s, 1000 x 1000 and 2 x 2 in
+turn), `do=lag-end` (a backlog, a tag 7, FIN), `do=link` (an OSC 8 link whose text is not its
+target) and `do=end` (markup in the engine's words, then FIN) on every open view stream, and
+`do=refuse-next` (the next view SYN is reset, with such words). The
+dashboard in this tree does not open view terminals yet, so `specs/view.spec.ts` rewrites D's
+bundle on its way to the page (Playwright's `page.route`) to add `mode: "view"` to the frame's
+`offer`, and checks that it made exactly one such edit.
+
 ## Skips
 
 `RT_ALL_ENGINES=1 scripts/runtime-e2e.sh` on the alpha-slice integration tree: 126 tests, 121
