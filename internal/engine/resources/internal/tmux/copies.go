@@ -145,8 +145,14 @@ var copyPathRe = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
 // at its next write (EPIPE), and tmux closes the pipe. A shell that
 // waited in its open read nothing, and tmux would hold the pane's output
 // for it without bound (measured: the implementation notes).
+//
+// The redirections are each a bare exec's, made for good, never one
+// command's: macOS's /bin/sh (bash 3.2) running `exec cat 3<>F >F 3<&-`
+// keeps a copy of fd 3 open in cat (fd 12, to restore it after the
+// "builtin"), so cat was its own reader and never ended (the macOS
+// runner, TestSECURECopyCommandNeverWaits).
 func copyCommand(fifo string) string {
-	return "[ -p " + fifo + " ] && exec cat 3<>" + fifo + " >" + fifo + " 3<&-"
+	return "[ -p " + fifo + " ] && exec 3<>" + fifo + " >" + fifo + " && exec 3<&- && exec cat"
 }
 
 // copyOpenArgs is the tmux command that opens the pipe of token on pane,

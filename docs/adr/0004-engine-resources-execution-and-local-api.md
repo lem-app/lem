@@ -528,8 +528,8 @@ tag and never advertises it.
 **Program copy (2026-12-04; ADR-0003 §7 "How a copy leaves tmux").** tmux keeps `set-clipboard off`,
 so it drops a program's OSC 52. While a terminal has at least one attachment that takes copies (its
 SYN did not say `"copy":false`), the provider (`TerminalCopies`, tmux 3.2 or later) reads the raw
-output of the panes of the window shown through `pipe-pane -O` (a fixed `[ -p FIFO ] && exec cat
-3<>FIFO >FIFO 3<&-`, which never waits for a reader, the FIFO in `copy/` of the engine's own
+output of the panes of the window shown through `pipe-pane -O` (a fixed `[ -p FIFO ] && exec 3<>FIFO
+>FIFO && exec 3<&- && exec cat`, which never waits for a reader, the FIFO in `copy/` of the engine's own
 runtime directory, `%t/lem` under `lem-engine.service`, `0700`, made again whenever it is gone;
 never a tmux client: since 2026-12-05, as control clients crash tmux 3.2 to 3.6, ADR-0003 §7), and
 takes OSC 52 sets (never a query) from it; the Manager keeps those from a pane in

@@ -521,9 +521,9 @@ engine"):
   directory (`%t/lem/copy/` on Linux, under the engine unit's own `RuntimeDirectory`, never
   lem-tmux's, which systemd deletes whenever that unit stops; `~/.local/lib/lem/run/copy/` on
   macOS), `0700`, checked at every watch's start and made again if it is gone: `[ -p FIFO ] &&
-  exec cat 3<>FIFO >FIFO 3<&-`. It writes only to a FIFO, and never waits for a reader (the
-  read-write open never blocks, and is closed before `cat` runs): with the engine gone, `cat` dies
-  at its first write and tmux closes the pipe, where a command waiting in its open would have tmux
+  exec 3<>FIFO >FIFO && exec 3<&- && exec cat`. It writes only to a FIFO, and never waits for a
+  reader (the read-write open never blocks, and is closed before `cat` runs): with the engine
+  gone, `cat` dies at its first write and tmux closes the pipe, where a command waiting in its open would have tmux
   hold the pane's output for it without bound. tmux expands formats in a pipe's command, so
   nothing else goes in, and the path may hold only `[A-Za-z0-9/._-]` (a path with anything else
   carries no copies). A process of the user's can write that FIFO, any pane's, but it can as well

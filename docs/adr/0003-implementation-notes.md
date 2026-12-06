@@ -374,8 +374,8 @@ shapes. Each such place is listed here. Items marked **contract change** edit
     closes 4 s after the last input. Only the window shown is piped (64 pipes at most), so the
     panes of other windows cost nothing and never keep one of the window shown from its pipe.
     - *The command* is `if-shell -F -t %N '#{?pane_pipe,,1}' "pipe-pane -O -t %N '[ -p FIFO ] &&
-      exec cat 3<>FIFO >FIFO 3<&-' ; set-option -p -t %N @lem-copy TOKEN ; display-message -p -t
-      %N '#{@lem-copy}'"`: the check and the open in one command (`if-shell` queues its command
+      exec 3<>FIFO >FIFO && exec 3<&- && exec cat' ; set-option -p -t %N @lem-copy TOKEN ;
+      display-message -p -t %N '#{@lem-copy}'"`: the check and the open in one command (`if-shell` queues its command
       right after itself; `TestCopyOpenGuard`, SECURE), the token (16 random hex digits, also the
       FIFO's name) on the pane, and printed back, so the engine knows the pipe is its own. A close
       is `if-shell -F -t %N '#{==:#{@lem-copy},TOKEN}' "pipe-pane -t %N ; set-option -p -u -t %N
@@ -397,8 +397,12 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       tmux closes the pipe (measured: no shell blocked, pane_pipe 0 after 30 MB, tmux's memory
       unchanged). `[ -p FIFO ]` keeps an open that runs after the engine removed its FIFO from
       making a file there (measured: no file, the pipe closed; the token stays on the pane, and
-      the sweep takes it off). `TestSECURECopyCommandNeverWaits` runs the command under `sh` with
-      no tmux, on Linux and on the macOS runner.
+      the sweep takes it off). `TestSECURECopyCommandNeverWaits` runs the command with no tmux,
+      under every shell there (`sh`, `bash`, `dash`, `zsh`), on Linux and on the macOS runner.
+      Each redirection is a bare `exec`'s, made for good: macOS's `/bin/sh` (bash 3.2) running
+      `exec cat 3<>FIFO >FIFO 3<&-` left a copy of fd 3 open in `cat` (fd 12, saved to restore
+      after the "builtin"; `lsof` on the runner), so `cat` was its own reader and never ended.
+      Linux's dash and bash 5 do not; only the macOS runner caught it.
     - *The FIFO* is in `copy/` of the engine's own runtime directory: `%t/lem` on Linux,
       `lem-engine.service`'s `RuntimeDirectory=lem` (`0700`), never lem-tmux's, which systemd
       deletes whenever `lem-tmux.service` stops or restarts (`Restart=on-failure` after a crash

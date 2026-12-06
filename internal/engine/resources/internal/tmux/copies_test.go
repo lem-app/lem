@@ -149,11 +149,11 @@ func panePipe(t *testing.T, s *tmuxtest.Server, pane string) (bool, string) {
 // token; no pane's name, title or output goes into any of them.
 func TestCopyCommands(t *testing.T) {
 	const fifo, tok = "/run/user/1000/lem/copy/0123456789abcdef", "0123456789abcdef"
-	if got, want := copyCommand(fifo), "[ -p "+fifo+" ] && exec cat 3<>"+fifo+" >"+fifo+" 3<&-"; got != want {
+	if got, want := copyCommand(fifo), "[ -p "+fifo+" ] && exec 3<>"+fifo+" >"+fifo+" && exec 3<&- && exec cat"; got != want {
 		t.Fatalf("command %q", got)
 	}
 	wantOpen := []string{"if-shell", "-F", "-t", "%3", "#{?pane_pipe,,1}",
-		"pipe-pane -O -t %3 '[ -p " + fifo + " ] && exec cat 3<>" + fifo + " >" + fifo + " 3<&-' ; set-option -p -t %3 @lem-copy " + tok + " ; display-message -p -t %3 '#{@lem-copy}'"}
+		"pipe-pane -O -t %3 '[ -p " + fifo + " ] && exec 3<>" + fifo + " >" + fifo + " && exec 3<&- && exec cat' ; set-option -p -t %3 @lem-copy " + tok + " ; display-message -p -t %3 '#{@lem-copy}'"}
 	if got := copyOpenArgs("%3", fifo, tok); !slices.Equal(got, wantOpen) {
 		t.Fatalf("open %q", got)
 	}
@@ -191,10 +191,28 @@ func TestCopyCommands(t *testing.T) {
 // this runs on the macOS runner too (the FIFO's read-write open is the
 // platform's).
 func TestSECURECopyCommandNeverWaits(t *testing.T) {
+	// tmux runs it with /bin/sh; every other shell there is tried too
+	// (macOS's /bin/sh is bash 3.2, Debian's dash).
+	seen := map[string]bool{}
+	for _, sh := range []string{"/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/bin/ksh", "/bin/busybox"} {
+		real, err := filepath.EvalSymlinks(sh)
+		if err != nil || seen[real] {
+			continue
+		}
+		seen[real] = true
+		t.Run(filepath.Base(sh), func(t *testing.T) { copyCommandNeverWaits(t, sh) })
+	}
+}
+
+func copyCommandNeverWaits(t *testing.T, sh string) {
 	dir := t.TempDir()
 	helper := func(fifo string) (*exec.Cmd, io.WriteCloser) {
 		t.Helper()
-		cmd := exec.Command("/bin/sh", "-c", copyCommand(fifo))
+		args := []string{"-c", copyCommand(fifo)}
+		if filepath.Base(sh) == "busybox" {
+			args = append([]string{"sh"}, args...)
+		}
+		cmd := exec.Command(sh, args...)
 		in, err := cmd.StdinPipe()
 		if err != nil {
 			t.Fatal(err)
