@@ -84,7 +84,7 @@ What each side sees of the other:
 | `GET /v1/shared` | anyone | `200 shared.list.response {shares, invitations_total}`: shares granted to them or accepted by them, those ended in the last 14 days, and invitations addressed to their verified email (the newest 20, at most 3 from any one owner); `invitations_total` counts all those invitations, shown or not | — |
 | `GET /v1/machines/{id}/presence` | owner | `200 presence.response`, every terminal | `404` |
 | `GET /v1/shared/{id}/presence` | grantee of an active share | `200 presence.response`, the shared terminal only | `404` |
-| `POST /v1/reports` `{share_id, reason, text?}` | owner, grantee, addressed invitee | `201 {id}` | `404` not a party; `429 rate_limited` with `contact`; `400` |
+| `POST /v1/reports` `{share_id, reason, text?, token?}` | owner, grantee, addressed invitee; with `token`, the holder of a link invitation | `201 {id}` | `404` not a party, or a `token` that proves nothing; `429 rate_limited` with `contact`; `400` |
 | `POST /v1/connections` `{…, share_id}` | grantee | `201 connection.create.response` with `mode` | §5 |
 
 **The confirm body** is what the confirm screen showed, copied from the `share_item` it rendered:
@@ -113,7 +113,9 @@ and drop it from the address bar once read.
    me if they sign in with that verified address.
 2. **Accept.** The invitee opens the link → sign in if needed → `lookup {token}` → show who
    shares what, with which role → Accept (`accept {token}`) or Decline. Then "Waiting for Alice
-   to confirm".
+   to confirm". **Report and decline** (an invitation they did not expect): `POST /v1/reports
+   {share_id, reason, text?, token}` with the link's `token`, then `decline {token}`; the report
+   does not spend the link (§7).
 3. **Confirm.** The owner's Sharing list shows the accepted share with the account that accepted
    it (name, verified email, provider, account age: check it is the person meant). Confirm →
    step-up → `confirm {grantee_id, role, lifetime}` with the values of the row on screen.
@@ -200,6 +202,18 @@ of `phishing`, `malware`, `csam`, `copyright`, `spam`, `impersonation`, `harassm
 reads it. `404` when the user is not a party; `429 rate_limited` past the intake's limits, with
 `contact`, the deployment's abuse mailbox, in the problem body: show "Write to <contact> instead"
 (escaped, as a `mailto:` link built with encoding).
+
+**From the invitation page.** Whoever opened a link invitation is no party to it until they
+accept or decline, so the page's "Report and decline" sends the link's `token` with the report
+(as `lookup` takes it: base64url of 32 bytes). It is proof of standing while the invitation is
+`invited` and unexpired and the user could accept it with that link (not its owner; for an
+invitation bound to an address, only that address). Anything else (a wrong, spent, expired or
+cancelled link, another invitation's) is the same `404` as a share that does not exist, and
+counts as a refused invitation attempt (§3, **Invitations**): with a `token`, `429 rate_limited`
+(with `contact`) also comes after 10 refused attempts in 10 minutes, before the link is looked
+at. The report records the reporter, the owner and the share, never the token, and does not
+spend the link: send `decline {token}` after it. Reporting first keeps the order simple; a
+report after the decline needs no token, since declining records the decliner as the grantee.
 
 ## 8. Limits
 

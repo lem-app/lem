@@ -26,7 +26,7 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
-import type { FrameIn, FrameOut, SignalingOut, TerminalItem } from '@/api/types';
+import type { FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
 import {
   AUTO_FALLBACK_MS,
   CHECK_TIMEOUT_MS,
@@ -35,6 +35,8 @@ import {
   RECHECK_MS,
   RELAY_NOTE,
   RELAY_RETRY_MS,
+  GUEST_TEXT,
+  offerMode,
   ResourceConnection,
   touchScrollByVersion,
 } from './connection';
@@ -92,6 +94,8 @@ function setup(
     note,
     engineVersion,
     copy,
+    guest,
+    mode,
   }: {
     autoFp?: boolean;
     relay?: boolean;
@@ -99,6 +103,10 @@ function setup(
     note?: 'exhausted' | 'unavailable';
     engineVersion?: string;
     copy?: ProgramCopy;
+    /** A guest connection, through this share. */
+    guest?: string;
+    /** The stream mode the CP answers a guest connection with. */
+    mode?: 'control' | 'view';
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -170,7 +178,14 @@ function setup(
           : [],
         // note: the CP handed out no relay, and says why (12).
         ...(note !== undefined ? { relay: note } : {}),
+        ...(mode !== undefined ? { mode } : {}),
       };
+    },
+    // A guest's check while signaling is lost: the share's presence.
+    sharedPresence: async () => {
+      listed++;
+      if (machine.refuse !== null) throw machine.refuse;
+      return { online: machine.online, attached_by: [] };
     },
     machines: async () => {
       listed++;
@@ -208,6 +223,7 @@ function setup(
     host,
     limiter,
     copy,
+    ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -240,7 +256,13 @@ function setup(
 
 async function connected(
   v: OfferVector,
-  opts: { relay?: boolean; vectorOn?: number; note?: 'exhausted' | 'unavailable' } = {},
+  opts: {
+    relay?: boolean;
+    vectorOn?: number;
+    note?: 'exhausted' | 'unavailable';
+    guest?: string;
+    mode?: 'control' | 'view';
+  } = {},
 ) {
   const s = setup(v, opts);
   void s.conn.start(document.createElement('div'));
@@ -251,6 +273,130 @@ async function connected(
 
 const base = identity.offer.find((o) => o.id === 'offer-ok');
 if (base === undefined) throw new Error('no offer-ok vector');
+
+const SHARE = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const refusal = (status: number, code: ProblemCode) =>
+  new ProblemError({ type: 'about:blank', title: 'Refused', status, code });
+
+describe('ResourceConnection: a terminal shared with the user (guest)', () => {
+  it('names the share on the permit request, and the frame says program copy is Off', async () => {
+    const s = await connected(base, { guest: SHARE, mode: 'control' });
+    expect(s.creates[0]).toMatchObject({ share_id: SHARE, machine_id: base.machine_id });
+    expect(s.posted.find((m) => m.t === 'init')).toMatchObject({ kind: 'terminal', copy_off: true });
+    expect(s.posted.find((m) => m.t === 'init')).not.toHaveProperty('copy');
+    expect(s.sent).toEqual([{ type: 'connection.open', cid: base.cid }]);
+    s.conn.close();
+  });
+
+  it('[secure] a view permit is not used: the frame cannot open a view stream, so nothing is opened', async () => {
+    const s = await connected(base, { guest: SHARE, mode: 'view' });
+    expect(s.sent).toEqual([]);
+    expect(s.conn.snapshot.status).toBe('failed');
+    expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.view);
+    s.conn.close();
+  });
+
+  it('[secure] a guest permit that does not say its mode is not used', async () => {
+    const s = await connected(base, { guest: SHARE });
+    expect(s.sent).toEqual([]);
+    expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.mode);
+    s.conn.close();
+  });
+
+  it('[secure] the stream mode the frame is told, by one function: view only for a view permit, once the frame takes it', () => {
+    // The owner's own connections control, whatever a permit says.
+    expect(offerMode(false, undefined)).toEqual({});
+    expect(offerMode(false, 'view', true)).toEqual({});
+    // A guest's: control as said; view only once the frame opens a view
+    // stream (GUEST_VIEW_OPENS); a permit that does not say, never.
+    expect(offerMode(true, 'control')).toEqual({});
+    expect(offerMode(true, 'view', false)).toBeNull();
+    expect(offerMode(true, 'view', true)).toEqual({ mode: 'view' });
+    expect(offerMode(true, undefined, true)).toBeNull();
+    expect(offerMode(true, 'view')).toBeNull();
+  });
+
+  it("a guest's control permit: the frame's offer says no mode, and the tab is not view only", async () => {
+    const s = await connected(base, { guest: SHARE, mode: 'control' });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    const offer = s.posted.find((x) => x.t === 'offer');
+    expect(offer).toBeDefined();
+    expect(offer).not.toHaveProperty('mode');
+    expect(s.conn.snapshot.view).toBeUndefined();
+    s.conn.close();
+  });
+
+  it('an owner connection never names a share', async () => {
+    const s = await connected(base);
+    expect(s.creates[0]).not.toHaveProperty('share_id');
+    s.conn.close();
+  });
+
+  it('refusals: gone, a sign-in needed (offered), the limit', async () => {
+    const cases: [ProblemCode, number, string, string][] = [
+      ['not_found', 404, 'closed', GUEST_TEXT.gone],
+      ['reauth_required', 401, 'failed', GUEST_TEXT.reauth],
+      ['limit_reached', 429, 'failed', GUEST_TEXT.limit],
+    ];
+    for (const [code, status, want, detail] of cases) {
+      const s = setup(base, { guest: SHARE, mode: 'control' });
+      s.refuseCreate.push(refusal(status, code));
+      void s.conn.start(document.createElement('div'));
+      s.frame({ v: 1, t: 'ready', build: BUILD });
+      await flush();
+      expect(s.conn.snapshot.status, code).toBe(want);
+      expect(s.conn.snapshot.detail, code).toBe(detail);
+      expect(s.conn.snapshot.reauth === true, code).toBe(code === 'reauth_required');
+      s.conn.close();
+    }
+  });
+
+  it("the guest's own two connections used: said as theirs, not the owner's limit", async () => {
+    const s = setup(base, { guest: SHARE, mode: 'control' });
+    s.refuseCreate.push(
+      new ProblemError({
+        type: 'about:blank',
+        title: 'Limit',
+        status: 429,
+        code: 'limit_reached',
+        limit: 'guest_connections_per_person',
+      }),
+    );
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.conn.snapshot.status).toBe('failed');
+    expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.perPerson);
+    s.conn.close();
+  });
+
+  it('revoked by the host: "Your access ended", and no reconnect', async () => {
+    const s = await connected(base, { guest: SHARE, mode: 'control' });
+    s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'revoked' });
+    await flush();
+    expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.ended);
+    expect(s.creates).toHaveLength(1);
+    s.conn.close();
+  });
+
+  it('signaling lost: the share, not the machine list, says whether to wait; gone ends it', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = await connected(base, { guest: SHARE, mode: 'control' });
+      s.machine.refuse = refusal(404, 'not_found');
+      s.signalingClosed(1006, true);
+      await vi.advanceTimersByTimeAsync(RECHECK_MS * 2);
+      await flush();
+      expect(s.listed()).toBeGreaterThan(0);
+      expect(s.conn.snapshot.status).toBe('closed');
+      expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.ended);
+      s.conn.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('ResourceConnection', () => {
   it('two tabs of one resource share its reconnects, and each shows what is left', () => {

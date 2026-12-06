@@ -321,6 +321,11 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 		if onEngine[s.ID] || holding[s.ID] || !fresh || (s.GrantedAt != nil && now.Sub(*s.GrantedAt) < reconcileGrace) {
 			continue
 		}
+		if s.NotAfter != nil && !now.Before(*s.NotAfter) {
+			// Past its not_after the engine drops the grant itself: the
+			// share expired, and the sweep ends it so.
+			continue
+		}
 		lost = append(lost, s.ID)
 	}
 	listed := map[string]bool{}

@@ -34,6 +34,7 @@ import {
   ShieldWarningIcon,
   SignOutIcon,
   TerminalWindowIcon,
+  UsersThreeIcon,
   type Icon,
 } from '@phosphor-icons/react';
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
@@ -44,9 +45,10 @@ import { Button } from '@/components/ui/button';
 import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
+import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
-import { NavLink, OpenCount } from './nav';
+import { NavLink, NewCount, OpenCount } from './nav';
 
 const TITLES: Record<Route['name'], string> = {
   home: 'Home',
@@ -57,6 +59,8 @@ const TITLES: Record<Route['name'], string> = {
   machine: 'Machines',
   enroll: 'Connect a machine',
   settings: 'Settings & security',
+  shared: 'Shared with me',
+  invitation: 'Invitation',
   'not-found': 'Not found',
 };
 
@@ -119,6 +123,8 @@ function revealCurrent(strip: HTMLElement): void {
 }
 
 function MobileNav({ route, open }: { route: Route; open: number }) {
+  const snap = useSharing();
+  const sharing = snap.state === 'on';
   const item = (path: string, current: boolean, icon: Icon, label: ReactNode) => (
     <NavLink variant="strip" path={path} current={current} icon={icon}>
       {label}
@@ -140,10 +146,19 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
   return (
     <nav
       ref={strip}
-      className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pb-1 md:hidden"
+      // The right edge fades: the strip scrolls, and more is past it.
+      className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pr-8 pb-1 [mask-image:linear-gradient(to_right,#000_calc(100%_-_2rem),transparent)] md:hidden"
       aria-label="Main"
     >
-      {item('/', route.name === 'home', HouseIcon, 'Home')}
+      {item(
+        '/',
+        route.name === 'home',
+        HouseIcon,
+        <>
+          Home
+          {sharing && <NewCount n={waitingBadge(snap)} what="waiting for you" />}
+        </>,
+      )}
       {item('/apps', route.name === 'apps', AppWindowIcon, 'Apps')}
       {item('/terminals', route.name === 'terminals', TerminalWindowIcon, 'Terminals')}
       {item(
@@ -161,6 +176,17 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
         HardDrivesIcon,
         'Machines',
       )}
+      {sharing &&
+        item(
+          '/shared',
+          route.name === 'shared',
+          UsersThreeIcon,
+          <>
+            <span aria-hidden="true">Shared</span>
+            <span className="sr-only">Shared with me</span>
+            <NewCount n={sharedBadge(snap)} what="new" />
+          </>,
+        )}
       {item('/settings', route.name === 'settings', GearSixIcon, 'Settings')}
     </nav>
   );

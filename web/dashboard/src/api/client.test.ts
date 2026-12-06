@@ -25,7 +25,8 @@ import {
   type Fetch,
 } from './client';
 import type { WorkspaceState } from './types';
-import { WireError } from './wire';
+import { reportTokenField, SCHEMA, WireError } from './wire';
+import type { WireContract } from '@lem/runtime/lem-wire.js';
 
 function fake(
   status: number,
@@ -43,6 +44,10 @@ const problem = (status: number, code: string, title = 'Refused') =>
 
 /** An API bound to the page's user, u_1. */
 const bound = (f: Fetch, onForeign: () => void = () => {}) => new HttpApi(f).forUser('u_1', onForeign);
+
+const TRM = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const SHR = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const TOKEN = 'A'.repeat(43);
 
 const EMPTY: WorkspaceState = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 
@@ -71,6 +76,19 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   relayUsage: (a) => a.relayUsage(),
   workspace: (a) => a.workspace(),
   putWorkspace: (a) => a.putWorkspace('u_1', 0, EMPTY),
+  shares: (a) => a.shares(),
+  createShare: (a) =>
+    a.createShare({ machine_id: 'm_1', resource: TRM, role: 'terminal.viewer', email: 'b@example.com' }),
+  confirmShare: (a) => a.confirmShare(SHR, { grantee_id: 'u_2', role: 'terminal.viewer', lifetime: 3600 }),
+  revokeShare: (a) => a.revokeShare(SHR),
+  leaveShare: (a) => a.leaveShare(SHR),
+  lookupInvitation: (a) => a.lookupInvitation({ token: TOKEN }),
+  acceptInvitation: (a) => a.acceptInvitation({ share_id: SHR }),
+  declineInvitation: (a) => a.declineInvitation({ token: TOKEN }),
+  shared: (a) => a.shared(),
+  machinePresence: (a) => a.machinePresence('m_1'),
+  sharedPresence: (a) => a.sharedPresence(SHR),
+  report: (a) => a.report({ share_id: SHR, reason: 'spam' }),
 };
 
 const header = (init: RequestInit | undefined): string | undefined =>
@@ -239,6 +257,30 @@ describe('HttpApi', () => {
     expect(seen[0]?.init?.method).toBe('PUT');
     expect(seen[0]?.init?.keepalive).toBe(true);
     expect(JSON.parse(String(seen[0]?.init?.body))).toMatchObject({ user_id: 'u_1', revision: 3 });
+  });
+});
+
+describe('a report from an invitation link (P3)', () => {
+  it('sends the link only once the contract names a field for it; until then, the report as before', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const api = bound(fake(201, '{"id":"rpt01JDX5Q0Z8K3M4N5P6R7S8T9VW"}', seen));
+    await api.report({ share_id: SHR, reason: 'spam' }, { invitationToken: TOKEN });
+    const body = JSON.parse(String(seen[0]?.init?.body)) as Record<string, unknown>;
+    const field = reportTokenField(SCHEMA);
+    if (field === null) expect(body).toEqual({ share_id: SHR, reason: 'spam' });
+    else expect(body).toEqual({ share_id: SHR, reason: 'spam', [field]: TOKEN });
+  });
+
+  it('the field is found by its name in the contract', () => {
+    const contract = (fields: string[]) =>
+      ({
+        channels: {
+          http: { 'report.create.request': { fields: Object.fromEntries(fields.map((f) => [f, 'x'])) } },
+        },
+      }) as unknown as WireContract;
+    expect(reportTokenField(contract(['share_id', 'reason', 'text']))).toBeNull();
+    expect(reportTokenField(contract(['share_id', 'reason', 'text', 'token']))).toBe('token');
+    expect(reportTokenField(contract(['share_id', 'reason', 'invitation_token']))).toBe('invitation_token');
   });
 });
 

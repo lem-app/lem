@@ -28,6 +28,7 @@ import {
   SquareSplitHorizontalIcon,
   SquareSplitVerticalIcon,
   TerminalWindowIcon,
+  UsersThreeIcon,
   XIcon,
   type Icon,
 } from '@phosphor-icons/react';
@@ -35,6 +36,7 @@ import { useEffect, useRef } from 'react';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
+import { TabPresence } from '@/components/sharing/Presence';
 import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
@@ -54,16 +56,23 @@ function TabButton({
   onClose: () => void;
 }) {
   const s = useConn(tab);
-  const Icon = kindIcon(tab);
+  const guest = tab.guest !== undefined;
+  // Someone else's terminal: Lem's own mark and tint, whatever its name says.
+  const Icon = guest ? UsersThreeIcon : kindIcon(tab);
   return (
     <div
       className={cn(
         'group flex h-9 shrink-0 items-center rounded-lg border text-sm transition-colors',
-        active
-          ? 'border-input bg-surface shadow-[0_1px_2px_rgba(12,12,12,0.06)]'
-          : 'border-transparent text-secondary-foreground hover:bg-muted',
+        guest
+          ? active
+            ? 'border-sky-400 bg-sky-50 shadow-[0_1px_2px_rgba(12,12,12,0.06)]'
+            : 'border-sky-200 bg-sky-50/70 text-secondary-foreground hover:bg-sky-100'
+          : active
+            ? 'border-input bg-surface shadow-[0_1px_2px_rgba(12,12,12,0.06)]'
+            : 'border-transparent text-secondary-foreground hover:bg-muted',
       )}
       data-testid={`tab-${tab.ref.id}`}
+      data-guest={guest ? 'true' : undefined}
       data-tab={tab.id}
       data-status={s.status}
       data-path={s.path ?? ''}
@@ -74,9 +83,15 @@ function TabButton({
         onClick={onSelect}
         title={`${tab.label} on ${tab.machineAlias}: ${statusLabel(s)}`}
       >
-        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Icon
+          className={cn('size-4 shrink-0', guest ? 'text-sky-700' : 'text-muted-foreground')}
+          aria-hidden="true"
+          data-testid={guest ? 'guest-tab-mark' : undefined}
+        />
+        {guest && <span className="sr-only">Someone else&apos;s terminal: </span>}
         <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
         <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
+        <TabPresence tab={tab} shown={false} />
         <Dot tone={tone(s)} pulse={connecting(s)} />
         <span className="sr-only">
           {STATUS_TEXT[s.status]}

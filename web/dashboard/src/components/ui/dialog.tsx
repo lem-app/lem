@@ -72,6 +72,7 @@ export function Dialog({
   className,
   size = 'default',
   showClose = true,
+  dismissOnBackdrop = true,
   ...props
 }: Omit<ComponentProps<'dialog'>, 'open' | 'onCancel' | 'onClose' | 'children'> & {
   open: boolean;
@@ -80,6 +81,9 @@ export function Dialog({
   size?: keyof typeof sizes;
   /** The X at the top right; on by default. */
   showClose?: boolean;
+  /** Whether a click on the backdrop closes it (off while a form has
+   * input it would lose); Escape and the X always do. */
+  dismissOnBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const title = useId();
@@ -135,7 +139,7 @@ export function Dialog({
       onClick={(e) => {
         // The dialog has no padding of its own: a click on the element
         // itself is a click on the backdrop.
-        if (e.target === e.currentTarget && downOnBackdrop.current) onOpenChange(false);
+        if (e.target === e.currentTarget && downOnBackdrop.current && dismissOnBackdrop) onOpenChange(false);
         downOnBackdrop.current = false;
       }}
       {...props}
