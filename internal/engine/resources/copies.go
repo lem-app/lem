@@ -36,7 +36,8 @@ import (
 // anything is written. With no such attachment there is no watch, so a
 // copy made then goes nowhere: nothing is kept for later. The watch reads
 // the panes only around those attachments' input (copyInput,
-// provider.CopyInput), as the frame takes a copy only then. No watch runs
+// provider.CopyInput; an attachment's arrival counts as one), as the
+// frame takes a copy only then. No watch runs
 // while a guest who can type is attached (pauseCopies).
 const (
 	// CopyRate and CopyBurst bound the copies handed on per terminal: a
@@ -235,13 +236,15 @@ func (m *Manager) addCopySink(id string, s *attach.Stream) {
 		m.copies[id] = w
 	}
 	w.sinks[s] = struct{}{}
-	m.startWatchLocked(tc, id, w)
+	m.startWatchLocked(tc, id, w, true)
 }
 
 // startWatchLocked starts terminal id's watch unless it runs, the
 // terminal has a typist (pauseCopies), or the manager is closing. cpMu is
-// held.
-func (m *Manager) startWatchLocked(tc provider.TerminalCopies, id string, w *copyWatch) {
+// held. arrival: an attachment's arrival starts it, which counts as that
+// attachment's input (the watch reads the panes for CopyInputWindow from
+// its start); any other start (the last typist gone) waits for an input.
+func (m *Manager) startWatchLocked(tc provider.TerminalCopies, id string, w *copyWatch, arrival bool) {
 	if w.cancel != nil || m.typists[id] > 0 || m.cpClosed {
 		return
 	}
@@ -250,7 +253,7 @@ func (m *Manager) startWatchLocked(tc provider.TerminalCopies, id string, w *cop
 	m.cpWG.Add(1)
 	go func() {
 		defer m.cpWG.Done()
-		m.runCopyWatch(ctx, tc, id, w)
+		m.runCopyWatch(ctx, tc, id, w, arrival)
 	}()
 }
 
@@ -310,11 +313,15 @@ func (m *Manager) resumeCopies(id string) {
 	delete(m.typists, id)
 	tc, ok := m.terminals.(provider.TerminalCopies)
 	if w := m.copies[id]; ok && w != nil {
-		m.startWatchLocked(tc, id, w)
+		m.startWatchLocked(tc, id, w, false)
 	}
 }
 
-func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch) {
+// runCopyWatch runs terminal id's watch until ctx ends, starting it again
+// (copyRetry, doubling to copyRetryMax) when it ends. Only the first run,
+// and only if an attachment's arrival started it, reads from its start; a
+// run started again reads from the next input.
+func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch, arrival bool) {
 	wait := copyRetry
 	var logged time.Time
 	quiet := 0
@@ -322,11 +329,17 @@ func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, 
 		t0 := time.Now()
 		err := tc.WatchCopies(ctx, id, func(in provider.CopyInput) {
 			m.cpMu.Lock()
-			if ctx.Err() == nil { // not a run that was stopped
+			live := ctx.Err() == nil // not a run that was stopped
+			if live {
 				w.in = in
 			}
 			m.cpMu.Unlock()
+			if live && arrival {
+				in.Input()
+			}
+			arrival = false
 		}, func(pane string, b64 []byte) { m.deliverCopy(ctx, tc, id, w, pane, b64) })
+		arrival = false
 		m.cpMu.Lock()
 		if ctx.Err() == nil {
 			w.in = nil

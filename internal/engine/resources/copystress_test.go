@@ -34,18 +34,18 @@ import (
 )
 
 // copyWatcher is an engine stand-in (TestMain, LEM_TEST_COPYWATCH=
-// bin|sock|id): it runs a program-copy watch of terminal id, with an
-// input every 300 ms (so the window stays open and the pipes read), until
-// it is killed.
+// bin|sock|id|copydir): it runs a program-copy watch of terminal id, with
+// an input every 300 ms (so the window stays open and the pipes read),
+// until it is killed.
 func copyWatcher(spec string) int {
 	f := strings.Split(spec, "|")
-	if len(f) != 3 {
+	if len(f) != 4 {
 		return 2
 	}
 	env := os.Environ()
 	p := tmux.New(tmux.Config{
 		Runner: &tmux.ExecRunner{Bin: f[0], Sock: f[1], Env: env},
-		Bin:    f[0], Sock: f[1], Env: env, Supervisor: func() error { return nil },
+		Bin:    f[0], Sock: f[1], Env: env, Supervisor: func() error { return nil }, CopyDir: f[3],
 	})
 	ins := make(chan provider.CopyInput, 1)
 	go func() {
@@ -86,7 +86,7 @@ func standIn(t *testing.T, e *env, exe, a, way string, delay time.Duration) (orp
 	t.Helper()
 	session := "lem-" + a
 	cmd := exec.Command(exe, "-test.run=^$")
-	cmd.Env = append(e.srv.Env(), "LEM_TEST_COPYWATCH="+e.srv.Bin+"|"+e.srv.Sock+"|"+a)
+	cmd.Env = append(e.srv.Env(), "LEM_TEST_COPYWATCH="+e.srv.Bin+"|"+e.srv.Sock+"|"+a+"|"+filepath.Join(e.srv.Dir, "standin", "copy"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -207,10 +207,17 @@ func TestTerminalProgramCopyEndsStress(t *testing.T) {
 		run("detach-client", "-s", "="+session)
 	}
 	orphans := 0
-	p := e.provider()
-	dir := filepath.Join(filepath.Dir(e.srv.Sock), "lem-copy")
+	// A provider of its own (another engine's, as the stand-ins are), with
+	// a FIFO directory of its own; a new one each round, as a pane whose
+	// cat was killed ("cat") is left be for copyBackoff by the engine that
+	// saw it.
+	dir := filepath.Join(e.srv.Dir, "inproc", "copy")
 	inProcess := func(i int, way string) {
 		t.Helper()
+		p := tmux.New(tmux.Config{
+			Runner: e.runner, Bin: e.srv.Bin, Sock: e.srv.Sock, Env: e.srv.Env(),
+			Supervisor: func() error { return nil }, CopyDir: dir,
+		})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan error, 1)
@@ -218,11 +225,13 @@ func TestTerminalProgramCopyEndsStress(t *testing.T) {
 		go func() {
 			done <- p.WatchCopies(ctx, a, func(in provider.CopyInput) { ins <- in }, func(string, []byte) {})
 		}()
+		in := <-ins
+		in.Input()
 		if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, session) > 0 }) {
 			t.Fatalf("%s %d: no pipe", way, i)
 		}
 		go user()
-		(<-ins).Input()
+		in.Input()
 		time.Sleep(delay())
 		if way == "cat" {
 			cats := pipeCats(dir)

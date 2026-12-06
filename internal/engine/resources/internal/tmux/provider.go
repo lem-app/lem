@@ -71,6 +71,9 @@ type Config struct {
 	// CopyInputWindow is how long a copy watch reads the panes after an
 	// input (tests shorten it); 0 means CopyInputWindow.
 	CopyInputWindow time.Duration
+	// CopyDir is the copy watches' FIFO directory, in the engine's own
+	// runtime directory (copyDir); "" means DefaultCopyDir(Sock).
+	CopyDir string
 }
 
 // Provider implements provider.TerminalProvider on tmux.
@@ -80,11 +83,21 @@ type Provider struct {
 	mu       sync.Mutex
 	seenDead map[string]bool // panes dead at the last Observe (Classify)
 	version  string          // tmux -V, once read
+	// ctlChecked: the control-mode clients were looked for (sweepCopies).
+	ctlChecked bool
 
-	// copyDirOnce makes the copy watches' FIFO directory (copyDir).
-	copyDirOnce sync.Once
-	copyDirPath string
-	copyDirErr  error
+	// The copy watches' engine-wide state (copies.go): the tokens the
+	// live watches hold, the panes where someone else closed the engine's
+	// pipe, and the log of a FIFO directory that fails.
+	copyMu      sync.Mutex
+	copyLive    map[string]*copyPipe
+	copyBackoff map[string]time.Time
+	copyLogged  time.Time
+	copyQuiet   int
+	// copyDirMu orders the checks of the FIFO directory; copySwept: the
+	// first one that passed has emptied it.
+	copyDirMu sync.Mutex
+	copySwept bool
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
@@ -106,6 +119,9 @@ func New(cfg Config) *Provider {
 	}
 	if cfg.CopyInputWindow <= 0 {
 		cfg.CopyInputWindow = CopyInputWindow
+	}
+	if cfg.CopyDir == "" {
+		cfg.CopyDir = DefaultCopyDir(cfg.Sock)
 	}
 	return &Provider{cfg: cfg}
 }
@@ -368,6 +384,7 @@ func (p *Provider) Observe(ctx context.Context, recorded map[string]resource.Ter
 			log.Printf("tmux: reconcile %+v: %v", a, err)
 		}
 	}
+	p.sweepCopies(ctx, panes)
 	return out, orphans, nil
 }
 

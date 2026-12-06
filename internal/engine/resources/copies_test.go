@@ -112,12 +112,12 @@ func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 	hidden := e.srv.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
 	split := e.srv.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
 	// An input (as the one that would make them) has the watch list the
-	// panes again.
+	// panes again: those of the window shown are piped, and only those.
 	if _, err := s.Write([]byte("\r")); err != nil {
 		t.Fatal(err)
 	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+a) == 3 }) {
-		t.Fatalf("%d pipes, want 3", e.srv.Pipes(t, "lem-"+a))
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+a) == 2 }) {
+		t.Fatalf("%d pipes, want 2", e.srv.Pipes(t, "lem-"+a))
 	}
 	typed(t, e, hidden, printfSet("from a hidden window", "hid"), "hid")
 	typed(t, e, split, printfSet("from a split", "spl"), "spl")
@@ -127,6 +127,46 @@ func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if out.has(osc("from a hidden window")) || copied(a) != 1 {
 		t.Fatalf("SECURE: a copy from a window not shown was handed on (%d copies)", copied(a))
+	}
+}
+
+// SECURE: a pane moved out of the terminal's session (join-pane into
+// another terminal's window) keeps the watch's pipe until the watch lists
+// the panes again (at the owner's next input), but a copy it prints
+// meanwhile reaches nothing: the engine hands on only a copy from a pane
+// of the window the terminal shows. Then its pipe is closed.
+func TestTerminalProgramCopySwitchedAway(t *testing.T) {
+	e := newEnv(t)
+	copied := copiedCounter(e)
+	a := e.createTerminal("a")
+	b := e.createTerminal("b")
+	s, _ := e.attach(a)
+	defer s.Close()
+	out := collect(s)
+	waitClients(t, e, a, 1, 3*time.Second)
+	waitWatch(t, e, a, 1)
+	pa, pb := "=lem-"+a+":", "=lem-"+b+":"
+	moved := e.srv.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
+	if _, err := s.Write([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+a) == 2 }) {
+		t.Fatalf("%d pipes, want 2", e.srv.Pipes(t, "lem-"+a))
+	}
+	e.srv.Must(t, "join-pane", "-d", "-s", moved, "-t", pb)
+	if e.srv.Pipes(t, "lem-"+b) != 1 {
+		t.Fatal("the moved pane is to keep the watch's pipe until the next input")
+	}
+	typed(t, e, moved, printfSet("from the moved pane", "mv"), "mv")
+	time.Sleep(500 * time.Millisecond)
+	if out.has(osc("from the moved pane")) || copied(a) != 0 {
+		t.Fatalf("SECURE: a copy from a pane moved to another terminal was handed on (%d copies)", copied(a))
+	}
+	if _, err := s.Write([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+b) == 0 }) {
+		t.Fatal("the moved pane kept the watch's pipe after the panes were listed again")
 	}
 }
 
@@ -296,6 +336,20 @@ func copiedCounter(e *env) func(id string) int {
 	n := map[string]int{}
 	e.m.hooks.copied = func(id string) { mu.Lock(); n[id]++; mu.Unlock() }
 	return func(id string) int { mu.Lock(); defer mu.Unlock(); return n[id] }
+}
+
+// waitRunning waits for terminal id's watch to run, its window open or
+// not.
+func waitRunning(t *testing.T, e *env, id string) {
+	t.Helper()
+	if !tmuxtest.Eventually(5*time.Second, func() bool {
+		e.m.cpMu.Lock()
+		defer e.m.cpMu.Unlock()
+		w := e.m.copies[id]
+		return w != nil && w.cancel != nil && w.in != nil
+	}) {
+		t.Fatalf("no watch of %s runs", id)
+	}
 }
 
 func waitWatch(t *testing.T, e *env, id string, n int) {

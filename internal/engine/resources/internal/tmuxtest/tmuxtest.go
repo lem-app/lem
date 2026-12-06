@@ -166,6 +166,11 @@ func (s *Server) Clients(t testing.TB, session string) int {
 	return s.clients(session, "0")
 }
 
+// CopyDir is the copy watches' FIFO directory for a provider of this
+// server: copy/ in a runtime directory of the engine's own (made by the
+// watch), beside the server's socket.
+func (s *Server) CopyDir() string { return filepath.Join(s.Dir, "run", "copy") }
+
 // Pipes is the number of a session's panes that have a pipe-pane open.
 func (s *Server) Pipes(t testing.TB, session string) int {
 	t.Helper()

@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,25 +54,30 @@ var _ provider.TerminalCopies = (*Provider)(nil)
 // implementation notes).
 //
 // Each pipe's command is fixed but for the path of a FIFO the engine made
-// in its own directory (copyDir), `exec cat >FIFO`; tmux expands formats
-// in it, so nothing else goes in, and the path is checked to hold no
-// character that the shell or tmux would read. A process of the user's
+// in its own runtime directory (copyDir; copyCommand); tmux expands
+// formats in it, so nothing else goes in, and the path is checked to hold
+// no character that the shell or tmux would read. A process of the user's
 // can write that FIFO, any pane's, as well as it can write any pane's
 // terminal (the PTY is the user's, and tmux reads it as that pane's
 // output): what the engine reads there is no more trusted than a pane's
 // output, and it takes only OSC 52 sets from it, under the same checks.
 //
-// The pipes are open only for CopyInputWindow after a user's input (and
-// from the watch's start), as the frame takes a copy only then: tmux holds
-// what a pipe's reader has not read, without bound, so the engine reads
-// them only while it wants them and closes them after. An input that
-// opens the window waits (copyOpenWait at most) for the pipes to be open
-// before it goes on to the terminal: tmux takes a pane's output for a pipe
-// from the moment the pipe-pane command returns, so a set the program
-// writes on that input is read. The engine opens a pipe only on a pane
-// that has none (a user's own pipe is never replaced) and closes only its
-// own: each carries its token in the pane option @lem-copy, set in the same
-// tmux command that opens it, and checked in the one that closes it.
+// The pipes are open only for CopyInputWindow after a user's input, as the
+// frame takes a copy only then, and only on the panes of the window shown:
+// tmux holds what a pipe's reader has not read, without bound, so the
+// engine reads them only while it wants them and closes them after; and
+// it drops any copy read from a pipe it is closing, or once the window has
+// passed, whether or not tmux has closed the pipe yet. An input that opens
+// the window waits (copyOpenWait at most) for the pipes to be open before
+// it goes on to the terminal: tmux takes a pane's output for a pipe from
+// the moment the pipe-pane command returns, so a set the program writes
+// on that input is read. The engine opens a pipe only on a pane that has
+// none (a user's own pipe is never replaced) and closes only its own: each
+// carries its token in the pane option @lem-copy, set in the same tmux
+// command that opens it, and checked in the one that closes it. The tokens
+// of the live watches are the engine's (copyLive): a pipe with a token
+// that none of them holds is an earlier engine's, and is closed
+// (sweepCopies, at every Observe).
 const (
 	// CopyInputWindow is how long after a user's input the watch reads
 	// the panes' output: the frame's 3 s, and a second for the input's and
@@ -85,8 +91,8 @@ const (
 	copyOpenWait = 300 * time.Millisecond
 
 	// copyRefresh: while the window is open, the panes are listed again
-	// (for a split, a new window: an input may have made one) this long
-	// after an input, once for all the inputs meanwhile: four tmux
+	// (a split, another window chosen: an input may have made one) this
+	// long after an input, once for all the inputs meanwhile: four tmux
 	// commands a second at most while a user types.
 	copyRefresh = 250 * time.Millisecond
 
@@ -96,10 +102,26 @@ const (
 	// copyCmdWait bounds one tmux command of the watch.
 	copyCmdWait = 2 * time.Second
 
-	// copyEndWait bounds how long an ended watch waits for its readers;
-	// then it closes their FIFOs itself (a pipe's cat then dies at its
-	// next write, and tmux closes the pipe).
+	// copyUnblockWait: a pipe's reader still reading this long after the
+	// engine closed the pipe (tmux did not run the close, or not yet) is
+	// ended by the engine: the pipe's cat then dies at its next write,
+	// and tmux closes the pipe.
+	copyUnblockWait = 500 * time.Millisecond
+
+	// copyEndWait bounds each of an ended watch's two waits for its
+	// readers: first as their pipes close, then once it has ended them
+	// itself.
 	copyEndWait = 2 * time.Second
+
+	// copyBackoff: where someone else closed the engine's pipe (a user's
+	// `pipe-pane -o` closes the pipe there, whoever's it is), the engine
+	// opens none for this long, so the user's next `pipe-pane -o` opens
+	// theirs.
+	copyBackoff = 30 * time.Second
+
+	// copyLogEvery: a copy directory that keeps failing is logged once in
+	// this long.
+	copyLogEvery = 10 * time.Minute
 
 	// copyMarker is the pane option that carries the engine's token for
 	// the pipe it opened on the pane.
@@ -113,8 +135,19 @@ var copyTokenRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // splitting, globbing, quoting, expansion) or tmux (formats, #) reads.
 var copyPathRe = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
 
-// copyCommand is a pipe's command: fixed but for the FIFO's path.
-func copyCommand(fifo string) string { return "exec cat >" + fifo }
+// copyCommand is a pipe's command: fixed but for the FIFO's path. It
+// writes only to a FIFO (`[ -p ]`: a FIFO the engine has removed is not
+// made again as a file), and it never waits for a reader: the shell
+// opens the FIFO read-write first (fd 3, which never blocks), so its
+// open for writing finds a reader at once, and closes fd 3 before cat
+// runs. cat then writes to the engine alone: with the engine gone (dead
+// between its open and the shell's, or the FIFO's reader ended), cat dies
+// at its next write (EPIPE), and tmux closes the pipe. A shell that
+// waited in its open read nothing, and tmux would hold the pane's output
+// for it without bound (measured: the implementation notes).
+func copyCommand(fifo string) string {
+	return "[ -p " + fifo + " ] && exec cat 3<>" + fifo + " >" + fifo + " 3<&-"
+}
 
 // copyOpenArgs is the tmux command that opens the pipe of token on pane,
 // unless the pane has a pipe already: one command, so nothing comes
@@ -138,60 +171,241 @@ func copyUnmarkArgs(pane, token string) []string {
 		"set-option -p -u -t " + pane + " " + copyMarker}
 }
 
-// copyListFormat is list-panes' line for each pane of the session.
-const copyListFormat = "#{pane_id} #{pane_pipe} #{" + copyMarker + "}"
+// copyStaleArgs takes an earlier engine's token off pane if the pane has
+// no pipe (a late open whose shell found no FIFO leaves it), so that a
+// pipe the user opens there later is never taken for that engine's.
+func copyStaleArgs(pane, token string) []string {
+	return []string{"if-shell", "-F", "-t", pane, "#{?pane_pipe,0,#{==:#{" + copyMarker + "}," + token + "}}",
+		"set-option -p -u -t " + pane + " " + copyMarker}
+}
 
-// copyDir is the directory of the watches' FIFOs, beside the tmux socket
-// (on Linux in $XDG_RUNTIME_DIR, the user's own 0700 tmpfs): made 0700,
-// and refused unless it is a real directory of the engine's user that no
-// one else can enter. The first call in a process empties it: what is
-// there is an earlier engine's.
+// copyMarkerFormat is the pane's marker as a format, if it is hex digits
+// only (else "-", unset included), so that what the user may set there (a
+// space, a '|', a newline) cannot shift a line of list-panes.
+const copyMarkerFormat = "#{?#{m/r:^[0-9a-f]+$,#{" + copyMarker + "}},#{" + copyMarker + "},-}"
+
+// copyListFormat is list-panes' line for each pane of the window shown.
+const copyListFormat = "#{pane_id} #{pane_pipe} " + copyMarkerFormat
+
+// copyToken is the token in a marker field (copyMarkerFormat), or "".
+func copyToken(f string) string {
+	if copyTokenRe.MatchString(f) {
+		return f
+	}
+	return ""
+}
+
+// DefaultCopyDir and the engine's runtime directory are per platform
+// (platform_*.go): the FIFOs are never in lem-tmux's own runtime
+// directory, which systemd deletes whenever lem-tmux.service stops or
+// restarts while the engine runs on.
+
+// copyDir is the directory of the watches' FIFOs (Config.CopyDir), made
+// and checked again at every watch's start, so that a directory deleted
+// under a running engine is made again: it and its parent, the engine's
+// runtime directory, are made 0700 where missing and refused unless each
+// is a real directory (lstat: no symlink) of the engine's user, the
+// FIFOs' own one 0700 exactly and the parent writable by no one else. The
+// first success in a process empties it: what is there is an earlier
+// engine's. A failure is not kept: the next watch tries again.
 func (p *Provider) copyDir() (string, error) {
-	p.copyDirOnce.Do(func() {
-		dir := filepath.Join(filepath.Dir(p.cfg.Sock), "lem-copy")
-		if !copyPathRe.MatchString(dir) || filepath.Clean(dir) != dir {
-			p.copyDirErr = fmt.Errorf("tmux: copy directory %q has characters a pipe's command cannot hold", dir)
-			return
-		}
-		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			p.copyDirErr = fmt.Errorf("tmux: copy directory: %w", err)
-			return
-		}
-		fi, err := os.Lstat(dir)
-		if err != nil {
-			p.copyDirErr = fmt.Errorf("tmux: copy directory: %w", err)
-			return
-		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		switch {
-		case !fi.IsDir():
-			p.copyDirErr = fmt.Errorf("tmux: copy directory %s is not a directory", dir)
-			return
-		case !ok || int(st.Uid) != os.Getuid():
-			p.copyDirErr = fmt.Errorf("tmux: copy directory %s is not the engine user's", dir)
-			return
-		case fi.Mode().Perm() != 0o700:
-			if err := os.Chmod(dir, 0o700); err != nil {
-				p.copyDirErr = fmt.Errorf("tmux: copy directory: %w", err)
-				return
-			}
-		}
+	dir := p.cfg.CopyDir
+	if dir == "" {
+		return "", fmt.Errorf("%w: no runtime directory for the copy FIFOs", provider.ErrCopiesUnsupported)
+	}
+	if !copyPathRe.MatchString(dir) || filepath.Clean(dir) != dir {
+		return "", fmt.Errorf("%w: copy directory %q has characters a pipe's command cannot hold", provider.ErrCopiesUnsupported, dir)
+	}
+	p.copyDirMu.Lock()
+	defer p.copyDirMu.Unlock()
+	if err := privateDir(filepath.Dir(dir), 0o022); err != nil {
+		return "", err
+	}
+	if err := privateDir(dir, 0o077); err != nil {
+		return "", err
+	}
+	if !p.copySwept {
 		if ents, err := os.ReadDir(dir); err == nil {
 			for _, e := range ents {
 				_ = os.Remove(filepath.Join(dir, e.Name()))
 			}
 		}
-		p.copyDirPath = dir
-	})
-	return p.copyDirPath, p.copyDirErr
+		p.copySwept = true
+	}
+	return dir, nil
+}
+
+// privateDir makes dir 0700 unless it is there, and refuses it unless it
+// is a real directory (lstat: not a symlink) of the engine's user with
+// none of the permission bits in deny.
+func privateDir(dir string, deny os.FileMode) error {
+	if err := os.Mkdir(dir, 0o700); err == nil {
+		if err := os.Chmod(dir, 0o700); err != nil { // the umask
+			return fmt.Errorf("tmux: copy directory: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("tmux: copy directory: %w", err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("tmux: copy directory: %w", err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	switch {
+	case !fi.IsDir():
+		return fmt.Errorf("tmux: copy directory %s is not a directory (a symlink?)", dir)
+	case !ok || int(st.Uid) != os.Geteuid():
+		return fmt.Errorf("tmux: copy directory %s is not the engine user's", dir)
+	case fi.Mode().Perm()&deny != 0:
+		return fmt.Errorf("tmux: copy directory %s has mode %v", dir, fi.Mode().Perm())
+	}
+	return nil
+}
+
+// copyLog logs a copy watch's failure to start, once in copyLogEvery.
+func (p *Provider) copyLog(err error) {
+	p.copyMu.Lock()
+	now := time.Now()
+	if !p.copyLogged.IsZero() && now.Sub(p.copyLogged) < copyLogEvery {
+		p.copyQuiet++
+		p.copyMu.Unlock()
+		return
+	}
+	quiet := p.copyQuiet
+	p.copyLogged, p.copyQuiet = now, 0
+	p.copyMu.Unlock()
+	log.Printf("tmux: program copy: %v (%d more not logged)", err, quiet)
+}
+
+// copyRegister holds cp's token as a live watch's, before its FIFO is
+// made; copyUnregister lets it go once the FIFO is gone.
+func (p *Provider) copyRegister(cp *copyPipe) {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	if p.copyLive == nil {
+		p.copyLive = map[string]*copyPipe{}
+	}
+	p.copyLive[cp.token] = cp
+}
+
+func (p *Provider) copyUnregister(cp *copyPipe) {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	if p.copyLive[cp.token] == cp {
+		delete(p.copyLive, cp.token)
+	}
+}
+
+// copyIsLive reports whether a live watch of this engine holds token.
+func (p *Provider) copyIsLive(token string) bool {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	_, ok := p.copyLive[token]
+	return ok
+}
+
+// copyLiveCount is the number of tokens live watches hold (tests).
+func (p *Provider) copyLiveCount() int {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	return len(p.copyLive)
+}
+
+// copyBackOff: someone else closed the engine's pipe on pane; no pipe is
+// opened there for copyBackoff.
+func (p *Provider) copyBackOff(pane string) {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	if p.copyBackoff == nil {
+		p.copyBackoff = map[string]time.Time{}
+	}
+	p.copyBackoff[pane] = time.Now().Add(copyBackoff)
+}
+
+func (p *Provider) copyBackedOff(pane string) bool {
+	p.copyMu.Lock()
+	defer p.copyMu.Unlock()
+	until, ok := p.copyBackoff[pane]
+	if ok && !time.Now().Before(until) {
+		delete(p.copyBackoff, pane)
+		return false
+	}
+	return ok
+}
+
+// sweepCopies runs at every Observe, the engine's start included, with
+// its panes: a pipe that carries an engine token no live watch of this
+// engine holds is an earlier engine's (one that died with its window
+// open, or a pipe whose close or open tmux ran late) and is closed; such
+// a token on a pane with no pipe is taken off; and what is in the FIFO
+// directory that no live watch holds is removed. Once per process it says
+// so in the log if a control-mode client is attached: one an engine
+// before the pipes (v0.1.5, v0.1.6) left can still crash tmux before 3.7,
+// and the engine never detaches one (that is a crash path itself); only a
+// restart of lem-tmux.service ends it.
+func (p *Provider) sweepCopies(ctx context.Context, panes []Pane) {
+	for _, pn := range panes {
+		if pn.CopyToken == "" || p.copyIsLive(pn.CopyToken) {
+			continue
+		}
+		args := copyStaleArgs(pn.ID, pn.CopyToken)
+		if pn.Pipe {
+			args = copyCloseArgs(pn.ID, pn.CopyToken)
+		}
+		cctx, cancel := context.WithTimeout(ctx, copyCmdWait)
+		_, _ = p.cfg.Runner.Run(cctx, args...)
+		cancel()
+	}
+	if dir := p.cfg.CopyDir; dir != "" {
+		if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
+			if ents, err := os.ReadDir(dir); err == nil {
+				for _, e := range ents {
+					if !p.copyIsLive(e.Name()) {
+						_ = os.Remove(filepath.Join(dir, e.Name()))
+					}
+				}
+			}
+		}
+	}
+	p.mu.Lock()
+	checked := p.ctlChecked
+	p.ctlChecked = true
+	p.mu.Unlock()
+	if !checked {
+		p.logControlClients(ctx)
+	}
+}
+
+// logControlClients logs the control-mode clients attached to Lem's tmux
+// server, if any (see sweepCopies). It reports how many it found.
+func (p *Provider) logControlClients(ctx context.Context) int {
+	cctx, cancel := context.WithTimeout(ctx, copyCmdWait)
+	defer cancel()
+	out, err := p.cfg.Runner.Run(cctx, "list-clients", "-F", "#{client_control_mode} #{client_pid}")
+	if err != nil {
+		return 0
+	}
+	var pids []string
+	for _, line := range strings.Split(out, "\n") {
+		if pid, ok := strings.CutPrefix(line, "1 "); ok {
+			pids = append(pids, pid)
+		}
+	}
+	if len(pids) > 0 {
+		log.Printf("tmux: %d control-mode client(s) attached to Lem's tmux server (pids %s): an older engine (v0.1.5, v0.1.6) or a tool of the user's attached them; on tmux before 3.7 they can crash the server and every terminal with it. The engine leaves them be (detaching one can crash it too); restarting Lem's tmux server when no terminal is in use ends them, and every terminal (docs/operations/upgrade.md)",
+			len(pids), strings.Join(pids, ","))
+	}
+	return len(pids)
 }
 
 // WatchCopies implements provider.TerminalCopies: until ctx ends, it reads
-// the panes of the terminal's session through pipes (from its start, and
-// from each input given to started's CopyInput, for CopyInputWindow), and
-// calls emit with the pane and the base64 of each OSC 52 set they write
-// (osc52's rules). It holds no copy: what emit is not given is gone. It
-// returns ctx's error, or the error that ended it (the session gone).
+// the panes of the window the terminal's session shows through pipes, for
+// CopyInputWindow from each input given to started's CopyInput (none at
+// its start: the caller gives one when an attachment's arrival is to count
+// as one), and calls emit with the pane and the base64 of each OSC 52 set
+// they write (osc52's rules). It holds no copy: what emit is not given is
+// gone. It returns ctx's error, or the error that ended it (the session
+// gone, the FIFO directory gone).
 func (p *Provider) WatchCopies(ctx context.Context, id string, started func(provider.CopyInput), emit func(pane string, b64 []byte)) error {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
@@ -201,16 +415,21 @@ func (p *Provider) WatchCopies(ctx context.Context, id string, started func(prov
 	}
 	dir, err := p.copyDir()
 	if err != nil {
-		return fmt.Errorf("%w: %v", provider.ErrCopiesUnsupported, err)
+		p.copyLog(err)
+		return err
 	}
-	window := p.cfg.CopyInputWindow
-	if window <= 0 {
-		window = CopyInputWindow
+	// A terminal that is gone ends the watch at once (it reads nothing
+	// before an input, so it would not find out until then).
+	hctx, cancel := context.WithTimeout(ctx, copyCmdWait)
+	_, err = p.cfg.Runner.Run(hctx, "has-session", "-t", exact(id))
+	cancel()
+	if err != nil {
+		return fmt.Errorf("tmux: copy watch: %w", err)
 	}
-	w := &pipeWatch{p: p, id: id, dir: dir, emit: emit, window: window,
-		pipes: map[string]*copyPipe{}, failed: make(chan struct{})}
+	w := &pipeWatch{p: p, id: id, dir: dir, emit: emit, window: p.cfg.CopyInputWindow,
+		pipes: map[string]*copyPipe{}, alive: map[*copyPipe]struct{}{}, failed: make(chan struct{})}
 	w.timer = time.AfterFunc(time.Hour, w.tick)
-	w.Input() // open from the start: an attachment has just come
+	w.timer.Stop()
 	if started != nil {
 		started(w)
 	}
@@ -242,32 +461,65 @@ type pipeWatch struct {
 	open    bool
 	until   time.Time
 	timer   *time.Timer
-	relist  bool                 // a list of the panes is due
-	pipes   map[string]*copyPipe // the engine's open pipes, by pane
+	relist  *time.Timer            // a list of the panes due, or nil
+	pipes   map[string]*copyPipe   // the engine's open pipes, by pane
+	alive   map[*copyPipe]struct{} // every pipe whose reader has not ended
 	stopped bool
 	err     error
 	failed  chan struct{}
-	readers sync.WaitGroup
+	wg      sync.WaitGroup // readers, reapers, the syncs an input starts
 }
 
 var _ provider.CopyInput = (*pipeWatch)(nil)
 
 // copyPipe is one pipe the engine opened (or tried to): its FIFO, read by
-// read until the pipe's cat closes it.
+// read until the pipe's cat closes it or the engine ends the read.
 type copyPipe struct {
 	pane  string
 	token string
 	fifo  string
-	done  chan struct{} // read has returned
+	done  chan struct{} // read has returned, and ended has run
 
-	mu sync.Mutex
-	f  *os.File // the open FIFO, once a writer came
+	mu        sync.Mutex
+	hold      int      // the FIFO open for reading until the reader has its own end, or -1
+	f         *os.File // the reader's end, once a writer came
+	closing   bool     // the engine closes it, or never opened it: its copies are dropped
+	closed    bool     // the engine's close ran: tmux closed it and took the token off
+	unblocked bool     // the engine ended its read itself
+}
+
+func (cp *copyPipe) ended() bool {
+	select {
+	case <-cp.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (cp *copyPipe) isClosing() bool {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return cp.closing
+}
+
+// releaseHold closes the engine's first read end of the FIFO, opened
+// before the pipe's command ran so that its shell finds a reader.
+func (cp *copyPipe) releaseHold() {
+	cp.mu.Lock()
+	fd := cp.hold
+	cp.hold = -1
+	cp.mu.Unlock()
+	if fd >= 0 {
+		_ = syscall.Close(fd)
+	}
 }
 
 // Input implements provider.CopyInput: the window is open for its length
 // from now. Opening it, Input opens the pipes and waits, copyOpenWait at
 // most, for them; while it is open, the panes are listed again copyRefresh
-// after it (once for the inputs meanwhile), for a pane it made.
+// after it (once for the inputs meanwhile), for a pane it made, or another
+// window chosen.
 func (w *pipeWatch) Input() {
 	w.mu.Lock()
 	if w.stopped {
@@ -280,30 +532,44 @@ func (w *pipeWatch) Input() {
 		w.open = true
 		w.timer.Reset(w.window)
 	}
-	if !w.relist {
-		w.relist = true
-		time.AfterFunc(copyRefresh, func() {
+	if w.relist == nil {
+		w.wg.Add(1)
+		w.relist = time.AfterFunc(copyRefresh, func() {
+			defer w.wg.Done()
 			w.mu.Lock()
-			w.relist = false
+			w.relist = nil
 			w.mu.Unlock()
 			w.sync()
 		})
+	}
+	var synced chan struct{}
+	if opening {
+		synced = make(chan struct{})
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			defer close(synced)
+			w.sync()
+		}()
 	}
 	w.mu.Unlock()
 	if !opening {
 		return
 	}
-	synced := make(chan struct{})
-	go func() {
-		defer close(synced)
-		w.sync()
-	}()
 	t := time.NewTimer(copyOpenWait)
 	defer t.Stop()
 	select {
 	case <-synced:
 	case <-t.C:
 	}
+}
+
+// reading reports whether the window is open: a copy read now is handed
+// on (if its pipe is not being closed).
+func (w *pipeWatch) reading() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.open && !w.stopped && time.Now().Before(w.until)
 }
 
 // run runs one tmux command of the watch.
@@ -313,11 +579,16 @@ func (w *pipeWatch) run(args ...string) (string, error) {
 	return w.p.cfg.Runner.Run(ctx, args...)
 }
 
-// sync opens a pipe on each pane of the session that has none, while the
-// window is open. A pane with a pipe that carries a token not one of this
-// watch's has an earlier watch's (or a dead engine's) pipe: it is closed
-// first. A pane with a pipe and no token has the user's: it is left be,
-// and no copy is read from it.
+// sync lists the panes of the window the session shows, while the window
+// is open: the engine's pipes on panes no longer there (another window
+// chosen, a pane moved to another session or window, or gone) are
+// closed, and a pipe is opened on each listed pane that has none. A pane
+// whose pipe carries no token has the user's: it is left be, and no copy
+// is read from it; one whose token a live watch of this engine holds
+// (another terminal's session shows the same window, link-window) is that
+// watch's. A pipe with any other token is an earlier engine's: it is
+// closed first. A pane where someone else closed the engine's pipe is left
+// be for copyBackoff.
 func (w *pipeWatch) sync() {
 	w.op.Lock()
 	defer w.op.Unlock()
@@ -327,104 +598,156 @@ func (w *pipeWatch) sync() {
 	if !open {
 		return
 	}
-	out, err := w.run("list-panes", "-s", "-t", exact(w.id), "-F", copyListFormat)
+	out, err := w.run("list-panes", "-t", exact(w.id)+":", "-F", copyListFormat)
 	if err != nil {
 		// The session (or the server) is gone, or tmux does not answer:
 		// the watch ends, and the engine starts another later.
 		w.fail(fmt.Errorf("tmux: copy watch: list-panes: %w", err))
 		return
 	}
+	type listed struct {
+		pane  string
+		pipe  bool
+		token string
+	}
+	var panes []listed
+	shown := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 2 {
+		if len(f) != 3 {
 			continue
 		}
-		pane := f[0]
-		if got, rest, ok := paneID([]byte(pane)); !ok || got != pane || len(rest) != 0 {
+		if got, rest, ok := paneID([]byte(f[0])); !ok || got != f[0] || len(rest) != 0 {
 			continue
 		}
-		token := ""
-		if len(f) == 3 && copyTokenRe.MatchString(f[2]) {
-			token = f[2]
+		panes = append(panes, listed{pane: f[0], pipe: f[1] == "1", token: copyToken(f[2])})
+		shown[f[0]] = true
+	}
+	w.mu.Lock()
+	var away []*copyPipe
+	for pane, cp := range w.pipes {
+		if !shown[pane] {
+			delete(w.pipes, pane)
+			away = append(away, cp)
 		}
+	}
+	w.mu.Unlock()
+	for _, cp := range away {
+		w.closePipe(cp)
+	}
+	for _, l := range panes {
 		w.mu.Lock()
-		cp, ours := w.pipes[pane]
+		cp, ours := w.pipes[l.pane]
+		if ours && cp.ended() { // closed or replaced by someone else
+			delete(w.pipes, l.pane)
+			ours = false
+		}
 		n := len(w.pipes)
 		w.mu.Unlock()
-		if ours {
-			select {
-			case <-cp.done: // ended: closed or replaced by someone else
-				w.forget(cp)
-			default:
+		if ours || w.p.copyBackedOff(l.pane) {
+			continue
+		}
+		if l.pipe {
+			if l.token == "" || w.p.copyIsLive(l.token) {
 				continue
 			}
-		}
-		if f[1] == "1" {
-			if token == "" {
-				continue // the user's own pipe
-			}
-			_, _ = w.run(copyCloseArgs(pane, token)...)
+			_, _ = w.run(copyCloseArgs(l.pane, l.token)...)
 		}
 		if n >= copyPanes {
 			continue
 		}
-		w.openPipe(pane)
+		if !w.openPipe(l.pane) {
+			return
+		}
 	}
 }
 
 // openPipe opens one pipe on pane, onto a fresh FIFO, unless the pane
-// has a pipe by then.
-func (w *pipeWatch) openPipe(pane string) {
+// has a pipe by then. Its token is live before its FIFO is made, and the
+// engine holds the FIFO open for reading before the pipe's command runs.
+// It reports false when the watch cannot go on (its FIFO directory is
+// gone: the watch fails, and the next one makes it again).
+func (w *pipeWatch) openPipe(pane string) bool {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return
+		return true
 	}
 	token := hex.EncodeToString(b[:])
 	fifo := filepath.Join(w.dir, token)
 	if !copyPathRe.MatchString(fifo) {
-		return
+		return true
 	}
+	cp := &copyPipe{pane: pane, token: token, fifo: fifo, done: make(chan struct{}), hold: -1}
+	w.p.copyRegister(cp)
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		return
+		w.p.copyUnregister(cp)
+		w.fail(fmt.Errorf("tmux: copy watch: %w", err))
+		return false
 	}
-	cp := &copyPipe{pane: pane, token: token, fifo: fifo, done: make(chan struct{})}
-	w.readers.Add(1)
+	hold, err := syscall.Open(fifo, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		_ = os.Remove(fifo)
+		w.p.copyUnregister(cp)
+		w.fail(fmt.Errorf("tmux: copy watch: %w", err))
+		return false
+	}
+	cp.hold = hold
+	w.mu.Lock()
+	w.alive[cp] = struct{}{}
+	w.mu.Unlock()
+	w.wg.Add(1)
 	go w.read(cp)
 	out, err := w.run(copyOpenArgs(pane, fifo, token)...)
 	if err != nil || strings.TrimSpace(out) != token {
-		// Not opened (a pipe came first, or the pane went): the reader
-		// waits for a writer that never comes.
+		// Not opened (a pipe came first, the pane went, or tmux did not
+		// answer in time: should it run the open later, its shell finds
+		// no FIFO, or a FIFO no one reads).
+		cp.mu.Lock()
+		cp.closing = true
+		cp.mu.Unlock()
 		cp.unblock()
-		return
+		return true
 	}
 	w.mu.Lock()
 	if w.stopped || !w.open {
 		w.mu.Unlock()
 		w.closePipe(cp)
-		return
+		return true
 	}
 	w.pipes[pane] = cp
 	w.mu.Unlock()
+	return true
 }
 
 // read reads one pipe's FIFO until its writer, the pipe's cat, closes it
-// (the pipe closed or replaced, the pane gone, tmux gone), feeding what it
-// reads to an Extractor of its own. The open blocks until the cat opens
-// the FIFO (or unblock).
+// (the pipe closed or replaced, the pane gone, tmux gone) or the engine
+// ends the read (unblock), feeding what it reads to an Extractor of its
+// own. The open blocks until the pipe's shell opens the FIFO. A copy is
+// handed on only while the window is open and the engine is not closing
+// the pipe: the gate holds here, whatever tmux did with the close.
 func (w *pipeWatch) read(cp *copyPipe) {
-	defer w.readers.Done()
+	defer w.wg.Done()
 	defer close(cp.done)
-	defer os.Remove(cp.fifo)
+	defer w.ended(cp)
 	f, err := os.OpenFile(cp.fifo, os.O_RDONLY, 0)
+	cp.releaseHold()
 	if err != nil {
 		return
 	}
 	cp.mu.Lock()
+	if cp.unblocked {
+		cp.mu.Unlock()
+		_ = f.Close()
+		return
+	}
 	cp.f = f
 	cp.mu.Unlock()
 	defer f.Close()
 	x := osc52.NewExtractor()
 	emit := func(b64 []byte) {
+		if cp.isClosing() || !w.reading() {
+			return
+		}
 		w.emitMu.Lock()
 		defer w.emitMu.Unlock()
 		w.emit(cp.pane, b64)
@@ -432,6 +755,12 @@ func (w *pipeWatch) read(cp *copyPipe) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := f.Read(buf)
+		cp.mu.Lock()
+		unblocked := cp.unblocked
+		cp.mu.Unlock()
+		if unblocked {
+			return
+		}
 		if n > 0 {
 			x.Feed(cp.pane, buf[:n], emit)
 		}
@@ -441,63 +770,83 @@ func (w *pipeWatch) read(cp *copyPipe) {
 	}
 }
 
-// unblock ends a reader whose FIFO no writer opened, or that is still
-// reading: it opens the FIFO for writing and closes it (so an open that
-// waits returns, and reads its end), and closes the reader's file.
+// ended runs as a pipe's reader ends. Unless the engine ended the read
+// itself, the pipe is gone (closed by the engine, by someone else, or
+// with its pane), and the token comes off the pane at once (unless the
+// engine's own close took it): a pipe the user opened over the engine's
+// (which closes it) is then never taken for the engine's. If the engine
+// did not close it and the pane is still there, someone else did: the
+// engine opens none there for copyBackoff. Then the FIFO goes, and the
+// token is let go.
+func (w *pipeWatch) ended(cp *copyPipe) {
+	cp.releaseHold()
+	cp.mu.Lock()
+	unblocked, closing, closed := cp.unblocked, cp.closing, cp.closed
+	cp.mu.Unlock()
+	if !unblocked && !closed {
+		if _, err := w.run(copyUnmarkArgs(cp.pane, cp.token)...); err == nil && !closing {
+			w.p.copyBackOff(cp.pane)
+		}
+	}
+	_ = os.Remove(cp.fifo)
+	w.p.copyUnregister(cp)
+	w.mu.Lock()
+	delete(w.alive, cp)
+	w.mu.Unlock()
+}
+
+// unblock ends a pipe's reader: one that waits for a writer that never
+// came (the open did not happen), or one still reading (the close did
+// not happen). The FIFO is opened for writing without blocking, which
+// ends an open that waits, and a byte written to it ends a read that
+// waits (on every platform: on darwin a FIFO is not in Go's poller, and
+// closing the file does not end a read); the reader sees it is unblocked
+// and ends. Its end closed, the pipe's cat dies at its next write.
 func (cp *copyPipe) unblock() {
-	for range 50 {
-		select {
-		case <-cp.done:
-			return
-		default:
-		}
-		cp.mu.Lock()
-		f := cp.f
-		cp.mu.Unlock()
-		if f != nil {
-			_ = f.Close()
-		} else if fd, err := syscall.Open(cp.fifo, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0); err == nil {
-			_ = syscall.Close(fd)
-		}
-		select {
-		case <-cp.done:
-			return
-		case <-time.After(10 * time.Millisecond):
-		}
+	cp.mu.Lock()
+	cp.unblocked = true
+	f := cp.f
+	cp.mu.Unlock()
+	if cp.ended() {
+		return
+	}
+	if fd, err := syscall.Open(cp.fifo, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0); err == nil {
+		_, _ = syscall.Write(fd, []byte{0})
+		_ = syscall.Close(fd)
+	}
+	if f != nil {
+		_ = f.Close()
 	}
 }
 
-// closePipe closes one of the engine's pipes, if it is still the one the
-// engine opened; one whose reader has ended (closed or replaced by someone
-// else) is only unmarked.
+// closePipe closes one of the engine's pipes (op is held by the caller).
+// From now its copies are dropped. The close runs only while the pane
+// still carries the pipe's token; a reader that has not ended
+// copyUnblockWait after it is ended by the engine (tmux did not run the
+// close, or not yet).
 func (w *pipeWatch) closePipe(cp *copyPipe) {
-	select {
-	case <-cp.done:
-		_, _ = w.run(copyUnmarkArgs(cp.pane, cp.token)...)
-	default:
-		_, _ = w.run(copyCloseArgs(cp.pane, cp.token)...)
+	cp.mu.Lock()
+	cp.closing = true
+	cp.mu.Unlock()
+	if cp.ended() {
+		return
 	}
-}
-
-// forget drops an ended pipe from the watch, and its token from the pane.
-func (w *pipeWatch) forget(cp *copyPipe) {
-	w.mu.Lock()
-	if w.pipes[cp.pane] == cp {
-		delete(w.pipes, cp.pane)
+	if _, err := w.run(copyCloseArgs(cp.pane, cp.token)...); err == nil {
+		cp.mu.Lock()
+		cp.closed = true
+		cp.mu.Unlock()
 	}
-	w.mu.Unlock()
-	_, _ = w.run(copyUnmarkArgs(cp.pane, cp.token)...)
-}
-
-// closeAll closes the watch's pipes (op is held by the caller).
-func (w *pipeWatch) closeAll() {
-	w.mu.Lock()
-	pipes := w.pipes
-	w.pipes = map[string]*copyPipe{}
-	w.mu.Unlock()
-	for _, cp := range pipes {
-		w.closePipe(cp)
-	}
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		t := time.NewTimer(copyUnblockWait)
+		defer t.Stop()
+		select {
+		case <-cp.done:
+		case <-t.C:
+			cp.unblock()
+		}
+	}()
 }
 
 // tick closes the window once its length has passed since the last input:
@@ -518,10 +867,15 @@ func (w *pipeWatch) tick() {
 	w.op.Lock()
 	defer w.op.Unlock()
 	w.mu.Lock()
-	reopened := w.open
+	if w.open || w.stopped { // opened again meanwhile, or stop closes them
+		w.mu.Unlock()
+		return
+	}
+	pipes := w.pipes
+	w.pipes = map[string]*copyPipe{}
 	w.mu.Unlock()
-	if !reopened {
-		w.closeAll()
+	for _, cp := range pipes {
+		w.closePipe(cp)
 	}
 }
 
@@ -541,29 +895,56 @@ func (w *pipeWatch) failure() error {
 	return w.err
 }
 
-// stop ends the watch: its pipes are closed, and its readers end
-// (copyEndWait at most, then the engine closes their FIFOs itself).
+// stop ends the watch: its pipes are closed, and it returns once every
+// reader has ended: copyEndWait for them to end with their pipes (each is
+// ended copyUnblockWait after its close at most), then the engine ends
+// those still reading itself, and waits copyEndWait again.
 func (w *pipeWatch) stop() {
 	w.mu.Lock()
 	w.stopped, w.open = true, false
 	w.timer.Stop()
+	if w.relist != nil && w.relist.Stop() {
+		w.relist = nil
+		w.wg.Done()
+	}
 	w.mu.Unlock()
 	w.op.Lock()
-	all := make([]*copyPipe, 0, len(w.pipes))
-	for _, cp := range w.pipes {
-		all = append(all, cp)
+	w.mu.Lock()
+	pipes := w.pipes
+	w.pipes = map[string]*copyPipe{}
+	w.mu.Unlock()
+	for _, cp := range pipes {
+		w.closePipe(cp)
 	}
-	w.closeAll()
 	w.op.Unlock()
+	if w.waitAll(copyEndWait) {
+		return
+	}
+	w.mu.Lock()
+	var alive []*copyPipe
+	for cp := range w.alive {
+		alive = append(alive, cp)
+	}
+	w.mu.Unlock()
+	for _, cp := range alive {
+		cp.unblock()
+	}
+	if !w.waitAll(copyEndWait) {
+		log.Printf("tmux: copy watch on %s: a reader still running after its end", w.id)
+	}
+}
+
+// waitAll waits, d at most, for the watch's goroutines.
+func (w *pipeWatch) waitAll(d time.Duration) bool {
 	done := make(chan struct{})
-	go func() { w.readers.Wait(); close(done) }()
+	go func() { w.wg.Wait(); close(done) }()
+	t := time.NewTimer(d)
+	defer t.Stop()
 	select {
 	case <-done:
-		return
-	case <-time.After(copyEndWait):
-	}
-	for _, cp := range all {
-		cp.unblock()
+		return true
+	case <-t.C:
+		return false
 	}
 }
 

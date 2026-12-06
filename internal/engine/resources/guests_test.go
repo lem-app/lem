@@ -110,7 +110,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	// With the typist gone (G1: no copies while one is attached), the
 	// owner's copy reaches the owner, and no guest.
 	_ = typ.Close()
-	waitWatch(t, e, a, 1)
+	waitRunning(t, e, a) // started again, it reads from the owner's next input
 	if _, err := own.Write([]byte(printfSet("from the owner", "own"))); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 // can type is attached, the terminal has no program-copy watch, so even a
 // copy made around the owner's own input reaches no one; the first typist
 // says so once in the join line; the watch comes back as the last typist
-// detaches.
+// detaches, and reads the panes from the owner's next input, not before.
 func TestTypistPausesProgramCopy(t *testing.T) {
 	e := newEnv(t)
 	rec := &countingRunner{Runner: e.runner}
@@ -209,7 +209,14 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 		t.Fatalf("SECURE: the watch is back with a typist attached (%d)", n)
 	}
 	_ = typs[1].Close()
-	waitWatch(t, e, a, 1)
+	waitRunning(t, e, a)
+	// Started again as the typists left, not by an attachment's arrival:
+	// it reads nothing until the owner's next input.
+	typed(t, e, "=lem-"+a+":", printfSet("before the owner types again", "bo"), "bo")
+	time.Sleep(500 * time.Millisecond)
+	if n := e.srv.Pipes(t, "lem-"+a); n != 0 || out.has(osc("before the owner types again")) || copied(a) != 0 {
+		t.Fatalf("SECURE: the watch started again as the typists left read the panes with no input (%d pipes, %d copies)", n, copied(a))
+	}
 	if _, err := own.Write([]byte(printfSet("after they left", "al"))); err != nil {
 		t.Fatal(err)
 	}
