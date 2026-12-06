@@ -109,6 +109,7 @@ func OpenView(cmd provider.AttachCommand, cols, rows uint16, acquire func() (rel
 func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release func(), errMsg string), view bool) (*Stream, error) {
 	h := streamtype.NewShell(cmd.Argv, false)
 	h.ViewOnly = view
+	h.RawPTY = cmd.Raw
 	h.ForcedEnv = cmd.Env
 	h.StdoutMirror, h.StderrMirror = nil, nil
 	h.MaxConcurrent = 0
@@ -253,13 +254,16 @@ const (
 func (st *Stream) Copy(seq []byte) bool { return st.s.copy(seq, time.Now()) }
 
 // SetCopies records, before the stream is handed out, whether the engine
-// can carry program copies on this terminal (can) and whether this
-// attachment asked for them (wants: its SYN did not say "copy":false).
+// can carry program copies to this attachment (can: false for a guest's,
+// which never takes them, whatever the terminal supports) and whether
+// this attachment asked for them (wants: its SYN did not say
+// "copy":false).
 func (st *Stream) SetCopies(can, wants bool) { st.copies, st.wants = can, wants }
 
-// CarriesCopies reports whether the engine can carry program copies on
-// this terminal: the SYN reply says "copy":true then, whether or not this
-// attachment asked for them.
+// CarriesCopies reports whether the engine can carry program copies to
+// this attachment: the SYN reply says "copy":true then, whether or not it
+// asked for them. False for a guest's attachment, even on a terminal that
+// supports them.
 func (st *Stream) CarriesCopies() bool { return st.copies }
 
 // WantsCopies reports whether this attachment takes the terminal's

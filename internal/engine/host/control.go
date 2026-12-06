@@ -85,6 +85,8 @@ type ctrl struct {
 	mu         sync.Mutex
 	disconnect int // the code of a disconnect message the CP sent, if any
 	proto      int // hello_ack.proto once accepted; 0 before
+
+	session protocol.Session // from hello_ack; the verifier's once this session serves
 }
 
 // version is the session's control version: 0 before hello_ack.
@@ -273,21 +275,12 @@ func (c *ctrl) handshake() error {
 	// Each session re-anchors CP time, in either direction (§7.3).
 	// Sharing is admitted only on a session that negotiated its version
 	// (ADR-0010 §6.2): on any other, no guest permit, share.grant or view
-	// SYN, and the guest leases end (Session.Sharing).
-	reg := a.verifier.SetSession(protocol.Session{
+	// SYN, and the guest leases end (Session.Sharing). The verifier takes
+	// the session when it serves (serve).
+	c.session = protocol.Session{
 		Anchors: set,
 		CPTime:  protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 		Sharing: ack.Proto >= wire.VersionSharing,
-	})
-	// The new anchor moves CP time, and a session without sharing ends
-	// every guest lease: re-check and re-arm them all (a guest's expiry
-	// timer is set from CP time, ADR-0010 §6.3).
-	a.verifier.PolicyChanged()
-	if reg > 0 {
-		a.logf("control: control-plane clock regression of %v; reported", reg)
-		if err := c.send(&wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -296,8 +289,13 @@ func (c *ctrl) handshake() error {
 // §10 and ADR-0004 §9.
 func (c *ctrl) serve() error {
 	a := c.a
+	if a.cfg.hooks.beforeServe != nil {
+		a.cfg.hooks.beforeServe()
+	}
 	a.mu.Lock()
 	a.ctrl = c
+	kept := a.closedKept
+	a.closedKept = nil
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
@@ -306,6 +304,26 @@ func (c *ctrl) serve() error {
 		}
 		a.mu.Unlock()
 	}()
+	// The verifier takes the session, and its leases are re-checked and
+	// re-armed at once: the anchor moved CP time, and a session without
+	// sharing ends every guest lease (a guest's expiry timer is set from
+	// CP time, ADR-0010 §6.3). Together, with nothing between them, so
+	// that a guest's open connection is never usable under a session that
+	// no longer admits it (review of #198, L2: the cp_clock_regression
+	// send, up to writeTimeout, was between them). Only once a.ctrl is
+	// this session: a connection that ends is reported on it (Engine.send;
+	// at hello_ack there was no session to send on).
+	reg := a.verifier.SetSession(c.session)
+	a.verifier.PolicyChanged()
+	for _, m := range kept {
+		a.sendClosed(m)
+	}
+	if reg > 0 {
+		a.logf("control: control-plane clock regression of %v; reported", reg)
+		if err := c.send(&wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
+			return err
+		}
+	}
 	a.status(devstate.ControlConnected, "")
 	c.sendSnapshot()
 	go c.keepalive()

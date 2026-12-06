@@ -442,6 +442,18 @@ nothing of the upstream main remains in it.
 
 No other imported file changes.
 
+### `Lem Engine: an attachment's PTY starts raw, so an early ^C is input`
+
+Reason: the sharing harness (#193, bug 3) saw an attachment end in its first moments. The handler
+started `tmux attach-session` on a PTY in the default cooked mode, and tmux's client makes its
+terminal raw only once it runs. A ^C, ^Z, ^\ or ^D that arrived before then was the line
+discipline's SIGINT, SIGTSTP, SIGQUIT or end of file to the client (the engine logged
+`signal=interrupt`): an owner's reconnecting tab with a key held, or a grantee's first keys.
+
+| Files | Change |
+|---|---|
+| `internal/engine/streamtype/shell.go` | A `RawPTY` field: when set, PTY mode puts the terminal side of a Unix PTY in raw mode (`term.MakeRaw` on the slave) before the command starts; a failure is the stream's error, like a failed resize. ConPTY is left as it is. Unset, nothing changes: Lem sets it for tmux's attach client only (`provider.AttachCommand.Raw`, from the tmux provider, through `attach.open`), which sets its own terminal modes, so a plain shell keeps its cooked PTY. Test: `TestEarlyControlKeysAreInput` (`internal/engine/resources/internal/tmux`), which starts the client half a second late and sends 0x03 0x1a 0x1c 0x04 at once, and fails without it every time. A cost, accepted: output post-processing is off from the start too, so what the client prints before it sets up the terminal, or after it restores it (a startup error such as `can't find session`, or `[exited]`), has bare line feeds with no carriage return, and a line of more than one may show stair-stepped. |
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
