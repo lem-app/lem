@@ -95,14 +95,23 @@ function compactQuery(): MediaQueryList | null {
 function subscribeCompact(fn: () => void): () => void {
   const q = compactQuery();
   q?.addEventListener('change', fn);
-  return () => q?.removeEventListener('change', fn);
+  const off = subscribe(fn);
+  return () => {
+    q?.removeEventListener('change', fn);
+    off();
+  };
+}
+
+/** Whether there is little room over a pane (useCompact), as a boolean:
+ * a keyboard's every move (the visual viewport scrolls) changes nothing. */
+export function compactNow(): boolean {
+  if (compactQuery()?.matches === true) return true;
+  return keyboardViewport(window.visualViewport ?? null, window.innerHeight) !== null;
 }
 
 /** Little room over a pane: a phone, a short viewport, or an on-screen
  * keyboard up (iOS's, which leaves the viewport as it is). What sits over
  * a pane goes on one line then. */
 export function useCompact(): boolean {
-  const small = useSyncExternalStore(subscribeCompact, () => compactQuery()?.matches === true);
-  const kb = useKeyboardViewport();
-  return small || kb !== null;
+  return useSyncExternalStore(subscribeCompact, compactNow);
 }

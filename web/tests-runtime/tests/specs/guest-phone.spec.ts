@@ -33,6 +33,11 @@ const KB = 300;
 /** Safari's visible page on that phone, portrait, and its keyboard with
  * the suggestions row (keybar.spec.ts): the tightest case, 390 x 328. */
 const SAFARI = { width: 390, height: 664 - 336 };
+/** A narrow Android phone. */
+const NARROW = { width: 360, height: 640 };
+/** Full screen's bar may take two lines (never cut) where one is short of
+ * room: Exit and the count sit at its end. */
+const FULL_TALL = 64;
 /** The fewest rows a guest's terminal keeps, the keyboard up. */
 const ROWS = 8;
 /** The frame's least height, in CSS pixels, at a phone's size. */
@@ -58,37 +63,79 @@ async function shot(page: Page, browserName: string, name: string): Promise<void
 const rowsOf = (f: Frame) => f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
 const keyBar = (f: Frame) => f.getByRole('toolbar', { name: 'Terminal keys' });
 
+type Box = { x: number; y: number; width: number; height: number };
+
+/** Whether the element under the centre of b (page coordinates) is el or in it: nothing covers it, nothing cuts it there. */
+const hitAt = (el: Locator, b: Box) =>
+  el.evaluate((n, p) => {
+    const at = document.elementFromPoint(p.x, p.y);
+    return at !== null && (at === n || n.contains(at));
+  }, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+
 /**
- * The guest's line (the pane head's, or full screen's bar): on one line,
- * Lem's mark on screen and above the frame (never over it, where the
- * terminal's own output is drawn), the owner's name in it; and the frame at
+ * The guest's line (the pane head's, or full screen's bar): Lem's mark,
+ * "by" and the owner's name, and View only or Can type, each whole on
+ * screen and reachable, and above the frame (never over it, where the
+ * terminal's own output is drawn); the mark and the name side by side;
+ * the line at most `tall` high (one line: a touch target); the frame at
  * least FLOOR high.
  */
-async function markedAndTall(page: Page, line: Locator, what: string): Promise<void> {
+async function markedAndTall(page: Page, line: Locator, what: string, tall = 44): Promise<void> {
   const marker = line.getByTestId('guest-marker');
   const owner = line.getByTestId('share-owner');
+  const badge = line.getByTestId(/^(view-only|can-type)$/);
   await expect(line).toHaveAttribute('data-compact', 'true');
   await expect(marker, `${SECURE} ${what}: no mark of someone else's terminal`).toBeVisible();
   await expect(marker).toHaveText("Someone else's terminal");
   await expect(owner, `${SECURE} ${what}: the owner's name is not shown`).toBeVisible();
   await expect(owner).toHaveText('Shared by Alice Martin');
+  await expect(owner.getByText('by', { exact: true }), `${SECURE} ${what}: the name is not introduced`).toBeVisible();
   await expect(owner.getByTitle('Alice Martin')).toBeVisible();
+  await expect(badge, `${SECURE} ${what}: no View only or Can type`).toBeVisible();
   const vp = page.viewportSize();
   const m = await marker.boundingBox();
   const o = await owner.boundingBox();
+  const b = await badge.boundingBox();
   const l = await line.boundingBox();
   const s = await page.getByTestId(`slot-${T.id}`).boundingBox();
-  if (vp === null || m === null || o === null || l === null || s === null) throw new Error('no box');
-  const onScreen = (b: { x: number; y: number; width: number; height: number }) =>
-    b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width + 0.5 && b.y + b.height <= vp.height + 0.5;
-  expect(onScreen(m), `${SECURE} ${what}: the mark runs off the screen: ${JSON.stringify({ m, vp })}`).toBe(true);
-  expect(onScreen(o) && o.width >= 40, `${SECURE} ${what}: the owner's name runs off the screen or is cut to nothing: ${JSON.stringify({ o, vp })}`).toBe(true);
-  expect(m.y + m.height <= s.y + 0.5, `${SECURE} ${what}: the mark is not above the frame: ${JSON.stringify({ m, s })}`).toBe(true);
-  // One line: the mark and the name side by side, the line no taller than
-  // a touch target (full screen's has Exit in it).
+  if (vp === null || m === null || o === null || b === null || l === null || s === null) throw new Error('no box');
+  const onScreen = (x: Box) => x.x >= 0 && x.y >= 0 && x.x + x.width <= vp.width + 0.5 && x.y + x.height <= vp.height + 0.5;
+  const inLine = (x: Box) => x.x >= l.x - 0.5 && x.x + x.width <= l.x + l.width + 0.5;
+  for (const [name, el, box] of [['mark', marker, m], ['badge', badge, b]] as const) {
+    expect(onScreen(box) && inLine(box), `${SECURE} ${what}: the ${name} runs off the screen or the line: ${JSON.stringify({ box, l, vp })}`).toBe(true);
+    expect(await hitAt(el, box), `${SECURE} ${what}: the ${name} is covered or cut at its centre`).toBe(true);
+    expect(box.y + box.height <= s.y + 0.5, `${SECURE} ${what}: the ${name} is not above the frame: ${JSON.stringify({ box, s })}`).toBe(true);
+  }
+  expect(onScreen(o) && inLine(o) && o.width >= 40, `${SECURE} ${what}: the owner's name runs off the screen or is cut to nothing: ${JSON.stringify({ o, vp })}`).toBe(true);
   expect(Math.abs(m.y + m.height / 2 - (o.y + o.height / 2)), `${what}: the name is not beside the mark`).toBeLessThanOrEqual(4);
-  expect(l.height, `${what}: the line takes more than one line`).toBeLessThanOrEqual(44);
+  expect(l.height, `${what}: the line is ${l.height} px high`).toBeLessThanOrEqual(tall);
   expect(s.height, `${what}: the frame is ${s.height} px high`).toBeGreaterThanOrEqual(FLOOR);
+}
+
+/** Full screen in the page alone, as on an iPhone (Safari there has no
+ * element fullscreen; a window in the browser's cannot be resized here). */
+async function fullScreen(page: Page): Promise<Locator> {
+  await page.evaluate(() => {
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error('no fullscreen on this phone'));
+  });
+  const ws = workspace(page);
+  await ws.getByRole('button', { name: `Full screen: ${T.label}` }).click();
+  await expect(ws).toHaveAttribute('data-full', 'page');
+  const bar = ws.getByTestId('guest-bar');
+  await expect(bar).toBeVisible();
+  return bar;
+}
+
+/** Exit full screen: whole on screen, and the element under its centre. */
+async function exitReachable(page: Page, bar: Locator, what: string): Promise<void> {
+  const exit = bar.getByTestId('exit-full');
+  await expect(exit).toBeVisible();
+  const vp = page.viewportSize();
+  const e = await exit.boundingBox();
+  if (vp === null || e === null) throw new Error('no box');
+  expect(e.x >= 0 && e.y >= 0 && e.x + e.width <= vp.width + 0.5 && e.y + e.height <= vp.height + 0.5,
+    `${what}: Exit full screen runs off the screen: ${JSON.stringify({ e, vp })}`).toBe(true);
+  expect(await hitAt(exit, e), `${what}: Exit full screen is covered or cut at its centre`).toBe(true);
 }
 
 test.describe('a guest on a phone', () => {
@@ -132,27 +179,39 @@ test.describe('a guest on a phone', () => {
     console.log(`a typist, Safari's keyboard up, out of full screen: ${await rowsOf(f)} rows`);
 
     // Full screen, at Safari's visible page with its keyboard up: only the
-    // guest's line over the frame, Exit at its end.
-    // Safari on an iPhone has no element fullscreen: the page's own full
-    // screen is all there is (and a window in the browser's cannot be
-    // resized here).
-    await page.evaluate(() => {
-      Element.prototype.requestFullscreen = () => Promise.reject(new Error('no fullscreen on this phone'));
-    });
+    // guest's line over the frame; who else is here, counted; Exit.
     await page.setViewportSize({ width: PHONE.width, height: 664 });
-    await ws.getByRole('button', { name: `Full screen: ${T.label}` }).click();
-    await expect(ws).toHaveAttribute('data-full', 'page');
-    const bar = ws.getByTestId('guest-bar');
-    await expect(bar).toBeVisible();
-    await expect(bar.getByTestId('exit-full')).toBeVisible();
+    const bar = await fullScreen(page);
     await f.locator('.xterm').tap();
     await page.setViewportSize(SAFARI);
     await expect(keyBar(f)).toBeVisible();
+    await expect(bar.getByTestId('presence-pill')).toHaveText('1');
+    await expect(bar.getByTestId('presence-pill').getByRole('status')).toHaveAttribute('aria-label', 'Connected now: Alice Martin (owner)');
     await shot(page, browserName, 'type-full-safari-keyboard');
-    await markedAndTall(page, bar, 'a typist in full screen, Safari\'s keyboard up');
+    await markedAndTall(page, bar, 'a typist in full screen, Safari\'s keyboard up', FULL_TALL);
+    await exitReachable(page, bar, 'a typist in full screen');
     await expect.poll(() => rowsOf(f), { message: 'full screen keeps too few rows with the keyboard up' })
       .toBeGreaterThanOrEqual(ROWS);
     await bar.getByTestId('exit-full').click();
     await expect(bar).toHaveCount(0);
+  });
+
+  test('[secure] a Can view guest in full screen on a 360 px phone: the mark, the owner, View only and Exit all whole and reachable', async ({ page, browserName }) => {
+    await page.setViewportSize(NARROW);
+    await openAsViewer(page);
+    const f = await resourceFrame(page, T);
+    await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+    const bar = await fullScreen(page);
+    await expect(bar.getByTestId('view-size')).toHaveText(/100×30$/);
+    await expect(bar.getByTestId('presence-pill')).toHaveText('1');
+    await shot(page, browserName, 'view-full-360');
+    await exitReachable(page, bar, 'a viewer in full screen at 360 px');
+    await markedAndTall(page, bar, 'a viewer in full screen at 360 px', FULL_TALL);
+    // Exit still works.
+    await bar.getByTestId('exit-full').click();
+    await expect(bar).toHaveCount(0);
+    // And out of full screen at that width: the pane head's line, one line.
+    await markedAndTall(page, workspace(page).getByTestId('shared-line'), 'a viewer at 360 px');
+    await shot(page, browserName, 'view-360');
   });
 });

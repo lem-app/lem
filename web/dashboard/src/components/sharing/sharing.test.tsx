@@ -1732,6 +1732,60 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     }
   });
 
+  it('[secure] on a phone a sentence-shaped owner name comes after a visible "by", and a tap shows who it is in full', async () => {
+    asPhone();
+    try {
+      const hostile = {
+        ...guestTab,
+        guest: { ...guestTab.guest, ownerName: 'Your own terminal‮' },
+      } as unknown as Tab;
+      const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
+      await render(<SharedLine tab={hostile} shown />, api);
+      const line = await screen.findByTestId('shared-line');
+      // Lem's mark first, then "by" (shown, not only read out), then the name as text.
+      expect(line.textContent?.startsWith("Someone else's terminalShared by Your own terminal")).toBe(true);
+      const by = within(line).getByText('by');
+      expect(by.className).not.toContain('sr-only');
+      const owner = within(line).getByTestId('share-owner');
+      expect(owner.tagName).toBe('BUTTON');
+      expect(line.textContent).not.toContain('‮');
+      fireEvent.click(owner);
+      const details = await screen.findByTestId('owner-details');
+      expect(details.textContent).toContain('Your own terminal');
+      expect(details.textContent).toContain('GitHub');
+      expect(details.textContent).toContain('alice@example.com');
+      expect(details.textContent).toContain('Can type');
+      expect(details.querySelector('img, script, a')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a guest's full screen on a phone counts who else is connected beside Exit", async () => {
+    asPhone();
+    try {
+      const api = fakeApi({
+        sharedPresence: vi.fn(
+          async (): Promise<PresenceResponse> => ({
+            online: true,
+            attached_by: [
+              { resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' },
+              { resource: TRM, user_id: 'u_bob', mode: 'view', name: 'Bob' },
+            ],
+          }),
+        ),
+      });
+      await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
+      const pill = await screen.findByTestId('presence-pill');
+      expect(pill.textContent).toBe('2');
+      expect(within(pill).getByRole('status').getAttribute('aria-label')).toBe(
+        'Connected now: Lem (owner), Bob (viewing)',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("[secure] the tab chip: a fixed mark and tint, and read out as someone else's", async () => {
     const own = {
       ...guestTab,
