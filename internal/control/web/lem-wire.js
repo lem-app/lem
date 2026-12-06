@@ -390,6 +390,19 @@ export function validate(contract, channel, name, value) {
     return t;
 }
 
+/**
+ * Validates a parsed value against one named type of the contract (for a
+ * value that is not a channel message, such as app.discover's opened
+ * answer, app_discovery). Returns the type name.
+ */
+export function validateType(contract, typeName, value) {
+    if (typeof typeName !== 'string' || !Object.prototype.hasOwnProperty.call(contract.types, typeName)) {
+        fail(String(typeName), 'unknown type');
+    }
+    check(contract, typeName, value, typeName);
+    return typeName;
+}
+
 /** Validates message text: size caps, strict parse, then validate. */
 export function validateText(contract, channel, name, text) {
     const c = contract.channels[channel];

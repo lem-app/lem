@@ -32,6 +32,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -533,6 +534,21 @@ var (
 	opDoc   = `{"key":"opkey-1","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`
 )
 
+// sealedAnswer stands for an app.discover answer: opaque bytes, E (65)
+// and ciphertext and tag; protocol/app-discover-v1-vectors.json has real
+// ones.
+var sealedAnswer = b64(append([]byte{4}, bytesOf("sealed", 199)...))
+
+// replyKey is an uncompressed P-256 public key, as the dashboard makes one
+// for each app.discover.
+func replyKey() string {
+	k, err := ecdh.P256().NewPrivateKey(bytesOf("reply key", 32))
+	if err != nil {
+		panic(err)
+	}
+	return b64(k.PublicKey().Bytes())
+}
+
 func env() wire.Envelope             { return wire.Envelope{ID: msgID} }
 func fenv() wire.FrameEnvelope       { return wire.FrameEnvelope{} }
 func ptr[T any](v T) *T              { return &v }
@@ -631,6 +647,8 @@ func examples() map[string][]example {
 		"control/inventory.ack":     {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {ex("ok", wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(opDoc)), Permit: permit})},
 		"control/operation.result": {
+			{id: "sealed-v3", note: "app.discover's answer sealed to the document's reply_key; from version 3 only", version: wire.VersionDiscovery,
+				v: wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
 			ex("running", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-1", OpID: opID, State: "running", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
 			ex("not-found", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-2", State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}}),
 			{id: "refused-before-key", note: "the permit failed before the document was read: no key, the audit reason for the CP only",
@@ -665,6 +683,8 @@ func examples() map[string][]example {
 		"signaling/connection.closed":       {ex("ok", wire.ConnectionClosed{Envelope: env(), CID: cid, Reason: "revoked"})},
 		"signaling/connection.client_error": {ex("ok", wire.ConnectionClientError{Envelope: env(), CID: cid, Code: "host_identity_check_failed"})},
 		"signaling/operation.result": {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", OpID: opID, State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
+			{id: "sealed", note: "app.discover's answer, relayed as the engine sealed it (no op_id: nothing is recorded)",
+				v: wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
 			ex("name-taken", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
 				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}})},
 		"signaling/heartbeat": {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
@@ -813,6 +833,8 @@ func examples() map[string][]example {
 			ex("none", wire.AppCreate{Key: "opkey-7", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "dnat", Port: 8080, Addr: "::1", ListenerUID: &wire.ListenerUID{None: true}}}),
 		},
 		"operation/app.delete": {ex("ok", wire.AppDelete{Key: "opkey-8", Target: wire.Ref{Kind: "app", ID: appID}})},
+		"operation/app.discover": {ex("ok", wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID},
+			Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}})},
 		"operation/terminal.rename": {
 			ex("ok", wire.TerminalRename{Key: "opkey-9", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
 			ex("unicode", wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),

@@ -33,6 +33,7 @@ export declare const FRAME_CONTRACT: WireContract;
 export declare function parseStrictJSON(text: string, maxDepth?: number): unknown;
 export declare function validate(contract: WireContract, channel: string, name: string | null, value: unknown): string;
 export declare function validateText(contract: WireContract, channel: string, name: string | null, text: string): string;
+export declare function validateType(contract: WireContract, typeName: string, value: unknown): string;
 export declare function validateFrameMessage(value: unknown): string;
 
 export interface ExpectedSender {

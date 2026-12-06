@@ -199,6 +199,7 @@ var opActions = map[string]protocol.Action{
 	"app.create":      protocol.ActAppCreate,
 	"app.delete":      protocol.ActAppDelete,
 	"app.rename":      protocol.ActAppRename,
+	"app.discover":    protocol.ActAppDiscover,
 }
 
 // opTarget reads the key, kind and target of a decoded operation document.
@@ -215,6 +216,8 @@ func opTarget(doc any) (key, kind string, target wire.Ref) {
 	case *wire.TerminalRename:
 		return d.Key, d.Kind, d.Target
 	case *wire.AppRename:
+		return d.Key, d.Kind, d.Target
+	case *wire.AppDiscover:
 		return d.Key, d.Kind, d.Target
 	}
 	return "", "", wire.Ref{}
@@ -252,7 +255,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	resource := target.ID
-	if strings.HasSuffix(kind, ".create") {
+	if strings.HasSuffix(kind, ".create") || kind == "app.discover" {
 		if target.Kind != "machine" || target.ID != req.MachineID {
 			httpx.Problem(w, "bad_request")
 			return
@@ -273,6 +276,12 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Problem(w, "unavailable")
 		return
 	}
+	// app.discover's answer comes back sealed in operation.result, which
+	// only a session at the discovery version may carry (ADR-0004 §4.4).
+	if kind == "app.discover" && !a.discovery() {
+		httpx.Problem(w, "engine_outdated")
+		return
+	}
 	issued, err := h.signer.IssueOperation(ctx, p, t, signing.OperationRequest{
 		Resource: resource, Action: opActions[kind], OpKey: key, Request: raw,
 	}, h.now())
@@ -285,7 +294,8 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	requestID := ulidNow()
-	o := &op{requestID: requestID, machineID: req.MachineID, key: key, jti: issued.PermitID, sid: p.Session.SID}
+	o := &op{requestID: requestID, machineID: req.MachineID, key: key, jti: issued.PermitID, sid: p.Session.SID,
+		sealed: kind == "app.discover"}
 	h.addOp(o)
 	if !h.sessionLive(ctx, p) {
 		h.dropOp(o)
@@ -449,6 +459,11 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 	}
 	out := &wire.BrowserOperationResult{Envelope: env(), MachineID: a.machineID, Key: o.key, OpID: m.OpID,
 		State: m.State, Target: m.Target, Error: m.Error}
+	// A sealed answer is relayed as it came, and only for the app.discover
+	// it answers: the CP cannot read it, and keeps nothing of it.
+	if o.sealed {
+		out.Sealed = m.Sealed
+	}
 	for _, b := range socks {
 		b.p.send(out)
 	}

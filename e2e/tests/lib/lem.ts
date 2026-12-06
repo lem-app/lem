@@ -414,6 +414,24 @@ export async function connectApp(page: Page, machine: string, name = uniq('app')
   return created(page, machine, dialog, 'app', name, making);
 }
 
+/**
+ * Connects a port by picking it from Connect an app's "Found on this
+ * machine" (app.discover): the row whose name matches `row`. Checks that the
+ * pick filled the port field, then names the app and connects it.
+ */
+export async function connectFoundApp(page: Page, machine: string, row: RegExp, port: number, name = uniq('found')): Promise<Res> {
+  await go(page, `/machines/${machine}`);
+  await page.getByRole('main').getByRole('button', { name: 'Connect app', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connect an app' });
+  await expect(dialog.getByLabel('Run on')).toHaveValue(machine);
+  const found = dialog.getByRole('list', { name: 'Found on this machine' });
+  await found.getByRole('button', { name: row }).click({ timeout: 30_000 });
+  await expect(dialog.getByLabel('Loopback port')).toHaveValue(String(port));
+  await dialog.getByLabel('Name', { exact: true }).fill(name);
+  await dialog.getByRole('button', { name: 'Connect and open' }).click();
+  return created(page, machine, dialog, 'app', name, {});
+}
+
 /** Goes to r's machine page and presses its open button; returns at once. */
 export async function openFromMachine(page: Page, r: Res): Promise<void> {
   await go(page, `/machines/${r.machine}`);

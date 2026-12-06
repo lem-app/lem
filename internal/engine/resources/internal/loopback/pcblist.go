@@ -51,6 +51,8 @@ const (
 	// xsocket_n
 	offProtocol = 36 // int xso_protocol
 	offSoUID    = 64 // uid_t so_uid
+	offLastPID  = 68 // pid_t so_last_pid, after so_uid (app.discover only)
+	offEPID     = 72 // pid_t so_e_pid (app.discover only)
 	// xtcpcb_n
 	offTState = 36 // int t_state
 
@@ -171,7 +173,8 @@ func parsePcb(b []byte, off int) (s Socket, v6 bool, next int, err error) {
 	if st < 0 || st > tcpsTimeWait {
 		return Socket{}, false, 0, fmt.Errorf("pcblist: t_state %d", st)
 	}
-	s = Socket{Port: binary.BigEndian.Uint16(inp[offLport:]), UID: le.Uint32(so[offSoUID:]), State: stNotListen}
+	s = Socket{Port: binary.BigEndian.Uint16(inp[offLport:]), UID: le.Uint32(so[offSoUID:]), State: stNotListen,
+		PID: int32(le.Uint32(so[offLastPID:])), EPID: int32(le.Uint32(so[offEPID:]))}
 	if st == tcpsListen {
 		s.State = stListen
 	}

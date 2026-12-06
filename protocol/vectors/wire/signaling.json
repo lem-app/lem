@@ -516,6 +516,13 @@
       "note": "one version per channel"
     },
     {
+      "id": "operation.result-sealed",
+      "name": "operation.result",
+      "json": "{\"v\":1,\"type\":\"operation.result\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"opkey-14\",\"state\":\"succeeded\",\"sealed\":\"BPh2DRgTdSBsKi-0k6zmF0cP2ba2wOmD2PX2mVcexWCCvDPefxCVNU8gRVB8iODePaXTj02jVs7o1hQgZRfH4y_4RWKG-XZBfTo2CA7QCWdO_kZ3aCppjd5hwbyBL5c8vbto2msGae8qUhrw7gnn0QDbHOEtBHoDTgdMP-SUCaonUHn4zEf-ZGECaEdoHnpq8CSBt1XC-Y9xzu-Q5jZxa_TcjSkB8pNJmIwOU2L4gpQT8cOFHj6kpx5f_H33IBo2cmRd5JNB_o0\"}",
+      "ok": true,
+      "note": "app.discover's answer, relayed as the engine sealed it (no op_id: nothing is recorded)"
+    },
+    {
       "id": "operation.result-name-taken",
       "name": "operation.result",
       "json": "{\"v\":1,\"type\":\"operation.result\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"opkey-7\",\"op_id\":\"op_01JDX5Q0Z8K3M4N5P6R7S8T9QP\",\"state\":\"failed\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"error\":{\"code\":\"name_taken\",\"message\":\"This machine already has a terminal named shell.\",\"retryable\":false}}",

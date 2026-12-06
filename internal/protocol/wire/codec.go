@@ -59,8 +59,13 @@ const (
 	// share.grant operation, policy.revoke grants, the inventory's grants
 	// and attached_by, and guest permits (pv 2, terminal.view).
 	VersionSharing = 2
+	// VersionDiscovery adds app discovery (ADR-0004 §4.4): the
+	// app.discover operation and operation.result sealed, its answer
+	// sealed to a key the dashboard made, which the CP relays without
+	// reading. Versions are cumulative: a session at 3 has sharing's too.
+	VersionDiscovery = 3
 	// MaxVersion is the newest control-channel version this code defines.
-	MaxVersion = VersionSharing
+	MaxVersion = VersionDiscovery
 )
 
 // Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
@@ -170,7 +175,7 @@ func init() {
 		v    any
 	}{
 		{"terminal.create", TerminalCreate{}}, {"terminal.stop", TerminalStop{}},
-		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}},
+		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}}, {"app.discover", AppDiscover{}},
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
 		{"share.grant", ShareGrant{}},
 	} {
@@ -351,6 +356,7 @@ func (*AppDelete) UnmarshalJSON([]byte) error                  { return ErrUseDe
 func (*TerminalRename) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*AppRename) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*ShareGrant) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
+func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDecode }
 
 // The ICE rule of the contract: every candidate belongs to the single data
 // m-line of the offer (BUNDLE, one data channel section).
@@ -458,6 +464,7 @@ func (d *AppDelete) setEnvelope(string)      { d.Kind = "app.delete" }
 func (d *TerminalRename) setEnvelope(string) { d.Kind = "terminal.rename" }
 func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
 func (d *ShareGrant) setEnvelope(string)     { d.Kind = "share.grant" }
+func (d *AppDiscover) setEnvelope(string)    { d.Kind = "app.discover" }
 
 // NewProblem returns the problem body for a code. Title and status are
 // fixed by code, so an unknown resource and one the caller may not see get
