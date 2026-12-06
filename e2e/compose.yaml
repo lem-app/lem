@@ -271,7 +271,9 @@ services:
     network_mode: service:b-tmux
     pid: service:b-tmux
     command: [ "testapp" ]
-    environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
+    # 8082: a port no spec connects by typing it, for app discovery's spec
+    # (baseline.spec.ts), which picks it from Connect an app's list.
+    environment: { PORTS: "8080,8082", LISTEN_HOST: "127.0.0.1" }
     depends_on: { b-tmux: { condition: service_started } }
 
   # ---- machine c: behind a NAT, out of the browsers' reach --------------------

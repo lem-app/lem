@@ -649,6 +649,116 @@ type WorkloadProvider interface { // "native" (systemd-run --user), "container" 
 - The engine socket and `%t` are never mounted into a workload.
 - Rootful Docker is reported as host-equivalent and needs owner consent.
 
+### 4.4 App discovery (added 2026-12-06)
+
+Connect an app lists the ports the machine could serve, so the owner picks one instead of
+remembering it. The manual port field stays. The operation is `app.discover`
+(`docs/protocol/messages.md`).
+
+**What it is.**
+
+- An owner operation on the machine, with its own action `app.discover`. An `app.create`
+  permit does not admit it. Guests are refused at the verifier (owner only) and again at
+  `admitGrant`, where no share role holds the action.
+- Read-only. It runs only when asked: when the dialog opens on a machine, and when the owner
+  presses Refresh. Nothing runs in the background. It writes no operation record, idempotency
+  entry, state or cache; a resend scans again. The journal records that the owner asked and the
+  outcome, never the list.
+- It grants nothing. Picking an entry fills the port field. Connecting it is `app.create`
+  with every check of §4.2, and another user's listener still asks the owner first. There is no
+  batch create.
+
+**What it lists.**
+
+- It reads the same tables as the dial guard (`/proc/net/tcp*`, darwin `pcblist_n`) and applies
+  the same row-matching rule. So a port is listed exactly when a dial to `127.0.0.1` or `::1`
+  would find a `LISTEN` row: loopback and wildcard binds only.
+- It leaves out ports that are already apps on the machine, and the engine's own sockets.
+  - Linux: the socket inodes in `/proc/self/fd`.
+  - darwin: `so_last_pid` or `so_e_pid`.
+- Each entry carries:
+  - `port`.
+  - `addr`: the address `app.create` would pin, by §3.3's precedence, with "a listener row"
+    standing in for "answers a connect".
+  - `foreign`: whether the listener belongs to another user. When exactly one other user
+    listens, `uid` and that user's `user` name are given.
+  - For the engine user's own listeners only: `process`, the name only (Linux `comm`, darwin
+    `p_comm`; never a command line, argument, environment or path), and `title`.
+- A name or title that cannot be had is left out, and never fails the scan.
+- Bounds:
+  - at most 200 entries, lowest ports kept, with `truncated`;
+  - names of 1 to 64 printable ASCII characters;
+  - the Linux name scan stops after 8192 processes and 65536 fd links.
+- A table that cannot be read or does not parse fails the scan (`internal`), as it fails the
+  guard. The engine never answers from a partial view.
+
+**Page titles (the owner's decision of 2026-12-06).** So that two Node servers can be told
+apart, each entry of the engine user's own shows its page title.
+
+- *On request only.* The titles are fetched within the same `app.discover` call. There is no
+  per-entry follow-up, no background fetch, and nothing is cached or stored.
+- *Own listeners only.* Another user's listener is never connected to before the owner approves
+  it, as `app.create` requires. Test: `TestSECUREDiscoverNeverDialsAForeignListener` (a
+  foreign-UID listener records zero accepts).
+- *Through the dial guard.* Each connection uses `loopback.Guard.Dialer`, pinned to the engine's
+  UID, which re-reads the tables at dial time. There is no second dialer. Test:
+  `TestSECUREDiscoverTitleDialsThroughTheGuard` makes the tables show another UID at dial time.
+  The listener must see no connection, so a bypassed or removed guard fails the test.
+- *One fixed request.* Exactly these bytes:
+  `GET / HTTP/1.1`, `Host: <loopback addr>:<port>`, `User-Agent: lem-engine-discovery`,
+  `Accept: text/html`, `Connection: close`. There are no cookies, credentials or body, no
+  other method or path, and no client certificate. There is no TLS either: the app upstream is
+  plain HTTP only (§4.2), so a TLS port gets no title. Test: `TestDiscoverTitle` compares the
+  request byte for byte.
+- *No redirect is followed.* Only a 2xx answer gives a title. Test:
+  `TestDiscoverTitleFollowsNoRedirect` checks that the redirect's target sees no connection.
+- *Bounds.*
+  - 1.5 s per port, for the connect and the answer together;
+  - at most 64 KiB read;
+  - 8 ports at once;
+  - the whole fetch ends at 5 s, after which the remaining entries have no title.
+  - Test: `TestDiscoverTitleBounds`, with a server that never answers, one that streams
+    forever, and one that is not HTTP.
+- *The title is untrusted.*
+  - Only the first `<title>` is read, and entities are decoded.
+  - Control, bidi and invisible characters are removed (the wire text format's rule), and
+    whitespace collapses.
+  - It is cut at 80 characters and 120 bytes.
+  - The contract types it as `text`, at most 120 bytes, and the dashboard checks it.
+  - The dashboard renders it as React text only. There is no `dangerouslySetInnerHTML` and no
+    link built from it.
+  - Tests: `TestDiscoverTitle`, `TestCleanTitle`, the contract tests in
+    `wire/discovery_test.go`, `lem-wire.test.mjs`, and the dialog's `[secure]` vitest.
+- *Failure is no title.* An answer that is not HTTP, that has no title, or that ends in an error
+  or a timeout gives an entry without a title. The scan never fails for one.
+
+**Where the answer goes (a deviation from "answer only end to end").** No end-to-end channel
+exists between the dashboard and the engine: an operation's result travels through the control
+plane (operation.result, then signaling operation.result). The list of a machine's ports, its
+users and its program names is the owner's alone, so the answer is sealed to the requesting page.
+
+- The dashboard makes a non-extractable P-256 key pair for each request and puts the public key
+  in the document (`reply_key`).
+- The engine seals its answer to it:
+  - ECDH with a fresh ephemeral key;
+  - HKDF-SHA256 with salt `E ‖ R`, info `lem-app-discover-v1 ‖ 0x00 ‖ key`, 44 bytes;
+  - AES-256-GCM with the first 32 bytes as the key and the last 12 as the nonce.
+- The control plane relays `sealed` as bytes, on `app.discover`'s result only. Vectors:
+  `protocol/app-discover-v1-vectors.json`, checked by Go, by `lem-wire.js` (the contract) and by
+  the dashboard's WebCrypto code.
+- Residual trust: the control plane serves the dashboard's code and could swap the key, the same
+  residual trust as every owner permit (ADR-0002).
+
+**Version.** `operation.result` gains a member, so app discovery is control version 3.
+
+- The engine offers `[1, 2, 3]`.
+- Versions are cumulative, and the control plane offers 2 and 3 only with sharing on. So with
+  sharing off the session stays at 1, and `app.discover` is refused as `engine_outdated` before
+  anything is sent.
+- The verifier also refuses `app.discover` on a session that did not negotiate 3.
+- The dashboard hides the list when the engine is known to be older (`v0.1.8`), and on
+  `engine_outdated` or `not_found`. The dialog is then exactly as before.
+
 ## 5. State machines (ALPHA)
 
 ```mermaid

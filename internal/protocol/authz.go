@@ -54,6 +54,11 @@ const (
 	ActAppDelete      Action = "app.delete"
 	ActAppRename      Action = "app.rename"
 	ActAppOpen        Action = "app.open"
+	// ActAppDiscover is the owner's app.discover operation (ADR-0004
+	// §4.4): read-only, it lists the loopback ports the machine could
+	// serve and grants nothing. Target: machine. Only in an owner's
+	// operation permit, minted where app.create is.
+	ActAppDiscover Action = "app.discover"
 	// ActTerminalView is a guest's read-only attachment (ADR-0010 §6.2):
 	// only in a guest permit (pv 2), and it admits only a SYN of mode
 	// "view".

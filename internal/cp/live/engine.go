@@ -39,9 +39,15 @@ import (
 // with sharing off; SharingProto with it on (ADR-0010 §6.2: sharing is a
 // control version, not a hello capability, so with it off no engine ever
 // negotiates it and nothing of it is sent).
+//
+// App discovery's version (wire.VersionDiscovery, ADR-0004 §4.4) is
+// offered with sharing's: versions are cumulative, so a session at 3 has
+// sharing's members too, and with sharing off no engine may negotiate
+// those. With sharing off, app.discover is answered engine_outdated and
+// the dashboard shows Connect an app without the list.
 var (
 	SupportedProto = []int{wire.Version}
-	SharingProto   = []int{wire.Version, wire.VersionSharing}
+	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery}
 )
 
 // supportedProto is the versions this hub offers.
@@ -92,6 +98,10 @@ type engineSession struct {
 
 // sharing reports whether the session negotiated sharing's version.
 func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
+
+// discovery reports whether the session negotiated app discovery's
+// version: operation.result may carry sealed.
+func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscovery }
 
 func (a *engineSession) setReconciled() {
 	a.mu.Lock()

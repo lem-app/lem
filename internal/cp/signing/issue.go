@@ -42,7 +42,7 @@ type ConnectionRequest struct {
 // the engine will receive (ADR-0002 §8.2).
 type OperationRequest struct {
 	Resource string
-	Action   protocol.Action // terminal.create, terminal.stop, terminal.rename, app.create, app.delete, app.rename
+	Action   protocol.Action // terminal.create, terminal.stop, terminal.rename, app.create, app.delete, app.rename, app.discover
 	OpKey    string
 	Request  []byte
 }
@@ -63,6 +63,9 @@ var (
 	opActions   = map[protocol.Action]bool{
 		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
 		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
+		// The owner's app discovery (ADR-0004 §4.4): read-only, minted
+		// under the same decision as app.create (MachineOperate).
+		protocol.ActAppDiscover: true,
 		// The owner's confirmation of a share (ADR-0010 §6.2): minted by
 		// the control plane itself after a fresh re-authentication, never
 		// from a document a page sent (live.grantShare).
@@ -182,9 +185,10 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 	if !opActions[req.Action] || len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes {
 		return Issued{}, ErrNotAllowed
 	}
-	// *.create targets this machine (§8.2); protocol checks the rest of
-	// the grammar.
-	if (req.Action == protocol.ActTerminalCreate || req.Action == protocol.ActAppCreate) && req.Resource != t.Machine.ID {
+	// *.create and app.discover target this machine (§8.2); protocol
+	// checks the rest of the grammar.
+	if (req.Action == protocol.ActTerminalCreate || req.Action == protocol.ActAppCreate ||
+		req.Action == protocol.ActAppDiscover) && req.Resource != t.Machine.ID {
 		return Issued{}, ErrNotAllowed
 	}
 	rqh := protocol.RequestHash(req.Request)

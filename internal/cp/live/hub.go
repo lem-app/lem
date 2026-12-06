@@ -262,6 +262,10 @@ type revoked struct {
 type op struct {
 	requestID, machineID, key, jti, sid string
 	seq                                 uint64
+	// sealed: the request was an app.discover, whose final result may
+	// carry a sealed answer to relay (ADR-0004 §4.4); any other op's
+	// result is relayed without one.
+	sealed bool
 	// wait, when set, takes the op's final result instead of the
 	// session's sockets: an operation the control plane sent itself
 	// (share.grant, grantShare). Buffered, one result.

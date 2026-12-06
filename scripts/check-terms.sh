@@ -44,6 +44,9 @@ ALLOWLIST="$(
   cat <<'EOF'
 # Other meanings of the word.
 internal/cp/auth/useragent.go	(User-Agent|AgentSummary)	the browser's User-Agent, summarised for the session list
+internal/engine/resources/internal/loopback/title.go	User-Agent	the HTTP header of app discovery's title request (ADR-0004 §4.4)
+internal/engine/resources/internal/loopback/discover_test.go	User-Agent	the HTTP header of app discovery's title request, checked byte for byte
+docs/adr/0004-engine-resources-execution-and-local-api.md	User-Agent	the HTTP header of app discovery's title request (§4.4)
 internal/cp/auth/auth.go	CreatedAgent: +AgentSummary\(r\.UserAgent\(\)\)	the sign-in's browser (User-Agent)
 internal/cp/auth/sessions.go	Agent: +sess\.CreatedAgent	the sign-in's browser in session.list
 internal/cp/cptest/cptest.go	a user agent	a browser, as HTTP calls it

@@ -46,7 +46,10 @@ const (
 // chooses 1 sends no share.grant, no policy.revoke grants and no guest
 // permit, and this engine then holds and admits no one but the owner
 // (the verifier refuses pv 2 without a share in the engine's own list).
-var supportedProto = []int{wire.Version, wire.VersionSharing}
+// 3 is app discovery (ADR-0004 §4.4): app.discover, whose answer goes back
+// sealed in operation.result; on a session below it the verifier refuses
+// app.discover.
+var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery}
 
 // healthySession is how long a session must stay up after hello_ack before
 // its end resets the reconnect backoff. Shorter sessions, and sessions
@@ -281,6 +284,8 @@ func (c *ctrl) handshake() error {
 		Anchors: set,
 		CPTime:  protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 		Sharing: ack.Proto >= wire.VersionSharing,
+		// app.discover only where operation.result may carry sealed.
+		Discovery: ack.Proto >= wire.VersionDiscovery,
 	}
 	return nil
 }
