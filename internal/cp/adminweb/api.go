@@ -329,8 +329,10 @@ func ms(t time.Time) adminview.Ms { return t.UnixMilli() }
 var (
 	idRE    = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
 	monthRE = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
-	emailRE = regexp.MustCompile(`^[^\s@]{1,64}@[^\s@]{1,255}$`)
-	verRE   = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
+	// emailPartRE is what the Users list's email search takes: a part of an
+	// address, printable and without spaces.
+	emailPartRE = regexp.MustCompile(`^[^\s\p{Cc}\p{Cf}]{1,320}$`)
+	verRE       = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
 )
 
 // behind reports an engine version strictly older than latest, both
@@ -695,7 +697,7 @@ func (h *Handler) users(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	if e := q.Get("email"); e != "" {
-		if !emailRE.MatchString(e) {
+		if !emailPartRE.MatchString(e) {
 			return nil, errBadRequest
 		}
 		uq.Email = store.NormalEmail(e)
