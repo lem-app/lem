@@ -21,7 +21,10 @@
  *
  *   D -> F  init     once; recompute the host from the IDs, else inert for good
  *           prepare  new certificate, report its fingerprint
- *           offer    the host's offer, already checked by D (HP, fp_H)
+ *           offer    the host's offer, already checked by D (HP, fp_H); a
+ *                    terminal's may say mode:"view" (ADR-0010 §7.2): the
+ *                    connection's permit only views, and the session says so
+ *                    (session.mode). An app frame given a mode connects not.
  *           ice      remote candidates, single m-line, <= 100 per cid
  *           close    end the connection
  *           copy     a terminal: the machine's program-copy decision (term.js)
@@ -33,6 +36,8 @@
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
  *           copy_supported  a terminal: its engine carries program copies
  *                    (the SYN reply said so); D shows the machine's setting
+ *           view_size  a view (term.js): the size it draws at, display only
+ *           stream_end a view: its stream was refused or ended, display only
  *
  * Every message is admitted by acceptFrameEvent (lem-wire.js): source is
  * exactly window.parent, origin exactly the configured dashboard origin, no
@@ -54,6 +59,11 @@ import { originHost } from './lem-label.js';
 import { FLAG_SYN, SWSP_VERSION, SwspChannel } from './connection.js';
 
 export const MAX_ICE_PER_CID = 100;
+
+/** A (schema-checked) offer's stream mode: 'view' only when it says so. */
+export function offerMode(msg) {
+    return msg !== null && typeof msg === 'object' && msg.mode === 'view' ? 'view' : 'control';
+}
 const HELLO_TIMEOUT_MS = 30000;
 
 const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy']);
@@ -66,7 +76,8 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy']);
  *   config     { cpOrigin, suffix, port, build } (lem-config.js)
  * hooks, all optional:
  *   onInit(init)            after a valid init (app: start the worker)
- *   onSession(session)      the data channel passed the handshake
+ *   onSession(session)      the data channel passed the handshake:
+ *                           { cid, swsp, mode: 'control' | 'view' }
  *   onStreamFrame(frame)    a frame on a stream other than 0
  *   onStreamReset(id, why)  the host reset a stream
  *   onSessionEnd()          the session's channel is gone
@@ -85,6 +96,7 @@ export class ResourceFrame {
         this.fpB = null;           // its fingerprint, 32 bytes
         this.pc = null;
         this.cid = null;
+        this.mode = 'control';     // this connection's: its offer's mode
         this.iceIn = 0;            // remote candidates taken for this cid
         this.iceOut = 0;           // local candidates posted for this cid
         this.remoteQueue = [];     // remote candidates before the remote description
@@ -224,6 +236,13 @@ export class ResourceFrame {
     // again here so the SDP this frame applies has exactly one fingerprint.
     async onOffer(msg) {
         if (this.cert === null || this.pc !== null) return;
+        // A view is a terminal's (the schema admits only "view"): an app
+        // frame told to view makes no connection at all.
+        const mode = offerMode(msg);
+        if (mode === 'view' && this.kind !== 'terminal') {
+            this.post({ v: 1, t: 'state', cid: msg.cid, s: 'failed' });
+            return;
+        }
         try {
             parseSdpFingerprint(msg.sdp);
         } catch (e) {
@@ -241,6 +260,7 @@ export class ResourceFrame {
         });
         this.pc = pc;
         this.cid = msg.cid;
+        this.mode = mode;
         this.relay = relay;
         this.iceIn = 0;
         this.iceOut = 0;
@@ -353,7 +373,7 @@ export class ResourceFrame {
     async opened(pc) {
         const path = await selectedPath(pc);
         if (pc !== this.pc) return;
-        this.session = { cid: this.cid, swsp: this.swsp };
+        this.session = { cid: this.cid, swsp: this.swsp, mode: this.mode };
         this.post(path ? { v: 1, t: 'state', cid: this.cid, s: 'open', path } : { v: 1, t: 'state', cid: this.cid, s: 'open' });
         if (this.hooks.onSession) this.hooks.onSession(this.session);
     }
@@ -366,6 +386,7 @@ export class ResourceFrame {
         const hadSession = this.session !== null;
         this.pc = null;
         this.cid = null;
+        this.mode = 'control';
         this.cert = null;              // never reused (ADR-0002 App. B)
         this.fpB = null;
         this.session = null;

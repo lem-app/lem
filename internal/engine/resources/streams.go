@@ -203,14 +203,14 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	// A view attachment: the bindings are checked again while it is open
 	// (views.go).
 	if mode == provider.AttachView {
-		m.addView(s)
+		m.addView(ref.ID, s)
 	}
 	go func() {
 		select {
 		case <-l.Done():
 		case <-s.Done():
 		}
-		m.removeView(s)
+		m.removeView(ref.ID, s)
 		m.removeCopySink(ref.ID, s)
 		_ = s.Close()
 		unregister()

@@ -112,9 +112,12 @@ type Manager struct {
 	closeWait time.Duration
 
 	// Program copy (copies.go): one watch per terminal with attachments.
-	cpMu     sync.Mutex
-	copies   map[string]*copyWatch
-	typists  map[string]int // guest "Can type" attachments: no watch while any
+	cpMu    sync.Mutex
+	copies  map[string]*copyWatch
+	typists map[string]int // guest "Can type" attachments: no watch while any
+	// resuming: the last typist detached; the watch starts when the timer
+	// fires (copyResumeDelay), not before.
+	resuming map[string]*time.Timer
 	cpClosed bool
 	cpWG     sync.WaitGroup
 
@@ -144,6 +147,15 @@ type Manager struct {
 	viewMu    sync.Mutex
 	views     map[*attach.Stream]struct{}
 	viewGuard bool
+	// viewTerms is each terminal's open view attachments, which follow
+	// its window's size while there are any (followViews, views.go).
+	viewTerms map[string]map[*attach.Stream]struct{}
+	// The guard and the followers run in viewWG; Close sets viewDone (no
+	// more start) and cancels viewCtx, then waits for them (stopViews).
+	viewDone   bool
+	viewWG     sync.WaitGroup
+	viewCtx    context.Context
+	viewCancel context.CancelFunc
 
 	// notes is each terminal's join lines: what was shown, what changed
 	// since (shares.go). Under noteMu; taken after attMu when both are.
@@ -165,6 +177,7 @@ type hooks struct {
 	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
 	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
 	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
+	noViewFollow     bool                  // a view attachment keeps the size it opened at (the control removed)
 	holdNotes        bool                  // no join line is scheduled: the test takes them (takeNoteLine)
 }
 
@@ -210,27 +223,32 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.maxResources == 0 {
 		cfg.maxResources = resource.MaxResources
 	}
+	viewCtx, viewCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		cfg:       cfg,
-		terminals: cfg.terminals,
-		apps:      cfg.apps,
-		active:    map[string]string{},
-		creating:  map[string]string{},
-		attached:  map[string]int{},
-		who:       map[string]map[uint64]presence{},
-		views:     map[*attach.Stream]struct{}{},
-		notes:     map[string]*noteQueue{},
-		streams:   map[string]map[*liveStream]struct{}{},
-		trans:     map[string]*http.Transport{},
-		gone:      map[string]bool{},
-		seenOpens: map[string]bool{},
-		copies:    map[string]*copyWatch{},
-		typists:   map[string]int{},
-		changes:   make(chan struct{}, 1),
-		kick:      make(chan struct{}, 1),
-		adopt:     cfg.Opened.Lost,
-		origins:   cfg.Origins,
-		closeWait: closeWait,
+		cfg:        cfg,
+		terminals:  cfg.terminals,
+		apps:       cfg.apps,
+		active:     map[string]string{},
+		creating:   map[string]string{},
+		attached:   map[string]int{},
+		who:        map[string]map[uint64]presence{},
+		views:      map[*attach.Stream]struct{}{},
+		viewTerms:  map[string]map[*attach.Stream]struct{}{},
+		viewCtx:    viewCtx,
+		viewCancel: viewCancel,
+		notes:      map[string]*noteQueue{},
+		streams:    map[string]map[*liveStream]struct{}{},
+		trans:      map[string]*http.Transport{},
+		gone:       map[string]bool{},
+		seenOpens:  map[string]bool{},
+		copies:     map[string]*copyWatch{},
+		typists:    map[string]int{},
+		resuming:   map[string]*time.Timer{},
+		changes:    make(chan struct{}, 1),
+		kick:       make(chan struct{}, 1),
+		adopt:      cfg.Opened.Lost,
+		origins:    cfg.Origins,
+		closeWait:  closeWait,
 	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
@@ -614,6 +632,7 @@ func (m *Manager) Close() {
 		go func() { defer wg.Done(); f() }()
 	}
 	wg.Wait()
+	m.stopViews()
 	m.closeCopies(m.closeWait)
 	// Bounded (owner's checks 2026-12-01, F8): an attach client that cannot
 	// be reaped must not keep a revoked engine from exiting. Every stream is
