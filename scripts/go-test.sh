@@ -56,8 +56,9 @@
 #   LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh
 #                                   # the tmux provider's and the engine's terminal and
 #                                   # sharing tests only, on that tmux release built from its
-#                                   # pinned tarball (docker/go.Dockerfile TMUX): the view
-#                                   # guard's copy-mode rewraps need a 3.7+ server
+#                                   # pinned tarball (docker/go.Dockerfile TMUX): 3.8 the
+#                                   # newest supported (the view guard's copy-mode rewraps
+#                                   # need a 3.7+ server), 3.2a the oldest (Ubuntu 22.04's)
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -72,7 +73,7 @@ cd "$REPO_ROOT"
 TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
 case "$TMUX_RELEASE" in
   "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
-  3.7a|3.8) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
+  3.2a|3.7a|3.8) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
   *) echo "LEM_GO_TEST_TMUX: no pinned tarball for tmux $TMUX_RELEASE (docker/go.Dockerfile)" >&2; exit 2 ;;
 esac
 NETWORK="lem-go-test-$$"

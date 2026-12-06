@@ -85,6 +85,12 @@ type AttachCommand struct {
 	// file to it, and the attachment ends; a raw one keeps the byte as
 	// input.
 	Raw bool
+	// HoldInput: input waits for the command's first output. tmux before
+	// 3.3 (3.2a, Ubuntu 22.04's) discards its terminal's unread input as
+	// it makes the terminal raw (tcflush TCIOFLUSH; 3.3 flushes output
+	// only), and draws only after that, so keys sent before then were
+	// lost.
+	HoldInput bool
 }
 
 // TerminalProvider is §4.1. One deliberate difference from the ADR text:

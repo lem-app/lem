@@ -94,9 +94,18 @@ type Stream struct {
 	// input is told of each input before it is written (SetInput), or nil.
 	// Never called for a view attachment: Write returns first.
 	input func(p []byte)
+	// imu orders input. holding: input waits for the client's first
+	// output (provider.AttachCommand.HoldInput), held what has waited.
+	imu     sync.Mutex
+	holding bool
+	held    []byte
 
 	closeOnce sync.Once
 }
+
+// HoldMax bounds the input held for a client that has not drawn yet
+// (HoldInput): past it, the input held so far is sent as it is.
+const HoldMax = 64 << 10
 
 // Open spawns the attach client in a PTY of cols x rows. acquire is the
 // handler's AcquireSlot; release is called once when the client exits.
@@ -135,7 +144,49 @@ func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 		h.Close()
 		return nil, &RefusedError{Msg: msg}
 	}
-	return &Stream{h: h, s: ms, view: view, cols: cols, rows: rows}, nil
+	st := &Stream{h: h, s: ms, view: view, cols: cols, rows: rows}
+	if cmd.HoldInput && !view {
+		st.holding = true
+		go func() {
+			select {
+			case <-ms.output:
+			case <-ms.done:
+			}
+			st.imu.Lock()
+			st.release()
+			st.imu.Unlock()
+		}()
+	}
+	return st, nil
+}
+
+// release sends the input held (HoldInput), and stops holding; once the
+// stream is closed, or the client has exited without output, it is
+// dropped. Under imu.
+func (st *Stream) release() {
+	if !st.holding {
+		return
+	}
+	held := st.held
+	st.holding, st.held = false, nil
+	select {
+	case <-st.s.output:
+		if !st.s.isClosed() {
+			st.send(held)
+		}
+	default:
+	}
+}
+
+// send writes p to the client's terminal. Under imu.
+func (st *Stream) send(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	frame := make([]byte, 1+len(p))
+	frame[0] = tagStdin
+	copy(frame[1:], p)
+	_ = st.h.OnDAT(st.s, frame)
 }
 
 // Size is the PTY's size: at open, and for a view attachment the last
@@ -203,7 +254,8 @@ func (st *Stream) followLoop() {
 // has exited and its output is drained, or after Close.
 func (st *Stream) Read(p []byte) (int, error) { return st.s.read(p) }
 
-// Write sends input to the terminal.
+// Write sends input to the terminal. With HoldInput, input before the
+// client's first output is held, then sent (at most HoldMax waits).
 func (st *Stream) Write(p []byte) (int, error) {
 	if st.s.isClosed() {
 		return 0, io.ErrClosedPipe
@@ -214,10 +266,23 @@ func (st *Stream) Write(p []byte) (int, error) {
 	if st.input != nil {
 		st.input(p)
 	}
-	frame := make([]byte, 1+len(p))
-	frame[0] = tagStdin
-	copy(frame[1:], p)
-	_ = st.h.OnDAT(st.s, frame)
+	st.imu.Lock()
+	defer st.imu.Unlock()
+	if st.holding {
+		select {
+		case <-st.s.output:
+			st.release()
+		default:
+			if len(st.held)+len(p) <= HoldMax {
+				st.held = append(st.held, p...)
+				return len(p), nil
+			}
+			// Too much to hold: send it as it is.
+			st.send(st.held)
+			st.holding, st.held = false, nil
+		}
+	}
+	st.send(p)
 	return len(p), nil
 }
 
@@ -358,6 +423,9 @@ type memStream struct {
 	synErr  *string
 	done    chan struct{}
 	once    sync.Once
+	// output is closed at the client's first output.
+	output     chan struct{}
+	outputOnce sync.Once
 
 	// vt follows what has been appended to buf (Copy's insertion point);
 	// held is a copy waiting for it to reach ground, since heldAt.
@@ -369,7 +437,7 @@ type memStream struct {
 var _ streamtype.Stream = (*memStream)(nil)
 
 func newMemStream() *memStream {
-	m := &memStream{done: make(chan struct{})}
+	m := &memStream{done: make(chan struct{}), output: make(chan struct{})}
 	m.cond = sync.NewCond(&m.mu)
 	return m
 }
@@ -400,6 +468,9 @@ func (m *memStream) WriteDAT(payload []byte) error {
 		return io.ErrClosedPipe
 	}
 	if payload[0] == tagStdout || payload[0] == tagStderr {
+		if len(payload) > 1 {
+			m.outputOnce.Do(func() { close(m.output) })
+		}
 		m.buf = append(m.buf, payload[1:]...)
 		m.vt.feed(payload[1:])
 		if m.held != nil && m.vt.ground() {

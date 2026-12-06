@@ -207,3 +207,47 @@ func TestSECURENoInputOnceCloseHasStarted(t *testing.T) {
 		t.Fatal("slot not released: the client is still running")
 	}
 }
+
+// HoldInput (tmux before 3.3, which discards its terminal's unread input
+// as it starts): input written before the client's first output waits for
+// it. The client here reads and discards its input for 0.3 s, as tmux
+// 3.2a's tcflush does, then prints, then records its input; the keys are
+// written at once. Without the hold they go to the discarding reader.
+// Without HoldInput, nothing waits: the same keys are discarded.
+func TestHoldInput(t *testing.T) {
+	for _, hold := range []bool{true, false} {
+		in := filepath.Join(t.TempDir(), "in")
+		var n atomic.Int32
+		cmd := provider.AttachCommand{
+			Argv: []string{"/bin/sh", "-c", `timeout --foreground 0.3 cat >/dev/null; printf READY; exec cat >"$0"`, in},
+			Env:  []string{"PATH=" + os.Getenv("PATH")}, Raw: true, HoldInput: hold,
+		}
+		s, err := Open(cmd, 80, 24, slot(&n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Write([]byte("abc")); err != nil {
+			t.Fatal(err)
+		}
+		readUntil(t, s, "READY")
+		if _, err := s.Write([]byte("d")); err != nil {
+			t.Fatal(err)
+		}
+		want := "abcd"
+		if !hold {
+			want = "d"
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		var got []byte
+		for time.Now().Before(deadline) {
+			if got, _ = os.ReadFile(in); string(got) == want {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if string(got) != want {
+			t.Errorf("hold %v: the client's input is %q, want %q", hold, got, want)
+		}
+		_ = s.Close()
+	}
+}

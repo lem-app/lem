@@ -988,7 +988,8 @@ readings, the code takes the stricter one; each is listed here.
      pinned tarball (`docker/go.Dockerfile`, `TMUX`) and runs the tmux provider's tests and the
      engine's terminal and sharing tests on it (`LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh`), so the
      rewraps and the copy-mode refusals run against a real server that needs them on every pull
-     request; the main job's Debian tmux is 3.3a.
+     request; the main job's Debian tmux is 3.3a. A `go (tmux 3.2a)` job beside it runs the same
+     tests on the oldest tmux supported (Ubuntu 22.04's) (*2026-12-05*).
 8. **Layer 3 is an allowlist**: on a view stream the host passes only tag 6 (history).
 9. **The join line** is `display-message` on each attached client but the engine's control-mode
    one, prefixed `Lem: `. Only guests are announced. A guest's display name is quoted and loses
