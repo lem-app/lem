@@ -126,7 +126,7 @@ ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 # --- Playwright: the browser suite and its browsers -----------------------------
 # The image bundles the browsers for exactly this Playwright version, so
 # @playwright/test in e2e/tests/package.json must match it.
-FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5 AS playwright
+FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
