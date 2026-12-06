@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,17 +33,19 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// keyCommand is the command list-keys shows for a binding.
+// keyCommand is the command list-keys shows for a binding. The whole
+// table is listed: tmux 3.7a prints nothing for list-keys -T table key.
 func keyCommand(t *testing.T, s *tmuxtest.Server, table, key string) string {
 	t.Helper()
-	out := s.Must(t, "list-keys", "-T", table, key)
-	f := strings.Fields(out)
-	for i := range f {
-		if f[i] == key && i > 0 && (f[i-1] == table) {
-			return strings.Join(f[i+1:], " ")
+	for _, l := range strings.Split(s.Must(t, "list-keys", "-T", table), "\n") {
+		f := strings.Fields(l)
+		for i := range f {
+			if f[i] == key && i > 0 && f[i-1] == table {
+				return strings.Join(f[i+1:], " ")
+			}
 		}
 	}
-	return out
+	return ""
 }
 
 // S-06 layer 2: before a view attachment the provider rebinds the default
@@ -130,6 +133,21 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	}
 	s.Must(t, "unbind-key", "-T", "lemviewer", "n")
 	s.Must(t, "set-option", "-u", "-t", "="+SessionName(id)+":", "key-table")
+	// From tmux 3.7 a read-only client may run copy-mode and send-keys: a
+	// binding of them the engine does not rebind (a table of the user's)
+	// is refused there, and harmless before.
+	s.Must(t, "bind-key", "-T", "lemtest", "x", "copy-mode")
+	s.Must(t, "bind-key", "-T", "lemtest", "y", "send-keys", "-X", "cancel")
+	_, err := p.Attach(context.Background(), id, provider.AttachView)
+	if p.viewerCopyMode(context.Background()) {
+		if resource.CodeOf(err) != resource.ErrUnavailable {
+			t.Errorf("SECURE: view attach with copy-mode bound in a table of the user's: %v", err)
+		}
+	} else if err != nil {
+		t.Errorf("view attach with copy-mode bound, on a tmux whose viewers cannot run it: %v", err)
+	}
+	s.Must(t, "unbind-key", "-T", "lemtest", "x")
+	s.Must(t, "unbind-key", "-T", "lemtest", "y")
 	// tmux's menus carry switch-client inside display-menu's argument,
 	// which a read-only client never runs: no refusal.
 	s.Must(t, "bind-key", "-n", "F2", "display-menu", "Next", "n", "switch-client -n")
@@ -141,15 +159,20 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 
 // The stock bindings of every tmux Lem supports pass viewerUnsafe: a hit
 // would make "Can view" unusable on that version. testdata/list-keys-*.txt
-// is list-keys of the distribution's tmux with units/tmux.conf loaded and
-// viewerKeys applied (testdata/list-keys.Dockerfile: 3.2a Ubuntu 22.04,
-// 3.3a Debian 12, 3.4 Ubuntu 24.04, 3.5a Debian 13). Each with one unsafe
-// binding added is refused. 3.2a quotes a menu's commands ("switch-client
-// -n") where 3.3a and later print { switch-client -n }; neither is bare,
-// and the only bare detach-client in any of them is prefix d's, alone.
+// is list-keys of tmux with units/tmux.conf loaded and viewerKeys applied
+// (testdata/list-keys.Dockerfile: 3.2a Ubuntu 22.04, 3.3a Debian 12, 3.4
+// Ubuntu 24.04, 3.5a Debian 13; 3.6a, 3.7a and 3.8 built from their release
+// tarballs). Each with one unsafe binding added is refused. 3.2a quotes a
+// menu's commands ("switch-client -n") where 3.3a and later print
+// { switch-client -n }; neither is bare, and the only bare detach-client in
+// any of them is prefix d's, alone. 3.6a and later click the status line
+// with switch-client -t =, 3.8 binds prefix g to switch-client -T move
+// (viewerHarmless). On 3.7a and 3.8 copy-mode and send-keys are read-only
+// commands (viewerCopyMode): there every binding refused for them is one
+// viewerCopyKeys rewraps, in one of viewerCopyTables, and nothing else is.
 func TestViewerUnsafeStockBindings(t *testing.T) {
 	files, err := filepath.Glob("testdata/list-keys-*.txt")
-	if err != nil || len(files) < 4 {
+	if err != nil || len(files) < 7 {
 		t.Fatalf("fixtures: %v %v", files, err)
 	}
 	for _, f := range files {
@@ -157,18 +180,196 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bad := viewerUnsafe(string(b)); bad != "" {
+		v := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "list-keys-"), ".txt")
+		copyMode := viewerCopyModeVersion("tmux " + v)
+		if want := v == "3.7a" || v == "3.8"; copyMode != want {
+			t.Errorf("%s: copy mode for read-only clients %v", v, copyMode)
+		}
+		if bad := viewerUnsafe(string(b), false); bad != "" {
 			t.Errorf("%s: a stock binding is refused: %q", f, bad)
+		}
+		// With copy mode: what is refused is only what viewerCopyKeys
+		// rebinds.
+		rest, wrapped := string(b), 0
+		for {
+			bad := viewerUnsafe(rest, copyMode)
+			if bad == "" {
+				break
+			}
+			fl := strings.Fields(bad)
+			if !copyMode || len(fl) < 5 || !slices.Contains(viewerCopyTables, fl[slices.Index(fl, "-T")+1]) {
+				t.Errorf("%s: a stock binding is refused: %q", f, bad)
+				break
+			}
+			words, _ := bareWords(strings.Join(fl[slices.Index(fl, "-T")+3:], " "))
+			if !slices.ContainsFunc(words, isCopyCommand) {
+				t.Errorf("%s: refused, and not rebound: %q", f, bad)
+				break
+			}
+			rest = strings.Replace(rest, bad+"\n", "", 1)
+			wrapped++
+		}
+		if copyMode && wrapped < 100 {
+			t.Errorf("%s: %d bindings to rebind, want copy mode's", f, wrapped)
 		}
 		for _, extra := range []string{
 			"bind-key    -T root         F12                  switch-client -n",
 			"bind-key    -T root         MouseDown3StatusLeft display-menu -T x -x M -y W Detach d detach-client -a",
 			"bind-key    -T my table     x                    detach-client -P",
+			"bind-key    -T root         MouseDown1Status     switch-client -t = -r",
+			"bind-key    -T prefix       g                    switch-client -T move -r",
+			"bind-key    -T x            g                    switch-client -T move",
 		} {
-			if viewerUnsafe(string(b)+extra+"\n") == "" {
+			if viewerUnsafe(string(b)+extra+"\n", copyMode) == "" {
 				t.Errorf("SECURE: %s with %q: not refused", f, extra)
 			}
 		}
+	}
+}
+
+// viewerCopyRebind wraps a binding that runs copy-mode or send-keys as a
+// command of its own, keeps its repeat flag, escapes a key that ends in ;
+// and leaves what it cannot pass back as it was printed.
+func TestViewerCopyRebind(t *testing.T) {
+	for line, want := range map[string][]string{
+		"0 [ copy-mode":                                     {"bind-key", "-T", "t", "[", "if-shell", "-F", "1", "copy-mode "},
+		"1 Up send-keys -X cursor-up":                       {"bind-key", "-r", "-T", "t", "Up", "if-shell", "-F", "1", "send-keys -X cursor-up"},
+		"0 ; send-keys -X jump-again":                       {"bind-key", "-T", "t", `\;`, "if-shell", "-F", "1", "send-keys -X jump-again"},
+		"0 M-; send -X jump-again":                          {"bind-key", "-T", "t", `M-\;`, "if-shell", "-F", "1", "send -X jump-again"},
+		`0 MouseDown1Pane select-pane -t = \; send-keys -M`: {"bind-key", "-T", "t", "MouseDown1Pane", "if-shell", "-F", "1", "select-pane -t = ; send-keys -M"},
+		`0 x send-keys "a \; b" \; copy-mode`:               nil, // a \; that may be quoted
+		"0 x send-keys \\;":                                 nil, // ends in ;
+		"0 x if-shell -F 1 { copy-mode }":                   nil, // nested: not the binding's
+		`0 x display-menu -T "send-keys" x`:                 nil,
+		"0 x select-pane":                                   nil,
+		"0 x":                                               nil,
+		"2 x copy-mode":                                     nil,
+		"":                                                  nil,
+	} {
+		got, ok := viewerCopyRebind("t", line)
+		if ok != (want != nil) || !slices.Equal(got, want) {
+			t.Errorf("%q: %q %v, want %q", line, got, ok, want)
+		}
+	}
+}
+
+// tableBindings is list-keys -T table, one line per binding, with its
+// words joined by one space.
+func tableBindings(t *testing.T, s *tmuxtest.Server, table string) []string {
+	t.Helper()
+	out, err := s.Run("list-keys", "-T", table)
+	if err != nil {
+		return nil
+	}
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(l); len(f) > 0 {
+			lines = append(lines, strings.Join(f, " "))
+		}
+	}
+	return lines
+}
+
+// On a tmux whose read-only clients may use copy mode (3.7 and later), a
+// view attachment first rebinds every default binding that runs copy-mode
+// or send-keys through if-shell -F 1: none is left that a viewer can run,
+// no key is added or lost, and for an ordinary client the keys do what
+// they did (copy mode in, scroll, out; a click selects a pane). Elsewhere
+// it changes nothing. Real tmux: run on 3.2a to 3.8 (the PR has the runs).
+func TestViewerCopyKeys(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	id := newID()
+	create(t, p, id)
+	sess := "=" + SessionName(id)
+	s.Must(t, viewerKeys...) // rebound on every tmux
+	before := map[string][]string{}
+	for _, table := range viewerCopyTables {
+		before[table] = tableBindings(t, s, table)
+	}
+	if _, err := p.Attach(context.Background(), id, provider.AttachView); err != nil {
+		t.Fatalf("view attach: %v", err)
+	}
+	copyMode := p.viewerCopyMode(context.Background())
+	t.Logf("%s: copy mode for read-only clients %v", strings.TrimSpace(s.Must(t, "display-message", "-p", "#{version}")), copyMode)
+	for _, table := range viewerCopyTables {
+		after := tableBindings(t, s, table)
+		if len(after) != len(before[table]) {
+			t.Errorf("%s: %d bindings, were %d", table, len(after), len(before[table]))
+		}
+		changed := 0
+		for i, l := range after {
+			if i < len(before[table]) && l != before[table][i] {
+				changed++
+				if !copyMode {
+					t.Errorf("%s rebound on a tmux without copy mode for viewers: %q", table, l)
+				}
+			}
+			if bad := viewerUnsafe(l, copyMode); bad != "" && !viewerHarmless[l] {
+				t.Errorf("SECURE: still runnable by a viewer: %q", l)
+			}
+		}
+		t.Logf("%s: %d of %d bindings rebound", table, changed, len(after))
+	}
+	if err := p.CheckViewers(context.Background()); err != nil {
+		t.Fatalf("CheckViewers after the rebinds: %v", err)
+	}
+	// A second view attachment rebinds nothing more.
+	again := map[string][]string{}
+	for _, table := range viewerCopyTables {
+		again[table] = tableBindings(t, s, table)
+	}
+	if _, err := p.Attach(context.Background(), id, provider.AttachView); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range viewerCopyTables {
+		if !slices.Equal(tableBindings(t, s, table), again[table]) {
+			t.Errorf("%s: a second view attachment changed it", table)
+		}
+	}
+
+	// The owner, an ordinary client: the rebound keys still work.
+	s.Must(t, "set-option", "-t", sess+":", "mouse", "on")
+	cmd := exec.Command(s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-t", sess)
+	cmd.Env = s.Env()
+	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = tty.Close() })
+	go func() { _, _ = io.Copy(io.Discard, tty) }()
+	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, SessionName(id)) == 1 }) {
+		t.Fatal("no owner client")
+	}
+	s.Must(t, "send-keys", "-t", sess+":", "seq 1 200", "Enter")
+	time.Sleep(500 * time.Millisecond)
+	mode := func() string {
+		return strings.TrimSpace(s.Must(t, "display-message", "-p", "-t", sess+":", "#{pane_in_mode} #{scroll_position}"))
+	}
+	press := func(k, want string) {
+		t.Helper()
+		_, _ = tty.Write([]byte(k))
+		if !tmuxtest.Eventually(3*time.Second, func() bool { return mode() == want }) {
+			t.Errorf("owner's %q: %q, want %q", k, mode(), want)
+		}
+	}
+	press("\x02[", "1 0")
+	press("\x1b[5~", "1 22") // PageUp (copy-mode table), a page of 22 rows
+	press("q", "0")
+	press("\x02\x1b[5~", "1 22") // prefix PageUp: copy-mode -u
+	press("q", "0")
+	// A click selects the pane under it (root MouseDown1Pane, select-pane
+	// -t = and send-keys -M, rebound on 3.7 and later).
+	s.Must(t, "split-window", "-h", "-d", "-t", sess+":")
+	active := func() string {
+		return strings.TrimSpace(s.Must(t, "display-message", "-p", "-t", sess+":", "#{pane_index}"))
+	}
+	if active() != "0" {
+		t.Fatalf("active pane %s", active())
+	}
+	_, _ = tty.Write([]byte("\x1b[<0;70;5M\x1b[<0;70;5m"))
+	if !tmuxtest.Eventually(3*time.Second, func() bool { return active() == "1" }) {
+		t.Errorf("owner's click on the right pane: pane %s active", active())
 	}
 }
 
@@ -216,8 +417,64 @@ func TestViewerUnsafe(t *testing.T) {
 		`not a binding`: true,
 		``:              false,
 	} {
-		if got := viewerUnsafe(line) != ""; got != bad {
+		if got := viewerUnsafe(line, false) != ""; got != bad {
 			t.Errorf("SECURE: %s: unsafe %v", line, got)
+		}
+	}
+	// copy-mode and send-keys are refused only where a read-only client
+	// may run them (tmux 3.7 and later), as a command of the binding.
+	for line, bad := range map[string]bool{
+		`bind-key    -T prefix       [                    copy-mode`:                                       true,
+		`bind-key    -T prefix       PPage                copy-mode -u`:                                    true,
+		`bind-key    -T copy-mode    q                    send-keys -X cancel`:                             true,
+		`bind-key -r -T copy-mode    k                    send -X cursor-up`:                               true,
+		`bind-key    -T root         MouseDown1Pane       select-pane -t = \; send-keys -M`:                true,
+		`bind-key    -T my table     x                    send-keys -X cancel`:                             true,
+		`bind-key    -T prefix       [                    if-shell -F 1 copy-mode`:                         true, // a bare word
+		`bind-key    -T prefix       [                    if-shell -F 1 "copy-mode "`:                      false,
+		`bind-key    -T copy-mode    Escape               if-shell -F 1 "send-keys -X cancel"`:             false,
+		`bind-key    -T copy-mode    q                    if-shell -F 1 { send-keys -X cancel }`:           false,
+		`bind-key    -T copy-mode    q                    if-shell -F 1 "send-keys -X cancel"`:             false,
+		`bind-key    -T root         WheelUpPane          if-shell -F 1 { send-keys -M } { copy-mode -e }`: false,
+	} {
+		if got := viewerUnsafe(line, true) != ""; got != bad {
+			t.Errorf("SECURE: %s: unsafe %v with copy mode", line, got)
+		}
+		if viewerUnsafe(line, false) != "" {
+			t.Errorf("%s: refused where copy mode is not the viewer's", line)
+		}
+	}
+	// The two default lines viewerHarmless passes, and only as they are.
+	for line, bad := range map[string]bool{
+		`bind-key    -T root         MouseDown1Status     switch-client -t =`:     false,
+		`bind-key    -T prefix       g                    switch-client -T move`:  false,
+		`bind-key    -T root         MouseDown1Status     switch-client -t = -r`:  true,
+		`bind-key    -T root         MouseDown1Status     switch-client -t "="`:   true,
+		`bind-key    -T root         MouseDown1Status     switch-client -n`:       true,
+		`bind-key    -T root         MouseDown3Status     switch-client -t =`:     true,
+		`bind-key    -T prefix       G                    switch-client -T move`:  true,
+		`bind-key    -T prefix       g                    switch-client -T other`: true,
+		`bind-key -r -T prefix       g                    switch-client -T move`:  true,
+		`bind-key    -T prefix       g                    switchc -T move`:        true,
+	} {
+		for _, copyMode := range []bool{false, true} {
+			if got := viewerUnsafe(line, copyMode) != ""; got != bad {
+				t.Errorf("SECURE: %s: unsafe %v", line, got)
+			}
+		}
+	}
+}
+
+// The versions whose read-only clients may use copy mode: 3.7 and later,
+// and any tmux whose version cannot be read.
+func TestViewerCopyModeVersion(t *testing.T) {
+	for v, want := range map[string]bool{
+		"tmux 3.2a": false, "tmux 3.5a": false, "tmux 3.6": false, "tmux 3.6b": false,
+		"tmux 3.7": true, "tmux 3.7a": true, "tmux 3.8": true, "tmux 4.0": true,
+		"tmux next-3.9": true, "tmux master": true, "": true,
+	} {
+		if got := viewerCopyModeVersion(v); got != want {
+			t.Errorf("%q: %v", v, got)
 		}
 	}
 }
