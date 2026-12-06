@@ -733,10 +733,10 @@ func TestJoinLinesShowEveryDeparture(t *testing.T) {
 	}
 }
 
-// The line's shape (review of #198, L1): departures first, at most
-// maxNamedDepartures named; every can-type join, ahead of the viewers;
-// notices; viewers while there is room; then the counts, departures
-// first. Nothing is dropped.
+// The line's shape: every can-type join first (a hidden one is the
+// dangerous direction: verification of #198); then departures, at most
+// maxNamedDepartures named (review of #198, L1); notices; viewers while
+// there is room; then the counts, departures first. Nothing is dropped.
 func TestNoteLine(t *testing.T) {
 	l := func(s string) noteItem { return noteItem{noteLeft, s + " left"} }
 	ty := func(s string) noteItem { return noteItem{noteTyping, s + " joined (can type)"} }
@@ -750,20 +750,39 @@ func TestNoteLine(t *testing.T) {
 		{[]noteItem{v("A"), v("B")}, "A joined (viewing), B joined (viewing)"},
 		{[]noteItem{v("A"), v("B"), v("C"), v("D"), v("E")}, "A joined (viewing), B joined (viewing), C joined (viewing), 2 more viewing"},
 		{[]noteItem{v("B"), v("C"), v("D"), l("A")}, "A left, B joined (viewing), C joined (viewing), 1 more viewing"},
+		{[]noteItem{l("A"), ty("T")}, "T joined (can type), A left"},
 		{[]noteItem{v("V"), ty("T")}, "T joined (can type), V joined (viewing)"},
 		{[]noteItem{ty("T"), paused, v("V")}, "T joined (can type), " + copyPausedText + ", V joined (viewing)"},
 		{[]noteItem{v("V"), ty("T"), paused, v("W")}, "T joined (can type), " + copyPausedText + ", V joined (viewing), 1 more viewing"},
 		// Many departures: two named, the rest counted, and a can-type
 		// join still shown (the line is cut at the client's width).
 		{[]noteItem{v("V"), l("A"), l("B"), ty("T"), l("C"), l("D"), l("E"), v("W")},
-			"A left, B left, T joined (can type), 3 more left, 2 more viewing"},
+			"T joined (can type), A left, B left, 3 more left, 2 more viewing"},
 		// Every can-type join is named, past the line's room.
 		{[]noteItem{ty("T1"), ty("T2"), ty("T3"), l("A"), ty("T4")},
-			"A left, T1 joined (can type), T2 joined (can type), T3 joined (can type), T4 joined (can type)"},
+			"T1 joined (can type), T2 joined (can type), T3 joined (can type), T4 joined (can type), A left"},
 	} {
 		if got := noteLine(tc.items); got != tc.want {
 			t.Errorf("noteLine(%v) =\n %q, want\n %q", tc.items, got, tc.want)
 		}
+	}
+}
+
+// Verification of #198: two grantees with 40-character names leave in
+// the window in which a third joins to type. tmux cuts the line at the
+// client's width, and on an 80-column client the departures took ~107
+// columns and pushed the can-type join off it. It is within the first 80
+// columns.
+func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
+	long := func(c string) string { return shownName(strings.Repeat(c, maxAnnounceName)) }
+	var items []noteItem
+	items = append(items, personItems(long("A"), viewing, gone, false)...)
+	items = append(items, personItems(long("B"), viewing, gone, false)...)
+	items = append(items, personItems(`"Carol"`, gone, typing, true)...)
+	line := "Lem: " + noteLine(items)
+	shown := string([]rune(line)[:min(80, len([]rune(line)))])
+	if !strings.Contains(shown, `"Carol" joined (can type)`) {
+		t.Fatalf("SECURE: the can-type join is past column 80 of %q", line)
 	}
 }
 
@@ -776,6 +795,7 @@ func TestPersonItems(t *testing.T) {
 		joinedT = `"Bob" joined (can type)`
 		nowV    = `"Bob" now viewing`
 		left    = `"Bob" left`
+		leftT   = `"Bob" left (could type)`
 	)
 	for _, tc := range []struct {
 		prev, cur level
@@ -783,9 +803,9 @@ func TestPersonItems(t *testing.T) {
 		want      string
 	}{
 		{gone, gone, false, left}, // came and went between two lines
-		{gone, gone, true, left},
+		{gone, gone, true, leftT}, // ... and could type meanwhile
 		{viewing, gone, false, left},
-		{viewing, gone, true, left},
+		{viewing, gone, true, leftT},
 		{typing, gone, false, left},
 		{typing, gone, true, left},
 		{gone, viewing, false, joinedV},
@@ -870,6 +890,8 @@ func TestJoinLinesOneGuestEveryOrder(t *testing.T) {
 			cur := lvl()
 			var want string
 			switch {
+			case cur == gone && sawType && shown != typing:
+				want = `"Bob" left (could type)`
 			case cur == gone:
 				want = `"Bob" left`
 			case cur == typing && shown != typing:
