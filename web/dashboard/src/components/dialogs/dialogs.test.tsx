@@ -13,9 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { discoverApps, type DiscoveredListener } from '@/api/discover';
 import { awaitInventory, runOperation } from '@/api/operations';
 import type { AppItem, InventoryItem, MachineSummary, OperationDoc, TerminalItem } from '@/api/types';
 import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
@@ -28,6 +29,13 @@ vi.mock('@/api/operations', async (importOriginal) => ({
   runOperation: vi.fn(),
   awaitInventory: vi.fn(async () => true),
 }));
+// app.discover's round trip is replaced too: by default the machine does
+// not do it (an older engine), and the dialog is as it was.
+vi.mock('@/api/discover', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/discover')>()),
+  discoverApps: vi.fn(async () => ({ kind: 'unsupported' })),
+}));
+const discovered = vi.mocked(discoverApps);
 const ran = vi.mocked(runOperation);
 const awaited = vi.mocked(awaitInventory);
 const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
@@ -83,6 +91,8 @@ function setup(
 
 beforeEach(() => {
   ran.mockReset();
+  discovered.mockReset();
+  discovered.mockResolvedValue({ kind: 'unsupported' });
   awaited.mockClear();
   history.replaceState(null, '', '/machines/m_b');
 });
@@ -349,6 +359,187 @@ describe('Connect an app', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
     expect(within(dialog).queryByRole('alert')).toBeNull();
     expect(docs()).toHaveLength(1);
+  });
+});
+
+describe('Connect an app: found on this machine (app.discover)', () => {
+  const VITE: DiscoveredListener = {
+    port: 5173,
+    addr: '::1',
+    foreign: false,
+    process: 'node',
+    title: 'Vite App',
+  };
+  const BARE: DiscoveredListener = { port: 8000, addr: '127.0.0.1', foreign: false, process: 'python3' };
+  const OLLAMA: DiscoveredListener = {
+    port: 11434,
+    addr: '127.0.0.1',
+    foreign: true,
+    uid: 998,
+    user: 'ollama',
+  };
+  const listed = (listeners: DiscoveredListener[]) =>
+    discovered.mockResolvedValue({ kind: 'listed', discovery: { v: 1, listeners, truncated: false } });
+
+  it('without app.discover the dialog is as before: no list, the port field', async () => {
+    setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    await waitFor(() =>
+      expect(discovered).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'm_b', expect.anything()),
+    );
+    await waitFor(() => expect(within(dialog).queryByText('Found on this machine')).toBeNull());
+    expect(within(dialog).getByLabelText('Loopback port')).toBeTruthy();
+    expect(within(dialog).queryByText(/page title/)).toBeNull();
+  });
+
+  it('a machine whose engine is known to be older is never asked', async () => {
+    setup({ kind: 'app', machineId: 'm_o' }, [machine('m_o', 'old', { engine_version: 'v0.1.7' })]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    await within(dialog).findByLabelText('Run on');
+    expect(within(dialog).queryByText('Found on this machine')).toBeNull();
+    expect(discovered).not.toHaveBeenCalled();
+  });
+
+  it('lists the ports; picking one fills the port and name, and app.create carries its address', async () => {
+    listed([OLLAMA, VITE, BARE]);
+    const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    const list = await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    const rows = within(list)
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    // The owner's own first, each by port, then other users'.
+    expect(rows).toEqual([
+      'Vite App · 5173 · node',
+      '8000 · python3',
+      '11434 · another user: ollamaasks first',
+    ]);
+    expect(
+      within(dialog).getByText(
+        'Lem sends one request to each of your own local servers to read its page title.',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(list).getByRole('button', { name: /Vite App/ }));
+    expect((within(dialog).getByLabelText('Loopback port') as HTMLInputElement).value).toBe('5173');
+    expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('Vite App');
+    expect(
+      within(list)
+        .getByRole('button', { name: /Vite App/ })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
+    await waitFor(() => expect(workspace.open).toHaveBeenCalled());
+    expect(docs()).toEqual([
+      expect.objectContaining({ kind: 'app.create', args: { label: 'Vite App', port: 5173, addr: '::1' } }),
+    ]);
+  });
+
+  it('a port typed over a pick is sent without the picked address', async () => {
+    listed([VITE]);
+    setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    const list = await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    fireEvent.click(within(list).getByRole('button', { name: /Vite App/ }));
+    fireEvent.change(within(dialog).getByLabelText('Loopback port'), { target: { value: '3000' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
+    await waitFor(() => expect(docs()).toHaveLength(1));
+    expect(docs()[0]).toMatchObject({ args: { label: 'Vite App', port: 3000 } });
+    expect(docs()[0]?.kind === 'app.create' && docs()[0]?.args).not.toHaveProperty('addr');
+  });
+
+  it('an empty list says so in one line; refresh asks again', async () => {
+    listed([]);
+    setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    expect(await within(dialog).findByText(/Nothing else is listening/)).toBeTruthy();
+    expect(discovered).toHaveBeenCalledTimes(1);
+    listed([BARE]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }));
+    expect(await within(dialog).findByRole('button', { name: '8000 · python3' })).toBeTruthy();
+    expect(discovered).toHaveBeenCalledTimes(2);
+  });
+
+  it("other users' ports come after the owner's own, whatever the order they arrive in", async () => {
+    const low: DiscoveredListener = { port: 1025, addr: '127.0.0.1', foreign: true, uid: 4242 };
+    discovered.mockResolvedValue({
+      kind: 'listed',
+      discovery: { v: 1, listeners: [low, OLLAMA, BARE, VITE], truncated: true },
+    });
+    setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    const list = await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual([
+      'Vite App · 5173 · node',
+      '8000 · python3',
+      '1025 · another user: UID 4242asks first',
+      '11434 · another user: ollamaasks first',
+    ]);
+    expect(within(dialog).getByText('Only 200 ports are shown, your own first.')).toBeTruthy();
+  });
+
+  it('asks once per open: typing, a re-render or focus never asks again; only Refresh does', async () => {
+    listed([VITE]);
+    const { store } = setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'web' } });
+    fireEvent.change(within(dialog).getByLabelText('Loopback port'), { target: { value: '3000' } });
+    await act(async () => {
+      await store.reload();
+    });
+    fireEvent.focus(window);
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.blur(within(dialog).getByLabelText('Name'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(discovered).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(discovered).toHaveBeenCalledTimes(2));
+  });
+
+  it('[secure] a title is shown as text: markup in it is never rendered', async () => {
+    const evil = '<img src=x onerror="window.pwned=1"><a href="https://evil.example">x</a>';
+    listed([{ port: 4000, addr: '127.0.0.1', foreign: false, title: evil }]);
+    setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    const list = await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    expect(list.textContent).toContain(evil);
+    expect(list.querySelector('img')).toBeNull();
+    expect(list.querySelector('a')).toBeNull();
+    expect(dialog.querySelector('[href*="evil.example"]')).toBeNull();
+  });
+
+  it("picking another user's port connects through the owner's approval, as typing it does", async () => {
+    listed([OLLAMA]);
+    setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
+    ran.mockResolvedValueOnce({
+      ok: false,
+      error: {
+        code: 'foreign_listener',
+        message: 'x',
+        retryable: false,
+        listener: { uid: 998, user: 'ollama' },
+      },
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
+    const list = await within(dialog).findByRole('list', { name: 'Found on this machine' });
+    fireEvent.click(within(list).getByRole('button', { name: /11434/ }));
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Ollama' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'another user, UID 998 (ollama)',
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect anyway' }));
+    await waitFor(() => expect(docs()).toHaveLength(2));
+    expect(docs()[0]).toMatchObject({ args: { label: 'Ollama', port: 11434, addr: '127.0.0.1' } });
+    expect(docs()[1]).toMatchObject({
+      args: { label: 'Ollama', port: 11434, addr: '127.0.0.1', listener_uid: 998 },
+    });
   });
 });
 

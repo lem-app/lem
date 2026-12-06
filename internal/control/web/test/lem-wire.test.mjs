@@ -18,7 +18,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FRAME_CONTRACT, acceptFrameEvent, iceCandidateInit, parseStrictJSON, validate, validateFrameMessage, WireError,
+    FRAME_CONTRACT, acceptFrameEvent, iceCandidateInit, parseStrictJSON, validate, validateFrameMessage, validateType, WireError,
 } from '../lem-wire.js';
 import { CHANNELS, computeWire, loadSchema, loadWireVectors } from './wire-vectors.mjs';
 
@@ -142,5 +142,21 @@ test('acceptFrameEvent checks source, origin and ports before the schema', () =>
 test('ICE candidates go to m-line 0', () => {
     assert.deepEqual(iceCandidateInit('candidate:1 1 udp 1 192.0.2.1 1 typ host'),
         { candidate: 'candidate:1 1 udp 1 192.0.2.1 1 typ host', sdpMid: '0', sdpMLineIndex: 0 });
+});
+
+test('validateType: app.discover\'s opened answer (app_discovery) as the Go side checks it', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const path = fileURLToPath(new URL('../../../../protocol/app-discover-v1-vectors.json', import.meta.url));
+    const vec = JSON.parse(readFileSync(path, 'utf8'));
+    for (const c of vec.cases) assert.equal(validateType(schema, 'app_discovery', JSON.parse(c.plaintext)), 'app_discovery', c.id);
+    const one = (l) => ({ v: 1, listeners: [{ port: 1, addr: '127.0.0.1', foreign: false, ...l }], truncated: false });
+    assert.equal(validateType(schema, 'app_discovery', one({ title: '<script>alert(1)</script>' })), 'app_discovery');
+    for (const bad of [
+        one({ title: 'a‮b' }), one({ title: 'a\u0007b' }), one({ title: 'x'.repeat(121) }), one({ cmdline: 'x' }),
+        one({ addr: '10.0.0.1' }), one({ process: 'café' }),
+        { v: 1, listeners: Array.from({ length: 201 }, () => one({}).listeners[0]), truncated: true },
+    ]) assert.throws(() => validateType(schema, 'app_discovery', bad), WireError);
+    assert.throws(() => validateType(schema, 'no_such_type', {}), WireError);
 });
 

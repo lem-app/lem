@@ -248,6 +248,13 @@ func (m *Machine) Sharing() *Machine {
 	return m
 }
 
+// Discovery makes m an engine that speaks app discovery's control version
+// (3), and so sharing's.
+func (m *Machine) Discovery() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery}
+	return m
+}
+
 // EnrollMachine enrolls a for b's user and returns the engine's state.
 func EnrollMachine(t testing.TB, b *Browser, a *Engine) *Machine {
 	c := Enroll(t, b, a, nil)

@@ -86,6 +86,32 @@ func readPcblist(initial int) ([]byte, error) {
 	return nil, fmt.Errorf("sysctl %s: more than %d bytes", pcblistName, pcblistMax)
 }
 
+// processName is app.discover's process name on darwin: the p_comm of
+// process pid, from the kern.proc.pid sysctl (an unprivileged read), only
+// when the process's real and effective UID are both uid, the engine's.
+// p_comm is the executable's name, at most 16 bytes; no arguments, path
+// or environment are read. ok is false when there is none.
+func processName(pid int32, uid uint32) (string, bool) {
+	if pid <= 0 {
+		return "", false
+	}
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
+	if err != nil || k == nil || k.Proc.P_pid != pid {
+		return "", false
+	}
+	if k.Eproc.Ucred.Uid != uid || k.Eproc.Pcred.P_ruid != uid {
+		return "", false
+	}
+	var b []byte
+	for _, c := range k.Proc.P_comm {
+		if c == 0 {
+			break
+		}
+		b = append(b, byte(c))
+	}
+	return cleanName(b)
+}
+
 // nameToMIB is sysctlnametomib(3): the magic OID 0.3 translates a name.
 func nameToMIB(name string) ([]int32, error) {
 	var buf [unix.CTL_MAXNAME + 2]int32

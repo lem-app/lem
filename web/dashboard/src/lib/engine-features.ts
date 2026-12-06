@@ -35,6 +35,11 @@ export const ENGINE_FEATURES = {
    * v0.1.6). An older engine refuses share.grant: the CP answers
    * engine_outdated when the owner gives access. */
   sharing: 'v0.1.7',
+  /** Connect an app's list of the ports the machine could serve: operation
+   * app.discover, on control version 3 (ADR-0004 §4.4). An older engine,
+   * or a session without version 3, is refused by the CP as
+   * engine_outdated, and the dialog shows the port field alone. */
+  appDiscovery: 'v0.1.8',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;

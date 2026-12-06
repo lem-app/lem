@@ -23,10 +23,15 @@
  * the port, the engine refuses and names it; the owner is asked, here, in a
  * second step, and a yes sends a new document naming that listener
  * (ADR-0004 §4.2).
+ *
+ * Above the port field, an engine that does app.discover lists the ports it
+ * could serve (FoundApps); picking one fills the field, and connecting it
+ * sends the address the engine reported with it. The field stays.
  */
 
 import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
+import type { DiscoveredListener } from '@/api/discover';
 import { appCreate, type ListenerApproval } from '@/api/operations';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -45,6 +50,7 @@ import { nameTaken, nameTooLong, namesOn } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
+import { FoundApps, suggestedName } from './FoundApps';
 import { RunOnField, RunOnUnavailable, useRunOn } from './run-on';
 import { useLive } from './use-live';
 
@@ -52,8 +58,11 @@ interface Approval {
   machine: MachineSummary;
   label: string;
   port: number;
+  addr?: Addr;
   listener: ListenerApproval;
 }
+
+type Addr = DiscoveredListener['addr'];
 
 /** The port as typed, or null when it is no port. */
 export function parsePort(s: string): number | null {
@@ -76,6 +85,8 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval | null>(null);
+  // The listed port picked, with the address the engine reported for it.
+  const [picked, setPicked] = useState<{ port: number; addr: Addr } | null>(null);
   const live = useLive();
   const machine = runOn.machine;
   const inv = useInventory();
@@ -83,17 +94,17 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
   // Not while it is connected: the list read with the new app has its name.
   const clash = busy || approval !== null ? null : (nameTooLong(label) ?? nameTaken('app', label, taken));
 
-  const connect = async (m: MachineSummary, name: string, p: number, uid?: number | 'none') => {
+  const connect = async (m: MachineSummary, name: string, p: number, uid?: number | 'none', addr?: Addr) => {
     setBusy(true);
     setError(null);
-    const out = await create(m.machine_id, appCreate(m.machine_id, name, p, uid));
+    const out = await create(m.machine_id, appCreate(m.machine_id, name, p, uid, addr));
     if (!live.current) return;
     setBusy(false);
     if (out.kind === 'created') {
       close();
       void openInWorkspace(workspace, m, out.item);
     } else if (out.kind === 'approval')
-      setApproval({ machine: m, label: name, port: p, listener: out.listener });
+      setApproval({ machine: m, label: name, port: p, addr, listener: out.listener });
     else setError(out.message);
   };
 
@@ -105,15 +116,22 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
       setError('The port must be a number from 1 to 65535.');
       return;
     }
-    void connect(machine, label.trim(), p);
+    void connect(machine, label.trim(), p, undefined, picked?.port === p ? picked.addr : undefined);
+  };
+
+  const pick = (l: DiscoveredListener) => {
+    setPort(String(l.port));
+    setPicked({ port: l.port, addr: l.addr });
+    setError(null);
+    if (label.trim() === '') setLabel(suggestedName(l));
   };
 
   const approve = () => {
     if (approval === null) return;
-    const { machine: m, label: name, port: p, listener } = approval;
+    const { machine: m, label: name, port: p, addr, listener } = approval;
     setApproval(null);
     // A new document with a new key (ADR-0004 §4.2).
-    void connect(m, name, p, listener === 'none' ? 'none' : listener.uid);
+    void connect(m, name, p, listener === 'none' ? 'none' : listener.uid, addr);
   };
 
   const ready = runOn.state === 'ok' && machine !== undefined;
@@ -141,6 +159,13 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
           ) : (
             <>
               <RunOnField runOn={runOn} disabled={busy} />
+              <FoundApps
+                key={machine.machine_id}
+                machine={machine}
+                picked={parsePort(port)}
+                disabled={busy}
+                onPick={pick}
+              />
               <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="app-name">Name</Label>

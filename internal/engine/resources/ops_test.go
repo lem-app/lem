@@ -103,7 +103,7 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true})
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true, Discovery: true})
 	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.cp}
 }
 
@@ -205,7 +205,7 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true})
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true, Discovery: true})
 	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now}
 }
 

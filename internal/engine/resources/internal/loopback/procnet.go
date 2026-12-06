@@ -38,6 +38,16 @@ type Socket struct {
 	// says so (inp_vflag 0x2 without 0x1); /proc/net/tcp6 does not show
 	// IPV6_V6ONLY, so a Linux row is always false.
 	V6Only bool
+	// Inode is the socket's inode, /proc/net/tcp*'s tenth field (0 when the
+	// row has none): app.discover matches it in /proc/<pid>/fd for a
+	// process name (discover.go), and a title is kept only if the port's
+	// row after the answer has a scanned inode (title.go). The guard does
+	// not read it.
+	Inode uint64
+	// PID and EPID are darwin's so_last_pid and so_e_pid (0 elsewhere):
+	// app.discover's process name and its own sockets. The guard does not
+	// read them.
+	PID, EPID int32
 }
 
 // ParseProcNet parses a /proc/net/tcp (v6=false) or tcp6 (v6=true) table.
@@ -73,7 +83,16 @@ func ParseProcNet(data []byte, v6 bool) ([]Socket, error) {
 		if err != nil {
 			return nil, fmt.Errorf("procnet: uid %q", f[7])
 		}
-		out = append(out, Socket{Addr: addr, Port: port, State: uint8(st), UID: uint32(uid)})
+		s := Socket{Addr: addr, Port: port, State: uint8(st), UID: uint32(uid)}
+		// The inode is read only for app.discover's process names: a row
+		// without one, or with one that does not parse, keeps 0 and the
+		// table is not refused for it (the guard never reads it).
+		if len(f) >= 10 {
+			if ino, err := strconv.ParseUint(f[9], 10, 64); err == nil {
+				s.Inode = ino
+			}
+		}
+		out = append(out, s)
 	}
 	return out, nil
 }
@@ -194,6 +213,13 @@ func dualStack(s Socket) bool {
 // one beside an IPv4 listener (review V1). On Linux the same check would
 // be only that lever: /proc/net/tcp6 cannot tell a v6-only [::] apart.
 func FindListener(t Tables, a netip.AddrPort) Listener {
+	l, _ := findListener(t, a)
+	return l
+}
+
+// findListener is FindListener, also returning the rows of the winning
+// level (app.discover reads their inode or PID; the guard does not).
+func findListener(t Tables, a netip.AddrPort) (Listener, []Socket) {
 	addr := a.Addr()
 	fam, wildcard := t.TCP, any4
 	if addr.Is6() {
@@ -210,6 +236,7 @@ func FindListener(t Tables, a netip.AddrPort) Listener {
 	}
 	for i, match := range levels {
 		var l Listener
+		var rows []Socket
 		for _, s := range tables[i] {
 			if s.State != stListen || s.Port != a.Port() || !match(s) {
 				continue
@@ -218,15 +245,16 @@ func FindListener(t Tables, a netip.AddrPort) Listener {
 				l.Ambiguous = true
 			}
 			l.Found, l.UID = true, s.UID
+			rows = append(rows, s)
 		}
 		if l.Found {
 			if t.Darwin && addr.Is4() && wildcardOther(t, a.Port(), l.UID) {
 				l.Ambiguous = true
 			}
-			return l
+			return l, rows
 		}
 	}
-	return Listener{}
+	return Listener{}, nil
 }
 
 // wildcardOther reports a LISTEN row on port at an IPv4 dial's wildcard

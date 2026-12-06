@@ -19,6 +19,8 @@
 //	                                   Ed25519, SDP grammar, fingerprints,
 //	                                   the browser's offer check
 //	protocol/permit-v1-vectors.json    §8 permits, accept and reject
+//	protocol/app-discover-v1-vectors.json
+//	                                   ADR-0004 §4.4 app.discover sealed answers
 //
 // It uses fixed test keys only, so its output is byte-for-byte
 // reproducible; main_test.go fails if the committed files differ from it.
@@ -87,7 +89,11 @@ func generate() (map[string][]byte, error) {
 		return nil, err
 	}
 	files := map[string][]byte{}
-	for name, v := range map[string]any{"identity-v1-vectors.json": id, "permit-v1-vectors.json": pv} {
+	dv, err := discoverVectorFile()
+	if err != nil {
+		return nil, err
+	}
+	for name, v := range map[string]any{"identity-v1-vectors.json": id, "permit-v1-vectors.json": pv, "app-discover-v1-vectors.json": dv} {
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)

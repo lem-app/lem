@@ -283,6 +283,9 @@ type OperationResult struct {
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
+	// Sealed is a succeeded app.discover's answer, sealed to the request's
+	// reply_key (protocol.SealDiscovery): from VersionDiscovery only.
+	Sealed string `json:"sealed,omitempty"`
 }
 
 type PolicyRevoke struct {
@@ -383,6 +386,9 @@ type BrowserOperationResult struct {
 	State     string   `json:"state"`
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
+	// Sealed is relayed as the engine sent it, on an app.discover's
+	// result only: the CP cannot read it.
+	Sealed string `json:"sealed,omitempty"`
 }
 
 // ---- HTTP bodies ----
@@ -1006,6 +1012,21 @@ type AppRename struct {
 	Kind   string     `json:"kind"`
 	Target Ref        `json:"target"`
 	Args   RenameArgs `json:"args"`
+}
+
+// AppDiscover is the app.discover operation document (ADR-0004 §4.4): the
+// owner asks which loopback ports the machine could serve now.
+type AppDiscover struct {
+	Key    string          `json:"key"`
+	Kind   string          `json:"kind"`
+	Target Ref             `json:"target"`
+	Args   AppDiscoverArgs `json:"args"`
+}
+
+// AppDiscoverArgs carries the key the answer is sealed to: an uncompressed
+// P-256 public key, base64url, made by the dashboard for this request.
+type AppDiscoverArgs struct {
+	ReplyKey string `json:"reply_key"`
 }
 
 // ShareGrant is the share.grant operation document (ADR-0010 §6.2).

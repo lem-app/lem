@@ -83,6 +83,10 @@ type Session struct {
 	// no share.grant and no lease under a share: sharing stays dark on
 	// the engine too, whatever a permit says.
 	Sharing bool
+	// Discovery is whether the session negotiated app discovery's control
+	// version (ADR-0004 §4.4): without it app.discover is refused, since
+	// operation.result could not carry its sealed answer.
+	Discovery bool
 }
 
 // PermitVerifier verifies permits on the host (§8.3) and holds the
@@ -498,6 +502,9 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	}
 	if c.Action == ActShareGrant && !sess.Sharing {
 		return Grant{}, "", reject(ReasonScope, "share.grant on a session that did not negotiate sharing")
+	}
+	if c.Action == ActAppDiscover && !sess.Discovery {
+		return Grant{}, "", reject(ReasonScope, "app.discover on a session that did not negotiate discovery")
 	}
 	exists := v.cfg.Resources
 	if v.cfg.Named != nil && (c.Action == ActTerminalRename || c.Action == ActAppRename) {
