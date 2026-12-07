@@ -213,7 +213,9 @@ func (m *Manager) programGate(via, id string) func(loopback.Tables, []loopback.S
 }
 
 // checkEvery bounds the program check at a guest's stream open: at most
-// once per this, per app.
+// once per this, per app and share, so one guest's requests never stand
+// in for another's check (a held guest of the app is checked on his own
+// clock, and served again once the pinned program is back).
 const checkEvery = time.Second
 
 // checkProgramNow is the program check at a guest's stream open, before
@@ -221,8 +223,8 @@ const checkEvery = time.Second
 // connection, and one whose pinned program is back is served again.
 //
 // It reads the system's TCP tables, so a guest's requests may not drive
-// it at their own rate: within checkEvery of the app's last check, the
-// last answer stands (a held grant is refused, another let through).
+// it at their own rate: within checkEvery of the share's last check on
+// the app, the last answer stands (a held grant is refused, another let through).
 // Every new upstream connection is still checked at its dial
 // (Guard.Program, on the tables the guard reads anyway, the resolve cached
 // per listening socket). The residual: for at most checkEvery, a request
@@ -231,7 +233,7 @@ const checkEvery = time.Second
 // closes it; it reaches another program only if the pinned process execs
 // in place keeping its connections, the owner's own doing.
 func (m *Manager) checkProgramNow(via, id string, g loopback.Guard) error {
-	if !m.checkDue(id) {
+	if !m.checkDue(id, via) {
 		if m.isHeld(via) {
 			return resource.AppChanged()
 		}
@@ -240,16 +242,23 @@ func (m *Manager) checkProgramNow(via, id string, g loopback.Guard) error {
 	return m.checkProgramTables(via, id, g)
 }
 
-// checkDue reports whether app id's program check is due at a stream
-// open, and if so records that it runs now.
-func (m *Manager) checkDue(id string) bool {
+// checkKey is one share's program checks on one app (checkDue).
+type checkKey struct{ app, via string }
+
+// checkDue reports whether the program check of share via on app id is
+// due at a stream open, and if so records that it runs now.
+func (m *Manager) checkDue(id, via string) bool {
 	now := m.cfg.Now()
+	k := checkKey{id, via}
+	if m.hooks.appRateKey {
+		k.via = ""
+	}
 	m.pinMu.Lock()
 	defer m.pinMu.Unlock()
-	if last, ok := m.checked[id]; ok && !now.Before(last) && now.Sub(last) < checkEvery && !m.hooks.everyCheck {
+	if last, ok := m.checked[k]; ok && !now.Before(last) && now.Sub(last) < checkEvery && !m.hooks.everyCheck {
 		return false
 	}
-	m.checked[id] = now
+	m.checked[k] = now
 	return true
 }
 
@@ -400,6 +409,11 @@ func (m *Manager) endRevokedGuests() {
 			delete(m.held, via)
 		}
 	}
+	for k := range m.checked {
+		if st.FindShare(k.via) < 0 {
+			delete(m.checked, k)
+		}
+	}
 	m.pinMu.Unlock()
 	// Outside the caller's locks (update runs under opMu): a stream's close
 	// may wait on its own I/O.
@@ -447,7 +461,11 @@ func (m *Manager) appGone(id string) {
 	delete(m.progs, id)
 	m.resolveMu.Unlock()
 	m.pinMu.Lock()
-	delete(m.checked, id)
+	for k := range m.checked {
+		if k.app == id {
+			delete(m.checked, k)
+		}
+	}
 	m.pinMu.Unlock()
 	if had {
 		m.bumpSeq()

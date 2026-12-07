@@ -61,8 +61,9 @@ import (
 //     worker of a prefork server last waited on the listener. The engine
 //     user's processes (kern.proc.uid) are walked in ascending PID order
 //     and each one's socket descriptors read (PROC_PIDLISTFDS,
-//     PROC_PIDFDSOCKETINFO): a LISTEN TCP socket of a row's family,
-//     address and port is that row's, and its first holder's executable
+//     PROC_PIDFDSOCKETINFO) until every row's socket is found: a socket
+//     whose soi_so and generation are a row's xso_so and inp_gencnt is that
+//     row's, and its first holder's executable
 //     path (PROC_PIDPATHINFO, which must be absolute), working directory
 //     (PROC_PIDVNODEPATHINFO) and arguments (kern.procargs2) are read,
 //     only for a process whose real and effective UID are the engine's and
@@ -93,32 +94,28 @@ type identity struct {
 // winning level (the sockets that would take the connection).
 func ListenerRows(t Tables, a netip.AddrPort) (Listener, []Socket) { return findListener(t, a) }
 
-// keyNonce makes a darwin key whose owner's start time cannot be read
-// unique, so that no cached resolve is ever taken for it.
+// keyNonce makes a darwin key of a row without a socket handle unique, so
+// that no cached resolve is ever taken for it.
 var keyNonce atomic.Uint64
 
 // SocketKey identifies the listening sockets of rows: on Linux their
-// inodes, on darwin (whose table has none) their so_last_pid and so_e_pid
-// with the start time of the process, so that a PID reused by another
-// process after a wrap is another key. While it is the same, so is the
-// program that a resolve found for it, so a caller resolves once per
-// listening socket, that is once per restart of the app, not per request.
-// On darwin so_last_pid moves among the processes that wait on the socket
-// (a prefork server's workers), so one listener has a few keys; the
-// caller keeps several per app.
+// inodes, on darwin (whose table has none) their socket handles (xso_so)
+// with their PCB generations (inp_gencnt, never reused, so a handle the
+// kernel hands to a new socket is another key). While it is the same, so
+// is the program that a resolve found for it, so a caller resolves once
+// per listening socket, that is once per restart of the app, not per
+// request. The darwin key is the socket's own, not so_last_pid, which
+// moves among the processes that wait on the socket (a prefork server's
+// workers) and would make one listener many keys.
 func SocketKey(t Tables, rows []Socket) string {
 	var ks []string
 	for _, s := range rows {
 		if t.Darwin {
-			p := s.PID
-			if p <= 0 {
-				p = s.EPID
+			k := strconv.FormatUint(s.Handle, 16) + "." + strconv.FormatUint(s.Gen, 10)
+			if s.Handle == 0 || s.Gen == 0 {
+				k = "?" + strconv.FormatUint(keyNonce.Add(1), 10)
 			}
-			start, ok := pidStart(p)
-			if !ok {
-				start = "?" + strconv.FormatUint(keyNonce.Add(1), 10)
-			}
-			ks = append(ks, strconv.Itoa(int(s.PID))+"/"+strconv.Itoa(int(s.EPID))+"/"+strconv.FormatUint(uint64(s.UID), 10)+"@"+start)
+			ks = append(ks, k+"/"+strconv.FormatUint(uint64(s.UID), 10))
 		} else {
 			ks = append(ks, strconv.FormatUint(s.Inode, 10)+"/"+strconv.FormatUint(uint64(s.UID), 10))
 		}
@@ -260,10 +257,13 @@ func procPrograms(root string, uid uint32, rows []Socket) ([]identity, error) {
 	return ids, nil
 }
 
-// readProcProgram reads <dir>/exe (without the " (deleted)" a replaced
-// binary's link shows, so rebuilding a running program does not change
-// it), <dir>/cwd and <dir>/cmdline, at most maxCmdline bytes. Each must be
-// read: an unreadable working directory fails closed.
+// readProcProgram reads <dir>/exe, <dir>/cwd and <dir>/cmdline, at most
+// maxCmdline bytes. Each must be read: an unreadable working directory
+// fails closed. Both links drop the " (deleted)" the kernel appends to a
+// path that no longer exists, the same way: a rebuilt binary, or a project
+// directory removed and checked out again, is the same running process,
+// and reads as the path it was started from. darwin has no such suffix:
+// it reports whatever path the vnode still has, and none fails closed.
 func readProcProgram(dir string) (identity, error) {
 	exe, err := os.Readlink(filepath.Join(dir, "exe"))
 	if err != nil {
@@ -274,6 +274,7 @@ func readProcProgram(dir string) (identity, error) {
 	if err != nil {
 		return identity{}, err
 	}
+	cwd = strings.TrimSuffix(cwd, " (deleted)")
 	f, err := os.Open(filepath.Join(dir, "cmdline"))
 	if err != nil {
 		return identity{}, err

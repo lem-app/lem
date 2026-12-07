@@ -39,7 +39,3 @@ func pidProgram(int32, uint32) (identity, error) {
 func socketHolders(uint32, []Socket) ([]int32, error) {
 	return nil, errors.New("no proc_info on this platform")
 }
-
-// pidStart is darwin's process start time by PID (SocketKey); elsewhere
-// there is none, and the key is never taken from a cache.
-func pidStart(int32) (string, bool) { return "", false }

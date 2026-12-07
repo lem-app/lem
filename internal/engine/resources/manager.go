@@ -178,13 +178,13 @@ type Manager struct {
 
 	// Sharing apps (appshare.go). appWho is each app's connections that
 	// have had a stream admitted (presence), under attMu. held is each held
-	// grant's app, and checked each app's last program check at a guest's
-	// stream open, under pinMu. progs is each app's last program resolve,
-	// under resolveMu, which also orders the resolves.
+	// grant's app, and checked each (app, share)'s last program check at a
+	// guest's stream open, under pinMu. progs is each app's recent program
+	// resolves, under resolveMu, which also orders the resolves.
 	appWho    map[string]map[lease]appUse
 	pinMu     sync.Mutex
 	held      map[string]string
-	checked   map[string]time.Time
+	checked   map[checkKey]time.Time
 	resolveMu sync.Mutex
 	progs     map[string][]progEntry
 
@@ -213,6 +213,7 @@ type hooks struct {
 	noProgramPin   bool   // guests are never checked against the program pin (the control removed)
 	noRevokeClose  bool   // a revoked share's open guest streams are left to the verifier (the control removed)
 	everyCheck     bool   // every guest stream open checks the program (the rate limit removed)
+	appRateKey     bool   // the stream-open check's rate limit is per app, not per share (the control removed)
 	onTables       func() // at each read of the tables for a program check (tests count them)
 }
 
@@ -287,7 +288,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		trans:      map[transKey]*http.Transport{},
 		appWho:     map[string]map[lease]appUse{},
 		held:       map[string]string{},
-		checked:    map[string]time.Time{},
+		checked:    map[checkKey]time.Time{},
 		progs:      map[string][]progEntry{},
 		gone:       map[string]bool{},
 		seenOpens:  map[string]bool{},

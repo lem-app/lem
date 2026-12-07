@@ -681,6 +681,54 @@ func TestAppGuestOnlyAtVersionFour(t *testing.T) {
 	}
 }
 
+// Review round 2, N2: the stream-open check's limit is per app and share,
+// so one guest's requests never stand in for another's check. Two held
+// guests of one app, the pinned program back: the first guest's request
+// checks and is served, and the second's, right after, is checked on its
+// own clock and served too. With one limit per app (the control removed),
+// the second is still refused "app changed".
+func TestAppProgramCheckRatePerShare(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		e := newEnv(t)
+		web := newPortApp(t)
+		id := e.createApp(web.port)
+		progs := e.fakePrograms(progA)
+		e.m.hooks.everyCheck = false
+		e.m.hooks.appRateKey = removed
+		for _, s := range []string{shrA, shrB} {
+			if o := e.grantApp(s, id, time.Hour, ""); o.State != resource.OpSucceeded {
+				t.Fatalf("share.grant %s: %+v %v", s, o, o.Error)
+			}
+		}
+		x := e.guestLease(guest, shrA, app(id), protocol.ActAppOpen)
+		y := e.guestLease(guest, shrB, app(id), protocol.ActAppOpen)
+		progs.set(progB)
+		web.restart()
+		for _, l := range []lease{x, y} {
+			_ = e.fetch(l, id, "/")
+		}
+		if e.held(shrA) != wire.HeldListenerChanged || e.held(shrB) != wire.HeldListenerChanged {
+			t.Fatalf("precondition: held %q %q", e.held(shrA), e.held(shrB))
+		}
+		time.Sleep(checkEvery + 100*time.Millisecond)
+		progs.set(progA)
+		web.restart()
+		if err := e.fetch(x, id, "/"); err != nil {
+			t.Fatalf("the first guest, the pinned program back: %v", err)
+		}
+		err := e.fetch(y, id, "/")
+		if removed {
+			if !resource.IsAppChanged(err) {
+				t.Fatalf("precondition: with one limit per app, the second guest: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("SECURE (availability): the second held guest, kept paused by the first's requests: %v", err)
+		}
+	}
+}
+
 // Presence on an app (ADR-0013 §9.1): one attached_by entry, mode use, per
 // connection with a stream admitted, the owner's included, until its
 // lease ends; each change bumps inventory_seq.

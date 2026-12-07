@@ -298,7 +298,7 @@ func TestProgramDigestReusePort(t *testing.T) {
 	if _, rows := ListenerRows(tb, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), m.port)); len(rows) != 2 {
 		t.Fatalf("precondition: %d listening sockets, want 2", len(rows))
 	}
-	dm, _, err := digestOf(t, m.port)
+	dm, km, err := digestOf(t, m.port)
 	if err != nil {
 		t.Fatalf("SECURE (availability): a prefork master holding every socket: %v", err)
 	}
@@ -311,8 +311,8 @@ func TestProgramDigestReusePort(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 	}
-	if d, _, err := digestOf(t, m.port); err != nil || d != dm {
-		t.Fatalf("after the worker's accepts: %v (same digest %v)", err, d == dm)
+	if d, k, err := digestOf(t, m.port); err != nil || d != dm || k != km {
+		t.Fatalf("after the worker's accepts: %v (same digest %v, key %q then %q)", err, d == dm, km, k)
 	}
 	if tb, _ := ReadTables("/proc"); tb.Darwin {
 		// What so_last_pid shows (the PR's darwin note): it follows the
@@ -324,26 +324,123 @@ func TestProgramDigestReusePort(t *testing.T) {
 	}
 }
 
-// Review S3-7: a darwin key carries its owner's start time, so a PID
-// reused after a wrap is another key; a PID whose start time cannot be read
-// never matches a cached resolve; a live process's key is stable.
-func TestSocketKeyDarwinStart(t *testing.T) {
+// Review round 2, N3: a darwin key is the listening socket's own handle
+// (xso_so) and generation (inp_gencnt). The processes that wait on the
+// socket (so_last_pid, which a prefork server's workers move) do not make
+// it another key; a handle the kernel hands to a new socket (another
+// generation) is another key; a row without a handle never matches a
+// cached resolve.
+func TestSocketKeyDarwinHandle(t *testing.T) {
 	tb := Tables{Darwin: true}
-	gone := []Socket{{PID: 1 << 30, UID: me, Port: 1}}
-	if SocketKey(tb, gone) == SocketKey(tb, gone) {
-		t.Fatal("SECURE: a darwin key without its process's start time matched itself")
+	a := []Socket{{Handle: 0xabc, Gen: 7, PID: 100, EPID: 100, UID: me, Port: 1}}
+	polled := []Socket{{Handle: 0xabc, Gen: 7, PID: 101, EPID: 100, UID: me, Port: 1}}
+	if SocketKey(tb, a) != SocketKey(tb, polled) {
+		t.Fatal("a worker's poll (so_last_pid) made the listening socket another key")
 	}
-	if runtime.GOOS == "darwin" {
-		self := []Socket{{PID: int32(os.Getpid()), UID: me, Port: 1}}
-		if k := SocketKey(tb, self); k != SocketKey(tb, self) || !strings.Contains(k, "@") || strings.Contains(k, "@?") {
-			t.Fatalf("a live process's key %q", k)
-		}
+	reused := []Socket{{Handle: 0xabc, Gen: 8, PID: 100, EPID: 100, UID: me, Port: 1}}
+	if SocketKey(tb, a) == SocketKey(tb, reused) {
+		t.Fatal("SECURE: a socket handle reused by a new socket kept the old socket's key")
+	}
+	none := []Socket{{PID: 100, EPID: 100, UID: me, Port: 1}}
+	if SocketKey(tb, none) == SocketKey(tb, none) {
+		t.Fatal("SECURE: a darwin row without a socket handle matched itself")
 	}
 }
 
-// The identity read for this process: its executable's absolute path, its
-// working directory and its arguments, as the system has them.
-func TestProgramOfSelf(t *testing.T) {
+// Review round 2, N3: darwin tells a row's socket by its handle and
+// generation, so rows naming a live socket's handle with another
+// generation (a handle the kernel reused) or another handle are not that
+// socket, and the resolve fails.
+func TestProgramDigestSocketHandle(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("socket handles are darwin's")
+	}
+	l := listen(t, "tcp4", "127.0.0.1:0")
+	tb, err := ReadTables("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rows := ListenerRows(tb, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l)))
+	if len(rows) != 1 || rows[0].Handle == 0 || rows[0].Gen == 0 {
+		t.Fatalf("precondition: rows %+v", rows)
+	}
+	if _, err := ProgramDigest(tb, "/proc", me, rows); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	gen := []Socket{rows[0]}
+	gen[0].Gen++
+	if _, err := ProgramDigest(tb, "/proc", me, gen); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("SECURE: a socket of another generation was the row's: %v", err)
+	}
+	other := []Socket{rows[0]}
+	other[0].Handle ^= 0x10
+	if _, err := ProgramDigest(tb, "/proc", me, other); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("SECURE: another socket handle resolved: %v", err)
+	}
+}
+
+// Review round 2, N4: an AF_INET6 socket bound to ::ffff:127.0.0.1 serves
+// 127.0.0.1 (darwin lists it in its IPv4 table, Linux in tcp6); its
+// program is told like any other's, here this test's own.
+func TestProgramDigestMappedListener(t *testing.T) {
+	fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	if err := unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Bind(fd, &unix.SockaddrInet6{Addr: netip.MustParseAddr("::ffff:127.0.0.1").As16()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Listen(fd, 8); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := unix.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := digestOf(t, uint16(sa.(*unix.SockaddrInet6).Port))
+	if err != nil {
+		t.Fatalf("SECURE (availability): a v4-mapped AF_INET6 listener: %v", err)
+	}
+	if d != programDigest(selfIdentity(t)) {
+		t.Fatal("a v4-mapped AF_INET6 listener resolved to another program than its holder")
+	}
+}
+
+// Review round 2: a program whose working directory was removed (a
+// project directory deleted while its server runs) is the same program on
+// Linux, which trims the " (deleted)" its cwd link gains, as for exe. On
+// darwin the vnode keeps its path or has none, and none fails closed:
+// either way never another program's digest.
+func TestProgramDigestDeletedWorkingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := startProgramWith(t, "runserver", 0, helperOpts{dir: dir})
+	before, _, err := digestOf(t, a.port)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := digestOf(t, a.port)
+	switch {
+	case err == nil && after == before:
+	case runtime.GOOS == "darwin" && errors.Is(err, ErrNoProgram):
+		t.Logf("darwin: a removed working directory fails closed: %v", err)
+	default:
+		t.Fatalf("the working directory removed: %v (same digest %v)", err, after == before)
+	}
+}
+
+// selfIdentity is this process's program as the system reads it.
+func selfIdentity(t *testing.T) identity {
+	t.Helper()
 	var id identity
 	var err error
 	if runtime.GOOS == "darwin" {
@@ -354,6 +451,13 @@ func TestProgramOfSelf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return id
+}
+
+// The identity read for this process: its executable's absolute path, its
+// working directory and its arguments, as the system has them.
+func TestProgramOfSelf(t *testing.T) {
+	id := selfIdentity(t)
 	exe, _ := filepath.EvalSymlinks(selfExe())
 	gotExe, _ := filepath.EvalSymlinks(id.exe)
 	wd, _ := os.Getwd()

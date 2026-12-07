@@ -22,7 +22,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"net/netip"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -146,23 +145,18 @@ const (
 	// struct socket_info: soi_stat (136), soi_so at 160, soi_pcb, soi_type,
 	// soi_protocol at 180, soi_family at 184, ..., soi_kind at 256, and
 	// soi_proto at 264: for SOCKINFO_TCP a struct tcp_sockinfo, whose
-	// struct in_sockinfo has insi_lport at +4, insi_vflag at +24,
-	// insi_laddr at +48 (16 bytes; IPv4 the last 4) and is followed by
+	// struct in_sockinfo has insi_gencnt at +8 and is followed by
 	// tcpsi_state at +80. The kernel writes the whole struct (816 bytes on
 	// current releases) and refuses a buffer that is too small.
 	socketFDInfoBuf = 2048
 	offSoiSo        = 160
 	offSoiProtocol  = 180
-	offSoiFamily    = 184
 	offSoiKind      = 256
-	offInsiLport    = 264 + 4
-	offInsiLaddr    = 264 + 48
+	offInsiGencnt   = 264 + 8
 	offTcpsiState   = 264 + 80
 	socketFDInfoMin = offTcpsiState + 4
 	sockinfoTCP     = 2 // SOCKINFO_TCP
 	tsiListen       = 1 // TSI_S_LISTEN
-	afInet          = 2
-	afInet6         = 30
 )
 
 // procInfoCall is proc_info(call, pid, flavor, arg, buf): the bytes the
@@ -188,19 +182,20 @@ func procInfo(pid int32, flavor int, buf []byte) (int, error) {
 // socketHolders is, for each listening socket of rows, the lowest-PID
 // process of uid that holds it (program.go), each PID once. The engine
 // user's processes are read in ascending PID order with discovery's bounds
-// (maxProcs, maxFDs); a socket is a row's when it is a LISTEN TCP socket
-// of the row's family, address and port, and the sockets found (told
-// apart by soi_so) must be exactly as many as rows, each held: anything
-// else, or a read that fails, is an error (fail closed).
+// (maxProcs, maxFDs). A descriptor is a row's socket when its soi_so is
+// the row's handle (xso_so) and its insi_gencnt the row's generation, so
+// a socket is matched by what it is, not by its address (an AF_INET6
+// socket bound to ::ffff:0.0.0.0 sits in the IPv4 table), and the walk
+// stops once every row's socket has its first holder: the order makes
+// that holder the lowest PID. A row without a handle, a socket not found,
+// or a read that fails is an error (fail closed).
 func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
-	type key struct {
-		v6   bool
-		addr netip.Addr
-		port uint16
-	}
-	want := map[key]int{}
+	want := map[uint64]uint64{} // handle -> generation
 	for _, s := range rows {
-		want[key{!s.Addr.Is4(), s.Addr, s.Port}]++
+		if s.Handle == 0 || s.Gen == 0 {
+			return nil, errors.New("a listening socket without a handle")
+		}
+		want[s.Handle] = s.Gen
 	}
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.uid", int(uid))
 	if err != nil {
@@ -216,12 +211,15 @@ func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
 		}
 	}
 	slices.Sort(pids)
-	holder := map[uint64]int32{} // soi_so -> its first holder
-	per := map[key]int{}         // sockets found per row key
+	found := map[uint64]bool{}
 	var holders []int32
 	budget := maxFDs
 	fb := make([]byte, socketFDInfoBuf)
+	ne := binary.NativeEndian
 	for _, pid := range pids {
+		if len(found) == len(want) {
+			break
+		}
 		n, err := procInfo(pid, procPIDListFDs, nil)
 		if err != nil || n <= 0 {
 			continue // gone, or no descriptors to read
@@ -235,13 +233,13 @@ func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
 			continue
 		}
 		hit := false
-		for i := 0; i+fdInfoSize <= n; i += fdInfoSize {
+		for i := 0; i+fdInfoSize <= n && len(found) < len(want); i += fdInfoSize {
 			budget--
 			if budget < 0 {
 				return nil, errors.New("past the scan's bounds")
 			}
-			fd := int32(binary.NativeEndian.Uint32(lb[i:]))
-			if binary.NativeEndian.Uint32(lb[i+4:]) != fdTypeSocket {
+			fd := int32(ne.Uint32(lb[i:]))
+			if ne.Uint32(lb[i+4:]) != fdTypeSocket {
 				continue
 			}
 			clear(fb)
@@ -249,44 +247,24 @@ func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
 			if err != nil || m < socketFDInfoMin {
 				continue // closed meanwhile
 			}
-			ne := binary.NativeEndian
-			if ne.Uint32(fb[offSoiKind:]) != sockinfoTCP || ne.Uint32(fb[offSoiProtocol:]) != ipprotoTCP ||
-				ne.Uint32(fb[offTcpsiState:]) != tsiListen {
-				continue
-			}
-			var k key
-			switch ne.Uint32(fb[offSoiFamily:]) {
-			case afInet:
-				k.addr = netip.AddrFrom4([4]byte(fb[offInsiLaddr+12 : offInsiLaddr+16]))
-			case afInet6:
-				k.v6, k.addr = true, netip.AddrFrom16([16]byte(fb[offInsiLaddr:offInsiLaddr+16]))
-			default:
-				continue
-			}
-			lp := uint16(ne.Uint32(fb[offInsiLport:]))
-			k.port = lp>>8 | lp<<8 // network order in the int's low half
-			if want[k] == 0 {
-				continue
-			}
 			so := ne.Uint64(fb[offSoiSo:])
-			if _, ok := holder[so]; ok {
+			gen, ok := want[so]
+			if !ok || found[so] {
 				continue
 			}
-			holder[so] = pid
-			per[k]++
+			if ne.Uint32(fb[offSoiKind:]) != sockinfoTCP || ne.Uint32(fb[offSoiProtocol:]) != ipprotoTCP ||
+				ne.Uint32(fb[offTcpsiState:]) != tsiListen || ne.Uint64(fb[offInsiGencnt:]) != gen {
+				continue // not the row's socket: a handle reused by another
+			}
+			found[so] = true
 			hit = true
 		}
 		if hit {
 			holders = append(holders, pid)
 		}
 	}
-	for k, n := range want {
-		if per[k] != n {
-			return nil, fmt.Errorf("%d of %d listening sockets on %v:%d held by the engine's user", per[k], n, k.addr, k.port)
-		}
-	}
-	if len(per) != len(want) {
-		return nil, errors.New("listening sockets beyond the table's")
+	if len(found) != len(want) {
+		return nil, fmt.Errorf("%d of %d listening sockets held by the engine's user", len(found), len(want))
 	}
 	return holders, nil
 }
@@ -315,15 +293,6 @@ func ownProcess(pid int32, uid uint32) (string, error) {
 
 func startOf(k *unix.KinfoProc) string {
 	return strconv.FormatInt(k.Proc.P_starttime.Sec, 10) + "." + strconv.Itoa(int(k.Proc.P_starttime.Usec))
-}
-
-// pidStart is the start time of process pid (SocketKey).
-func pidStart(pid int32) (string, bool) {
-	k, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
-	if err != nil || k == nil || k.Proc.P_pid != pid {
-		return "", false
-	}
-	return startOf(k), true
 }
 
 // pidProgram is the program of process pid on darwin (program.go): its

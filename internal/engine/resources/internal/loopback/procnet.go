@@ -48,6 +48,11 @@ type Socket struct {
 	// app.discover's process name and its own sockets. The guard does not
 	// read them.
 	PID, EPID int32
+	// Handle and Gen are darwin's xso_so (the kernel's obfuscated socket
+	// handle, the same value proc_info reports as soi_so) and inp_gencnt
+	// (the PCB's generation, never reused) (0 elsewhere): the program pin
+	// identifies a listening socket by them (program.go).
+	Handle, Gen uint64
 }
 
 // ParseProcNet parses a /proc/net/tcp (v6=false) or tcp6 (v6=true) table.
