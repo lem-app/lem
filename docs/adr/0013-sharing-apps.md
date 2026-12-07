@@ -338,6 +338,8 @@ permit can then use. Ending them (`sharing_off`) is not built.
   `Cookie` and accept 1 MB headers, and app cookies live in each worker's jar, so this floods
   nothing that matters [A, test SA-11]), and it may share a process with the guest's own app frames
   (Spectre-class reads, ADR-0003 §7). Listing `lemhost.app` removes both; open question Q4.
+  *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* with own tabs,
+  such cookies can evict a user's `__Host-lem_tab` cookies, and a listing turns own tabs for apps off.
 
 *Amended 2026-12-07 (#225, #228; reviews frame-domain-move-1 S2-2, S3-6, S3-7, item 7 and
 frame-domain-move-2 N1):*

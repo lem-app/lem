@@ -292,8 +292,8 @@ network; `X-Frame-Options` and `frame-ancestors` are rewritten for the one same-
 frame. Label hosts (`*.u.lem.gg`, later `lemhost.app`) keep this rule unchanged.
 
 *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* `a` hosts keep
-this rule; `r` hosts would serve Lem's tab shell to a top-level document, with an interstitial for
-navigations from other sites (ADR-0014 §3.2, §6).
+this rule; `r` hosts would serve Lem's tab shell to a top-level document, which shows any path but
+`/` on an interstitial before the app sees it (ADR-0014 §3.2, §6).
 
 ### 6.2 Attribution
 
@@ -850,8 +850,8 @@ adopted (implementation notes E1); if it is, only `"storage"`, never `"cookies"`
 app's `about:blank` popup (§7).
 
 *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* an app opened
-in its own tab keeps data in a partition `D` cannot frame; an open tab would clear it on sign-out, a
-closed one at its next load (ADR-0014 §8).
+in its own tab keeps data in a partition `D` cannot frame; the tab would clear it when it learns of
+the sign-out, open or at its next load (ADR-0014 §8).
 
 **A different user.** If `D` loads for a different user, entries recorded for any other `user_id`
 are cleared before the inventory renders.
