@@ -15,7 +15,19 @@
   or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
   Public License for more details.
 -->
-<html lang="en">
+<!--
+  The document never scrolls: every page is fixed to the viewport and
+  scrolls inside (AppShell's <main>, App's Viewport). The root is not a
+  scroller either: overflow hidden on html and body. Without it Safari on
+  iPadOS 26, its toolbar floating over the page, keeps a scroll range of
+  its own on the root (from the toolbar's insets, whatever the document's
+  height), so the whole page could be dragged up or down and stayed there;
+  overscroll-behavior only stops a bounce at the ends of a range. With
+  overflow hidden on the root, Safari (26.4 on) turns the user's scrolling
+  of it off, as the other browsers do. Here, not in index.css: the admin
+  pages share that and scroll as a document.
+-->
+<html lang="en" class="h-full overflow-hidden overscroll-none">
   <head>
     <meta charset="UTF-8" />
     <!--
@@ -53,7 +65,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/src/assets/brand/apple-touch-icon.png" />
     <title>Lem</title>
   </head>
-  <body>
+  <body class="h-full overflow-hidden overscroll-none">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -19,13 +19,18 @@
 // inside the page's own scroller. Run on Chromium and (by default) WebKit,
 // at a tablet's size and at a short one where the page cannot fit.
 //
-// Neither harness browser has Safari's toolbars: on iPadOS 26 Safari draws
-// its toolbar over the page and sized 100dvh past what it shows, which is
-// how the shell (100dvh, and a 100dvh sidebar over the bottom inset's
-// padding) left the page scrolling there. The shell no longer takes its
-// height from a viewport unit, and what this spec can see is the rule
-// itself: a page longer than the viewport scrolls inside, not the document.
-// How it sits under Safari's toolbar is for the device (the PR's checks).
+// Neither harness browser has Safari's toolbars. On iPadOS 26 Safari, its
+// toolbar floating over the page, the root kept a scroll range of its own
+// (from the toolbar's insets, whatever the document's height): the whole
+// shell could be dragged up or down and stayed there, a strip of page
+// background opening above or below it. A fixed shell and
+// overscroll-behavior (v0.1.8) did not stop that; a root that is no
+// scroller does (index.html: overflow hidden on html and body). What this
+// spec can do is stand in for that range: a strip that makes the document
+// taller than the viewport, then the user's own wheel and (Chromium) touch
+// drags over the sidebar, the header and the page, which must move neither
+// the document nor the shell. How it sits under Safari's toolbar is for
+// the device.
 
 import { expect, test, type Page } from '@playwright/test';
 import { D, go, signIn } from '../lib/rt.ts';
@@ -46,12 +51,14 @@ async function documentState(page: Page) {
       wider: se.scrollWidth > se.clientWidth,
       scrolled,
       overscroll: getComputedStyle(document.documentElement).overscrollBehaviorY,
+      // The root is no scroller (index.html): neither html nor body.
+      root: [getComputedStyle(document.documentElement).overflowY, getComputedStyle(document.body).overflowY],
     };
   });
 }
 
 async function expectStill(page: Page, what: string): Promise<void> {
-  await expect.poll(() => documentState(page), { message: what }).toEqual({ taller: false, wider: false, scrolled: 0, overscroll: 'none' });
+  await expect.poll(() => documentState(page), { message: what }).toEqual({ taller: false, wider: false, scrolled: 0, overscroll: 'none', root: ['hidden', 'hidden'] });
 }
 
 /** The sidebar spans the viewport's height, its Sign out wholly on screen. */
@@ -126,4 +133,76 @@ test('signed out: the sign-in page is the viewport, and scrolls inside when it d
   await page.setViewportSize({ width: 740, height: 340 });
   await expectStill(page, 'sign-in on a short page: the document does not scroll');
   await expectScrollsInside(page, 'sign-in on a short page: it scrolls inside');
+});
+
+/** Where the shell (the sidebar's box) sits, and how far the document has scrolled. */
+function shellState(page: Page) {
+  return page.evaluate(() => {
+    const shell = document.querySelector('aside')?.parentElement?.getBoundingClientRect();
+    return {
+      scrollY: Math.round(window.scrollY),
+      top: shell === undefined ? null : Math.round(shell.top),
+      bottomAtViewport: shell !== undefined && Math.abs(shell.bottom - innerHeight) < 1,
+    };
+  });
+}
+
+const STILL = { scrollY: 0, top: 0, bottomAtViewport: true };
+
+test('the root is no scroller: a wheel or a drag anywhere moves neither the document nor the shell', async ({ page, browserName }) => {
+  await page.setViewportSize(TABLET);
+  await signIn(page);
+  await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+  await go(page, '/');
+  await expect.poll(() => shellState(page)).toEqual(STILL);
+  // Safari's own range on the root, stood in for: the document 120px
+  // taller than the viewport.
+  await page.evaluate(() => {
+    const strip = document.createElement('div');
+    strip.id = 'stand-in';
+    strip.style.height = `${innerHeight + 120}px`;
+    document.body.append(strip);
+  });
+  const header = await page.locator('header').first().boundingBox();
+  const side = await page.getByRole('navigation', { name: 'Main' }).boundingBox();
+  const content = await page.locator('[data-page-scroll]').boundingBox();
+  if (header === null || side === null || content === null) throw new Error('no header, sidebar or page');
+  const spots = {
+    header: { x: header.x + header.width / 2, y: header.y + header.height / 2 },
+    sidebar: { x: side.x + side.width / 2, y: side.y + side.height - 20 },
+    // The home page fits: its scroller has nothing to scroll.
+    page: { x: content.x + content.width / 2, y: content.y + content.height / 2 },
+  };
+  for (const [where, at] of Object.entries(spots)) {
+    for (const dy of [300, -300]) {
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.wheel(0, dy);
+      await page.waitForTimeout(150);
+      expect(await shellState(page), `a wheel of ${dy} over the ${where}`).toEqual(STILL);
+    }
+  }
+  if (browserName === 'chromium') {
+    // Touch drags, both ways, as a finger on a tablet's page.
+    const cdp = await page.context().newCDPSession(page);
+    for (const [where, at] of Object.entries(spots)) {
+      for (const yDistance of [-200, 200]) {
+        await cdp.send('Input.synthesizeScrollGesture', { x: at.x, y: at.y, yDistance, gestureSourceType: 'touch', speed: 1200 });
+        await page.waitForTimeout(150);
+        expect(await shellState(page), `a touch drag of ${yDistance} on the ${where}`).toEqual(STILL);
+      }
+    }
+    await cdp.detach();
+  }
+  await page.evaluate(() => document.getElementById('stand-in')?.remove());
+  // What does not fit still scrolls inside, by the user's own wheel.
+  await page.setViewportSize(SHORT);
+  await go(page, '/settings');
+  const box = await page.locator('[data-page-scroll]').boundingBox();
+  if (box === null) throw new Error('no page scroller');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 300);
+  await expect
+    .poll(() => page.evaluate(() => document.querySelector<HTMLElement>('[data-page-scroll]')?.scrollTop ?? 0))
+    .toBeGreaterThan(0);
+  expect(await shellState(page)).toEqual(STILL);
 });
