@@ -16,10 +16,30 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
+
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/lem-app/lem/internal/cp/config"
 )
+
+// The private-section entries these tests stand on: real entries of the
+// list embedded in golang.org/x/net/publicsuffix, standing in for a listed
+// lemhost.app (ADR-0013 Q4). If a dependency bump moves one, the tests
+// below would prove nothing, so this fails first.
+var privateEntries = []string{"github.io", "netlify.app"}
+
+func TestPrivateEntriesAreListed(t *testing.T) {
+	for _, e := range privateEntries {
+		if ps, icann := publicsuffix.PublicSuffix(e); ps != e || icann {
+			t.Fatalf("%s: PublicSuffix = %q, icann %v; want itself, private section", e, ps, icann)
+		}
+	}
+	if ps, icann := publicsuffix.PublicSuffix("co.uk"); ps != "co.uk" || !icann {
+		t.Fatalf("co.uk: PublicSuffix = %q, icann %v; want itself, ICANN section", ps, icann)
+	}
+}
 
 // The site check (ADR-0013 §7.1): app sharing may be on only when the
 // resource frames are on another registrable domain than the dashboard.
@@ -65,7 +85,23 @@ func TestCrossSite(t *testing.T) {
 		{"https://lem", "u.lem", false},
 		{"https://lem", "frames.example.org", false},
 		{"https://app.example.org", "lan", false},
-		// A suffix or dashboard that is itself a public suffix.
+		// A suffix that is itself a private-section entry, as a listed
+		// lemhost.app would be: every label is its own site, so the frames
+		// are cross-site (the site is a label host's, not the suffix's).
+		{"https://app.lem.gg", "github.io", true},
+		{"https://app.lem.gg", "netlify.app", true},
+		// ... but a dashboard under that entry is cross-site only by the
+		// private section: a browser without the entry joins them.
+		{"https://lem.github.io", "github.io", false},
+		{"https://lem.netlify.app", "netlify.app", false},
+		// Two registrants of one private-section entry (a dynamic-DNS
+		// provider's, say): split by the whole list, joined by the ICANN
+		// section, so same-site (ADR-0013 §7.1: a browser with an older
+		// list, or after the entry is dropped, sees them same-site).
+		{"https://lem-alice.github.io", "frames-alice.github.io", false},
+		{"https://lem-alice.netlify.app", "frames-alice.netlify.app", false},
+		// A suffix or dashboard that is itself an ICANN public suffix, or
+		// a dashboard that is a private one.
 		{"https://app.example.org", "co.uk", false},
 		{"https://github.io", "frames.example.org", false},
 		// Not an https origin at all.
@@ -88,12 +124,36 @@ func TestAppSharing(t *testing.T) {
 	}{
 		{true, "lemhost.app", true},
 		{true, "u.lem.gg", false},
+		{true, "github.io", true}, // a listed suffix keeps it on
 		{false, "lemhost.app", false},
 		{false, "u.lem.gg", false},
 	} {
 		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, Sharing: config.Sharing{Enabled: c.sharing}}
 		if got := cfg.AppSharing(); got != c.want {
 			t.Errorf("SECURE: sharing %v, suffix %q: AppSharing() = %v, want %v", c.sharing, c.suffix, got, c.want)
+		}
+	}
+}
+
+// ADR-0003 §8.4, ADR-0013 Q4: an origin suffix that is itself a
+// private-section entry (the operator's own PSL listing) neither stops the
+// control plane from starting nor turns app sharing off; one of the ICANN
+// section (co.uk, com.au) is still refused.
+func TestListedSuffix(t *testing.T) {
+	plans := `"plans": {"free": {"shares": 25}}, "abuse_contact": "abuse@example.test", "sharing": {"enabled": true}, "signup"`
+	file := strings.Replace(strings.Replace(goodFile, `"signup"`, plans, 1), `"https://app.example.org"`, `"https://app.lem.gg"`, 1)
+	for _, e := range privateEntries {
+		c, err := withFile(nil, strings.Replace(file, `"u.example.org"`, `"`+e+`"`, 1))
+		if err != nil {
+			t.Fatalf("suffix %s: %v", e, err)
+		}
+		if !c.AppSharing() {
+			t.Fatalf("SECURE: suffix %s: a listed suffix turned app sharing off", e)
+		}
+	}
+	for _, e := range []string{"co.uk", "com.au"} {
+		if _, err := withFile(nil, strings.Replace(file, `"u.example.org"`, `"`+e+`"`, 1)); err == nil || !strings.Contains(err.Error(), "public suffix") {
+			t.Fatalf("SECURE: suffix %s (ICANN section) accepted: %v", e, err)
 		}
 	}
 }

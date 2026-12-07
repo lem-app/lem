@@ -45,7 +45,7 @@ import { chromium, firefox, webkit, type Browser, type BrowserContext, type Fram
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   CROSS_SITE, D, SUFFIX, connectApp, contentFrame, createTerminal, machineId, open, originOf, sessionCookie, signIn, siteOf, typeIn,
-  resourceFrame,
+  onSuffix, resourceFrame,
 } from '../lib/lem.ts';
 
 const LAYOUT = CROSS_SITE ? 'cross-site' : 'same-site';
@@ -116,7 +116,7 @@ function recordRequests(context: BrowserContext): Request[] {
   return all;
 }
 
-const onFrameHost = (r: Request) => new URL(r.url()).hostname.endsWith(`.${SUFFIX}`);
+const onFrameHost = (r: Request) => onSuffix(r.url());
 const onD = (r: Request) => new URL(r.url()).origin === D;
 async function cookieOf(r: Request): Promise<string> {
   return (await r.allHeaders())['cookie'] ?? '';
@@ -226,9 +226,20 @@ test(`B-6 (${LAYOUT}): the app's cookie jar and IndexedDB survive a browser rest
   }
 });
 
-test(`[secure] (${LAYOUT}): the dashboard's session cookie never reaches a frame host`, async ({ page, context }) => {
+// Same-site, the control is the session cookie's being host-only
+// (__Host-, no Domain): a Domain=lem.test session cookie would go to every
+// frame host. The planted cookie on the frames' site shows that this engine
+// reports the cookies of frame-host requests, so such a session cookie
+// would be seen. Cross-site, a cookie of D's host can never domain-match a
+// frame host whatever Lem does, so the test only documents the layout, and
+// is not a security check there.
+const PLANTED = 'lem_e2e_frame_site';
+test(`${CROSS_SITE ? '' : '[secure] '}(${LAYOUT}): the dashboard's session cookie never reaches a frame host`, async ({ page, context }) => {
   test.setTimeout(180_000);
   const reqs = recordRequests(context);
+  if (!CROSS_SITE) {
+    await context.addCookies([{ name: PLANTED, value: '1', domain: `.${siteOf(SUFFIX)}`, path: '/', secure: true, sameSite: 'Lax' }]);
+  }
   await signIn(page);
   expect(await sessionCookie(context), 'precondition: a session').not.toBe('');
   const a = await machineId(page, 'a');
@@ -246,9 +257,13 @@ test(`[secure] (${LAYOUT}): the dashboard's session cookie never reaches a frame
   expect((await Promise.all(dReqs.map(cookieOf))).some((c) => c.includes(`${SESSION}=`)), 'precondition: the headers show cookies').toBe(true);
   const frameReqs = reqs.filter(onFrameHost);
   expect(frameReqs.length, 'precondition: requests to frame hosts').toBeGreaterThan(0);
-  for (const r of frameReqs) {
-    expect(await cookieOf(r), `${SECURE} ${r.url()} carried the dashboard's session`).not.toContain(SESSION);
+  const frameCookies = await Promise.all(frameReqs.map(cookieOf));
+  if (!CROSS_SITE) {
+    expect(frameCookies.some((c) => c.includes(`${PLANTED}=1`)), "precondition: a frame host's request shows a cookie of the frames' site").toBe(true);
   }
+  frameReqs.forEach((r, i) => {
+    expect(frameCookies[i], `${CROSS_SITE ? '' : `${SECURE} `}${r.url()} carried the dashboard's session`).not.toContain(`${SESSION}=`);
+  });
 });
 
 test(`[secure] (${LAYOUT}): app script's request to the dashboard ${CROSS_SITE ? 'carries no' : 'carries the'} session cookie`, async ({ page, context }) => {

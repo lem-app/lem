@@ -90,11 +90,14 @@ export default defineConfig({
       },
     },
     { name: 'webkit', testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
-    // The samesite lane (scripts/e2e.sh): the frames' site checks against a
-    // control plane whose frames are same-site with the dashboard
-    // (control-samesite.json, the self-host minimum): terminals and the
-    // owner's own apps still work there, and its residuals are as stated.
-    { name: 'samesite', testMatch: /frame-site\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
+    // The samesite lane (scripts/e2e.sh): against a control plane whose
+    // frames are same-site with the dashboard (control-samesite.json:
+    // production's layout until the frames' move, and the self-host
+    // minimum): the frames' site checks (terminals and the owner's own apps
+    // still work, the residuals are as stated), and the storage and framing
+    // (hostile) and sign-out clearing (signout) suites, whose storage paths
+    // differ by layout.
+    { name: 'samesite', testMatch: /(frame-site|hostile|signout)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });

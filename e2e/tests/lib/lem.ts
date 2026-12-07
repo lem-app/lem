@@ -28,6 +28,14 @@ export const D = 'https://app.lem.test';
  * hosted service's lemhost.app), or u.lem.test, the same-site self-host
  * layout (the samesite lane). */
 export const SUFFIX = process.env.LEM_E2E_SUFFIX ?? 'lemhost.test';
+/** Whether url is on a frame host (a name under SUFFIX), whatever its port. */
+export function onSuffix(url: string): boolean {
+  try {
+    return new URL(url).hostname.endsWith(`.${SUFFIX}`);
+  } catch {
+    return false;
+  }
+}
 /** A host's registrable domain under the harness's unlisted TLDs (.test):
  * its last two labels, as browsers and the public suffix list's default
  * rule take it. */

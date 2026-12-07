@@ -265,9 +265,12 @@ func TestDNSCNAME(t *testing.T) {
 	if len(m.Answers) != 2 || m.Answers[1].Body.(*dnsmessage.TXTResource).TXT[0] != "tok" {
 		t.Fatalf("TXT through the CNAME: %+v", m)
 	}
-	// The API writes its own zone only, never the static one.
+	// The fake's own behaviour, not a production control: the policy under
+	// test no longer names the frames' challenge name, so the fake refuses
+	// it (in production what keeps lego's key off the frames' zone is the
+	// policy's resource, the dashboard's zone alone).
 	if got := change(t, srv, "AKIATEST", "UPSERT", "_acme-challenge.lemhost.test.", "TXT"); got == 200 {
-		t.Fatalf("SECURE: the API wrote the frames' zone")
+		t.Fatalf("the fake let the key write a name its policy does not list")
 	}
 }
 

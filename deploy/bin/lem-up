@@ -51,7 +51,7 @@ if [ "$LEM_ROLE" = cp ]; then
   # frames a certificate that does not name them. Before anything is
   # rendered or restarted: what runs keeps running as it was.
   miss="$(lem_cert_missing "$pem")" ||
-    lem_die "the certificate does not cover $miss (LEM_APP_HOST or LEM_ORIGIN_SUFFIX changed since it was issued): run deploy/bin/lem-renew, then lem-up again; nothing changed"
+    lem_die "the certificate $miss (LEM_APP_HOST or LEM_ORIGIN_SUFFIX changed since it was issued?): run deploy/bin/lem-renew --move, then lem-up again; nothing changed"
   # The admin dashboard's socket directory, before lem-control starts: the
   # bind mount needs it, and /run is empty after a boot (ADR-0012 §2.1).
   lem_admin_dir

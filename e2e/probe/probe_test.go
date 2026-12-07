@@ -177,7 +177,10 @@ func TestSignIn(t *testing.T) {
 	}
 	// ADR-0013 §7.1: app_sharing only with sharing on and the frames on
 	// another registrable domain than the dashboard (the harness's names
-	// are under unlisted TLDs, so a site is a name's last two labels).
+	// are under unlisted TLDs, so a site is a name's last two labels). The
+	// samesite lane (sharing on, frames under u.lem.test) is where this
+	// fails without the site check; the cross-site lanes, where it fails
+	// without sharing's own check.
 	site := func(h string) string {
 		l := strings.Split(h, ".")
 		return strings.Join(l[max(0, len(l)-2):], ".")

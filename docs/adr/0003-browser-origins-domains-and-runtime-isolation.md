@@ -658,6 +658,9 @@ B-6 and B-8 measurement below still gates the move (ADR-0006 §5.3), and the mov
 *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**. The harness automates B-4, B-6 (reload and browser restart) and B-8 where a browser can be
 put in the mode (Chromium with third-party cookies blocked, Firefox Strict) on Chromium, Firefox and
 WebKit (`e2e/tests/specs/frame-site.spec.ts`); iOS, private windows and Brave stay by hand.
+The move's residual: sign-out (§9.4) cannot clear what the old-suffix origins kept, app session
+jars included, because nothing serves those hosts after the move to load `/__bb/clear` from
+([`frame-domain.md`](../operations/frame-domain.md), "What users notice").
 
 **Gains:**
 
@@ -699,6 +702,16 @@ each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox
 - **Startup refuses:**
   - a suffix that is itself a public suffix;
   - a dashboard host that matches the label regex.
+- *Amended 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1, review frame-domain-move-1
+  S2-2):* "a public suffix" means one of the list's ICANN section (`co.uk`), which no operator
+  owns. A suffix that is a private-section entry, as the operator's own listing of `lemhost.app`
+  (ADR-0013 Q4) would be, is accepted: a listing puts every label on a site of its own, which is
+  more separation, not less. The site check that gates app sharing (ADR-0013 §7.1) takes a label
+  host's registrable domain, not the suffix's, so a listing leaves sharing on; and it says
+  cross-site only if the dashboard's and the label's registrable domains differ under the whole
+  list *and* under its ICANN section alone, so a browser whose list lacks a private-section entry
+  can never see same-site what the control plane counts as cross-site. Pinned by
+  `internal/cp/config/site_test.go` with real private-section entries.
 - **Delivery to the browser.** The values are spliced into the served runtime, as upstream stamps
   `BUILD` [V `label.go:140-143`]. The runtime reads constants, never `location`'s first dot.
 

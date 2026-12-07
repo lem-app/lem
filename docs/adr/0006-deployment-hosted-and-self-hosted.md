@@ -440,8 +440,10 @@ addresses); the relayed media and data are DTLS, end to end.*
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §7.4, §14 item 3):* decided: **`lemhost.app`**, already owned. §5.3's measurement still decides when frames move, and the move gates app sharing (ADR-0010 phase 1b). Publications go on a different domain, `lemhosted.app`, never on this one ([ADR-0011](0011-publishing-apps.md) §7.1).
 
 *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**. The bundle issues one certificate for both domains, the frames' `_acme-challenge` a
-CNAME into the dashboard's zone (`LEM_ORIGIN_ACME_CNAME`), so lego's key never writes the frames'
-zone.
+CNAME into the dashboard's zone (`LEM_ORIGIN_ACME_CNAME`, a name of the shape `<label>.acme.<zone>`
+kept for it), so lego's key never writes the frames' zone. While `lem.env`'s names differ from those
+the running nginx serves, `lem-renew` issues nothing unless run by hand with `--move`, and it
+reloads nginx only onto a certificate that covers the names nginx serves.
 
 ### 5.1 What it buys
 

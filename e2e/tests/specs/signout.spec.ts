@@ -20,7 +20,7 @@
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
-  D, SUFFIX, asPage, contentFrame, createTerminal, log, machineId, me, open, originOf, plant, probe, connectApp, resourceFrame, signIn,
+  D, asPage, contentFrame, createTerminal, log, machineId, me, onSuffix, open, originOf, plant, probe, connectApp, resourceFrame, signIn,
   expectProbeSees, holdSignaling, permitRequests, probeOrigin, storageOf, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -41,7 +41,7 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   await expect.poll(() => log('b-engine.log').slice(before), { timeout: 10_000, message: `${SECURE} the attachment outlived sign-out` }).toMatch(
     /Shell exited/,
   );
-  expect(page.frames().filter((f) => f.url().includes(`.${SUFFIX}/`)), SECURE).toEqual([]);
+  expect(page.frames().filter((f) => onSuffix(f.url())), SECURE).toEqual([]);
   console.log(`host closed the connection within ${Date.now() - start} ms of sign-out`);
   expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
 });
@@ -103,7 +103,7 @@ async function twoTabs(context: import('@playwright/test').BrowserContext, tag: 
 async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
   await t1.getByRole('button', { name: 'Sign out' }).click();
   await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
-  expect(t2.frames().filter((f) => f.url().includes(`.${SUFFIX}/`)), `${SECURE} T2 kept its frames`).toEqual([]);
+  expect(t2.frames().filter((f) => onSuffix(f.url())), `${SECURE} T2 kept its frames`).toEqual([]);
   await expect(t1.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
 }
 

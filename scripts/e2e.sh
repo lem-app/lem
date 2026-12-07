@@ -27,9 +27,11 @@
 #   allowance: the relay allowance's suite (TestRelayAllowance*) against a
 #             control plane with a 50 MB allowance
 #             (E2E_CONTROL_CONFIG=control-allowance.json), egress
-#   samesite: enroll, browsers (frame-site.spec.ts on Chromium) against a
-#             control plane whose frames are same-site with the dashboard
-#             (control-samesite.json, u.lem.test), egress
+#   samesite: enroll, browsers (frame-site, hostile and signout on
+#             Chromium), the protocol suite, egress, against a control plane
+#             whose frames are same-site with the dashboard
+#             (control-samesite.json, u.lem.test: production's layout until
+#             the frames' move, and the self-host minimum)
 # Every other lane's frames are under lemhost.test, another registrable
 # domain than the dashboard's app.lem.test (ADR-0013 §7.1).
 # E2E_LANES picks lanes ("chromium probe", say).
@@ -287,7 +289,7 @@ run_lanes() {
       chromium) phases="enroll browsers revoke egress" ;;
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
-      samesite) phases="enroll browsers egress" ;;
+      samesite) phases="enroll browsers probe egress" ;;
       *) echo "e2e: unknown lane $l" >&2; return 1 ;;
     esac
     # The allowance lane: its own control configuration and probe tests.

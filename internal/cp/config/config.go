@@ -359,12 +359,17 @@ func (c *Config) PublicHost() string {
 }
 
 // FramesCrossSite reports whether the resource frames (labels under
-// OriginSuffix) are on another site than the dashboard (PublicOrigin):
-// whether the registrable domains, by the public suffix list embedded in
-// golang.org/x/net/publicsuffix, differ (ADR-0013 §7.1, ADR-0003 §8.2).
-// It fails closed: anything it cannot place on a registrable domain, an
-// IP-literal dashboard, localhost (or a name under it), a single label, a
-// host that is itself a public suffix, says same-site (false).
+// OriginSuffix) are on another site than the dashboard (PublicOrigin)
+// (ADR-0013 §7.1, ADR-0003 §8.2). It compares the dashboard host's
+// registrable domain with a label host's, by the public suffix list
+// embedded in golang.org/x/net/publicsuffix, and says cross-site only if
+// they differ both under the whole list and under its ICANN section alone:
+// a browser whose list lacks a private-section entry, or that dropped it,
+// joins what the binary's list splits, so the private section may only ever
+// make the answer same-site. It fails closed: anything it cannot place on a
+// registrable domain, an IP-literal dashboard, localhost (or a name under
+// it), a single label, a host that is itself a public suffix, says
+// same-site (false).
 func (c *Config) FramesCrossSite() bool {
 	return CrossSite(c.PublicOrigin, c.OriginSuffix)
 }
@@ -377,11 +382,26 @@ func (c *Config) AppSharing() bool {
 	return c.Sharing.Enabled && c.FramesCrossSite()
 }
 
+// sampleLabel is a label's first DNS label (ADR-0003 §3: a or r, then 20
+// of [a-z2-7]). The site of a frame is a label host's, not the suffix's: a
+// suffix that is itself on the list (an operator's own listing) puts every
+// label on its own site, under the suffix.
+const sampleLabel = "aaaaaaaaaaaaaaaaaaaaa"
+
 // CrossSite is FramesCrossSite for a dashboard origin (https://host[:port])
 // and an origin suffix.
 func CrossSite(publicOrigin, suffix string) bool {
 	host := strings.TrimPrefix(publicOrigin, "https://")
 	if host == publicOrigin || host == "" {
+		return false
+	}
+	// A suffix Validate refuses (a single label, an ICANN public suffix)
+	// is no layout at all.
+	suffix = strings.ToLower(strings.TrimSuffix(suffix, "."))
+	if !strings.Contains(suffix, ".") {
+		return false
+	}
+	if ps, icann := publicsuffix.PublicSuffix(suffix); ps == suffix && icann {
 		return false
 	}
 	if strings.HasPrefix(host, "[") {
@@ -390,21 +410,25 @@ func CrossSite(publicOrigin, suffix string) bool {
 	if i := strings.LastIndexByte(host, ':'); i >= 0 {
 		host = host[:i]
 	}
-	d, ok := registrableDomain(host)
-	if !ok {
-		return false
+	label := sampleLabel + "." + suffix
+	for _, icannOnly := range []bool{false, true} {
+		d, ok := registrableDomain(host, icannOnly)
+		if !ok {
+			return false
+		}
+		s, ok := registrableDomain(label, icannOnly)
+		if !ok || d == s {
+			return false
+		}
 	}
-	s, ok := registrableDomain(suffix)
-	if !ok {
-		return false
-	}
-	return d != s
+	return true
 }
 
-// registrableDomain is a DNS name's eTLD+1, lower-cased; false for an IP
-// literal, localhost or a name under it, a single label, and a name that is
-// itself a public suffix.
-func registrableDomain(name string) (string, bool) {
+// registrableDomain is a DNS name's eTLD+1, lower-cased, under the whole
+// public suffix list or (icannOnly) under its ICANN section alone; false
+// for an IP literal, localhost or a name under it, a single label, and a
+// name that is itself a public suffix.
+func registrableDomain(name string, icannOnly bool) (string, bool) {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	if name == "" || net.ParseIP(name) != nil || !strings.Contains(name, ".") {
 		return "", false
@@ -412,11 +436,34 @@ func registrableDomain(name string) (string, bool) {
 	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
 		return "", false
 	}
-	d, err := publicsuffix.EffectiveTLDPlusOne(name)
-	if err != nil || d == "" {
+	if !icannOnly {
+		d, err := publicsuffix.EffectiveTLDPlusOne(name)
+		if err != nil || d == "" {
+			return "", false
+		}
+		return d, true
+	}
+	ps := icannSuffix(name)
+	if ps == "" || ps == name || !strings.HasSuffix(name, "."+ps) {
 		return "", false
 	}
-	return d, true
+	rest := name[:len(name)-len(ps)-1]
+	return rest[strings.LastIndexByte(rest, '.')+1:] + "." + ps, true
+}
+
+// icannSuffix is name's public suffix by the ICANN section alone: a
+// private-section match is dropped, label by label, until what matches is an
+// ICANN rule or the single-label default.
+func icannSuffix(name string) string {
+	ps, icann := publicsuffix.PublicSuffix(name)
+	for !icann {
+		i := strings.IndexByte(ps, '.')
+		if i < 0 {
+			break // the default rule: the last label
+		}
+		ps, icann = publicsuffix.PublicSuffix(ps[i+1:])
+	}
+	return ps
 }
 
 // ErrDisabled is returned by Load when no control-plane setting is present
@@ -953,8 +1000,13 @@ func (c *Config) Validate() error {
 	case len(c.OriginSuffix) > 200 || !ldhHost.MatchString(c.OriginSuffix):
 		bad("origin suffix %q is not a lower-case DNS name of two or more labels", c.OriginSuffix)
 	default:
-		// ADR-0003 §8.4: refuse a suffix that is itself a public suffix.
-		if ps, _ := publicsuffix.PublicSuffix(c.OriginSuffix); ps == c.OriginSuffix {
+		// ADR-0003 §8.4: refuse a suffix that is itself a public suffix
+		// of the ICANN section (co.uk), which no operator owns. A
+		// private-section entry may be the operator's own listing
+		// (lemhost.app, ADR-0013 Q4): it only puts every label on its own
+		// site, and FramesCrossSite takes the site from a label host and
+		// asks the ICANN section too, so the listing can turn nothing on.
+		if ps, icann := publicsuffix.PublicSuffix(c.OriginSuffix); ps == c.OriginSuffix && icann {
 			bad("origin suffix %q is a public suffix", c.OriginSuffix)
 		}
 		host := c.PublicHost()
