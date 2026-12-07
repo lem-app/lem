@@ -123,6 +123,12 @@ func runEngine(stderr io.Writer) int {
 			}
 			return time.Time{}, false
 		},
+		AppSharing: func() bool {
+			if a := engine.Load(); a != nil {
+				return a.AppSharing()
+			}
+			return false
+		},
 		Store: store, Opened: opened, Journal: journal,
 		EngineUID: uint32(os.Getuid()),
 		TmuxBin:   os.Getenv("LEM_TMUX_BIN"), // "" means the tmux on PATH

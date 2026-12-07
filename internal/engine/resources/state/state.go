@@ -44,7 +44,11 @@ import (
 // predates sharing reads it as before. One that holds shares stops such an
 // engine (it runs degraded, newer_schema, and rewrites nothing) instead of
 // letting it read a state whose shares it would not enforce or keep.
-const SchemaVersion = SchemaShares
+// Schema 3 (ADR-0013 §5.2) adds an app share's program pin; it is written
+// only while the engine holds a share of an app, so that an engine at
+// schema 2 (v0.1.7 and v0.1.8, which would admit an app's guests without
+// the pin) never reads one.
+const SchemaVersion = SchemaAppShares
 
 // ReleaseSchema is the state schema a release's manifest declares (format
 // state, ADR-0005 §8.3): the one every engine writes, schema 1. Schema 2
@@ -57,8 +61,9 @@ const SchemaVersion = SchemaShares
 const ReleaseSchema = schemaBase
 
 const (
-	schemaBase   = 1
-	SchemaShares = 2
+	schemaBase      = 1
+	SchemaShares    = 2
+	SchemaAppShares = 3
 )
 
 // MaxShares bounds the shares one engine holds (the inventory's grants).
@@ -81,6 +86,46 @@ type Share struct {
 	Display   string        `json:"display,omitempty"`
 	OpID      string        `json:"op_id"`
 	CreatedAt time.Time     `json:"created_at"`
+	// Program is an app share's program pin (schema 3), never sent
+	// anywhere; nil on a terminal share.
+	Program *ProgramPin `json:"program,omitempty"`
+}
+
+// Program pin states (ADR-0013 §5.2).
+const (
+	// PinPending: nothing (of the app's UID) listened when the share was
+	// granted or repinned; the program is pinned at the next dial.
+	PinPending = "pending"
+	// PinUID: the app's listener is another user's, or the app is pinned
+	// "none": no program can be read, and the UID pin alone holds.
+	PinUID = "uid"
+	// PinProgram: the program is pinned (Salt, Hash).
+	PinProgram = "program"
+)
+
+// ProgramPin is what an app share's guests may be served by: Hash is
+// SHA-256(Salt ‖ the program's digest, loopback.ProgramDigest), both
+// base64url, so the state holds nothing from which the program's
+// arguments could be read back.
+type ProgramPin struct {
+	State string `json:"state"`
+	Salt  string `json:"salt,omitempty"`
+	Hash  string `json:"hash,omitempty"`
+}
+
+func (p *ProgramPin) valid() bool {
+	if p == nil {
+		return false
+	}
+	switch p.State {
+	case PinPending, PinUID:
+		return p.Salt == "" && p.Hash == ""
+	case PinProgram:
+		s, err1 := base64.RawURLEncoding.DecodeString(p.Salt)
+		h, err2 := base64.RawURLEncoding.DecodeString(p.Hash)
+		return err1 == nil && err2 == nil && len(s) == 16 && len(h) == 32
+	}
+	return false
 }
 
 // Protocol is the share as the verifier reads it.
@@ -100,8 +145,13 @@ type ShareTombstone struct {
 // access away).
 func validShare(s Share) bool {
 	kind, ok := protocol.RoleKind(s.Role)
+	// An app share always carries its program pin, and only it does: an
+	// app share without one (an engine at schema 2 could only have been
+	// sent it by a control plane that should not have) is dropped, never
+	// served unpinned.
 	return protocol.ValidShareID(s.ID) && ok && s.Resource.Kind == kind && resource.ValidRef(s.Resource) &&
-		s.Grantee != "" && len(s.Grantee) <= 255 && !s.NotAfter.IsZero()
+		s.Grantee != "" && len(s.Grantee) <= 255 && !s.NotAfter.IsZero() &&
+		(kind == resource.KindApp) == (s.Program != nil) && (s.Program == nil || s.Program.valid())
 }
 
 // Revoked is one persisted revocation; NotAfter is in CP time.
@@ -177,12 +227,18 @@ func Fresh() *State {
 	return &State{Schema: schemaBase, StateID: NewStateID(), Revoked: []Revoked{}, Operations: []resource.Operation{}}
 }
 
-// Marshal encodes st as state.json: schema 2 if it holds shares or share
-// tombstones, else schema 1 (SchemaVersion).
+// Marshal encodes st as state.json: schema 3 if it holds a share of an
+// app, else 2 if it holds shares or share tombstones, else schema 1
+// (SchemaVersion).
 func (st *State) Marshal() ([]byte, error) {
 	schema := schemaBase
 	if len(st.Shares) > 0 || len(st.ShareTombstones) > 0 {
 		schema = SchemaShares
+	}
+	for _, s := range st.Shares {
+		if s.Program != nil {
+			schema = SchemaAppShares
+		}
 	}
 	f := file{Schema: schema, StateID: st.StateID, InventorySeq: st.InventorySeq, PolicyEpochMax: st.PolicyEpochMax,
 		Revoked: st.Revoked, Operations: st.Operations, Resources: []json.RawMessage{},
@@ -211,6 +267,9 @@ func (st *State) Clone() *State {
 	c := *st
 	c.Revoked = append([]Revoked{}, st.Revoked...)
 	c.Shares = append([]Share(nil), st.Shares...)
+	for i := range c.Shares {
+		c.Shares[i].Program = clonePtr(c.Shares[i].Program)
+	}
 	c.ShareTombstones = append([]ShareTombstone(nil), st.ShareTombstones...)
 	c.Quarantined = append([]json.RawMessage(nil), st.Quarantined...)
 	c.Resources = make([]Resource, len(st.Resources))
@@ -278,11 +337,11 @@ func peek(b []byte) (int, string, error) {
 	return *p.Schema, id, nil
 }
 
-// Decode decodes a schema-1 or schema-2 state.json strictly. Rows that
-// fail to decode or Validate are returned in Quarantined with their errors
-// in bad; a share that fails validShare, or repeats an ID, is dropped with
-// its error in bad. A file that is not such a state at all is an error
-// (corrupt), schema-1 with shares included.
+// Decode decodes a schema-1, 2 or 3 state.json strictly. Rows that fail
+// to decode or Validate are returned in Quarantined with their errors in
+// bad; a share that fails validShare, repeats an ID or carries a program
+// pin below schema 3, is dropped with its error in bad. A file that is not
+// such a state at all is an error (corrupt), schema-1 with shares included.
 func Decode(b []byte) (*State, []error, error) {
 	var f file
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -293,7 +352,7 @@ func Decode(b []byte) (*State, []error, error) {
 	if dec.More() {
 		return nil, nil, fmt.Errorf("state: trailing data")
 	}
-	if f.Schema != schemaBase && f.Schema != SchemaShares {
+	if f.Schema != schemaBase && f.Schema != SchemaShares && f.Schema != SchemaAppShares {
 		return nil, nil, fmt.Errorf("state: schema %d", f.Schema)
 	}
 	if f.Schema == schemaBase && (f.Shares != nil || f.ShareTombstones != nil) {
@@ -313,7 +372,7 @@ func Decode(b []byte) (*State, []error, error) {
 	var bad []error
 	shareSeen := map[string]bool{}
 	for _, s := range f.Shares {
-		if !validShare(s) || shareSeen[s.ID] || len(st.Shares) >= MaxShares {
+		if !validShare(s) || shareSeen[s.ID] || len(st.Shares) >= MaxShares || (s.Program != nil && f.Schema < SchemaAppShares) {
 			bad = append(bad, fmt.Errorf("share %q dropped", s.ID))
 			continue
 		}

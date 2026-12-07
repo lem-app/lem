@@ -385,16 +385,30 @@ func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, client
 		m.hooks.afterAdmitApp()
 	}
 	guard := loopback.Guard{Target: t.Addr, Pin: r.App.Pin, ProcRoot: m.cfg.ProcRoot}
-	rt, ok := m.transport(ref.ID, guard)
+	// A guest (admitted through a share, Via) is served only by the program
+	// the share pinned, checked now and at each dial of his own pool; the
+	// owner's requests are never checked against it (ADR-0013 §5.2).
+	guest := g.Principal != m.cfg.Owner
+	if guest {
+		if guard, err = m.guestGuard(g, ref.ID, guard); err != nil {
+			return nil, err
+		}
+	}
+	key := transKey{app: ref.ID, sub: g.Principal.Subject}
+	if guest {
+		key.via = g.Via
+	}
+	rt, ok := m.transport(key, guard)
 	if !ok {
 		return nil, resource.NotFound()
 	}
 	u := loopback.NewUpstream(t, guard, rt, clientIP, origin)
-	unregister, ok := m.register(ref.ID, func() { _ = u.Close() })
+	unregister, ok := m.registerGuest(ref.ID, key.via, key.sub, func() { _ = u.Close() })
 	if !ok {
 		_ = u.Close()
 		return nil, resource.NotFound()
 	}
+	m.appPresent(ref.ID, l, g.Principal.Subject)
 	go func() {
 		select {
 		case <-l.Done():

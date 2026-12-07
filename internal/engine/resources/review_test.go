@@ -39,6 +39,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // webApp is a loopback HTTP and WebSocket upstream owned by the test user.
@@ -132,8 +133,8 @@ func TestS1DeleteRacesStreamOpen(t *testing.T) {
 				t.Fatalf("cycle %d: a stream survived app.delete", cycle)
 			}
 		}
+		leaked := e.m.hasTransport(id)
 		e.m.strMu.Lock()
-		_, leaked := e.m.trans[id]
 		live := len(e.m.streams[id])
 		e.m.strMu.Unlock()
 		if leaked || live != 0 {
@@ -167,10 +168,7 @@ func TestS1AdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
 	if err := <-res; resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("stream registered after delete: %v", err)
 	}
-	e.m.strMu.Lock()
-	_, leaked := e.m.trans[id]
-	e.m.strMu.Unlock()
-	if leaked {
+	if e.m.hasTransport(id) {
 		t.Fatal("transport re-created for a deleted app")
 	}
 }
@@ -208,12 +206,12 @@ func TestS2ResendAfterSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o1 := e.m.ApplyOperation(context.Background(), op1, nil)
+	o1 := e.m.ApplyOperation(context.Background(), op1, wire.MaxVersion, nil)
 	op2, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "R", protocol.ActTerminalStop, id, req, 0), req)
 	if err != nil {
 		t.Fatalf("resend refused by the verifier: %v", err)
 	}
-	if o2 := e.m.ApplyOperation(context.Background(), op2, nil); o2.OpID != o1.OpID || o2.State != resource.OpSucceeded {
+	if o2 := e.m.ApplyOperation(context.Background(), op2, wire.MaxVersion, nil); o2.OpID != o1.OpID || o2.State != resource.OpSucceeded {
 		t.Fatalf("resend: %+v then %+v", o1, o2)
 	}
 	other := []byte(strings.Replace(string(req), `"key":"R"`, `"key":"S"`, 1))
@@ -296,13 +294,13 @@ func TestS5AppOpenJournalledOncePerLease(t *testing.T) {
 func TestS8DegradedHelloIsStable(t *testing.T) {
 	e := newEnv(t)
 	stored := e.m.cfg.Store.Snapshot().StateID
-	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":3,"state_id":%q,"resources":{}}`, stored)), 0o600)
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":4,"state_id":%q,"resources":{}}`, stored)), 0o600)
 	e.restart()
 	h1, h2 := e.m.Hello(context.Background()), e.m.Hello(context.Background())
 	if h1.StateID != stored || h2.StateID != stored || h1.Degraded != state.DegradedNewerSchema {
 		t.Fatalf("degraded hello: %+v %+v, stored %s", h1, h2, stored)
 	}
-	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(`{"schema":3,"state_id":17}`), 0o600)
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(`{"schema":4,"state_id":17}`), 0o600)
 	e.restart()
 	h1, h2 = e.m.Hello(context.Background()), e.m.Hello(context.Background())
 	if h1.StateID != h2.StateID || h1.StateID != sentinelStateID(machineID) {
@@ -315,7 +313,7 @@ func TestS9OnlyVerifierValues(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
-	if o := e.m.ApplyOperation(context.Background(), protocol.VerifiedOperation{}, nil); o.Error == nil || o.Error.Code != resource.ErrNotFound {
+	if o := e.m.ApplyOperation(context.Background(), protocol.VerifiedOperation{}, wire.MaxVersion, nil); o.Error == nil || o.Error.Code != resource.ErrNotFound {
 		t.Fatalf("zero VerifiedOperation: %+v", o)
 	}
 	for _, l := range []*protocol.ConnectionLease{nil, {}} {

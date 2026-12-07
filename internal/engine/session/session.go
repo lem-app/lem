@@ -65,7 +65,12 @@ type Session struct {
 	// traffic can never refuse a terminal's stream or its input.
 	Resource *Budget
 	Engine   *Budget
-	budget   *Budget
+	// Guest, set for a guest's app connection (Lem, ADR-0013 §8), is the
+	// guest budgets its streams count in too: every guest of the app's, this
+	// guest's on the app, and every guest of the engine's. They keep the
+	// owner's reserves; like Engine, a new stream past one is refused busy.
+	Guest  []*Budget
+	budget *Budget
 
 	// State set during the stream-0 connect handshake.
 	mu            sync.Mutex
@@ -194,7 +199,7 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 	// Lem: the stream limits come before admission, so a SYN over them
 	// costs no provider work and no upstream connection (ADR-0004 §6.5).
 	// The slots are the stream's until stopNow.
-	slots := budgets{session: s.budget, resource: s.Resource, engine: s.Engine}
+	slots := budgets{session: s.budget, resource: s.Resource, engine: s.Engine, guest: s.Guest}
 	if !slots.takeStream() {
 		s.rejectStream(frame.StreamID, BusyCode, BusyMessage)
 		return

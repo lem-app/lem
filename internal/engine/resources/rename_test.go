@@ -27,6 +27,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 func renameArgs(label string) string { return fmt.Sprintf(`{"label":%q}`, label) }
@@ -438,7 +439,7 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a stopped terminal's rename: %v", err)
 	}
-	wantRenamed(t, e, e.m.ApplyOperation(context.Background(), vop, nil), id, "build")
+	wantRenamed(t, e, e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion, nil), id, "build")
 
 	strict := newVerifierWithKey(t, e, ve) // no Named
 	again := req("terminal.rename", renameArgs("again"))

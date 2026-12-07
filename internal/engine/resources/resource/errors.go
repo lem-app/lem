@@ -79,6 +79,21 @@ func Errorf(code Code, message, detail string) *Error {
 // identical bytes whatever their cause.
 func NotFound() *Error { return &Error{Code: ErrNotFound, Message: "not found"} }
 
+// AppChanged is the refusal of a guest's app stream or dial while a
+// program other than the one pinned for guests serves the app's port
+// (ADR-0013 §5.2): unavailable, with the contract's fixed text
+// (wire.AppChangedText), which the host turns into a 502 for an HTTP
+// request and a reset for a WebSocket.
+func AppChanged() *Error {
+	return &Error{Code: ErrUnavailable, Message: wire.AppChangedText, Retryable: true}
+}
+
+// IsAppChanged reports whether err is AppChanged.
+func IsAppChanged(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == ErrUnavailable && e.Message == wire.AppChangedText
+}
+
 // CodeOf returns err's code, internal for an error of another type.
 func CodeOf(err error) Code {
 	var e *Error

@@ -49,7 +49,10 @@ const (
 // 3 is app discovery (ADR-0004 §4.4): app.discover, whose answer goes back
 // sealed in operation.result; on a session below it the verifier refuses
 // app.discover.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery}
+// 4 is sharing apps (ADR-0013): app grants, held and repin, presence on
+// apps; on a session below it no guest reaches an app and the snapshot
+// carries neither held nor an app's attached_by entries.
+var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
 
 // healthySession is how long a session must stay up after hello_ack before
 // its end resets the reconnect backoff. Shorter sessions, and sessions
@@ -286,6 +289,8 @@ func (c *ctrl) handshake() error {
 		Sharing: ack.Proto >= wire.VersionSharing,
 		// app.discover only where operation.result may carry sealed.
 		Discovery: ack.Proto >= wire.VersionDiscovery,
+		// Guests of apps, and share.grant on one, only at version 4.
+		AppSharing: ack.Proto >= wire.VersionAppSharing,
 	}
 	return nil
 }
@@ -367,9 +372,10 @@ func (c *ctrl) dispatch(v any) error {
 		// busy). Beyond that the request is refused busy, retryably.
 		select {
 		case a.opSlots <- struct{}{}:
+			version := c.version()
 			go func() {
 				defer func() { <-a.opSlots }()
-				a.onOperation(m)
+				a.onOperation(m, version)
 			}()
 		default:
 			a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, State: "failed",
@@ -515,6 +521,11 @@ func (c *ctrl) sendSnapshot() {
 		// who is attached to each terminal.
 		snap.Grants, snap.AttachedBy = inv.Grants, inv.AttachedBy
 	}
+	if c.version() >= wire.VersionSharing && c.version() < wire.VersionAppSharing {
+		// Below v4 held and an app's presence are not the contract: a
+		// grant's held is dropped, and the attached_by entries of apps.
+		snap.Grants, snap.AttachedBy = belowAppSharing(inv.Grants, inv.AttachedBy)
+	}
 	if err := c.send(snap); err != nil {
 		c.a.logf("control: inventory.snapshot: %v", err)
 		return
@@ -522,6 +533,29 @@ func (c *ctrl) sendSnapshot() {
 	// Not "control:": that prefix marks a control-session event, which the
 	// probe reads as a session ending (TestControlChannelCannotBeTakenOver).
 	c.a.logf("inventory: snapshot seq %d sent (%d resources)", inv.Seq, len(items))
+}
+
+// belowAppSharing is a snapshot's grants and attached_by for a session
+// below v4: copies, without held and without the entries of mode use.
+func belowAppSharing(grants []wire.ShareItem, att []wire.Attachment) ([]wire.ShareItem, []wire.Attachment) {
+	var g []wire.ShareItem
+	if grants != nil {
+		g = make([]wire.ShareItem, len(grants))
+		for i, it := range grants {
+			it.Held = ""
+			g[i] = it
+		}
+	}
+	var a []wire.Attachment
+	if att != nil {
+		a = make([]wire.Attachment, 0, len(att))
+		for _, x := range att {
+			if x.Mode != wire.ModeUse {
+				a = append(a, x)
+			}
+		}
+	}
+	return g, a
 }
 
 // onRevoke persists policy.revoke and then applies it to live leases,

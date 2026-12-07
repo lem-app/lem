@@ -319,7 +319,7 @@ func (r *fakeResources) OpenAppStream(_ context.Context, l *protocol.ConnectionL
 	return r.up.upstream(l), nil
 }
 
-func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
+func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, _ int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
 	r.mu.Lock()
 	r.ops = append(r.ops, op)
 	block := r.block

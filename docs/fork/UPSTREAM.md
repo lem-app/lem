@@ -454,6 +454,17 @@ discipline's SIGINT, SIGTSTP, SIGQUIT or end of file to the client (the engine l
 |---|---|
 | `internal/engine/streamtype/shell.go` | A `RawPTY` field: when set, PTY mode puts the terminal side of a Unix PTY in raw mode (`term.MakeRaw` on the slave) before the command starts; a failure is the stream's error, like a failed resize. ConPTY is left as it is. Unset, nothing changes: Lem sets it for tmux's attach client only (`provider.AttachCommand.Raw`, from the tmux provider, through `attach.open`), which sets its own terminal modes, so a plain shell keeps its cooked PTY. Test: `TestEarlyControlKeysAreInput` (`internal/engine/resources/internal/tmux`), which starts the client half a second late and sends 0x03 0x1a 0x1c 0x04 at once, and fails without it every time on tmux 3.3 and later (before 3.3, which discards its terminal's unread input as it starts, Lem holds the input until the client's first output, `provider.AttachCommand.HoldInput`, so there the keys never reach a cooked PTY and the hold is what the test needs). A cost, accepted: output post-processing is off from the start too, so what the client prints before it sets up the terminal, or after it restores it (a startup error such as `can't find session`, or `[exited]`), has bare line feeds with no carriage return, and a line of more than one may show stair-stepped. |
 
+### `engine: sharing apps (ADR-0013), the engine's part`
+
+Reason: a guest of a shared app must never take the owner's whole app or engine stream budget
+(ADR-0013 §8, SA-06). A guest's app streams count in guest budgets besides the owner's ones.
+
+| Files | Change |
+|---|---|
+| `internal/engine/session/session.go` | New field `Session.Guest []*Budget`, with its comment, after Lem's `Resource` and `Engine` (gofmt realigns the `budget` line under it), set by the host on a guest's app connection (all guests of the engine, of the app, and this guest on it: `session.NewGuest*Budget` in the Lem file `limits.go`); `handleStreamFrame`'s `budgets{…, guest: s.Guest}`. Unset (the owner, a terminal), behaviour is as before. Tests: `internal/engine/session/guest_test.go`. |
+
+No other imported file changes.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

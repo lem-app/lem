@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 const machineID = "m_test"
@@ -67,6 +69,9 @@ type env struct {
 	// default), for a start or restart after it is set.
 	copyWindow time.Duration
 	mu         sync.Mutex
+	// belowV4: the control session did not negotiate sharing apps
+	// (Config.AppSharing false).
+	belowV4 atomic.Bool
 }
 
 func newEnv(t *testing.T) *env {
@@ -102,8 +107,9 @@ func (e *env) start() {
 	e.opened = opened
 	m, err := New(context.Background(), Config{
 		MachineID: machineID, Owner: owner,
-		CPNow: func() (time.Time, bool) { return e.cp, true },
-		Store: store, Opened: opened, Journal: state.OpenJournal(e.dir),
+		CPNow:      func() (time.Time, bool) { return e.cp, true },
+		AppSharing: func() bool { return !e.belowV4.Load() },
+		Store:      store, Opened: opened, Journal: state.OpenJournal(e.dir),
 		terminals: e.provider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
 	})
@@ -155,7 +161,7 @@ func doc(t *testing.T, key string, kind resource.OpKind, target resource.Ref, ar
 func (e *env) apply(g protocol.Grant, key string, kind resource.OpKind, target resource.Ref, args string) Outcome {
 	e.t.Helper()
 	raw, req := doc(e.t, key, kind, target, args)
-	return e.m.applyOperation(context.Background(), g, raw, req, nil)
+	return e.m.applyOperation(context.Background(), g, raw, req, wire.MaxVersion, nil)
 }
 
 func (e *env) op(key string, kind resource.OpKind, target resource.Ref, args string) Outcome {

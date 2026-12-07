@@ -57,6 +57,10 @@ type Config struct {
 	// CPNow is control-plane time (PermitVerifier.CPNow): operation grants
 	// expire in CP time (Grant.NotAfter).
 	CPNow func() (time.Time, bool)
+	// AppSharing is whether the control session negotiated sharing apps,
+	// version 4 (PermitVerifier.AppSharing): without it no guest is
+	// admitted to an app here either (ADR-0013 §10.1). Unset: never.
+	AppSharing func() bool
 
 	Store   *state.Store
 	Opened  state.Opened
@@ -109,9 +113,13 @@ type Manager struct {
 	attached map[string]int // terminal id -> live attachments
 	attWG    sync.WaitGroup // one per live attachment, until its release ran
 
+	// bgWG is one per inventory_seq write in flight outside an operation
+	// (bumpSeq): Close waits for them, so nothing is written after it.
+	bgWG sync.WaitGroup
+
 	strMu   sync.Mutex
 	streams map[string]map[*liveStream]struct{} // resource id -> open streams
-	trans   map[string]*http.Transport          // app id -> transport
+	trans   map[transKey]*http.Transport        // (app, principal) -> transport
 	gone    map[string]bool                     // stopped terminals and deleted apps: no new stream
 	closed  bool
 	// closeWait bounds Close's wait for the attachments' releases.
@@ -168,6 +176,16 @@ type Manager struct {
 	noteMu sync.Mutex
 	notes  map[string]*noteQueue
 
+	// Sharing apps (appshare.go). appWho is each app's connections that
+	// have had a stream admitted (presence), under attMu. held is each held
+	// grant's app, under pinMu. progs is each app's last program resolve,
+	// under resolveMu, which also orders the resolves.
+	appWho    map[string]map[lease]appUse
+	pinMu     sync.Mutex
+	held      map[string]string
+	resolveMu sync.Mutex
+	progs     map[string]progEntry
+
 	hooks hooks
 }
 
@@ -185,6 +203,13 @@ type hooks struct {
 	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
 	noViewFollow     bool                  // a view attachment keeps the size it opened at (the control removed)
 	holdNotes        bool                  // no join line is scheduled: the test takes them (takeNoteLine)
+
+	// resolveProgram replaces loopback.ProgramDigest (tests count the
+	// scans, or make one fail).
+	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)
+	onePool        bool // every principal's requests share one pool per app (the control removed)
+	noProgramPin   bool // guests are never checked against the program pin (the control removed)
+	noRevokeClose  bool // a revoked share's open guest streams are left to the verifier (the control removed)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -196,7 +221,18 @@ var errKilled = errors.New("resources: killed (test hook)")
 // errClosed is returned by every write after Close.
 var errClosed = resource.Errorf(resource.ErrUnavailable, "engine is shutting down", "")
 
-type liveStream struct{ close func() }
+// liveStream is one open stream: how to close it, and, for a guest's, the
+// share it was admitted through (via) and the guest's user ID.
+type liveStream struct {
+	close    func()
+	via, sub string
+}
+
+// transKey is an app's upstream pool for one principal (ADR-0013 §6.2,
+// F2): a guest's request never rides a connection opened for the owner or
+// another guest, so an app that authenticates the TCP connection (NTLM,
+// Negotiate) cannot serve a guest on the owner's. via is a guest's share.
+type transKey struct{ app, sub, via string }
 
 // New builds the providers and the manager, and runs restart
 // reconciliation (§3.4) and, after state loss, adoption (§8), before it
@@ -244,7 +280,10 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		viewCancel: viewCancel,
 		notes:      map[string]*noteQueue{},
 		streams:    map[string]map[*liveStream]struct{}{},
-		trans:      map[string]*http.Transport{},
+		trans:      map[transKey]*http.Transport{},
+		appWho:     map[string]map[lease]appUse{},
+		held:       map[string]string{},
+		progs:      map[string]progEntry{},
 		gone:       map[string]bool{},
 		seenOpens:  map[string]bool{},
 		copies:     map[string]*copyWatch{},
@@ -315,6 +354,7 @@ func (m *Manager) Run(ctx context.Context) {
 		}
 		m.Reconcile(ctx)
 		m.pruneExpiredShares()
+		m.recheckHeld()
 	}
 }
 
@@ -342,6 +382,7 @@ func (m *Manager) pruneExpiredShares() {
 		return
 	}
 	m.notify()
+	m.endRevokedGuests()
 }
 
 // Changes fires (debounced) when the inventory changed; send Snapshot.
@@ -548,7 +589,14 @@ func active(r state.Resource) bool {
 // resource gone under the same lock, closes the window in which a stream
 // admitted before app.delete was registered after it (review 1 S1).
 func (m *Manager) register(id string, close func()) (unregister func(), ok bool) {
-	ls := &liveStream{close: close}
+	return m.registerGuest(id, "", "", close)
+}
+
+// registerGuest is register for a stream admitted through share via (""
+// for the owner's) to the guest sub: revocation and a held grant close it
+// (appshare.go).
+func (m *Manager) registerGuest(id, via, sub string, close func()) (unregister func(), ok bool) {
+	ls := &liveStream{close: close, via: via, sub: sub}
 	m.strMu.Lock()
 	defer m.strMu.Unlock()
 	if m.gone[id] || m.closed {
@@ -583,11 +631,16 @@ func (m *Manager) closeStreams(id string, gone bool) {
 	if gone {
 		delete(m.streams, id) // no stream can be registered on it again
 	}
-	if t := m.trans[id]; t != nil {
-		t.CloseIdleConnections()
-		delete(m.trans, id)
+	for k, t := range m.trans {
+		if k.app == id {
+			t.CloseIdleConnections()
+			delete(m.trans, k)
+		}
 	}
 	m.strMu.Unlock()
+	if gone {
+		m.appGone(id)
+	}
 	var wg sync.WaitGroup
 	for _, f := range fs {
 		wg.Add(1)
@@ -596,20 +649,37 @@ func (m *Manager) closeStreams(id string, gone bool) {
 	wg.Wait()
 }
 
-// transport returns the app's shared transport, or ok false for a deleted
-// app (no transport is re-created for it).
-func (m *Manager) transport(id string, g loopback.Guard) (*http.Transport, bool) {
+// transport returns the transport of key, the app's pool for one
+// principal, or ok false for a deleted app (no transport is re-created for
+// it). g is its guard when it is made: a guest's carries the program check
+// (Guard.Program), which reads the share's pin at each dial.
+func (m *Manager) transport(key transKey, g loopback.Guard) (*http.Transport, bool) {
+	if m.hooks.onePool {
+		key = transKey{app: key.app}
+	}
 	m.strMu.Lock()
 	defer m.strMu.Unlock()
-	if m.gone[id] || m.closed {
+	if m.gone[key.app] || m.closed {
 		return nil, false
 	}
-	if t := m.trans[id]; t != nil {
+	if t := m.trans[key]; t != nil {
 		return t, true
 	}
 	t := loopback.NewTransport(g)
-	m.trans[id] = t
+	m.trans[key] = t
 	return t, true
+}
+
+// hasTransport reports whether any pool of app id is held (tests).
+func (m *Manager) hasTransport(id string) bool {
+	m.strMu.Lock()
+	defer m.strMu.Unlock()
+	for k := range m.trans {
+		if k.app == id {
+			return true
+		}
+	}
+	return false
 }
 
 // Close ends every stream, waits until every attachment's release has run
@@ -627,9 +697,9 @@ func (m *Manager) Close() {
 			fs = append(fs, ls.close)
 		}
 	}
-	for id, t := range m.trans {
+	for k, t := range m.trans {
 		t.CloseIdleConnections()
-		delete(m.trans, id)
+		delete(m.trans, k)
 	}
 	m.strMu.Unlock()
 	var wg sync.WaitGroup
@@ -645,7 +715,7 @@ func (m *Manager) Close() {
 	// closed and every client killed by now, and update refuses a release's
 	// write once closed is set.
 	released := make(chan struct{})
-	go func() { m.attWG.Wait(); close(released) }()
+	go func() { m.attWG.Wait(); m.bgWG.Wait(); close(released) }()
 	select {
 	case <-released:
 	case <-time.After(m.closeWait):

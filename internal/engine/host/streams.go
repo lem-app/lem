@@ -53,6 +53,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
+	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/engine/streamtype"
@@ -415,12 +416,19 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 		syn.Method = http.MethodGet
 	}
 	target, ok := requestTarget(syn.Pathname)
-	if !ok || !validMethod(syn.Method) {
+	// CONNECT, TRACE and TRACK are refused for everyone (ADR-0013 §6.3).
+	if !ok || !validMethod(syn.Method) || resources.RefusedMethod(syn.Method) {
 		return errBadRequest
 	}
 	octx, ocancel := context.WithTimeout(context.Background(), openTimeout)
 	up, err := h.hc.a.cfg.Resources.OpenAppStream(octx, h.hc.lease, h.ref)
 	ocancel()
+	if resource.IsAppChanged(err) {
+		// A guest whose grant is held gets a fixed page, not a reset, so
+		// the frame shows it (ADR-0013 §5.2).
+		appChanged(s)
+		return nil
+	}
 	if err != nil {
 		return refusalFor(err)
 	}
@@ -482,10 +490,13 @@ func (h *httpHandler) roundTrip(s streamtype.Stream, up AppUpstream, req *http.R
 		// upstream could not be reached or is not the approved listener is
 		// a 502. The body is fixed text.
 		status, text := http.StatusBadGateway, "upstream unavailable"
-		switch resource.CodeOf(err) {
-		case resource.ErrPermissionDenied:
+		switch {
+		case resource.IsAppChanged(err):
+			appChanged(s)
+			return
+		case resource.CodeOf(err) == resource.ErrPermissionDenied:
 			status, text = http.StatusForbidden, "origin not allowed"
-		case resource.ErrForeignListener:
+		case resource.CodeOf(err) == resource.ErrForeignListener:
 			text = "foreign listener"
 		}
 		sendResponse(s, status, map[string]any{"Content-Type": "text/plain; charset=utf-8"}, []byte(text))
@@ -530,6 +541,12 @@ func (h *httpHandler) roundTrip(s streamtype.Stream, up AppUpstream, req *http.R
 			return
 		}
 	}
+}
+
+// appChanged is a held guest's answer to an HTTP request: 502, text/plain,
+// the fixed body wire.AppChangedText.
+func appChanged(s streamtype.Stream) {
+	sendResponse(s, http.StatusBadGateway, map[string]any{"Content-Type": "text/plain; charset=utf-8"}, []byte(wire.AppChangedText))
 }
 
 // sendResponse sends a whole response: SYN with the metadata, the body,

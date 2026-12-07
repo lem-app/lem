@@ -67,6 +67,7 @@ func (m *Manager) OnSharesChanged(f func()) {
 }
 
 func (m *Manager) sharesDidChange() {
+	m.endRevokedGuests()
 	m.shMu.Lock()
 	f := m.sharesChanged
 	m.shMu.Unlock()
@@ -88,12 +89,17 @@ func (m *Manager) RevokeShares(ids []string, cpNow time.Time) error {
 	return err
 }
 
-// shareItems is inventory.snapshot's grants (v2).
-func shareItems(st *state.State) []wire.ShareItem {
+// shareItems is inventory.snapshot's grants (v2), with held (v4; the
+// control session drops it below).
+func (m *Manager) shareItems(st *state.State) []wire.ShareItem {
 	out := make([]wire.ShareItem, 0, len(st.Shares))
 	for _, s := range st.Shares {
-		out = append(out, wire.ShareItem{ID: s.ID, Resource: s.Resource.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: s.Grantee},
-			Role: string(s.Role), NotAfter: s.NotAfter.UnixMilli()})
+		it := wire.ShareItem{ID: s.ID, Resource: s.Resource.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: s.Grantee},
+			Role: string(s.Role), NotAfter: s.NotAfter.UnixMilli()}
+		if s.Resource.Kind == resource.KindApp && m.isHeld(s.ID) {
+			it.Held = wire.HeldListenerChanged
+		}
+		out = append(out, it)
 	}
 	return out
 }
@@ -110,7 +116,14 @@ func (m *Manager) guestAdmitted(g protocol.Grant, act protocol.Action, target re
 		return false
 	}
 	switch act {
-	case protocol.ActTerminalAttach, protocol.ActTerminalView, protocol.ActAppOpen:
+	case protocol.ActTerminalAttach, protocol.ActTerminalView:
+	case protocol.ActAppOpen:
+		// An app's guest only on a session at version 4 (ADR-0013 §10.1),
+		// as the verifier also requires: below it, the controls sharing an
+		// app needs are not the session's contract.
+		if !m.appSharing() {
+			return false
+		}
 	default:
 		return false
 	}
@@ -153,11 +166,26 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 		return invalid("not_after is past the role's longest")
 	case !protocol.ValidShareID(a.GrantID):
 		return invalid("bad share id")
+	case a.Repin && op.Target.Kind != resource.KindApp:
+		return invalid("repin is an app share's only")
+	}
+	// An app share pins, for its guests, the program serving the app's port
+	// now (ADR-0013 §5.2): taken for a new share and a repin, kept by a
+	// renewal. Nothing is drawn inside an app, so display is not kept.
+	display := a.Display
+	var pin *state.ProgramPin
+	if op.Target.Kind == resource.KindApp {
+		display = ""
+		r, err := m.admitResource(op.Target, resource.KindApp)
+		if err != nil {
+			return invalid("no such app")
+		}
+		pin = m.pinFor(r)
 	}
 	var conflict, tooMany bool
 	done := op
 	done.State, done.FinishedAt = resource.OpSucceeded, &op.CreatedAt
-	renewed := false
+	renewed, repinned := false, false
 	err := m.update(func(st *state.State) error {
 		if st.Tombstoned(a.GrantID) {
 			conflict = true
@@ -171,23 +199,35 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 			}
 		}
 		st.Shares = kept
-		if i := st.FindShare(a.GrantID); i >= 0 {
+		i := st.FindShare(a.GrantID)
+		switch {
+		case a.Repin:
+			// The owner's Continue sharing: only a share held with exactly
+			// these values, whose not_after it never changes; anything else
+			// changes nothing (it must not add or renew a share).
+			if i < 0 || st.Shares[i].Grantee != a.Grantee.Sub || st.Shares[i].Resource != op.Target ||
+				st.Shares[i].Role != role || !st.Shares[i].NotAfter.Equal(notAfter) || st.Shares[i].Program == nil {
+				conflict = true
+				return resource.Errorf(resource.ErrInvalidArgument, "repin names no share held with these values", a.GrantID)
+			}
+			st.Shares[i].Program, repinned = pin, true
+		case i >= 0:
 			s := &st.Shares[i]
 			if s.Grantee != a.Grantee.Sub || s.Resource != op.Target || s.Role != role {
 				conflict = true
 				return resource.Errorf(resource.ErrInvalidArgument, "share id held with other values", a.GrantID)
 			}
 			s.NotAfter, renewed = notAfter, true
-			if a.Display != "" {
-				s.Display = a.Display
+			if display != "" {
+				s.Display = display
 			}
-		} else {
+		default:
 			if len(st.Shares) >= state.MaxShares {
 				tooMany = true
 				return resource.Errorf(resource.ErrTooLarge, "too many shares", "")
 			}
 			st.Shares = append(st.Shares, state.Share{ID: a.GrantID, Resource: op.Target, Grantee: a.Grantee.Sub, Role: role,
-				NotAfter: notAfter, Display: a.Display, OpID: op.ID, CreatedAt: now.UTC()})
+				NotAfter: notAfter, Display: display, OpID: op.ID, CreatedAt: now.UTC(), Program: pin})
 		}
 		st.Operations = append(st.Operations, done)
 		st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
@@ -203,8 +243,12 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 	if err != nil {
 		return Outcome{Key: op.Key, State: resource.OpFailed, Error: resource.AsError(err)}
 	}
+	if repinned {
+		// The new pin admits what serves the port now: the hold clears.
+		m.setHeld(a.GrantID, op.Target.ID, false)
+	}
 	m.journalOp(done, rawArgs)
-	log.Printf("resources: %s %s %s: %s (renewed %v)", done.Kind, done.ID, done.Target.ID, done.State, renewed)
+	log.Printf("resources: %s %s %s: %s (renewed %v, repinned %v)", done.Kind, done.ID, done.Target.ID, done.State, renewed, repinned)
 	return outcomeOf(done)
 }
 
@@ -241,6 +285,14 @@ func (m *Manager) attachedBy() []wire.Attachment {
 			p := m.who[id][k]
 			out = append(out, wire.Attachment{Resource: id, Sub: p.sub, Mode: p.mode})
 		}
+	}
+	// Apps (v4; the control session drops them below): one entry per
+	// connection using one.
+	for _, a := range m.appAttachedLocked() {
+		if len(out) == 1024 {
+			return out
+		}
+		out = append(out, a)
 	}
 	return out
 }

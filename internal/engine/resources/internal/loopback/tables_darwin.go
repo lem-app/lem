@@ -112,6 +112,26 @@ func processName(pid int32, uid uint32) (string, bool) {
 	return cleanName(b)
 }
 
+// pidProgram is the program of process pid on darwin (program.go): its
+// executable's path and arguments from the kern.procargs2 sysctl, which an
+// unprivileged process may read for its own user's processes, only when
+// the process's real and effective UID are both uid, the engine's. Any
+// failure is an error, and the guests of the app fail closed.
+func pidProgram(pid int32, uid uint32) (string, []byte, error) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
+	if err != nil || k == nil || k.Proc.P_pid != pid {
+		return "", nil, fmt.Errorf("kern.proc.pid %d: %v", pid, err)
+	}
+	if k.Eproc.Ucred.Uid != uid || k.Eproc.Pcred.P_ruid != uid {
+		return "", nil, errors.New("not the engine's user's process")
+	}
+	b, err := unix.SysctlRaw("kern.procargs2", int(pid))
+	if err != nil {
+		return "", nil, fmt.Errorf("kern.procargs2 %d: %w", pid, err)
+	}
+	return ParseProcargs2(b)
+}
+
 // nameToMIB is sysctlnametomib(3): the magic OID 0.3 translates a name.
 func nameToMIB(name string) ([]int32, error) {
 	var buf [unix.CTL_MAXNAME + 2]int32
