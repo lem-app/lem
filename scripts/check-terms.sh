@@ -68,6 +68,7 @@ web/dashboard/src/components/ui/kbd.tsx	userAgent	navigator.userAgent
 web/dashboard/src/components/ui/dialog.tsx	the user agent	the browser, as CSS calls it
 deploy/nginx/nginx.conf	\$http_user_agent	nginx's User-Agent variable in the access log
 *	Origin-Agent-Cluster	an HTTP response header
+*	originAgentCluster	the DOM's window property for that header
 internal/control/web/vendor/xterm-*/lib/xterm.js	[Aa]gent	vendored xterm.js (third_party/vendored.sha256): not Lem's text
 web/dashboard/pnpm-lock.yaml	agent-base|https-proxy-agent|http-proxy-agent	npm packages in the lockfile
 internal/engine/host/conn.go	ICE-controlling agent	ICE's term (RFC 8445)

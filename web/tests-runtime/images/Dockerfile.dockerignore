@@ -9,3 +9,4 @@
 **/dist
 web/tests-runtime/tests/results
 web/tests-runtime/out
+web/tests-runtime/measure-out

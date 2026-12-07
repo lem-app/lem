@@ -1,5 +1,8 @@
 out/
 # An older run's output, moved aside by lem_fresh_out (scripts/lib/build.sh).
 out.old-*/
+# scripts/own-tab-measure.sh's output.
+measure-out/
+measure-out.old-*/
 tests/node_modules/
 tests/results/
