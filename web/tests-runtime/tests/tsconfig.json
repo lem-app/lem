@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["*.ts", "lib/**/*.ts", "specs/**/*.ts", "meta/**/*.ts"]
+  "include": ["*.ts", "lib/**/*.ts", "specs/**/*.ts", "meta/**/*.ts", "measure/**/*.ts"]
 }

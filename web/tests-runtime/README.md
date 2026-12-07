@@ -70,6 +70,11 @@ the guest's permit request, which names the share, passed to the fake CP without
 `mode: "view"`. The dashboard puts `mode: "view"` on the frame's `offer` itself (mutation
 `dash-view-offer` takes it out), and its tab shows the frame's `view_size` and `stream_end`.
 
+**Measurements** (`tests/measure/`, not part of the suite or the gate): ADR-0014's step-0 browser
+measurements for the own-tab layout, against static fixture pages the test process serves itself,
+in this harness's Playwright image: `scripts/own-tab-measure.sh`. Results and what they cannot show:
+`docs/adr/0014-measurements.md`.
+
 ## Skips
 
 `RT_ALL_ENGINES=1 scripts/runtime-e2e.sh` on the alpha-slice integration tree: 126 tests, 121
