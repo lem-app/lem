@@ -115,9 +115,16 @@ func dir(desc bool) string {
 // the audit table reads from.
 const recentEvents = `(SELECT * FROM audit_events ORDER BY id DESC LIMIT 100000)`
 
-const auditViewCols = `id, at, type, coalesce(actor_user_id,''), coalesce(tenant_id,''), coalesce(machine_id,''),
-	coalesce(enrollment_id,''), coalesce(session_sid,''), coalesce(kid,''), coalesce(allowlist_id,''),
-	coalesce(client_ip,''), coalesce(reason,''), coalesce(alias,''), coalesce(previous_alias,'')`
+// auditViewCols are an audit row's columns, the row as a, with its actor's
+// email (au, the users row) and its machine's name now (am, the machines
+// row): auditViewJoins.
+const auditViewCols = `a.id, a.at, a.type, coalesce(a.actor_user_id,''), coalesce(au.email,''), coalesce(a.tenant_id,''),
+	coalesce(a.machine_id,''), coalesce(am.alias,''), coalesce(a.enrollment_id,''), coalesce(a.session_sid,''), coalesce(a.kid,''),
+	coalesce(a.allowlist_id,''), coalesce(a.client_ip,''), coalesce(a.reason,''), coalesce(a.alias,''), coalesce(a.previous_alias,'')`
+
+// auditViewJoins join an audit row (a) to its actor and its machine, either
+// absent when deleted or never set.
+const auditViewJoins = ` LEFT JOIN users au ON au.id = a.actor_user_id LEFT JOIN machines am ON am.id = a.machine_id`
 
 func scanEvents(rows *sql.Rows) ([]adminview.AuditEvent, error) {
 	defer rows.Close()
@@ -125,8 +132,8 @@ func scanEvents(rows *sql.Rows) ([]adminview.AuditEvent, error) {
 	for rows.Next() {
 		var e adminview.AuditEvent
 		var at int64
-		if err := rows.Scan(&e.ID, &at, &e.Type, &e.ActorUserID, &e.TenantID, &e.MachineID, &e.EnrollmentID,
-			&e.SessionSID, &e.KID, &e.EntryID, &e.Client, &e.Reason, &e.Alias, &e.PreviousAlias); err != nil {
+		if err := rows.Scan(&e.ID, &at, &e.Type, &e.ActorUserID, &e.ActorEmail, &e.TenantID, &e.MachineID, &e.MachineName,
+			&e.EnrollmentID, &e.SessionSID, &e.KID, &e.EntryID, &e.Client, &e.Reason, &e.Alias, &e.PreviousAlias); err != nil {
 			return nil, err
 		}
 		e.AtMs = ms(at)
@@ -275,7 +282,7 @@ func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*)`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := map[string]string{"created": "u.created_at", "last_seen": "last_seen", "relay": "relay"}[q.Sort]
+	order := map[string]string{"created": "u.created_at", "last_seen": "last_seen", "relay": "relay", "email": "lower(u.email)"}[q.Sort]
 	if order == "" {
 		order = "u.created_at"
 	}
@@ -425,15 +432,16 @@ func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.
 		return d, err
 	}
 
-	d.Events, err = r.events(ctx, `actor_user_id = ?1 OR (?2 != '' AND tenant_id = ?2)`, id, u.TenantID)
+	d.Events, err = r.events(ctx, `a.actor_user_id = ?1 OR (?2 != '' AND a.tenant_id = ?2)`, id, u.TenantID)
 	return d, err
 }
 
 // events is the newest 50 of the newest MaxEventScan audit rows matching
-// cond, every field shown (a detail page).
+// cond (on the row as a), every field shown (a detail page).
 func (r *Reader) events(ctx context.Context, cond string, args ...any) ([]adminview.AuditEvent, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+auditViewCols+` FROM `+recentEvents+` WHERE `+cond+
-		` ORDER BY id DESC LIMIT 50`, args...)
+	// The 50 first, then their actors and machines: the joins read 50 rows.
+	rows, err := r.db.QueryContext(ctx, `SELECT `+auditViewCols+` FROM (SELECT a.* FROM `+recentEvents+` a WHERE `+cond+
+		` ORDER BY a.id DESC LIMIT 50) a`+auditViewJoins+` ORDER BY a.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +450,9 @@ func (r *Reader) events(ctx context.Context, cond string, args ...any) ([]adminv
 
 // ---- machines ---------------------------------------------------------------
 
-// Machines lists machines (no alias) and counts those q selects.
+// Machines lists machines, each with its name and its owner's email, and
+// counts those q selects. q.Search matches a part of the name or of the
+// owner's email, case-insensitively.
 func (r *Reader) Machines(ctx context.Context, q adminview.MachineQuery) ([]adminview.MachineRow, int, error) {
 	q.Offset, q.Limit = clampPage(q.Offset, q.Limit)
 	online := "[]"
@@ -457,9 +467,11 @@ func (r *Reader) Machines(ctx context.Context, q adminview.MachineQuery) ([]admi
 			wantOnline = 1
 		}
 	}
-	where := ` FROM machines WHERE (?1 = '' OR substr(id, 1, length(?1)) = ?1) AND (?2 = '' OR owner_user_id = ?2)
-		AND (?3 = '' OR status = ?3) AND (?4 IS NULL OR engine_version = ?4)
-		AND (?5 = -1 OR (id IN (SELECT value FROM json_each(?6))) = ?5)`
+	where := ` FROM machines m LEFT JOIN users u ON u.id = m.owner_user_id
+		WHERE (?1 = '' OR substr(m.id, 1, length(?1)) = ?1) AND (?2 = '' OR m.owner_user_id = ?2)
+		AND (?3 = '' OR m.status = ?3) AND (?4 IS NULL OR m.engine_version = ?4)
+		AND (?5 = -1 OR (m.id IN (SELECT value FROM json_each(?6))) = ?5)
+		AND (?7 = '' OR instr(lower(m.alias), ?7) > 0 OR instr(lower(coalesce(u.email, '')), ?7) > 0)`
 	var version any
 	if q.Version != "" {
 		version = q.Version
@@ -467,18 +479,19 @@ func (r *Reader) Machines(ctx context.Context, q adminview.MachineQuery) ([]admi
 			version = ""
 		}
 	}
-	args := []any{q.IDPrefix, q.Owner, q.Status, version, wantOnline, online}
+	args := []any{q.IDPrefix, q.Owner, q.Status, version, wantOnline, online, q.Search}
 	var total int
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*)`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := map[string]string{"enrolled": "enrolled_at", "last_seen": "last_seen_at", "version": "engine_version"}[q.Sort]
+	order := map[string]string{"enrolled": "m.enrolled_at", "last_seen": "m.last_seen_at", "version": "m.engine_version",
+		"name": "lower(m.alias)", "owner": "lower(coalesce(u.email, ''))"}[q.Sort]
 	if order == "" {
-		order = "enrolled_at"
+		order = "m.enrolled_at"
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, owner_user_id, status, engine_version, key_version, enrolled_at,
-		last_seen_at, revoked_at`+where+` ORDER BY `+order+` `+dir(q.Desc)+` NULLS LAST, id `+dir(q.Desc)+` LIMIT ?7 OFFSET ?8`,
-		append(args, q.Limit, q.Offset)...)
+	rows, err := r.db.QueryContext(ctx, `SELECT m.id, m.alias, m.owner_user_id, coalesce(u.email, ''), m.status, m.engine_version,
+		m.key_version, m.enrolled_at, m.last_seen_at, m.revoked_at`+where+` ORDER BY `+order+` `+dir(q.Desc)+` NULLS LAST, m.id `+
+		dir(q.Desc)+` LIMIT ?8 OFFSET ?9`, append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -488,7 +501,8 @@ func (r *Reader) Machines(ctx context.Context, q adminview.MachineQuery) ([]admi
 		var m adminview.MachineRow
 		var e int64
 		var seen, rev sql.NullInt64
-		if err := rows.Scan(&m.ID, &m.OwnerUserID, &m.Status, &m.EngineVersion, &m.KeyVersion, &e, &seen, &rev); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.OwnerUserID, &m.OwnerEmail, &m.Status, &m.EngineVersion, &m.KeyVersion, &e, &seen,
+			&rev); err != nil {
 			return nil, 0, err
 		}
 		m.EnrolledMs, m.LastSeenMs, m.RevokedMs = ms(e), msNull(seen), msNull(rev)
@@ -503,9 +517,10 @@ func (r *Reader) Machine(ctx context.Context, id string, now time.Time) (adminvi
 	m := &d.Machine
 	var e int64
 	var seen, rev sql.NullInt64
-	err := r.db.QueryRowContext(ctx, `SELECT id, owner_user_id, status, engine_version, key_version, enrolled_at, last_seen_at,
-		revoked_at, alias, tenant_id, policy_epoch, public_key, enrollment_id FROM machines WHERE id = ?`, id).
-		Scan(&m.ID, &m.OwnerUserID, &m.Status, &m.EngineVersion, &m.KeyVersion, &e, &seen, &rev, &m.Alias, &m.TenantID,
+	err := r.db.QueryRowContext(ctx, `SELECT m.id, m.owner_user_id, coalesce(u.email, ''), m.status, m.engine_version,
+		m.key_version, m.enrolled_at, m.last_seen_at, m.revoked_at, m.alias, m.tenant_id, m.policy_epoch, m.public_key, m.enrollment_id
+		FROM machines m LEFT JOIN users u ON u.id = m.owner_user_id WHERE m.id = ?`, id).
+		Scan(&m.ID, &m.OwnerUserID, &m.OwnerEmail, &m.Status, &m.EngineVersion, &m.KeyVersion, &e, &seen, &rev, &m.Name, &m.TenantID,
 			&m.PolicyEpoch, &m.PublicKey, &m.EnrollmentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNotFound
@@ -579,24 +594,28 @@ func (r *Reader) Machine(ctx context.Context, id string, now time.Time) (adminvi
 	case !errors.Is(err, sql.ErrNoRows):
 		return d, err
 	}
-	d.Events, err = r.events(ctx, `machine_id = ?1`, id)
+	d.Events, err = r.events(ctx, `a.machine_id = ?1`, id)
 	return d, err
 }
 
 // ---- enrollments ------------------------------------------------------------
 
-// Enrollments lists enrollments, newest first: no hostname, address or code.
+// Enrollments lists enrollments, newest first: no hostname, address or code;
+// the approver's email and the machines' names beside their ids.
 func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) ([]adminview.EnrollmentRow, int, error) {
 	q.Offset, q.Limit = clampPage(q.Offset, q.Limit)
-	where := ` FROM enrollments e WHERE (?1 = '' OR e.status = ?1) AND (?2 = '' OR e.id = ?2)`
+	where := ` WHERE (?1 = '' OR e.status = ?1) AND (?2 = '' OR e.id = ?2)`
 	args := []any{q.Status, q.ID}
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*)`+where, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM enrollments e`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT e.id, e.status, e.hint_os, e.hint_engine_version, e.start_net, e.created_at,
 		e.expires_at, e.approved_at, e.consumed_at, e.last_poll_at, e.poll_interval, coalesce(e.approver_user_id,''),
-		coalesce((SELECT m.id FROM machines m WHERE m.enrollment_id = e.id), ''), coalesce(e.replaces_machine_id,'')`+where+
+		coalesce(au.email,''), coalesce(m.id,''), coalesce(m.alias,''), coalesce(e.replaces_machine_id,''), coalesce(rm.alias,'')
+		FROM enrollments e LEFT JOIN users au ON au.id = e.approver_user_id
+		LEFT JOIN machines m ON m.id = (SELECT x.id FROM machines x WHERE x.enrollment_id = e.id ORDER BY x.id LIMIT 1)
+		LEFT JOIN machines rm ON rm.id = e.replaces_machine_id`+where+
 		` ORDER BY e.created_at DESC, e.id DESC LIMIT ?3 OFFSET ?4`, append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -609,7 +628,7 @@ func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) (
 		var c, x, interval int64
 		var appr, cons, poll sql.NullInt64
 		if err := rows.Scan(&e.ID, &e.Status, &e.OS, &e.EngineVersion, &e.Network, &c, &x, &appr, &cons, &poll, &interval,
-			&e.ApproverUserID, &e.MachineID, &e.ReplacesMachineID); err != nil {
+			&e.ApproverUserID, &e.ApproverEmail, &e.MachineID, &e.MachineName, &e.ReplacesMachineID, &e.ReplacesMachineName); err != nil {
 			return nil, 0, err
 		}
 		e.CreatedMs, e.ExpiresMs, e.ApprovedMs, e.ConsumedMs, e.LastPollMs = ms(c), ms(x), msNull(appr), msNull(cons), msNull(poll)
@@ -627,12 +646,13 @@ func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) (
 
 // ---- sign-ups ---------------------------------------------------------------
 
-// Signups reads the Sign-ups page: entries without their email, the
-// newest refusals (when and from which network), the users no entry admits.
+// Signups reads the Sign-ups page: entries without their own email (with
+// the email of the user each is bound to), the newest refusals (when and
+// from which network), the users no entry admits (with their emails).
 func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups, error) {
 	var s adminview.Signups
 	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.issuer, a.email IS NOT NULL, coalesce(a.subject,''), a.created_at, a.bound_at,
-		coalesce(u.id,''), coalesce(u.status,'') FROM allowlist a LEFT JOIN users u ON u.issuer = a.issuer AND u.subject = a.subject
+		coalesce(u.id,''), coalesce(u.email,''), coalesce(u.status,'') FROM allowlist a LEFT JOIN users u ON u.issuer = a.issuer AND u.subject = a.subject
 		ORDER BY a.created_at DESC, a.id LIMIT 1001`)
 	if err != nil {
 		return s, err
@@ -642,7 +662,7 @@ func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups,
 		var e adminview.AllowEntry
 		var c int64
 		var b sql.NullInt64
-		if err := rows.Scan(&e.ID, &e.Issuer, &e.HasEmail, &e.Subject, &c, &b, &e.UserID, &e.UserStatus); err != nil {
+		if err := rows.Scan(&e.ID, &e.Issuer, &e.HasEmail, &e.Subject, &c, &b, &e.UserID, &e.UserEmail, &e.UserStatus); err != nil {
 			rows.Close()
 			return s, err
 		}
@@ -681,7 +701,7 @@ func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups,
 		WHERE type = 'signup.refused'`, unix(now.Add(-24*time.Hour)), unix(now.Add(-7*24*time.Hour))).Scan(&s.In24h, &s.In7d); err != nil {
 		return s, err
 	}
-	rows, err = r.db.QueryContext(ctx, `SELECT id, issuer, status, created_at FROM users u WHERE NOT EXISTS
+	rows, err = r.db.QueryContext(ctx, `SELECT id, email, issuer, status, created_at FROM users u WHERE NOT EXISTS
 		(SELECT 1 FROM allowlist a WHERE a.issuer = u.issuer AND a.subject = u.subject) ORDER BY created_at DESC, id LIMIT 500`)
 	if err != nil {
 		return s, err
@@ -691,7 +711,7 @@ func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups,
 	for rows.Next() {
 		var u adminview.UserWithoutEntry
 		var c int64
-		if err := rows.Scan(&u.UserID, &u.Issuer, &u.Status, &c); err != nil {
+		if err := rows.Scan(&u.UserID, &u.UserEmail, &u.Issuer, &u.Status, &c); err != nil {
 			return s, err
 		}
 		u.CreatedMs = ms(c)
@@ -752,15 +772,15 @@ func (r *Reader) Relay(ctx context.Context, month string, allowance int64) (admi
 		allowance, month).Scan(&rel.MonthBytes, &rel.ActiveUsers, &rel.Over, &rel.Near); err != nil {
 		return rel, err
 	}
-	rows, err = r.db.QueryContext(ctx, `SELECT user_id, bytes, allow, overridden FROM `+relayAllowed+`
-		ORDER BY bytes DESC, user_id LIMIT 101`, allowance, month)
+	rows, err = r.db.QueryContext(ctx, `SELECT ra.user_id, coalesce(u.email,''), ra.bytes, ra.allow, ra.overridden FROM `+relayAllowed+`
+		ra LEFT JOIN users u ON u.id = ra.user_id ORDER BY ra.bytes DESC, ra.user_id LIMIT 101`, allowance, month)
 	if err != nil {
 		return rel, err
 	}
 	rel.Users = []adminview.RelayUser{}
 	for rows.Next() {
 		var u adminview.RelayUser
-		if err := rows.Scan(&u.UserID, &u.Bytes, &u.AllowanceBytes, &u.Overridden); err != nil {
+		if err := rows.Scan(&u.UserID, &u.UserEmail, &u.Bytes, &u.AllowanceBytes, &u.Overridden); err != nil {
 			rows.Close()
 			return rel, err
 		}
@@ -815,32 +835,32 @@ func (r *Reader) Audit(ctx context.Context, q adminview.AuditQuery) ([]adminview
 			args = append(args, v)
 		}
 	}
-	in("type", q.Types, false)
-	in("type", q.NotTypes, true)
+	in("a.type", q.Types, false)
+	in("a.type", q.NotTypes, true)
 	if q.UserID != "" {
-		conds = append(conds, `(actor_user_id = ? OR tenant_id IN (SELECT id FROM tenants WHERE personal_of = ?))`)
+		conds = append(conds, `(a.actor_user_id = ? OR a.tenant_id IN (SELECT id FROM tenants WHERE personal_of = ?))`)
 		args = append(args, q.UserID, q.UserID)
 	}
 	if q.MachineID != "" {
-		conds, args = append(conds, `machine_id = ?`), append(args, q.MachineID)
+		conds, args = append(conds, `a.machine_id = ?`), append(args, q.MachineID)
 	}
 	if q.Enrollment != "" {
-		conds, args = append(conds, `enrollment_id = ?`), append(args, q.Enrollment)
+		conds, args = append(conds, `a.enrollment_id = ?`), append(args, q.Enrollment)
 	}
 	if q.Since != nil {
-		conds, args = append(conds, `at >= ?`), append(args, unix(*q.Since))
+		conds, args = append(conds, `a.at >= ?`), append(args, unix(*q.Since))
 	}
 	if q.Until != nil {
-		conds, args = append(conds, `at <= ?`), append(args, unix(*q.Until))
+		conds, args = append(conds, `a.at <= ?`), append(args, unix(*q.Until))
 	}
 	if q.Before > 0 {
-		conds, args = append(conds, `id < ?`), append(args, q.Before)
+		conds, args = append(conds, `a.id < ?`), append(args, q.Before)
 	}
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+auditViewCols+` FROM audit_events`+where+` ORDER BY id DESC LIMIT ?`,
+	rows, err := r.db.QueryContext(ctx, `SELECT `+auditViewCols+` FROM audit_events a`+auditViewJoins+where+` ORDER BY a.id DESC LIMIT ?`,
 		append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
@@ -911,16 +931,18 @@ func (r *Reader) SigningKeys(ctx context.Context) ([]adminview.SigningKey, error
 
 // ---- reports ----------------------------------------------------------------
 
-// Reports lists abuse reports, newest first, without their text.
+// Reports lists abuse reports, newest first, without their text; the
+// reporter's and the subject's emails beside their ids.
 func (r *Reader) Reports(ctx context.Context, offset, limit int) ([]adminview.ReportRow, int, error) {
 	offset, limit = clampPage(offset, limit)
 	var total int
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM reports`).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, created_at, reason, coalesce(reporter_user_id,''), coalesce(subject_user_id,''),
-		coalesce(subject_grant_id,''), length(CAST(text AS BLOB)) FROM reports ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
-		limit, offset)
+	rows, err := r.db.QueryContext(ctx, `SELECT p.id, p.created_at, p.reason, coalesce(p.reporter_user_id,''), coalesce(ru.email,''),
+		coalesce(p.subject_user_id,''), coalesce(su.email,''), coalesce(p.subject_grant_id,''), length(CAST(p.text AS BLOB))
+		FROM reports p LEFT JOIN users ru ON ru.id = p.reporter_user_id LEFT JOIN users su ON su.id = p.subject_user_id
+		ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -929,7 +951,8 @@ func (r *Reader) Reports(ctx context.Context, offset, limit int) ([]adminview.Re
 	for rows.Next() {
 		var p adminview.ReportRow
 		var c int64
-		if err := rows.Scan(&p.ID, &c, &p.Reason, &p.ReporterUserID, &p.SubjectUserID, &p.SubjectGrantID, &p.TextBytes); err != nil {
+		if err := rows.Scan(&p.ID, &c, &p.Reason, &p.ReporterUserID, &p.ReporterEmail, &p.SubjectUserID, &p.SubjectEmail,
+			&p.SubjectGrantID, &p.TextBytes); err != nil {
 			return nil, 0, err
 		}
 		p.CreatedMs = ms(c)

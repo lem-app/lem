@@ -25,12 +25,12 @@ import { Badge, Card } from '@/components/ui/card';
 import { describeError } from '../api/client';
 import type { ReportRow } from '../api/types';
 import { DataTable, Pager, type Column } from '../components/DataTable';
-import { Id, PageTop, Time } from '../components/bits';
+import { Id, PageTop, Time, UserRef } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
 import { bytes, plural } from '../lib/format';
 import { offsetOf, PAGE } from '../lib/paging';
 import { useApi, useResource } from '../lib/resource';
-import { userPath, useQuery } from '../router';
+import { useQuery } from '../router';
 
 /** Show text: one report's own words, read when asked. */
 function RevealText({ id, size }: { id: string; size: number }) {
@@ -71,7 +71,7 @@ function Subject({ r }: { r: ReportRow }) {
     return <span className="text-muted-foreground">–</span>;
   return (
     <span className="flex flex-col gap-0.5">
-      {r.subject_user_id !== '' && <Id id={r.subject_user_id} href={userPath(r.subject_user_id)} />}
+      {r.subject_user_id !== '' && <UserRef id={r.subject_user_id} email={r.subject_email} />}
       {r.subject_grant_id !== '' && (
         <span className="inline-flex items-center gap-1 text-muted-foreground">
           grant <Id id={r.subject_grant_id} />
@@ -93,7 +93,7 @@ function columns(now: number): Column<ReportRow>[] {
         r.reporter_user_id === '' ? (
           <span className="text-muted-foreground">anonymous visitor</span>
         ) : (
-          <Id id={r.reporter_user_id} href={userPath(r.reporter_user_id)} />
+          <UserRef id={r.reporter_user_id} email={r.reporter_email} />
         ),
     },
     { key: 'subject', header: 'Subject', cell: (r) => <Subject r={r} /> },

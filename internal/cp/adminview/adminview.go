@@ -21,8 +21,12 @@
 //
 // No type here has a field for a secret: no cookie, code, challenge,
 // continuity token, hash, permit, handle or key material, and no resource
-// name from an inventory. Email and display name are on UserAccount (the
-// User page) and nowhere else.
+// name from an inventory. The display name is on UserAccount (the User page)
+// and nowhere else. A user's email and a machine's name sit beside the
+// user's or machine's id wherever a page shows one (the operator's
+// decisions of 2026-12-06), each in a field named for the id it belongs to
+// (OwnerEmail beside OwnerUserID, MachineName beside MachineID, ...); ""
+// when the user or machine is gone.
 package adminview
 
 import "time"
@@ -43,8 +47,7 @@ func MsPtr(t *time.Time) *Ms {
 }
 
 // UserRow is a user in the Users list: ids, counts and the email (the
-// operator's decision of 2026-12-06), never the name. No other list carries
-// an email.
+// operator's decision of 2026-12-06), never the name.
 type UserRow struct {
 	ID              string `json:"id"`
 	Email           string `json:"email"`
@@ -65,7 +68,7 @@ type UserQuery struct {
 	IDPrefix string // a prefix of the id
 	Email    string // a part of an address (lower-cased), or ""
 	Status   string // "", active, disabled
-	Sort     string // created, last_seen, relay
+	Sort     string // created, last_seen, relay, email
 	Desc     bool
 	Offset   int
 	Limit    int
@@ -73,8 +76,7 @@ type UserQuery struct {
 	Now      time.Time
 }
 
-// UserAccount is the User page's account: the one place with the name (the
-// email is also in the Users list).
+// UserAccount is the User page's account: the one place with the name.
 type UserAccount struct {
 	ID            string `json:"id"`
 	Provider      string `json:"provider"`
@@ -157,15 +159,18 @@ type UserDetail struct {
 }
 
 // AuditEvent is one audit row. The handlers send Client as the address's
-// network (/24, /48), never the address; Alias and PreviousAlias are blank
-// in the audit log, a list.
+// network (/24, /48), never the address; Alias and PreviousAlias (the
+// machine's name at the event) are blank in the audit log, a list, which
+// shows the machine's name now (MachineName).
 type AuditEvent struct {
 	ID            int64  `json:"id"`
 	AtMs          Ms     `json:"at_ms"`
 	Type          string `json:"type"`
 	ActorUserID   string `json:"actor_user_id"`
+	ActorEmail    string `json:"actor_email"`
 	TenantID      string `json:"tenant_id"`
 	MachineID     string `json:"machine_id"`
+	MachineName   string `json:"machine_name"`
 	EnrollmentID  string `json:"enrollment_id"`
 	SessionSID    string `json:"session_sid"`
 	KID           string `json:"kid"`
@@ -189,10 +194,13 @@ type AuditQuery struct {
 	Limit      int
 }
 
-// MachineRow is a machine in a list: no alias.
+// MachineRow is a machine in a list: its name (the alias its owner gave
+// it) and its owner's email beside their ids.
 type MachineRow struct {
 	ID            string `json:"id"`
+	Name          string `json:"name"`
 	OwnerUserID   string `json:"owner_user_id"`
+	OwnerEmail    string `json:"owner_email"`
 	Status        string `json:"status"`
 	Online        bool   `json:"online"`
 	EngineVersion string `json:"engine_version"`
@@ -207,11 +215,14 @@ type MachineRow struct {
 type MachineQuery struct {
 	IDPrefix string
 	Owner    string
+	// Search is a part of the machine's name or of its owner's email
+	// (lower-cased), or "".
+	Search   string
 	Status   string   // "", active, revoked
 	Online   *bool    // nil: either
 	OnlineIs []string // the machines online now (the hub's), for Online
 	Version  string   // exact engine_version; "" any
-	Sort     string   // enrolled, last_seen, version
+	Sort     string   // enrolled, last_seen, version, name, owner
 	Desc     bool
 	Offset   int
 	Limit    int
@@ -226,7 +237,6 @@ type VersionCount struct {
 // MachineIdentity is the Machine page's machine.
 type MachineIdentity struct {
 	MachineRow
-	Alias        string `json:"alias"`
 	TenantID     string `json:"tenant_id"`
 	PolicyEpoch  uint64 `json:"policy_epoch"`
 	Fingerprint  string `json:"fingerprint"`
@@ -263,21 +273,24 @@ type MachineDetail struct {
 
 // EnrollmentRow is an enrollment: no hostname, address or code.
 type EnrollmentRow struct {
-	ID                string `json:"id"`
-	Status            string `json:"status"`
-	Expired           bool   `json:"expired"`
-	NotPolling        bool   `json:"not_polling"`
-	OS                string `json:"os"`
-	EngineVersion     string `json:"engine_version"`
-	Network           string `json:"network"`
-	CreatedMs         Ms     `json:"created_ms"`
-	ExpiresMs         Ms     `json:"expires_ms"`
-	ApprovedMs        *Ms    `json:"approved_ms"`
-	ConsumedMs        *Ms    `json:"consumed_ms"`
-	LastPollMs        *Ms    `json:"last_poll_ms"`
-	ApproverUserID    string `json:"approver_user_id"`
-	MachineID         string `json:"machine_id"`
-	ReplacesMachineID string `json:"replaces_machine_id"`
+	ID                  string `json:"id"`
+	Status              string `json:"status"`
+	Expired             bool   `json:"expired"`
+	NotPolling          bool   `json:"not_polling"`
+	OS                  string `json:"os"`
+	EngineVersion       string `json:"engine_version"`
+	Network             string `json:"network"`
+	CreatedMs           Ms     `json:"created_ms"`
+	ExpiresMs           Ms     `json:"expires_ms"`
+	ApprovedMs          *Ms    `json:"approved_ms"`
+	ConsumedMs          *Ms    `json:"consumed_ms"`
+	LastPollMs          *Ms    `json:"last_poll_ms"`
+	ApproverUserID      string `json:"approver_user_id"`
+	ApproverEmail       string `json:"approver_email"`
+	MachineID           string `json:"machine_id"`
+	MachineName         string `json:"machine_name"`
+	ReplacesMachineID   string `json:"replaces_machine_id"`
+	ReplacesMachineName string `json:"replaces_machine_name"`
 }
 
 // EnrollmentQuery selects enrollments, newest first.
@@ -289,13 +302,16 @@ type EnrollmentQuery struct {
 	Now    time.Time
 }
 
-// AllowEntry is an allowlist entry in the Sign-ups list: no email.
+// AllowEntry is an allowlist entry in the Sign-ups list: never the
+// entry's own email (an invited person's address, shown one entry at a
+// time); the email of the user it is bound to, beside UserID.
 type AllowEntry struct {
 	ID            string `json:"id"`
 	Provider      string `json:"provider"`
 	Kind          string `json:"kind"`
 	Subject       string `json:"subject"`
 	UserID        string `json:"user_id"`
+	UserEmail     string `json:"user_email"`
 	UserStatus    string `json:"user_status"`
 	CreatedMs     Ms     `json:"created_ms"`
 	BoundMs       *Ms    `json:"bound_ms"`
@@ -314,6 +330,7 @@ type Refusal struct {
 // UserWithoutEntry is a user no allowlist entry admits.
 type UserWithoutEntry struct {
 	UserID    string `json:"user_id"`
+	UserEmail string `json:"user_email"`
 	Provider  string `json:"provider"`
 	Status    string `json:"status"`
 	CreatedMs Ms     `json:"created_ms"`
@@ -338,9 +355,10 @@ type RelayTotal struct {
 
 // RelayUser is one user's bytes in a month.
 type RelayUser struct {
-	UserID string  `json:"user_id"`
-	Bytes  int64   `json:"bytes"`
-	Share  float64 `json:"share"` // of the user's own allowance; 0 when unlimited
+	UserID    string  `json:"user_id"`
+	UserEmail string  `json:"user_email"`
+	Bytes     int64   `json:"bytes"`
+	Share     float64 `json:"share"` // of the user's own allowance; 0 when unlimited
 	// AllowanceBytes is the user's own allowance (-1 unlimited);
 	// Overridden when the operator set it.
 	AllowanceBytes int64 `json:"allowance_bytes"`
@@ -392,7 +410,9 @@ type ReportRow struct {
 	CreatedMs      Ms     `json:"created_ms"`
 	Reason         string `json:"reason"`
 	ReporterUserID string `json:"reporter_user_id"`
+	ReporterEmail  string `json:"reporter_email"`
 	SubjectUserID  string `json:"subject_user_id"`
+	SubjectEmail   string `json:"subject_email"`
 	SubjectGrantID string `json:"subject_grant_id"`
 	TextBytes      int    `json:"text_bytes"`
 }

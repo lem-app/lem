@@ -35,7 +35,9 @@ const page: Reports = {
       created_ms: NOW - 120_000,
       reason: 'malware',
       reporter_user_id: '',
+      reporter_email: '',
       subject_user_id: 'u_9',
+      subject_email: 'subject@example.com',
       subject_grant_id: 'g_4',
       text_bytes: 42,
     },
@@ -44,7 +46,9 @@ const page: Reports = {
       created_ms: NOW - 86_400_000,
       reason: 'spam',
       reporter_user_id: 'u_3',
+      reporter_email: 'reporter@example.com',
       subject_user_id: '',
+      subject_email: '',
       subject_grant_id: '',
       text_bytes: 0,
     },
@@ -79,6 +83,9 @@ describe('Reports page', () => {
     expect(await screen.findByText('anonymous visitor')).toBeTruthy();
     expect(screen.getByText('malware')).toBeTruthy();
     expect(screen.getByText('no text')).toBeTruthy();
+    // The reporter's and the subject's emails beside their ids.
+    expect(screen.getByText('reporter@example.com')).toBeTruthy();
+    expect(screen.getByText('subject@example.com')).toBeTruthy();
     expect(seen).toEqual(['/admin/api/v1/reports?offset=0&limit=50']);
 
     fireEvent.click(screen.getByRole('button', { name: /Show the text of report r_2/ }));

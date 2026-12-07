@@ -31,7 +31,7 @@ import {
   Input,
 } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import { navigate } from '../router';
+import { machinePath, navigate, userPath } from '../router';
 import { relative, shortId, utc, utcClock } from '../lib/format';
 
 /** Copies `text`, and says "Copied" for 2 s (to the eye and to a screen reader). */
@@ -103,6 +103,43 @@ export function Id({ id, href, full = false }: { id: string; href?: string; full
         <span title={id}>{text}</span>
       )}
       <CopyButton text={id} label={`Copy ${id}`} />
+    </span>
+  );
+}
+
+/** What stands beside an id: a user's email or a machine's name, as text
+ * (its owner's words: never markup), cut short with the whole in its
+ * title. Nothing when there is none. */
+function Beside({ text }: { text: string }) {
+  if (text === '') return null;
+  return (
+    <span className="inline-block max-w-56 truncate align-bottom text-muted-foreground" title={text}>
+      {text}
+    </span>
+  );
+}
+
+/** A user's id, linked to their page, and their email beside it (the
+ * operator's decision of 2026-12-06); the id alone when the user has no
+ * email or is gone, "–" for none. */
+export function UserRef({ id, email, full = false }: { id: string; email: string; full?: boolean }) {
+  if (id === '') return <Id id="" />;
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <Id id={id} href={userPath(id)} full={full} />
+      <Beside text={email} />
+    </span>
+  );
+}
+
+/** A machine's id, linked to its page, and its name beside it; the id alone
+ * when the machine is gone, "–" for none. */
+export function MachineRef({ id, name, full = false }: { id: string; name: string; full?: boolean }) {
+  if (id === '') return <Id id="" />;
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <Id id={id} href={machinePath(id)} full={full} />
+      <Beside text={name} />
     </span>
   );
 }
