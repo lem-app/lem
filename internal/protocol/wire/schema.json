@@ -171,7 +171,7 @@
       "envelope": {"members": {"v": {"const": 1}, "type": null, "id": "ulid"}, "discriminator": "type"},
       "max_bytes": 98304,
       "messages": {
-        "connection.open": {"dir": "browser→cp", "when": "after POST /v1/connections returned cid; the CP then sends connection.request to the host", "adr": "ADR-0002 §9", "fields": {"cid": "id16"}},
+        "connection.open": {"dir": "browser→cp", "when": "after POST /v1/connections returned cid; the CP then sends connection.request to the host. A guest connection (one under a share, terminal or app) is sent only to the engine session its permit was minted for: if the machine's engine reconnected between the create and the open, the open is rejected (connection.error, code rejected) and its permit revoked, and the client creates a new connection, with a fresh permit, to retry", "adr": "ADR-0002 §9", "fields": {"cid": "id16"}},
         "connection.offer": {"dir": "cp→browser", "when": "the host's offer, routed only to the session that owns cid", "adr": "ADR-0002 §9", "fields": {"cid": "id16", "sdp": "sdp", "hp": "b64_64"}},
         "connection.answer": {"dir": "browser→cp", "when": "after the browser verified HP and the frame answered with fp_B", "adr": "ADR-0002 §9", "fields": {"cid": "id16", "sdp": "sdp"}},
         "connection.ice": {"dir": "both", "when": "trickled candidates; at most 100 per cid", "adr": "ADR-0002 §9", "fields": {"cid": "id16", "candidate": "candidate"}},

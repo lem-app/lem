@@ -63,7 +63,7 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
-| `connection.open` | browser→cp | after POST /v1/connections returned cid; the CP then sends connection.request to the host | `cid` `id16` | — | ADR-0002 §9 |
+| `connection.open` | browser→cp | after POST /v1/connections returned cid; the CP then sends connection.request to the host. A guest connection (one under a share, terminal or app) is sent only to the engine session its permit was minted for: if the machine's engine reconnected between the create and the open, the open is rejected (connection.error, code rejected) and its permit revoked, and the client creates a new connection, with a fresh permit, to retry | `cid` `id16` | — | ADR-0002 §9 |
 | `connection.offer` | cp→browser | the host's offer, routed only to the session that owns cid | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — | ADR-0002 §9 |
 | `connection.answer` | browser→cp | after the browser verified HP and the frame answered with fp_B | `cid` `id16`; `sdp` `sdp` | — | ADR-0002 §9 |
 | `connection.ice` | both | trickled candidates; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0002 §9 |

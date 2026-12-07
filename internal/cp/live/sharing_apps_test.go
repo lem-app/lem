@@ -46,7 +46,8 @@ const (
 // appSetup is sharingSetup for apps: Alice's machine reports app1 (port
 // 5173) and app2 (8080) beside its terminals, its engine speaks control
 // versions up to proto (2, 3 or 4), and apps can be shared on the
-// deployment unless appsOff.
+// deployment (its frames cross-site, cptest.WithAppSharing) unless
+// appsOff (the harness's same-site frames: terminals only).
 func appSetup(t *testing.T, proto int, appsOff bool, opts ...func(*cptest.Setup)) *sworld {
 	t.Helper()
 	gate := cptest.WithAppSharing
@@ -208,8 +209,15 @@ func (w *sworld) sharedView(b *cptest.Browser, id string) (wire.ShareView, bool)
 // version), and an engine that speaks 4 negotiates it.
 func TestAppSharingNegotiatesV4(t *testing.T) {
 	for _, off := range []bool{false, true} {
-		if w := appSetup(t, wire.VersionAppSharing, off); w.m.Negotiated != wire.VersionAppSharing {
+		w := appSetup(t, wire.VersionAppSharing, off)
+		if w.m.Negotiated != wire.VersionAppSharing {
 			t.Fatalf("apps off %v: negotiated %d", off, w.m.Negotiated)
+		}
+		// me.response says so from the same gate the routes read: the
+		// frames' site (cross-site with WithAppSharing, same-site without).
+		me := cptest.Body[wire.MeResponse](t, w.alice.Do(http.MethodGet, "/v1/me", nil), "me.response")
+		if !me.Sharing || me.AppSharing == off {
+			t.Fatalf("apps off %v: me %+v", off, me)
 		}
 	}
 	if !slices.Equal(live.SharingProto, []int{1, 2, 3, 4}) {

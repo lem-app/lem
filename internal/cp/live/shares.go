@@ -18,7 +18,9 @@ package live
 import (
 	"context"
 	"errors"
+	"hash/fnv"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
@@ -358,10 +360,13 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 				// shown on the share, never acted on here (the engine
 				// refuses the guests itself).
 				held := ""
-				h.heldMu.Lock()
+				l := h.heldLock(s.ID)
+				l.Lock()
 				if g.Held == wire.HeldListenerChanged {
 					held = store.HeldListenerChanged
+					h.heldMu.Lock()
 					h.heldSeen[s.ID]++
+					h.heldMu.Unlock()
 				}
 				if held != s.Held || held != "" {
 					// Written whenever held is reported: a repin's clear
@@ -370,7 +375,7 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 						slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
 					}
 				}
-				h.heldMu.Unlock()
+				l.Unlock()
 			}
 			continue
 		}
@@ -733,13 +738,26 @@ func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	// guests stay refused, and the owner may continue sharing again).
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activateTimeout)
 	defer cancel()
+	// The share's held lock, not the hub's, across the write: no snapshot
+	// of this share is recorded between the check and the clear.
+	l := h.heldLock(cur.ID)
+	l.Lock()
+	defer l.Unlock()
 	h.heldMu.Lock()
-	defer h.heldMu.Unlock()
 	clearHeld := h.heldSeen[cur.ID] == seen
 	if clearHeld {
 		delete(h.heldSeen, cur.ID)
 	}
+	h.heldMu.Unlock()
 	return h.db.Repinned(rctx, cur.ID, p.User.ID, h.now(), from, clearHeld)
+}
+
+// heldLock is the lock that orders share id's record of held by
+// reconciliation with a repin's clear of it (Hub.heldLocks).
+func (h *Hub) heldLock(id string) *sync.Mutex {
+	f := fnv.New32a()
+	_, _ = f.Write([]byte(id))
+	return &h.heldLocks[f.Sum32()%uint32(len(h.heldLocks))]
 }
 
 // guestConnections counts the guest connections to one resource that

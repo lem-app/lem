@@ -202,12 +202,15 @@ type Hub struct {
 	confirming map[string]confirmHold
 	// granting is the shares a confirm is in flight for (beginConfirm).
 	granting map[string]bool
-	// heldMu orders reconciliation's record of an app share's held with a
-	// repin's clear of it; heldSeen counts, per share, the fresh snapshots
-	// that reported its grant held (repinShare: an engine that held it
-	// again after the repin was sent has the last word).
-	heldMu   sync.Mutex
-	heldSeen map[string]uint64
+	// heldSeen counts, per share, the fresh snapshots that reported its
+	// grant held (repinShare: an engine that held it again after the repin
+	// was sent has the last word); heldMu guards it, held only briefly.
+	// heldLocks order one share's record of held by reconciliation with
+	// its repin's clear (heldLock), across their database writes: striped
+	// by share ID, so that a write holds up only the shares of its stripe.
+	heldMu    sync.Mutex
+	heldSeen  map[string]uint64
+	heldLocks [64]sync.Mutex
 	// presence is each online machine's attached_by, as its engine last
 	// reported it (version 2 sessions only).
 	presence map[string][]wire.Attachment
