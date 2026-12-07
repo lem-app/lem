@@ -135,6 +135,12 @@ reconciling") until a reconciler pass completes the check.
 **D6. `state_lost` is reported for one engine run.** `hello.degraded:"state_lost"` comes from the
 `Opened` result of the run that found the loss. It is not persisted, because the new `state_id`
 already tells the control plane.
+*Amended 2026-12-06:* enrollment of a new machine writes the first `state.json` (empty, schema 1,
+`state.Create`) before `enrollment.json`, unless one is there. Before, enrollment wrote none, so
+every new machine's first run reported `state_lost`, and the control plane ended a deleted app's
+shares `lost_on_machine` instead of `resource_gone` for that whole session (ADR-0013 §5.1). The
+engine's rule is unchanged: enrolled and `state.json` missing is state loss, never a first run. A
+replacement (ADR-0002 §11) still writes none: its first run has lost the replaced machine's state.
 
 **D7. Degraded (`newer_schema`).**
 - *Replaced by F8.* `hello.state_id` is the newer file's own `state_id`, peeked like the schema.

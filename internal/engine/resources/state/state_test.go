@@ -104,6 +104,106 @@ func TestT28StateLossLineage(t *testing.T) {
 	}
 }
 
+// Enrollment of a new machine writes the first state.json (Create): the
+// engine's first start, with key material, finds it and reports no state
+// loss. The file is schema 1 (ReleaseSchema), which every release's
+// `format state 1` reads, so enrollment raises no rollback floor.
+func TestCreateFirstRunIsNotStateLoss(t *testing.T) {
+	d := dir(t)
+	created, err := Create(d)
+	if err != nil || !created {
+		t.Fatalf("Create: %v %v", created, err)
+	}
+	b, err := os.ReadFile(filepath.Join(d, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := PeekSchema(b); err != nil || n != ReleaseSchema {
+		t.Fatalf("the enrolled state's schema is %d (%v), want %d: it would raise the rollback floor", n, err, ReleaseSchema)
+	}
+	if fi, _ := os.Stat(filepath.Join(d, FileName)); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+	_, id, _ := peek(b)
+	s, op := open(t, d, true)
+	if op.Lost || op.Degraded != "" || op.CorruptPath != "" {
+		t.Fatalf("the first start after enrollment reported %+v", op)
+	}
+	if st := s.Snapshot(); st.StateID != id || len(st.Resources) != 0 || len(st.Shares) != 0 {
+		t.Fatalf("the first start did not keep the enrolled state: %+v", st)
+	}
+}
+
+// Create never touches a state.json that is there, whatever it holds: a
+// running engine's state (with an app share, schema 3) stays byte for
+// byte, so the schema the rollback floor reads is unchanged.
+func TestCreateKeepsAnExistingState(t *testing.T) {
+	d := dir(t)
+	path := filepath.Join(d, FileName)
+	for _, body := range [][]byte{
+		[]byte(`{"schema":3,"state_id":"AAAAAAAAAAAAAAAAAAAAAA","shares":[{"id":"s"}]}`),
+		[]byte(`{"schema":1,"state_id":`), // corrupt: left for Open to move aside
+	} {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := Create(d); err != nil || created {
+			t.Fatalf("Create over an existing file: %v %v", created, err)
+		}
+		if got, _ := os.ReadFile(path); !bytes.Equal(got, body) {
+			t.Fatalf("Create rewrote an existing state.json:\n%s", got)
+		}
+	}
+}
+
+// SECURE: state loss is still detected once enrollment writes the first
+// state. A state.json removed after the engine ran (by accident or to
+// shed the grants it holds), or before its first start, is state loss
+// with key material present: a new state_id and state_lost, never a
+// first run. The control plane relies on it to end the shares the engine
+// can no longer enforce (ADR-0010 §6.4, ADR-0013 §5.1).
+func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
+	d := dir(t)
+	if _, err := Create(d); err != nil {
+		t.Fatal(err)
+	}
+	s, op := open(t, d, true)
+	if op.Lost {
+		t.Fatal("the first start after enrollment reported state loss")
+	}
+	first := s.Snapshot().StateID
+	if err := s.Update(func(st *State) error { st.Resources = append(st.Resources, appRow("127.0.0.1:8080")); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(d, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	s2, op := open(t, d, true)
+	if !op.Lost || s2.Snapshot().StateID == first || len(s2.Snapshot().Resources) != 0 {
+		t.Fatalf("SECURE: state.json deleted after the first run was not reported as state loss: %+v", op)
+	}
+	// Deleted again, before the next start: still loss, every time.
+	second := s2.Snapshot().StateID
+	if err := os.Remove(filepath.Join(d, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	if s3, op := open(t, d, true); !op.Lost || s3.Snapshot().StateID == second {
+		t.Fatalf("SECURE: state.json deleted again was not reported as state loss: %+v", op)
+	}
+	// Removed between enrollment and the engine's first start: there is no
+	// telling that from a loss, and it is reported as one.
+	d2 := dir(t)
+	if _, err := Create(d2); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(d2, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, op := open(t, d2, true); !op.Lost {
+		t.Fatalf("SECURE: the enrolled state removed before the first start was not reported as state loss: %+v", op)
+	}
+}
+
 // T29: a schema-4 file (newer than this engine) whose resources member is not even an array stays
 // byte-identical; the store is degraded and refuses every write.
 func TestT29NewerSchemaNeverRewritten(t *testing.T) {

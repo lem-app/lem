@@ -36,6 +36,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/enroll/expect"
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/display"
+	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -245,6 +246,20 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	}
 	for _, a := range res.PermitAnchors {
 		e.PermitAnchors = append(e.PermitAnchors, devstate.Anchor{Kid: a.Kid, Pub: a.Pub})
+	}
+	// A new machine's engine starts from an empty state, written here,
+	// before enrollment.json: its first start then finds it and reports no
+	// state loss, which would end its app shares lost_on_machine rather
+	// than resource_gone for that whole run (ADR-0013 §5.1). A missing
+	// state.json stays state loss for the engine. A replacement writes
+	// none: its first start has lost the replaced machine's state (the
+	// grants it held are gone; ADR-0013 §5.1 ends them lost_on_machine),
+	// and adopts the surviving terminals (ADR-0004 §8). A state.json
+	// already in the directory is kept, as before.
+	if ex.ReplacesMachineID == "" {
+		if _, err := state.Create(c.Dir.Path()); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.Dir.SaveEnrollment(e); err != nil {
 		return nil, err

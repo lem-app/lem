@@ -133,6 +133,10 @@ function Layout() {
     workspace.setEngines((id) => inventory.machine(id)?.engine_version);
     return () => workspace.setEngines(null);
   }, [workspace, inventory]);
+  // The home indicator's inset at the bottom, but not with Safari's
+  // keyboard up on the workspace: it covers the indicator, so the terminal
+  // (and its key bar) reaches down to the keyboard.
+  const inset = !(onWorkspace && kb !== null);
   // A new page starts at its top.
   const scroller = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -159,10 +163,14 @@ function Layout() {
     // starts where the visible part does (Safari may have scrolled it
     // under the keyboard's push), so the pane head stays
     // on screen and the frame ends at the keyboard, as in full screen.
+    // The bottom inset is padding inside the sidebar and <main>, never the
+    // shell's own: the shell reaches the screen's bottom edge, the
+    // sidebar's colour and the page under the home indicator, and what is
+    // in them stays clear of it. As the shell's padding it showed on an iPad
+    // as a strip of page under the sidebar.
     <div
       className={cn(
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-        !(onWorkspace && kb !== null) && 'pb-[env(safe-area-inset-bottom)]',
         away && 'pt-[env(safe-area-inset-top)]',
       )}
       style={
@@ -176,14 +184,24 @@ function Layout() {
       }
       data-chrome={away ? 'away' : undefined}
     >
-      <Sidebar route={route} open={open} className={cn('min-h-0 max-md:hidden', full && 'hidden')} />
+      <Sidebar
+        route={route}
+        open={open}
+        className={cn('min-h-0 max-md:hidden', inset && 'pb-[env(safe-area-inset-bottom)]', full && 'hidden')}
+      />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar route={route} open={open} className={cn((full || away) && 'hidden')} />
         <main
           ref={scroller}
           className={cn(
             'flex min-h-0 flex-1 flex-col',
-            onWorkspace ? 'p-2 md:p-3' : 'overflow-y-auto overscroll-contain px-4 py-6 md:px-8 md:py-8',
+            onWorkspace
+              ? cn(
+                  'p-2 md:p-3',
+                  inset &&
+                    'pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
+                )
+              : 'overflow-y-auto overscroll-contain px-4 pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] md:px-8 md:pt-8 md:pb-[calc(env(safe-area-inset-bottom)+2rem)]',
           )}
           data-page-scroll={onWorkspace ? undefined : ''}
         >
