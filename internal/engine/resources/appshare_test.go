@@ -132,7 +132,7 @@ func (a *portApp) clients(path string) string {
 func (e *env) grantApp(shareID, id string, life time.Duration, extra string) Outcome {
 	e.t.Helper()
 	args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":%q,"not_after":%d%s}`,
-		shareID, guest.Subject, protocol.RoleAppUser, e.cp.Add(life).UnixMilli(), extra)
+		shareID, guest.Subject, protocol.RoleAppUser, e.now().Add(life).UnixMilli(), extra)
 	return e.op(randomID(), resource.OpShareGrant, app(id), args)
 }
 
@@ -325,7 +325,7 @@ func TestAppShareProgramPin(t *testing.T) {
 	// Repin is an app share's only.
 	tid := e.createTerminal("t")
 	args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":"terminal.viewer","not_after":%d,"repin":true}`,
-		shrB, guest.Subject, e.cp.Add(time.Hour).UnixMilli())
+		shrB, guest.Subject, e.now().Add(time.Hour).UnixMilli())
 	if o := e.op(randomID(), resource.OpShareGrant, trm(tid), args); o.State != resource.OpFailed {
 		t.Fatalf("repin of a terminal share: %+v", o)
 	}
@@ -504,9 +504,9 @@ func TestAppShareEndClosesGuestStreams(t *testing.T) {
 		removed bool
 		end     func(e *env)
 	}{
-		{"revoked", false, func(e *env) { _ = e.m.RevokeShares([]string{shrA}, e.cp) }},
-		{"expired", false, func(e *env) { e.cp = e.cp.Add(2 * time.Hour); e.m.pruneExpiredShares() }},
-		{"revoked, the control removed", true, func(e *env) { _ = e.m.RevokeShares([]string{shrA}, e.cp) }},
+		{"revoked", false, func(e *env) { _ = e.m.RevokeShares([]string{shrA}, e.now()) }},
+		{"expired", false, func(e *env) { e.setNow(e.now().Add(2 * time.Hour)); e.m.pruneExpiredShares() }},
+		{"revoked, the control removed", true, func(e *env) { _ = e.m.RevokeShares([]string{shrA}, e.now()) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -673,7 +673,7 @@ func TestAppGuestOnlyAtVersionFour(t *testing.T) {
 		t.Fatalf("the owner below v4: %v", err)
 	}
 	args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":"app.user","not_after":%d}`,
-		shrB, guest.Subject, e.cp.Add(time.Hour).UnixMilli())
+		shrB, guest.Subject, e.now().Add(time.Hour).UnixMilli())
 	raw, req := doc(t, randomID(), resource.OpShareGrant, app(id), args)
 	o := e.m.applyOperation(context.Background(), e.grant(app(id), protocol.ActShareGrant), raw, req, wire.VersionDiscovery, nil)
 	if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrInvalidArgument {

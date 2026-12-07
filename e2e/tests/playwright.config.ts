@@ -73,12 +73,12 @@ export default defineConfig({
       name: 'chromium',
       // mobile: touch is driven through CDP, so Chromium only. admin: the
       // operator's dashboard (ADR-0012), one browser's look is enough.
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing|frame-site)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing|sharing-apps|frame-site)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {
       name: 'firefox',
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps)\.spec\.ts$/,
       use: {
         ...devices['Desktop Firefox'],
         // Playwright's Firefox cannot be made to trust the run's CA (a fresh
@@ -89,15 +89,16 @@ export default defineConfig({
         launchOptions: { firefoxUserPrefs: firefoxPrefs },
       },
     },
-    { name: 'webkit', testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
+    { name: 'webkit', testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
     // The samesite lane (scripts/e2e.sh): against a control plane whose
     // frames are same-site with the dashboard (control-samesite.json:
     // production's layout until the frames' move, and the self-host
     // minimum): the frames' site checks (terminals and the owner's own apps
     // still work, the residuals are as stated), and the storage and framing
     // (hostile) and sign-out clearing (signout) suites, whose storage paths
-    // differ by layout.
-    { name: 'samesite', testMatch: /(frame-site|hostile|signout)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
+    // differ by layout; and sharing-apps, for its gate (no app is shared
+    // there, ADR-0013 §7.1).
+    { name: 'samesite', testMatch: /(frame-site|hostile|signout|sharing-apps)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });
