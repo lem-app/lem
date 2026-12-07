@@ -251,6 +251,10 @@ title, icon or location.
 - The frame script also does nothing when `window.parent === window` [V `connection.js:4226-4242`].
 - Without an `init` from its parent with origin `D`, the frame never acts.
 
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* a frame would
+also accept its parent at `https://r<own core>.<suffix>`, the top-level tab shell on deployments
+whose frames are cross-site; app `init` would gain `path?` (ADR-0014 §3.2).
+
 **Connection frame ↔ content frame** (same origin):
 
 - Only the `ws_*` vocabulary of `ws-shim.js` remains. It is accepted only with
@@ -286,6 +290,10 @@ same.
 with the publication's bootstrap, not the refusal page; the worker sends `/__lem/*` to the
 network; `X-Frame-Options` and `frame-ancestors` are rewritten for the one same-origin content
 frame. Label hosts (`*.u.lem.gg`, later `lemhost.app`) keep this rule unchanged.
+
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* `a` hosts keep
+this rule; `r` hosts would serve Lem's tab shell to a top-level document, with an interstitial for
+navigations from other sites (ADR-0014 §3.2, §6).
 
 ### 6.2 Attribution
 
@@ -841,6 +849,10 @@ adopted (implementation notes E1); if it is, only `"storage"`, never `"cookies"`
 `D` and the app origins share one site. App data can also come back after clearing, through an
 app's `about:blank` popup (§7).
 
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* an app opened
+in its own tab keeps data in a partition `D` cannot frame; an open tab would clear it on sign-out, a
+closed one at its next load (ADR-0014 §8).
+
 **A different user.** If `D` loads for a different user, entries recorded for any other `user_id`
 are cleared before the inventory renders.
 
@@ -942,7 +954,9 @@ and WebSocket traffic.
 
 **Other LATER items:**
 
-- an isolated top-level tab for COOP/COEP, OAuth or frame-busting apps;
+- an isolated top-level tab for COOP/COEP, OAuth or frame-busting apps (ADR-0014, proposed, opens
+  resources in their own tab but keeps the app framed, so this item stays LATER; it would also use
+  `r<core of an app>` for the tab shell, §3 above);
 - PSL listing of the suffix (after the alpha, by owner decision). In the same-site layout, listing
   makes every app cross-site to `D`. That flips the cross-site-ancestor bit and **resets every app's
   stored data**;

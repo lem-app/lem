@@ -732,6 +732,9 @@ sharing (ADR-0010 phase 3); a plugin system.
 - **Q4: open**, still the owner's decision. If `lemhost.app` is listed, `origin_suffix_owned`
   (`LEM_ORIGIN_SUFFIX_OWNED=yes`) must be set before a control plane is built with a list that has
   the entry (`golang.org/x/net/publicsuffix`), or that control plane refuses to start (§7.1).
+  *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* a listing
+  would make an app's `a` and `r` labels cross-site and undo own tabs' first-party storage; ADR-0014
+  §20 Q2 weighs the two.
 - **Relay** stays metered to the guest's own allowance (§8), confirmed.
 - **WebKit's session-only `localStorage`** for cross-site frames is accepted (§7.1).
 
