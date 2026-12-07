@@ -220,7 +220,11 @@ pair_ok || lem_die "renew: the new certificate and key in lego's certificates/ (
 if [ "$LEM_ROLE" = cp ]; then
   if lem_running nginx; then
     # Only onto a certificate that covers what nginx serves (above): nginx
-    # keeps the previous one in memory otherwise.
+    # keeps the previous one in memory otherwise. Its names read again:
+    # nginx may have been created since the run began (a lem-up beside the
+    # first issuance; the lock is lem-renew's alone).
+    served_host="$(lem_nginx_env LEM_APP_HOST || true)"
+    served_suffix="$(lem_nginx_env LEM_ORIGIN_SUFFIX || true)"
     reload=1
     miss="$(lem_cert_missing "$(lem_cert_cat)" "$served_host" "$served_suffix")" || reload=""
     if [ -n "$reload" ]; then

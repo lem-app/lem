@@ -1,6 +1,6 @@
 {
   "public_origin": "https://@LEM_APP_HOST@",
-  "origin_suffix": "@LEM_ORIGIN_SUFFIX@",
+  "origin_suffix": "@LEM_ORIGIN_SUFFIX@",@LEM_OWNED_JSON@
   "database_path": "/var/lib/lem-control/control.db",
   "permit_key_file": "/var/lib/lem-control/permit-signing.key",
   "signup": "@LEM_SIGNUP@",

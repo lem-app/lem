@@ -184,6 +184,10 @@ lem_load() {
     # follows it and writes the challenge there. Empty: the suffix's own
     # _acme-challenge name, in the same zone as LEM_APP_HOST.
     LEM_ORIGIN_ACME_CNAME="${LEM_ORIGIN_ACME_CNAME:-}"
+    # The suffix is the operator's own public suffix list entry
+    # (control.json's origin_suffix_owned): yes or empty.
+    LEM_ORIGIN_SUFFIX_OWNED="${LEM_ORIGIN_SUFFIX_OWNED:-}"
+    lem_need LEM_ORIGIN_SUFFIX_OWNED '^(yes)?$' "yes (the suffix is your own public suffix list entry) or empty"
     lem_check_acme_cname
     # The one record the frames' DNS-01 challenge writes: the policy's name.
     LEM_ORIGIN_ACME_RECORD="${LEM_ORIGIN_ACME_CNAME:-_acme-challenge.$LEM_ORIGIN_SUFFIX}"

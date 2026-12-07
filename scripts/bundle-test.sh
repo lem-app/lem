@@ -344,6 +344,7 @@ LEM_OIDC_DISPLAY_NAME="Test IdP"
 LEM_OIDC_EMAIL_TRUSTED=true
 LEM_AWS_HOSTED_ZONE_ID=ZLEMBUNDLETEST
 LEM_ORIGIN_ACME_CNAME=lemhost-test.acme.lem.test
+LEM_ORIGIN_SUFFIX_OWNED=
 LEM_CP_PUBLIC_IP=$N.22
 LEM_PRIVATE_DROP=
 LEM_PLANS=
@@ -1852,6 +1853,7 @@ else fail "CAA values (caa.log)"; row "CAA values from the accounts" "lem-acme-a
 # certificate for the names it serves until lem-up.
 MOVE_OVERRIDES=""
 RENEW=deploy/bin/lem-renew
+MOVE_SELFCHECK=deploy/bin/lem-selfcheck
 frames_sans() { # the SANs nginx serves for a label under $1, one per line
   tb sh -c "openssl s_client -connect $N.20:443 -servername aaaaaaaaaaaaaaaaaaaaa.$1 </dev/null 2>/dev/null |
     openssl x509 -noout -ext subjectAltName" | grep -o 'DNS:[^, ]*' | sort
@@ -1877,6 +1879,10 @@ frames_to() { # SUFFIX CNAME [refusal]: lem.env, the policy, (lem-up and the tim
       echo "lem-renew (the timer's) went on while nginx serves *.$old and lem.env names *.$suffix"; return 1
     fi
     grep -q "lem.env changed since lem-up" <<<"$out" || { echo "the timer's lem-renew: $(tail -n 1 <<<"$out")"; return 1; }
+    # lem-selfcheck names the mismatch (status: the warnings, no signal).
+    out="$(cp_x "$MOVE_SELFCHECK" status 2>&1)"
+    grep -qF "nginx serves app.lem.test and *.$old, lem.env names app.lem.test and *.$suffix" <<<"$out" ||
+      { echo "lem-selfcheck mid-move: $(grep warnings <<<"$out")"; return 1; }
   fi
   cp_x env LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml $MOVE_OVERRIDES" "$RENEW" --move >>"$OUT/renew-move.log" 2>&1 ||
     { echo "lem-renew --move for *.$suffix failed (renew-move.log)"; return 1; }
@@ -1891,6 +1897,9 @@ frames_to() { # SUFFIX CNAME [refusal]: lem.env, the policy, (lem-up and the tim
   got="$(frames_sans "$suffix")"
   want="$(printf 'DNS:*.%s\nDNS:app.lem.test\n' "$suffix" | sort)"
   [ "$got" = "$want" ] || { echo "the certificate names $(tr '\n' ' ' <<<"$got"), want $(tr '\n' ' ' <<<"$want")"; return 1; }
+  # After lem-up, no mismatch left to warn about.
+  out="$(cp_x "$MOVE_SELFCHECK" status 2>&1)"
+  ! grep -q "nginx serves" <<<"$out" || { echo "lem-selfcheck after lem-up: $(grep warnings <<<"$out")"; return 1; }
 }
 c_move() {
   frames_to u.lem.test "" refusal || { echo "the rollback to u.lem.test"; return 1; }
@@ -1903,8 +1912,10 @@ p_move() {
 r_move() { # the world's layout back, whatever the plant left
   MOVE_OVERRIDES=""
   RENEW=deploy/bin/lem-renew
+  MOVE_SELFCHECK=deploy/bin/lem-selfcheck
   frames_to lemhost.test lemhost-test.acme.lem.test
 }
+p_move_selfcheck() { bin_plant lem-selfcheck 'finish with lem-renew --move and lem-up' && MOVE_SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
 p_move_timer() { bin_plant lem-renew 'lego not run, nothing reloaded' && RENEW="$STAGE/plant/bin/lem-renew"; }
 p_move_reload() { bin_plant lem-renew '|| reload=' && RENEW="$STAGE/plant/bin/lem-renew"; }
 say "the frames' domain: rollback and move"
@@ -1915,6 +1926,22 @@ PLANT_NO_BEFORE=1 plant "mid-move: the timer's lem-renew" "lem.env edited, lem-u
   "lem-renew issues for lem.env's names whatever nginx serves" p_move_timer r_move c_move
 PLANT_NO_BEFORE=1 plant "mid-move: no reload onto other names" "lem-renew --move: nginx keeps the certificate for its names until lem-up" \
   "lem-renew reloads nginx onto a certificate without its names" p_move_reload r_move c_move
+PLANT_NO_BEFORE=1 plant "mid-move: the self-check warns" "lem.env edited, lem-up not run: lem-selfcheck names both" \
+  "lem-selfcheck without the names check" p_move_selfcheck r_move c_move
+# The suffix as the operator's own public suffix list entry
+# (LEM_ORIGIN_SUFFIX_OWNED): control.json's origin_suffix_owned when yes,
+# and nothing at all otherwise.
+c_owned() {
+  local on off
+  setenv "$STAGE/cp.env" LEM_ORIGIN_SUFFIX_OWNED yes
+  on="$(cp_x deploy/bin/lem-render control-json)" || return 1
+  setenv "$STAGE/cp.env" LEM_ORIGIN_SUFFIX_OWNED ""
+  off="$(cp_x deploy/bin/lem-render control-json)" || return 1
+  grep -qx '  "origin_suffix_owned": true,' <<<"$on" || { echo "yes: no origin_suffix_owned line"; return 1; }
+  ! grep -q origin_suffix_owned <<<"$off" || { echo "empty: origin_suffix_owned rendered"; return 1; }
+}
+if out="$(c_owned 2>&1)"; then row "origin suffix owned (lem.env)" "LEM_ORIGIN_SUFFIX_OWNED=yes renders origin_suffix_owned" "-" "pass"
+else fail "LEM_ORIGIN_SUFFIX_OWNED: $out"; row "origin suffix owned (lem.env)" "LEM_ORIGIN_SUFFIX_OWNED=yes renders origin_suffix_owned" "-" "FAIL"; fi
 
 # lem-acme-account on the TURN host with the relay's addresses left to the
 # instance metadata, as lightsail.md's lem.env does (first deployment,
