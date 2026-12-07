@@ -1,7 +1,14 @@
 # ADR-0013: Sharing apps between Lem users
 
-- **Status:** Proposed 2026-12-06. **Design only; nothing here is built.** The owner's open
-  questions are §17; the build order is §14.
+- **Status:** Proposed 2026-12-06. **Accepted 2026-12-07**, with the owner's rulings in §17 (Q1-Q3
+  ruled, Q4 still open). **Partly built** (§14): the wire contract, control version 4 (#224); the
+  frames' domain (#225, #228), live on `lemhost.app` since 2026-12-07; the control plane (#226); the
+  engine (#227). **Pending:** the dashboard (#229, in review), the end-to-end suite (PR 6) and the
+  engine release, 0.1.9. App sharing stays dark in production until then (§14).
+  *Amended 2026-12-07* to what was built and ruled, from the reviews app-sharing-engine-1 and -2,
+  app-sharing-cp-1 and -2, frame-domain-move-1 and -2 and app-sharing-dashboard-1: each change is a
+  dated note where it applies, and the sentences the build made false are corrected in place, marked
+  "(amended 2026-12-07)". §1 is the tree before the build, as it was read.
 - **Date:** 2026-12-06 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169) and ADR-0012 the admin dashboard; 0013
   is the next free number.
@@ -59,7 +66,8 @@ bound *what the app does* with them.
 1. **One role, "Can use"** (`app.user`, action `app.open`). No view-only role for apps (§4).
 2. **What is shared is the app resource**, by ID: one port on one machine, the listener's UID
    pinned as today, and, new, the **listening program** pinned for guests: if a different program
-   takes the port, guests are paused until it comes back or the owner lets it continue (§5).
+   takes the port, guests are paused until it comes back or the owner lets it continue (§5). The
+   app must be running to be shared (amended 2026-12-07, §5.2).
 3. **The engine enforces**, as for terminals. The CP can revoke, never grant; a compromised CP is
    no more powerful than today (§6.4). New engine controls: per-user upstream connection pools,
    guest stream caps with an owner reserve, `Lem-*` stripped from every request, `CONNECT`,
@@ -75,7 +83,8 @@ bound *what the app does* with them.
    engine caps that keep a reserve for the owner (§8). Relay is the guest's own allowance.
 7. **Presence:** the engine reports each connection that is using an app; owner and guests see who
    is connected, as on terminals. **Stop sharing** closes every open request, WebSocket and
-   event stream within seconds (§9).
+   event stream within seconds (§9). Disconnecting one person is not built, for apps or terminals
+   (amended 2026-12-07, §9.1).
 8. **Wire:** control version 4; no new operation (`share.grant` gains `repin`); migration **16**
    rebuilds `shares` to allow apps (§10).
 9. **UI:** "Share…" on apps where it is on terminals, one dialog, honest copy that always shows
@@ -129,37 +138,121 @@ The grant names the app's ID (ADR-0010 §5.1), never a port number or a name.
 | Connected again on the same port | A new `app_` ID: no access |
 | Listener UID changes | Every dial is refused `foreign_listener` for everyone, as today; nothing new |
 | A different program of the same UID takes the port | Guests paused (§5.2); the owner unaffected |
-| The app stops (nothing listens) | Requests fail `unavailable`, for everyone; the share stays |
-| Engine restart | Grants and pins persist in `state.json` (schema 2) |
+| The app stops (nothing listens) | Requests fail `unavailable`, for everyone; the share stays. A new share or a repin is refused `unavailable` until it runs again; a renewal needs no running app (amended 2026-12-07) |
+| Engine restart | Grants and pins persist in `state.json` (schema 3, amended 2026-12-07); `held` does not (§5.2) |
 | Machine replaced or state lost | Grants gone; reconciliation ends the share (ADR-0010 §8.4) |
+
+*Amended 2026-12-07 (#227, #226; review app-sharing-engine-1 divergence 1, app-sharing-cp-1
+S3-5):* **schema 3**, not 2. Engines v0.1.7 and v0.1.8 read schema 2 and would load an app share
+without its pin, so an app share's pin needs a schema of its own. Schema 3 is written only while the
+engine holds an app share, and returns to 2 (or 1) without one. The rollback floor reads the schema
+on disk, so a rollback to v0.1.7 or v0.1.8 is refused while an app share exists, and such an engine
+that meets schema 3 anyway runs degraded (`newer_schema`), serving no grant. A schema-2 app share
+without a pin, or a pin in a schema below 3, is dropped on decode. **End reasons:** an app deleted
+from the machine ends its share `resource_gone`; every other loss (a degraded engine, whose empty
+inventory says nothing of what was deleted, a replaced machine, lost state) ends it
+`lost_on_machine`.
 
 **The other-UID rule.** An app the owner approved for another UID (`docker-proxy`, `ollama`) or
 pinned `none` (Docker DNAT) can be shared like any other. The dialog says whose listener it is
 ("served by the user *root* on nas, not by you"), because the owner's approval was for himself.
 
+*Amended 2026-12-07 (#229, as being built; review app-sharing-dashboard-1 S2-2):* the dialog cannot
+say whose listener it is: the inventory carries no pin kind or UID for an app, so the dashboard
+cannot tell an app of the owner's from another user's or a `none`-pinned one. It shows one line for
+every app instead (§11). Follow-up: report the pin kind (`uid`, `none`, program) in the inventory,
+and bring the line back.
+
 ### 5.2 The program pin (guests only)
 
-- **Identity.** A hash of the listening process's executable path and arguments, kept in the
-  engine's state with the grant, never sent anywhere. Read only for a listener of the engine's own
-  UID: Linux maps the LISTEN row's socket inode to a process through `/proc/<pid>/fd` and reads
-  `exe` and `cmdline`; darwin uses the pcb's owning pid, as discovery does (ADR-0004 §4.4). Another
-  user's or a `none`-pinned listener has no readable process: no program pin, the UID pin alone,
-  and the dialog says "Lem can't see which program serves this port".
-- **When it is taken.** At `share.grant`, from the current listener; if nothing listens then, at
-  the first dial after it, whoever's.
+- **Identity.** A hash of the listening process's executable path, working directory and arguments
+  (amended 2026-12-07), kept in the engine's state with the grant, never sent anywhere. Read only
+  for a listener of the engine's own UID. Another user's or a `none`-pinned listener has no
+  readable process: no program pin, the UID pin alone. (The dialog was to say "Lem can't see which
+  program serves this port"; the dashboard cannot tell these apps apart, amended 2026-12-07, §11.)
+- **When it is taken** (amended 2026-12-07). At `share.grant` for a new share, and at a repin, from
+  the program serving the port then. **An app must be running to be shared or repinned:** when
+  nothing of the app's listener UID listens on its port, or the program cannot be told, the engine
+  refuses the grant or the repin `unavailable` (retryable) and records nothing; a refused repin
+  keeps the old pin. No pin is ever taken later, at a dial, where a guest's timing would choose the
+  program. A renewal of an existing share keeps its pin and needs no running app.
 - **When it is checked.** At every guest dial, but resolved only when the listening socket differs
   from the one last resolved (an inode cache), so the scan runs once per restart of the app, not
   per request. A resolve that fails or exceeds discovery's bounds is a mismatch: guests fail closed.
 - **On a mismatch** the guest's request gets `502` with the fixed text `app changed`; the grant is
   reported `held: "listener_changed"` (§10.1); the owner's own requests are untouched. When the
   original program serves the port again, the hold clears by itself.
+
+*Amended 2026-12-07 (#227; reviews app-sharing-engine-1 S2-1, S2-2, S3-3, S3-4, S3-7, S3-12 and
+app-sharing-engine-2 N1-N4), what the engine does:*
+
+1. **The program** is the executable's absolute path, its working directory and its arguments,
+   hashed with their lengths under a domain tag; the state keeps a salted hash of that and compares
+   in constant time. The working directory is in it because most dev servers are started with the
+   same command line in every project (`npm run dev`, `python manage.py runserver 8000`).
+2. **Every listening socket that would take the dial** is resolved, not one: for each, the
+   lowest-PID process of the engine's user that holds it, and all those holders must be the same
+   program. With `SO_REUSEPORT` the kernel spreads connections over every co-listener, so a second
+   program bound beside the pinned one holds the grant. A prefork server whose master holds every
+   socket resolves to the master for each and keeps working.
+3. **Linux** matches each LISTEN row's socket inode in `/proc/<pid>/fd` of the engine user's
+   processes, in ascending PID order, and reads the holder's `exe` and `cwd` links (both must be
+   absolute; a trailing " (deleted)" is dropped from both) and `cmdline`, then checks that the
+   process still holds the sockets. **darwin** does not use the table's `so_last_pid`, which moves
+   to whichever process last polled the listener: it walks the engine user's processes in
+   ascending PID order and matches each socket descriptor to a row by socket handle and PCB
+   generation (`soi_so` and `insi_gencnt` against the table's `xso_so` and `inp_gencnt`), then
+   reads the path and the working directory (both absolute) and `kern.procargs2`, only for a
+   process whose real and effective UID are the engine's and whose start time did not change during
+   the reads.
+   Both stop at discovery's bounds (8,192 processes, 65,536 descriptors) and fail closed.
+4. **The resolve cache** is keyed by the listening sockets (inodes on Linux; handle and generation
+   on darwin), up to 8 keys per app; a failure is kept 5 s, so a guest cannot make the engine scan
+   more often than that per app.
+5. **When it is checked:** at every new upstream connection of a guest's pool (the dial, on the
+   tables the guard reads anyway), and at a guest's stream open at most once per second per (app,
+   share). Within that second a held share is still refused, and a request on a pooled connection
+   is not checked again; that connection was dialled to the pinned program.
+6. **`held` is kept in memory**, not in `state.json`. After an engine restart nothing is held until
+   a guest's request (or its dial) checks again; a changed program is then held, and an unknown one
+   fails closed. A hold clears at the next check that finds the pinned program, a guest's or the
+   engine's own every reconcile (30 s). A grant that becomes held has its guest's open streams on
+   the app closed and its pooled connections dropped.
 - **Continue sharing** is the owner's `share.grant` update with `repin: true` (re-authentication,
   as any `share.grant`): the engine pins what listens now. It widens access, so only the owner's
   operation can do it (ADR-0010 §6.2).
 - **What it is not.** It is not a boundary against the owner's own processes, which can exec
   anything with any arguments. It catches the owner's mistake of running something else on a
   shared port. Arguments that change between restarts (a dev server started with other flags)
-  pause guests until the owner continues. Open question Q1.
+  pause guests until the owner continues. Open question Q1 (ruled yes, 2026-12-07).
+
+*Amended 2026-12-07 (reviews app-sharing-engine-1 S3-5, S3-6, S3-9, S3-10, S3-12 and
+app-sharing-engine-2 "a process that chdirs"):* **residuals of the pin**, also in §12:
+
+- **Exec in place:** a process that execs another program and keeps its inherited listening socket
+  keeps the socket's key, so the cached answer stands and the new program is served to guests until
+  a re-resolve (an engine restart, a cache eviction).
+- **A parent that hands the socket to different workers:** the lowest-PID holder is the parent, so
+  what its workers run is not seen.
+- **Processes that hold the socket for others** make the pin a no-op or a constant false alarm:
+  `systemd --user` socket activation and systemfd (the supervisor is the holder, whatever it
+  starts), rootless Docker's `rootlesskit` and podman's `rootlessport` (the forwarder holds every
+  published port, so any container behind it passes), podman's `pasta` (its arguments name the
+  container's network namespace, so every container restart holds the grant), and `go run` (a new
+  temporary executable path at every run, so every restart holds).
+- **Same path, arguments and directory, different content** (an edited script, a rebuilt binary at
+  the same path) is the same program.
+- **A false hold:** a process that changes its working directory after the share was made, once
+  re-resolved (after an engine restart or a cache eviction); on darwin, a process whose working
+  directory was removed (Linux drops the " (deleted)", so it keeps its pin). Both fail closed.
+- **The scan's bounds on a busy desktop:** with many processes and descriptors of the owner's
+  started before the app (browsers, IDEs), the scan can reach its bound before the app's PID. It
+  fails closed: the share is refused `unavailable`, or its guests are held.
+- **Idle pools:** one pool per (app, user, share), each keeping up to 4 idle connections for 90 s,
+  outside the 512-stream budget.
+- **Presence after a delete race:** an `app.delete` between a guest's admission and his presence
+  entry leaves the deleted app in `attached_by` until that lease ends.
+- **`held` after a restart** reaches the owner only once a guest has asked (item 6 above).
 
 ## 6. Enforcement
 
@@ -173,7 +266,8 @@ Every HTTP request is its own stream, so every request is re-admitted [V
 ### 6.2 New engine controls
 
 1. **Pools per user.** The upstream transport is keyed by (app, principal subject); a guest's
-   request never rides a connection opened for the owner or another guest (F2).
+   request never rides a connection opened for the owner or another guest (F2). As built (amended
+   2026-12-07), a guest's key also carries his share: one pool per (app, user, share).
 2. **Guest stream caps** (§8), checked before the dial, refused `busy` like ADR-0004 §6.5.
 3. **Program pin** (§5.2).
 4. **Presence** for app connections (§9.1).
@@ -186,7 +280,7 @@ A guest controls his own frame, so the engine assumes any SYN the permit allows.
 | Attempt | Result | Control |
 |---|---|---|
 | Another port or host: absolute-form `http://h/`, `//h/x`, `CONNECT` authority | `invalid_argument` | Path must be `/…` and not `//` [V `internal/engine/host/streams.go:386-395`]; target and `Host` fixed to the literal upstream [V `upstream.go:209-221`] |
-| `CONNECT`, `TRACE`, `TRACK` | **New:** refused `invalid_argument` for everyone. Browsers cannot send them (Fetch's forbidden methods), so nothing legitimate breaks; it stops a guest tunnelling through an app that is a forward proxy | `validMethod` |
+| `CONNECT`, `TRACE`, `TRACK` | **New:** refused `invalid_argument` for everyone. Browsers cannot send them (Fetch's forbidden methods), so nothing legitimate breaks; it stops a guest tunnelling through an app that is a forward proxy. As built (amended 2026-12-07): in any letter case, and a request whose method-override header (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`, any spelling) names one of them is refused too, for everyone. A query override (`?_method=CONNECT`) is not covered | `RefusedMethod` at the SYN and again in the upstream; `RefusedOverride` |
 | Follow a redirect elsewhere | Never followed by the engine (ADR-0004 §4.2); a cross-origin `Location` becomes a link in a new tab (ADR-0003 §6.4) | unchanged |
 | DNS rebinding, `Host` games | No name is resolved; `Host` is the literal address | unchanged |
 | Another loopback service, the LAN, the engine | The guard dials only `127.0.0.1`/`::1` at the app's port and pinned UID [V `guard.go`]. The engine has no TCP listener (its local API is a Unix socket, P5) | unchanged |
@@ -194,7 +288,7 @@ A guest controls his own frame, so the engine assumes any SYN the permit allows.
 | WebSocket to another target | Same target and guard; only `Cookie`, `Origin`, `Sec-WebSocket-Protocol` forwarded; `Origin` rule applies [V `upstream.go:259-308`] | unchanged |
 | Forge `Lem-Visitor-Email`, `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Lem-*` | Stripped; **new:** every `Lem-*` too | §3 F4 |
 | CSRF via a foreign `Origin` | Refused for unsafe methods and upgrades; the guest's own label is rewritten as the owner's would be | ADR-0003 §6.2 |
-| Request smuggling | `Content-Length` from the SYN ignored, hop-by-hop dropped, header values validated by `net/http` | unchanged |
+| Request smuggling | A `Content-Length` header in the SYN's headers is dropped (amended 2026-12-07: the SYN's own `contentLength` member sets the body's length, and Go never writes past it), hop-by-hop dropped, header values validated by `net/http` | unchanged |
 | The app's own SSRF, proxying, code execution | **Allowed**: it is what the app does for any visitor. The copy says so | §4 |
 
 ### 6.4 What the control plane can and cannot do
@@ -225,12 +319,41 @@ view layers.
 - **Every deployment, not only hosted.** The CP turns app sharing on only when the registrable
   domain (public suffix list) of `cp_origin` differs from that of `LEM_ORIGIN_SUFFIX`. Otherwise
   share creation for an app is the uniform `not_found` and `me.response` has no `app_sharing`.
-  Terminal sharing is unaffected. Open question Q3.
+  Terminal sharing is unaffected. Open question Q3 (ruled: off, 2026-12-07).
+
+*Amended 2026-12-07 (#225, #226, #228; reviews frame-domain-move-1 S2-2, S3-1, app-sharing-cp-1
+S3-1, S3-2):* **one gate**, `Config.AppSharing()`: sharing between users is on **and** the frames
+are cross-site with the dashboard. The site check compares the dashboard host's registrable domain
+with a **label host's** (not the suffix's, so an owned listing of the suffix keeps the gate on), and
+says cross-site only if they differ both under the whole public suffix list and under its ICANN
+section alone (a browser whose list lacks a private-section entry joins what the binary's list
+splits). Anything it cannot place (an IP literal, `localhost`, a single label) is same-site. The
+routes (create, confirm, repin, a guest's connection and its lease), `me.response.app_sharing` and
+the startup log all read that one method. **Turning the gate off** (a configuration change, so a
+control-plane restart) makes nothing new for an app: no grant, repin or guest permit. App shares
+stay listed, an active one stays `active`, with no access; the engines keep their grants, which no
+permit can then use. Ending them (`sharing_off`) is not built.
 - **Same-site with the guest's own apps.** All labels share `lemhost.app`, which is not on the public
   suffix list. A shared app can set native `Domain=lemhost.app` cookies (label hosts strip
   `Cookie` and accept 1 MB headers, and app cookies live in each worker's jar, so this floods
   nothing that matters [A, test SA-11]), and it may share a process with the guest's own app frames
   (Spectre-class reads, ADR-0003 §7). Listing `lemhost.app` removes both; open question Q4.
+
+*Amended 2026-12-07 (#225, #228; reviews frame-domain-move-1 S2-2, S3-6, S3-7, item 7 and
+frame-domain-move-2 N1):*
+
+- **Q4 and the code.** A listing of `lemhost.app` is safe with the control plane only once the
+  configuration says the suffix is the operator's own listing: `origin_suffix_owned`
+  (`LEM_ORIGIN_SUFFIX_OWNED=yes` in the bundle's `lem.env`), set before any release carries the
+  listing. Without it, startup refuses a suffix that is a private-section public suffix; a suffix in
+  the ICANN section is refused whatever the flag says (ADR-0003 §8.4). Q4 itself stays the owner's.
+- **The old suffix.** After the move, sign-out (ADR-0003 §9.4) cannot clear what the old
+  `*.u.lem.gg` origins kept, app session jars included: nothing serves those hosts to load
+  `/__bb/clear` from.
+- **Measured: WebKit keeps a cross-site frame's `localStorage` for one browser session.** An app
+  that keeps its login there signs its user out at every Safari restart; cookie jars and IndexedDB
+  survive. The owner accepted this cost, and hand-tested Safari (macOS) and iOS on 2026-12-07,
+  after the production move.
 - **Frames.** As for any app (ADR-0003 §4): no top-level navigation, `frame-src 'self'`, exact
   `frame-ancestors`, `clipboard-write`, `fullscreen`, modals, popups and downloads. A guest gets
   what any website he opens gets; nothing more is taken away, so apps work as they do for the owner.
@@ -257,7 +380,9 @@ view layers.
   phase. Apps do not read one, so it protects nothing; an unsigned header is forgeable by any local
   process and invites apps to trust it (ADR-0011 §6.4 says the same of its own); it would send the
   guest's address to code he does not control, a disclosure the accept page would have to add. A
-  signed assertion is ADR-0011's phase 4 and can serve shares then. Open question Q2.
+  signed assertion is ADR-0011's phase 4 and can serve shares then. Open question Q2 (ruled no,
+  2026-12-07; as built, the control plane sends no `display` name on an app grant, and the engine
+  keeps none).
 - **No attempt to defeat localhost trust** (a fake `X-Forwarded-For`, another loopback source
   address): most apps read the socket's peer, so it would fail for most and mislead about the rest.
 
@@ -273,17 +398,27 @@ view layers.
 | Guest streams per person, per app | 64 | Fixed, **new** | Engine |
 | Guest app streams per engine | 256 of the 512; the owner keeps 256 | Fixed, **new** | Engine |
 | Guest bytes received, not yet taken, all apps | 32 MiB of the soft 64 MiB | Fixed, **new** | Engine |
+| Guest bytes received, not yet taken, per app (amended 2026-12-07) | 12 MiB of the app's 16 MiB | Fixed, **new** | Engine |
+
+*Amended 2026-12-07 (#227; review app-sharing-engine-1 divergence 2):* **two byte caps** beyond the
+table's first draft. Per app, guests together hold at most 12 MiB of the app's 16 MiB of received,
+not yet taken bytes, so their frames can never fill the app's budget and refuse the owner's. Engine
+wide, 32 MiB is also a hard ceiling for guests: a guest's frame that would take them past it is
+refused unless its stream holds under the per-stream floor (64 KiB), so guests hold at most 32 MiB
+plus 256 floors, 48 MiB, under the 64 MiB at which the owner's new app streams would be refused.
+The person row has no byte cap: one guest can take an app's 12 MiB from the others (accepted).
 
 - Guest streams count in the existing limits too, so the totals (and descriptors) do not grow.
   Guests can refuse each other, never the owner his reserve nor a terminal anything. Publishing's
   visitor pool (ADR-0011 §6.7) is separate and unchanged.
 - **Relay** is metered to the guest's own allowance, as for terminals [V
   `internal/cp/live/sharesapi.go:988`]; past it the guest gets STUN only. The owner's allowance is
-  never spent by a guest.
+  never spent by a guest. (The owner confirmed this, 2026-12-07.)
 - **Direct only:** the stricter of the owner's effective setting for the app and the guest's own
   default (ADR-0010 §6.4, S-20).
 - **The owner's uplink** is not metered or capped per share (non-goal). A guest downloading
-  heavily is visible in presence and can be disconnected.
+  heavily is visible in presence and can be disconnected (amended 2026-12-07: not built; the owner
+  can stop sharing with him, §9.1).
 
 ## 9. Visibility, revocation, audit
 
@@ -297,16 +432,22 @@ view layers.
 - There is no in-app join line: Lem cannot draw inside an app. The owner's notices are ADR-0010
   §8.3's (a grant notice; the first connection).
 
+*Amended 2026-12-07 (#226, #227, #229; reviews app-sharing-cp-1 divergence 3,
+app-sharing-dashboard-1 S3-2):* **Disconnect one person is not built**, for apps or terminals: the control plane has no
+route that sends `policy.revoke{permit_ids}` for one person's connections. The owner ends a person's
+access with Stop sharing. A follow-up. Presence as built: the engine lists app entries (mode `use`)
+only on a version-4 session, and the control plane passes them on only from one.
+
 ### 9.2 Revocation and expiry
 
 | Event | What closes | Bound |
 |---|---|---|
 | Stop sharing, leave, block, takedown | `policy.revoke{grants}` → the engine deletes the grant and closes every lease under it → every open request is cancelled, WebSocket closed and streamed response (SSE) ended; the next request is refused | Seconds when healthy |
-| Disconnect one person | `policy.revoke{permit_ids}` | Seconds |
+| Disconnect one person | `policy.revoke{permit_ids}` (amended 2026-12-07: not built, §9.1) | Seconds |
 | CP cannot reach the engine | No `lease.extend` | ≤ 300 s |
 | Expiry | Engine timer at `not_after`, CP time | At `not_after` |
 | Machine offline at revocation | Reconciliation before any routing | Before the next connection |
-| Program changed | Guest requests refused; open WebSockets of the old program died with it | Next request |
+| Program changed | Guest requests refused; open WebSockets of the old program died with it. As built (amended 2026-12-07), the engine also closes the held guest's open streams on the app and drops his pool | Next request, or the next dial (§5.2) |
 
 ### 9.3 Audit
 
@@ -314,6 +455,13 @@ ADR-0010 §8.5's `share.*` events, with resource kind `app` and role `app.user`;
 for a `repin`; `share.connected` and `share.disconnected` per guest connection, never per request.
 The engine journals the admission once per permit and app [V `streams.go:40-64`]; it records no
 paths, queries or bodies.
+
+*Amended 2026-12-07 (#226; review app-sharing-cp-1 divergences 4-6):* `share.updated` is recorded
+with the reason `repin`, the owner as actor, in the same transaction that clears `held` (or keeps
+it, when the engine reported it held again since the repin was sent).
+`share.connected` is recorded per guest connection. **`share.disconnected` is not built**, for apps
+or terminals (ADR-0010 debt): a follow-up. Changes of `held` are not audited; the engine journals
+them.
 
 ## 10. Wire and schema
 
@@ -333,7 +481,22 @@ The engine offers `proto: [1, 2, 3, 4]`; the CP offers 4 only with sharing on (c
 `engine_outdated` and the share waits `accepted` (ADR-0010 §17 item 3, §18 item 4); the dialog says
 "nas runs Lem Engine 0.1.8. Sharing apps needs 0.1.N or later." Guest connections to it are the
 uniform `not_found`. An app grant on such an engine can only come from a CP that sent one; the next
-reconciliation revokes it unless the CP holds it active.
+reconciliation revokes it whatever the CP holds (amended 2026-12-07; it said "unless the CP holds it
+active").
+
+*Amended 2026-12-07 (#226; reviews app-sharing-cp-1 S2-1, S2-2, S3-5, app-sharing-cp-2 S3-A):*
+
+- **Below 4, before routing.** When a session below 4 authenticates, the CP revokes
+  (`policy.revoke{grants}`) every active app share's grant of that machine, by the CP's own IDs,
+  before the session is routable; the first snapshot's reconciliation then revokes any app grant
+  the engine still reports and ends every active app share of the machine `lost_on_machine`. Its
+  opened app guest connections are closed, not extended. A degraded engine's shares end
+  `lost_on_machine` too.
+- **A guest permit goes only to the engine session it was minted on.** A guest connection created
+  but not yet opened (terminal or app) is rejected, and its permit revoked, if the machine's engine
+  reconnected in between, even at version 4; the dashboard retries with a fresh connection.
+- **The dialog's version** is the engine release that ships version 4: "Sharing apps needs v0.1.9
+  or later" (#229, as being built).
 
 **Dashboards.** The dashboard and the CP are one build; a tab from an older build reloads on the
 frame's `ready` build check. No change to the frame channel: an app guest connection carries no
@@ -344,14 +507,25 @@ frame's `ready` build check. No change to the frame channel: an app guest connec
 - `share.create.request`: `resource` may be an `app_` ID with role `app.user`; any other pairing
   is `bad_request`; an app on a deployment without `app_sharing` is `not_found`.
 - `share.confirm.request.role` and `share_role` gain `"app.user"`.
-- `share_item.resource` becomes a `resource_id`; it gains `upstream?` `{port, family}` (apps, both
-  parties: the guest's frame needs it for `init`) and `held?` `"listener_changed"`.
+- `share_item.resource` becomes a `resource_id`; it gains `upstream?` `{port, family}` (apps: to the
+  owner, and to the grantee only while the share is active, amended 2026-12-07; the guest's frame
+  needs it for `init`) and `held?` `"listener_changed"` (an active share's, to both parties).
 - `presence.response.attached_by[]`: `resource_id`, mode `"use"`.
 - `connection.create.response.mode` stays absent for app connections.
 - New `share.repin.request`: `POST /v1/shares/{share_id}/repin` → 200 `share.response`; owner
   only (else `not_found`), fresh step-up (`reauth_required`), `conflict` unless active and held,
   `engine_outdated`, `unavailable` as the confirm.
 - `me.response` gains `app_sharing?: true`.
+
+*Amended 2026-12-07 (#226, #227; reviews app-sharing-cp-1 divergence 6, app-sharing-engine-2 N1):*
+503 `unavailable` on `share.confirm.request` and `share.repin.request` means the machine is offline
+or does not answer, **or the app is not running or its program cannot be told** (the engine
+refuses the grant or repin `unavailable`, §5.2). A retry after `unavailable` is safe. A repin
+retried after one that succeeded (its answer lost) is `conflict`, since the share is no longer held:
+the dashboard re-reads the share. When the engine answers a repin `succeeded` the CP clears `held`
+at once, unless a snapshot reported it held since the repin was sent; the engine's next snapshot is
+the authority either way. **Not built** (follow-up): an ex-grantee still sees the app's current
+label and the machine's current alias on a share that ended, as for terminals.
 
 ### 10.3 Migration 16
 
@@ -362,6 +536,13 @@ every row copied; the old table dropped; the new one renamed; its ten indexes cr
 table references `shares` (`reports.subject_grant_id` and `audit_events.grant_id` carry no foreign
 key [V `internal/cp/store/migrations.go:378`, `:443`]). Migrations 1 to 15 are unchanged and keep
 their checksums. No new `end_reason`: a changed program holds a share, it does not end it.
+
+*Amended 2026-12-07 (#226; review app-sharing-cp-1 S3-8):* the new table also has a `held` column
+(`'listener_changed'` only, only on an active app share, cleared by every change of state), so it
+is "identical but for" the kind, the role, their pairing and `held`. **Migration 16 is
+forward-only:** an older control plane refuses a database at 16 (`ErrNewerSchema`), so rolling the
+control plane back means restoring the database backup taken before the deploy, losing the shares
+made since. Take one first.
 
 ## 11. Interface
 
@@ -400,6 +581,27 @@ Vocabulary: "app", "Workspace", "Lem Engine". `lemhost.app` is never shown.
   sharing with Bob. Held: "Paused for guests: another program now serves port 3000."
   **Continue sharing** (re-authenticate, `repin`) · **Stop sharing**.
 
+*Amended 2026-12-07 (#229, as being built; review app-sharing-dashboard-1 S2-1, S2-2, S3-1, S3-2):*
+
+- **One pause line, always shown**, below the copy above and above Invite, in place of the three
+  lines "when it applies": "If what serves port 3000 changes, their access pauses until you let it
+  continue. Lem can't check this for an app run by another user or in a container." The inventory
+  carries no pin kind or UID for an app, so the dashboard cannot tell which line applies (§5.1).
+  "Served by the user *root* on nas, not by you." is not shown until the inventory reports the pin
+  kind (follow-up).
+- **The guest's paused text:** "The app changed. Waiting for Alice to continue sharing." The owner's
+  held text says the program changed, not "another program" (a restart with other arguments or from
+  another directory holds too): "Paused for guests: the program on port 3000 changed."
+- **No "engine needs an update" state for the guest:** a guest's connection to an app whose engine
+  session is below 4, or on a deployment with app sharing off, is the uniform `not_found`, like an
+  ended share.
+- **No Disconnect** on a person (§9.1): the owner's `⋯` has Stop sharing only.
+- **The invitation** says the guest gets access straight away only if the app is running: an email
+  invitation's acceptance gives access through `share.grant`, which the engine refuses while the app
+  is not running (§5.2); the share then waits `accepted` for the owner to give access, and nothing
+  retries it when the app starts. "You get access straight away if the app is running. Otherwise
+  Alice gives it to you once it is."
+
 ## 12. Threats
 
 | Attacker | Wants | Stopped by | Left over |
@@ -407,14 +609,17 @@ Vocabulary: "app", "Workspace", "Lem Engine". `lemhost.app` is never shown.
 | Guest | Another port, loopback service, LAN host, the engine, a terminal | Fixed target and guard; path and method rules; one resource per permit (§6.3) | What the app itself reaches (its own proxying, SSRF, code execution) |
 | Guest | More than a visitor of the app | Nothing to bypass: he is one | The app's own weaknesses; the copy names them |
 | Guest | The owner's authentication in the app | Pools per user (§6.2) | Anything the app shares between all its visitors |
-| Guest | Lock the owner out | Owner reserves (§8); revoke and disconnect | The owner's uplink |
+| Guest | Lock the owner out | Owner reserves (§8); revoke and disconnect (amended 2026-12-07: Stop sharing; Disconnect is not built, §9.1) | The owner's uplink |
 | Guest | Keep access | Per-request admission, revocation, engine expiry, lease (§9.2) | What he already downloaded |
 | Guest | Forge identity headers for the app | `Lem-*`, `X-Forwarded-*`, `Forwarded` stripped | — |
 | App content (the owner, or whoever compromised the app) | The guest's session, dashboard, terminals, own apps | Cross-site frame, distinct labels, exact message checks, no permit by message (§7.1) | Same-site process sharing with the guest's own apps until a suffix listing (Q4) |
 | App content | The guest's credentials or clipboard | Dashboard chrome marks the tab; no sign-in in frames | Phishing inside the frame, clipboard writes, downloads: as any website |
 | Another guest | The first guest's data | Separate origins and browsers | Whatever the app shows every visitor |
 | Another local user of the owner's machine | Take the shared port | UID pin (`foreign_listener`) | The check-to-connect window (ADR-0004 §4.2) |
-| The owner's own mistake | A different program served to guests | Program pin (§5.2) | Same program, same arguments, different content |
+| The owner's own mistake | A different program served to guests | Program pin (§5.2) | Same program, same arguments, different content. Amended 2026-12-07 (§5.2's residuals): an exec in place that keeps the listening socket; a parent that hands the socket to different workers; a process that holds the socket for others (`systemd --user` socket activation, systemfd, rootless Docker's `rootlesskit`, podman's `rootlessport` and `pasta`, `go run`'s temporary path), which makes the pin a no-op or a constant false alarm |
+| The owner's own setup (amended 2026-12-07) | No attacker: availability | The pin fails closed | False holds: a process that changes directory after the share was made; on darwin, one whose directory was removed; the scan's bounds on a busy desktop. After an engine restart `held` reaches the owner only once a guest asks (§5.2) |
+| A guest (amended 2026-12-07) | Exhaust the engine's descriptors | Stream caps (§8) | Idle pools per (app, user, share), up to 4 connections each for 90 s, outside the stream budget |
+| A guest (amended 2026-12-07) | Tunnel through an app that honours method overrides | `CONNECT`, `TRACE`, `TRACK` and overrides naming them refused (§6.3) | A query override (`?_method=`) |
 | Passive CP | Content | DTLS end to end | Metadata (§6.4) |
 | Compromised CP | Grant access | Nothing new: it is owner-equivalent today | As ADR-0002 §12; owner-signed grants stay LATER |
 | CP database only | Grant access | Engine grant list; reconciliation | §18 item 6 |
@@ -445,6 +650,20 @@ control removed. Lanes: `probe` runs the Go probe; `chromium`, `firefox`, `webki
 | SA-15 | Migration 16 keeps every terminal row and index; an `app` row with a terminal role violates the `CHECK` | §10.3 | `internal/cp/store` unit, checksum test |
 | SA-16 | `[secure]` the dialog shows the §11 copy before Invite for every app, and the foreign-UID line when the app's pin is another UID | §11 | dashboard vitest |
 
+*Amended 2026-12-07 (#227, #229; reviews app-sharing-engine-1 and -2, app-sharing-dashboard-1 S2-2,
+S3-2):*
+
+- **SA-04** also sends method-override headers naming `CONNECT`, `TRACE` or `TRACK` (refused).
+- **SA-07** also covers: the same arguments from another working directory; a second program bound
+  beside the pinned one with `SO_REUSEPORT` (held); a prefork master with a worker of other
+  arguments (served); a grant or repin with nothing listening (refused `unavailable`, nothing
+  kept); a renewal with the app stopped (kept, pin unchanged).
+- **SA-12** has no Disconnect to test (§9.1): the owner's tab lists the guest as using within 2 s,
+  and Stop sharing closes him.
+- **SA-16** is: the dialog shows the §11 copy and the pause line before Invite for every app, on
+  every path to Invite. The foreign-UID part waits for the inventory to report the pin kind
+  (§5.1, §11).
+
 ## 14. Delivery
 
 | PR | What | After | Engine release | Independent adversarial review |
@@ -459,6 +678,19 @@ control removed. Lanes: `probe` runs the Go probe; `chromium`, `firefox`, `webki
 
 PRs 1, 3 and 4 run in parallel once 2 lands (1 also needs 0). App sharing turns on in production
 only after PR 6 and an engine release; until then the CP's version gate keeps it dark.
+
+*Status 2026-12-07:*
+
+| PR | State |
+|---|---|
+| 0 | B-4, B-6, B-8 automated in the harness's cross-site profile on Chromium, Firefox and WebKit (`frame-site.spec.ts`); Safari (macOS) and iOS by hand on 2026-12-07, after the production move (§7.1) |
+| 1 | Merged: #225, with its follow-ups #228. Production frames on `lemhost.app` since 2026-12-07 |
+| 2 | Merged: #224 |
+| 3 | Merged: #227 (not yet released) |
+| 4 | Merged: #226 |
+| 5 | #229, in review |
+| 6 | Not started |
+| Release | Lem Engine 0.1.9, after 6 |
 
 ## 15. Non-goals
 
@@ -491,9 +723,27 @@ sharing (ADR-0010 phase 3); a plugin system.
 | Q3 | Self-hosted deployments whose frames are same-site with the dashboard: app sharing off? | **Off**, terminals still shareable; the deploy docs say how to add a second domain |
 | Q4 | Apply to list `lemhost.app` on the public suffix list, to separate a shared app from the guest's own apps by site? | **Apply now; do not wait for it.** Check first, in PR 1's measurements, that listing changes no storage key of a label |
 
+*Amended 2026-12-07, the owner's rulings:*
+
+- **Q1: yes.** Guests pause when the program serving the port changes (exe, working directory or
+  arguments, §5.2), with automatic resume and Continue sharing.
+- **Q2: no.** No identity header to the app.
+- **Q3: off.** App sharing is off wherever the frames are same-site with the dashboard (§7.1).
+- **Q4: open**, still the owner's decision. If `lemhost.app` is listed, `origin_suffix_owned`
+  (`LEM_ORIGIN_SUFFIX_OWNED=yes`) must be set before a control plane is built with a list that has
+  the entry (`golang.org/x/net/publicsuffix`), or that control plane refuses to start (§7.1).
+- **Relay** stays metered to the guest's own allowance (§8), confirmed.
+- **WebKit's session-only `localStorage`** for cross-site frames is accepted (§7.1).
+
 ## 18. Changes to earlier decisions
 
 Each gets a dated amendment note where it lives when this ADR is accepted.
+
+*Amended 2026-12-07:* the ADR-0003 §8.4 row is done (ADR-0003 §8.4 carries its note), and ADR-0003
+§8.2, ADR-0006 §5 and ADR-0010 §7.4 carry status notes on the frame move, dated 2026-12-06, which
+still say production's move is pending. The other rows' notes, and those status lines, are not
+updated yet: a follow-up. The ADR-0004 §4.2 row is now "one pool per (app, user, share)", the
+program pin as §5.2 amends it, and the method refusal with its override headers (§6.3).
 
 | Where | Today | Becomes |
 |---|---|---|
