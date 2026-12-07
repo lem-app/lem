@@ -33,6 +33,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/enroll/expect"
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -641,5 +642,77 @@ func TestConfirmKeyVersion(t *testing.T) {
 		if _, lerr := d.LoadEnrollment(); (lerr == nil) != c.ok {
 			t.Errorf("%s: persisted %v", c.name, lerr == nil)
 		}
+		// Only an enrollment of a new machine writes the first state.json.
+		_, serr := os.Stat(filepath.Join(d.Path(), state.FileName))
+		if want := c.ok && c.replaces == ""; (serr == nil) != want {
+			t.Errorf("%s: state.json written %v, want %v", c.name, serr == nil, want)
+		}
 	}
+}
+
+// A new machine's first engine start reports no state loss: enrollment
+// wrote its state (ADR-0013 §5.1: otherwise its first run ends a deleted
+// app's shares lost_on_machine, not resource_gone). A replacement's first
+// start does: the replaced machine's grants are gone (lost_on_machine),
+// and its surviving terminals are adopted (ADR-0004 §8). A state.json in
+// the directory before enrollment is kept as it was.
+func TestFirstStartAfterEnrollment(t *testing.T) {
+	enrolled := func(t *testing.T, replaces string, before []byte) (*devstate.Dir, state.Opened) {
+		t.Helper()
+		f := newFakeCP(t)
+		if replaces != "" {
+			f.replaces, f.confirmMachine, f.confirmKV = replaces, replaces, 2
+		}
+		d := testDir(t)
+		if before != nil {
+			if err := os.WriteFile(filepath.Join(d.Path(), state.FileName), before, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out bytes.Buffer
+		if _, err := Run(context.Background(), unattended(f, d, &out)); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		if before != nil {
+			if got, _ := os.ReadFile(filepath.Join(d.Path(), state.FileName)); !bytes.Equal(got, before) {
+				t.Fatalf("enrollment rewrote the state.json it found:\n%s", got)
+			}
+		}
+		// What lem engine run does next (cmd/lem/engine.go).
+		if err := state.CheckDir(d.Path(), os.Geteuid()); err != nil {
+			t.Fatal(err)
+		}
+		_, op, err := state.Open(d.Path(), true, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d, op
+	}
+	t.Run("new machine", func(t *testing.T) {
+		if _, op := enrolled(t, "", nil); op.Lost || op.Degraded != "" {
+			t.Fatalf("a new machine's first start reported %+v", op)
+		}
+	})
+	t.Run("replacement", func(t *testing.T) {
+		if _, op := enrolled(t, "m_old", nil); !op.Lost {
+			t.Fatalf("a replacement's first start did not report the replaced machine's state lost: %+v", op)
+		}
+	})
+	t.Run("existing state kept", func(t *testing.T) {
+		before := []byte(`{"schema":1,"state_id":"AAAAAAAAAAAAAAAAAAAAAA","resources":[],"operations":[],"revoked":[]}` + "\n")
+		if _, op := enrolled(t, "", before); op.Lost {
+			t.Fatalf("a kept state reported %+v", op)
+		}
+	})
+	// SECURE: once enrolled, deleting state.json is state loss, not a
+	// first run, however soon after enrollment.
+	t.Run("deleted after enrollment", func(t *testing.T) {
+		d, _ := enrolled(t, "", nil)
+		if err := os.Remove(filepath.Join(d.Path(), state.FileName)); err != nil {
+			t.Fatal(err)
+		}
+		if _, op, err := state.Open(d.Path(), true, time.Now()); err != nil || !op.Lost {
+			t.Fatalf("SECURE: state.json deleted after enrollment was not reported as state loss: %+v %v", op, err)
+		}
+	})
 }

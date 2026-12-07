@@ -155,6 +155,27 @@ func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 	return s, op, nil
 }
 
+// Create writes a fresh state.json (schema 1, a new state_id, nothing in
+// it) into dir unless a file of that name is already there, and reports
+// whether it wrote one; an existing file is not read or touched. dir must
+// have passed CheckDir or devstate.Open.
+//
+// Enrollment of a new machine calls it before it writes enrollment.json,
+// so that the engine's first start finds a state and does not report
+// state_lost for that run (ADR-0004 §8, ADR-0013 §5.1). Open is unchanged:
+// once enrolled, a missing state.json is state loss, whoever removed it.
+// A first run is never inferred from the file's absence.
+func Create(dir string) (bool, error) {
+	if _, err := os.Lstat(filepath.Join(dir, FileName)); !os.IsNotExist(err) {
+		return false, err
+	}
+	s := &Store{dir: dir, rename: os.Rename}
+	if err := s.write(Fresh()); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Store) start(st *State) error {
 	if err := s.write(st); err != nil {
 		return err
