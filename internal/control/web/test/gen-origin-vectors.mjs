@@ -125,6 +125,19 @@ const hosts = [
     { host: `r${core}.lem.test`, ok: false, note: 'the parent of the suffix' },
 ];
 
+// ADR-0014 §12: t hosts (a resource's own tab) are the control plane's
+// only. Its Host regex takes them (cp); lem-label.js's does not (frame), since
+// no frame runs on a t host.
+const tabHosts = [
+    { host: `t${core}.${SUFFIX}`, cp: true, frame: false, note: "a resource's own tab" },
+    { host: `T${core.toUpperCase()}.U.LEM.TEST:8443`, cp: true, frame: false, note: 'lowercased, port stripped' },
+    { host: `t${core}.${SUFFIX}:`, cp: false, frame: false, note: 'an empty port is not a port' },
+    { host: `t${core.slice(0, 19)}.${SUFFIX}`, cp: false, frame: false, note: '19 characters' },
+    { host: `t${core}.${SUFFIX}.evil.test`, cp: false, frame: false, note: 'the suffix must end the host' },
+    { host: `x.t${core}.${SUFFIX}`, cp: false, frame: false, note: 'labels are single-level' },
+    { host: `s${core}.${SUFFIX}`, cp: false, frame: false, note: 'only a, r and t' },
+];
+
 // Full origins, as the browser's location.origin has them in a resource's
 // frames and as the engine computes an app's own origin for the Origin rule
 // (ADR-0003 §6.2): https, the host, and origin_port when one is configured.
@@ -143,10 +156,12 @@ const out = {
     domain: DOMAIN,
     origin_suffix: SUFFIX,
     host_regex: '^[ar][a-z2-7]{20}\\.<origin_suffix escaped>$ (lowercased, port stripped)',
+    cp_host_regex: "^[art][a-z2-7]{20}\\.<origin_suffix escaped>$ (lowercased, port stripped): the control plane's, with t hosts (ADR-0014 §12); tab_hosts are checked against both",
     labels,
     distinct,
     rejects,
     hosts,
+    tab_hosts: tabHosts,
     origins,
 };
 

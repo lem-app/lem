@@ -123,7 +123,7 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "trickled candidates; at most 100 per cid"
         },
         "init": {
-          "adr": "ADR-0003 §5, App. B",
+          "adr": "ADR-0003 §5, App. B; ADR-0014 §3.2",
           "dir": "D→frame",
           "fields": {
             "machine_id": "str16",
@@ -157,6 +157,11 @@ export const FRAME_CONTRACT = Object.freeze({
                 "kind": {
                   "const": "app"
                 },
+                "path": {
+                  "max_len": 2048,
+                  "pattern": "^/(?:(?:(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]\\^`-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABDEabde]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.\\.(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))+|_(?:[!\"$\u0026-.0-\u003e@-\\[\\]\\^`-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__(?:[!\"$\u0026-.0-\u003e@AC-KM-\\[\\]-ac-km-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Bb](?:[!\"$\u0026-.0-\u003e@AC-HJ-\\[\\]-ac-hj-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Ll](?:[!\"$\u0026-.0-\u003e@-DF-\\[\\]-df-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Ll][Ee](?:[!\"$\u0026-.0-\u003e@-LN-\\[\\]-ln-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?)(?:/(?:(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.\\.(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))+)?)*)?(?:\\?(?:[!\"$\u0026-\\[\\]-~]|%[0-9A-Fa-f]{2})*)?$",
+                  "type": "string"
+                },
                 "resource_id": "app_id",
                 "upstream": {
                   "fields": {
@@ -165,10 +170,13 @@ export const FRAME_CONTRACT = Object.freeze({
                   },
                   "type": "object"
                 }
-              }
+              },
+              "optional": [
+                "path"
+              ]
             }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off (ADR-0003 §7, §9.1)"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off (ADR-0003 §7, §9.1). path (an app's, ADR-0014 §3.2): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
         },
         "offer": {
           "adr": "ADR-0003 §5; ADR-0010 §7.2",

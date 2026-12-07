@@ -996,9 +996,10 @@ var (
 	printable = regexp.MustCompile(`^[\x20-\x7e]{1,64}$`)
 )
 
-// LabelHostPattern returns ADR-0003 §3's Host regex for suffix.
+// LabelHostPattern returns ADR-0003 §3's Host regex for suffix, with
+// ADR-0014's t hosts (a resource's own tab).
 func LabelHostPattern(suffix string) *regexp.Regexp {
-	return regexp.MustCompile(`^[ar][a-z2-7]{20}\.` + regexp.QuoteMeta(suffix) + `$`)
+	return regexp.MustCompile(`^[art][a-z2-7]{20}\.` + regexp.QuoteMeta(suffix) + `$`)
 }
 
 // Validate checks every field, including the cross-field rules.

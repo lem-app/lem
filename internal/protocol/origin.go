@@ -84,9 +84,27 @@ func OriginHost(cpOrigin, userID, machineID, resourceID, suffix string) (string,
 	return p + core + "." + suffix, nil
 }
 
-// IsOriginHost reports whether a Host header value names a resource origin
-// under suffix: lower-cased, port stripped, then ^[ar][a-z2-7]{20}\.<suffix>$
-// exactly. Nothing is derived from the first dot.
+// TabPrefix is the label kind of a resource's own tab (ADR-0014 §3): the
+// tab's shell runs at the top of t<core>, the resource's own core, and
+// frames its a or r origin. Only the control plane knows it: no frame runs
+// on a t host, and lem-label.js keeps [ar].
+const TabPrefix = "t"
+
+// TabHost returns the host of a resource's own tab: OriginHost with the
+// prefix swapped to t.
+func TabHost(cpOrigin, userID, machineID, resourceID, suffix string) (string, error) {
+	core, err := OriginCore(cpOrigin, userID, machineID, resourceID)
+	if err != nil {
+		return "", err
+	}
+	return TabPrefix + core + "." + suffix, nil
+}
+
+// IsOriginHost reports whether a Host header value names a label host the
+// control plane serves under suffix: lower-cased, port stripped, then
+// ^[art][a-z2-7]{20}\.<suffix>$ exactly (a resource origin, a or r, or a
+// resource's own tab, t: ADR-0014 §12). Nothing is derived from the first
+// dot.
 func IsOriginHost(host, suffix string) bool {
 	if suffix == "" {
 		return false
@@ -94,6 +112,6 @@ func IsOriginHost(host, suffix string) bool {
 	// The port is stripped only when there is one: "host:" (an empty port,
 	// which net.SplitHostPort accepts) is not a label host, as in JS.
 	name := portRE.ReplaceAllString(host, "")
-	re := regexp.MustCompile(`^[ar][a-z2-7]{20}\.` + regexp.QuoteMeta(strings.ToLower(suffix)) + `$`)
+	re := regexp.MustCompile(`^[art][a-z2-7]{20}\.` + regexp.QuoteMeta(strings.ToLower(suffix)) + `$`)
 	return re.MatchString(strings.ToLower(name))
 }

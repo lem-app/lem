@@ -514,6 +514,12 @@ func bytesOf(label string, n int) []byte {
 
 func id16(label string) string { return b64(bytesOf(label, 16)) }
 func b32(label string) string  { return b64(bytesOf(label, 32)) }
+
+var (
+	tabNonce = b64(bytesOf("tab nonce", 56))
+	tabSig   = b64(bytesOf("tab sig", 64))
+)
+
 func b64sig(label string) string {
 	return b64(bytesOf(label, 64))
 }
@@ -719,7 +725,10 @@ func examples() map[string][]example {
 				v: wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
 			ex("name-taken", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
 				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}})},
-		"signaling/heartbeat": {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
+		"signaling/heartbeat":     {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
+		"signaling/tab.challenge": {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
+		"signaling/tab.auth":      {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
+		"signaling/tab.copy":      {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
 
 		// http
 		"http/enrollment.start.request":    {ex("ok", wire.EnrollmentStartRequest{DevicePub: b32("device"), Hints: hints}), ex("no-hints", wire.EnrollmentStartRequest{DevicePub: b32("device"), Hints: wire.Hints{}})},
@@ -776,10 +785,43 @@ func examples() map[string][]example {
 		"http/report.create.request": {ex("ok", wire.ReportCreateRequest{ShareID: shareID, Reason: "spam", Text: "an invitation I did not ask for"}),
 			ex("no-text", wire.ReportCreateRequest{ShareID: shareID, Reason: "impersonation"}),
 			ex("link", wire.ReportCreateRequest{ShareID: shareID, Reason: "phishing", Text: "a link from a stranger", Token: b32("link")})},
-		"http/report.create.response":    {ex("ok", wire.ReportCreateResponse{ID: "rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP"})},
-		"http/relay.usage.response":      {ex("ok", wire.RelayUsageResponse{Used: 3_200_000_000, Allowance: 20_000_000_000, ResetsAt: 1796083200000})},
-		"http/operation.create.request":  {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
-		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
+		"http/tab.create.request": {
+			ex("owner", wire.TabCreateRequest{UserID: userID, MachineID: machineID, Resource: appID, Binding: b32("binding"), OpenID: id16("open")}),
+			ex("owner-copy", wire.TabCreateRequest{UserID: userID, MachineID: machineID, Resource: termID, Copy: "ask", Binding: b32("binding"), OpenID: id16("open")}),
+			ex("guest", wire.TabCreateRequest{UserID: userID, MachineID: machineID, Resource: termID, ShareID: shareID, Binding: b32("binding"), OpenID: id16("open")}),
+		},
+		"http/tab.create.response": {ex("ok", wire.TabCreateResponse{URL: "https://tqzk3m7yd2c4v5xn6bwa.u.lem.test/__lem/tab/land#i=" + id16("open") + "&c=" + b32("code")})},
+		"http/tab.copy.request":    {ex("off", wire.TabCopyRequest{MachineID: machineID, Copy: "off"}), ex("ask", wire.TabCopyRequest{MachineID: machineID, Copy: "ask"})},
+		"http/tab.resolve.response": {ex("owner", wire.TabResolveResponse{MachineID: machineID, Resource: appID}),
+			ex("guest", wire.TabResolveResponse{MachineID: machineID, Resource: termID, ShareID: shareID})},
+		"http/tab.nonce.request":  {ex("ok", wire.TabNonceRequest{})},
+		"http/tab.nonce.response": {ex("ok", wire.TabNonceResponse{Nonce: tabNonce})},
+		"http/tab.session.request": {
+			ex("exchange", wire.TabSessionRequest{Code: b32("code"), O: b32("o"), JWK: &wire.TabJWK{Kty: "EC", Crv: "P-256", X: b32("x"), Y: b32("y")}, Sig: tabSig}),
+			ex("webcrypto-jwk", wire.TabSessionRequest{Code: b32("code"), O: b32("o"), JWK: &wire.TabJWK{Kty: "EC", Crv: "P-256", X: b32("x"), Y: b32("y"), Ext: ptr(true), KeyOps: []string{"verify"}}, Sig: tabSig}),
+			{id: "burn", note: "no record of the open in this browser: the code alone, which the CP spends", v: wire.TabSessionRequest{Code: b32("code")}},
+		},
+		"http/tab.token.request": {ex("ok", wire.TabTokenRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
+		"http/tab.token.response": {
+			ex("live", wire.TabTokenResponse{State: "live", Token: b32("token"), ExpiresIn: 300}),
+			ex("signed-out", wire.TabTokenResponse{State: "signed_out"}), ex("expired", wire.TabTokenResponse{State: "expired"}),
+			ex("share-ended", wire.TabTokenResponse{State: "share_ended"}), ex("gone", wire.TabTokenResponse{State: "gone"}),
+			ex("replaced", wire.TabTokenResponse{State: "replaced"}), ex("rekeyed", wire.TabTokenResponse{State: "rekeyed"}),
+		},
+		"http/tab.me.response": {
+			ex("owner-app", wire.TabMeResponse{UserID: userID, MachineID: machineID, Resource: appID, Kind: "app", Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"},
+				EngineVersion: "0.1.9", ResourceLabel: "grafana", MachineAlias: "nas", AccountName: "Ada Lovelace", Copy: "off"}),
+			ex("owner-terminal", wire.TabMeResponse{UserID: userID, MachineID: machineID, Resource: termID, Kind: "terminal", ResourceLabel: "shell", MachineAlias: "nas",
+				AccountName: "Ada Lovelace", Copy: "allow"}),
+			ex("guest-app", wire.TabMeResponse{UserID: userID, MachineID: machineID, Resource: appID, Kind: "app", Upstream: &wire.FrameUpstream{Port: 3000, Family: "v6"},
+				ResourceLabel: "grafana", MachineAlias: "nas", AccountName: "Grace", ShareID: shareID, Role: "app.user", OwnerName: "Ada Lovelace", Held: "listener_changed", Copy: "off"}),
+		},
+		"http/tab.connection.create.request": {ex("ok", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "auto", Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
+		"http/tab.revoke.request":            {ex("ok", wire.TabRevokeRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
+		"http/report.create.response":        {ex("ok", wire.ReportCreateResponse{ID: "rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP"})},
+		"http/relay.usage.response":          {ex("ok", wire.RelayUsageResponse{Used: 3_200_000_000, Allowance: 20_000_000_000, ResetsAt: 1796083200000})},
+		"http/operation.create.request":      {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
+		"http/operation.create.response":     {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
@@ -848,6 +890,8 @@ func examples() map[string][]example {
 			ex("terminal-copy", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Copy: ptr(true)}),
 			ex("terminal-copy-off", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Copy: ptr(false), CopyOff: ptr(true)}),
 			ex("app", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}}),
+			ex("app-path", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/d/abc/grafana?orgId=1&from=now-6h"}),
+			ex("app-path-encoded", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/%E2%9C%93/__bb/..x/.y/_z/__lex?a=/../__bb"}),
 		},
 		"frame/prepare": {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
 		"frame/offer": {ex("ok", wire.FrameOffer{FrameEnvelope: fenv(), CID: cid, SDP: sdp, ICEServers: ice, Transport: "relay"}),
@@ -1015,6 +1059,21 @@ func handRejects(channel string) []Case {
 		}
 	case wire.ChanHTTP:
 		return []Case{
+			rj("tab-copy-allow", "tab.copy.request", `{"machine_id":"m","copy":"allow"}`, "tab.copy only lowers"),
+			rj("tab-create-url", "tab.create.request", `{"user_id":"u","machine_id":"m","resource":"`+appID+`","binding":"`+b32("b")+`","open_id":"`+id16("i")+`","url":"https://evil.test/"}`, "the CP builds the URL: none is taken (OT-02)"),
+			rj("tab-create-host", "tab.create.request", `{"user_id":"u","machine_id":"m","resource":"`+appID+`","binding":"`+b32("b")+`","open_id":"`+id16("i")+`","host":"t.evil.test"}`, "no host is taken (OT-02)"),
+			rj("tab-create-path", "tab.create.request", `{"user_id":"u","machine_id":"m","resource":"`+appID+`","binding":"`+b32("b")+`","open_id":"`+id16("i")+`","path":"/x"}`, "no path is taken (OT-02)"),
+			rj("tab-create-no-binding", "tab.create.request", `{"user_id":"u","machine_id":"m","resource":"`+appID+`","open_id":"`+id16("i")+`"}`, "a code is always bound (OT-01)"),
+			rj("tab-create-copy-on", "tab.create.request", `{"user_id":"u","machine_id":"m","resource":"`+appID+`","binding":"`+b32("b")+`","open_id":"`+id16("i")+`","copy":"on"}`, "copy is off, ask or allow"),
+			rj("tab-connect-transport-lf", "tab.connection.create.request", `{"fp_b":"`+b32("f")+`","transport":"auto\n","nonce":"`+tabNonce+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`"}`, "a signed field never holds LF"),
+			rj("tab-connect-fp-lf", "tab.connection.create.request", `{"fp_b":"`+b32("f")[:42]+`\n","transport":"auto","nonce":"`+tabNonce+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`"}`, "a signed field never holds LF"),
+			rj("tab-connect-user", "tab.connection.create.request", `{"fp_b":"`+b32("f")+`","transport":"auto","nonce":"`+tabNonce+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`","machine_id":"m"}`, "the resource comes from the tab session"),
+			rj("tab-token-live-no-token", "tab.token.response", `{"state":"live","expires_in":300}`, "live carries a token"),
+			rj("tab-token-ended-token", "tab.token.response", `{"state":"signed_out","token":"`+b32("t")+`"}`, "an ended state carries no token"),
+			rj("tab-token-unknown-state", "tab.token.response", `{"state":"not_found"}`, "a key no row held is the not_found problem"),
+			rj("tab-token-expires-301", "tab.token.response", `{"state":"live","token":"`+b32("t")+`","expires_in":301}`, "at most 300 s"),
+			rj("tab-nonce-short", "tab.token.request", `{"nonce":"`+tabNonce[:74]+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`"}`, "a nonce is 56 bytes"),
+			rj("tab-session-jwk-extra", "tab.session.request", `{"code":"`+b32("c")+`","jwk":{"kty":"RSA","n":"x","e":"AQAB","crv":"P-256","x":"x","y":"y"}}`, "no other JWK member"),
 			rj("unknown-body", "enrollment.bypass", `{}`, "unknown body name"),
 			rj("logout-with-body", "auth.logout.request", `{}`, "the logout body is empty"),
 			rj("logout-all-with-body", "auth.logout_all.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "sign out everywhere names no session; the body is empty"),
@@ -1104,6 +1163,35 @@ func handRejects(channel string) []Case {
 		}
 	case wire.ChanFrame:
 		return []Case{
+			rj("init-path-fragment", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a#b"}`, "no fragment (OT-12)"),
+			rj("init-path-bb", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__bb/x"}`, "never under /__bb (OT-12)"),
+			rj("init-path-bb-bare", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__bb"}`, "never under /__bb (OT-12)"),
+			rj("init-path-bb-upper", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__BB/x"}`, "never under /__bb in any case"),
+			rj("init-path-bb-escaped", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/%5f_bb/x"}`, "no % that could spell /__bb"),
+			rj("init-path-bb-escaped-b", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__%62b/x"}`, "no % that could spell /__bb"),
+			rj("init-path-bitbang", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__bitbang__/x"}`, "never under /__bitbang__/ (OT-12)"),
+			rj("init-path-lem", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__lem/x"}`, "never under /__lem/ (OT-12)"),
+			rj("init-path-lem-case", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__LeM/tab"}`, "never under /__lem/ in any case"),
+			rj("init-path-authority", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"//h"}`, "not // (OT-12)"),
+			rj("init-path-relative", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"a"}`, "starts with /"),
+			rj("init-path-empty", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":""}`, "absent is /, never empty"),
+			rj("init-path-cr", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a\rb"}`, "no CR (OT-12)"),
+			rj("init-path-lf", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a\nb"}`, "no LF (OT-12)"),
+			rj("init-path-space", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a b"}`, "no whitespace"),
+			rj("init-path-tab", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a\tb"}`, "no whitespace"),
+			rj("init-path-backslash", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a\\b"}`, "no backslash, which a browser reads as /"),
+			rj("init-path-dot-segment", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a/./b"}`, "no . segment"),
+			rj("init-path-dotdot", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a/../__bb/x"}`, "no .. segment"),
+			rj("init-path-dotdot-end", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a/.."}`, "no .. segment"),
+			rj("init-path-dot-escaped", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a/%2e%2E/b"}`, "no %2e, which a browser reads as a dot"),
+			rj("init-path-slash-escaped", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a/..%2f__bb"}`, "no %2f"),
+			rj("init-path-backslash-escaped", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a%5Cb"}`, "no %5c"),
+			rj("init-path-bad-escape", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a%zz"}`, "a % is always %XX"),
+			rj("init-path-short-escape", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a%4"}`, "a % is always %XX"),
+			rj("init-path-non-ascii", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/é"}`, "printable ASCII only"),
+			rj("init-path-2049", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, "at most 2048 bytes"),
+			rj("init-path-number", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":1}`, "a string"),
+			rj("init-terminal-path", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","path":"/"}`, "a terminal's init has no path (OT-12)"),
 			rj("unknown-t", "", `{"v":1,"t":"open","url":"https://evil.example"}`, "no frame message opens a URL"),
 			rj("permit-request", "", `{"v":1,"t":"connect","resource_id":"`+appID+`"}`, "no frame message requests a permit"),
 			rj("proto-key", "fp", `{"v":1,"t":"fp","fp_b":"`+b32("f")+`","__proto__":{}}`, "an own __proto__ key"),

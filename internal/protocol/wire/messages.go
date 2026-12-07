@@ -646,6 +646,149 @@ type ReportCreateResponse struct {
 	ID string `json:"id"`
 }
 
+// ---- own tabs (ADR-0014) ----
+
+// TabCreateRequest is POST /v1/tabs: the dashboard mints a code for one
+// resource's own tab. Binding is the open's b, OpenID its i.
+type TabCreateRequest struct {
+	UserID    string `json:"user_id"`
+	MachineID string `json:"machine_id"`
+	Resource  string `json:"resource"`
+	ShareID   string `json:"share_id,omitempty"`
+	Copy      string `json:"copy,omitempty"`
+	Binding   string `json:"binding"`
+	OpenID    string `json:"open_id"`
+}
+
+// TabCreateResponse is POST /v1/tabs's 201: the landing URL the CP built.
+type TabCreateResponse struct {
+	URL string `json:"url"`
+}
+
+// TabCopyRequest is POST /v1/tabs/copy: the owner lowered program copy
+// for a machine; it never raises a tab's mode.
+type TabCopyRequest struct {
+	MachineID string `json:"machine_id"`
+	Copy      string `json:"copy"`
+}
+
+// TabResolveResponse is GET /v1/tabs/resolve/{label}: the resource a t
+// label names for the signed-in user.
+type TabResolveResponse struct {
+	MachineID string `json:"machine_id"`
+	Resource  string `json:"resource"`
+	ShareID   string `json:"share_id,omitempty"`
+}
+
+// TabNonceRequest is the empty body of POST /__lem/tab/nonce.
+type TabNonceRequest struct{}
+
+// TabNonceResponse is a nonce for one signed request at the host.
+type TabNonceResponse struct {
+	Nonce string `json:"nonce"`
+}
+
+// TabJWK is the tab key's public JWK. D must be absent; the schema lets
+// it through so that the exchange refuses it and spends the code.
+type TabJWK struct {
+	Kty    string   `json:"kty"`
+	Crv    string   `json:"crv"`
+	X      string   `json:"x"`
+	Y      string   `json:"y"`
+	D      string   `json:"d,omitempty"`
+	Ext    *bool    `json:"ext,omitempty"`
+	KeyOps []string `json:"key_ops,omitempty"`
+}
+
+// TabSessionRequest is POST /__lem/tab/session: the exchange, or with
+// Code alone the burn of a code this browser did not start.
+type TabSessionRequest struct {
+	Code string  `json:"code"`
+	O    string  `json:"o,omitempty"`
+	JWK  *TabJWK `json:"jwk,omitempty"`
+	Sig  string  `json:"sig,omitempty"`
+}
+
+// TabTokenRequest is POST /__lem/tab/token.
+type TabTokenRequest struct {
+	Nonce string `json:"nonce"`
+	JKT   string `json:"jkt"`
+	Sig   string `json:"sig"`
+}
+
+// The states of tab.token.response: TabLive with a token, or why the tab
+// session ended, or TabRekeyed for a key it held before.
+const (
+	TabLive       = "live"
+	TabSignedOut  = "signed_out"
+	TabExpired    = "expired"
+	TabShareEnded = "share_ended"
+	TabGone       = "gone"
+	TabReplaced   = "replaced"
+	TabRekeyed    = "rekeyed"
+)
+
+// TabTokenResponse is a read token (State TabLive), or why there is none.
+type TabTokenResponse struct {
+	State     string `json:"state"`
+	Token     string `json:"token,omitempty"`
+	ExpiresIn int    `json:"expires_in,omitempty"`
+}
+
+// TabMeResponse is GET /__lem/tab/me: the frame's init and the bar.
+type TabMeResponse struct {
+	UserID        string         `json:"user_id"`
+	MachineID     string         `json:"machine_id"`
+	Resource      string         `json:"resource"`
+	Kind          string         `json:"kind"`
+	Upstream      *FrameUpstream `json:"upstream,omitempty"`
+	EngineVersion string         `json:"engine_version,omitempty"`
+	ResourceLabel string         `json:"resource_label,omitempty"`
+	MachineAlias  string         `json:"machine_alias,omitempty"`
+	AccountName   string         `json:"account_name"`
+	ShareID       string         `json:"share_id,omitempty"`
+	Role          string         `json:"role,omitempty"`
+	OwnerName     string         `json:"owner_name,omitempty"`
+	Held          string         `json:"held,omitempty"`
+	Copy          string         `json:"copy"`
+}
+
+// TabConnectionCreateRequest is POST /__lem/tab/connections: the rest of
+// connection.create comes from the tab session.
+type TabConnectionCreateRequest struct {
+	FPB       string `json:"fp_b"`
+	Transport string `json:"transport"`
+	Nonce     string `json:"nonce"`
+	JKT       string `json:"jkt"`
+	Sig       string `json:"sig"`
+}
+
+// TabRevokeRequest is POST /__lem/tab/shares/{share_id}/revoke.
+type TabRevokeRequest struct {
+	Nonce string `json:"nonce"`
+	JKT   string `json:"jkt"`
+	Sig   string `json:"sig"`
+}
+
+// TabChallenge is the CP's first frame on a tab's signaling socket.
+type TabChallenge struct {
+	Envelope
+	Nonce string `json:"nonce"`
+}
+
+// TabAuth is the shell's answer to TabChallenge.
+type TabAuth struct {
+	Envelope
+	JKT string `json:"jkt"`
+	Sig string `json:"sig"`
+}
+
+// TabCopy lowers an open tab's program-copy mode.
+type TabCopy struct {
+	Envelope
+	Copy string `json:"copy"`
+}
+
 type RelayUsageResponse struct {
 	Used      int64 `json:"used"`
 	Allowance int64 `json:"allowance"`
@@ -705,6 +848,9 @@ type MeResponse struct {
 	// sharing is on and the deployment's resource frames are cross-site
 	// with its dashboard. Absent otherwise; never without Sharing.
 	AppSharing bool `json:"app_sharing,omitempty"`
+	// OwnTab is true when resources can be opened in their own tab
+	// (ADR-0014 §11). Absent otherwise.
+	OwnTab bool `json:"own_tab,omitempty"`
 }
 
 // NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
@@ -866,6 +1012,9 @@ type FrameInit struct {
 	Scroll     *bool          `json:"scroll,omitempty"`
 	Copy       *bool          `json:"copy,omitempty"`
 	CopyOff    *bool          `json:"copy_off,omitempty"`
+	// Path is an app's first path and query in its own tab (ADR-0014
+	// §3.2); "" is /.
+	Path string `json:"path,omitempty"`
 }
 
 // FrameCopy is D's decision on program copy (OSC 52) for the machine.
