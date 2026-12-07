@@ -58,12 +58,14 @@ import {
 const SHARED_ONLY = 'app sharing is off where the frames are same-site with the dashboard (control-samesite.json)';
 
 /** The owner's Share dialog for r, from its pane head (More, Share…). */
-async function shareDialog(owner: Page, r: Res): Promise<Locator> {
+async function shareDialog(owner: Page, r: Res, shared = false): Promise<Locator> {
   await go(owner, '/workspace');
   await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
   await owner.getByRole('menuitem', { name: 'Share…' }).click();
   const d = owner.getByRole('dialog', { name: `Share "${r.label}"` });
   await expect(d).toBeVisible();
+  // Shared already, the dialog lists the people: Add people is the form.
+  if (shared) await d.getByRole('button', { name: 'Add people' }).click();
   // SA-16: what sharing an app hands over, and the pause, before Invite.
   await expect(d.getByTestId('app-share-notice')).toBeVisible();
   await expect(d.getByTestId('app-share-pause')).toContainText('their access pauses until you let it continue');
@@ -206,6 +208,9 @@ test("[secure] SA-10, SA-12: an app shared Can use by email: the guest uses it o
   await seer.page().close();
   await state.getByRole('button', { name: 'Close tab' }).click();
   await expect(tab(grantee, r)).toHaveCount(0);
+  // The share ended while his tab framed it: the origin waits pending, and
+  // the next load clears it (session/guest-origins.ts, clearOnLoad).
+  await grantee.reload();
   await expect
     .poll(() => holds(grantee.context(), grantee, r, guestTag), { timeout: 45_000, message: "the ended share's origin was not cleared" })
     .toBe(false);
@@ -313,9 +318,15 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
   // The app: the test app on 18091, run by the owner in her own terminal.
   const port = 18091;
   const t = await createTerminal(owner, a, uniq('pinshell'));
-  const sh = await resourceFrame(owner, t);
-  const run = (dir: string) => typeIn(owner, sh, `(cd ${dir} && exec env PORTS=${port} LISTEN_HOST=127.0.0.1 testapp) &\r`, `testapp listening on 127.0.0.1:${port}`);
-  await typeIn(owner, sh, 'mkdir -p /tmp/pw1 /tmp/pw2; echo made-$((6*7))\r', 'made-42');
+  // Typed in the owner's terminal tab, from wherever her page is: the
+  // workspace, that tab in front, its frame read again.
+  const shell = async (text: string, want: string | RegExp) => {
+    await go(owner, '/workspace');
+    await tab(owner, t).getByRole('button').first().click();
+    await typeIn(owner, await resourceFrame(owner, t), text, want);
+  };
+  const run = (dir: string) => shell(`(cd ${dir} && exec env PORTS=${port} LISTEN_HOST=127.0.0.1 testapp) &\r`, `testapp listening on 127.0.0.1:${port}`);
+  await shell('mkdir -p /tmp/pw1 /tmp/pw2; echo made-$((6*7))\r', 'made-42');
   await run('/tmp/pw1');
   const r = await connectApp(owner, a, uniq('pinned'), port);
   try {
@@ -327,7 +338,8 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
     const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
     await owner.keyboard.press('Escape');
     await grantee.goto(link);
-    await expect(grantee.getByTestId('invite-app-access')).toBeVisible();
+    // A link is not addressed: the page says the owner checks it is him first.
+    await expect(grantee.getByText(/checks it's you\s+before you get access/)).toBeVisible();
     await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
     await expect(grantee.getByRole('heading', { name: /^You accepted\. .+ needs to confirm it's you\.$/ })).toBeVisible({ timeout: 30_000 });
     expect((await shareOf(grantee, r, 'shared'))?.state, `${SECURE} a link invitation to an app gave access on its acceptance`).toBe('accepted');
@@ -336,7 +348,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
 
     // Another program on the port (the same one from another directory):
     // the guest is paused, the owner is told, and the owner's own tab works.
-    await typeIn(owner, sh, 'kill %1; wait %1; echo gone-$((6*7))\r', 'gone-42');
+    await shell('kill %1; wait %1; echo gone-$((6*7))\r', 'gone-42');
     await run('/tmp/pw2');
     await expect
       .poll(() => f.evaluate(async () => { const x = await fetch('/whoami', { cache: 'no-store' }); return `${x.status} ${await x.text()}`; }).catch((e: Error) => e.message), {
@@ -345,6 +357,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
       })
       .toBe('502 app changed');
     await go(owner, '/workspace');
+    await tab(owner, r).getByRole('button').first().click();
     await expect(workspace(owner).getByTestId('held-owner')).toContainText(`Paused for guests: the program on port ${port} changed.`, { timeout: 45_000 });
     await expect(workspace(grantee).getByTestId('held-guest')).toContainText('The app changed. Waiting for', { timeout: 30_000 });
     const mine = await contentFrame(owner, r);
@@ -374,8 +387,9 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
     await expect(workspace(grantee).getByTestId('held-guest')).toHaveCount(0, { timeout: 30_000 });
 
     // The app stopped: Give access to another says why, and waits.
-    await typeIn(owner, sh, 'kill %1; wait %1; echo stopped-$((6*7))\r', 'stopped-42');
-    d = await shareDialog(owner, r);
+    await shell('kill %1; wait %1; echo stopped-$((6*7))\r', 'stopped-42');
+    await tab(owner, r).getByRole('button').first().click();
+    d = await shareDialog(owner, r, true);
     await d.getByRole('radio', { name: 'Create a link' }).check({ force: true });
     await d.getByRole('button', { name: 'Create link' }).click();
     const link2 = await owner.getByRole('dialog', { name: 'Send this invitation link' }).getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
@@ -386,7 +400,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
     await giveAccess(owner, r, null);
     expect((await shareOf(stranger, r, 'shared'))?.state, 'the share after Give access with the app stopped').toBe('accepted');
   } finally {
-    await typeIn(owner, sh, 'kill %1 2>/dev/null; echo end-$((6*7))\r', 'end-42').catch(() => {});
+    await shell('kill %1 2>/dev/null; echo end-$((6*7))\r', 'end-42').catch(() => {});
   }
 });
 
@@ -428,6 +442,7 @@ test('[secure] SA-01: where the frames are same-site with the dashboard, an app 
   await expect(owner.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await expect(owner.getByRole('menuitem', { name: 'Share…' }), `${SECURE} an app's Share… on a same-site deployment`).toHaveCount(0);
   await owner.keyboard.press('Escape');
+  await tab(owner, t).getByRole('button').first().click();
   await workspace(owner).getByRole('button', { name: `More: ${t.label}`, exact: true }).click();
   await expect(owner.getByRole('menuitem', { name: 'Share…' }), "precondition: a terminal's Share…").toBeVisible();
   await owner.keyboard.press('Escape');
