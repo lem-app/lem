@@ -635,7 +635,7 @@ func TestAppPresence(t *testing.T) {
 	}
 	seq1 := snap.Seq
 	gl.end()
-	if !tmuxtest.Eventually(5*time.Second, func() bool { snap, _ = e.m.Snapshot(); return len(snap.AttachedBy) == 1 }) {
+	if !tmuxtest.Eventually(5*time.Second, func() bool { snap, _ = e.m.Snapshot(); return len(snap.AttachedBy) == 1 && snap.Seq > seq1 }) {
 		t.Fatalf("after the guest's lease ended: %+v", snap.AttachedBy)
 	}
 	if snap.AttachedBy[0].Sub != owner.Subject || snap.Seq <= seq1 {
