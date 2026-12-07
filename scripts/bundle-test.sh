@@ -1857,7 +1857,10 @@ frames_to() { # SUFFIX CNAME [refusal]: lem.env, the policy, (lem-up refusing,) 
   setenv "$STAGE/cp.env" LEM_ORIGIN_SUFFIX "$suffix"
   setenv "$STAGE/cp.env" LEM_ORIGIN_ACME_CNAME "$cname"
   cp_x deploy/bin/lem-render iam-policy >"$STAGE/world-fakeaws/route53-acme-policy.json" || return 1
-  policy_restore
+  # The new policy attached (policy_restore's steps: that helper is part 1's).
+  seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
+  "${WORLDC[@]}" restart fakeaws >/dev/null
+  sleep 2
   if [ -n "${3:-}" ]; then
     if out="$(cp_x deploy/bin/lem-up 2>&1)"; then echo "lem-up went on with a certificate that does not name *.$suffix"; return 1; fi
     grep -q "does not cover aaaaaaaaaaaaaaaaaaaaa.$suffix" <<<"$out" || { echo "lem-up's refusal: $out"; return 1; }
