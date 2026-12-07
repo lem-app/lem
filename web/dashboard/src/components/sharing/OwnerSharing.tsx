@@ -35,6 +35,7 @@ import {
   failText,
   granteeName,
   granteeQuoted,
+  isHeld,
   isOver,
   machineName,
   ownerName,
@@ -42,7 +43,7 @@ import {
   ROLE_LABEL,
   tabStorage,
   takeDraft,
-  terminalName,
+  resourceName,
   toastName,
 } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
@@ -55,7 +56,7 @@ import { canOpenShared, openShared } from './SharedPage';
 function useReview(): (s: ShareItem) => void {
   const dialogs = useDialogs();
   return (s) =>
-    dialogs.open({ kind: 'share', machineId: s.machine_id, terminalId: s.resource, confirm: s.id });
+    dialogs.open({ kind: 'share', machineId: s.machine_id, resourceId: s.resource, confirm: s.id });
 }
 
 /**
@@ -80,14 +81,14 @@ export function SharingSignals() {
       switch (ev.kind) {
         case 'accepted':
           toast({
-            text: `Invitation accepted by ${granteeQuoted(s)}: ${toastName(terminalName(s))} on ${toastName(machineName(s))} (${ROLE_LABEL[s.role]}).`,
+            text: `Invitation accepted by ${granteeQuoted(s)}: ${toastName(resourceName(s))} on ${toastName(machineName(s))} (${ROLE_LABEL[s.role]}).`,
             action: {
               label: 'Review',
               run: () =>
                 dialogs.open({
                   kind: 'share',
                   machineId: s.machine_id,
-                  terminalId: s.resource,
+                  resourceId: s.resource,
                   confirm: s.id,
                 }),
             },
@@ -95,22 +96,22 @@ export function SharingSignals() {
           return;
         case 'joined':
           toast({
-            text: `${granteeQuoted(s)} accepted and now has access: ${toastName(terminalName(s))} on ${toastName(machineName(s))} (${ROLE_LABEL[s.role]}).`,
+            text: `${granteeQuoted(s)} accepted and now has access: ${toastName(resourceName(s))} on ${toastName(machineName(s))} (${ROLE_LABEL[s.role]}).`,
             action: {
               label: 'Manage',
-              run: () => dialogs.open({ kind: 'share', machineId: s.machine_id, terminalId: s.resource }),
+              run: () => dialogs.open({ kind: 'share', machineId: s.machine_id, resourceId: s.resource }),
             },
           });
           return;
         case 'invited':
           toast({
-            text: `New invitation from ${toastName(ownerName(s))}: ${toastName(terminalName(s))}.`,
+            text: `New invitation from ${toastName(ownerName(s))}: ${toastName(resourceName(s))}.`,
             action: { label: 'Review', run: () => dialogs.open({ kind: 'invitation', share: s }) },
           });
           return;
         case 'given':
           toast({
-            text: `Access given by ${toastName(ownerName(s))}: ${toastName(terminalName(s))}.`,
+            text: `Access given by ${toastName(ownerName(s))}: ${toastName(resourceName(s))}.`,
             action: canOpenShared(s)
               ? { label: 'Open', run: () => void openShared(workspace, s).catch(() => {}) }
               : { label: 'Shared with me', run: () => navigate('/shared') },
@@ -151,7 +152,7 @@ function WaitingNotice() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <p className="min-w-0 flex-1">
               <Text value={granteeName(s)} className="max-w-64 font-medium" /> accepted your invitation to{' '}
-              <Text value={terminalName(s)} className="max-w-40 font-medium" /> on{' '}
+              <Text value={resourceName(s)} className="max-w-40 font-medium" /> on{' '}
               <Text value={machineName(s)} className="max-w-40" /> ({ROLE_LABEL[s.role]}).
             </p>
             <Button size="xs" className="max-md:h-11 max-md:px-4" onClick={() => review(s)}>
@@ -206,7 +207,7 @@ function JoinedNotice() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <p className="min-w-0 flex-1">
               <Text value={granteeName(s)} className="max-w-64 font-medium" /> joined{' '}
-              <Text value={terminalName(s)} className="max-w-40 font-medium" /> on{' '}
+              <Text value={resourceName(s)} className="max-w-40 font-medium" /> on{' '}
               <Text value={machineName(s)} className="max-w-40" /> ({ROLE_LABEL[s.role]}).
             </p>
             <div className="flex gap-2">
@@ -248,7 +249,7 @@ export function SharingSection() {
 }
 
 function SharingList() {
-  const { owned } = useSharing();
+  const { owned, apps } = useSharing();
   usePoll('owned');
   const review = useReview();
   const list = owned.state === 'ok' ? owned.value : [];
@@ -278,7 +279,9 @@ function SharingList() {
           Sharing
         </h2>
         <p className="text-sm text-muted-foreground">
-          Terminals you share, and invitations you sent. Share a terminal from its menu.
+          {apps
+            ? 'Terminals and apps you share, and invitations you sent. Share one from its menu.'
+            : 'Terminals you share, and invitations you sent. Share a terminal from its menu.'}
         </p>
       </div>
       {owned.state === 'loading' && <Skeleton className="h-16 rounded-xl" />}
@@ -302,7 +305,9 @@ function SharingList() {
   );
 }
 
-/** After a step-up: the form or the confirmation it interrupted, again. */
+/** After a step-up: the form or the confirmation it interrupted, again.
+ * After Continue sharing's: that app's Share dialog, its Continue sharing
+ * there to click again (never continued from the address alone). */
 export function ShareResume() {
   const dialogs = useDialogs();
   const { state, owned } = useSharing();
@@ -311,25 +316,28 @@ export function ShareResume() {
   const resume = useRef(readResume(location.search)).current;
   useEffect(() => {
     if (done.current || resume === null) return;
-    if ('confirm' in resume && owned.state === 'loading') return;
+    if (!('share' in resume) && owned.state === 'loading') return;
     done.current = true;
     history.replaceState(null, '', location.pathname);
     if (state !== 'on') return;
     if ('share' in resume) {
       const draft = takeDraft(tabStorage());
       if (draft !== null)
-        dialogs.open({ kind: 'share', machineId: draft.machineId, terminalId: draft.terminalId, draft });
+        dialogs.open({ kind: 'share', machineId: draft.machineId, resourceId: draft.resourceId, draft });
       return;
     }
-    const s = owned.state === 'ok' ? owned.value.find((x) => x.id === resume.confirm) : undefined;
-    if (s !== undefined)
+    const id = 'confirm' in resume ? resume.confirm : resume.repin;
+    const s = owned.state === 'ok' ? owned.value.find((x) => x.id === id) : undefined;
+    if (s === undefined) return;
+    if ('confirm' in resume)
       dialogs.open({
         kind: 'share',
         machineId: s.machine_id,
-        terminalId: s.resource,
+        resourceId: s.resource,
         confirm: s.id,
         signedIn: true,
       });
+    else if (isHeld(s)) dialogs.open({ kind: 'share', machineId: s.machine_id, resourceId: s.resource });
   }, [resume, state, owned, dialogs]);
   return null;
 }

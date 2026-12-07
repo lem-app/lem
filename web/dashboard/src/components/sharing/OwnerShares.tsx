@@ -33,6 +33,7 @@ import {
   DotsThreeIcon,
   FlagIcon,
   LinkIcon,
+  PlayIcon,
   ProhibitIcon,
   UserCheckIcon,
   WarningIcon,
@@ -49,7 +50,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
 import { DialogBody, DialogFooter } from '@/components/ui/dialog';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
-import { engineUpdateWay } from '@/lib/engine-features';
+import { engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useSharing, useSharingStore } from '@/lib/share-store';
 import {
   dateText,
@@ -57,6 +58,9 @@ import {
   endText,
   failText,
   granteeName,
+  heldOwnerText,
+  isAppShare,
+  isHeld,
   isOver,
   leavePage,
   limitKind,
@@ -69,11 +73,92 @@ import {
   roleLine,
   ROLE_LABEL,
   stateText,
-  terminalName,
+  resourceName,
   timeLeft,
 } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { Identity, RoleBadge, stateVariant, stateWord, Text } from './bits';
+
+/**
+ * Continue sharing (ADR-0013 §5.2, §11): the owner lets the guests of a
+ * held app use the program that serves its port now. It widens access, so
+ * it needs a recent sign-in: on reauth_required the page goes to the
+ * step-up at once, its return path naming the share (?repin=), and coming
+ * back opens the app's Share dialog with this button again, for one more
+ * click; the return path never continues anything by itself. Several held
+ * shares of one app (the tab's line) are continued one after another.
+ */
+export function ContinueSharing({
+  shares,
+  alias,
+  className,
+}: {
+  shares: readonly ShareItem[];
+  alias: string;
+  className?: string;
+}) {
+  const { api } = useLem();
+  const store = useSharingStore();
+  const live = useLive();
+  const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState<string | null>(null);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFail(null);
+    try {
+      for (const s of shares) await api.repinShare(s.id);
+      await store?.refresh('owned');
+    } catch (e) {
+      if (!live.current) return;
+      const first = shares[0];
+      switch (problemCode(e)) {
+        case 'reauth_required':
+          if (first !== undefined)
+            leavePage.to(stepUpUrl(resumePath(location.pathname, { repin: first.id })));
+          return;
+        case 'conflict': {
+          // No longer held (it came back by itself, or another tab
+          // continued), or a confirm in flight: read it again.
+          await store?.refresh('owned');
+          if (!live.current) return;
+          const list = store?.getSnapshot().owned;
+          const still =
+            list?.state === 'ok' && list.value.some((x) => shares.some((s) => s.id === x.id) && isHeld(x));
+          setFail(still ? 'Something changed while you were looking. Try again.' : null);
+          break;
+        }
+        case 'engine_outdated':
+          setFail(`Update Lem on ${plain(alias)} to share apps.`);
+          break;
+        case 'unavailable':
+          setFail(`${plain(alias)} is offline, or the app isn't running. Start the app and try again.`);
+          break;
+        default:
+          setFail(failText(e));
+      }
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  };
+  return (
+    <div className={cn('flex flex-col items-start gap-1', className)}>
+      <Button size="xs" variant="outline" className="max-md:h-11" disabled={busy} onClick={() => void run()}>
+        {busy ? (
+          <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        ) : (
+          <PlayIcon aria-hidden="true" />
+        )}
+        Continue sharing
+      </Button>
+      {fail !== null && (
+        <p role="alert" className="text-xs text-red-700" data-testid="repin-failed">
+          {fail}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** What ending a share is called, by its state; null when it is over. */
 export function endVerb(s: ShareItem): string | null {
@@ -101,12 +186,15 @@ function rowDetail(s: ShareItem, word: string): string | null {
 export function OwnerShareRow({
   share,
   showTerminal = false,
+  alias,
   onReview,
   onNewLink,
 }: {
   share: ShareItem;
-  /** Name the terminal and machine (lists of every terminal's shares). */
+  /** Name the terminal or app and machine (lists of every share). */
   showTerminal?: boolean;
+  /** The machine's name as the inventory has it (else the share's). */
+  alias?: string;
   /** Opens the confirmation of an accepted share. */
   onReview: (s: ShareItem) => void;
   /** An invitation's link was lost: cancel it and make another. */
@@ -163,7 +251,7 @@ export function OwnerShareRow({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {showTerminal && (
           <p className="flex min-w-0 gap-1 text-xs text-muted-foreground">
-            <Text value={terminalName(share)} className="font-medium text-foreground" />
+            <Text value={resourceName(share)} className="font-medium text-foreground" />
             <span aria-hidden="true">·</span>
             <Text value={machineName(share)} />
           </p>
@@ -180,10 +268,18 @@ export function OwnerShareRow({
           {detail !== null && <span>{detail}</span>}
         </p>
         {why !== null && <p className="text-xs text-muted-foreground">{why}</p>}
+        {isHeld(share) && (
+          <p className="text-xs font-medium text-amber-800" data-testid="share-held">
+            {heldOwnerText(share)}
+          </p>
+        )}
         {error !== null && (
           <p role="alert" className="text-xs text-red-700">
             {error}
           </p>
+        )}
+        {isHeld(share) && (
+          <ContinueSharing shares={[share]} alias={alias ?? machineName(share)} className="mt-1" />
         )}
       </div>
       {(share.state === 'accepted' || items.length > 0) && (
@@ -310,6 +406,7 @@ export function ConfirmPanel({
   const granteeId = share.grantee_id;
   const now = Date.now();
   const risky = riskyAcceptance(share, now);
+  const app = isAppShare(share);
   const who = granteeName(share);
   const blocked = fail?.kind === 'outdated' || fail?.kind === 'limit' || fail?.kind === 'gone';
   // "You'll sign in again first.", while Give access is there to press.
@@ -353,7 +450,12 @@ export function ConfirmPanel({
           break;
         case 'limit_reached': {
           const list = owned.state === 'ok' ? owned.value : [];
-          const text = limitText('confirm', list, undefined, e);
+          const text = limitText(
+            'confirm',
+            list,
+            { machineId: share.machine_id, resourceId: share.resource },
+            e,
+          );
           setFail(
             limitKind('confirm', e, list) === 'active' ? { kind: 'limit', text } : { kind: 'text', text },
           );
@@ -441,6 +543,13 @@ export function ConfirmPanel({
               <Text value={alias} />, read and change your files, and open your other terminals there.
             </p>
           )}
+          {app && (
+            <p className="text-sm" data-testid="confirm-app-line">
+              <Text value={who} className="font-medium" /> will be able to use{' '}
+              <Text value={resourceName(share)} /> as you can from <Text value={alias} />. The app sees their
+              visits as yours.
+            </p>
+          )}
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-2 text-sm">
             <Fact term="Access">
               <span className="font-medium">{ROLE_LABEL[share.role]}</span>
@@ -448,8 +557,8 @@ export function ConfirmPanel({
                 <span className="block text-muted-foreground">{roleLine(share.role, plain(alias))}</span>
               )}
             </Fact>
-            <Fact term="Terminal">
-              <Text value={terminalName(share)} className="font-medium" />
+            <Fact term={app ? 'App' : 'Terminal'}>
+              <Text value={resourceName(share)} className="font-medium" />
             </Fact>
             <Fact term="Machine">
               <Text value={alias} />
@@ -478,6 +587,7 @@ export function ConfirmPanel({
               machine={machine}
               alias={alias}
               cfg={cfg}
+              app={app}
               onSettings={() => {
                 onClose();
                 openSharingSettings();
@@ -551,12 +661,15 @@ function ConfirmFailure({
   machine,
   alias,
   cfg,
+  app,
   onSettings,
 }: {
   fail: ConfirmFail;
   machine: MachineSummary | undefined;
   alias: string;
   cfg: { installCommand: string | null };
+  /** An app share: given only to a running app, on an engine at v4. */
+  app: boolean;
   onSettings: () => void;
 }) {
   switch (fail.kind) {
@@ -574,10 +687,25 @@ function ConfirmFailure({
       );
     case 'outdated':
       return (
-        <EngineOutdated alias={alias} engineVersion={machine?.engine_version} cfg={cfg} then="give access" />
+        <EngineOutdated
+          alias={alias}
+          engineVersion={machine?.engine_version}
+          cfg={cfg}
+          then="give access"
+          apps={app}
+        />
       );
     case 'offline':
-      return <Alert variant="warning">Couldn&apos;t finish. Try again.</Alert>;
+      // An app is given only while it runs: the engine pins the program
+      // that serves its port then (ADR-0013 §5.2).
+      return app ? (
+        <Alert variant="warning" data-testid="confirm-unavailable">
+          Couldn&apos;t finish. <Text value={alias} /> is offline, or the app isn&apos;t running. Start the
+          app and try again.
+        </Alert>
+      ) : (
+        <Alert variant="warning">Couldn&apos;t finish. Try again.</Alert>
+      );
     case 'limit':
       return (
         <Alert variant="destructive">
@@ -593,23 +721,38 @@ function ConfirmFailure({
 }
 
 /** "alpha runs an older Lem Engine that can't share terminals. Update it on
- * alpha, then …:" with the command to copy. */
+ * alpha, then …:" with the command to copy. For an app, with the versions
+ * when the engine's is known (ADR-0013 §10.1): "alpha runs Lem Engine
+ * v0.1.8. Sharing apps needs v0.1.9 or later." */
 export function EngineOutdated({
   alias,
   engineVersion,
   cfg,
   then,
+  apps = false,
 }: {
   alias: string;
   engineVersion: string | undefined;
   cfg: { installCommand: string | null };
   then: string;
+  apps?: boolean;
 }) {
   const way = engineUpdateWay(engineVersion, cfg.installCommand);
+  const need = apps ? newerEngineNeeded('appSharing', engineVersion) : null;
   return (
     <Alert variant="warning" data-testid="engine-outdated">
       <p>
-        <Text value={alias} /> runs an older Lem Engine that can&apos;t share terminals.{' '}
+        {need !== null && engineVersion !== undefined ? (
+          <>
+            <Text value={alias} /> runs Lem Engine <Text value={engineVersion} />. Sharing apps needs {need}{' '}
+            or later.{' '}
+          </>
+        ) : (
+          <>
+            <Text value={alias} /> runs an older Lem Engine that can&apos;t share{' '}
+            {apps ? 'apps' : 'terminals'}.{' '}
+          </>
+        )}
         {way.command !== null ? (
           <>
             Update it on <Text value={alias} />, then {then}:

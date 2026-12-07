@@ -23,7 +23,14 @@
  * hidden; an unshared terminal costs no request.
  */
 
-import { EyeIcon, KeyboardIcon, ProhibitIcon, UsersIcon, UsersThreeIcon } from '@phosphor-icons/react';
+import {
+  CursorClickIcon,
+  EyeIcon,
+  KeyboardIcon,
+  ProhibitIcon,
+  UsersIcon,
+  UsersThreeIcon,
+} from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PresenceEntry, ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -34,13 +41,22 @@ import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogTitle } from
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { usePresenceOf, usePresenceStore, type PresenceSource } from '@/lib/presence-store';
 import { useSharing } from '@/lib/share-store';
-import { granteeName, plain, toastName } from '@/lib/sharing';
+import {
+  granteeName,
+  heldGuestText,
+  heldOwnerText,
+  isHeld,
+  machineName,
+  plain,
+  toastName,
+} from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import { useCompact } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { useActiveShares, useStopSharing } from './actions';
 import { Text } from './bits';
+import { ContinueSharing } from './OwnerShares';
 
 export interface Presence {
   online: boolean;
@@ -50,10 +66,11 @@ export interface Presence {
 
 type TabLike = Pick<Tab, 'machineId' | 'ref' | 'guest' | 'label'>;
 
-/** Whether a tab's terminal is the user's own with an active share. */
+/** Whether a tab's terminal or app is the user's own with an active share
+ * (an app's only where apps are shared: the list holds none otherwise). */
 export function useSharedByMe(tab: Pick<Tab, 'machineId' | 'ref' | 'guest'>): boolean {
   const { owned } = useSharing();
-  if (tab.guest !== undefined || tab.ref.kind !== 'terminal' || owned.state !== 'ok') return false;
+  if (tab.guest !== undefined || owned.state !== 'ok') return false;
   return owned.value.some(
     (s) => s.state === 'active' && s.machine_id === tab.machineId && s.resource === tab.ref.id,
   );
@@ -78,10 +95,10 @@ export function personName(e: PresenceEntry): string {
   return e.name === undefined || plain(e.name) === '' ? 'Someone' : plain(e.name);
 }
 
-/** "owner", "can type" or "viewing". */
+/** "owner", "can type", "viewing" or, in an app, "using". */
 export function roleWord(e: PresenceEntry, ownerId: string | undefined): string {
   if (ownerId !== undefined && e.user_id === ownerId) return 'owner';
-  return e.mode === 'control' ? 'can type' : 'viewing';
+  return e.mode === 'control' ? 'can type' : e.mode === 'use' ? 'using' : 'viewing';
 }
 
 /** Whether anyone but the owner can type: the presence turns amber. */
@@ -212,10 +229,11 @@ function OwnerDetails({
   onOpenChange: (open: boolean) => void;
 }) {
   const row = 'grid grid-cols-[7rem_minmax(0,1fr)] gap-2';
+  const app = g.role === 'app.user';
   return (
     <Dialog open={open} onOpenChange={onOpenChange} size="sm" data-testid="owner-details">
       <DialogHeader>
-        <DialogTitle>Someone else&apos;s terminal</DialogTitle>
+        <DialogTitle>{app ? "Someone else's app" : "Someone else's terminal"}</DialogTitle>
         <DialogDescription>Shared with you by this account.</DialogDescription>
       </DialogHeader>
       <DialogBody className="pb-5">
@@ -244,7 +262,7 @@ function OwnerDetails({
           )}
           <div className={row}>
             <dt className="text-muted-foreground">You</dt>
-            <dd>{view ? 'View only' : 'Can type'}</dd>
+            <dd>{app ? 'Can use' : view ? 'View only' : 'Can type'}</dd>
           </div>
         </dl>
       </DialogBody>
@@ -265,11 +283,12 @@ function GuestParts({ tab, compact }: { tab: Tab; compact: boolean }) {
   const [details, setDetails] = useState(false);
   const g = tab.guest;
   if (g === undefined) return null;
-  const view = g.role === 'terminal.viewer' || conn.view === true;
+  const app = g.role === 'app.user';
+  const view = !app && (g.role === 'terminal.viewer' || conn.view === true);
   const small = compact ? 'px-1.5 text-[11px]' : '';
   return (
     <>
-      <GuestMarker className={small} />
+      <GuestMarker className={small} app={app} />
       {compact ? (
         <>
           <button
@@ -303,7 +322,12 @@ function GuestParts({ tab, compact }: { tab: Tab; compact: boolean }) {
       {!compact && g.ownerEmail !== undefined && (
         <Text value={g.ownerEmail} className="max-w-48 text-muted-foreground" />
       )}
-      {view ? (
+      {app ? (
+        <Badge variant="outline" className={cn('shrink-0', small)} data-testid="can-use">
+          <CursorClickIcon className="size-3" aria-hidden="true" />
+          Can use
+        </Badge>
+      ) : view ? (
         <Badge variant="warning" className={cn('shrink-0', small)} data-testid="view-only">
           <EyeIcon className="size-3" aria-hidden="true" />
           View only
@@ -370,7 +394,8 @@ export function GuestBar({ tab, exit }: { tab: Tab; exit: ReactNode }) {
   );
 }
 
-/** The line under a shared terminal's pane head; nothing for any other tab. */
+/** The line under a shared terminal's or app's pane head; nothing for any
+ * other tab. */
 export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
   const dialogs = useDialogs();
   const { session } = useLem();
@@ -388,8 +413,8 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
   return (
     <div
       className={cn(
-        'flex min-w-0 items-center border-t border-border/70 px-3 py-1 text-xs',
-        !oneLine && 'flex-wrap gap-x-2 gap-y-1',
+        'flex min-w-0 flex-wrap items-center border-t border-border/70 px-3 py-1 text-xs',
+        !oneLine && 'gap-x-2 gap-y-1',
       )}
       data-testid="shared-line"
       data-compact={oneLine ? 'true' : undefined}
@@ -402,7 +427,7 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
         <button
           type="button"
           className="inline-flex min-h-6 shrink-0 items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
-          onClick={() => dialogs.open({ kind: 'share', machineId: tab.machineId, terminalId: tab.ref.id })}
+          onClick={() => dialogs.open({ kind: 'share', machineId: tab.machineId, resourceId: tab.ref.id })}
           aria-label={`Shared: who has ${plain(tab.label)}`}
         >
           <Badge variant={typing ? 'warning' : 'outline'} className="min-h-6">
@@ -412,6 +437,8 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
         </button>
       )}
       {p !== null && !oneLine && <People p={p} ownerId={ownerId} shares={g === undefined ? shares : []} />}
+      {/* Its own row (w-full), under the rest, compact or not. */}
+      <HeldNotice tab={tab} mine={mine} />
     </div>
   );
 }
@@ -547,7 +574,8 @@ export function PresenceAnnouncer() {
       );
       if (tab === undefined) return;
       const ownerId = tab.guest === undefined ? session.user.id : tab.guest.ownerId;
-      const where = plain(tab.label) === '' ? 'a terminal' : toastName(tab.label);
+      const where =
+        plain(tab.label) === '' ? (tab.ref.kind === 'app' ? 'an app' : 'a terminal') : toastName(tab.label);
       // A name is quoted (another person chose it); Lem's own word is not.
       const who =
         c.entry.name !== undefined && plain(c.entry.name) !== '' ? toastName(c.entry.name) : 'Someone';
@@ -566,13 +594,13 @@ export function PresenceAnnouncer() {
 /** The pill's place beside Exit full screen, for the user's own shared
  * terminal (a guest's full screen has its GuestBar instead). */
 export function FullPresence({ tab }: { tab: Tab | null }) {
-  if (tab === null || tab.ref.kind !== 'terminal' || tab.guest !== undefined) return null;
+  if (tab === null || tab.guest !== undefined) return null;
   return <PresencePill tab={tab} />;
 }
 
-/** Lem's own mark of a terminal shared with the user: fixed words, never
- * the owner's (their name or the terminal's can say anything). */
-export function GuestMarker({ className }: { className?: string }) {
+/** Lem's own mark of a terminal or app shared with the user: fixed words,
+ * never the owner's (their name or the resource's can say anything). */
+export function GuestMarker({ className, app = false }: { className?: string; app?: boolean }) {
   return (
     <span
       className={cn(
@@ -582,7 +610,44 @@ export function GuestMarker({ className }: { className?: string }) {
       data-testid="guest-marker"
     >
       <UsersThreeIcon className="size-3" aria-hidden="true" />
-      Someone else&apos;s terminal
+      {app ? "Someone else's app" : "Someone else's terminal"}
     </span>
+  );
+}
+
+/** The share a guest tab opens, as Shared with me last read it. */
+function useGuestShare(tab: Pick<Tab, 'guest'>): ShareItem | undefined {
+  const { shared } = useSharing();
+  const id = tab.guest?.shareId;
+  if (id === undefined || shared.state !== 'ok') return undefined;
+  return shared.value.find((s) => s.id === id);
+}
+
+/**
+ * A held app's line (ADR-0013 §5.2, §11). The owner: why it is paused for
+ * their guests, and Continue sharing. A guest: who it waits for. Nothing
+ * for an app that is not held, or a terminal.
+ */
+function HeldNotice({ tab, mine }: { tab: Tab; mine: boolean }) {
+  const { owned } = useSharing();
+  const guestShare = useGuestShare(tab);
+  if (tab.ref.kind !== 'app') return null;
+  if (tab.guest !== undefined)
+    return guestShare !== undefined && isHeld(guestShare) ? (
+      <p className="w-full font-medium text-amber-800" data-testid="held-guest">
+        {heldGuestText(guestShare)}
+      </p>
+    ) : null;
+  if (!mine || owned.state !== 'ok') return null;
+  const held = owned.value.filter(
+    (s) => s.machine_id === tab.machineId && s.resource === tab.ref.id && isHeld(s),
+  );
+  const first = held[0];
+  if (first === undefined) return null;
+  return (
+    <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1" data-testid="held-owner">
+      <p className="font-medium text-amber-800">{heldOwnerText(first)}</p>
+      <ContinueSharing shares={held} alias={machineName(first)} />
+    </div>
   );
 }

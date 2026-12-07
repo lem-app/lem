@@ -42,7 +42,7 @@ import { PresenceAnnouncer } from '@/components/sharing/Presence';
 import { Toasts } from '@/components/Toasts';
 import { PresenceContext, PresenceStore } from '@/lib/presence-store';
 import { ToastContext, ToastStore } from '@/lib/toasts';
-import { SharedPage } from '@/components/sharing/SharedPage';
+import { GuestOriginTidy, SharedPage } from '@/components/sharing/SharedPage';
 import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { navigate, useRoute, type Route } from '@/lib/router';
@@ -213,14 +213,17 @@ export function AppShell({ lem }: { lem: Lem }) {
   const store = useMemo(() => new InventoryStore(lem.api), [lem.api]);
   const userId = lem.session.user.id;
   const sharingOn = lem.session.sharing === true;
+  // Apps only where the frames are cross-site with the dashboard (ADR-0013 §7.1).
+  const appsOn = sharingOn && lem.session.app_sharing === true;
   const sharing = useMemo(
     () =>
       new SharingStore(lem.api, {
         storage: localStorageOrNull(),
         key: `lem-shared-seen:${userId}`,
         on: sharingOn,
+        apps: appsOn,
       }),
-    [lem.api, userId, sharingOn],
+    [lem.api, userId, sharingOn, appsOn],
   );
   const presence = useMemo(() => new PresenceStore(lem.api, userId), [lem.api, userId]);
   const toasts = useMemo(() => new ToastStore(), []);
@@ -245,6 +248,7 @@ export function AppShell({ lem }: { lem: Lem }) {
                 <ShareResume />
                 <SharingSignals />
                 <PresenceAnnouncer />
+                <GuestOriginTidy />
                 <Layout />
                 <Toasts />
               </DialogsProvider>

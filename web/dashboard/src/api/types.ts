@@ -108,9 +108,9 @@ export interface MeResponse {
   latest_engine_version?: string;
   /** Sharing between users is on (ADR-0010); absent when off. */
   sharing?: boolean;
-  /** Sharing apps may be on: sharing is on and the frames are on another
+  /** Apps can be shared too: sharing is on and the frames are on another
    * registrable domain than the dashboard (ADR-0013 §7.1); absent
-   * otherwise. Read by nothing yet. */
+   * otherwise, and then nothing about sharing apps shows. */
   app_sharing?: boolean;
 }
 
@@ -186,8 +186,8 @@ export interface ConnectionCreateRequest {
   resource: string;
   fp_b: string;
   transport: Transport;
-  /** Present exactly when connecting to a terminal another user shares
-   * with this one (a guest connection, ADR-0010 §6.2). */
+  /** Present exactly when connecting to a terminal or app another user
+   * shares with this one (a guest connection, ADR-0010 §6.2, ADR-0013). */
   share_id?: string;
 }
 
@@ -199,8 +199,9 @@ export interface ConnectionCreateResponse {
   /** Why ice_servers holds no relay (ADR-0006 Appendix C.7): the user's
    * monthly allowance is used up, or the relay meter is not reporting. */
   relay?: 'exhausted' | 'unavailable';
-  /** A guest connection's stream mode (present exactly when share_id was
-   * sent): view under Can view, control under Can type. */
+  /** A guest terminal connection's stream mode (present exactly when
+   * share_id was sent for a terminal): view under Can view, control under
+   * Can type. Absent on an app's, a guest's or not. */
   mode?: 'control' | 'view';
 }
 
@@ -279,8 +280,8 @@ export interface Problem {
 
 // ---- sharing (ADR-0010; docs/design/sharing-api.md) ----
 
-/** terminal.viewer is Can view, terminal.typist Can type; app.user (Can
- * use) is phase 1b's. */
+/** terminal.viewer is Can view, terminal.typist Can type; app.user is an
+ * app's Can use (ADR-0013). */
 export type ShareRole = 'terminal.viewer' | 'terminal.typist' | 'app.user';
 
 export type ShareState =
@@ -312,8 +313,13 @@ export interface ShareItem {
   id: string;
   machine_id: string;
   machine_alias?: string;
+  /** A terminal's ID (trm_) or an app's (app_). */
   resource: string;
   resource_label?: string;
+  /** An app share's port and address family, as the owner's machine last
+   * reported them (the guest's frame needs them for init): to the owner,
+   * and to the grantee only while the share is active. */
+  upstream?: { port: number; family: Family };
   role: ShareRole;
   state: ShareState;
   /** Seconds the grant lives once given. */
@@ -342,14 +348,20 @@ export interface ShareItem {
   grantee_since?: number;
   /** When access ends, once active. */
   not_after?: number;
+  /** An active app share whose guests are paused: another program serves
+   * the app's port (ADR-0013 §5.2), until the owner continues sharing or
+   * the pinned program is back. To both parties. */
+  held?: 'listener_changed';
   ended_at?: number;
   end_reason?: EndReason;
 }
 
+/** A terminal with Can view or Can type, or an app with Can use: any other
+ * pairing is bad_request. */
 export interface ShareCreateRequest {
   machine_id: string;
   resource: string;
-  role: 'terminal.viewer' | 'terminal.typist';
+  role: ShareRole;
   lifetime?: number;
   email?: string;
 }
@@ -389,9 +401,10 @@ export type InvitationRef = { token: string } | { share_id: string };
 export interface PresenceEntry {
   resource: string;
   /** Absent, with name, for an attachment the control plane does not name
-   * (anyone but the owner and the terminal's active grantees, §6). */
+   * (anyone but the owner and the resource's active grantees, §6). */
   user_id?: string;
-  mode: 'control' | 'view';
+  /** A terminal's: control or view; an app's: use (ADR-0013 §9.1). */
+  mode: 'control' | 'view' | 'use';
   /** As the control plane knows the user: untrusted display text. */
   name?: string;
 }

@@ -103,6 +103,9 @@ export interface Api {
    * exactly what the confirm screen showed (`shown`): a share that no
    * longer matches it is refused (conflict). */
   confirmShare(shareId: string, shown: ShareConfirmRequest): Promise<ShareItem>;
+  /** POST /v1/shares/{id}/repin: the owner's Continue sharing of a held
+   * app share (step-up; ADR-0013 §5.2): the share, held cleared. */
+  repinShare(shareId: string): Promise<ShareItem>;
   /** POST /v1/shares/{id}/revoke: cancel, decline or Stop sharing. */
   revokeShare(shareId: string): Promise<void>;
   /** POST /v1/shares/{id}/dismiss: the owner's notice of a share given on
@@ -395,6 +398,12 @@ export class HttpApi implements Api {
     // (409 conflict) a share that changed since, and one confirmed already.
     const body = { name: 'share.confirm.request', value: shown };
     return must(await this.call('POST', `${sharePath(shareId)}/confirm`, 'share.response', 200, body)).share;
+  }
+
+  async repinShare(shareId: string): Promise<ShareItem> {
+    // The body is empty: the control plane builds the grant from the share
+    // it holds, and never learns which program serves the port.
+    return must(await this.call('POST', `${sharePath(shareId)}/repin`, 'share.response', 200)).share;
   }
 
   async revokeShare(shareId: string): Promise<void> {

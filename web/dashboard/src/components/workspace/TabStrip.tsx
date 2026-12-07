@@ -88,7 +88,11 @@ function TabButton({
           aria-hidden="true"
           data-testid={guest ? 'guest-tab-mark' : undefined}
         />
-        {guest && <span className="sr-only">Someone else&apos;s terminal: </span>}
+        {guest && (
+          <span className="sr-only">
+            {tab.ref.kind === 'app' ? "Someone else's app: " : "Someone else's terminal: "}
+          </span>
+        )}
         <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
         <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
         <TabPresence tab={tab} shown={false} />

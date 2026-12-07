@@ -19,7 +19,7 @@
  * knows it.
  */
 
-import { EyeIcon, KeyboardIcon, SealCheckIcon, WarningIcon } from '@phosphor-icons/react';
+import { CursorClickIcon, EyeIcon, KeyboardIcon, SealCheckIcon, WarningIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import type { ShareItem, ShareRole } from '@/api/types';
 import { Badge, Card } from '@/components/ui/card';
@@ -57,7 +57,7 @@ export function Text({
 }
 
 export function RoleBadge({ role, className }: { role: ShareRole; className?: string }) {
-  const Icon = role === 'terminal.viewer' ? EyeIcon : KeyboardIcon;
+  const Icon = role === 'terminal.viewer' ? EyeIcon : role === 'app.user' ? CursorClickIcon : KeyboardIcon;
   return (
     <Badge variant="outline" className={className}>
       <Icon className="size-3" aria-hidden="true" />

@@ -40,6 +40,11 @@ export const ENGINE_FEATURES = {
    * or a session without version 3, is refused by the CP as
    * engine_outdated, and the dialog shows the port field alone. */
   appDiscovery: 'v0.1.8',
+  /** Sharing an app with another user: control version 4 (ADR-0013 §10.1),
+   * the first release after v0.1.8. An older engine's session stays below
+   * 4: the CP answers engine_outdated when the share is given, and the
+   * share waits. */
+  appSharing: 'v0.1.9',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;

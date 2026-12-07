@@ -81,6 +81,7 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
     a.createShare({ machine_id: 'm_1', resource: TRM, role: 'terminal.viewer', email: 'b@example.com' }),
   confirmShare: (a) => a.confirmShare(SHR, { grantee_id: 'u_2', role: 'terminal.viewer', lifetime: 3600 }),
   revokeShare: (a) => a.revokeShare(SHR),
+  repinShare: (a) => a.repinShare(SHR),
   dismissShareNotice: (a) => a.dismissShareNotice(SHR),
   leaveShare: (a) => a.leaveShare(SHR),
   lookupInvitation: (a) => a.lookupInvitation({ token: TOKEN }),
@@ -297,5 +298,34 @@ describe('helpers', () => {
     expect(signInUrl('/machines/m_1')).toBe('/auth/login?return_to=%2Fmachines%2Fm_1');
     expect(signInUrl('//evil.test')).toBe('/auth/login?return_to=%2F');
     expect(signInUrl('/\\evil')).toBe('/auth/login?return_to=%2F');
+  });
+});
+
+describe('HttpApi: Continue sharing (repin)', () => {
+  const HELD =
+    '{"share":{"id":"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP","machine_id":"m_1","resource":"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX","resource_label":"grafana","upstream":{"port":3000,"family":"v4"},"role":"app.user","state":"active","lifetime":604800,"created_at":1795800010000,"invite_expires_at":1796404810000,"owner_id":"u_1","owner_name":"Ada","owner_provider":"Google","grantee_id":"u_2","grantee_name":"Bob","not_after":1796404810000}}';
+
+  it("POSTs an empty body to the share's repin route and reads the share back", async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const s = await bound(fake(200, HELD, seen)).repinShare('shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP');
+    expect(seen[0]?.url).toBe('/v1/shares/shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP/repin');
+    expect(seen[0]?.init?.method).toBe('POST');
+    expect(seen[0]?.init?.body ?? '').toBe('');
+    expect(s.held).toBeUndefined();
+    expect(s.upstream).toEqual({ port: 3000, family: 'v4' });
+  });
+
+  it('a refusal is the problem the control plane named', async () => {
+    for (const [status, code] of [
+      [401, 'reauth_required'],
+      [409, 'conflict'],
+      [409, 'engine_outdated'],
+      [503, 'unavailable'],
+    ] as const) {
+      const err = await bound(fake(status, problem(status, code)))
+        .repinShare(SHR)
+        .catch((e: unknown) => e);
+      expect((err as ProblemError).problem.code).toBe(code);
+    }
   });
 });

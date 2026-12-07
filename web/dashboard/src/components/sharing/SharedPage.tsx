@@ -26,6 +26,7 @@
  */
 
 import {
+  AppWindowIcon,
   ArrowSquareOutIcon,
   CircleNotchIcon,
   DotsThreeIcon,
@@ -49,6 +50,9 @@ import { usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {
   endText,
   failText,
+  heldGuestText,
+  isAppShare,
+  isHeld,
   isOver,
   isShareId,
   ownerName,
@@ -57,21 +61,57 @@ import {
   stateText,
   tabStorage,
   takePendingOpen,
-  terminalName,
+  resourceName,
 } from '@/lib/sharing';
 import type { Workspace } from '@/runtime/workspace';
+import { tidyEndedAppShares } from '@/session/guest-origins';
+import { clearOriginInFrame } from '@/session/signout';
+import { originCore } from '@lem/runtime/lem-label.js';
 import { Group, RoleBadge, Text } from './bits';
 
-/** Whether this browser can open the share's terminal now: any active
- * share, "Can view" or "Can type". */
+/** Whether this browser can open the share's terminal or app now: any
+ * active share ("Can view", "Can type", "Can use"); an app's only while its
+ * port is known (the frame's init needs it: absent once the app is gone
+ * from its machine). A held app opens too: the tab says it is paused. */
 export function canOpenShared(s: ShareItem): boolean {
-  return s.state === 'active';
+  return s.state === 'active' && (!isAppShare(s) || s.upstream !== undefined);
 }
 
-/** Opens an active share's terminal in the workspace, and goes there. */
+/** Opens an active share's terminal or app in the workspace, and goes there. */
 export async function openShared(workspace: Pick<Workspace, 'openShared'>, s: ShareItem): Promise<void> {
   navigate('/workspace');
-  await workspace.openShared(s, { label: terminalName(s), machine: ownersMachine(s), owner: ownerName(s) });
+  await workspace.openShared(s, { label: resourceName(s), machine: ownersMachine(s), owner: ownerName(s) });
+}
+
+/**
+ * ADR-0013 §7.1: an app shared with the user that ended leaves nothing of
+ * its origin behind, once no tab frames it (session/guest-origins.ts). Runs
+ * whenever Shared with me is read again; renders nothing.
+ */
+export function GuestOriginTidy() {
+  const { cfg, session } = useLem();
+  const { shared } = useSharing();
+  const running = useRef(false);
+  useEffect(() => {
+    if (shared.state !== 'ok' || running.current || typeof localStorage === 'undefined') return;
+    if (!shared.value.some((s) => isAppShare(s) && isOver(s))) return;
+    running.current = true;
+    void tidyEndedAppShares(
+      {
+        storage: localStorage,
+        cpOrigin: cfg.cpOrigin,
+        userId: session.user.id,
+        core: originCore,
+        clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
+      },
+      shared.value,
+    )
+      .catch(() => {})
+      .finally(() => {
+        running.current = false;
+      });
+  }, [shared, cfg, session.user.id]);
+  return null;
 }
 
 function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolean }) {
@@ -132,11 +172,11 @@ function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolea
         aria-hidden="true"
         className="hidden size-9 shrink-0 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground sm:grid"
       >
-        <TerminalWindowIcon className="size-4" />
+        {isAppShare(share) ? <AppWindowIcon className="size-4" /> : <TerminalWindowIcon className="size-4" />}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
-          <Text value={terminalName(share)} className="font-medium" />
+          <Text value={resourceName(share)} className="font-medium" />
           <Text value={ownersMachine(share)} className="text-muted-foreground" />
         </p>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -147,6 +187,14 @@ function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolea
           )}
         </p>
         {why !== null && <p className="text-xs text-muted-foreground">{why}</p>}
+        {isHeld(share) && (
+          <p className="text-xs font-medium text-amber-800" data-testid="shared-held">
+            {heldGuestText(share)}
+          </p>
+        )}
+        {share.state === 'active' && !canOpenShared(share) && (
+          <p className="text-xs text-muted-foreground">This app isn&apos;t on its machine right now.</p>
+        )}
         {error !== null && (
           <p role="alert" className="text-xs text-red-700">
             {error}
@@ -169,7 +217,7 @@ function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolea
             className="max-md:h-11"
             ref={openButton}
             disabled={!canOpenShared(share)}
-            aria-label={`Open ${plain(terminalName(share))}`}
+            aria-label={`Open ${plain(resourceName(share))}`}
             onClick={() => {
               void openShared(workspace, share).catch((e: unknown) => {
                 if (live.current && !(e instanceof DOMException)) setError(failText(e));
@@ -184,9 +232,9 @@ function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolea
           size="icon-sm"
           variant="ghost"
           className="max-md:size-11"
-          aria-label={`More: ${plain(terminalName(share))}`}
+          aria-label={`More: ${plain(resourceName(share))}`}
           title="More"
-          menuLabel={`More: ${plain(terminalName(share))}`}
+          menuLabel={`More: ${plain(resourceName(share))}`}
           disabled={busy}
           items={items}
         >
@@ -203,7 +251,7 @@ function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolea
 
 export function SharedPage() {
   const { workspace } = useLem();
-  const { state, shared, sharedMore } = useSharing();
+  const { state, apps, shared, sharedMore } = useSharing();
   const store = useSharingStore();
   usePoll('shared');
   // Looking at the page counts as seeing what was given (the nav's count),
@@ -245,7 +293,11 @@ export function SharedPage() {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
       <PageHeader
         title="Shared with me"
-        description="Terminals other people share with you. Your own terminals are under Terminals."
+        description={
+          apps
+            ? 'Terminals and apps other people share with you. Your own are under Terminals and Apps.'
+            : 'Terminals other people share with you. Your own terminals are under Terminals.'
+        }
       />
       {state === 'off' && <Alert>Sharing is not available on this Lem service.</Alert>}
       {shared.state === 'loading' && state !== 'off' && (
@@ -262,7 +314,9 @@ export function SharedPage() {
           </span>
           <p className="font-medium">Nothing is shared with you yet.</p>
           <p className="max-w-sm text-sm text-muted-foreground">
-            When someone shares a terminal with you, it appears here.
+            {apps
+              ? 'When someone shares a terminal or an app with you, it appears here.'
+              : 'When someone shares a terminal with you, it appears here.'}
           </p>
           <p className="max-w-sm text-sm text-muted-foreground">
             Got an invitation link? Open it while signed in.
