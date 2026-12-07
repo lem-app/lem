@@ -52,4 +52,15 @@ if [ ! -e "$XDG_STATE_HOME/lem/enrollment.json" ]; then
       ;;
   esac
 fi
+# An engine session below control version 4 (ADR-0013 §10.1): while the
+# protocol suite's flag file is there, the engine is lem-proto3 (this
+# checkout's engine offering versions 1 to 3, e2e/images/Dockerfile), as an
+# engine from before sharing apps (v0.1.8) would. The suite sets the flag
+# and restarts this container, then removes it and restarts it again.
+if [ -e "/logs/${MACHINE}-engine-proto3" ]; then
+  echo "machine-engine.sh: $(date -u +%FT%TZ): lem-proto3 (control versions 1 to 3)" >>"/logs/${MACHINE}-engine.log"
+  export LEM_BIN=/usr/local/bin/lem-proto3
+else
+  echo "machine-engine.sh: $(date -u +%FT%TZ): lem (control versions 1 to 4)" >>"/logs/${MACHINE}-engine.log"
+fi
 exec lem-e2e-userd lem-engine.service >>"/logs/${MACHINE}-engine.log" 2>&1

@@ -56,7 +56,8 @@ type env struct {
 	runner  tmux.Runner
 	boot    string
 	sysd    func() error
-	cp      time.Time
+	cpMu    sync.Mutex // guards cpAt: the manager reads it from its own goroutines
+	cpAt    time.Time  // control-plane time: now and setNow
 	m       *Manager
 	opened  state.Opened
 	key     bool // key material present
@@ -76,7 +77,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, srv: tmuxtest.Start(t), boot: "boot-a", cp: time.Unix(1_800_000_000, 0), key: true, origins: Origins{Suffix: "u.lem.test"},
+	e := &env{t: t, srv: tmuxtest.Start(t), boot: "boot-a", cpAt: time.Unix(1_800_000_000, 0), key: true, origins: Origins{Suffix: "u.lem.test"},
 		sysd: func() error { return nil }}
 	e.dir = filepath.Join(t.TempDir(), "state")
 	if err := state.CheckDir(e.dir, os.Geteuid()); err != nil {
@@ -86,6 +87,13 @@ func newEnv(t *testing.T) *env {
 	e.start()
 	return e
 }
+
+// now is the env's control-plane time (Config.CPNow); setNow moves it.
+// Both lock: the manager reads it from its own goroutines (a stream's
+// close writes state, which prunes by CP time).
+func (e *env) now() time.Time { e.cpMu.Lock(); defer e.cpMu.Unlock(); return e.cpAt }
+
+func (e *env) setNow(t time.Time) { e.cpMu.Lock(); defer e.cpMu.Unlock(); e.cpAt = t }
 
 func (e *env) bootID() (string, error) { e.mu.Lock(); defer e.mu.Unlock(); return e.boot, nil }
 
@@ -107,7 +115,7 @@ func (e *env) start() {
 	e.opened = opened
 	m, err := New(context.Background(), Config{
 		MachineID: machineID, Owner: owner,
-		CPNow:      func() (time.Time, bool) { return e.cp, true },
+		CPNow:      func() (time.Time, bool) { return e.now(), true },
 		AppSharing: func() bool { return !e.belowV4.Load() },
 		Store:      store, Opened: opened, Journal: state.OpenJournal(e.dir),
 		terminals: e.provider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
@@ -133,7 +141,7 @@ func randomID() string {
 
 func (e *env) grant(res resource.Ref, act protocol.Action) protocol.Grant {
 	return protocol.Grant{PermitID: randomID(), Principal: owner, Machine: machineID,
-		Scopes: []protocol.Scope{{Resource: res, Actions: []protocol.Action{act}}}, NotAfter: e.cp.Add(time.Minute)}
+		Scopes: []protocol.Scope{{Resource: res, Actions: []protocol.Action{act}}}, NotAfter: e.now().Add(time.Minute)}
 }
 
 var machine = resource.Ref{Kind: resource.KindMachine, ID: machineID}

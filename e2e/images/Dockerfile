@@ -30,6 +30,19 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
  && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
  && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
+# An engine that offers control versions 1 to 3 only, as v0.1.8 does: this
+# checkout's engine with hello.proto cut below sharing apps (ADR-0013
+# §10.1), by a build overlay (the tree is not changed). The protocol suite
+# runs a machine on it (config/machine-engine.sh) to check what the control
+# plane does with an engine session below 4. The sed must change exactly
+# the one line, or the build fails.
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    f=internal/engine/host/control.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery\), wire.VersionAppSharing}$/\1}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
+ && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
+ && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
 COPY e2e/testapp /testapp
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
@@ -88,6 +101,7 @@ RUN apt-get update -qq \
  && useradd --uid 10001 --create-home --home-dir /data --shell /bin/bash lem \
  && install -d -o 10001 -g 10001 -m 0700 /run/user/10001
 COPY --from=go-build /out/lem /usr/local/bin/lem
+COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
 COPY --from=go-build /out/testapp /usr/local/bin/testapp
 COPY e2e/config/machine-engine.sh /usr/local/bin/machine-engine.sh

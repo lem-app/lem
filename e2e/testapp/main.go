@@ -21,10 +21,16 @@
 // which target a request really went to.
 //
 // Standard library only: the image builds with no module download.
+//
+// REUSEPORT=1 binds with SO_REUSEPORT, so a second program can listen on
+// the same port beside it (the program pin of a shared app, ADR-0013
+// §5.2: a co-listener holds the grant). Its arguments are ignored, so a
+// test can start the same program with other arguments.
 package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,11 +40,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -47,16 +55,36 @@ const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 func main() {
 	ports := strings.Split(envOr("PORTS", "8080"), ",")
 	host := os.Getenv("LISTEN_HOST") // "" is every address; the harness uses 127.0.0.1
+	var lc net.ListenConfig
+	if os.Getenv("REUSEPORT") == "1" {
+		lc.Control = func(_, _ string, c syscall.RawConn) error {
+			var serr error
+			if err := c.Control(func(fd uintptr) {
+				serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, soReusePort, 1)
+			}); err != nil {
+				return err
+			}
+			return serr
+		}
+	}
 	errs := make(chan error, len(ports))
 	for _, p := range ports {
 		p := strings.TrimSpace(p)
 		go func() {
+			ln, err := lc.Listen(context.Background(), "tcp", net.JoinHostPort(host, p))
+			if err != nil {
+				errs <- err
+				return
+			}
 			log.Printf("testapp listening on %s:%s", host, p)
-			errs <- http.ListenAndServe(host+":"+p, logged(newMux(p)))
+			errs <- http.Serve(ln, logged(newMux(p)))
 		}()
 	}
 	log.Fatal(<-errs)
 }
+
+// soReusePort is SO_REUSEPORT on Linux, where the harness runs the app.
+const soReusePort = 0xf
 
 // seen is what reached the app: every request's method, path, Origin and
 // whether it carried a cookie, newest last, at most 1000. GET /_seen
@@ -171,6 +199,12 @@ func newMux(port string) *http.ServeMux {
 	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"host": r.Host, "port": port, "method": r.Method, "path": r.URL.Path,
 			"cookie": r.Header.Get("Cookie"), "origin": r.Header.Get("Origin")})
+	})
+	// headers is every request header the app received, as sent (names as
+	// the server read them), and the peer's address: what a shared app
+	// learns of its visitors (ADR-0013 §7.2).
+	mux.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"headers": r.Header, "remote": r.RemoteAddr, "host": r.Host, "port": port, "method": r.Method})
 	})
 
 	// Cookie login: sets an HttpOnly session cookie and a visible one;

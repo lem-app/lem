@@ -52,7 +52,7 @@ func (e *env) grantShare(shareID, id, sub string, role protocol.Role, life time.
 		disp = fmt.Sprintf(`,"display":%q`, display)
 	}
 	args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":%q,"not_after":%d%s}`,
-		shareID, sub, role, e.cp.Add(life).UnixMilli(), disp)
+		shareID, sub, role, e.now().Add(life).UnixMilli(), disp)
 	return e.op(randomID(), resource.OpShareGrant, trm(id), args)
 }
 
@@ -93,7 +93,7 @@ func TestShareGrantLifecycle(t *testing.T) {
 		t.Fatalf("share.grant: %+v %v", o, o.Error)
 	}
 	sh, ok := e.m.Share(shrA)
-	if !ok || sh.Subject != guest.Subject || sh.Resource != trm(id) || sh.Role != protocol.RoleTerminalViewer || !sh.NotAfter.Equal(e.cp.Add(time.Hour)) {
+	if !ok || sh.Subject != guest.Subject || sh.Resource != trm(id) || sh.Role != protocol.RoleTerminalViewer || !sh.NotAfter.Equal(e.now().Add(time.Hour)) {
 		t.Fatalf("share: %+v %v", sh, ok)
 	}
 	if s := stateSchema(t, e.dir); s != "2" {
@@ -111,7 +111,7 @@ func TestShareGrantLifecycle(t *testing.T) {
 		t.Fatalf("renewal: %+v %v", o, o.Error)
 	}
 	e.restart()
-	if sh, ok := e.m.Share(shrA); !ok || !sh.NotAfter.Equal(e.cp.Add(2*time.Hour)) {
+	if sh, ok := e.m.Share(shrA); !ok || !sh.NotAfter.Equal(e.now().Add(2*time.Hour)) {
 		t.Fatalf("after restart: %+v %v", sh, ok)
 	}
 	e.m.OnSharesChanged(func() { changes.Add(1) })
@@ -151,7 +151,7 @@ func TestS05ShareGrantRefusals(t *testing.T) {
 			return g
 		}(),
 	} {
-		args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_third"},"role":"terminal.typist","not_after":%d}`, shrA, e.cp.Add(time.Hour).UnixMilli())
+		args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_third"},"role":"terminal.typist","not_after":%d}`, shrA, e.now().Add(time.Hour).UnixMilli())
 		if o := e.apply(g, randomID(), resource.OpShareGrant, trm(id), args); o.State == resource.OpSucceeded {
 			t.Errorf("SECURE: %s granted a share", name)
 		}
@@ -160,7 +160,7 @@ func TestS05ShareGrantRefusals(t *testing.T) {
 		target resource.Ref
 		args   string
 	}
-	na := e.cp.Add(time.Hour).UnixMilli()
+	na := e.now().Add(time.Hour).UnixMilli()
 	cases := map[string]tc{
 		"the owner as grantee": {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":"terminal.viewer","not_after":%d}`, shrA, owner.Subject, na)},
 		"a link grantee":       {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"link","sub":"u_g"},"role":"terminal.viewer","not_after":%d}`, shrA, na)},
@@ -169,9 +169,9 @@ func TestS05ShareGrantRefusals(t *testing.T) {
 		"the machine":          {machine, fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.viewer","not_after":%d}`, shrA, na)},
 		"an app role":          {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"app.user","not_after":%d}`, shrA, na)},
 		"an unknown role":      {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.admin","not_after":%d}`, shrA, na)},
-		"not_after passed":     {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.viewer","not_after":%d}`, shrA, e.cp.UnixMilli())},
-		"typist past 30 days":  {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.typist","not_after":%d}`, shrA, e.cp.Add(31*24*time.Hour).UnixMilli())},
-		"viewer past 90 days":  {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.viewer","not_after":%d}`, shrA, e.cp.Add(91*24*time.Hour).UnixMilli())},
+		"not_after passed":     {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.viewer","not_after":%d}`, shrA, e.now().UnixMilli())},
+		"typist past 30 days":  {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.typist","not_after":%d}`, shrA, e.now().Add(31*24*time.Hour).UnixMilli())},
+		"viewer past 90 days":  {trm(id), fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_g"},"role":"terminal.viewer","not_after":%d}`, shrA, e.now().Add(91*24*time.Hour).UnixMilli())},
 		"a bad share id":       {trm(id), fmt.Sprintf(`{"grant_id":"shr_x","grantee":{"kind":"user","sub":"u_g"},"role":"terminal.viewer","not_after":%d}`, na)},
 	}
 	for name, c := range cases {
@@ -184,7 +184,7 @@ func TestS05ShareGrantRefusals(t *testing.T) {
 	}
 	// A revoked ID is never added again, even when the revocation came
 	// first (a grant delayed past its revocation).
-	if err := e.m.RevokeShares([]string{shrB}, e.cp); err != nil {
+	if err := e.m.RevokeShares([]string{shrB}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	if o := e.grantShare(shrB, id, "u_g", protocol.RoleTerminalViewer, time.Hour, ""); o.State == resource.OpSucceeded {
@@ -204,7 +204,7 @@ func TestS05ShareGrantRefusals(t *testing.T) {
 		t.Fatalf("SECURE: share changed: %+v", sh)
 	}
 	// Revoking deletes it, and its ID stays dead.
-	if err := e.m.RevokeShares([]string{shrA}, e.cp); err != nil {
+	if err := e.m.RevokeShares([]string{shrA}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := e.m.Share(shrA); ok {
@@ -265,7 +265,7 @@ func TestS03GuestStreamNeedsShare(t *testing.T) {
 	}
 	_ = s.Close()
 	// At not_after the share admits no one.
-	e.cp = e.cp.Add(time.Hour)
+	e.setNow(e.now().Add(time.Hour))
 	if err := open(view(), trm(id), provider.AttachView); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("SECURE: an expired share: %v", err)
 	}
@@ -1130,22 +1130,22 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
 		t.Fatal("share.grant")
 	}
-	if err := e.m.RevokeShares([]string{shrA}, e.cp); err != nil {
+	if err := e.m.RevokeShares([]string{shrA}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	if s := stateSchema(t, e.dir); s != "2" {
 		t.Fatalf("schema with a tombstone: %s", s)
 	}
-	e.cp = e.cp.Add(protocol.ShareTombstoneRetention + time.Second)
+	e.setNow(e.now().Add(protocol.ShareTombstoneRetention + time.Second))
 	e.m.pruneExpiredShares()
 	if s := stateSchema(t, e.dir); s != "1" {
 		t.Fatalf("SECURE: schema after the tombstone expired: %s", s)
 	}
 	// Any other write prunes too.
-	if err := e.m.RevokeShares([]string{shrB}, e.cp); err != nil {
+	if err := e.m.RevokeShares([]string{shrB}, e.now()); err != nil {
 		t.Fatal(err)
 	}
-	e.cp = e.cp.Add(protocol.ShareTombstoneRetention + time.Second)
+	e.setNow(e.now().Add(protocol.ShareTombstoneRetention + time.Second))
 	if err := e.m.cfg.Store.Update(func(*state.State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -1158,10 +1158,10 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 		ids = append(ids, fmt.Sprintf("shr_01JDX5Q0Z8K3M4N5P6R7S%05d", i))
 	}
 	for i := 0; i < len(ids); i += 1000 {
-		if err := e.m.RevokeShares(ids[i:min(i+1000, len(ids))], e.cp); err != nil {
+		if err := e.m.RevokeShares(ids[i:min(i+1000, len(ids))], e.now()); err != nil {
 			t.Fatal(err)
 		}
-		e.cp = e.cp.Add(time.Millisecond)
+		e.setNow(e.now().Add(time.Millisecond))
 	}
 	if n := len(e.m.cfg.Store.Snapshot().ShareTombstones); n > state.MaxShareTombstones {
 		t.Fatalf("SECURE: %d tombstones kept", n)

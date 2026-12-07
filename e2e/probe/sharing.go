@@ -26,11 +26,22 @@ import (
 // The sharing API (docs/design/sharing-api.md), as the dashboard calls it:
 // each call returns the status and, for an error, the problem code.
 
-// Share roles (ADR-0010 §2): "Can view" and "Can type".
+// Share roles (ADR-0010 §2): "Can view" and "Can type"; an app's "Can use"
+// (ADR-0013 §4).
 const (
-	RoleViewer = "terminal.viewer"
-	RoleTypist = "terminal.typist"
+	RoleViewer  = "terminal.viewer"
+	RoleTypist  = "terminal.typist"
+	RoleAppUser = "app.user"
 )
+
+// Repin is POST /v1/shares/{id}/repin, the owner's Continue sharing of a
+// held app share (ADR-0013 §5.2).
+func (b *Browser) Repin(id string) (int, string, wire.ShareView) {
+	b.T.Helper()
+	var out wire.ShareResponse
+	st, code := b.API(http.MethodPost, "/v1/shares/"+url.PathEscape(id)+"/repin", nil, "share.response", &out)
+	return st, code, out.Share
+}
 
 // Invite is POST /v1/shares.
 func (b *Browser) Invite(req wire.ShareCreateRequest) (int, string, wire.ShareCreateResponse) {

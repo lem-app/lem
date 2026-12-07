@@ -403,7 +403,7 @@ func TestT32AppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
 	l := ve.connect(t, app(id), protocol.ActAppOpen)
 	u, c := open(l)
 	g, _ := l.Grant()
-	if err := e.m.PolicyRevoke(0, []string{g.PermitID}, e.cp); err != nil {
+	if err := e.m.PolicyRevoke(0, []string{g.PermitID}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	ve.v.PolicyChanged()

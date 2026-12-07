@@ -151,7 +151,7 @@ func TestAdmissionLiveness(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	g := e.grant(trm(id), protocol.ActTerminalStop)
-	g.NotAfter = e.cp // expired in CP time
+	g.NotAfter = e.now() // expired in CP time
 	if o := e.apply(g, "k1", resource.OpTerminalStop, trm(id), `{}`); o.Error.Code != resource.ErrNotFound {
 		t.Fatalf("expired: %+v", o)
 	}
@@ -168,7 +168,7 @@ func TestAdmissionLiveness(t *testing.T) {
 	}
 	l = e.lease(trm(id), protocol.ActTerminalAttach)
 	l.g.PolicyEpoch = 3
-	if err := e.m.PolicyRevoke(3, []string{l.g.PermitID}, e.cp); err != nil {
+	if err := e.m.PolicyRevoke(3, []string{l.g.PermitID}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := openTerm(e, l, trm(id)); resource.CodeOf(err) != resource.ErrNotFound {

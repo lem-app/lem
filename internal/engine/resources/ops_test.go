@@ -104,8 +104,8 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true, Discovery: true})
-	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.cp}
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
+	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.now()}
 }
 
 func (ve *verifierEnv) permit(t *testing.T, jti, key string, act protocol.Action, res string, request []byte, epoch uint64) []byte {
@@ -175,7 +175,7 @@ func TestT31RevocationSurvivesRestart(t *testing.T) {
 	req := []byte(fmt.Sprintf(`{"key":"K","kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`, id))
 	jti := randomID()
 	p := ve.permit(t, jti, "K", protocol.ActTerminalStop, id, req, 2)
-	if err := e.m.PolicyRevoke(2, []string{jti}, e.cp); err != nil {
+	if err := e.m.PolicyRevoke(2, []string{jti}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	e.restart()
@@ -206,7 +206,7 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.cp, 0), Sharing: true, Discovery: true})
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
 	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now}
 }
 
