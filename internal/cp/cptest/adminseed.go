@@ -27,17 +27,17 @@ import (
 )
 
 // AdminSeed is what SeedAdmin wrote: the ids to look up, and every value
-// the admin dashboard must never show (Secrets) or must show only on a
-// user's or machine's own page (Personal), each as it would appear in a
-// response.
+// the admin dashboard must never show (Secrets) or must show only where
+// allowed (Personal), each as it would appear in a response.
 type AdminSeed struct {
 	Users, Tenants, Machines, Enrollments, Entries []string
 	// Disabled is a disabled user; Revoked a removed machine.
 	Disabled, Revoked string
 	// Secrets: never in any admin response, in any encoding.
 	Secrets []string
-	// Personal: emails, names, aliases, addresses; never in a list view but
-	// the Users list's emails.
+	// Personal: emails, names, aliases, addresses. A user's email and a
+	// machine's alias (its name) only beside that user's or machine's id;
+	// a name only on its own User page; an address never.
 	Emails, Names, Aliases, Addresses []string
 	// Month is the relay month seeded.
 	Month string
@@ -47,6 +47,14 @@ type AdminSeed struct {
 	// OverrideNote is the operator's note on Users[0]'s relay override
 	// (1 GB, under the 3 GB they used).
 	OverrideNote string
+	// OldName is a name Machines[0] had before a rename (its machine.renamed
+	// event's previous name), shown only on the User and Machine pages'
+	// events. OldEntryEmail is Entries[1]'s own address, which differs from
+	// its user's email now (the provider's address changed after binding),
+	// shown only in that entry's revealed row.
+	OldName, OldEntryEmail string
+	// EntryEmails are the allowlist entries' own addresses, by Entries.
+	EntryEmails []string
 }
 
 // SeedAdmin fills db, a migrated control-plane database, with a small but
@@ -88,7 +96,12 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		}
 		s.Users, s.Tenants = append(s.Users, u), append(s.Tenants, tn)
 		s.Emails, s.Names = append(s.Emails, email), append(s.Names, name)
+		// Users[1] is the oldest, so no order by creation is their order
+		// by email.
 		created := at(-time.Duration(10-i) * 24 * time.Hour)
+		if i == 1 {
+			created = at(-11 * 24 * time.Hour)
+		}
 		exec(`INSERT INTO users (id, issuer, subject, email, email_verified, display_name, status, created_at)
 			VALUES (?, ?, ?, ?, 1, ?, ?, ?)`, u, issuers[i], fmt.Sprintf("seed-subject-%d", i), email, name, status, created)
 		exec(`INSERT INTO tenants (id, kind, name, personal_of, created_at) VALUES (?, 'personal', 'Personal', ?, ?)`, tn, u, created)
@@ -113,13 +126,20 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		exec(`INSERT INTO relay_usage (user_id, month, bytes) VALUES (?, ?, ?)`, u, now.UTC().AddDate(0, -1, 0).Format("2006-01"), int64(i+1)*1_000_000_000)
 		entry := fmt.Sprintf("al_01SEEDENTRY%014d", i)
 		s.Entries = append(s.Entries, entry)
+		entryEmail := email
+		if i == 1 {
+			s.OldEntryEmail = "seed-person-1-old@lem.test"
+			entryEmail = s.OldEntryEmail
+		}
+		s.EntryEmails = append(s.EntryEmails, entryEmail)
 		exec(`INSERT INTO allowlist (id, issuer, email, subject, created_at, bound_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			entry, issuers[i], email, fmt.Sprintf("seed-subject-%d", i), created-60, created)
+			entry, issuers[i], entryEmail, fmt.Sprintf("seed-subject-%d", i), created-60, created)
 	}
 	// An email entry never bound: an invited person who never came.
 	pending := "al_01SEEDENTRYPENDING00000000"
 	s.Entries = append(s.Entries, pending)
 	s.Emails = append(s.Emails, "seed-invited@lem.test")
+	s.EntryEmails = append(s.EntryEmails, "seed-invited@lem.test")
 	exec(`INSERT INTO allowlist (id, issuer, email, created_at) VALUES (?, ?, 'seed-invited@lem.test', ?)`,
 		pending, issuers[0], at(-20*24*time.Hour))
 	exec(`INSERT INTO workspaces (user_id, revision, state, updated_at) VALUES (?, 7, ?, ?)`, s.Users[0],
@@ -128,7 +148,8 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		created_at, expires_at) VALUES (?, ?, ?, ?, 'idp', '/', '203.0.113.0/24', ?, ?)`,
 		secret(32), secret(32), secret(32), text("seed-pkce-verifier-never-shown-0001"), at(-time.Minute), at(9*time.Minute))
 
-	// Enrollments in every state; two became machines.
+	// Enrollments in every state; two became machines, Machines[0] of
+	// Users[0] and Machines[1] of Users[1].
 	states := []string{"confirmed", "confirmed", "pending", "approved", "denied"}
 	for i, st := range states {
 		e := fmt.Sprintf("e_01SEEDENROLL%013d", i)
@@ -139,6 +160,9 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		var tenant, approver, approved, consumed any
 		if st != "pending" {
 			tenant, approver, approved = s.Tenants[0], s.Users[0], at(-time.Duration(5-i)*time.Hour)
+			if i == 1 {
+				tenant, approver = s.Tenants[1], s.Users[1]
+			}
 		}
 		if st == "confirmed" {
 			consumed = at(-time.Duration(5-i)*time.Hour + time.Minute)
@@ -165,20 +189,25 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 			status, version, revoked, s.Revoked = "revoked", "lem-0.1.4", at(-time.Hour), m
 		}
 		pub := secret(32)
+		owner, tenant := s.Users[i], s.Tenants[i]
 		exec(`INSERT INTO machines (id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
 			continuity_cur_hash, continuity_pending_hash, enrollment_id, enrolled_at, revoked_at, last_seen_at, engine_version)
-			VALUES (?, ?, ?, ?, ?, 1, ?, 3, ?, ?, ?, ?, ?, ?, ?)`, m, s.Tenants[0], s.Users[0], alias, pub, status, secret(32), secret(32),
+			VALUES (?, ?, ?, ?, ?, 1, ?, 3, ?, ?, ?, ?, ?, ?, ?)`, m, tenant, owner, alias, pub, status, secret(32), secret(32),
 			s.Enrollments[i], at(-time.Duration(5-i)*time.Hour), revoked, at(-time.Minute), version)
 		exec(`INSERT INTO machine_keys (public_key, machine_id, key_version, state, added_at) VALUES (?, ?, 1, 'current', ?)`,
 			pub, m, at(-time.Duration(5-i)*time.Hour))
 		exec(`INSERT INTO audit_events (at, type, actor_user_id, tenant_id, machine_id, client_ip, alias) VALUES (?, 'machine.enrolled', ?, ?, ?, ?, ?)`,
-			at(-time.Duration(5-i)*time.Hour), s.Users[0], s.Tenants[0], m, s.Addresses[i], alias)
+			at(-time.Duration(5-i)*time.Hour), owner, tenant, m, s.Addresses[i], alias)
 		exec(`INSERT INTO inventories (machine_id, state_id, seq, resources, unknown, updated_at) VALUES (?, 'st1', 4, ?, '[]', ?)`, m,
 			fmt.Sprintf(`[{"ref":{"kind":"terminal","id":"t1"},"name":"%s","state":"running"},`+
 				`{"ref":{"kind":"terminal","id":"t2"},"name":"%s","state":"exited"},`+
 				`{"ref":{"kind":"app","id":"a1"},"name":"%s","port":8080,"state":"reachable"}]`,
 				text("seed-secret-terminal-name"), text("seed-secret-other-terminal"), text("seed-secret-app-name")), at(-4*time.Minute))
 	}
+	// Machines[0] was renamed from OldName to its alias now.
+	s.OldName = "seed-old-name-0"
+	exec(`INSERT INTO audit_events (at, type, actor_user_id, tenant_id, machine_id, alias, previous_alias)
+		VALUES (?, 'machine.renamed', ?, ?, ?, ?, ?)`, at(-90*time.Minute), s.Users[0], s.Tenants[0], s.Machines[0], s.Aliases[0], s.OldName)
 	// Security events and a refused sign-up.
 	for _, typ := range []string{"enrollment.user_code_flood", "machine.auth_failed", "machine.clone_or_rollback", "session.sign_in_failed"} {
 		exec(`INSERT INTO audit_events (at, type, machine_id, client_ip, reason) VALUES (?, ?, ?, '192.0.2.7', 'seed')`,

@@ -14,19 +14,20 @@
 // Public License for more details.
 
 // Enrollments (docs/design/admin.md §3.6): what the control plane still
-// keeps. The network, never the address; no hostname; no code.
+// keeps. The network, never the address; no hostname; no code. The
+// approver's email and the machine's name beside their ids.
 
 import { XIcon } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Label, Select } from '@/components/ui/card';
 import type { EnrollmentRow } from '../api/types';
 import { DataTable, Filters, Pager, type Column } from '../components/DataTable';
-import { Id, PageTop, StatusBadge, Time } from '../components/bits';
+import { Id, MachineRef, PageTop, StatusBadge, Time, UserRef } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
 import { duration, plural } from '../lib/format';
 import { offsetOf, oneOf, PAGE } from '../lib/paging';
 import { useResource } from '../lib/resource';
-import { machinePath, userPath, useQuery } from '../router';
+import { useQuery } from '../router';
 
 const STATUSES = ['pending', 'approved', 'confirmed', 'denied'] as const;
 
@@ -68,22 +69,17 @@ function columns(now: number): Column<EnrollmentRow>[] {
     {
       key: 'approver',
       header: 'Approver',
-      cell: (e) => (
-        <Id
-          id={e.approver_user_id}
-          href={e.approver_user_id === '' ? undefined : userPath(e.approver_user_id)}
-        />
-      ),
+      cell: (e) => <UserRef id={e.approver_user_id} email={e.approver_email} />,
     },
     {
       key: 'machine',
       header: 'Machine',
       cell: (e) =>
         e.machine_id !== '' ? (
-          <Id id={e.machine_id} href={machinePath(e.machine_id)} />
+          <MachineRef id={e.machine_id} name={e.machine_name} />
         ) : e.replaces_machine_id !== '' ? (
           <span className="inline-flex items-center gap-1 text-muted-foreground">
-            replaces <Id id={e.replaces_machine_id} href={machinePath(e.replaces_machine_id)} />
+            replaces <MachineRef id={e.replaces_machine_id} name={e.replaces_machine_name} />
           </span>
         ) : (
           <span className="text-muted-foreground">–</span>

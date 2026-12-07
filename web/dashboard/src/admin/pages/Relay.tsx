@@ -22,11 +22,11 @@ import { Progress } from '@/components/ui/progress';
 import type { Relay } from '../api/types';
 import { AdminBars } from '../components/AdminBars';
 import { DataTable, type Column } from '../components/DataTable';
-import { Id, KeyValues, PageTop, Section, Time } from '../components/bits';
+import { KeyValues, PageTop, Section, Time, UserRef } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
 import { allowance, bytes, count, monthLabel, percent, plural } from '../lib/format';
 import { useResource } from '../lib/resource';
-import { userPath, useQuery } from '../router';
+import { useQuery } from '../router';
 
 const METER: Record<
   Relay['meter']['state'],
@@ -47,7 +47,7 @@ export function shareBadge(share: number): 'over' | 'near' | null {
 
 function userColumns(): Column<Relay['users'][number]>[] {
   return [
-    { key: 'user', header: 'User', cell: (u) => <Id id={u.user_id} href={userPath(u.user_id)} /> },
+    { key: 'user', header: 'User', cell: (u) => <UserRef id={u.user_id} email={u.user_email} /> },
     { key: 'bytes', header: 'Relayed', align: 'right', cell: (u) => bytes(u.bytes) },
     {
       key: 'allowance',
