@@ -92,6 +92,7 @@ const (
 	EnvPublicOrigin      = "LEM_PUBLIC_ORIGIN"
 	EnvOriginSuffix      = "LEM_ORIGIN_SUFFIX"
 	EnvOriginPort        = "LEM_ORIGIN_PORT"
+	EnvOriginSuffixOwned = "LEM_ORIGIN_SUFFIX_OWNED"
 	EnvDatabasePath      = "LEM_DATABASE_PATH"
 	EnvPermitKeyFile     = "LEM_PERMIT_KEY_FILE"
 	EnvSessionIdle       = "LEM_SESSION_IDLE"
@@ -108,7 +109,7 @@ const (
 // scalarEnv lists the variables that, when any is set, switch the control
 // plane on (Enabled).
 var scalarEnv = []string{
-	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvDatabasePath,
+	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvOriginSuffixOwned, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
 	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled,
 }
@@ -124,6 +125,12 @@ type Config struct {
 	OriginSuffix string
 	// OriginPort is the resource origins' explicit port, 0 for none.
 	OriginPort int
+	// OriginSuffixOwned (origin_suffix_owned) says that OriginSuffix,
+	// when it is an entry of the public suffix list's private section, is
+	// the operator's own listing (lemhost.app, ADR-0013 Q4). Without it
+	// such a suffix is refused: on a platform's entry (github.io) anyone
+	// may register a label's name.
+	OriginSuffixOwned bool
 	// DatabasePath is the SQLite file.
 	DatabasePath string
 	// PermitKeyFile holds the permit-signing private key (PKCS#8 PEM,
@@ -374,12 +381,15 @@ func (c *Config) FramesCrossSite() bool {
 	return CrossSite(c.PublicOrigin, c.OriginSuffix)
 }
 
-// AppSharing reports whether sharing apps may be on (me.response's
-// app_sharing): sharing between users is on, and the frames are cross-site
-// with the dashboard (ADR-0013 §7.1). A same-site deployment shares
-// terminals only.
+// AppSharing reports whether apps can be shared on this deployment
+// (me.response's app_sharing): sharing between users is on, and the frames
+// are cross-site with the dashboard (ADR-0013 §7.1). A same-site
+// deployment shares terminals only: creating a share of an app, confirming
+// or repinning one, and a guest's connection to one are the uniform
+// not_found. The one gate the routes and me.response read; false for a nil
+// config.
 func (c *Config) AppSharing() bool {
-	return c.Sharing.Enabled && c.FramesCrossSite()
+	return c != nil && c.Sharing.Enabled && c.FramesCrossSite()
 }
 
 // sampleLabel is a label's first DNS label (ADR-0003 §3: a or r, then 20
@@ -511,6 +521,7 @@ type fileConfig struct {
 	PublicOrigin      *string `json:"public_origin"`
 	OriginSuffix      *string `json:"origin_suffix"`
 	OriginPort        *int    `json:"origin_port"`
+	OriginSuffixOwned *bool   `json:"origin_suffix_owned"`
 	DatabasePath      *string `json:"database_path"`
 	PermitKeyFile     *string `json:"permit_key_file"`
 	TrustProxyHeaders *bool   `json:"trust_proxy_headers"`
@@ -609,6 +620,13 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: origin port %q is not an integer", s))
 		}
 		c.OriginPort = n
+	}
+	if s := pick(EnvOriginSuffixOwned, boolPtrString(f.OriginSuffixOwned)); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: origin_suffix_owned %q is not a boolean", s))
+		}
+		c.OriginSuffixOwned = b
 	}
 	if s := pick(EnvTrustProxyHeaders, boolPtrString(f.TrustProxyHeaders)); s != "" {
 		b, err := strconv.ParseBool(s)
@@ -1000,14 +1018,21 @@ func (c *Config) Validate() error {
 	case len(c.OriginSuffix) > 200 || !ldhHost.MatchString(c.OriginSuffix):
 		bad("origin suffix %q is not a lower-case DNS name of two or more labels", c.OriginSuffix)
 	default:
-		// ADR-0003 §8.4: refuse a suffix that is itself a public suffix
-		// of the ICANN section (co.uk), which no operator owns. A
-		// private-section entry may be the operator's own listing
-		// (lemhost.app, ADR-0013 Q4): it only puts every label on its own
-		// site, and FramesCrossSite takes the site from a label host and
-		// asks the ICANN section too, so the listing can turn nothing on.
-		if ps, icann := publicsuffix.PublicSuffix(c.OriginSuffix); ps == c.OriginSuffix && icann {
-			bad("origin suffix %q is a public suffix", c.OriginSuffix)
+		// ADR-0003 §8.4: refuse a suffix that is itself a public suffix.
+		// One of the ICANN section (co.uk) no operator owns: always. One of
+		// the private section is a platform's (github.io, where anyone may
+		// register a label's name) unless the operator says it is their
+		// own listing (origin_suffix_owned: lemhost.app, ADR-0013 Q4). A
+		// listing only puts every label on its own site, and
+		// FramesCrossSite takes the site from a label host and asks the
+		// ICANN section too, so it turns nothing on.
+		if ps, icann := publicsuffix.PublicSuffix(c.OriginSuffix); ps == c.OriginSuffix {
+			switch {
+			case icann:
+				bad("origin suffix %q is a public suffix", c.OriginSuffix)
+			case !c.OriginSuffixOwned:
+				bad("origin suffix %q is a public suffix (the list's private section): set origin_suffix_owned (%s) only if it is your own listing", c.OriginSuffix, EnvOriginSuffixOwned)
+			}
 		}
 		host := c.PublicHost()
 		if i := strings.LastIndexByte(host, ':'); i >= 0 {

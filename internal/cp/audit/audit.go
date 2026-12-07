@@ -119,6 +119,10 @@ const (
 	ShareLeft      Type = "share.left"
 	ShareExpired   Type = "share.expired"
 	ShareEnded     Type = "share.ended"
+	// An active share changed without changing who may use what (ADR-0013
+	// §9.3): Reason "repin", the owner's Continue sharing of a held app
+	// share, with the owner as actor.
+	ShareUpdated Type = "share.updated"
 	// A grantee's connection under a share: the grantee is the actor.
 	ShareConnected Type = "share.connected"
 	// Refused invitation attempts (a link or ID that resolves nothing, an
@@ -147,7 +151,7 @@ var known = map[Type]bool{
 	EntitlementSet: true, ReportReceived: true, ReportHeld: true, AdminViewed: true,
 	ShareInvited: true, ShareAccepted: true, ShareDeclined: true, ShareCancelled: true, ShareGranted: true,
 	ShareRevoked: true, ShareLeft: true, ShareExpired: true, ShareEnded: true, ShareConnected: true,
-	ShareInvitationRefused: true,
+	ShareInvitationRefused: true, ShareUpdated: true,
 }
 
 // Known reports whether t is one of the closed set of types.

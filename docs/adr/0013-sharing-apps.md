@@ -503,5 +503,5 @@ Each gets a dated amendment note where it lives when this ADR is accepted.
 | ADR-0004 §4.2 | One pool per app; strip `X-Lem-*`, `Forwarded`, `X-Forwarded-*` | One pool per (app, user); strip `Lem-*` too; refuse `CONNECT`, `TRACE`, `TRACK`; the program pin for guests |
 | ADR-0004 §6.5 | No reserve against guests | Guest caps with owner reserves (§8) |
 | ADR-0011 §6.4 | Strip `Lem-Visitor-*` on visitor connections | Strip `Lem-*` on every app request; add visitor headers after |
-| ADR-0003 §8.4 | Startup refuses a suffix that is a public suffix | Also computes whether app sharing may be on (§7.1) |
+| ADR-0003 §8.4 | Startup refuses a suffix that is an ICANN-section public suffix (a private-section one unless `origin_suffix_owned` says it is the operator's own listing) | Also computes whether app sharing may be on (§7.1) |
 | `docs/design/sharing.md` §4 | "Sharing apps with people who use Lem is coming." | §11's screens |

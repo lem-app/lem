@@ -52,6 +52,10 @@ type sworld struct {
 	m              *cptest.Machine
 	ctl            *cptest.Socket
 	seq            uint64
+	// apps are the machine's apps, in every snapshot after its terminals;
+	// attached is its presence (attached_by) in every snapshot.
+	apps     []wire.InventoryItem
+	attached []wire.Attachment
 }
 
 // sharingSetup starts a harness with sharing on (opts go first, so
@@ -80,12 +84,12 @@ func sharingSetup(t *testing.T, v1 bool, opts ...func(*cptest.Setup)) *sworld {
 func (w *sworld) snap(grants ...wire.ShareItem) []string {
 	w.t.Helper()
 	w.seq++
-	items := []wire.InventoryItem{cptest.Terminal(trm), cptest.Terminal(trm2), cptest.Terminal(trm3)}
+	items := append([]wire.InventoryItem{cptest.Terminal(trm), cptest.Terminal(trm2), cptest.Terminal(trm3)}, w.apps...)
 	if w.m.Negotiated < wire.VersionSharing {
 		w.m.Snapshot(w.t, w.ctl, w.seq, items...)
 		return nil
 	}
-	return w.m.SnapshotV2(w.t, w.ctl, w.seq, grants, nil, items...)
+	return w.m.SnapshotV2(w.t, w.ctl, w.seq, grants, w.attached, items...)
 }
 
 func item(s wire.ShareView) wire.ShareItem {

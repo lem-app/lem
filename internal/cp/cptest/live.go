@@ -240,6 +240,8 @@ type Machine struct {
 	Proto []int
 	// Proto chosen by the last Connect's hello_ack.
 	Negotiated int
+	// Degraded is the hello's degraded ("": none).
+	Degraded string
 }
 
 // Sharing makes m an engine that speaks sharing's control version.
@@ -253,6 +255,21 @@ func (m *Machine) Sharing() *Machine {
 func (m *Machine) Discovery() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery}
 	return m
+}
+
+// AppSharing makes m an engine that speaks sharing apps' control version
+// (4, ADR-0013 §10.1), and so every version before it.
+func (m *Machine) AppSharing() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
+	return m
+}
+
+// App is an inventory item for an app on a loopback port.
+func App(id string, port int) wire.InventoryItem {
+	published := false
+	return wire.InventoryItem{Ref: wire.Ref{Kind: "app", ID: id}, Label: "vite", CreatedAt: 1, UpdatedAt: 1,
+		Upstream: &wire.Upstream{Kind: "loopback", Port: port, Family: "v4"}, Published: &published,
+		Reachability: "reachable"}
 }
 
 // EnrollMachine enrolls a for b's user and returns the engine's state.
@@ -322,7 +339,7 @@ func (m *Machine) Hello() *wire.Hello {
 		proto = []int{wire.Version}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
-		StateID: m.StateID, InventorySeq: 0, Capabilities: []wire.Capability{}}
+		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
 }
 
 // Connect runs the whole handshake in the engine's order: auth.response,
