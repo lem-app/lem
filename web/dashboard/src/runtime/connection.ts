@@ -239,14 +239,16 @@ export const GUEST_TEXT = {
 type GuestWords = Record<keyof typeof GUEST_TEXT, string>;
 
 /** The same, for an app shared with the user (ADR-0013). No sign-in is
- * asked of an app's guest; a permit that names a mode is not used. */
+ * asked of an app's guest; a permit that names a mode is not used. Its
+ * not_found is uniform: no longer shared, or the owner's engine session
+ * below version 4, or app sharing off; so "may". */
 export const GUEST_APP_TEXT: GuestWords = {
-  gone: 'This app is no longer shared with you.',
+  gone: "You can't open this app right now. It may no longer be shared with you.",
   ended: 'Your access to this app ended.',
   reauth: 'Sign in again to use this app.',
   limit: 'This app has as many people connected as its owner allows. Try again later.',
   perPerson: 'You already have this app open in two places.',
-  mode: 'Lem did not say how to open this app.',
+  mode: "Lem couldn't open this app.",
 };
 
 /** A guest connection's words, by what it connects to. */

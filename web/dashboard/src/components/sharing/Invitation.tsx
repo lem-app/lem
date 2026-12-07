@@ -180,10 +180,18 @@ export function InvitationView({
             ) : (
               'your verified email'
             )}
-            . If you accept, you get access {app ? 'as soon as the app is running' : 'straight away'}, and{' '}
+            . If you accept, {app ? '' : 'you get access straight away, and '}
             <Text value={owner} /> sees your name and verified email. Once you&apos;re in,{' '}
             <Text value={owner} /> and anyone else {app ? 'using this app' : 'on this terminal'} see your name
             and when you&apos;re connected.
+            {app && (
+              // The grant needs the app running (ADR-0013 §5.2): one that is
+              // not is given by the owner once it is, never by itself.
+              <span className="mt-1 block" data-testid="invite-app-access">
+                You get access straight away if the app is running. Otherwise <Text value={owner} /> gives it
+                to you once it is.
+              </span>
+            )}
           </p>
         ) : (
           <p>

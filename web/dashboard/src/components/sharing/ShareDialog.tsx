@@ -58,7 +58,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { newerEngineNeeded } from '@/lib/engine-features';
+import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { useAppSharing, usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {
@@ -243,7 +243,11 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
           break;
         case 'engine_outdated':
           f = {
-            text: `${before}${plain(alias)} runs an older Lem Engine that can't share ${isApp ? 'apps' : 'terminals'}.`,
+            text:
+              before +
+              (isApp && engineHas('appSharing', machine?.engine_version)
+                ? `${plain(alias)} needs to reconnect before it can share apps. Try again in a moment.`
+                : `${plain(alias)} runs an older Lem Engine that can't share ${isApp ? 'apps' : 'terminals'}.`),
           };
           break;
         case 'bad_request':
@@ -412,6 +416,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                     shares={mine}
                     isApp={isApp}
                     alias={alias}
+                    port={port}
                     loading={owned.state === 'loading'}
                     onReview={(s) => setStep({ name: 'confirm', shareId: s.id })}
                     onNewLink={(s) => void renew(s)}
@@ -419,7 +424,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                 ) : null}
                 {unavailable ? (
                   <Alert data-testid="apps-unavailable">
-                    Sharing apps isn&apos;t available on this Lem server.
+                    Sharing apps isn&apos;t available on this Lem service.
                   </Alert>
                 ) : outdated ? (
                   // No form that cannot be sent: what to do instead.
@@ -730,10 +735,14 @@ function ShareForm({
  * ADR-0013 §4, §11: what sharing an app hands over, always shown above
  * Invite, never behind a click. The app sees a guest's visits as the
  * owner's, from the machine itself; Lem bounds where they go, not what the
- * app does with them. The pause when another program takes the port is
- * said with its limit: the engine pins the program only for an app of its
- * own user, so another user's app, or one in a container, has no such
- * check (the inventory does not say which an app is, so both are said).
+ * app does with them. The pause when what serves the port changes (the
+ * engine pins its executable, working directory and arguments, so a
+ * restart with other flags pauses too) is said with its limit: the engine
+ * pins the program only for an app of its own user, so another user's app,
+ * or one in a container, has no such check. The inventory does not say
+ * which an app is, so this one line stands for §11's three; ADR-0013's
+ * "Served by the user root on nas, not by you." (SA-16's other-UID part)
+ * is not shown, and not tested, until the inventory reports the pin.
  */
 export function AppShareNotice({
   label,
@@ -773,8 +782,8 @@ export function AppShareNotice({
       </ul>
       <p className="font-medium">Never share it because someone contacted you offering help or support.</p>
       <p data-testid="app-share-pause">
-        If a different program starts serving {where}, their access pauses until you let it continue. Lem
-        can&apos;t check this for an app run by another user or in a container.
+        If what serves {where} changes, their access pauses until you let it continue. Lem can&apos;t check
+        this for an app run by another user or in a container.
       </p>
     </div>
   );
@@ -953,6 +962,7 @@ function PeopleList({
   shares,
   isApp,
   alias,
+  port,
   loading,
   onReview,
   onNewLink,
@@ -960,6 +970,7 @@ function PeopleList({
   shares: ShareItem[];
   isApp: boolean;
   alias: string;
+  port: number | undefined;
   loading: boolean;
   onReview: (s: ShareItem) => void;
   onNewLink: (s: ShareItem) => void;
@@ -978,7 +989,14 @@ function PeopleList({
           <span className="ml-auto text-xs text-muted-foreground">Owner</span>
         </li>
         {open.map((s) => (
-          <OwnerShareRow key={s.id} share={s} alias={alias} onReview={onReview} onNewLink={onNewLink} />
+          <OwnerShareRow
+            key={s.id}
+            share={s}
+            alias={alias}
+            port={port}
+            onReview={onReview}
+            onNewLink={onNewLink}
+          />
         ))}
       </ul>
       {loading && <Skeleton className="h-12" />}

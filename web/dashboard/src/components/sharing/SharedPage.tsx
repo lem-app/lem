@@ -89,11 +89,11 @@ export async function openShared(workspace: Pick<Workspace, 'openShared'>, s: Sh
  * whenever Shared with me is read again; renders nothing.
  */
 export function GuestOriginTidy() {
-  const { cfg, session } = useLem();
-  const { shared } = useSharing();
+  const { api, cfg, session } = useLem();
+  const { shared, apps } = useSharing();
   const running = useRef(false);
   useEffect(() => {
-    if (shared.state !== 'ok' || running.current || typeof localStorage === 'undefined') return;
+    if (!apps || shared.state !== 'ok' || running.current || typeof localStorage === 'undefined') return;
     if (!shared.value.some((s) => isAppShare(s) && isOver(s))) return;
     running.current = true;
     void tidyEndedAppShares(
@@ -102,6 +102,12 @@ export function GuestOriginTidy() {
         cpOrigin: cfg.cpOrigin,
         userId: session.user.id,
         core: originCore,
+        // The list as the control plane has it now, not this tab's last poll.
+        reread: () =>
+          api.shared().then(
+            (r) => r.shares,
+            () => null,
+          ),
         clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
       },
       shared.value,
@@ -110,7 +116,7 @@ export function GuestOriginTidy() {
       .finally(() => {
         running.current = false;
       });
-  }, [shared, cfg, session.user.id]);
+  }, [apps, shared, api, cfg, session.user.id]);
   return null;
 }
 

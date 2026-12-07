@@ -41,15 +41,7 @@ import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogTitle } from
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { usePresenceOf, usePresenceStore, type PresenceSource } from '@/lib/presence-store';
 import { useSharing } from '@/lib/share-store';
-import {
-  granteeName,
-  heldGuestText,
-  heldOwnerText,
-  isHeld,
-  machineName,
-  plain,
-  toastName,
-} from '@/lib/sharing';
+import { granteeName, heldGuestText, heldOwnerText, isHeld, plain, toastName } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import { useCompact } from '@/lib/viewport';
@@ -644,10 +636,12 @@ function HeldNotice({ tab, mine }: { tab: Tab; mine: boolean }) {
   );
   const first = held[0];
   if (first === undefined) return null;
+  // The port as this tab's inventory item has it (when the share has no upstream).
+  const port = tab.item !== null && 'upstream' in tab.item ? tab.item.upstream.port : undefined;
   return (
     <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1" data-testid="held-owner">
-      <p className="font-medium text-amber-800">{heldOwnerText(first)}</p>
-      <ContinueSharing shares={held} alias={machineName(first)} />
+      <p className="font-medium text-amber-800">{heldOwnerText(first, port)}</p>
+      <ContinueSharing shares={held} alias={tab.machineAlias} />
     </div>
   );
 }

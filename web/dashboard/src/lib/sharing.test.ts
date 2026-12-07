@@ -314,9 +314,14 @@ describe('apps (ADR-0013)', () => {
     expect(isHeld(held)).toBe(true);
     expect(isHeld({ ...held, state: 'revoked' })).toBe(false);
     expect(isHeld(app({ state: 'active' }))).toBe(false);
-    expect(heldOwnerText(held)).toBe('Paused for guests: another program now serves port 3000.');
+    // "Changed", never "another program": a restart with other flags holds it too.
+    expect(heldOwnerText(held)).toBe('Paused for guests: the program on port 3000 changed.');
     expect(heldOwnerText({ ...held, upstream: undefined })).toBe(
-      'Paused for guests: another program now serves this app.',
+      'Paused for guests: the program serving this app changed.',
+    );
+    // The owner's item has no port: the inventory's, given.
+    expect(heldOwnerText({ ...held, upstream: undefined }, 8080)).toBe(
+      'Paused for guests: the program on port 8080 changed.',
     );
     expect(heldGuestText(held)).toBe('The app changed. Waiting for Alice to continue sharing.');
   });

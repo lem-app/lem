@@ -61,7 +61,7 @@ import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
 import { stamp } from '@/lib/stamp';
-import { recordOrigin } from '@/session/origins';
+import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
 import { pageStorage, readRail, writeRail } from './persist';
@@ -507,6 +507,9 @@ export class Workspace {
         // awaited from the check above to the frame.
         const entry = { user_id: this.userId, core };
         recordOrigin(localStorage, entry);
+        // When: an ended share's tidy in another tab, judging by an older
+        // list, leaves it alone (session/guest-origins.ts).
+        markFramed(localStorage, entry);
         // Opened again by its own user: its data is theirs, no longer pending.
         unpend(localStorage, entry);
       }

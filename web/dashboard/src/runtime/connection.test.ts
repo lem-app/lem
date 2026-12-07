@@ -348,12 +348,12 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
 
   it("a guest's refusals in an app's words", () => {
     expect(guestText('app')).toEqual({
-      gone: 'This app is no longer shared with you.',
+      gone: "You can't open this app right now. It may no longer be shared with you.",
       ended: 'Your access to this app ended.',
       reauth: 'Sign in again to use this app.',
       limit: 'This app has as many people connected as its owner allows. Try again later.',
       perPerson: 'You already have this app open in two places.',
-      mode: 'Lem did not say how to open this app.',
+      mode: "Lem couldn't open this app.",
     });
     expect(guestText('terminal').limit).toBe(
       'This terminal has as many people connected as its owner allows. Try again later.',

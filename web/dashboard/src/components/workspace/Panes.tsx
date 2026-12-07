@@ -182,7 +182,7 @@ export function PaneHead({
                   ? {
                       disabled: true,
                       description: app
-                        ? `Update Lem on ${plain(tab.machineAlias)} to share apps.`
+                        ? `Update Lem Engine on ${plain(tab.machineAlias)} to share apps.`
                         : `${plain(tab.machineAlias)} needs a newer Lem Engine to share terminals.`,
                     }
                   : {}),

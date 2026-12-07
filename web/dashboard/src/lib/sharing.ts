@@ -287,11 +287,16 @@ export function endText(s: ShareItem, side: Side): string | null {
  * owner continues sharing (or the pinned program is back). */
 export const isHeld = (s: ShareItem): boolean => s.state === 'active' && s.held === 'listener_changed';
 
-/** What a held share says to its owner (ADR-0013 §11). */
-export function heldOwnerText(s: ShareItem): string {
-  return s.upstream !== undefined
-    ? `Paused for guests: another program now serves port ${s.upstream.port}.`
-    : 'Paused for guests: another program now serves this app.';
+/** What a held share says to its owner (ADR-0013 §11). The port is the
+ * share's (upstream), else the inventory's when the caller has it (absent
+ * from the share once the app left the machine's inventory). "Changed",
+ * not "another program": the engine pins the executable, working directory
+ * and arguments, so a restart with other flags holds it too. */
+export function heldOwnerText(s: ShareItem, fallback?: number): string {
+  const port = s.upstream?.port ?? fallback;
+  return port !== undefined
+    ? `Paused for guests: the program on port ${port} changed.`
+    : 'Paused for guests: the program serving this app changed.';
 }
 
 /** And to its guest. */

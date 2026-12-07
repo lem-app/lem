@@ -50,7 +50,8 @@ import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
 import { DialogBody, DialogFooter } from '@/components/ui/dialog';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
-import { engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
+import { engineHas, engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
+import { useInventory } from '@/lib/inventory';
 import { useSharing, useSharingStore } from '@/lib/share-store';
 import {
   dateText,
@@ -80,6 +81,17 @@ import { cn } from '@/lib/utils';
 import { Identity, RoleBadge, stateVariant, stateWord, Text } from './bits';
 
 /**
+ * engine_outdated for an app, in one line. An engine whose version already
+ * has app sharing was refused for its session (negotiated below control
+ * version 4 before an update): it needs to reconnect, not an update.
+ */
+export function appsOutdatedText(alias: string, engineVersion: string | undefined): string {
+  return engineHas('appSharing', engineVersion)
+    ? `${plain(alias)} needs to reconnect before it can share apps. Try again in a moment.`
+    : `Update Lem Engine on ${plain(alias)} to share apps.`;
+}
+
+/**
  * Continue sharing (ADR-0013 §5.2, §11): the owner lets the guests of a
  * held app use the program that serves its port now. It widens access, so
  * it needs a recent sign-in: on reauth_required the page goes to the
@@ -99,6 +111,7 @@ export function ContinueSharing({
 }) {
   const { api } = useLem();
   const store = useSharingStore();
+  const inv = useInventory();
   const live = useLive();
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
@@ -106,16 +119,20 @@ export function ContinueSharing({
     if (busy) return;
     setBusy(true);
     setFail(null);
+    // The share being continued: a refusal is about it, and the step-up's
+    // return path names it (one continued before it is no longer held).
+    let at: ShareItem | undefined;
     try {
-      for (const s of shares) await api.repinShare(s.id);
+      for (const s of shares) {
+        at = s;
+        await api.repinShare(s.id);
+      }
       await store?.refresh('owned');
     } catch (e) {
       if (!live.current) return;
-      const first = shares[0];
       switch (problemCode(e)) {
         case 'reauth_required':
-          if (first !== undefined)
-            leavePage.to(stepUpUrl(resumePath(location.pathname, { repin: first.id })));
+          if (at !== undefined) leavePage.to(stepUpUrl(resumePath(location.pathname, { repin: at.id })));
           return;
         case 'conflict': {
           // No longer held (it came back by itself, or another tab
@@ -129,7 +146,7 @@ export function ContinueSharing({
           break;
         }
         case 'engine_outdated':
-          setFail(`Update Lem on ${plain(alias)} to share apps.`);
+          setFail(appsOutdatedText(alias, inv.machine(at?.machine_id ?? '')?.engine_version));
           break;
         case 'unavailable':
           setFail(`${plain(alias)} is offline, or the app isn't running. Start the app and try again.`);
@@ -187,6 +204,7 @@ export function OwnerShareRow({
   share,
   showTerminal = false,
   alias,
+  port,
   onReview,
   onNewLink,
 }: {
@@ -195,6 +213,8 @@ export function OwnerShareRow({
   showTerminal?: boolean;
   /** The machine's name as the inventory has it (else the share's). */
   alias?: string;
+  /** The app's port as the inventory has it (when the share has no upstream). */
+  port?: number;
   /** Opens the confirmation of an accepted share. */
   onReview: (s: ShareItem) => void;
   /** An invitation's link was lost: cancel it and make another. */
@@ -270,7 +290,7 @@ export function OwnerShareRow({
         {why !== null && <p className="text-xs text-muted-foreground">{why}</p>}
         {isHeld(share) && (
           <p className="text-xs font-medium text-amber-800" data-testid="share-held">
-            {heldOwnerText(share)}
+            {heldOwnerText(share, port)}
           </p>
         )}
         {error !== null && (
@@ -408,7 +428,11 @@ export function ConfirmPanel({
   const risky = riskyAcceptance(share, now);
   const app = isAppShare(share);
   const who = granteeName(share);
-  const blocked = fail?.kind === 'outdated' || fail?.kind === 'limit' || fail?.kind === 'gone';
+  // An app's engine that has app sharing but was refused needs only to
+  // reconnect: Give access stays, to try again in a moment.
+  const reconnect = app && engineHas('appSharing', machine?.engine_version);
+  const blocked =
+    (fail?.kind === 'outdated' && !reconnect) || fail?.kind === 'limit' || fail?.kind === 'gone';
   // "You'll sign in again first.", while Give access is there to press.
   const signInHint = !signedIn && fail?.kind !== 'gone';
 
@@ -739,6 +763,16 @@ export function EngineOutdated({
 }) {
   const way = engineUpdateWay(engineVersion, cfg.installCommand);
   const need = apps ? newerEngineNeeded('appSharing', engineVersion) : null;
+  // Refused, yet its version has app sharing: its session predates the
+  // update. Reconnecting fixes it; no update to offer.
+  if (apps && engineHas('appSharing', engineVersion))
+    return (
+      <Alert variant="warning" data-testid="engine-outdated">
+        <p>
+          <Text value={alias} /> needs to reconnect before it can share apps. Try again in a moment.
+        </p>
+      </Alert>
+    );
   return (
     <Alert variant="warning" data-testid="engine-outdated">
       <p>
