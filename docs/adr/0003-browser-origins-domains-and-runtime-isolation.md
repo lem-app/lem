@@ -162,6 +162,10 @@ the grantee as the viewing user, as this section already provides. Publication o
 `lemhosted.app` are not labels: they are named by the owner or random, never derived from IDs, and
 the label regex never matches them; the CP refuses overlapping configuration (ADR-0011 P-21).
 
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* a third prefix,
+`t<core>`, names a resource's top-level tab shell, never a frame origin; the CP's Host regex
+becomes `^[art]…` (ADR-0014 §3, §12).
+
 ## 4. Topology and custody
 
 ```
@@ -251,6 +255,10 @@ title, icon or location.
 - The frame script also does nothing when `window.parent === window` [V `connection.js:4226-4242`].
 - Without an `init` from its parent with origin `D`, the frame never acts.
 
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* a frame also
+accepts its parent at `https://t<own core>.<suffix>`, the top-level tab shell on deployments whose
+frames are cross-site; app `init` gains `path?` (ADR-0014 §3.2).
+
 **Connection frame ↔ content frame** (same origin):
 
 - Only the `ws_*` vocabulary of `ws-shim.js` remains. It is accepted only with
@@ -286,6 +294,11 @@ same.
 with the publication's bootstrap, not the refusal page; the worker sends `/__lem/*` to the
 network; `X-Frame-Options` and `frame-ancestors` are rewritten for the one same-origin content
 frame. Label hosts (`*.u.lem.gg`, later `lemhost.app`) keep this rule unchanged.
+
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* `a` and `r`
+hosts keep this rule; a third kind, `t<core>`, serves only Lem's tab shell to a top-level
+document, which shows any path but `/` on an interstitial before the app sees it (ADR-0014 §3.2,
+§6).
 
 ### 6.2 Attribution
 
@@ -841,6 +854,10 @@ adopted (implementation notes E1); if it is, only `"storage"`, never `"cookies"`
 `D` and the app origins share one site. App data can also come back after clearing, through an
 app's `about:blank` popup (§7).
 
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* an app opened
+in its own tab keeps data in a partition `D` cannot frame; the tab clears it when it learns of the
+sign-out, open or at its next load (ADR-0014 §8).
+
 **A different user.** If `D` loads for a different user, entries recorded for any other `user_id`
 are cleared before the inventory renders.
 
@@ -942,7 +959,8 @@ and WebSocket traffic.
 
 **Other LATER items:**
 
-- an isolated top-level tab for COOP/COEP, OAuth or frame-busting apps;
+- an isolated top-level tab for COOP/COEP, OAuth or frame-busting apps (ADR-0014, accepted, opens
+  resources in their own tab but keeps the app framed, so this item stays LATER);
 - PSL listing of the suffix (after the alpha, by owner decision). In the same-site layout, listing
   makes every app cross-site to `D`. That flips the cross-site-ancestor bit and **resets every app's
   stored data**;

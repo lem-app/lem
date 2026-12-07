@@ -335,6 +335,9 @@ tab https://<name>.lemhosted.app/<path>              P  bootstrap: warning page,
   - responses to the content frame have `X-Frame-Options` removed and any `frame-ancestors`
     replaced by `'self'`; the bootstrap itself sends `frame-ancestors 'none'`, so no other site can
     frame a publication.
+- *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* this page
+  design is reused for signed-in users' own tabs on `lemhost.app` label hosts, with Lem's shell on a
+  different origin from the app. Publishing is unchanged, postponed, and not enabled by it.
 - **Bootstrap headers:** `Content-Security-Policy` with `script-src 'self'`, `frame-ancestors 'none'`,
   `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on the HTML and immutable hashed assets
   (as ADR-0003 §9.3), `X-Robots-Tag: noindex`, `Cross-Origin-Opener-Policy: same-origin`.
