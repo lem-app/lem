@@ -90,8 +90,13 @@ $one"; fi
       sharing='
   "sharing": {"enabled": true},'
     fi
+    # The suffix as the operator's own public suffix list entry: its own
+    # line when yes, nothing otherwise (byte for byte as before).
+    owned=""
+    [ "$LEM_ORIGIN_SUFFIX_OWNED" != yes ] || owned='
+  "origin_suffix_owned": true,'
     LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing" LEM_ABUSE_JSON="$abuse" \
-      lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
+      LEM_OWNED_JSON="$owned" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)
     [ "$LEM_ROLE" = cp ] || lem_die "iam-policy is the CP instance's key (LEM_ROLE=cp)"

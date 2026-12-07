@@ -141,24 +141,43 @@ func TestAppSharing(t *testing.T) {
 }
 
 // ADR-0003 §8.4, ADR-0013 Q4: an origin suffix that is itself a
-// private-section entry (the operator's own PSL listing) neither stops the
-// control plane from starting nor turns app sharing off; one of the ICANN
-// section (co.uk, com.au) is still refused.
+// private-section entry is refused unless the operator says it is their own
+// listing (origin_suffix_owned, or LEM_ORIGIN_SUFFIX_OWNED): on a
+// platform's entry anyone may register a label's name. Said so, it neither
+// stops the control plane from starting nor turns app sharing off. One of
+// the ICANN section (co.uk, com.au) is refused either way.
 func TestListedSuffix(t *testing.T) {
 	plans := `"plans": {"free": {"shares": 25}}, "abuse_contact": "abuse@example.test", "sharing": {"enabled": true}, "signup"`
 	file := strings.Replace(strings.Replace(goodFile, `"signup"`, plans, 1), `"https://app.example.org"`, `"https://app.lem.gg"`, 1)
+	owned := strings.Replace(file, `"signup"`, `"origin_suffix_owned": true, "signup"`, 1)
+	ownedEnv := map[string]string{config.EnvOriginSuffixOwned: "true"}
+	with := func(file, suffix string, env map[string]string) (*config.Config, error) {
+		return withFile(env, strings.Replace(file, `"u.example.org"`, `"`+suffix+`"`, 1))
+	}
 	for _, e := range privateEntries {
-		c, err := withFile(nil, strings.Replace(file, `"u.example.org"`, `"`+e+`"`, 1))
-		if err != nil {
-			t.Fatalf("suffix %s: %v", e, err)
+		if _, err := with(file, e, nil); err == nil || !strings.Contains(err.Error(), "origin_suffix_owned") {
+			t.Fatalf("SECURE: suffix %s (a platform's entry) accepted without origin_suffix_owned: %v", e, err)
 		}
-		if !c.AppSharing() {
-			t.Fatalf("SECURE: suffix %s: a listed suffix turned app sharing off", e)
+		for name, c := range map[string]struct {
+			file string
+			env  map[string]string
+		}{"file": {owned, nil}, "env": {file, ownedEnv}} {
+			cfg, err := with(c.file, e, c.env)
+			if err != nil {
+				t.Fatalf("suffix %s, owned (%s): %v", e, name, err)
+			}
+			if !cfg.AppSharing() {
+				t.Fatalf("SECURE: suffix %s, owned (%s): a listed suffix turned app sharing off", e, name)
+			}
 		}
 	}
 	for _, e := range []string{"co.uk", "com.au"} {
-		if _, err := withFile(nil, strings.Replace(file, `"u.example.org"`, `"`+e+`"`, 1)); err == nil || !strings.Contains(err.Error(), "public suffix") {
-			t.Fatalf("SECURE: suffix %s (ICANN section) accepted: %v", e, err)
+		if _, err := with(owned, e, nil); err == nil || !strings.Contains(err.Error(), "public suffix") {
+			t.Fatalf("SECURE: suffix %s (ICANN section) accepted with origin_suffix_owned: %v", e, err)
 		}
+	}
+	// The flag changes nothing for a suffix that is not on the list.
+	if cfg, err := with(owned, "lemhost.app", nil); err != nil || !cfg.AppSharing() {
+		t.Fatalf("an unlisted suffix with origin_suffix_owned: %v", err)
 	}
 }

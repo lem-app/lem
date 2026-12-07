@@ -703,10 +703,12 @@ each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox
   - a suffix that is itself a public suffix;
   - a dashboard host that matches the label regex.
 - *Amended 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1, review frame-domain-move-1
-  S2-2):* "a public suffix" means one of the list's ICANN section (`co.uk`), which no operator
-  owns. A suffix that is a private-section entry, as the operator's own listing of `lemhost.app`
-  (ADR-0013 Q4) would be, is accepted: a listing puts every label on a site of its own, which is
-  more separation, not less. The site check that gates app sharing (ADR-0013 §7.1) takes a label
+  S2-2, frame-domain-move-2 N1):* a suffix that is a public suffix of the list's ICANN section
+  (`co.uk`), which no operator owns, is always refused. A private-section entry is refused too,
+  unless the configuration says it is the operator's own listing (`origin_suffix_owned`, as for
+  `lemhost.app`, ADR-0013 Q4): on a platform's entry (`github.io`) anyone may register a label's
+  name. An owned listing is accepted: it puts every label on a site of its own, which is more
+  separation, not less. The site check that gates app sharing (ADR-0013 §7.1) takes a label
   host's registrable domain, not the suffix's, so a listing leaves sharing on; and it says
   cross-site only if the dashboard's and the label's registrable domains differ under the whole
   list *and* under its ICANN section alone, so a browser whose list lacks a private-section entry

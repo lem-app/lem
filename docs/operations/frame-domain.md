@@ -54,9 +54,12 @@ their own, on the hosted service (`u.lem.gg` → `lemhost.app`) or yours.
 The domain must be a registrable domain of its own (`lemhost.app`), not a public suffix of the
 list's ICANN section (`lem-control` refuses `co.uk`), and not used for anything else: every name
 under it is a frame. Listing it in the list's private section (ADR-0013 Q4) is fine, before or
-after the move: `lem-control` accepts a suffix listed there, and app sharing stays on (the site is
-a frame host's, which a listing only separates further; `internal/cp/config` tests this with real
-private-section entries). Its DNS can be anywhere, and lego's key never writes to it: the
+after the move, with `LEM_ORIGIN_SUFFIX_OWNED=yes` in `lem.env` (control.json's
+`origin_suffix_owned`) set when you apply, before any release can carry the listing: without it
+`lem-control` refuses a suffix listed there, since on a platform's entry (`github.io`) anyone may
+register a frame's name. With it, `lem-control` starts and app sharing stays on (the site is a frame
+host's, which a listing only separates further; `internal/cp/config` tests this with real
+private-section entries). The flag changes nothing while the suffix is not on the list. Its DNS can be anywhere, and lego's key never writes to it: the
 certificate's challenge for `*.lemhost.app` is a CNAME into the dashboard's zone, where the key
 may already write.
 
@@ -141,6 +144,18 @@ sudo /opt/lem/deploy/bin/lem-selfcheck                      # no "nginx serves .
 
 Do not leave `lem.env` changed overnight without `lem-up`: the timer's renewals stop (they refuse)
 until the two agree again.
+
+**If `lem-renew --move` succeeded and you back out before `lem-up` has run** (`lem-up` failed, say),
+lego's directory now holds a certificate for the new names only, while nginx serves the old ones
+from memory. Put the variables and the policy back as above, then run a plain `lem-renew` at once:
+it issues for the restored names (`LEGO_FORCE_CERT_DOMAINS`) and reloads nginx. Until it has, a
+restart of nginx would load the new names' certificate, and `lem-up` refuses.
+
+```sh
+sudo cp -p /etc/lem/lem.env.before-move /etc/lem/lem.env
+sudo /opt/lem/deploy/bin/lem-renew                          # a certificate for the old names again
+sudo /opt/lem/deploy/bin/lem-selfcheck                      # no warning
+```
 
 `lem-renew --move` issues a new certificate because the names changed; it names exactly
 `LEM_APP_HOST` and `*.LEM_ORIGIN_SUFFIX` (`LEGO_FORCE_CERT_DOMAINS`), never the suffix left
