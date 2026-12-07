@@ -1,6 +1,6 @@
 {
   "public_origin": "https://app.lem.test",
-  "origin_suffix": "u.lem.test",
+  "origin_suffix": "lemhost.test",
   "database_path": "/var/lib/lem-control/control.db",
   "permit_key_file": "/var/lib/lem-control/permit-signing.key",
   "signup": "allowlist",

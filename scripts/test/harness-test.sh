@@ -34,6 +34,8 @@
 #   7. coturn's log, with the relay meter, is rotated by size (lem-common.sh).
 #   8. scripts/check-terms.sh fails on the engine's old name, passes what its
 #      allowlist allows, and an allowed spelling covers only itself.
+#   9. lem.env's LEM_ORIGIN_ACME_CNAME takes only a name kept for the frames'
+#      challenge, and the certificate guard fails closed without openssl.
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -461,6 +463,31 @@ check "check-terms: an allowed spelling does not cover another on its line" \
 rm -rf "$T"
 terms internal/install/run.go "\"$(tr a-z A-Z <<<"$w")_LOG\""
 check "check-terms: any case, inside any word, fails" bash -c '! bash scripts/check-terms.sh "$1" 2>/dev/null' _ "$T"
+
+# ---- 9. the frames' domain: lem.env checks (review frame-domain-move-1 S3-2, S3-8) ----------
+# LEM_ORIGIN_ACME_CNAME: lego's key may replace the whole TXT set at that
+# name, so only a name kept for the challenge is taken.
+cname() { # VALUE: lem_check_acme_cname's verdict, with the hosted names around it
+  (LEM_NO_SYSLOG=1 && . deploy/bin/lem-common.sh && LEM_ENV=lem.env LEM_APP_HOST="${APP:-app.lem.gg}" \
+    LEM_TURN_HOST=turn.lem.gg LEM_ORIGIN_SUFFIX=lemhost.app LEM_ORIGIN_ACME_CNAME="$1" && lem_check_acme_cname) 2>/dev/null
+}
+cname_refused() { ! cname "$1"; }
+for v in "" lemhost-app.acme.lem.gg frames.acme.example.co.uk; do
+  check "acme cname: \"$v\" taken" cname "$v"
+done
+for v in lem.gg _dmarc.lem.gg _acme-challenge.app.lem.gg s1._domainkey.lem.gg app.lem.gg turn.lem.gg \
+  www.lem.gg x.acme.gg acme.lem.gg x.acme.lemhost.app _x.acme.lem.gg X.acme.lem.gg; do
+  check "acme cname: \"$v\" refused" cname_refused "$v"
+done
+APP=app.acme.lem.gg check "acme cname: the dashboard's own name refused, even in the shape" cname_refused app.acme.lem.gg
+# lem_cert_missing (lem-up's and lem-renew's certificate guard) fails
+# closed on a host without openssl.
+nossl() {
+  (. deploy/bin/lem-common.sh && LEM_ROLE=cp LEM_APP_HOST=app.lem.gg LEM_ORIGIN_SUFFIX=lemhost.app &&
+    PATH=/nonexistent && lem_cert_missing "-----BEGIN CERTIFICATE-----")
+}
+out="$(nossl)"
+check "certificate guard: without openssl, not covered" bash -c '[ "$1" != 0 ] && [ "$2" = "cannot be checked: openssl is not installed on this host" ]' _ "$?" "$out"
 
 echo "harness-test: $fails failed"
 [ "$fails" = 0 ]

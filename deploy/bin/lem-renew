@@ -20,13 +20,17 @@
 # §4.2). Run twice a day by lem-renew.timer, and once by hand before the
 # first lem-up.
 #
-#   lem-renew [--fresh] [lego run flags, e.g. --renew-force]
+#   lem-renew [--fresh] [--move] [lego run flags, e.g. --renew-force]
 #   --fresh: issue anew from another CA (staging, then production), below.
+#   --move:  the CP's names in lem.env changed since lem-up (the frames'
+#            move or its rollback): issue for them anyway, reload nothing;
+#            lem-up must follow (docs/operations/frame-domain.md).
 #   Exits non-zero when lego fails, or when the new certificate and key are
 #   not a pair, and then reloads nothing.
 #
 #   CP:   app host and *.suffix, DNS-01 through Route 53 (the scoped key);
-#         a change reloads nginx (SIGHUP: new workers, old WebSockets kept).
+#         a change reloads nginx (SIGHUP: new workers, old WebSockets kept),
+#         only onto a certificate that covers the names nginx serves.
 #   TURN: the relay's name, HTTP-01 on port 80; a change sends coturn
 #         SIGUSR2, which reloads its certificate without dropping sessions.
 #
@@ -63,9 +67,35 @@ flock -n 9 || lem_die "renew: another lem-renew is running ($LEM_STATE_DIR/lem-r
 # certificate: certificates.replaced/ is removed only after the new one is
 # in place and parses; one left by an earlier run is put back first.
 fresh=""
-if [ "${1:-}" = --fresh ]; then
-  fresh=1
+move=""
+while :; do
+  case "${1:-}" in
+    --fresh) fresh=1 ;;
+    --move) move=1 ;;
+    *) break ;;
+  esac
   shift
+done
+
+# The names nginx serves against lem.env's, which lego issues for (review
+# frame-domain-move-1 S2-1). nginx keeps the names its container was created
+# with, at every reload and restart, until lem-up recreates it. While they
+# differ (lem.env edited: the frames' move or its rollback, half done), a new
+# certificate would reach nginx at its next reload or restart (the timer's
+# own reload, an OOM restart) without the names it serves, and every frame
+# would fail TLS. So nothing is issued then unless by hand, with --move,
+# and lem-up next. No nginx container yet (the first certificate): nothing
+# to compare.
+changed=""
+served_host=""
+served_suffix=""
+if [ "$LEM_ROLE" = cp ] && [ -n "$(lem_compose ps --all --quiet nginx 2>/dev/null || true)" ]; then
+  served_host="$(lem_nginx_env LEM_APP_HOST || true)"
+  served_suffix="$(lem_nginx_env LEM_ORIGIN_SUFFIX || true)"
+  if [ "$served_host" != "$LEM_APP_HOST" ] || [ "$served_suffix" != "$LEM_ORIGIN_SUFFIX" ]; then
+    changed="nginx serves ${served_host:-?} and *.${served_suffix:-?}, lem.env names $LEM_APP_HOST and *.$LEM_ORIGIN_SUFFIX"
+    [ -n "$move" ] || lem_die "renew: $changed (lem.env changed since lem-up): lego not run, nothing reloaded; finish with lem-renew --move then lem-up, or put the previous lem.env back (docs/operations/frame-domain.md)"
+  fi
 fi
 certs_sh() { # a shell command on lego's data directory, as lego's user
   lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c "$1" sh "$(lem_cert_name)"
@@ -189,8 +219,18 @@ pair_ok() {
 pair_ok || lem_die "renew: the new certificate and key in lego's certificates/ ($(lem_cert_name).crt, $(lem_cert_name).key) do not match: nothing reloaded, the running service keeps its previous pair; do not restart it, run lem-renew --renew-force"
 if [ "$LEM_ROLE" = cp ]; then
   if lem_running nginx; then
-    lem_compose kill --signal HUP nginx
-    lem_say "renew: nginx reloaded"
+    # Only onto a certificate that covers what nginx serves (above): nginx
+    # keeps the previous one in memory otherwise.
+    reload=1
+    miss="$(lem_cert_missing "$(lem_cert_cat)" "$served_host" "$served_suffix")" || reload=""
+    if [ -n "$reload" ]; then
+      lem_compose kill --signal HUP nginx
+      lem_say "renew: nginx reloaded"
+    elif [ -n "$changed" ]; then
+      lem_say "renew: nginx NOT reloaded ($changed): run lem-up now; until it has, a restart of nginx would serve the new certificate to the names it lacks"
+    else
+      lem_die "renew: the new certificate $miss, which nginx serves: nginx NOT reloaded, it keeps the previous certificate in memory; do not restart it, run lem-renew --renew-force"
+    fi
   fi
 else
   if lem_running coturn; then

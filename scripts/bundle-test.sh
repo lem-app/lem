@@ -321,7 +321,7 @@ check_images() {
 common_env() {
   cat <<EOF
 LEM_APP_HOST=app.lem.test
-LEM_ORIGIN_SUFFIX=u.lem.test
+LEM_ORIGIN_SUFFIX=lemhost.test
 LEM_TURN_HOST=turn.lem.test
 LEM_ACME_EMAIL=owner@lem.test
 LEM_ACME_SERVER=https://pebble.lem.test:14000/dir
@@ -343,6 +343,7 @@ LEM_OIDC_CLIENT_ID=lem-bundle
 LEM_OIDC_DISPLAY_NAME="Test IdP"
 LEM_OIDC_EMAIL_TRUSTED=true
 LEM_AWS_HOSTED_ZONE_ID=ZLEMBUNDLETEST
+LEM_ORIGIN_ACME_CNAME=lemhost-test.acme.lem.test
 LEM_CP_PUBLIC_IP=$N.22
 LEM_PRIVATE_DROP=
 LEM_PLANS=
@@ -1812,8 +1813,8 @@ caa_check() {
   [ -n "$cpu" ] && [ -n "$tu" ] && [ "$cpu" != "$tu" ] || return 1
   for u in $cpu; do
     for l in "CAA app.lem.test. 0 issue \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\"" \
-      "CAA u.lem.test. 0 issue \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\"" \
-      "CAA u.lem.test. 0 issuewild \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\""; do
+      "CAA lemhost.test. 0 issue \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\"" \
+      "CAA lemhost.test. 0 issuewild \"letsencrypt.org;validationmethods=dns-01;accounturi=$u\""; do
       grep -qxF "$l" <<<"$cp" || return 1
     done
   done
@@ -1821,17 +1822,99 @@ caa_check() {
     grep -qxF "CAA turn.lem.test. 0 issue \"letsencrypt.org;validationmethods=http-01;accounturi=$u\"" <<<"$turn" || return 1
   done
   # The change batches the runbook sends: valid JSON, CREATE only, the
-  # names and values above.
+  # names and values above, one batch per zone (the frames' domain is
+  # another zone: docs/operations/frame-domain.md).
   local jq_img
   jq_img="$(image_of tools)"
   cp_x deploy/bin/lem-acme-account --route53-batch 2>/dev/null | docker run --rm -i --network none "$jq_img" jq -e \
-    --arg u "$(head -1 <<<"$cpu")" '[.Changes[] | select(.Action == "CREATE" and .ResourceRecordSet.Type == "CAA") | .ResourceRecordSet.Name] == ["app.lem.test.", "u.lem.test."]
-      and ([.Changes[1].ResourceRecordSet.ResourceRecords[].Value] | index("0 issuewild \"letsencrypt.org;validationmethods=dns-01;accounturi=" + $u + "\"") != null)' || return 1
+    '[.Changes[] | select(.Action == "CREATE" and .ResourceRecordSet.Type == "CAA") | .ResourceRecordSet.Name] == ["app.lem.test."]' || return 1
+  cp_x deploy/bin/lem-acme-account --route53-batch-origin 2>/dev/null | docker run --rm -i --network none "$jq_img" jq -e \
+    --arg u "$(head -1 <<<"$cpu")" '[.Changes[] | select(.Action == "CREATE" and .ResourceRecordSet.Type == "CAA") | .ResourceRecordSet.Name] == ["lemhost.test."]
+      and ([.Changes[0].ResourceRecordSet.ResourceRecords[].Value] | index("0 issuewild \"letsencrypt.org;validationmethods=dns-01;accounturi=" + $u + "\"") != null)' || return 1
   turn_x deploy/bin/lem-acme-account --route53-batch 2>/dev/null | docker run --rm -i --network none "$jq_img" jq -e \
     '[.Changes[] | .ResourceRecordSet.Name] == ["turn.lem.test."]' || return 1
 }
 if caa_check >>"$OUT/caa.log" 2>&1; then row "CAA values from the accounts" "lem-acme-account --print on both" "(none: pebble checks no CAA)" "pass"
 else fail "CAA values (caa.log)"; row "CAA values from the accounts" "lem-acme-account --print on both" "(none: pebble checks no CAA)" "FAIL"; fi
+
+# ---- the frames' domain: the rollback and the move (docs/operations/frame-domain.md) -----------
+# The world's frames are on lemhost.test, another zone, its _acme-challenge
+# a CNAME into lem.test (LEM_ORIGIN_ACME_CNAME). The runbook's rollback
+# (u.lem.test, same-site, no CNAME), then its move again, each as the
+# operator does it: lem.env, the key's policy re-rendered and attached,
+# lem-up (which refuses: the certificate does not name the new suffix),
+# lem-renew --move, lem-up. The certificate names exactly the configured
+# names each time: never the suffix left behind, whose challenge name the
+# policy no longer lists (LEGO_FORCE_CERT_DOMAINS; without it lego renews for
+# the union of the old and the new names). Between the edit of lem.env and
+# lem-up (review frame-domain-move-1 S2-1): lem-renew as the timer runs it
+# issues nothing, and lem-renew --move reloads nothing, so nginx serves the
+# certificate for the names it serves until lem-up.
+MOVE_OVERRIDES=""
+RENEW=deploy/bin/lem-renew
+frames_sans() { # the SANs nginx serves for a label under $1, one per line
+  tb sh -c "openssl s_client -connect $N.20:443 -servername aaaaaaaaaaaaaaaaaaaaa.$1 </dev/null 2>/dev/null |
+    openssl x509 -noout -ext subjectAltName" | grep -o 'DNS:[^, ]*' | sort
+}
+frames_to() { # SUFFIX CNAME [refusal]: lem.env, the policy, (lem-up and the timer's lem-renew refusing,) lem-renew --move, lem-up; the certificate checked
+  local suffix="$1" cname="$2" out got want old oldsans
+  old="$(sed -n 's/^LEM_ORIGIN_SUFFIX=//p' "$STAGE/cp.env")"
+  oldsans="$(printf 'DNS:*.%s\nDNS:app.lem.test\n' "$old" | sort)"
+  setenv "$STAGE/cp.env" LEM_ORIGIN_SUFFIX "$suffix"
+  setenv "$STAGE/cp.env" LEM_ORIGIN_ACME_CNAME "$cname"
+  cp_x deploy/bin/lem-render iam-policy >"$STAGE/world-fakeaws/route53-acme-policy.json" || return 1
+  # The new policy attached (policy_restore's steps: that helper is part 1's).
+  seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
+  "${WORLDC[@]}" restart fakeaws >/dev/null
+  sleep 2
+  if [ -n "${3:-}" ]; then
+    if out="$(cp_x deploy/bin/lem-up 2>&1)"; then echo "lem-up went on with a certificate that does not name *.$suffix"; return 1; fi
+    grep -q "does not cover aaaaaaaaaaaaaaaaaaaaa.$suffix" <<<"$out" || { echo "lem-up's refusal: $out"; return 1; }
+    grep -q "\"origin_suffix\": \"$suffix\"" "$STAGE/cp-etc/control/control.json" &&
+      { echo "lem-up rendered control.json before refusing"; return 1; }
+    # The timer's lem-renew (no --move): lego not run.
+    if out="$(cp_x env LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml $MOVE_OVERRIDES" "$RENEW" 2>&1)"; then
+      echo "lem-renew (the timer's) went on while nginx serves *.$old and lem.env names *.$suffix"; return 1
+    fi
+    grep -q "lem.env changed since lem-up" <<<"$out" || { echo "the timer's lem-renew: $(tail -n 1 <<<"$out")"; return 1; }
+  fi
+  cp_x env LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/cp.yaml $MOVE_OVERRIDES" "$RENEW" --move >>"$OUT/renew-move.log" 2>&1 ||
+    { echo "lem-renew --move for *.$suffix failed (renew-move.log)"; return 1; }
+  if [ -n "${3:-}" ]; then
+    # Not reloaded: nginx still serves the certificate for *.$old.
+    got="$(frames_sans "$old")"
+    [ "$got" = "$oldsans" ] || { echo "after lem-renew --move, before lem-up, nginx serves $(tr '\n' ' ' <<<"$got"), want $(tr '\n' ' ' <<<"$oldsans")"; return 1; }
+  fi
+  cp_x deploy/bin/lem-up >>"$OUT/up-move.log" 2>&1 || { echo "lem-up after lem-renew failed (up-move.log)"; return 1; }
+  wait_healthz || return 1
+  grep -q "\"origin_suffix\": \"$suffix\"" "$STAGE/cp-etc/control/control.json" || { echo "control.json: not $suffix"; return 1; }
+  got="$(frames_sans "$suffix")"
+  want="$(printf 'DNS:*.%s\nDNS:app.lem.test\n' "$suffix" | sort)"
+  [ "$got" = "$want" ] || { echo "the certificate names $(tr '\n' ' ' <<<"$got"), want $(tr '\n' ' ' <<<"$want")"; return 1; }
+}
+c_move() {
+  frames_to u.lem.test "" refusal || { echo "the rollback to u.lem.test"; return 1; }
+  frames_to lemhost.test lemhost-test.acme.lem.test refusal || { echo "the move to lemhost.test"; return 1; }
+}
+p_move() {
+  printf 'services:\n  lego:\n    environment:\n      LEGO_FORCE_CERT_DOMAINS: "false"\n' >"$STAGE/plant/lego-merge.yaml"
+  MOVE_OVERRIDES="$STAGE/plant/lego-merge.yaml"
+}
+r_move() { # the world's layout back, whatever the plant left
+  MOVE_OVERRIDES=""
+  RENEW=deploy/bin/lem-renew
+  frames_to lemhost.test lemhost-test.acme.lem.test
+}
+p_move_timer() { bin_plant lem-renew 'lego not run, nothing reloaded' && RENEW="$STAGE/plant/bin/lem-renew"; }
+p_move_reload() { bin_plant lem-renew '|| reload=' && RENEW="$STAGE/plant/bin/lem-renew"; }
+say "the frames' domain: rollback and move"
+mkdir -p "$STAGE/plant"
+plant "the frames' domain moves, and back" "rollback then move: lem-up refuses, lem-renew --move, the certificate names exactly the new names" \
+  "lego renews for the union of the names (LEGO_FORCE_CERT_DOMAINS false)" p_move r_move c_move
+PLANT_NO_BEFORE=1 plant "mid-move: the timer's lem-renew" "lem.env edited, lem-up not run: lem-renew issues nothing" \
+  "lem-renew issues for lem.env's names whatever nginx serves" p_move_timer r_move c_move
+PLANT_NO_BEFORE=1 plant "mid-move: no reload onto other names" "lem-renew --move: nginx keeps the certificate for its names until lem-up" \
+  "lem-renew reloads nginx onto a certificate without its names" p_move_reload r_move c_move
 
 # lem-acme-account on the TURN host with the relay's addresses left to the
 # instance metadata, as lightsail.md's lem.env does (first deployment,

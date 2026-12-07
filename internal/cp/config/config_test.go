@@ -270,7 +270,7 @@ func TestRefused(t *testing.T) {
 		"http origin":           {file: edit(`"https://app.example.org"`, `"http://app.example.org"`), want: "public origin"},
 		"origin with path":      {file: edit(`"https://app.example.org"`, `"https://app.example.org/"`), want: "public origin"},
 		"origin upper case":     {file: edit(`"https://app.example.org"`, `"https://App.example.org"`), want: "public origin"},
-		"suffix is a PSL entry": {file: edit(`"u.example.org"`, `"github.io"`), want: "public suffix"},
+		"suffix is a PSL entry": {file: edit(`"u.example.org"`, `"com.au"`), want: "public suffix"},
 		"suffix is a TLD":       {file: edit(`"u.example.org"`, `"co.uk"`), want: "public suffix"},
 		"single-label suffix":   {file: edit(`"u.example.org"`, `"localhost"`), want: "origin suffix"},
 		"dashboard is a label":  {file: edit(`"https://app.example.org"`, `"https://aabcdefghijklmnopqrst.u.example.org"`), want: "resource-origin pattern"},

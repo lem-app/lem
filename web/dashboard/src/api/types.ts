@@ -108,6 +108,10 @@ export interface MeResponse {
   latest_engine_version?: string;
   /** Sharing between users is on (ADR-0010); absent when off. */
   sharing?: boolean;
+  /** Sharing apps may be on: sharing is on and the frames are on another
+   * registrable domain than the dashboard (ADR-0013 §7.1); absent
+   * otherwise. Read by nothing yet. */
+  app_sharing?: boolean;
 }
 
 /** The limits a sharing route's limit_reached names (sharing-api.md §8). */

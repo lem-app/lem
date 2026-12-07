@@ -177,6 +177,17 @@ lem_load() {
     if [ "$LEM_ACME_DNS" = route53 ]; then
       lem_need LEM_AWS_HOSTED_ZONE_ID "$LEM_RE_ZONE" "a Route 53 hosted zone id"
     fi
+    # The frames on another registrable domain than the dashboard, whose DNS
+    # is another zone (ADR-0013 §7.1, docs/operations/frame-domain.md):
+    # _acme-challenge.LEM_ORIGIN_SUFFIX is a CNAME to this name, in the
+    # zone LEM_AWS_HOSTED_ZONE_ID (route53) or the DNS provider's; lego
+    # follows it and writes the challenge there. Empty: the suffix's own
+    # _acme-challenge name, in the same zone as LEM_APP_HOST.
+    LEM_ORIGIN_ACME_CNAME="${LEM_ORIGIN_ACME_CNAME:-}"
+    lem_check_acme_cname
+    # The one record the frames' DNS-01 challenge writes: the policy's name.
+    LEM_ORIGIN_ACME_RECORD="${LEM_ORIGIN_ACME_CNAME:-_acme-challenge.$LEM_ORIGIN_SUFFIX}"
+    export LEM_ORIGIN_ACME_CNAME LEM_ORIGIN_ACME_RECORD
   else
     # The relay meter is the lem-control image.
     if [ -n "$LEM_TURN_ALLOWANCE" ] && { [ -z "${LEM_ALLOW_NO_IMAGE:-}" ] || [ -n "${LEM_CONTROL_IMAGE:-}" ]; }; then
@@ -367,6 +378,59 @@ lem_rotate_coturn_log() {
 
 # lem_cert_name: lego's certificate name on this instance.
 lem_cert_name() { if [ "$LEM_ROLE" = cp ]; then echo cp; else echo turn; fi; }
+
+# lem_check_acme_cname: LEM_ORIGIN_ACME_CNAME, when set, is a name kept for
+# the frames' DNS-01 challenge alone (review frame-domain-move-1 S3-2).
+# lego's key may replace the whole TXT set at that name
+# (route53-acme-policy.json), so it is never a name that holds other TXT
+# records: a zone's apex (SPF, site verification), an underscore name (_dmarc,
+# a DKIM selector, another _acme-challenge), the dashboard, the relay. Its
+# shape is fixed: <one label>.acme.<the zone, two labels or more>, e.g.
+# lemhost-app.acme.lem.gg.
+lem_check_acme_cname() {
+  local c="${LEM_ORIGIN_ACME_CNAME:-}"
+  [ -n "$c" ] || return 0
+  lem_need LEM_ORIGIN_ACME_CNAME '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.acme(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){2,}$' \
+    "empty, or a name kept for the frames' challenge, <label>.acme.<zone> (e.g. lemhost-app.acme.lem.gg: the target of the _acme-challenge.$LEM_ORIGIN_SUFFIX CNAME)"
+  case "$c" in
+    "$LEM_APP_HOST" | "$LEM_TURN_HOST" | *".$LEM_ORIGIN_SUFFIX")
+      lem_die "$LEM_ENV: LEM_ORIGIN_ACME_CNAME ($c) must be a name of its own: not the dashboard, the relay, or a name under LEM_ORIGIN_SUFFIX" ;;
+  esac
+}
+
+# lem_cert_missing PEM [HOST SUFFIX] checks that the CP's certificate covers
+# the dashboard (HOST, default LEM_APP_HOST) and a label under SUFFIX
+# (default LEM_ORIGIN_SUFFIX: its wildcard). If not, it prints why ("does
+# not cover <name>", or that it cannot check) and fails. A certificate issued
+# before either changed (the frames moved to another domain,
+# docs/operations/frame-domain.md) fails until lem-renew has run. Succeeds on
+# the TURN instance. Without openssl on the host it fails: nothing to check
+# with is never "covered" (review frame-domain-move-1 S3-8).
+lem_cert_missing() {
+  local h host="${2-$LEM_APP_HOST}" suffix="${3-$LEM_ORIGIN_SUFFIX}"
+  [ "$LEM_ROLE" = cp ] || return 0
+  if ! command -v openssl >/dev/null 2>&1; then
+    echo "cannot be checked: openssl is not installed on this host"
+    return 1
+  fi
+  for h in "$host" "aaaaaaaaaaaaaaaaaaaaa.$suffix"; do
+    if ! openssl x509 -noout -checkhost "$h" <<<"$1" 2>/dev/null | grep -q ' does match certificate'; then
+      echo "does not cover $h"
+      return 1
+    fi
+  done
+}
+
+# lem_nginx_env KEY prints KEY's value in the environment the CP's nginx
+# container was created with, and fails when there is no such container.
+# nginx renders its server_name from LEM_APP_HOST and LEM_ORIGIN_SUFFIX
+# there at every start (a restart too), so these are the names it serves
+# until lem-up recreates it, whatever lem.env says now.
+lem_nginx_env() {
+  local id
+  id="$(lem_compose ps --all --quiet nginx 2>/dev/null)" && [ -n "$id" ] || return 1
+  docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" | sed -n "s/^$1=//p"
+}
 
 # lem_cert_cat prints the certificate lego holds (nothing if none yet),
 # read through a one-off lego container (lego's own data directory), so

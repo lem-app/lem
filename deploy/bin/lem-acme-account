@@ -21,7 +21,12 @@
 # published before the first certificate is asked for
 # (docs/operations/lightsail.md, step 9). Run it once with the staging
 # server and once with the production server in lem.env. `--print` lists
-# only, and registers nothing.
+# only, and registers nothing. `--route53-batch` prints the Route 53 change
+# batch that creates the CAA record sets of the zone LEM_AWS_HOSTED_ZONE_ID:
+# every name, or, with the frames on another domain (LEM_ORIGIN_ACME_CNAME
+# set: another zone), the dashboard's only; `--route53-batch-origin` then
+# prints the frames' (LEM_ORIGIN_SUFFIX's), for their own zone
+# (docs/operations/frame-domain.md).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 # shellcheck source=lem-common.sh
@@ -36,8 +41,8 @@ fi
 lem_turn_addresses
 mode="${1:-register}"
 case "$mode" in
-  register | --print | --route53-batch) ;;
-  *) echo "usage: lem-acme-account [--print | --route53-batch]" >&2; exit 2 ;;
+  register | --print | --route53-batch | --route53-batch-origin) ;;
+  *) echo "usage: lem-acme-account [--print | --route53-batch | --route53-batch-origin]" >&2; exit 2 ;;
 esac
 if [ "$mode" = register ]; then
   lem_compose --profile acme run --rm --no-deps lego accounts register >&2 ||
@@ -66,9 +71,20 @@ for u in $uris; do
     lines+="CAA $LEM_TURN_HOST. 0 issue \"$v\""$'\n'
   fi
 done
-if [ "$mode" != --route53-batch ]; then
+if [ "$mode" = register ] || [ "$mode" = --print ]; then
   printf '%s' "$lines"
   exit 0
+fi
+# Which names this batch creates: one zone's.
+zone_names="$(sed -n 's/^CAA \([^ ]*\) .*/\1/p' <<<"$lines" | sort -u)"
+if [ "$LEM_ROLE" = cp ] && [ -n "${LEM_ORIGIN_ACME_CNAME:-}" ]; then
+  if [ "$mode" = --route53-batch ]; then
+    zone_names="$LEM_APP_HOST."
+  else
+    zone_names="$LEM_ORIGIN_SUFFIX."
+  fi
+elif [ "$mode" = --route53-batch-origin ]; then
+  lem_die "acme-account: --route53-batch-origin is for frames in another zone (LEM_ORIGIN_ACME_CNAME set); --route53-batch covers every name"
 fi
 # The Route 53 change batch that CREATEs this instance's CAA record sets,
 # one per name with every value in it: CREATE fails if the set exists, so
@@ -76,7 +92,7 @@ fi
 q='"'
 first=1
 printf '{"Changes":['
-for name in $(sed -n 's/^CAA \([^ ]*\) .*/\1/p' <<<"$lines" | sort -u); do
+for name in $zone_names; do
   vals=""
   while IFS= read -r l; do
     rec="${l#"CAA $name "}"
