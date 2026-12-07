@@ -133,6 +133,11 @@ func TestAppSharing(t *testing.T) {
 			t.Errorf("SECURE: sharing %v, suffix %q: AppSharing() = %v, want %v", c.sharing, c.suffix, got, c.want)
 		}
 	}
+	// The hub reads it through a config that may be nil (tests, a hub
+	// built without one): off, never a panic.
+	if (*config.Config)(nil).AppSharing() {
+		t.Error("SECURE: a nil config shares apps")
+	}
 }
 
 // ADR-0003 §8.4, ADR-0013 Q4: an origin suffix that is itself a

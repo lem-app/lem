@@ -207,7 +207,7 @@ func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
 	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID
-	limited := ok && h.guestOpenRefused(c)
+	limited := ok && (h.guestOpenRefused(c) || !h.guestRoutable(c))
 	if limited {
 		ok = false
 		delete(h.conns, cid)
@@ -234,6 +234,23 @@ func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c.permit = "" // sent exactly once
 	h.mu.Unlock()
+}
+
+// guestRoutable reports whether c, a guest connection (any other is), may
+// still be sent to its machine: only to the engine session its permit was
+// minted for, still routable and reconciled, at sharing's version and, for
+// an app, at sharing apps' (ADR-0013 §3 F1). A session that replaced it,
+// at any version, gets no permit minted for another: an engine downgraded
+// between the mint and the open would be handed an app guest permit it
+// admits without sharing apps' controls, before its first snapshot's
+// reconciliation revokes the grant. h.mu is held.
+func (h *Hub) guestRoutable(c *conn) bool {
+	if c.shareID == "" {
+		return true
+	}
+	a := h.engines[c.machineID]
+	return a != nil && a == c.engine && a.routable() && a.sharing() && a.isReconciled() &&
+		(!appID(c.resource) || a.appSharing())
 }
 
 // hostICE is what the host gets of a connection's ICE servers (ADR-0006

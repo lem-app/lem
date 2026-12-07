@@ -50,6 +50,7 @@ func (h *Hub) mountSharing(r Router) {
 	r.HandleCookie("POST /v1/shares/{share_id}/revoke", h.revokeShare)
 	r.HandleCookie("POST /v1/shares/{share_id}/leave", h.leaveShare)
 	r.HandleCookie("POST /v1/shares/{share_id}/dismiss", h.dismissNotice)
+	r.HandleCookie("POST /v1/shares/{share_id}/repin", h.repin)
 	r.HandleCookie("POST /v1/invitations/lookup", h.invitation(invitationLookup))
 	r.HandleCookie("POST /v1/invitations/accept", h.invitation(invitationAccept))
 	r.HandleCookie("POST /v1/invitations/decline", h.invitation(invitationDecline))
@@ -103,12 +104,12 @@ type views struct {
 	now      time.Time
 	users    map[string]*store.User
 	machines map[string]*store.Machine
-	labels   map[string]map[string]string
+	items    map[string]map[string]wire.InventoryItem
 }
 
 func (h *Hub) views(ctx context.Context) *views {
 	return &views{h: h, ctx: ctx, now: h.now(), users: map[string]*store.User{}, machines: map[string]*store.Machine{},
-		labels: map[string]map[string]string{}}
+		items: map[string]map[string]wire.InventoryItem{}}
 }
 
 func (v *views) user(id string) *store.User {
@@ -135,18 +136,21 @@ func (v *views) machine(id string) *store.Machine {
 	return out
 }
 
-func (v *views) label(machineID, resourceID string) string {
-	ls, ok := v.labels[machineID]
+// item is the resource as the machine's engine last reported it, and
+// whether it did.
+func (v *views) item(machineID, resourceID string) (wire.InventoryItem, bool) {
+	is, ok := v.items[machineID]
 	if !ok {
-		ls = map[string]string{}
+		is = map[string]wire.InventoryItem{}
 		if items, err := v.h.inventoryItems(v.ctx, machineID); err == nil {
 			for _, it := range items {
-				ls[it.Ref.ID] = it.Label
+				is[it.Ref.ID] = it
 			}
 		}
-		v.labels[machineID] = ls
+		v.items[machineID] = is
 	}
-	return ls[resourceID]
+	it, ok := is[resourceID]
+	return it, ok
 }
 
 // person is a user's name, verified email (or "") and provider name, as
@@ -205,7 +209,21 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 	if m := v.machine(s.MachineID); m != nil {
 		out.MachineAlias = m.Alias
 	}
-	out.ResourceLabel = v.label(s.MachineID, s.ResourceID)
+	it, listed := v.item(s.MachineID, s.ResourceID)
+	if listed && it.Ref.Kind == s.ResourceKind {
+		out.ResourceLabel = it.Label
+		// An app share's port and family (ADR-0013 §10.2), for the guest's
+		// frame init: to the owner, who knows them, and to the grantee only
+		// while the share is active, when there is a frame to init; never
+		// once the app is gone from the inventory.
+		if s.ResourceKind == store.KindApp && it.Upstream != nil && (owner || s.State == store.ShareActive) {
+			out.Upstream = &wire.FrameUpstream{Port: it.Upstream.Port, Family: it.Upstream.Family}
+		}
+	}
+	// Held is an active app share's only, to both parties (ADR-0013 §5.2).
+	if s.State == store.ShareActive && s.ResourceKind == store.KindApp && s.Held == store.HeldListenerChanged {
+		out.Held = wire.HeldListenerChanged
+	}
 	if owner && s.InviteEmail != "" {
 		if e := wire.SanitizeText(s.InviteEmail, 254); e == s.InviteEmail && len(e) >= 3 {
 			out.Email = e
@@ -239,8 +257,11 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 // ---- the owner's routes ----------------------------------------------------
 
 // createShare is POST /v1/shares: the owner invites someone to one of the
-// machine's terminals (ADR-0010 §8.1). The machine must be the user's and
-// active, and the terminal one its engine reported (else not_found);
+// machine's terminals (ADR-0010 §8.1) or apps (ADR-0013, Can use, only
+// where apps can be shared: else not_found). The machine must be the
+// user's and active, and the resource one its engine reported (else
+// not_found), with a role of its kind (else bad_request); creating an app
+// share does not need the engine at sharing apps' version, giving it does;
 // "Can type", and any invitation addressed to an email, needs a fresh
 // re-authentication (reauth_required): an email invitation gives access
 // when its invitee accepts it, with no confirm, so the owner signs in again
@@ -268,11 +289,18 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 		httpx.Internal(w, r, err)
 		return
 	}
-	if kind != "terminal" {
+	// A resource the engine reported, of the kind its ID names; an app
+	// only where apps can be shared (ADR-0013 §7.1): anything else is as
+	// a resource that does not exist.
+	if !shareableKind(kind, req.Resource) || (kind == store.KindApp && !h.appSharing()) {
 		httpx.NotFound(w)
 		return
 	}
 	role := protocol.Role(req.Role)
+	if !roleFits(kind, role) {
+		httpx.Problem(w, "bad_request") // the schema's variants already pair them
+		return
+	}
 	if (role == protocol.RoleTerminalTypist || req.Email != "") && !h.fresh(p.Session) {
 		httpx.Problem(w, "reauth_required")
 		return
@@ -303,7 +331,7 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 	tok := token.Random(32)
 	now := h.now()
 	s, err := h.db.CreateInvitation(ctx, store.Share{ID: protocol.ShareIDPrefix + token.ULID(now), OwnerUserID: p.User.ID,
-		TenantID: t.Tenant.ID, MachineID: req.MachineID, ResourceID: req.Resource, ResourceKind: "terminal", Role: role,
+		TenantID: t.Tenant.ID, MachineID: req.MachineID, ResourceID: req.Resource, ResourceKind: kind, Role: role,
 		Lifetime: life, InviteEmail: email, InviteSID: sid, CreatedAt: now}, token.Hash(tok), lim, h.from(r, p))
 	switch {
 	case errors.Is(err, store.ErrLimitReached):
@@ -380,6 +408,10 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 	req := v.(*wire.ShareConfirmRequest)
 	s, ok := h.ownShare(w, r, p)
 	if !ok {
+		return
+	}
+	if s.ResourceKind == store.KindApp && !h.appSharing() {
+		httpx.NotFound(w) // apps are not shared here (ADR-0013 §7.1)
 		return
 	}
 	if !h.fresh(p.Session) {
@@ -504,6 +536,9 @@ func (h *Hub) giveOnAccept(ctx context.Context, s store.Share) store.Share {
 	if s.State != store.ShareAccepted || s.InviteEmail == "" || s.InviteSID == "" || h.sessionAs == nil {
 		return s
 	}
+	if s.ResourceKind == store.KindApp && !h.appSharing() {
+		return s // apps are not shared here (ADR-0013 §7.1): it waits for the owner
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.t.ShareGrant+activateTimeout)
 	defer cancel()
 	owner, err := h.sessionAs(ctx, s.InviteSID, s.OwnerUserID)
@@ -548,6 +583,79 @@ func (h *Hub) dismissNotice(w http.ResponseWriter, r *http.Request, p auth.Princ
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// repin is POST /v1/shares/{share_id}/repin (ADR-0013 §5.2): the owner's
+// Continue sharing of an app share that is held, after which the guests
+// may use whatever program serves the app's port now. It widens access,
+// so it is the owner's alone (anyone else: not_found, as for a share that
+// does not exist, and for an app share where apps are not shared) and
+// always needs a fresh re-authentication (reauth_required), as a confirm.
+// conflict unless the share is an active app share that is held, and while
+// a confirm or repin of it is in flight; engine_outdated when the
+// machine's engine session is below sharing apps' version; unavailable
+// while the machine is offline or does not answer (a retry is safe: a
+// repin pins what serves the port when it is applied). The body is empty;
+// the share.grant is built from the share the control plane holds.
+func (h *Hub) repin(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if !httpx.EmptyBody(w, r, "share.repin.request") {
+		return
+	}
+	s, ok := h.ownShare(w, r, p)
+	if !ok {
+		return
+	}
+	if s.ResourceKind == store.KindApp && !h.appSharing() {
+		httpx.NotFound(w)
+		return
+	}
+	if !h.fresh(p.Session) {
+		httpx.Problem(w, "reauth_required")
+		return
+	}
+	if s.ResourceKind != store.KindApp || s.State != store.ShareActive || s.Held == "" {
+		httpx.Problem(w, "conflict") // nothing to continue
+		return
+	}
+	ctx := r.Context()
+	t, err := h.az.Authorize(ctx, p, authz.MachineOperate, authz.Machine(s.MachineID))
+	if errors.Is(err, authz.ErrNotFound) {
+		httpx.Problem(w, "conflict") // the machine was removed: the sweep ends the share
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	out, err := h.repinShare(ctx, p, t, s, h.from(r, p))
+	var refused *grantRefused
+	switch {
+	case errors.Is(err, errOffline), errors.Is(err, errGrantTimeout):
+		httpx.Problem(w, "unavailable")
+		return
+	case errors.Is(err, errEngineOutdated):
+		httpx.Problem(w, "engine_outdated")
+		return
+	case errors.Is(err, errConfirmInFlight), errors.Is(err, errNotHeld), errors.Is(err, store.ErrConflict),
+		errors.Is(err, store.ErrNotFound):
+		httpx.Problem(w, "conflict")
+		return
+	case errors.As(err, &refused):
+		switch refused.code {
+		case "unavailable", "busy", "interrupted", "state_unavailable":
+			httpx.Problem(w, "unavailable")
+		default:
+			httpx.Problem(w, "conflict")
+		}
+		return
+	case errors.Is(err, signing.ErrNotAllowed):
+		httpx.NotFound(w)
+		return
+	case err != nil:
+		httpx.Internal(w, r, err)
+		return
+	}
+	httpx.Reply(w, r, http.StatusOK, "share.response", wire.ShareResponse{Share: h.views(ctx).view(out, true)})
 }
 
 // revokeShare is POST /v1/shares/{share_id}/revoke: the owner ends a
@@ -737,9 +845,11 @@ func (h *Hub) listShared(w http.ResponseWriter, r *http.Request, p auth.Principa
 
 // ---- presence ----------------------------------------------------------------
 
-// presenceOf is who is attached to the machine's terminals (only one, if
-// given), as its engine last reported it; online false, and nobody, when
-// the engine is not connected at sharing's version. The engine's word
+// presenceOf is who is attached to the machine's terminals, and connected
+// to its apps (mode use, from an engine at sharing apps' version, ADR-0013
+// §9.1) (only one resource, if given), as its engine last reported it;
+// online false, and nobody, when the engine is not connected at sharing's
+// version. The engine's word
 // names no one: an attachment is named (user_id, name) only if its user
 // is the machine's owner or the grantee of an active share of that
 // terminal; any other is an unnamed entry, so that a lying snapshot can
@@ -769,7 +879,7 @@ func (h *Hub) presenceOf(ctx context.Context, machineID, ownerID, only string) (
 	}
 	vs := h.views(ctx)
 	for _, x := range att {
-		if (only != "" && x.Resource != only) || (x.Mode != "control" && x.Mode != "view") || !terminalID(x.Resource) {
+		if (only != "" && x.Resource != only) || !(terminalPresence(x) || (appPresence(x) && a.appSharing())) {
 			continue
 		}
 		item := wire.PresenceItem{Resource: x.Resource, Mode: x.Mode}
@@ -782,10 +892,44 @@ func (h *Hub) presenceOf(ctx context.Context, machineID, ownerID, only string) (
 	return out, nil
 }
 
-var terminalIDRE = regexp.MustCompile(`^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+var (
+	terminalIDRE = regexp.MustCompile(`^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+	appIDRE      = regexp.MustCompile(`^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+)
 
 // terminalID reports a terminal ID as the wire contract writes one.
 func terminalID(id string) bool { return terminalIDRE.MatchString(id) }
+
+// appID reports an app ID as the wire contract writes one.
+func appID(id string) bool { return appIDRE.MatchString(id) }
+
+// shareableKind reports whether kind, a resource's kind in its machine's
+// inventory, can be shared and agrees with the resource's ID.
+func shareableKind(kind, id string) bool {
+	return (kind == store.KindTerminal && terminalID(id)) || (kind == store.KindApp && appID(id))
+}
+
+// roleFits reports whether role goes with a resource of kind: Can view or
+// Can type with a terminal, Can use with an app (ADR-0013 §4).
+func roleFits(kind string, role protocol.Role) bool {
+	switch kind {
+	case store.KindTerminal:
+		return role == protocol.RoleTerminalViewer || role == protocol.RoleTerminalTypist
+	case store.KindApp:
+		return role == protocol.RoleAppUser
+	}
+	return false
+}
+
+// appPresence reports an attachment the engine reports for an app (a
+// session at sharing apps' version): one connection using it.
+func appPresence(x wire.Attachment) bool { return appID(x.Resource) && x.Mode == wire.ModeUse }
+
+// terminalPresence reports an attachment to a terminal, controlling or
+// viewing.
+func terminalPresence(x wire.Attachment) bool {
+	return terminalID(x.Resource) && (x.Mode == "control" || x.Mode == "view")
+}
 
 // machinePresence is GET /v1/machines/{machine_id}/presence: the owner's.
 func (h *Hub) machinePresence(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -917,7 +1061,10 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 // terminal. Everything else is the uniform not_found, as for a terminal
 // that does not exist (S-01, S-02). The permit is a guest permit (pv 2,
 // grt the share) for terminal.view (Can view) or terminal.attach (Can
-// type), and mode says which stream the frame opens.
+// type), and mode says which stream the frame opens. A shared app
+// (ADR-0013, Can use) is connected to as a terminal is, with app.open and
+// no mode, only where apps can be shared and only to an engine at sharing
+// apps' version; its connections count under the same limits, per app.
 func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p auth.Principal, req *wire.ConnectionCreateRequest) {
 	if !h.sharing() {
 		httpx.NotFound(w)
@@ -939,7 +1086,10 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Internal(w, r, err)
 		return
 	}
-	if kind != "terminal" {
+	// The inventory's kind must be the share's (a terminal's share never
+	// opens an app, nor the reverse); an app only where apps can be shared
+	// (ADR-0013 §7.1).
+	if kind != s.ResourceKind || !shareableKind(kind, req.Resource) || (kind == store.KindApp && !h.appSharing()) {
 		httpx.NotFound(w)
 		return
 	}
@@ -951,17 +1101,32 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	case !a.sharing():
 		httpx.NotFound(w) // an engine that predates sharing admits no guest
 		return
+	case kind == store.KindApp && !a.appSharing():
+		// Engines at 2 and 3 would admit an app guest without the controls
+		// sharing an app needs (ADR-0013 §3 F1, §10.1): as if none.
+		httpx.NotFound(w)
+		return
 	case !a.isReconciled():
 		httpx.Problem(w, "unavailable") // until its grants are reconciled (ADR-0010 §6.4)
 		return
 	}
-	action, mode := protocol.ActTerminalView, "view"
-	if s.Role == protocol.RoleTerminalTypist {
+	var action protocol.Action
+	mode := ""
+	switch s.Role {
+	case protocol.RoleTerminalViewer:
+		action, mode = protocol.ActTerminalView, "view"
+	case protocol.RoleTerminalTypist:
 		action, mode = protocol.ActTerminalAttach, "control"
 		if age := h.now().Sub(p.Session.LastAuthAt); age < 0 || age > GuestTypeReauth {
 			httpx.Problem(w, "reauth_required")
 			return
 		}
+	case protocol.RoleAppUser:
+		// Can use: no mode, as the owner's app connection has none.
+		action = protocol.ActAppOpen
+	default:
+		httpx.NotFound(w)
+		return
 	}
 	if !h.connectsUser.Allow(p.User.ID, wall) || !h.connectsMachine.Allow(req.MachineID, wall) ||
 		!h.connectsResource.Allow(p.User.ID+"/"+req.Resource, wall) {
@@ -1015,7 +1180,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	}
 	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
-		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections}
+		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections, engine: a}
 	h.mu.Lock()
 	h.conns[issued.CID] = c
 	h.mu.Unlock()

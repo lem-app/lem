@@ -374,12 +374,15 @@ func (c *Config) FramesCrossSite() bool {
 	return CrossSite(c.PublicOrigin, c.OriginSuffix)
 }
 
-// AppSharing reports whether sharing apps may be on (me.response's
-// app_sharing): sharing between users is on, and the frames are cross-site
-// with the dashboard (ADR-0013 §7.1). A same-site deployment shares
-// terminals only.
+// AppSharing reports whether apps can be shared on this deployment
+// (me.response's app_sharing): sharing between users is on, and the frames
+// are cross-site with the dashboard (ADR-0013 §7.1). A same-site
+// deployment shares terminals only: creating a share of an app, confirming
+// or repinning one, and a guest's connection to one are the uniform
+// not_found. The one gate the routes and me.response read; false for a nil
+// config.
 func (c *Config) AppSharing() bool {
-	return c.Sharing.Enabled && c.FramesCrossSite()
+	return c != nil && c.Sharing.Enabled && c.FramesCrossSite()
 }
 
 // sampleLabel is a label's first DNS label (ADR-0003 §3: a or r, then 20

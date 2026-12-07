@@ -512,8 +512,9 @@ type ShareView struct {
 	MachineAlias  string `json:"machine_alias,omitempty"`
 	Resource      string `json:"resource"` // a terminal's or an app's ID
 	ResourceLabel string `json:"resource_label,omitempty"`
-	// Upstream is an app share's port and family, to both parties, while
-	// the app is in the machine's inventory: the guest's frame init.
+	// Upstream is an app share's port and family while the app is in the
+	// machine's inventory, to the owner, and to the grantee only while the
+	// share is active: the guest's frame init.
 	Upstream        *FrameUpstream `json:"upstream,omitempty"`
 	Role            string         `json:"role"`
 	State           string         `json:"state"`

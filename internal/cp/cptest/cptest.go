@@ -142,6 +142,20 @@ func WithSharing(s *Setup) {
 	}
 }
 
+// CrossSiteSuffix is a resource-origin suffix on another registrable
+// domain than Origin's (Suffix is on the same one).
+const CrossSiteSuffix = "u.lemhost.test"
+
+// WithAppSharing is WithSharing on a deployment whose resource frames are
+// cross-site with its dashboard (OriginSuffix CrossSiteSuffix), so that
+// the site check lets apps be shared too (ADR-0013 §7.1,
+// config.AppSharing). WithSharing alone keeps the same-site Suffix:
+// terminals only.
+func WithAppSharing(s *Setup) {
+	WithSharing(s)
+	s.Config.OriginSuffix = CrossSiteSuffix
+}
+
 // New starts a harness. Its database and key live in t.TempDir(). By
 // default the core trusts X-Real-IP, which is how engines here choose their
 // address; an option can turn that off (as production defaults it).

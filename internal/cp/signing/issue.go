@@ -145,7 +145,10 @@ func (s *FileSigner) IssueGuestConnection(ctx context.Context, p auth.Principal,
 		return Issued{}, ErrNotAllowed
 	case req.Resource != sh.ResourceID, !protocol.RoleAllows(sh.Role, req.Action):
 		return Issued{}, ErrNotAllowed
-	case req.Action != protocol.ActTerminalView && req.Action != protocol.ActTerminalAttach:
+	case req.Action != protocol.ActTerminalView && req.Action != protocol.ActTerminalAttach &&
+		req.Action != protocol.ActAppOpen:
+		// app.open is Can use's (ADR-0013): RoleAllows ties it to
+		// app.user, which the store keeps to app shares.
 		return Issued{}, ErrNotAllowed
 	}
 	sess, err := s.keys.LiveSessionBySID(ctx, p.Session.SID, now)
