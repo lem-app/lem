@@ -31,6 +31,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -210,7 +211,7 @@ func (u *Upstream) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL == nil || req.URL.Opaque != "" || (req.URL.Path != "" && req.URL.Path[0] != '/') {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "request path must be absolute", "")
 	}
-	if RefusedMethod(req.Method) {
+	if RefusedMethod(req.Method) || RefusedOverride(req.Header) {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "method not allowed", "")
 	}
 	ctx, done := u.merged(req.Context())
@@ -248,6 +249,30 @@ func RefusedMethod(m string) bool {
 	for _, x := range []string{http.MethodConnect, http.MethodTrace, "TRACK"} {
 		if strings.EqualFold(m, x) {
 			return true
+		}
+	}
+	return false
+}
+
+// overrideHeaders are the method-override headers apps and frameworks
+// honour (normHeader's spelling).
+var overrideHeaders = []string{"x-http-method-override", "x-http-method", "x-method-override"}
+
+// RefusedOverride reports a request whose method-override header, in any
+// spelling of its name, names a refused method (RefusedMethod): an app
+// that honours the header would otherwise take it for that method. Any
+// other override value passes untouched.
+func RefusedOverride(h http.Header) bool {
+	for k, vs := range h {
+		if !slices.Contains(overrideHeaders, normHeader(k)) {
+			continue
+		}
+		for _, v := range vs {
+			for _, m := range strings.Split(v, ",") {
+				if RefusedMethod(strings.TrimSpace(m)) {
+					return true
+				}
+			}
 		}
 	}
 	return false

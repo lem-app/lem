@@ -91,11 +91,9 @@ type Share struct {
 	Program *ProgramPin `json:"program,omitempty"`
 }
 
-// Program pin states (ADR-0013 §5.2).
+// Program pin states (ADR-0013 §5.2). There is no pending pin: an app
+// share is granted only with its program pinned (or the UID pin alone).
 const (
-	// PinPending: nothing (of the app's UID) listened when the share was
-	// granted or repinned; the program is pinned at the next dial.
-	PinPending = "pending"
 	// PinUID: the app's listener is another user's, or the app is pinned
 	// "none": no program can be read, and the UID pin alone holds.
 	PinUID = "uid"
@@ -118,7 +116,7 @@ func (p *ProgramPin) valid() bool {
 		return false
 	}
 	switch p.State {
-	case PinPending, PinUID:
+	case PinUID:
 		return p.Salt == "" && p.Hash == ""
 	case PinProgram:
 		s, err1 := base64.RawURLEncoding.DecodeString(p.Salt)

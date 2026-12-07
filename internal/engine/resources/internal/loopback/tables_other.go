@@ -29,6 +29,17 @@ func processName(int32, uint32) (string, bool) { return "", false }
 
 // pidProgram is darwin's program by PID (program.go); elsewhere a darwin
 // table (a test's) has none, and the resolve fails closed.
-func pidProgram(int32, uint32) (string, []byte, error) {
-	return "", nil, errors.New("no kern.procargs2 on this platform")
+func pidProgram(int32, uint32) (identity, error) {
+	return identity{}, errors.New("no kern.procargs2 on this platform")
 }
+
+// socketHolders is darwin's holders of listening sockets (program.go);
+// elsewhere a darwin table (a test's) has none, and the resolve fails
+// closed.
+func socketHolders(uint32, []Socket) ([]int32, error) {
+	return nil, errors.New("no proc_info on this platform")
+}
+
+// pidStart is darwin's process start time by PID (SocketKey); elsewhere
+// there is none, and the key is never taken from a cache.
+func pidStart(int32) (string, bool) { return "", false }

@@ -79,6 +79,7 @@ func TestAppShareSchema(t *testing.T) {
 		"a terminal share with one":  share(s1, trmRef, protocol.RoleTerminalViewer, pin),
 		"a pin without its hash":     share(s1, appRef, protocol.RoleAppUser, &ProgramPin{State: PinProgram, Salt: pin.Salt}),
 		"a pin of no state":          share(s1, appRef, protocol.RoleAppUser, &ProgramPin{State: "maybe"}),
+		"a pending pin":              share(s1, appRef, protocol.RoleAppUser, &ProgramPin{State: "pending"}),
 	} {
 		raw := encode(s)
 		raw = bytes.Replace(raw, []byte(`"schema": 2`), []byte(`"schema": 3`), 1)
@@ -86,7 +87,7 @@ func TestAppShareSchema(t *testing.T) {
 			t.Fatalf("SECURE: %s was kept: %+v", name, st.Shares)
 		}
 	}
-	for _, p := range []*ProgramPin{{State: PinPending}, {State: PinUID}} {
+	for _, p := range []*ProgramPin{{State: PinUID}} {
 		if st := decode(encode(share(s1, appRef, protocol.RoleAppUser, p))); len(st.Shares) != 1 {
 			t.Fatalf("a %s pin was dropped", p.State)
 		}

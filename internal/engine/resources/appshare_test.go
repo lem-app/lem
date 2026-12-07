@@ -137,7 +137,10 @@ func (e *env) grantApp(shareID, id string, life time.Duration, extra string) Out
 }
 
 // programs stands in for the process scan (hooks.resolveProgram): the
-// program serving any port is the current one; resolves are counted.
+// program serving any port is the current one; resolves are counted. Every
+// guest stream open checks the program (hooks.everyCheck), so that a test
+// sees a change at once; the rate limit has its own test
+// (TestAppProgramCheckRate).
 type programs struct {
 	cur      atomic.Pointer[[32]byte]
 	fail     atomic.Bool
@@ -149,6 +152,7 @@ var progA, progB = [32]byte{'A'}, [32]byte{'B'}
 func (e *env) fakePrograms(start [32]byte) *programs {
 	p := &programs{}
 	p.cur.Store(&start)
+	e.m.hooks.everyCheck = true
 	e.m.hooks.resolveProgram = func(loopback.Tables, string, uint32, []loopback.Socket) ([32]byte, error) {
 		p.resolves.Add(1)
 		if p.fail.Load() {
@@ -327,9 +331,12 @@ func TestAppShareProgramPin(t *testing.T) {
 
 func (e *env) seq() uint64 { snap, _ := e.m.Snapshot(); return snap.Seq }
 
-// A resolve that cannot tell the program holds the grant (fail closed);
-// a pin taken while nothing listened is the first dial's program.
-func TestAppSharePinFailsClosedAndPending(t *testing.T) {
+// A resolve that cannot tell the program holds the grant (fail closed).
+// An app with nothing to pin at share.grant (not running, or its program
+// cannot be told) is not shared: unavailable, retryable, no share kept,
+// so no pin is ever taken later at a guest's dial; once it runs, the grant
+// pins its program.
+func TestAppSharePinFailsClosed(t *testing.T) {
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -344,7 +351,7 @@ func TestAppSharePinFailsClosedAndPending(t *testing.T) {
 		t.Fatalf("SECURE: a program that cannot be told: %v, held %q", err, e.held(shrA))
 	}
 
-	// Pending: nothing listens at share.grant.
+	// Nothing to pin at share.grant: refused unavailable, nothing kept.
 	e2 := newEnv(t)
 	web2 := newPortApp(t)
 	id2 := e2.createApp(web2.port)
@@ -352,24 +359,88 @@ func TestAppSharePinFailsClosedAndPending(t *testing.T) {
 	web2.mu.Lock()
 	_ = web2.srv.Close()
 	web2.mu.Unlock()
-	if o := e2.grantApp(shrA, id2, time.Hour, ""); o.State != resource.OpSucceeded {
-		t.Fatalf("share.grant: %+v %v", o, o.Error)
+	refused := func(what string) {
+		t.Helper()
+		o := e2.grantApp(shrA, id2, time.Hour, "")
+		if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrUnavailable || !o.Error.Retryable {
+			t.Fatalf("SECURE: share.grant with %s: %+v %v", what, o, o.Error)
+		}
+		if st := e2.m.cfg.Store.Snapshot(); st.FindShare(shrA) >= 0 {
+			t.Fatalf("SECURE: a share kept with %s: %+v", what, e2.shareOf(shrA).Program)
+		}
 	}
-	if p := e2.shareOf(shrA).Program; p == nil || p.State != state.PinPending {
-		t.Fatalf("pin with nothing listening: %+v", p)
-	}
-	gl2 := e2.guestLease(guest, shrA, app(id2), protocol.ActAppOpen)
+	refused("nothing listening")
 	web2.start()
-	if err := e2.fetch(gl2, id2, "/"); err != nil {
-		t.Fatalf("first dial: %v", err)
+	progs2.fail.Store(true)
+	refused("a program that cannot be told")
+	progs2.fail.Store(false)
+	web2.restart() // a failed resolve is kept progRetry for its socket
+	if o := e2.grantApp(shrA, id2, time.Hour, ""); o.State != resource.OpSucceeded {
+		t.Fatalf("share.grant, the app running: %+v %v", o, o.Error)
 	}
 	if p := e2.shareOf(shrA).Program; p == nil || p.State != state.PinProgram {
-		t.Fatalf("pin after the first dial: %+v", p)
+		t.Fatalf("pin of a running app: %+v", p)
 	}
-	progs2.set(progB)
-	web2.restart()
-	if err := e2.fetch(gl2, id2, "/"); !resource.IsAppChanged(err) {
-		t.Fatalf("SECURE: another program after the first dial's pin: %v", err)
+	// A renewal keeps the pin, and needs no running app.
+	web2.mu.Lock()
+	_ = web2.srv.Close()
+	web2.mu.Unlock()
+	if o := e2.grantApp(shrA, id2, 2*time.Hour, ""); o.State != resource.OpSucceeded {
+		t.Fatalf("renewal, the app stopped: %+v %v", o, o.Error)
+	}
+	// A repin with nothing to pin is refused and keeps the old pin.
+	pin := *e2.shareOf(shrA).Program
+	o := e2.grantApp(shrA, id2, 2*time.Hour, `,"repin":true`)
+	if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrUnavailable || *e2.shareOf(shrA).Program != pin {
+		t.Fatalf("SECURE: repin with nothing listening: %+v, pin %+v", o, e2.shareOf(shrA).Program)
+	}
+}
+
+// ADR-0013 review S3-3: a guest's requests do not drive a read of the
+// system's TCP tables each: at a stream open, at most once per second per
+// app; every new upstream connection is still checked at its dial, and a
+// held grant is still refused within the second. Without the limit (the
+// control removed), every request reads the tables.
+func TestAppProgramCheckRate(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		e := newEnv(t)
+		web := newPortApp(t)
+		id := e.createApp(web.port)
+		progs := e.fakePrograms(progA)
+		e.m.hooks.everyCheck = removed
+		var reads atomic.Int32
+		e.m.hooks.onTables = func() { reads.Add(1) }
+		if o := e.grantApp(shrA, id, time.Hour, ""); o.State != resource.OpSucceeded {
+			t.Fatalf("share.grant: %+v %v", o, o.Error)
+		}
+		gl := e.guestLease(guest, shrA, app(id), protocol.ActAppOpen)
+		reads.Store(0)
+		start := time.Now()
+		for i := 0; i < 20; i++ {
+			if err := e.fetch(gl, id, "/"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n := reads.Load()
+		if removed {
+			if n < 20 {
+				t.Fatalf("precondition: %d table reads for 20 requests without the limit", n)
+			}
+			continue
+		}
+		if limit := int32(time.Since(start)/time.Second) + 1; n > limit {
+			t.Fatalf("SECURE: %d table reads for 20 guest requests in %v", n, time.Since(start))
+		}
+		// Within the second: a new connection to another program is
+		// refused at its dial, and the held grant on the next open.
+		progs.set(progB)
+		web.restart()
+		if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
+			t.Fatalf("SECURE: a new connection to another program within the limit: %v", err)
+		}
+		if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
+			t.Fatalf("SECURE: a held grant within the limit: %v", err)
+		}
 	}
 }
 

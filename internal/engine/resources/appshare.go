@@ -57,7 +57,12 @@ import (
 // process exiting as it was read) clears by itself.
 const progRetry = 5 * time.Second
 
-// progEntry is an app's last resolve: the listening socket's identity
+// progKeys is how many listening-socket keys an app's resolves are kept
+// for: on darwin one listener has a key per process that last waited on
+// it (loopback.SocketKey), and a prefork server's workers take turns.
+const progKeys = 8
+
+// progEntry is one of an app's resolves: the listening socket's identity
 // (loopback.SocketKey) and the program found for it.
 type progEntry struct {
 	key    string
@@ -78,8 +83,8 @@ type appUse struct {
 func (m *Manager) appSharing() bool { return m.cfg.AppSharing != nil && m.cfg.AppSharing() }
 
 // programFor is the program serving rows, the listener of app id in t:
-// resolved only when the listening socket differs from the one last
-// resolved for the app (or a failure is older than progRetry), so the scan
+// resolved only for a listening socket the app's last progKeys resolves
+// do not cover (or whose failure is older than progRetry), so the scan
 // runs once per restart of the app, not per request. Resolves are ordered
 // (resolveMu): a burst of guest requests to a changed app scans once.
 func (m *Manager) programFor(id string, t loopback.Tables, root string, rows []loopback.Socket) ([32]byte, error) {
@@ -87,15 +92,26 @@ func (m *Manager) programFor(id string, t loopback.Tables, root string, rows []l
 	m.resolveMu.Lock()
 	defer m.resolveMu.Unlock()
 	now := m.cfg.Now()
-	if e, ok := m.progs[id]; ok && e.key == key && (e.err == nil || now.Sub(e.at) < progRetry) {
-		return e.digest, e.err
+	es := m.progs[id]
+	for i, e := range es {
+		if e.key != key {
+			continue
+		}
+		if e.err == nil || now.Sub(e.at) < progRetry {
+			return e.digest, e.err
+		}
+		es = append(es[:i:i], es[i+1:]...)
+		break
 	}
 	resolve := loopback.ProgramDigest
 	if m.hooks.resolveProgram != nil {
 		resolve = m.hooks.resolveProgram
 	}
 	d, err := resolve(t, root, m.cfg.EngineUID, rows)
-	m.progs[id] = progEntry{key: key, digest: d, err: err, at: now}
+	if len(es) >= progKeys {
+		es = es[1:]
+	}
+	m.progs[id] = append(es, progEntry{key: key, digest: d, err: err, at: now})
 	return d, err
 }
 
@@ -124,25 +140,28 @@ func pinMatches(p *state.ProgramPin, digest [32]byte) bool {
 // pinFor is the pin a share of app r takes now, at share.grant or repin:
 // the UID pin alone for an app whose listener is another user's or that is
 // pinned "none" (no process of theirs can be read); else the program that
-// serves its port now; pending (pinned at the next dial) when nothing of
-// the app's UID listens or the program cannot be told now.
-func (m *Manager) pinFor(r *state.Resource) *state.ProgramPin {
+// serves its port now. When nothing of the app's UID listens, or the
+// program cannot be told, there is nothing to pin: the grant is refused
+// unavailable (retryable), as the app must be running to be shared. No
+// pin is ever taken later, at a dial, where a guest's timing would choose
+// the program.
+func (m *Manager) pinFor(r *state.Resource) (*state.ProgramPin, *resource.Error) {
 	pin := r.App.Pin
 	if pin.None || pin.UID != m.cfg.EngineUID {
-		return &state.ProgramPin{State: state.PinUID}
+		return &state.ProgramPin{State: state.PinUID}, nil
 	}
 	target := r.App.Spec.Upstream.Addr
 	g := loopback.Guard{Target: target, Pin: pin, ProcRoot: m.cfg.ProcRoot}
 	t, l, rows, ok := m.listener(g)
 	if !ok || !l.Found || l.Ambiguous || l.UID != pin.UID {
-		return &state.ProgramPin{State: state.PinPending}
+		return nil, resource.Errorf(resource.ErrUnavailable, "the app is not running: start it, then share it", "")
 	}
 	d, err := m.programFor(r.Ref.ID, t, m.cfg.ProcRoot, rows)
 	if err != nil {
-		log.Printf("resources: %s: the program serving the port cannot be told now (%v); pinned at the next dial", r.Ref.ID, err)
-		return &state.ProgramPin{State: state.PinPending}
+		log.Printf("resources: %s: the program serving the port cannot be told (%v): not shared", r.Ref.ID, err)
+		return nil, resource.Errorf(resource.ErrUnavailable, "the program serving the app cannot be told", "")
 	}
-	return newPin(d)
+	return newPin(d), nil
 }
 
 // listener reads the tables the guard reads and its listener for g.
@@ -150,6 +169,9 @@ func (m *Manager) listener(g loopback.Guard) (loopback.Tables, loopback.Listener
 	root := g.ProcRoot
 	if root == "" {
 		root = "/proc"
+	}
+	if m.hooks.onTables != nil {
+		m.hooks.onTables()
 	}
 	t, err := loopback.ReadTables(root)
 	if err != nil {
@@ -161,9 +183,8 @@ func (m *Manager) listener(g loopback.Guard) (loopback.Tables, loopback.Listener
 
 // checkProgram is the program check of a guest of share via on app id,
 // with the listener's rows in t: nil when the share's pin admits the
-// program that serves them (a pending pin takes it now), else
-// resource.AppChanged() and the grant held. A share that is gone or
-// carries no pin fails closed.
+// program that serves them, else resource.AppChanged() and the grant
+// held. A share that is gone or carries no pin fails closed.
 func (m *Manager) checkProgram(via, id string, t loopback.Tables, rows []loopback.Socket) error {
 	if m.hooks.noProgramPin {
 		return nil
@@ -177,28 +198,7 @@ func (m *Manager) checkProgram(via, id string, t loopback.Tables, rows []loopbac
 		return nil
 	}
 	d, err := m.programFor(id, t, m.cfg.ProcRoot, rows)
-	if err != nil {
-		m.setHeld(via, id, true)
-		return resource.AppChanged()
-	}
-	if sh.Program.State == state.PinPending {
-		// Pinned now, at its first dial, whoever's (§5.2); only if still
-		// pending, so a repin or another dial's pin is never overwritten.
-		pin := newPin(d)
-		if err := m.update(func(st *state.State) error {
-			if i := st.FindShare(via); i >= 0 && st.Shares[i].Program != nil && st.Shares[i].Program.State == state.PinPending {
-				st.Shares[i].Program = pin
-			}
-			return nil
-		}); err != nil {
-			m.setHeld(via, id, true)
-			return resource.AppChanged()
-		}
-		if sh = m.shareRow(via); sh == nil || sh.Program == nil {
-			return resource.AppChanged()
-		}
-	}
-	if sh.Program.State != state.PinProgram || !pinMatches(sh.Program, d) {
+	if err != nil || sh.Program.State != state.PinProgram || !pinMatches(sh.Program, d) {
 		m.setHeld(via, id, true)
 		return resource.AppChanged()
 	}
@@ -212,12 +212,51 @@ func (m *Manager) programGate(via, id string) func(loopback.Tables, []loopback.S
 	return func(t loopback.Tables, rows []loopback.Socket) error { return m.checkProgram(via, id, t, rows) }
 }
 
+// checkEvery bounds the program check at a guest's stream open: at most
+// once per this, per app.
+const checkEvery = time.Second
+
 // checkProgramNow is the program check at a guest's stream open, before
 // any dial: a guest whose grant is held is refused even on a pooled
-// connection, and one whose pinned program is back is served again. When
+// connection, and one whose pinned program is back is served again.
+//
+// It reads the system's TCP tables, so a guest's requests may not drive
+// it at their own rate: within checkEvery of the app's last check, the
+// last answer stands (a held grant is refused, another let through).
+// Every new upstream connection is still checked at its dial
+// (Guard.Program, on the tables the guard reads anyway, the resolve cached
+// per listening socket). The residual: for at most checkEvery, a request
+// on a pooled connection is not checked again. That connection was
+// dialled to the pinned program, and a program that leaves the port
+// closes it; it reaches another program only if the pinned process execs
+// in place keeping its connections, the owner's own doing.
+func (m *Manager) checkProgramNow(via, id string, g loopback.Guard) error {
+	if !m.checkDue(id) {
+		if m.isHeld(via) {
+			return resource.AppChanged()
+		}
+		return nil
+	}
+	return m.checkProgramTables(via, id, g)
+}
+
+// checkDue reports whether app id's program check is due at a stream
+// open, and if so records that it runs now.
+func (m *Manager) checkDue(id string) bool {
+	now := m.cfg.Now()
+	m.pinMu.Lock()
+	defer m.pinMu.Unlock()
+	if last, ok := m.checked[id]; ok && !now.Before(last) && now.Sub(last) < checkEvery && !m.hooks.everyCheck {
+		return false
+	}
+	m.checked[id] = now
+	return true
+}
+
+// checkProgramTables is the program check on the tables read now. When
 // the guard would refuse the dial anyway (nothing listens, another UID,
 // the tables unreadable) it is left to the dial, which says so.
-func (m *Manager) checkProgramNow(via, id string, g loopback.Guard) error {
+func (m *Manager) checkProgramTables(via, id string, g loopback.Guard) error {
 	t, l, rows, ok := m.listener(g)
 	if !ok || (g.Pin.None && l.Found) || (!g.Pin.None && (!l.Found || l.Ambiguous || l.UID != g.Pin.UID)) {
 		return nil
@@ -290,7 +329,7 @@ func (m *Manager) recheckHeld() {
 			continue
 		}
 		a := st.Resources[i].App
-		_ = m.checkProgramNow(via, id, loopback.Guard{Target: a.Spec.Upstream.Addr, Pin: a.Pin, ProcRoot: m.cfg.ProcRoot})
+		_ = m.checkProgramTables(via, id, loopback.Guard{Target: a.Spec.Upstream.Addr, Pin: a.Pin, ProcRoot: m.cfg.ProcRoot})
 	}
 }
 
@@ -407,6 +446,9 @@ func (m *Manager) appGone(id string) {
 	m.resolveMu.Lock()
 	delete(m.progs, id)
 	m.resolveMu.Unlock()
+	m.pinMu.Lock()
+	delete(m.checked, id)
+	m.pinMu.Unlock()
 	if had {
 		m.bumpSeq()
 	}
@@ -444,11 +486,12 @@ func RefusedMethod(m string) bool { return loopback.RefusedMethod(m) }
 // program check now, then the guard of the guest's own pool, which checks
 // it at each dial.
 func (m *Manager) guestGuard(g protocol.Grant, id string, guard loopback.Guard) (loopback.Guard, error) {
+	if m.hooks.noProgramPin {
+		return guard, nil
+	}
 	if err := m.checkProgramNow(g.Via, id, guard); err != nil {
 		return guard, err
 	}
-	if !m.hooks.noProgramPin {
-		guard.Program = m.programGate(g.Via, id)
-	}
+	guard.Program = m.programGate(g.Via, id)
 	return guard, nil
 }

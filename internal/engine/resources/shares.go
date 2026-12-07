@@ -171,7 +171,10 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 	}
 	// An app share pins, for its guests, the program serving the app's port
 	// now (ADR-0013 §5.2): taken for a new share and a repin, kept by a
-	// renewal. Nothing is drawn inside an app, so display is not kept.
+	// renewal. An app that is not running, or whose program cannot be
+	// told, is not shared: unavailable, retryable and not recorded, so a
+	// resend once it runs is answered afresh. Nothing is drawn inside an
+	// app, so display is not kept.
 	display := a.Display
 	var pin *state.ProgramPin
 	if op.Target.Kind == resource.KindApp {
@@ -180,7 +183,14 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 		if err != nil {
 			return invalid("no such app")
 		}
-		pin = m.pinFor(r)
+		if _, live := m.cfg.Store.Share(a.GrantID); a.Repin || !live {
+			p, perr := m.pinFor(r)
+			if perr != nil {
+				m.opMu.Unlock()
+				return Outcome{Key: op.Key, State: resource.OpFailed, Error: perr}
+			}
+			pin = p
+		}
 	}
 	var conflict, tooMany bool
 	done := op
@@ -222,6 +232,10 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 				s.Display = display
 			}
 		default:
+			if op.Target.Kind == resource.KindApp && pin == nil {
+				// Gone since it was read: never an app share without a pin.
+				return resource.Errorf(resource.ErrUnavailable, "the share changed: send it again", "")
+			}
 			if len(st.Shares) >= state.MaxShares {
 				tooMany = true
 				return resource.Errorf(resource.ErrTooLarge, "too many shares", "")

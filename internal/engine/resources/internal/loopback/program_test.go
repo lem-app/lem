@@ -17,6 +17,7 @@ package loopback
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -26,10 +27,15 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
@@ -38,21 +44,103 @@ import (
 // again (startProgram), listening on 127.0.0.1:LEM_PROGRAM_HELPER_PORT
 // (0: any). It prints "ready <port>" and exits when its stdin closes. Its
 // arguments after "--" name it, so two helpers with different names are
-// two programs.
+// two programs. LEM_PROGRAM_HELPER_MODE:
+//
+//   - "" : one listener;
+//   - "reuseport": one listener with SO_REUSEPORT, so another program can
+//     bind the same port beside it;
+//   - "prefork": a master with two SO_REUSEPORT listeners on the port, and
+//     a worker (another program: its arguments differ) it starts, which
+//     inherits both and accepts every connection on them.
+//   - "worker": that worker (LEM_PROGRAM_HELPER_PORT is then the count of
+//     inherited listeners, fds 3 on).
 func TestProgramHelper(t *testing.T) {
 	p := os.Getenv("LEM_PROGRAM_HELPER_PORT")
 	if p == "" {
 		t.Skip("helper process")
 	}
-	l, err := net.Listen("tcp4", "127.0.0.1:"+p)
-	if err != nil {
-		fmt.Println("bindfail", err)
+	mode := os.Getenv("LEM_PROGRAM_HELPER_MODE")
+	fail := func(err error) {
+		fmt.Println("fail", err)
 		os.Exit(1)
 	}
-	fmt.Println("ready", l.Addr().(*net.TCPAddr).Port)
-	go func() { _ = http.Serve(l, http.NotFoundHandler()) }()
+	if mode == "worker" {
+		n, _ := strconv.Atoi(p)
+		for i := 0; i < n; i++ {
+			l, err := net.FileListener(os.NewFile(uintptr(3+i), "listener"))
+			if err != nil {
+				fail(err)
+			}
+			go func() { _ = http.Serve(l, http.NotFoundHandler()) }()
+		}
+		fmt.Println("ready 0")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
+	lc := net.ListenConfig{}
+	if mode != "" {
+		lc.Control = reusePort
+	}
+	l, err := lc.Listen(context.Background(), "tcp4", "127.0.0.1:"+p)
+	if err != nil {
+		fail(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	if mode != "prefork" {
+		fmt.Println("ready", port)
+		go func() { _ = http.Serve(l, http.NotFoundHandler()) }()
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
+	l2, err := lc.Listen(context.Background(), "tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		fail(err)
+	}
+	var files []*os.File
+	for _, x := range []net.Listener{l, l2} {
+		f, err := x.(*net.TCPListener).File()
+		if err != nil {
+			fail(err)
+		}
+		files = append(files, f)
+	}
+	w := exec.Command(selfExe(), "-test.run=^TestProgramHelper$", "--", "worker")
+	w.Env = append(os.Environ(), "LEM_PROGRAM_HELPER_PORT=2", "LEM_PROGRAM_HELPER_MODE=worker")
+	w.ExtraFiles = files
+	win, _ := w.StdinPipe()
+	wout, _ := w.StdoutPipe()
+	if err := w.Start(); err != nil {
+		fail(err)
+	}
+	if line, err := bufio.NewReader(wout).ReadString('\n'); err != nil || !strings.HasPrefix(line, "ready") {
+		fail(fmt.Errorf("worker: %q %v", line, err))
+	}
+	fmt.Println("ready", port)
 	_, _ = io.Copy(io.Discard, os.Stdin)
+	_ = win.Close()
+	_ = w.Wait()
 	os.Exit(0)
+}
+
+// reusePort sets SO_REUSEPORT on a listener before it binds.
+func reusePort(_, _ string, c syscall.RawConn) error {
+	var serr error
+	if err := c.Control(func(fd uintptr) {
+		serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+	}); err != nil {
+		return err
+	}
+	return serr
+}
+
+// selfExe is this test binary's absolute path, so a helper can run in
+// another working directory.
+func selfExe() string {
+	p, err := os.Executable()
+	if err != nil {
+		p, _ = filepath.Abs(os.Args[0])
+	}
+	return p
 }
 
 // program is one running helper.
@@ -67,11 +155,22 @@ func (p *program) stop() {
 	_ = p.cmd.Wait()
 }
 
+// helperOpts is how a helper is run: its working directory ("" : the
+// test's) and its mode (TestProgramHelper).
+type helperOpts struct {
+	dir, mode string
+}
+
 // startProgram runs the helper named name on port (0: any).
 func startProgram(t *testing.T, name string, port uint16) *program {
+	return startProgramWith(t, name, port, helperOpts{})
+}
+
+func startProgramWith(t *testing.T, name string, port uint16, o helperOpts) *program {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestProgramHelper$", "--", name)
-	cmd.Env = append(os.Environ(), "LEM_PROGRAM_HELPER_PORT="+strconv.Itoa(int(port)))
+	cmd := exec.Command(selfExe(), "-test.run=^TestProgramHelper$", "--", name)
+	cmd.Dir = o.dir
+	cmd.Env = append(os.Environ(), "LEM_PROGRAM_HELPER_PORT="+strconv.Itoa(int(port)), "LEM_PROGRAM_HELPER_MODE="+o.mode)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +241,135 @@ func TestProgramDigestTellsProgramsApart(t *testing.T) {
 	}
 }
 
+// Review S2-1: the working directory is part of the program. The same
+// command started in two projects (`npm run dev`, `python manage.py
+// runserver 8000`) is two programs; in the same directory, one.
+func TestProgramDigestSeesTheWorkingDirectory(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	a := startProgramWith(t, "runserver", 0, helperOpts{dir: d1})
+	b := startProgramWith(t, "runserver", 0, helperOpts{dir: d2})
+	c := startProgramWith(t, "runserver", 0, helperOpts{dir: d1})
+	da, _, err := digestOf(t, a.port)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	db, _, err := digestOf(t, b.port)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	dc, _, err := digestOf(t, c.port)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if da == db {
+		t.Fatal("SECURE: the same command in another directory has the pinned program's digest")
+	}
+	if da != dc {
+		t.Fatal("the same command in the same directory is another program")
+	}
+}
+
+// Review S2-2: with SO_REUSEPORT the kernel spreads connections over every
+// listening socket on the port, so a second program bound beside the
+// pinned one makes the port's program one that cannot be told; the same
+// program alone, and a prefork master holding every socket (its worker,
+// another program, accepting on them), resolve.
+func TestProgramDigestReusePort(t *testing.T) {
+	a := startProgramWith(t, "app", 0, helperOpts{mode: "reuseport"})
+	da, _, err := digestOf(t, a.port)
+	if err != nil {
+		t.Fatalf("resolve alone: %v", err)
+	}
+	b := startProgramWith(t, "other", a.port, helperOpts{mode: "reuseport"})
+	if _, _, err := digestOf(t, a.port); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("SECURE: another program listening beside the pinned one: %v", err)
+	}
+	b.stop()
+	if d, _, err := digestOf(t, a.port); err != nil || d != da {
+		t.Fatalf("the co-listener gone: %v", err)
+	}
+	a.stop()
+
+	m := startProgramWith(t, "master", 0, helperOpts{mode: "prefork"})
+	tb, err := ReadTables("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rows := ListenerRows(tb, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), m.port)); len(rows) != 2 {
+		t.Fatalf("precondition: %d listening sockets, want 2", len(rows))
+	}
+	dm, _, err := digestOf(t, m.port)
+	if err != nil {
+		t.Fatalf("SECURE (availability): a prefork master holding every socket: %v", err)
+	}
+	// The worker accepts every connection: the program is still the
+	// master's (darwin: so_last_pid is not moved by an accept).
+	for i := 0; i < 5; i++ {
+		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", m.port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	if d, _, err := digestOf(t, m.port); err != nil || d != dm {
+		t.Fatalf("after the worker's accepts: %v (same digest %v)", err, d == dm)
+	}
+	if tb, _ := ReadTables("/proc"); tb.Darwin {
+		// What so_last_pid shows (the PR's darwin note): it follows the
+		// process that last waited on the socket, not its holder.
+		_, rows := ListenerRows(tb, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), m.port))
+		for _, r := range rows {
+			t.Logf("darwin: so_last_pid %d so_e_pid %d; the master is %d", r.PID, r.EPID, m.cmd.Process.Pid)
+		}
+	}
+}
+
+// Review S3-7: a darwin key carries its owner's start time, so a PID
+// reused after a wrap is another key; a PID whose start time cannot be read
+// never matches a cached resolve; a live process's key is stable.
+func TestSocketKeyDarwinStart(t *testing.T) {
+	tb := Tables{Darwin: true}
+	gone := []Socket{{PID: 1 << 30, UID: me, Port: 1}}
+	if SocketKey(tb, gone) == SocketKey(tb, gone) {
+		t.Fatal("SECURE: a darwin key without its process's start time matched itself")
+	}
+	if runtime.GOOS == "darwin" {
+		self := []Socket{{PID: int32(os.Getpid()), UID: me, Port: 1}}
+		if k := SocketKey(tb, self); k != SocketKey(tb, self) || !strings.Contains(k, "@") || strings.Contains(k, "@?") {
+			t.Fatalf("a live process's key %q", k)
+		}
+	}
+}
+
+// The identity read for this process: its executable's absolute path, its
+// working directory and its arguments, as the system has them.
+func TestProgramOfSelf(t *testing.T) {
+	var id identity
+	var err error
+	if runtime.GOOS == "darwin" {
+		id, err = pidProgram(int32(os.Getpid()), me)
+	} else {
+		id, err = readProcProgram(filepath.Join("/proc", strconv.Itoa(os.Getpid())))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := filepath.EvalSymlinks(selfExe())
+	gotExe, _ := filepath.EvalSymlinks(id.exe)
+	wd, _ := os.Getwd()
+	wd, _ = filepath.EvalSymlinks(wd)
+	gotWd, _ := filepath.EvalSymlinks(id.cwd)
+	if !filepath.IsAbs(id.exe) || gotExe != exe {
+		t.Errorf("exe %q, want %q", id.exe, exe)
+	}
+	if gotWd != wd {
+		t.Errorf("cwd %q, want %q", id.cwd, wd)
+	}
+	if want := strings.Join(os.Args, "\x00") + "\x00"; string(id.args) != want {
+		t.Errorf("args %q, want %q", id.args, want)
+	}
+}
+
 // A resolve that cannot tell is an error, never a digest: a socket no
 // process of the user holds, or rows of another user (fail closed).
 func TestProgramDigestFailsClosed(t *testing.T) {
@@ -174,6 +402,19 @@ func TestParseProcargs2(t *testing.T) {
 	exe, args, err := ParseProcargs2(build(2, "/usr/bin/python3", 6, "python3\x00-m\x00HOME=/x\x00"))
 	if err != nil || exe != "/usr/bin/python3" || string(args) != "python3\x00-m\x00" {
 		t.Fatalf("got %q %q %v", exe, args, err)
+	}
+	// Review S3-8: an empty argv[0] is an argument, not padding, and the
+	// environment after argc arguments is never read: "/x" and its NUL pad
+	// to 8 bytes, then argv[0] "" and argv[1] "a".
+	_, args, err = ParseProcargs2(build(2, "/x", 5, "\x00a\x00HOME=/x\x00SECRET=y\x00"))
+	if strings.Contains(string(args), "=") {
+		t.Fatalf("SECURE: the environment was read as arguments: %q", args)
+	}
+	if err != nil || string(args) != "\x00a\x00" {
+		t.Fatalf("an empty argv[0]: %q %v", args, err)
+	}
+	if _, args, err = ParseProcargs2(build(1, "/abcdefg", 0, "z\x00HOME=/x\x00")); err != nil || string(args) != "z\x00" {
+		t.Fatalf("a path that fills its 8 bytes: %q %v", args, err)
 	}
 	for name, b := range map[string][]byte{
 		"short":     {1, 0},
@@ -239,17 +480,59 @@ func TestRefusedMethods(t *testing.T) {
 	}
 }
 
+// Review S3-13: a method-override header (any spelling of its name) that
+// names CONNECT, TRACE or TRACK (any case) is refused before anything is
+// dialled, as the method itself is; any other override value passes
+// untouched.
+func TestRefusedMethodOverrides(t *testing.T) {
+	var hits atomic.Int32
+	var seen atomic.Value
+	u, _ := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		seen.Store(r.Header.Get("X-HTTP-Method-Override"))
+	})
+	for _, h := range [][2]string{
+		{"X-HTTP-Method-Override", "CONNECT"}, {"x-http-method", "trace"}, {"X-Method-Override", "Track"},
+		{"X_Http_Method_Override", "TRACE"}, {"X-HTTP-Method-Override", "PUT, connect"},
+	} {
+		req, _ := http.NewRequest("POST", "http://ignored.example/", nil)
+		req.Header[h[0]] = []string{h[1]}
+		if _, err := u.RoundTrip(req); resource.CodeOf(err) != resource.ErrInvalidArgument {
+			t.Fatalf("SECURE: %s: %s: %v", h[0], h[1], err)
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("SECURE: %d refused overrides reached the app", n)
+	}
+	req, _ := http.NewRequest("POST", "http://ignored.example/", nil)
+	req.Header.Set("X-HTTP-Method-Override", "DELETE")
+	resp, err := u.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("an ordinary override: %v", err)
+	}
+	_ = resp.Body.Close()
+	if hits.Load() != 1 || seen.Load() != "DELETE" {
+		t.Fatalf("an ordinary override did not reach the app untouched: %v", seen.Load())
+	}
+}
+
+// lemHeader reports a header name the Lem- rule covers, in any case and
+// with "_" for "-".
+func lemHeader(k string) bool {
+	return strings.HasPrefix(strings.ReplaceAll(strings.ToLower(k), "_", "-"), "lem-")
+}
+
 // ADR-0013 §6.3: no request header starting Lem- (any case) reaches the
 // app, so nothing a browser sends can pass for an engine's word on who the
 // user is; and the engine adds none naming the guest.
 func TestLemHeadersStripped(t *testing.T) {
 	in := http.Header{}
-	for _, k := range []string{"Lem-User", "lem-sub", "LEM-GUEST", "Lem-", "X-App"} {
+	for _, k := range []string{"Lem-User", "lem-sub", "LEM-GUEST", "Lem-", "Lem_Guest", "LeM_gUeSt-x", "X-App"} {
 		in[k] = []string{"v"}
 	}
 	out := FilterRequestHeaders(in, netip.MustParseAddr("203.0.113.7"))
 	for k := range out {
-		if strings.HasPrefix(strings.ToLower(k), "lem-") {
+		if lemHeader(k) {
 			t.Fatalf("SECURE: %s reached the app", k)
 		}
 	}
@@ -260,7 +543,7 @@ func TestLemHeadersStripped(t *testing.T) {
 	u, _ := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone() })
 	get(t, u, "/", in)
 	for k := range <-got {
-		if strings.HasPrefix(strings.ToLower(k), "lem-") {
+		if lemHeader(k) {
 			t.Fatalf("SECURE: %s reached the app end to end", k)
 		}
 	}

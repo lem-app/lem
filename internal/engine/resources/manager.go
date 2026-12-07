@@ -178,13 +178,15 @@ type Manager struct {
 
 	// Sharing apps (appshare.go). appWho is each app's connections that
 	// have had a stream admitted (presence), under attMu. held is each held
-	// grant's app, under pinMu. progs is each app's last program resolve,
+	// grant's app, and checked each app's last program check at a guest's
+	// stream open, under pinMu. progs is each app's last program resolve,
 	// under resolveMu, which also orders the resolves.
 	appWho    map[string]map[lease]appUse
 	pinMu     sync.Mutex
 	held      map[string]string
+	checked   map[string]time.Time
 	resolveMu sync.Mutex
-	progs     map[string]progEntry
+	progs     map[string][]progEntry
 
 	hooks hooks
 }
@@ -207,9 +209,11 @@ type hooks struct {
 	// resolveProgram replaces loopback.ProgramDigest (tests count the
 	// scans, or make one fail).
 	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)
-	onePool        bool // every principal's requests share one pool per app (the control removed)
-	noProgramPin   bool // guests are never checked against the program pin (the control removed)
-	noRevokeClose  bool // a revoked share's open guest streams are left to the verifier (the control removed)
+	onePool        bool   // every principal's requests share one pool per app (the control removed)
+	noProgramPin   bool   // guests are never checked against the program pin (the control removed)
+	noRevokeClose  bool   // a revoked share's open guest streams are left to the verifier (the control removed)
+	everyCheck     bool   // every guest stream open checks the program (the rate limit removed)
+	onTables       func() // at each read of the tables for a program check (tests count them)
 }
 
 // closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
@@ -283,7 +287,8 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		trans:      map[transKey]*http.Transport{},
 		appWho:     map[string]map[lease]appUse{},
 		held:       map[string]string{},
-		progs:      map[string]progEntry{},
+		checked:    map[string]time.Time{},
+		progs:      map[string][]progEntry{},
 		gone:       map[string]bool{},
 		seenOpens:  map[string]bool{},
 		copies:     map[string]*copyWatch{},
