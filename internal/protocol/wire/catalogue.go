@@ -280,11 +280,11 @@ func Catalogue() []byte {
 	w("| 1 stdout, 2 stderr | engine→frame | the attach client's output |\n")
 	w("| 4 resize | frame→engine | cols u16, rows u16 (clamped to 2..1000) |\n")
 	w("| 5 scroll | frame→engine | lines i16: > 0 back into the pane's history (tmux copy mode), < 0 forward, 0 the live screen; a pane in its alternate screen gets Up or Down keys |\n")
-	w(fmt.Sprintf("| 6 history | frame→engine | exactly %d bytes: op u8 (1 open, 2 page, 3 close), snap u32, from u32, lines u16 (1..%d; 0 for close) |\n",
-		HistoryRequestLen, MaxHistoryPage))
-	w(fmt.Sprintf("| 6 history | engine→frame | op u8, snap u32, total u32, from u32, count u16, flags u8 (1 alternate screen, 2 unavailable, 4 gone, 8 cut), then count lines ended by `\\n`; at most %s in all |\n",
-		size(MaxHistoryAnswer)))
-	w(fmt.Sprintf("| 7 size | engine→frame | view streams only: exactly %d bytes, cols u16, rows u16 (each 2..1000): the window's new size |\n\n", SizeLen))
+	w("| 6 history | frame→engine | exactly %d bytes: op u8 (1 open, 2 page, 3 close), snap u32, from u32, lines u16 (1..%d; 0 for close) |\n",
+		HistoryRequestLen, MaxHistoryPage)
+	w("| 6 history | engine→frame | op u8, snap u32, total u32, from u32, count u16, flags u8 (1 alternate screen, 2 unavailable, 4 gone, 8 cut), then count lines ended by `\\n`; at most %s in all |\n",
+		size(MaxHistoryAnswer))
+	w("| 7 size | engine→frame | view streams only: exactly %d bytes, cols u16, rows u16 (each 2..1000): the window's new size |\n\n", SizeLen)
 	w("Tag 6 is the history view's: open takes a snapshot of the active pane's history and screen\n")
 	w("(`capture-pane -p -e -J`), page reads it a page at a time from the newest line back (from counts\n")
 	w("the lines already read), close drops it. The text is SGR and characters only, and each answer\n")
