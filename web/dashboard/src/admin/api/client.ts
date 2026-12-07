@@ -17,9 +17,9 @@
 // only, relative to this origin, and every request carries the access
 // token as `Lem-Admin: <token>` (lib/token.ts), which the front door
 // requires of the API; a 401 `token` answer forgets it and brings back the
-// prompt. An email may
-// go in a request's query string (the Users list's email search); it never
-// goes in the page's own address.
+// prompt. An email may go in a request's query string (the Users list's
+// email search, the Machines list's search); it never goes in the page's
+// own address.
 
 import type {
   Audit,

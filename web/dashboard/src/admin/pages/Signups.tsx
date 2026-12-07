@@ -15,7 +15,9 @@
 
 // Sign-ups (docs/design/admin.md §3.7): the mode, the providers, the
 // allowlist (an email entry's address hidden until Show email, one audited
-// read per entry), refused sign-ups, and users no entry admits.
+// read per entry), refused sign-ups, and users no entry admits. A bound
+// entry's user shows with their email; the entry's own address (an invited
+// person's, perhaps never a user) only on Show email.
 
 import { EyeIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
@@ -24,12 +26,21 @@ import { Badge } from '@/components/ui/card';
 import type { Signups } from '../api/types';
 import { AdminCommandInline } from '../components/Command';
 import { DataTable, type Column } from '../components/DataTable';
-import { CopyButton, Id, KeyValues, Num, PageTop, Section, StatusBadge, Time } from '../components/bits';
+import {
+  CopyButton,
+  Id,
+  KeyValues,
+  Num,
+  PageTop,
+  Section,
+  StatusBadge,
+  Time,
+  UserRef,
+} from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
 import { describeError } from '../api/client';
 import { count, plural } from '../lib/format';
 import { useApi, useResource } from '../lib/resource';
-import { userPath } from '../router';
 
 type Entry = Signups['entries'][number];
 
@@ -92,7 +103,7 @@ function entryColumns(now: number): Column<Entry>[] {
           <Badge variant="warning">Not signed in yet</Badge>
         ) : (
           <span className="inline-flex items-center gap-2">
-            <Id id={e.user_id} href={userPath(e.user_id)} />
+            <UserRef id={e.user_id} email={e.user_email} />
             {e.user_status !== '' && <StatusBadge status={e.user_status} />}
           </span>
         ),
@@ -201,7 +212,7 @@ export function SignupsPage() {
                   {
                     key: 'id',
                     header: 'User',
-                    cell: (u) => <Id id={u.user_id} href={userPath(u.user_id)} />,
+                    cell: (u) => <UserRef id={u.user_id} email={u.user_email} />,
                   },
                   { key: 'provider', header: 'Provider', cell: (u) => u.provider },
                   { key: 'status', header: 'Status', cell: (u) => <StatusBadge status={u.status} /> },

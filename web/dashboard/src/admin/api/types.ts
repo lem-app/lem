@@ -18,6 +18,11 @@
 // Times are Unix milliseconds UTC; sizes are bytes; null means unknown or
 // never. Every response carries now_ms, the server's clock, which relative
 // times are computed from.
+//
+// Beside every user id is that user's email, and beside every machine id
+// that machine's name (the operator's decisions of 2026-12-06), in a field
+// named for the id: owner_email beside owner_user_id, machine_name beside
+// machine_id. "" when the user or machine is gone, or the id is "".
 
 export type Ms = number;
 
@@ -110,8 +115,7 @@ export type UserStatus = 'active' | 'disabled';
 
 export interface UserRow {
   id: string;
-  /** The user's email ("" when the provider sent none): the one list that
-   * carries an email, by the operator's decision of 2026-12-06. */
+  /** The user's email ("" when the provider sent none). */
   email: string;
   provider: string; // the issuer's slug, or its URL when no longer configured
   status: UserStatus;
@@ -129,8 +133,11 @@ export interface AuditEvent {
   at_ms: Ms;
   type: string;
   actor_user_id: string;
+  actor_email: string;
   tenant_id: string;
   machine_id: string;
+  /** The machine's name now. */
+  machine_name: string;
   enrollment_id: string;
   session_sid: string;
   kid: string;
@@ -138,7 +145,8 @@ export interface AuditEvent {
   /** In lists: the network (/24 or /48). On a user's or machine's page: the address. */
   client: string;
   reason: string;
-  /** Only on a user's or machine's page; "" in the audit log. */
+  /** The machine's name at the event: only on a user's or machine's page;
+   * "" in the audit log. */
   alias: string;
   previous_alias: string;
 }
@@ -222,7 +230,10 @@ export type MachineStatus = 'active' | 'revoked';
 
 export interface MachineRow {
   id: string;
+  /** Its owner's name for it (the alias). */
+  name: string;
   owner_user_id: string;
+  owner_email: string;
   status: MachineStatus;
   online: boolean;
   engine_version: string;
@@ -241,7 +252,6 @@ export interface Machines extends Paged<MachineRow> {
 export interface MachineDetail {
   now_ms: Ms;
   machine: MachineRow & {
-    alias: string;
     tenant_id: string;
     policy_epoch: number;
     fingerprint: string;
@@ -278,8 +288,11 @@ export interface EnrollmentRow {
   consumed_ms: Ms | null;
   last_poll_ms: Ms | null;
   approver_user_id: string;
+  approver_email: string;
   machine_id: string; // the machine it became, "" until confirmed
+  machine_name: string;
   replaces_machine_id: string;
+  replaces_machine_name: string;
 }
 
 export interface Enrollments extends Paged<EnrollmentRow> {
@@ -304,6 +317,9 @@ export interface Signups {
     kind: 'email' | 'subject';
     subject: string; // "" for an email entry not yet bound
     user_id: string; // "" when not bound
+    /** The bound user's email, never the entry's own (that is shown on
+     * asking, signupEmail). */
+    user_email: string;
     user_status: UserStatus | '';
     created_ms: Ms;
     bound_ms: Ms | null;
@@ -316,7 +332,13 @@ export interface Signups {
     in_7d: number;
     kept_max: number;
   };
-  without_entry: { user_id: string; provider: string; status: UserStatus; created_ms: Ms }[];
+  without_entry: {
+    user_id: string;
+    user_email: string;
+    provider: string;
+    status: UserStatus;
+    created_ms: Ms;
+  }[];
 }
 
 export interface Relay {
@@ -331,7 +353,14 @@ export interface Relay {
   totals: { month: string; bytes: number; users: number }[];
   /** share: bytes over the user's own allowance, 0..n (1 = 100%); 0 when
    * unlimited. allowance_bytes: the user's own, -1 = unlimited. */
-  users: { user_id: string; bytes: number; share: number; allowance_bytes: number; overridden: boolean }[];
+  users: {
+    user_id: string;
+    user_email: string;
+    bytes: number;
+    share: number;
+    allowance_bytes: number;
+    overridden: boolean;
+  }[];
   users_truncated: boolean;
   meter: Meter & { streams: { boot: string; seq: number; seen_ms: Ms }[] };
   live: { connections: number; relay_only: number };
@@ -345,8 +374,10 @@ export interface ReportRow {
   reason: string;
   /** "" for an anonymous visitor. */
   reporter_user_id: string;
+  reporter_email: string;
   /** "" when absent. */
   subject_user_id: string;
+  subject_email: string;
   /** "" when absent. */
   subject_grant_id: string;
   text_bytes: number;

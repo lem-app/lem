@@ -18,10 +18,10 @@
 
 import type { ReactNode } from 'react';
 import type { AuditEvent } from '../api/types';
-import { withQuery, machinePath, userPath, BASE } from '../router';
+import { withQuery, BASE } from '../router';
 import { utcShort } from '../lib/format';
 import { DataTable, type Column } from './DataTable';
-import { Id, Link } from './bits';
+import { Id, Link, MachineRef, UserRef } from './bits';
 
 /** The event's other fields, as "key value" pairs, in a fixed order. */
 export function eventDetail(e: AuditEvent): string[] {
@@ -61,16 +61,12 @@ function eventColumns(): Column<AuditEvent>[] {
     {
       key: 'user',
       header: 'User',
-      cell: (e) => (
-        <Id id={e.actor_user_id} href={e.actor_user_id === '' ? undefined : userPath(e.actor_user_id)} />
-      ),
+      cell: (e) => <UserRef id={e.actor_user_id} email={e.actor_email} />,
     },
     {
       key: 'machine',
       header: 'Machine',
-      cell: (e) => (
-        <Id id={e.machine_id} href={e.machine_id === '' ? undefined : machinePath(e.machine_id)} />
-      ),
+      cell: (e) => <MachineRef id={e.machine_id} name={e.machine_name} />,
     },
     {
       key: 'enrollment',
