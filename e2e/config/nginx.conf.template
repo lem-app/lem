@@ -12,6 +12,19 @@ map $http_upgrade $connection_upgrade {
     ''      close;
 }
 
+# The harness's witness of what reached the dashboard's host
+# (frame-site.spec.ts): whether the session cookie came with a request,
+# never its value; readable with credentials by the lane's frame origins
+# only. Not in the deployment's nginx.
+map $http_cookie $e2e_session_seen {
+    "~(^|;)\s*__Host-lem_session=" "yes";
+    default "no";
+}
+map $http_origin $e2e_frame_origin {
+    "~^https://[ar][a-z2-7]{20}\.(lemhost\.test|u\.lem\.test)$" $http_origin;
+    default "";
+}
+
 server {
     listen 443 ssl;
     # The resource origins in both layouts: *.lemhost.test, cross-site with the
@@ -33,6 +46,15 @@ server {
         proxy_pass         http://${NET}.11:8082;
         proxy_set_header Host      $host;
         proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location = /__e2e/session-seen {
+        if ($host != app.lem.test) { return 404; }
+        add_header Access-Control-Allow-Origin $e2e_frame_origin always;
+        add_header Access-Control-Allow-Credentials true always;
+        add_header Cache-Control no-store always;
+        default_type text/plain;
+        return 200 $e2e_session_seen;
     }
 
     location / {

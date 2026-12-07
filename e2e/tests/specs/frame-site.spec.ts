@@ -253,26 +253,27 @@ test(`[secure] (${LAYOUT}): the dashboard's session cookie never reaches a frame
 
 test(`[secure] (${LAYOUT}): app script's request to the dashboard ${CROSS_SITE ? 'carries no' : 'carries the'} session cookie`, async ({ page, context }) => {
   test.setTimeout(180_000);
-  const reqs = recordRequests(context);
   await signIn(page);
+  expect(await sessionCookie(context), 'precondition: a session').not.toBe('');
+  // The witness: the harness's edge answers /__e2e/session-seen on D's host
+  // with whether the session cookie reached it (e2e/config/nginx.conf.template).
+  // What Playwright reports for a worker-controlled frame's request leaves
+  // its cookies out (measured), so the server side is what is read.
+  const seen = (p: Page | Frame) =>
+    p.evaluate(async (u) => (await fetch(u, { credentials: 'include', cache: 'no-store' })).text(), `${D}/__e2e/session-seen`);
+  expect(await seen(page), "precondition: the witness sees the dashboard's own request's cookie").toBe('yes');
   const app = await connectApp(page, await machineId(page, 'a'));
   const f = await contentFrame(page, app);
   // Credentialed, from the app's own frame (the worker leaves another
-  // origin's requests to the browser). The response is opaque to the app;
-  // what matters is what the browser sent.
-  const target = `${D}/v1/me?frame-site=${Date.now()}`;
-  await f.evaluate(async (u) => {
-    await fetch(u, { credentials: 'include', mode: 'no-cors' }).catch(() => undefined);
-  }, target);
-  await expect.poll(() => reqs.some((r) => r.url() === target)).toBe(true);
-  const sent = await cookieOf(reqs.find((r) => r.url() === target) as Request);
+  // origin's requests to the browser).
+  const got = await seen(f);
   if (CROSS_SITE) {
-    expect(sent, `${SECURE} app script's request to the dashboard carried the session`).not.toContain(SESSION);
+    expect(got, `${SECURE} app script's request to the dashboard carried the session`).toBe('no');
   } else {
     // ADR-0003 §8.1's same-site residual: the Lax cookie goes with a
     // same-site request, and the control plane's Sec-Fetch-Site rule is what
     // refuses it (internal/cp/server, browserChecks).
-    expect(sent, 'same-site: the Lax session cookie goes with the request').toContain(SESSION);
+    expect(got, 'same-site: the Lax session cookie goes with the request').toBe('yes');
   }
 });
 
