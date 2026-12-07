@@ -1180,7 +1180,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	}
 	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
-		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections}
+		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections, engine: a}
 	h.mu.Lock()
 	h.conns[issued.CID] = c
 	h.mu.Unlock()

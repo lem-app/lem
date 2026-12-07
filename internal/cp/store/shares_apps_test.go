@@ -323,13 +323,18 @@ func TestShareHeld(t *testing.T) {
 		t.Fatalf("another value: %v", err)
 	}
 	// The owner's repin: not the grantee's, not on a terminal share.
-	if _, err := w.db.Repinned(ctx, a.ID, bob, w.now, store.From{}); !errors.Is(err, store.ErrNotFound) {
+	if _, err := w.db.Repinned(ctx, a.ID, bob, w.now, store.From{}, true); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("SECURE: the grantee repins: %v", err)
 	}
-	if _, err := w.db.Repinned(ctx, term.ID, owner, w.now, store.From{}); !errors.Is(err, store.ErrConflict) {
+	if _, err := w.db.Repinned(ctx, term.ID, owner, w.now, store.From{}, true); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("a terminal share repinned: %v", err)
 	}
-	rp, err := w.db.Repinned(ctx, a.ID, owner, w.now, store.From{SessionSID: "sid-1"})
+	// Held again since the repin was sent: recorded, held kept.
+	if kept, err := w.db.Repinned(ctx, a.ID, owner, w.now, store.From{}, false); err != nil ||
+		kept.Held != store.HeldListenerChanged {
+		t.Fatalf("SECURE: a repin cleared a hold the engine reported after it: %+v %v", kept, err)
+	}
+	rp, err := w.db.Repinned(ctx, a.ID, owner, w.now, store.From{SessionSID: "sid-1"}, true)
 	if err != nil || rp.Held != "" || rp.State != store.ShareActive {
 		t.Fatalf("repinned %+v %v", rp, err)
 	}

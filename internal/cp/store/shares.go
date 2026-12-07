@@ -1135,11 +1135,13 @@ func (d *DB) SetShareHeld(ctx context.Context, machineID, id, held string) (bool
 
 // Repinned records the owner's Continue sharing of an active app share
 // once its engine pinned the program that serves the port now (ADR-0013
-// §5.2, share.grant with repin): held is cleared at once, without waiting
-// for the engine's next snapshot, and share.updated recorded with the
-// reason "repin" and the owner as actor. ErrNotFound for anyone but the
-// owner; ErrConflict unless the share is an active app share.
-func (d *DB) Repinned(ctx context.Context, id, owner string, now time.Time, from From) (Share, error) {
+// §5.2, share.grant with repin): with clearHeld, held is cleared at once,
+// without waiting for the engine's next snapshot (the caller passes false
+// when a snapshot reported it held since the repin was sent, and the
+// engine's word stands); share.updated is recorded with the reason
+// "repin" and the owner as actor either way. ErrNotFound for anyone but
+// the owner; ErrConflict unless the share is an active app share.
+func (d *DB) Repinned(ctx context.Context, id, owner string, now time.Time, from From, clearHeld bool) (Share, error) {
 	var out Share
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		s, err := shareByID(ctx, tx, id)
@@ -1152,8 +1154,8 @@ func (d *DB) Repinned(ctx context.Context, id, owner string, now time.Time, from
 		if s.State != ShareActive || s.ResourceKind != KindApp {
 			return ErrConflict
 		}
-		out, err = scanShare(tx.QueryRowContext(ctx, `UPDATE shares SET held = NULL WHERE id = ? AND state = 'active'
-			RETURNING `+shareCols, s.ID))
+		out, err = scanShare(tx.QueryRowContext(ctx, `UPDATE shares SET held = CASE WHEN ? THEN NULL ELSE held END
+			WHERE id = ? AND state = 'active' RETURNING `+shareCols, clearHeld, s.ID))
 		if errors.Is(err, ErrNotFound) {
 			return ErrConflict
 		}

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -99,6 +100,37 @@ func (h *Hub) SessionAsSeen(f func(error)) {
 // is minted and before the connection is recorded, where a revocation of
 // the share could land.
 func (h *Hub) GuestMinted(f func()) { h.guestMinted.Store(&f) }
+
+// SendGrantSkippingChecks sends s's share.grant to its machine's engine
+// session as a confirm does (the owner p's operation permit), with none of
+// grantShare's checks of the session: what is left to keep an app's grant
+// from a session below 4 is sendGrant's encoding.
+func (h *Hub) SendGrantSkippingChecks(ctx context.Context, p auth.Principal, s store.Share) error {
+	a := h.engine(s.MachineID)
+	if a == nil {
+		return errOffline
+	}
+	t, err := h.az.Authorize(ctx, p, authz.MachineOperate, authz.Machine(s.MachineID))
+	if err != nil {
+		return err
+	}
+	grantee, err := h.db.UserByID(ctx, s.GranteeUserID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, err = h.sendGrant(ctx, a, p, t, s, grantDocument(s, grantee, h.now().Add(time.Hour), false), nil)
+	return err
+}
+
+// GuestStillAllowed is guestStillAllowed for a guest connection of user
+// under shareID to resource, by a session last authenticated at lastAuth:
+// what a lease extension asks.
+func (h *Hub) GuestStillAllowed(ctx context.Context, shareID, user, owner, machineID, resource string, lastAuth time.Time) bool {
+	c := &conn{shareID: shareID, userID: user, ownerID: owner, machineID: machineID, resource: resource}
+	return h.guestStillAllowed(ctx, c, store.Session{LastAuthAt: lastAuth}, h.now())
+}
 
 // EncodeGrantAt is the share.grant the control plane builds for a share of
 // kind on resource in role (repin or not), encoded for a session at proto

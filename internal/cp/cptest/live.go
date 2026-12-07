@@ -240,6 +240,8 @@ type Machine struct {
 	Proto []int
 	// Proto chosen by the last Connect's hello_ack.
 	Negotiated int
+	// Degraded is the hello's degraded ("": none).
+	Degraded string
 }
 
 // Sharing makes m an engine that speaks sharing's control version.
@@ -337,7 +339,7 @@ func (m *Machine) Hello() *wire.Hello {
 		proto = []int{wire.Version}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
-		StateID: m.StateID, InventorySeq: 0, Capabilities: []wire.Capability{}}
+		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
 }
 
 // Connect runs the whole handshake in the engine's order: auth.response,

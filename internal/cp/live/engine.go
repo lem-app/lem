@@ -92,6 +92,10 @@ type engineSession struct {
 	// never changed): sharing's messages go only to a session at
 	// wire.VersionSharing.
 	proto int
+	// degraded: the engine's hello said its state was lost or is newer
+	// than it reads (set before attach, never changed). Its inventory
+	// says nothing of what was deleted.
+	degraded bool
 
 	mu       sync.Mutex
 	isRouted bool // hello_ack sent: the CP may route to it (engine notes M.1)
@@ -351,6 +355,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
 	p.proto.Store(int32(proto)) // from here on, both ends speak proto
 	a.proto = proto
+	a.degraded = hello.Degraded != ""
 	p.keepalive = true // authenticated: its pings keep it open from now on
 	if f := h.beforeAttach.Load(); f != nil {
 		(*f)()

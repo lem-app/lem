@@ -202,6 +202,12 @@ type Hub struct {
 	confirming map[string]confirmHold
 	// granting is the shares a confirm is in flight for (beginConfirm).
 	granting map[string]bool
+	// heldMu orders reconciliation's record of an app share's held with a
+	// repin's clear of it; heldSeen counts, per share, the fresh snapshots
+	// that reported its grant held (repinShare: an engine that held it
+	// again after the repin was sent has the last word).
+	heldMu   sync.Mutex
+	heldSeen map[string]uint64
 	// presence is each online machine's attached_by, as its engine last
 	// reported it (version 2 sessions only).
 	presence map[string][]wire.Attachment
@@ -243,6 +249,9 @@ type conn struct {
 	// A guest connection's share, the share's owner and resource (ADR-0010
 	// §6.4); "" on the owner's own connections.
 	shareID, ownerID, resource string
+	// engine is the engine session a guest connection's permit was minted
+	// for: open sends it to no other (guestRoutable).
+	engine *engineSession
 	// guestLimit is the owner's GuestConnections limit at mint (open
 	// checks it again).
 	guestLimit            int64
@@ -306,6 +315,7 @@ func New(o Options) *Hub {
 		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh, sessionAs: o.SessionPrincipal,
 		inviteFails:      ratelimit.New(InvitationFailures, InvitationFailureWindow),
 		confirming:       map[string]confirmHold{},
+		heldSeen:         map[string]uint64{},
 		granting:         map[string]bool{},
 		presence:         map[string][]wire.Attachment{},
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),

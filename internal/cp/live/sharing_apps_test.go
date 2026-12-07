@@ -61,6 +61,16 @@ func appSetup(t *testing.T, proto int, appsOff bool, opts ...func(*cptest.Setup)
 	_, _, w.aliceID = w.alice.Me()
 	_, _, w.bobID = w.bob.Me()
 	w.m = cptest.EnrollMachine(t, w.alice, h.NewEngine("192.0.2.10"))
+	w.apps = []wire.InventoryItem{cptest.App(app1, 5173), cptest.App(app2, 8080)}
+	w.connect(proto)
+	w.snap()
+	return w
+}
+
+// connect connects the machine's engine speaking control versions up to
+// proto; no snapshot is sent.
+func (w *sworld) connect(proto int) {
+	w.t.Helper()
 	switch proto {
 	case wire.VersionSharing:
 		w.m.Sharing()
@@ -69,15 +79,20 @@ func appSetup(t *testing.T, proto int, appsOff bool, opts ...func(*cptest.Setup)
 	case wire.VersionAppSharing:
 		w.m.AppSharing()
 	default:
-		t.Fatalf("proto %d", proto)
+		w.t.Fatalf("proto %d", proto)
 	}
-	w.apps = []wire.InventoryItem{cptest.App(app1, 5173), cptest.App(app2, 8080)}
-	w.ctl = w.m.Connect(t, h)
+	w.ctl = w.m.Connect(w.t, w.h)
 	if w.m.Negotiated != proto {
-		t.Fatalf("negotiated %d, want %d", w.m.Negotiated, proto)
+		w.t.Fatalf("negotiated %d, want %d", w.m.Negotiated, proto)
 	}
-	w.snap()
-	return w
+}
+
+// reconnect takes the machine offline and connects it again at proto (a
+// downgrade, when below the last), with no snapshot yet.
+func (w *sworld) reconnect(proto int) {
+	w.t.Helper()
+	w.offline()
+	w.connect(proto)
 }
 
 // plantApp makes an active Can use share of app for Bob in the store
@@ -284,6 +299,11 @@ func TestAppsOffIsNotFound(t *testing.T) {
 	}
 	s := w.plantApp(app1, true)
 	w.snap(grantOf(s))
+	// A lease extension (and the re-read after a guest connection is
+	// recorded) refuses an app guest here, even under an active share.
+	if w.h.Core.Hub.GuestStillAllowed(t.Context(), s.ID, w.bobID, w.aliceID, w.m.ID, app1, w.h.Clock.Now()) {
+		t.Fatalf("SECURE: an app guest's lease extended where apps are not shared")
+	}
 	for name, r := range map[string]*cptest.Response{
 		"confirm": w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/confirm", w.terms(s.ID)),
 		"repin":   w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/repin", nil),
@@ -414,6 +434,9 @@ func TestAppGuestConnection(t *testing.T) {
 	s := w.give(w.bob, app1, use)
 	ts := w.give(w.bob, trm, "terminal.viewer")
 	w.snap(item(s), item(ts))
+	if !w.h.Core.Hub.GuestStillAllowed(t.Context(), s.ID, w.bobID, w.aliceID, w.m.ID, app1, w.h.Clock.Now()) {
+		t.Fatalf("Bob's lease under an active app share")
+	}
 	ghost := w.bob.GuestConnection(noShare, w.m.ID, app1, "auto")
 	for name, r := range map[string]*cptest.Response{
 		"a terminal share on the app":  w.bob.GuestConnection(ts.ID, w.m.ID, app1, "auto"),

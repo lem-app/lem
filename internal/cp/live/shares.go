@@ -187,7 +187,13 @@ func (h *Hub) revokeGrants(machineID string, ids []string) {
 }
 
 // sendPendingGrantRevocations sends a's machine's revoke_pending grants on
-// a before it is routable (authenticate, ahead of attach).
+// a before it is routable (authenticate, ahead of attach). On a session
+// below sharing apps' version it revokes too every active app share's
+// grant of the machine (ADR-0013 §3 F1): such an engine must hold none, and
+// they go before anything is routed or extended, not at the first
+// snapshot's reconciliation, which ends those shares; and by the control
+// plane's IDs, so that a grant the engine holds without listing it is
+// tombstoned too.
 func (h *Hub) sendPendingGrantRevocations(ctx context.Context, a *engineSession) {
 	if !h.sharing() || !a.sharing() {
 		return
@@ -197,7 +203,19 @@ func (h *Hub) sendPendingGrantRevocations(ctx context.Context, a *engineSession)
 		slog.Error("cp: shares pending revocation", "machine", a.machineID, "err", err)
 		return
 	}
-	h.sendGrantRevoke(a, shareIDs(ss))
+	ids := shareIDs(ss)
+	if !a.appSharing() {
+		active, err := h.db.ActiveSharesForMachine(ctx, a.machineID)
+		if err != nil {
+			slog.Error("cp: shares pending revocation", "machine", a.machineID, "err", err)
+		}
+		for _, s := range active {
+			if s.ResourceKind == store.KindApp {
+				ids = append(ids, s.ID)
+			}
+		}
+	}
+	h.sendGrantRevoke(a, ids)
 }
 
 func shareIDs(ss []store.Share) []string {
@@ -218,6 +236,11 @@ func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 	}
 	ended := map[string]bool{}
 	byMachine := map[string][]string{}
+	h.heldMu.Lock()
+	for _, s := range ss {
+		delete(h.heldSeen, s.ID)
+	}
+	h.heldMu.Unlock()
 	for _, s := range ss {
 		ended[s.ID] = true
 		if s.RevokePending {
@@ -335,14 +358,19 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 				// shown on the share, never acted on here (the engine
 				// refuses the guests itself).
 				held := ""
+				h.heldMu.Lock()
 				if g.Held == wire.HeldListenerChanged {
 					held = store.HeldListenerChanged
+					h.heldSeen[s.ID]++
 				}
-				if held != s.Held {
+				if held != s.Held || held != "" {
+					// Written whenever held is reported: a repin's clear
+					// may have landed since s was read (repinShare).
 					if _, err := h.db.SetShareHeld(ctx, a.machineID, s.ID, held); err != nil {
 						slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
 					}
 				}
+				h.heldMu.Unlock()
 			}
 			continue
 		}
@@ -359,7 +387,9 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 	}
 	// lost end lost_on_machine; resourceGone, resource_gone: an app the
 	// engine lists no more (deleted: its grant went with it, ADR-0013
-	// §5.1). A terminal's share ends lost_on_machine as before.
+	// §5.1). A terminal's share ends lost_on_machine as before, and so does
+	// any share of a degraded engine's (state lost, or newer than it
+	// reads): its empty inventory says nothing of what was deleted.
 	var lost, resourceGone []string
 	for _, s := range active {
 		if !apps && s.ResourceKind == store.KindApp {
@@ -374,7 +404,7 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 			// share expired, and the sweep ends it so.
 			continue
 		}
-		if s.ResourceKind == store.KindApp && !listedResources[s.ResourceID] {
+		if s.ResourceKind == store.KindApp && !a.degraded && !listedResources[s.ResourceID] {
 			resourceGone = append(resourceGone, s.ID)
 			continue
 		}
@@ -682,6 +712,9 @@ func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	if !a.appSharing() {
 		return store.Share{}, errEngineOutdated
 	}
+	h.heldMu.Lock()
+	seen := h.heldSeen[cur.ID]
+	h.heldMu.Unlock()
 	res, err := h.sendGrant(ctx, a, p, t, cur, grantDocument(cur, grantee, *cur.NotAfter, true), nil)
 	if err != nil {
 		return store.Share{}, err
@@ -693,10 +726,20 @@ func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		}
 		return store.Share{}, &grantRefused{code: code}
 	}
-	// The engine pinned: recorded whether or not the request is still there.
+	// The engine pinned: recorded whether or not the request is still
+	// there. held is cleared unless a snapshot reported it held since the
+	// repin was sent: the engine may have held it again after applying the
+	// repin, and its word stands until its next snapshot (fail closed: the
+	// guests stay refused, and the owner may continue sharing again).
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activateTimeout)
 	defer cancel()
-	return h.db.Repinned(rctx, cur.ID, p.User.ID, h.now(), from)
+	h.heldMu.Lock()
+	defer h.heldMu.Unlock()
+	clearHeld := h.heldSeen[cur.ID] == seen
+	if clearHeld {
+		delete(h.heldSeen, cur.ID)
+	}
+	return h.db.Repinned(rctx, cur.ID, p.User.ID, h.now(), from, clearHeld)
 }
 
 // guestConnections counts the guest connections to one resource that
