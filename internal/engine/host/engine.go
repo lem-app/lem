@@ -89,6 +89,11 @@ type hooks struct {
 	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
 	noViewFilter                bool                       // a view stream without layer 3 (S-06: each layer alone)
 	beforeServe                 func()                     // between a session's handshake and its serving
+
+	// guestBudget overrides a guest budget of kind "engine", "app" or
+	// "person"; noGuestBudgets gives guests none (the control removed).
+	guestBudget    func(kind string) *session.Budget
+	noGuestBudgets bool
 }
 
 // Engine is one running engine.
@@ -109,6 +114,7 @@ type Engine struct {
 	opsCtx    context.Context
 	opSlots   chan struct{}   // bounds operation goroutines
 	streams   *session.Budget // every app connection's streams together (ADR-0004 §6.5)
+	guests    *session.Budget // every guest app connection's streams together (ADR-0013 §6.4)
 
 	resMu     sync.Mutex
 	resources map[string]*resourceEntry // each connected resource's connections together
@@ -183,6 +189,7 @@ func New(cfg Config) (*Engine, error) {
 		enr:       *e,
 		conns:     map[string]*hostConn{},
 		streams:   engineBudget(cfg),
+		guests:    guestBudget(cfg, "engine"),
 		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
 	}, nil
@@ -247,6 +254,11 @@ func (a *Engine) Run(ctx context.Context) error {
 // hello_ack; false before the first one. The resource side reads it for
 // operation grants.
 func (a *Engine) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
+
+// AppSharing reports whether the current control session negotiated
+// sharing apps (version 4): the resource side admits an app's guest only
+// then, as the verifier does.
+func (a *Engine) AppSharing() bool { return a.verifier.AppSharing() }
 
 // jitter is d ±20 %.
 func jitter(d time.Duration) time.Duration {
@@ -343,6 +355,40 @@ func engineBudget(cfg Config) *session.Budget {
 	return session.NewEngineBudget()
 }
 
+// guestBudget is a new guest budget of kind (ADR-0013 §6.4): "engine" all
+// guests' app streams, "app" all guests' of one app, "person" one guest's
+// of one app; or the test's.
+func guestBudget(cfg Config, kind string) *session.Budget {
+	if f := cfg.hooks.guestBudget; f != nil {
+		if b := f(kind); b != nil {
+			return b
+		}
+	}
+	switch kind {
+	case "engine":
+		return session.NewGuestEngineBudget()
+	case "app":
+		return session.NewGuestAppBudget()
+	default:
+		return session.NewGuestPersonBudget()
+	}
+}
+
+// guestBudgets is what a guest's connection to app id, as sub, counts
+// against besides the owner's budgets (ADR-0013 §6.4): all guests, all
+// guests of the app, and this guest on it; held, like resourceBudget's,
+// until releaseResourceBudget of each returned key. Every one is admitted
+// before a stream is (a busy reset otherwise), so the owner keeps the rest
+// of the app's and the engine's budgets.
+func (a *Engine) guestBudgets(id, sub string) ([]*session.Budget, []string) {
+	if a.cfg.hooks.noGuestBudgets {
+		return nil, nil
+	}
+	appKey, personKey := "guests\x00"+id, "guest\x00"+id+"\x00"+sub
+	return []*session.Budget{a.guests, a.heldBudget(appKey, func() *session.Budget { return guestBudget(a.cfg, "app") }),
+		a.heldBudget(personKey, func() *session.Budget { return guestBudget(a.cfg, "person") })}, []string{appKey, personKey}
+}
+
 // resourceEntry is a resource's budget and how many connections hold it.
 type resourceEntry struct {
 	budget *session.Budget
@@ -355,16 +401,23 @@ type resourceEntry struct {
 // resource's last connection, so the map holds only resources connected
 // now.
 func (a *Engine) resourceBudget(id string) *session.Budget {
+	return a.heldBudget(id, func() *session.Budget {
+		if f := a.cfg.hooks.resourceBudget; f != nil {
+			return f()
+		}
+		return session.NewResourceBudget()
+	})
+}
+
+// heldBudget is the budget under key, made by mk for its first holder;
+// held until releaseResourceBudget(key).
+func (a *Engine) heldBudget(key string, mk func() *session.Budget) *session.Budget {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()
-	e, ok := a.resources[id]
+	e, ok := a.resources[key]
 	if !ok {
-		b := session.NewResourceBudget()
-		if f := a.cfg.hooks.resourceBudget; f != nil {
-			b = f()
-		}
-		e = &resourceEntry{budget: b}
-		a.resources[id] = e
+		e = &resourceEntry{budget: mk()}
+		a.resources[key] = e
 	}
 	e.conns++
 	return e.budget

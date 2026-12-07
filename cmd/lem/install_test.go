@@ -246,8 +246,9 @@ func TestVersion(t *testing.T) {
 	}
 	_, formats, _ := lem(t, "version", "--formats")
 	// state stays 1, what every engine writes and the consent compares;
-	// statereads is 2, what the rollback floor reads (ADR-0010 §16 item 10).
-	if formats != "format enrollment 1\nformat install 1\nformat state 1\nformat statereads 2\n" {
+	// statereads is 3 (an app share, ADR-0013), what the rollback floor reads
+	// (ADR-0010 §16 item 10).
+	if formats != "format enrollment 1\nformat install 1\nformat state 1\nformat statereads 3\n" {
 		t.Fatalf("--formats %q", formats)
 	}
 	m, err := release.ParseManifest([]byte("lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +
@@ -258,7 +259,7 @@ func TestVersion(t *testing.T) {
 	if n, _ := m.Schema("state"); n != 1 {
 		t.Fatalf("format state %d", n)
 	}
-	if n, _ := m.Reads("state"); n != 2 {
+	if n, _ := m.Reads("state"); n != 3 {
 		t.Fatalf("reads state %d", n)
 	}
 	if code, _, _ := lem(t, "version", "--bogus"); code != 2 {

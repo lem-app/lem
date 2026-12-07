@@ -31,6 +31,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -210,6 +211,9 @@ func (u *Upstream) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL == nil || req.URL.Opaque != "" || (req.URL.Path != "" && req.URL.Path[0] != '/') {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "request path must be absolute", "")
 	}
+	if RefusedMethod(req.Method) || RefusedOverride(req.Header) {
+		return nil, resource.Errorf(resource.ErrInvalidArgument, "method not allowed", "")
+	}
 	ctx, done := u.merged(req.Context())
 	out := req.Clone(ctx)
 	out.URL = &url.URL{Scheme: "http", Host: u.target.String(), Path: req.URL.Path, RawPath: req.URL.RawPath, RawQuery: req.URL.RawQuery}
@@ -234,6 +238,44 @@ func (u *Upstream) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp.Body = &doneBody{ReadCloser: resp.Body, done: done}
 	return resp, nil
+}
+
+// RefusedMethod reports CONNECT, TRACE and TRACK, in any letter case,
+// which no app request may use, the owner's included (ADR-0013 §6.3):
+// browsers cannot send them (Fetch's forbidden methods), so nothing
+// legitimate breaks, and CONNECT would make an app that is a forward proxy
+// a tunnel to anywhere. Any case, as some servers fold the method.
+func RefusedMethod(m string) bool {
+	for _, x := range []string{http.MethodConnect, http.MethodTrace, "TRACK"} {
+		if strings.EqualFold(m, x) {
+			return true
+		}
+	}
+	return false
+}
+
+// overrideHeaders are the method-override headers apps and frameworks
+// honour (normHeader's spelling).
+var overrideHeaders = []string{"x-http-method-override", "x-http-method", "x-method-override"}
+
+// RefusedOverride reports a request whose method-override header, in any
+// spelling of its name, names a refused method (RefusedMethod): an app
+// that honours the header would otherwise take it for that method. Any
+// other override value passes untouched.
+func RefusedOverride(h http.Header) bool {
+	for k, vs := range h {
+		if !slices.Contains(overrideHeaders, normHeader(k)) {
+			continue
+		}
+		for _, v := range vs {
+			for _, m := range strings.Split(v, ",") {
+				if RefusedMethod(strings.TrimSpace(m)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 type doneBody struct {
@@ -345,7 +387,7 @@ func methodOverride(h http.Header) bool {
 func normHeader(k string) string { return strings.ReplaceAll(strings.ToLower(k), "_", "-") }
 
 // FilterRequestHeaders returns the headers an upstream may receive
-// (ADR-0004 §4.2): no X-Lem-*, Forwarded, X-Forwarded-* or X-Real-IP, no
+// (ADR-0004 §4.2): no Lem-*, X-Lem-*, Forwarded, X-Forwarded-* or X-Real-IP, no
 // hop-by-hop header or header nominated in Connection, no Host. Nothing is
 // added except X-Forwarded-For from clientIP; no engine, dashboard or
 // control-plane credential ever is.
@@ -367,7 +409,9 @@ func FilterRequestHeaders(in http.Header, clientIP netip.Addr) http.Header {
 	out := http.Header{}
 	for k, vs := range in {
 		lk := normHeader(k)
-		if drop[lk] || lk == "forwarded" || lk == "x-real-ip" ||
+		// Lem-* (ADR-0013 §6.3, F4): no request names a Lem user, whoever
+		// sends it; publishing adds its own headers after this strip.
+		if drop[lk] || lk == "forwarded" || lk == "x-real-ip" || strings.HasPrefix(lk, "lem-") ||
 			strings.HasPrefix(lk, "x-lem-") || strings.HasPrefix(lk, "x-forwarded-") {
 			continue
 		}

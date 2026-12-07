@@ -33,6 +33,10 @@ const (
 	ReasonForeign   = "foreign_listener" // listener UID differs from the pin, or ambiguous
 	ReasonNoListen  = "not_listening"    // a UID is pinned and no listener row matches
 	ReasonProcTable = "proc"             // the listener tables could not be read
+	// ReasonProgram is a guest's dial refused by Guard.Program: the port is
+	// served by a program other than the one pinned for guests, or the
+	// program could not be told (ADR-0013 §5.2).
+	ReasonProgram = "program_changed"
 )
 
 // GuardError is a dial the guard refused before connect.
@@ -55,6 +59,8 @@ func AsResourceError(err error) *resource.Error {
 			return resource.Errorf(resource.ErrUnavailable, "nothing is listening on the app's port", ge.Error())
 		case ReasonProcTable:
 			return resource.Errorf(resource.ErrInternal, "listener check failed", ge.Error())
+		case ReasonProgram:
+			return resource.AppChanged()
 		}
 		return resource.Errorf(resource.ErrNotResolvable, "upstream is not resolvable", ge.Error())
 	}
@@ -71,13 +77,20 @@ func AsResourceError(err error) *resource.Error {
 //     refused;
 //  3. the listener UID from /proc/net/tcp*, or pcblist_n on darwin
 //     (ReadTables, FindListener), equals the pin; with the "none" pin, no
-//     listener row may match.
+//     listener row may match;
+//  4. for a guest's dial (ADR-0013 §5.2), Program, given the same tables
+//     and the listener's rows, accepts the program that serves them.
 //
 // The window between this check and connect is accepted (§4.2).
 type Guard struct {
 	Target   netip.AddrPort
 	Pin      resource.ListenerPin
 	ProcRoot string // "/proc" (on darwin: pcblist_n) when empty
+	// Program, when set (a guest's transport), is check 4: called at each
+	// dial once checks 1-3 passed, with the tables read for them and the
+	// rows of the listener that will take the connection; an error refuses
+	// the dial (ReasonProgram).
+	Program func(t Tables, rows []Socket) error
 }
 
 func (g Guard) procRoot() string {
@@ -100,7 +113,16 @@ func (g Guard) Control(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return &GuardError{Reason: ReasonProcTable, Addr: address}
 	}
-	return g.checkListener(FindListener(t, ap), address)
+	l, rows := findListener(t, ap)
+	if err := g.checkListener(l, address); err != nil {
+		return err
+	}
+	if g.Program != nil {
+		if err := g.Program(t, rows); err != nil {
+			return &GuardError{Reason: ReasonProgram, Addr: address, Listener: l}
+		}
+	}
+	return nil
 }
 
 func (g Guard) checkListener(l Listener, address string) error {

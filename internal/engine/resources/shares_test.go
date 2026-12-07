@@ -70,7 +70,7 @@ func stateSchema(t *testing.T, dir string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{`"schema":1`, `"schema":2`, `"schema": 1`, `"schema": 2`} {
+	for _, s := range []string{`"schema":1`, `"schema":2`, `"schema":3`, `"schema": 1`, `"schema": 2`, `"schema": 3`} {
 		if strings.Contains(string(b), s) {
 			return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, `"schema":`), " "))
 		}

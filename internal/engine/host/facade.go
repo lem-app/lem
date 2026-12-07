@@ -81,7 +81,9 @@ type Resources interface {
 	// ApplyOperation runs one verified operation (ADR-0004 §3.4) and
 	// returns its operation.result for the request whose envelope id is
 	// requestID; accepted, if called, carries the running result first.
-	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
+	// version is the control version of the session that carried it: the
+	// document's args are checked at it (wire.DecodeOperationAt).
+	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
 
 // TerminalStream is one attachment (resources.TerminalStream): Read gives
@@ -208,8 +210,8 @@ func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.Connect
 	return u, nil
 }
 
-func (r managerResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
-	o := r.m.ApplyOperation(ctx, op, func(o resources.Outcome) {
+func (r managerResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
+	o := r.m.ApplyOperation(ctx, op, version, func(o resources.Outcome) {
 		if accepted != nil {
 			accepted(o.Result(requestID))
 		}

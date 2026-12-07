@@ -34,6 +34,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 func sessions(t *testing.T, e *env) []string {
@@ -144,7 +145,7 @@ func TestT25PermitBindsKeyAndHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := e.m.ApplyOperation(context.Background(), vop, nil)
+	o := e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion, nil)
 	if o.State != resource.OpSucceeded {
 		t.Fatalf("verified request: %+v", o)
 	}
@@ -155,7 +156,7 @@ func TestT25PermitBindsKeyAndHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o2 := e.m.ApplyOperation(context.Background(), vop2, nil); o2.OpID != o.OpID {
+	if o2 := e.m.ApplyOperation(context.Background(), vop2, wire.MaxVersion, nil); o2.OpID != o.OpID {
 		t.Fatalf("resend: %+v", o2)
 	}
 	if _, _, err := ve.v.ForOperationRequest(p, req); err == nil {
@@ -403,7 +404,7 @@ func TestT35Unsupported(t *testing.T) {
 func TestT29Degraded(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	newer := []byte(`{"schema":3,"resources":"opaque"}`)
+	newer := []byte(`{"schema":4,"resources":"opaque"}`)
 	if err := os.WriteFile(e.dir+"/"+state.FileName, newer, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -18,8 +18,14 @@
 package loopback
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -110,6 +116,227 @@ func processName(pid int32, uid uint32) (string, bool) {
 		b = append(b, byte(c))
 	}
 	return cleanName(b)
+}
+
+// proc_info(2), the system call under libproc's proc_pidinfo and
+// proc_pidpath (XNU bsd/sys/proc_info.h): flavors and sizes of the two
+// reads pidProgram makes.
+const (
+	procInfoCallPIDInfo  = 2    // PROC_INFO_CALL_PIDINFO
+	procPIDVnodePathInfo = 9    // PROC_PIDVNODEPATHINFO
+	procPIDPathInfo      = 11   // PROC_PIDPATHINFO
+	pathInfoSize         = 4096 // PROC_PIDPATHINFO_MAXSIZE
+	// struct proc_vnodepathinfo is two struct vnode_info_path (the working
+	// directory, then the root), each a struct vnode_info (152 bytes) and
+	// a MAXPATHLEN (1024) path.
+	vnodePathInfoSize = 2 * (vnodeInfoSize + maxPathLen)
+	vnodeInfoSize     = 152
+	maxPathLen        = 1024
+)
+
+// The descriptor reads of socketHolders (bsd/sys/proc_info.h).
+const (
+	procInfoCallPIDFDInfo = 3 // PROC_INFO_CALL_PIDFDINFO
+	procPIDListFDs        = 1 // PROC_PIDLISTFDS
+	procPIDFDSocketInfo   = 3 // PROC_PIDFDSOCKETINFO
+	fdInfoSize            = 8 // struct proc_fdinfo: int32 proc_fd, uint32 proc_fdtype
+	fdTypeSocket          = 2 // PROX_FDTYPE_SOCKET
+	// struct socket_fdinfo: a struct proc_fileinfo (24 bytes), then a
+	// struct socket_info: soi_stat (136), soi_so at 160, soi_pcb, soi_type,
+	// soi_protocol at 180, soi_family at 184, ..., soi_kind at 256, and
+	// soi_proto at 264: for SOCKINFO_TCP a struct tcp_sockinfo, whose
+	// struct in_sockinfo has insi_gencnt at +8 and is followed by
+	// tcpsi_state at +80. The kernel writes the whole struct (816 bytes on
+	// current releases) and refuses a buffer that is too small.
+	socketFDInfoBuf = 2048
+	offSoiSo        = 160
+	offSoiProtocol  = 180
+	offSoiKind      = 256
+	offInsiGencnt   = 264 + 8
+	offTcpsiState   = 264 + 80
+	socketFDInfoMin = offTcpsiState + 4
+	sockinfoTCP     = 2 // SOCKINFO_TCP
+	tsiListen       = 1 // TSI_S_LISTEN
+)
+
+// procInfoCall is proc_info(call, pid, flavor, arg, buf): the bytes the
+// kernel wrote, or with no buf the size it would.
+func procInfoCall(call int, pid int32, flavor int, arg uint64, buf []byte) (int, error) {
+	var p unsafe.Pointer
+	if len(buf) > 0 {
+		p = unsafe.Pointer(&buf[0])
+	}
+	r, _, e := syscall.Syscall6(unix.SYS_PROC_INFO, uintptr(call), uintptr(pid), uintptr(flavor), uintptr(arg),
+		uintptr(p), uintptr(len(buf)))
+	if e != 0 {
+		return 0, e
+	}
+	return int(r), nil
+}
+
+// procInfo is proc_info(PROC_INFO_CALL_PIDINFO, pid, flavor, 0, buf).
+func procInfo(pid int32, flavor int, buf []byte) (int, error) {
+	return procInfoCall(procInfoCallPIDInfo, pid, flavor, 0, buf)
+}
+
+// socketHolders is, for each listening socket of rows, the lowest-PID
+// process of uid that holds it (program.go), each PID once. The engine
+// user's processes are read in ascending PID order with discovery's bounds
+// (maxProcs, maxFDs). A descriptor is a row's socket when its soi_so is
+// the row's handle (xso_so) and its insi_gencnt the row's generation, so
+// a socket is matched by what it is, not by its address (an AF_INET6
+// socket bound to ::ffff:0.0.0.0 sits in the IPv4 table), and the walk
+// stops once every row's socket has its first holder: the order makes
+// that holder the lowest PID. A row without a handle, a socket not found,
+// or a read that fails is an error (fail closed).
+func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
+	want := map[uint64]uint64{} // handle -> generation
+	for _, s := range rows {
+		if s.Handle == 0 || s.Gen == 0 {
+			return nil, errors.New("a listening socket without a handle")
+		}
+		want[s.Handle] = s.Gen
+	}
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.uid", int(uid))
+	if err != nil {
+		return nil, fmt.Errorf("kern.proc.uid: %w", err)
+	}
+	if len(procs) > maxProcs {
+		return nil, errors.New("past the scan's bounds")
+	}
+	pids := make([]int32, 0, len(procs))
+	for _, k := range procs {
+		if k.Eproc.Ucred.Uid == uid && k.Eproc.Pcred.P_ruid == uid && k.Proc.P_pid > 0 {
+			pids = append(pids, k.Proc.P_pid)
+		}
+	}
+	slices.Sort(pids)
+	found := map[uint64]bool{}
+	var holders []int32
+	budget := maxFDs
+	fb := make([]byte, socketFDInfoBuf)
+	ne := binary.NativeEndian
+	for _, pid := range pids {
+		if len(found) == len(want) {
+			break
+		}
+		n, err := procInfo(pid, procPIDListFDs, nil)
+		if err != nil || n <= 0 {
+			continue // gone, or no descriptors to read
+		}
+		if n > budget*fdInfoSize {
+			return nil, errors.New("past the scan's bounds")
+		}
+		lb := make([]byte, n)
+		n, err = procInfo(pid, procPIDListFDs, lb)
+		if err != nil {
+			continue
+		}
+		hit := false
+		for i := 0; i+fdInfoSize <= n && len(found) < len(want); i += fdInfoSize {
+			budget--
+			if budget < 0 {
+				return nil, errors.New("past the scan's bounds")
+			}
+			fd := int32(ne.Uint32(lb[i:]))
+			if ne.Uint32(lb[i+4:]) != fdTypeSocket {
+				continue
+			}
+			clear(fb)
+			m, err := procInfoCall(procInfoCallPIDFDInfo, pid, procPIDFDSocketInfo, uint64(fd), fb)
+			if err != nil || m < socketFDInfoMin {
+				continue // closed meanwhile
+			}
+			so := ne.Uint64(fb[offSoiSo:])
+			gen, ok := want[so]
+			if !ok || found[so] {
+				continue
+			}
+			if ne.Uint32(fb[offSoiKind:]) != sockinfoTCP || ne.Uint32(fb[offSoiProtocol:]) != ipprotoTCP ||
+				ne.Uint32(fb[offTcpsiState:]) != tsiListen || ne.Uint64(fb[offInsiGencnt:]) != gen {
+				continue // not the row's socket: a handle reused by another
+			}
+			found[so] = true
+			hit = true
+		}
+		if hit {
+			holders = append(holders, pid)
+		}
+	}
+	if len(found) != len(want) {
+		return nil, fmt.Errorf("%d of %d listening sockets held by the engine's user", len(found), len(want))
+	}
+	return holders, nil
+}
+
+// cString is b up to its first NUL, which it must have.
+func cString(b []byte) (string, bool) {
+	i := bytes.IndexByte(b, 0)
+	if i <= 0 {
+		return "", false
+	}
+	return string(b[:i]), true
+}
+
+// ownProcess is the start time of process pid, when its real and
+// effective UID are both uid, the engine's.
+func ownProcess(pid int32, uid uint32) (string, error) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
+	if err != nil || k == nil || k.Proc.P_pid != pid {
+		return "", fmt.Errorf("kern.proc.pid %d: %v", pid, err)
+	}
+	if k.Eproc.Ucred.Uid != uid || k.Eproc.Pcred.P_ruid != uid {
+		return "", errors.New("not the engine's user's process")
+	}
+	return startOf(k), nil
+}
+
+func startOf(k *unix.KinfoProc) string {
+	return strconv.FormatInt(k.Proc.P_starttime.Sec, 10) + "." + strconv.Itoa(int(k.Proc.P_starttime.Usec))
+}
+
+// pidProgram is the program of process pid on darwin (program.go): its
+// executable's absolute path (PROC_PIDPATHINFO, the vnode's path, as
+// proc_pidpath), its working directory (PROC_PIDVNODEPATHINFO) and its
+// arguments (the kern.procargs2 sysctl), which an unprivileged process may
+// read for its own user's processes; only when the process's real and
+// effective UID are both uid, the engine's, and its start time is the same
+// after the reads (not a PID reused meanwhile). Any failure, or a path
+// that is not absolute, is an error, and the guests of the app fail
+// closed.
+func pidProgram(pid int32, uid uint32) (identity, error) {
+	start, err := ownProcess(pid, uid)
+	if err != nil {
+		return identity{}, err
+	}
+	pb := make([]byte, pathInfoSize)
+	if _, err := procInfo(pid, procPIDPathInfo, pb); err != nil {
+		return identity{}, fmt.Errorf("proc_pidpath %d: %w", pid, err)
+	}
+	exe, ok := cString(pb)
+	if !ok || !filepath.IsAbs(exe) {
+		return identity{}, fmt.Errorf("proc_pidpath %d: no absolute path", pid)
+	}
+	vb := make([]byte, vnodePathInfoSize)
+	if n, err := procInfo(pid, procPIDVnodePathInfo, vb); err != nil || n != vnodePathInfoSize {
+		return identity{}, fmt.Errorf("proc_pidinfo vnodepathinfo %d: %d bytes, %v", pid, n, err)
+	}
+	cwd, ok := cString(vb[vnodeInfoSize : vnodeInfoSize+maxPathLen])
+	if !ok || !filepath.IsAbs(cwd) {
+		return identity{}, fmt.Errorf("proc_pidinfo vnodepathinfo %d: no absolute working directory", pid)
+	}
+	b, err := unix.SysctlRaw("kern.procargs2", int(pid))
+	if err != nil {
+		return identity{}, fmt.Errorf("kern.procargs2 %d: %w", pid, err)
+	}
+	_, args, err := ParseProcargs2(b)
+	if err != nil {
+		return identity{}, err
+	}
+	if again, err := ownProcess(pid, uid); err != nil || again != start {
+		return identity{}, fmt.Errorf("process %d changed while it was read", pid)
+	}
+	return identity{exe: exe, cwd: cwd, args: args}, nil
 }
 
 // nameToMIB is sysctlnametomib(3): the magic OID 0.3 translates a name.

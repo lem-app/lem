@@ -261,8 +261,8 @@ func TestShareRemovedEndsGuest(t *testing.T) {
 	}
 }
 
-// Control version 2 (ADR-0010 §6.2): the engine offers [1, 2, 3] (3: app
-// discovery, ADR-0004 §4.4); a session
+// Control version 2 (ADR-0010 §6.2): the engine offers [1, 2, 3, 4] (3: app
+// discovery, ADR-0004 §4.4; 4: sharing apps, ADR-0013); a session
 // at 2 carries the snapshot's grants and attached_by; a session at 1 never
 // does, and a version-2 member on it is a protocol violation.
 func TestControlVersionTwo(t *testing.T) {
@@ -275,7 +275,7 @@ func TestControlVersionTwo(t *testing.T) {
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 2 3]" || hello.V != 1 {
+	if fmt.Sprint(hello.Proto) != "[1 2 3 4]" || hello.V != 1 {
 		t.Fatalf("hello: proto %v v %d", hello.Proto, hello.V)
 	}
 	snap := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)

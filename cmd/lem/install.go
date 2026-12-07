@@ -469,7 +469,7 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 // this binary writes for each (ADR-0005 §8.3), as the release's manifest
 // states them; state.json's is the one every engine writes
 // (state.ReleaseSchema), and statereads the newest it reads
-// (state.SchemaVersion: schema 2 once it holds a share), which the
+// (state.SchemaVersion: schema 2 once it holds a share, 3 an app's), which the
 // rollback floor compares with the schema on disk (release.Manifest.Reads,
 // ADR-0010 §16 item 10).
 func formats() []release.Format {

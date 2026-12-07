@@ -46,9 +46,11 @@ const (
 
 	// xinpcb_n
 	offLport = 18 // u_short inp_lport, network byte order
+	offGen   = 28 // inp_gen_t inp_gencnt, after u_int64_t inp_ppcb at 20
 	offVflag = 44 // u_char inp_vflag (the next byte is inp_ip_ttl)
 	offLaddr = 64 // 16 bytes; an IPv4 address is the last 4
 	// xsocket_n
+	offXsoSo    = 8  // u_int64_t xso_so, after xso_len and xso_kind
 	offProtocol = 36 // int xso_protocol
 	offSoUID    = 64 // uid_t so_uid
 	offLastPID  = 68 // pid_t so_last_pid, after so_uid (app.discover only)
@@ -174,7 +176,8 @@ func parsePcb(b []byte, off int) (s Socket, v6 bool, next int, err error) {
 		return Socket{}, false, 0, fmt.Errorf("pcblist: t_state %d", st)
 	}
 	s = Socket{Port: binary.BigEndian.Uint16(inp[offLport:]), UID: le.Uint32(so[offSoUID:]), State: stNotListen,
-		PID: int32(le.Uint32(so[offLastPID:])), EPID: int32(le.Uint32(so[offEPID:]))}
+		PID: int32(le.Uint32(so[offLastPID:])), EPID: int32(le.Uint32(so[offEPID:])),
+		Handle: le.Uint64(so[offXsoSo:]), Gen: le.Uint64(inp[offGen:])}
 	if st == tcpsListen {
 		s.State = stListen
 	}

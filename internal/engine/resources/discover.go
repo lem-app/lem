@@ -42,7 +42,7 @@ import (
 // list, on every request, never to another user's, and a listener that
 // serves one client only can be used up by it (loopback/title.go). It
 // grants nothing: connecting an entry is app.create, with all of §4.2.
-func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protocol.OperationRequest) Outcome {
+func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protocol.OperationRequest, version int) Outcome {
 	fail := func(e *resource.Error) Outcome {
 		m.journalDiscover(g, req, e)
 		return Outcome{Key: req.Key, State: resource.OpFailed, Error: e}
@@ -59,7 +59,7 @@ func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protoco
 	if !ready {
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
 	}
-	a, aerr := decodeArgs(resource.OpAppDiscover, req)
+	a, aerr := decodeArgs(resource.OpAppDiscover, req, version)
 	if aerr != nil {
 		return fail(aerr)
 	}

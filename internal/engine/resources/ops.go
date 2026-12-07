@@ -101,14 +101,19 @@ type args struct {
 //
 // A rename (terminal.rename, app.rename) has no step: its name check, the
 // new label and the operation, finished, are one write (rename).
-func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, accepted func(Outcome)) Outcome {
+//
+// version is the control version of the session that carried the
+// document: its args are checked at it (wire.DecodeOperationAt), so a
+// document that version does not define (an app share.grant below 4) is
+// refused as invalid_argument, whatever the verifier let through.
+func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, accepted func(Outcome)) Outcome {
 	if !op.Valid() {
 		return Outcome{State: resource.OpFailed, Error: resource.NotFound()}
 	}
-	return m.applyOperation(ctx, op.Grant(), op.Request(), op.Document(), accepted)
+	return m.applyOperation(ctx, op.Grant(), op.Request(), op.Document(), version, accepted)
 }
 
-func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request []byte, req protocol.OperationRequest, accepted func(Outcome)) Outcome {
+func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request []byte, req protocol.OperationRequest, version int, accepted func(Outcome)) Outcome {
 	kind := resource.OpKind(req.Kind)
 	fail := func(e *resource.Error) Outcome { return Outcome{Key: req.Key, State: resource.OpFailed, Error: e} }
 
@@ -135,7 +140,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	if kind == resource.OpAppDiscover {
 		// Nothing is kept: no operation record, no idempotency entry, no
 		// state write (discover.go).
-		return m.appDiscover(ctx, g, req)
+		return m.appDiscover(ctx, g, req, version)
 	}
 
 	hash := resource.Hash(protocol.RequestHash(request))
@@ -174,7 +179,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	op := resource.Operation{ID: resource.NewID(resource.PrefixOperation, now), Key: req.Key, Principal: principal,
 		Kind: kind, Target: req.Target, RequestHash: hash, State: resource.OpRunning, CreatedAt: now}
-	a, aerr := decodeArgs(kind, req)
+	a, aerr := decodeArgs(kind, req, version)
 	if aerr == nil && kind.Creates() {
 		prefix := resource.PrefixTerminal
 		op.Target.Kind = resource.KindTerminal
@@ -417,10 +422,11 @@ func removeApp(st *state.State, ref resource.Ref) {
 }
 
 // decodeArgs validates the document's args with the wire contract's strict
-// decoder. The document is rebuilt from ForOperationRequest's fields (key,
-// kind, target, args) so that what is validated is exactly what the engine
-// acts on.
-func decodeArgs(kind resource.OpKind, req protocol.OperationRequest) (args, *resource.Error) {
+// decoder, at version, the carrying session's (wire.DecodeOperationAt).
+// The document is rebuilt from ForOperationRequest's fields (key, kind,
+// target, args) so that what is validated is exactly what the engine acts
+// on.
+func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int) (args, *resource.Error) {
 	doc, err := json.Marshal(struct {
 		Key    string          `json:"key"`
 		Kind   string          `json:"kind"`
@@ -430,7 +436,7 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest) (args, *res
 	if err != nil {
 		return args{}, resource.Errorf(resource.ErrInvalidArgument, "invalid arguments", err.Error())
 	}
-	v, err := wire.Decode(wire.ChanOperation, "", doc)
+	v, err := wire.DecodeOperationAt(doc, version)
 	if err != nil {
 		return args{}, resource.Errorf(resource.ErrInvalidArgument, "invalid arguments", err.Error())
 	}

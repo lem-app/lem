@@ -22,6 +22,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // refuseNotFound is the one refusal for ADR-0004 §6.3 steps 1-5: a dead
@@ -51,6 +52,10 @@ var stepSixMessages = map[string]string{
 // refusalFor maps a resource-side error to the stream reset: not_found
 // (and anything unrecognised as a step 1-5 refusal) is the uniform one.
 func refusalFor(err error) *session.Refusal {
+	if resource.IsAppChanged(err) {
+		// A held guest's WebSocket (ADR-0013 §5.2): the fixed text.
+		return &session.Refusal{Code: string(resource.ErrUnavailable), Message: wire.AppChangedText}
+	}
 	code := string(resource.CodeOf(err))
 	if code == string(resource.ErrNotFound) {
 		return refuseNotFound
