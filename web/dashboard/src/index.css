@@ -87,8 +87,9 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     /* The dashboard's pages are fixed to the viewport and scroll inside it
-       (AppShell, App): the document never moves, nor bounces past its
-       ends. */
+       (AppShell, App): the document never bounces past its ends. That it
+       never scrolls at all is index.html's (overflow hidden on the root);
+       the admin pages, which share this file, scroll as a document. */
     overscroll-behavior: none;
   }
 

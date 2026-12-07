@@ -105,7 +105,10 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
           <LemLogo className="h-[18px]" />
         </a>
       </div>
-      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2" aria-label="Main">
+      <nav
+        className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-3 py-2"
+        aria-label="Main"
+      >
         <NavLink variant="side" path="/" current={route.name === 'home'} icon={HouseIcon}>
           Home
           {sharing && <NewCount n={waitingBadge(snap)} what="waiting for you" className="ml-auto" />}
