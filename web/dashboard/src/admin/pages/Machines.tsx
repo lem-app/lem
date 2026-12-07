@@ -14,32 +14,52 @@
 // Public License for more details.
 
 // Machines (docs/design/admin.md §3.4): the engine versions in the field,
-// then every machine by id and owner. The alias (the owner's own words) is
-// on the machine's page only.
+// then every machine by id, with its name (the owner's own words) and its
+// owner's email (the operator's decision of 2026-12-06). Search by id
+// prefix or owner id (in the URL), or by a part of the name or the owner's
+// email, which stays in this component's state and never reaches the
+// address bar.
 
 import { XIcon } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Label, Select } from '@/components/ui/card';
 import type { MachineRow } from '../api/types';
 import { AdminHBars } from '../components/AdminBars';
 import { DataTable, Filters, Pager, type Column, type Sort } from '../components/DataTable';
-import { FilterInput, Id, Online, PageTop, Section, StatusBadge, Time } from '../components/bits';
+import { FilterInput, Id, Online, PageTop, Section, StatusBadge, Time, UserRef } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
 import { count, plural } from '../lib/format';
 import { offsetOf, oneOf, PAGE, sortOf, sortQuery } from '../lib/paging';
 import { useResource } from '../lib/resource';
-import { machinePath, userPath, useQuery } from '../router';
+import { machinePath, useQuery } from '../router';
 
-const SORTS = ['enrolled', 'last_seen', 'version'] as const;
+const SORTS = ['enrolled', 'last_seen', 'version', 'name', 'owner'] as const;
 const DEFAULT_SORT: Sort = { key: 'enrolled', order: 'desc' };
 
 function columns(now: number): Column<MachineRow>[] {
   return [
     { key: 'id', header: 'Machine', cell: (m) => <Id id={m.id} href={machinePath(m.id)} /> },
     {
+      key: 'name',
+      header: 'Name',
+      sort: 'name',
+      firstOrder: 'asc',
+      cell: (m) =>
+        m.name !== '' ? (
+          <span className="inline-block max-w-56 truncate align-bottom" title={m.name}>
+            {m.name}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">–</span>
+        ),
+    },
+    {
       key: 'owner',
       header: 'Owner',
-      cell: (m) => <Id id={m.owner_user_id} href={userPath(m.owner_user_id)} />,
+      sort: 'owner',
+      firstOrder: 'asc',
+      cell: (m) => <UserRef id={m.owner_user_id} email={m.owner_email} />,
     },
     { key: 'status', header: 'Status', cell: (m) => <StatusBadge status={m.status} /> },
     { key: 'online', header: 'Online', cell: (m) => <Online online={m.online} /> },
@@ -71,6 +91,8 @@ function columns(now: number): Column<MachineRow>[] {
 
 export function MachinesPage() {
   const [q, setQ] = useQuery();
+  // A part of a name or an owner's email: held here, never in the address bar.
+  const [search, setSearch] = useState('');
   const sort = sortOf(q, SORTS, DEFAULT_SORT);
   const offset = offsetOf(q);
   const status = oneOf(q.get('status'), ['active', 'revoked'] as const);
@@ -81,6 +103,7 @@ export function MachinesPage() {
   const params = {
     q: prefix,
     owner,
+    search,
     status,
     online,
     version,
@@ -91,7 +114,8 @@ export function MachinesPage() {
   };
   const res = useResource(`machines:${JSON.stringify(params)}`, (api, s) => api.machines(params, s));
   const d = res.data;
-  const filtered = prefix !== '' || owner !== '' || status !== null || online !== null || version !== null;
+  const filtered =
+    prefix !== '' || owner !== '' || search !== '' || status !== null || online !== null || version !== null;
   return (
     <>
       <PageTop
@@ -138,6 +162,20 @@ export function MachinesPage() {
               placeholder="m_01J…"
               value={prefix}
               onCommit={(v) => setQ({ q: v })}
+            />
+          </div>
+          <div className="flex min-w-64 flex-col gap-1.5">
+            <Label htmlFor="machine-search">Search by name or owner email</Label>
+            <FilterInput
+              id="machine-search"
+              type="search"
+              autoComplete="off"
+              placeholder="studio, user@example.org"
+              value={search}
+              onCommit={(v) => {
+                setSearch(v);
+                setQ({});
+              }}
             />
           </div>
           <div className="flex min-w-48 flex-col gap-1.5">
@@ -207,9 +245,10 @@ export function MachinesPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
-                          setQ({ q: null, owner: null, status: null, online: null, version: null })
-                        }
+                        onClick={() => {
+                          setSearch('');
+                          setQ({ q: null, owner: null, status: null, online: null, version: null });
+                        }}
                       >
                         Clear filters
                       </Button>

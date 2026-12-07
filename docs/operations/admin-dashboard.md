@@ -76,10 +76,13 @@ Overview (what needs attention, the numbers), Users and one user, Machines and o
 Enrollments, Sign-ups (the allowlist and refused sign-ins), Relay (this month's usage, per user,
 against `LEM_ADMIN_RELAY_BUDGET`, in bytes, never money), the Audit log and System (versions, the
 configuration that is not secret, the permit-signing keys' ids and states, the database).
-The Users list shows emails, by the operator's decision of 2026-12-06: each user's email beside
-the id, and its search matches a part of an address (the address never goes in the page's URL).
-Other lists show ids only. Elsewhere an email appears only on a user's own page and in one
-allowlist row you reveal; a name only on the user's own page.
+Every list and page shows a user's email beside their id, and a machine's name beside its id
+(the operator's decisions of 2026-12-06): Users, Machines (name and owner's email), Enrollments
+(approver, the machine it became or replaces), Sign-ups (the user an entry is bound to, users no
+entry admits), Relay, Reports (reporter, subject) and the Audit log (user, machine). The Users
+list's search matches a part of an email, and the Machines list's a part of a machine's name or
+its owner's email; neither goes in the page's URL. An invited person's address (an allowlist
+entry not yet a user) appears only in the one row you reveal; a name only on the user's own page.
 
 Never shown: session cookies, enrollment codes and challenges, continuity tokens, permits, the
 TURN secret and relay credentials, the meter's key, OIDC client secrets, the permit-signing private

@@ -44,7 +44,7 @@ import { BASE, machinePath, withQuery } from '../router';
 function machineColumns(now: number): Column<UserMachine>[] {
   return [
     { key: 'id', header: 'Machine', cell: (m) => <Id id={m.id} href={machinePath(m.id)} /> },
-    { key: 'alias', header: 'Alias', cell: (m) => m.alias },
+    { key: 'alias', header: 'Name', cell: (m) => m.alias },
     { key: 'status', header: 'Status', cell: (m) => <StatusBadge status={m.status} /> },
     { key: 'online', header: 'Online', cell: (m) => <Online online={m.online} /> },
     {
