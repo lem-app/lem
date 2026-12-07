@@ -59,6 +59,17 @@
  * reach the terminal's own gestures (they are on the terminal's element,
  * not here).
  *
+ * Hide keyboard. On the finger's lift the terminal's input loses the focus,
+ * so the system's keyboard goes, and the bar with it (the next update). The
+ * rest of that tap is then swallowed (quiet): its touchend cancelled (no
+ * click is made of it), and the mouse events and click a browser still
+ * makes of it stopped, until the next touch or KEYBAR.hideQuiet. A browser
+ * hit-tests that click after the lift, where the bar was: Safari on iOS
+ * dispatches it on a later turn of its run loop (WebKit's WebPage::
+ * handleSyntheticClick, then completeSyntheticClick), once the bar is gone
+ * and the grid is under the finger. The grid's click focuses the terminal
+ * (term.js), and a focus during a tap raises the keyboard again.
+ *
  * When it shows (keyboardState): the primary pointer is coarse (a touch
  * screen; no browser sniffing), the terminal's input has the focus, and
  * the frame is at least KEYBAR.keyboard px shorter than it was when nothing
@@ -96,6 +107,9 @@ export const KEYBAR = Object.freeze({
     settle: 8,
     // The fewest pixels of terminal the bar leaves; less, and it does not show.
     minTerminal: 48,
+    // After Hide keyboard, the longest its tap's own touchend and mouse
+    // events and click are swallowed (a new touch ends it sooner).
+    hideQuiet: 1000,
 });
 
 /**
@@ -410,9 +424,26 @@ export function mountKeyBar({ term, el, enabled = () => true }) {
         if (a instanceof win.HTMLTextAreaElement || a instanceof win.HTMLInputElement) return;
         term.focus();
     };
-    const tapped = (b) => {
+    // After Hide keyboard is pressed (header comment, Hide keyboard): the
+    // rest of that tap is nobody's, until the next touch or for
+    // KEYBAR.hideQuiet. Capture, on the window: ahead of the terminal's
+    // own listeners.
+    let quietUntil = 0;
+    const quiet = (e) => {
+        if (performance.now() >= quietUntil) return;
+        if (e.cancelable) e.preventDefault();
+        if (e.type !== 'touchend') e.stopPropagation();
+    };
+    for (const type of ['touchend', 'mousedown', 'mouseup', 'click']) {
+        win.addEventListener(type, quiet, { capture: true, passive: false });
+    }
+    for (const type of ['pointerdown', 'touchstart']) {
+        win.addEventListener(type, () => { quietUntil = 0; }, { capture: true, passive: true });
+    }
+    const tapped = (b, byPointer = false) => {
         if (b === hide) {
             reset();
+            if (byPointer) quietUntil = performance.now() + KEYBAR.hideQuiet;
             if (doc.activeElement instanceof win.HTMLElement) doc.activeElement.blur();
             return;
         }
@@ -447,7 +478,7 @@ export function mountKeyBar({ term, el, enabled = () => true }) {
         const { b, repeated } = press;
         endPress();
         lastTap = performance.now();
-        if (!repeated) tapped(b);
+        if (!repeated) tapped(b, true);
         else keepFocus();
     });
     for (const type of ['pointercancel', 'pointerleave']) {

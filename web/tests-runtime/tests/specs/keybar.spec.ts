@@ -453,6 +453,77 @@ test.describe('key bar, touch', () => {
     expect(await focusIs(f)).toBe('none');
   });
 
+  test('hide keyboard: the keyboard stays down once the tap is over (the rest of the tap lands where the bar was, on the grid); a tap on the grid brings it back', async ({ page }) => {
+    const f = await shell(page);
+    // The terminal's input taking the focus again within ms of now (its
+    // focus event), else 'kept away'.
+    const watch = (ms: number) =>
+      f.evaluate((ms) => {
+        const ta = document.querySelector('.xterm-helper-textarea');
+        const w = window as unknown as { refocused?: Promise<string> };
+        w.refocused = new Promise((done) => {
+          ta?.addEventListener('focus', () => done('refocused'), { once: true });
+          setTimeout(() => done('kept away'), ms);
+        });
+      }, ms);
+    const watched = () => f.evaluate(() => (window as unknown as { refocused?: Promise<string> }).refocused);
+
+    // The rest of a tap as Safari on iOS delivers it: WebKit hit-tests its
+    // click after the finger lifted and dispatches it on a later turn of its
+    // run loop (WebPage::handleSyntheticClick, then completeSyntheticClick,
+    // which presses at the point as it is then). By then the bar is gone and
+    // the grid is under the finger. Neither harness browser does this by
+    // itself (Chromium clicks the bar before it goes), so it is replayed
+    // here, at the point where Hide keyboard was, at what is there now.
+    const restOfTap = (at: { x: number; y: number }) =>
+      f.evaluate(({ x, y }) => {
+        const n = document.elementFromPoint(x, y);
+        for (const type of ['mousedown', 'mouseup', 'click']) {
+          n?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, detail: 1 }));
+        }
+        return n !== null && document.getElementById('terminal')?.contains(n) === true;
+      }, at);
+
+    for (const round of [1, 2]) {
+      await keyboardUp(page, PHONE);
+      await expect(toolbar(f)).toBeVisible();
+      const at = await key(f, 'Hide keyboard').evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await watch(1500);
+      await key(f, 'Hide keyboard').tap();
+      await expect(toolbar(f)).toBeHidden();
+      expect(await restOfTap(at), 'the grid is under the finger once the bar has gone').toBe(true);
+      // The keyboard goes down, as the system's does once the input lost the
+      // focus: the frame grows back under the finger (the dashboard's chrome
+      // comes back), the grid where the bar was.
+      await keyboardDown(page, PHONE);
+      expect(await watched(), `round ${round}: the tap that hid the keyboard focused the terminal again`).toBe('kept away');
+      expect(await focusIs(f)).toBe('none');
+      await expect(toolbar(f)).toBeHidden();
+      // A later tap on the grid: the input again (the keyboard comes up).
+      await f.locator('.xterm').tap();
+      await expect.poll(() => focusIs(f)).toBe('xterm');
+    }
+
+    // A tap on the grid at once after Hide keyboard (a new touch) is not
+    // taken for the rest of the one before.
+    await keyboardUp(page, PHONE);
+    await expect(toolbar(f)).toBeVisible();
+    await key(f, 'Hide keyboard').tap();
+    await keyboardDown(page, PHONE);
+    await f.locator('.xterm').tap();
+    await expect.poll(() => focusIs(f)).toBe('xterm');
+    // And the keys still work: up again, a key typed, the focus kept.
+    await keyboardUp(page, PHONE);
+    await expect(toolbar(f)).toBeVisible();
+    const t = Date.now();
+    await key(f, 'Escape').tap();
+    await sent(t, '\x1b', 'esc after the keyboard came back');
+    expect(await focusIs(f)).toBe('xterm');
+  });
+
   test('an iOS-like visual viewport (the layout viewport not shrinking): the bar\'s bottom at the visual viewport\'s, the rows above it', async ({ page }) => {
     const f = await shell(page);
     // The frame's own visualViewport, as Safari has it for a page whose
