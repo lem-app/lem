@@ -120,38 +120,50 @@ const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css']);
 const R_VENDOR = ['vendor/xterm-5.5.0/', 'vendor/addon-fit-0.10.0/'];
 const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.has(name) || R_VENDOR.some((v) => name.startsWith(v)));
 
-// Startup: every edit of an active mutation must find its text where it is
-// served, or the run would test nothing.
-for (const m of ACTIVE) {
-    let targets;
-    if (m.target === 'dashboard') targets = walk(DASH).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(DASH, f), 'utf8'));
-    else if (m.target.startsWith('runtime:')) targets = [readFileSync(join(RUNTIME, m.target.slice('runtime:'.length)), 'utf8')];
-    else targets = null; // csp:*, checked when the policies are built below
-    for (const e of m.edits) {
-        if (targets !== null && !targets.some((t) => t.includes(e.find))) throw new Error(`mutation ${m.name}: ${JSON.stringify(e.find)} not found in ${m.target}`);
-    }
-    console.log(`MUTATION ACTIVE: ${m.name} (${m.control})`);
-}
-
 // ---- headers (ADR-0003 §9.2) -------------------------------------------------------
 
 // serve.go New (dashCSP) and Label. No report-uri: O-14 observes violations
 // in every frame (tests/lib/rt.ts watchCsp), which works on every engine.
 const D_CSP = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://${D_HOST}; `
     + `frame-src https://*.${SUFFIX}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
-function cspMutate(where, text) {
-    for (const m of ACTIVE.filter((x) => x.target === where)) {
-        for (const e of m.edits) if (!text.includes(e.find)) throw new Error(`mutation ${m.name}: ${e.find} not in ${where}`);
-    }
-    return mutate(where, text);
-}
-const CSP = {
-    d: cspMutate('csp:d', D_CSP),
-    start: cspMutate('csp:start', `script-src 'self'; frame-src 'self'; frame-ancestors ${CP}`),
-    term: cspMutate('csp:term', `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
-        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`),
-    clear: cspMutate('csp:clear', `script-src 'self'; frame-ancestors ${CP}`),
+const CSP_SERVED = {
+    d: D_CSP,
+    start: `script-src 'self'; frame-src 'self'; frame-ancestors ${CP}`,
+    term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
+        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
+    clear: `script-src 'self'; frame-ancestors ${CP}`,
 };
+
+// Startup: every edit of every entry (not only the active ones) must match
+// what is served exactly as many times as it says ("count", default 1). An
+// edit that matches nothing removes nothing; one that matched two sites and
+// now matches one (code was put between its lines at the other) removes half
+// the control and leaves a mutation run passing for the wrong reason. Checked
+// on every run, so a change that moves a control's text fails the suite, not
+// a later mutation run.
+{
+    const dash = walk(DASH).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(DASH, f), 'utf8'));
+    const served = (target) => {
+        if (target === 'dashboard') return dash;
+        if (target.startsWith('runtime:')) return [readFileSync(join(RUNTIME, target.slice('runtime:'.length)), 'utf8')];
+        if (target.startsWith('csp:') && Object.hasOwn(CSP_SERVED, target.slice('csp:'.length))) return [CSP_SERVED[target.slice('csp:'.length)]];
+        return null;
+    };
+    const wrong = [];
+    for (const [name, m] of Object.entries(MUTATIONS)) {
+        const texts = served(m.target);
+        if (texts === null) { wrong.push(`${name}: unknown target ${m.target}`); continue; }
+        for (const e of m.edits) {
+            const want = e.count ?? 1;
+            const got = texts.reduce((n, t) => n + t.split(e.find).length - 1, 0);
+            if (got !== want) wrong.push(`${name}: ${JSON.stringify(e.find)} matches ${got} time(s) in ${m.target}, not ${want}`);
+        }
+    }
+    if (wrong.length > 0) throw new Error(`mutations.json does not fit what is served:\n  ${wrong.join('\n  ')}`);
+    for (const m of ACTIVE) console.log(`MUTATION ACTIVE: ${m.name} (${m.control})`);
+}
+
+const CSP = Object.fromEntries(Object.entries(CSP_SERVED).map(([k, v]) => [k, mutate(`csp:${k}`, v)]));
 
 function send(res, status, body, headers = {}) {
     res.writeHead(status, { 'X-Content-Type-Options': 'nosniff', ...headers });

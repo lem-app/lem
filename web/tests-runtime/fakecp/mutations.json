@@ -422,7 +422,8 @@
     "edits": [
       {
         "find": "term.paste(cleanPaste(text));",
-        "replace": "term.paste(text);"
+        "replace": "term.paste(text);",
+        "count": 3
       }
     ]
   },
@@ -621,7 +622,8 @@
     "edits": [
       {
         "find": "forgetWorkspaces(deps.storage);",
-        "replace": "void 0;"
+        "replace": "void 0;",
+        "count": 3
       }
     ]
   },
@@ -643,7 +645,8 @@
     "edits": [
       {
         "find": "this.user.foreign();",
-        "replace": "void 0;"
+        "replace": "void 0;",
+        "count": 2
       }
     ]
   },
@@ -870,6 +873,10 @@
         "replace": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n"
       },
       {
+        "find": "        data = keybar.typed(data);\n        closeHistory();\n",
+        "replace": "        data = keybar.typed(data);\n"
+      },
+      {
         "find": "        if (swallowed(data)) return;\n        closeHistory();\n",
         "replace": "        if (swallowed(data)) return;\n"
       }
@@ -904,7 +911,8 @@
     "edits": [
       {
         "find": "        if (swallowed(data)) return;\n",
-        "replace": ""
+        "replace": "",
+        "count": 2
       }
     ]
   },
@@ -915,7 +923,8 @@
     "edits": [
       {
         "find": "        if (swallowing() || (hist?.state === 'open' && stale())) {",
-        "replace": "        if (false) {"
+        "replace": "        if (false) {",
+        "count": 2
       }
     ]
   },
@@ -941,7 +950,8 @@
       },
       {
         "find": "        if (viewMode) return;\n        if (swallowed(data)) return;",
-        "replace": "        if (swallowed(data)) return;"
+        "replace": "        if (swallowed(data)) return;",
+        "count": 2
       },
       {
         "find": "        term.options.disableStdin = on;\n",
@@ -991,7 +1001,8 @@
       },
       {
         "find": "        if (viewMode) return;\n        if (swallowed(data)) return;",
-        "replace": "        if (swallowed(data)) return;"
+        "replace": "        if (swallowed(data)) return;",
+        "count": 2
       },
       {
         "find": "        term.options.disableStdin = on;\n",
@@ -1014,7 +1025,8 @@
       },
       {
         "find": "        if (viewMode) return;\n        if (swallowed(data)) return;",
-        "replace": "        if (swallowed(data)) return;"
+        "replace": "        if (swallowed(data)) return;",
+        "count": 2
       },
       {
         "find": "        term.options.disableStdin = on;\n",

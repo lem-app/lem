@@ -33,9 +33,11 @@ JWS-shaped, unsigned) and signs in with one redirect; the fake host does not ver
 CP is an executable reference for the headers and host rules.
 
 **Mutations.** `fakecp/mutations.json` lists controls, each as text edits the fake CP applies to
-what it serves (runtime files, the unminified dashboard bundle, or a CSP). An edit that matches
-nothing stops the fake CP at startup, so a mutation run never silently tests nothing. Each entry
-names the spec that must fail with it.
+what it serves (runtime files, the unminified dashboard bundle, or a CSP). Every edit of every
+entry must match what is served exactly `count` times (default 1), or the fake CP stops at startup,
+on every run: an edit that matches nothing, or fewer sites than it did (code put between its lines
+at one of them), would leave the control partly in place and a mutation run passing for the wrong
+reason. Each entry names the spec that must fail with it.
 
 **Retries.** With `CI` set, and no `RT_MUTATE`, a failed test is retried once; locally, never. Any
 attempt that fails on a `[secure]` assertion fails the run whatever its retry does, and a test that
