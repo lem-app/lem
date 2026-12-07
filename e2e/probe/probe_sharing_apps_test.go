@@ -103,9 +103,15 @@ type ended struct {
 	at   time.Time
 }
 
+// answeredUpload starts an ended's what when an upload got a response:
+// not cut.
+const answeredUpload = "upload answered"
+
 func (w *appWorld) run(t *testing.T, name string, f func(t *testing.T)) {
 	t.Run(name, func(t *testing.T) {
 		w.ran[name] = true
+		began := time.Now()
+		defer func() { t.Logf("MEASURE: step %s took %s", name, time.Since(began).Round(100*time.Millisecond)) }()
 		f(t)
 		w.done[name] = true
 	})
@@ -134,9 +140,20 @@ func TestSharingApps(t *testing.T) {
 	if !me.Sharing {
 		t.Skip("sharing is off on this control plane")
 	}
-	if !me.AppSharing {
+	// The mode is the lane's layout (ADR-0013 §7.1), never /v1/me's own
+	// word: app sharing is off only where the frames are same-site with the
+	// dashboard (the harness's names are under unlisted TLDs, so a site is
+	// a name's last two labels).
+	site := func(h string) string {
+		l := strings.Split(h, ".")
+		return strings.Join(l[max(0, len(l)-2):], ".")
+	}
+	if site(strings.TrimPrefix(top.CP, "https://")) == site(top.Suffix) {
 		appSharingOff(t)
 		return
+	}
+	if !me.AppSharing {
+		t.Fatalf("app_sharing off with sharing on and the frames (%s) on another site than the dashboard (%s)", top.Suffix, top.CP)
 	}
 	w := newAppWorld(t)
 	w.run(t, "email", w.email)
@@ -147,14 +164,16 @@ func TestSharingApps(t *testing.T) {
 	w.run(t, "methods", w.methods)
 	w.run(t, "reach", w.reach)
 	w.run(t, "limits", w.limits)
-	// The expiry's five minutes run under the slower steps.
+	// The expiry's five minutes run under the slower steps; old-engine,
+	// with its two engine restarts, after it, so that it never eats the
+	// expiry's slack.
 	w.run(t, "expiry-start", w.expiryStart)
 	w.run(t, "relay", w.relay)
 	w.run(t, "pin", w.pin)
 	w.run(t, "ending", w.ending)
-	w.run(t, "old-engine", w.oldEngine)
 	w.run(t, "expiry-end", w.expiryEnd)
 	w.run(t, "expired", w.expired)
+	w.run(t, "old-engine", w.oldEngine)
 }
 
 // appSharingOff (SA-01, the site gate): where the frames are same-site with
@@ -429,8 +448,10 @@ func (w *appWorld) others(t *testing.T) {
 func (w *appWorld) use(t *testing.T) {
 	w.needs(t, "email")
 	w.bobOrigin = labelOrigin(t, w.bob.UserID, w.a, w.x)
+	// Both computed here from different user IDs: a precondition for the
+	// POST pair below (which is the engine's check), not a check itself.
 	if w.bobOrigin == w.ownerOrigin {
-		t.Errorf("SECURE: bob's label for X is the owner's: %s", w.bobOrigin)
+		t.Fatalf("precondition: bob's label for X is the owner's: %s", w.bobOrigin)
 	}
 	w.bobUse = w.bob.Signal()
 	c := guestOf(t, w.bobUse, w.sx, ConnOpts{})
@@ -577,38 +598,54 @@ func (w *appWorld) headers(t *testing.T) {
 
 // methods (SA-04): CONNECT, TRACE and TRACK, in any letter case, and an
 // override header naming one, never reach the app, the guest's or the
-// owner's; an override naming another method passes.
+// owner's; an override naming another method passes. Each is refused where
+// it is checked first: the method in the host's SYN check (the
+// invalid_argument reset, internal/engine/host/streams.go), an override in
+// the upstream (its invalid_argument, a fixed 502 for the browser,
+// internal/engine/resources/internal/loopback/upstream.go).
 func (w *appWorld) methods(t *testing.T) {
 	w.needs(t, "pools")
 	m := mark()
-	refusedReq := func(c *Conn, what, method, path string, hdr map[string]string) {
-		t.Helper()
-		var r *Response
-		var err error
+	send := func(c *Conn, method, path string, hdr map[string]string) (*Response, error) {
 		if method == "POST" {
-			r, err = c.HTTP(w.x, method, path, hdr, strings.NewReader("x"), 1)
-		} else {
-			r, err = c.HTTP(w.x, method, path, hdr, nil, 0)
+			return c.HTTP(w.x, method, path, hdr, strings.NewReader("x"), 1)
 		}
-		if err != nil {
-			t.Logf("%s: %v", what, err)
+		return c.HTTP(w.x, method, path, hdr, nil, 0)
+	}
+	refusedMethod := func(c *Conn, what, method, path string) {
+		t.Helper()
+		r, err := send(c, method, path, nil)
+		if err == nil {
+			_, _ = r.ReadAll()
+			t.Errorf("SECURE: %s: %d, want the invalid_argument reset", what, r.Status)
 			return
 		}
-		_, _ = r.ReadAll()
-		if r.Status < 400 {
-			t.Errorf("SECURE: %s: %d", what, r.Status)
+		if !isReset(err, "invalid_argument") {
+			t.Errorf("SECURE: %s: %v, want the invalid_argument reset", what, err)
+		}
+	}
+	refusedOverride := func(c *Conn, what, path string, hdr map[string]string) {
+		t.Helper()
+		r, err := send(c, "POST", path, hdr)
+		if err != nil {
+			t.Errorf("SECURE: %s: %v, want the upstream's refusal (502 upstream unavailable)", what, err)
+			return
+		}
+		b, _ := r.ReadAll()
+		if r.Status != http.StatusBadGateway || string(b) != "upstream unavailable" {
+			t.Errorf("SECURE: %s: %d %q, want the upstream's refusal (502 upstream unavailable)", what, r.Status, b)
 		}
 	}
 	for i, meth := range []string{"CONNECT", "connect", "TRACE", "Trace", "TRACK", "track"} {
-		refusedReq(w.bc, "bob's "+meth, meth, fmt.Sprintf("/whoami?meth-%s-%d", m, i), nil)
+		refusedMethod(w.bc, "bob's "+meth, meth, fmt.Sprintf("/whoami?meth-%s-%d", m, i))
 	}
-	refusedReq(w.oc, "the owner's CONNECT", "CONNECT", "/whoami?meth-"+m+"-owner", nil)
+	refusedMethod(w.oc, "the owner's CONNECT", "CONNECT", "/whoami?meth-"+m+"-owner")
 	for i, h := range []map[string]string{
 		{"X-HTTP-Method-Override": "CONNECT"}, {"x-http-method": "TRACE"}, {"X_Method_Override": "track"},
 		{"X-HTTP-Method-Override": "GET, TRACE"}, {"x_http_method_override": "Connect"},
 	} {
 		h["origin"] = w.bobOrigin
-		refusedReq(w.bc, fmt.Sprintf("bob's POST with %v", h), "POST", fmt.Sprintf("/post-target?ov-%s-%d", m, i), h)
+		refusedOverride(w.bc, fmt.Sprintf("bob's POST with %v", h), fmt.Sprintf("/post-target?ov-%s-%d", m, i), h)
 	}
 	r, err := w.bc.HTTP(w.x, "POST", "/post-target?ov-"+m+"-ok", map[string]string{"X-HTTP-Method-Override": "DELETE", "origin": w.bobOrigin}, strings.NewReader("x"), 1)
 	if err != nil || r.Status != http.StatusOK {
@@ -642,7 +679,7 @@ func (w *appWorld) reach(t *testing.T) {
 	}{
 		{"the owner's other app (her 8081)", map[string]any{"type": "http", "resource": w.y, "method": "GET", "pathname": "/whoami"}},
 		{"a WebSocket to the owner's other app", map[string]any{"type": "websocket", "resource": w.y, "pathname": "/ws", "headers": map[string]string{}}},
-		{"the app shared with him for five minutes, under this share", map[string]any{"type": "http", "resource": w.x2, "method": "GET", "pathname": "/"}},
+		{"the owner's third app (X2, not shared yet)", map[string]any{"type": "http", "resource": w.x2, "method": "GET", "pathname": "/"}},
 		{"a view of the owner's terminal", map[string]any{"type": "terminal", "resource": w.t, "mode": "view", "cols": 80, "rows": 24}},
 		{"control of the owner's terminal", map[string]any{"type": "terminal", "resource": w.t, "mode": "control", "cols": 80, "rows": 24}},
 	} {
@@ -789,20 +826,30 @@ func (w *appWorld) limits(t *testing.T) {
 	}
 }
 
-// usageOf is GET /v1/relay/usage's used bytes, and whether it answered.
-func usageOf(t *testing.T, b *Browser) (int64, bool) {
+// usageOf is GET /v1/relay/usage's used bytes, and its status.
+func usageOf(t *testing.T, b *Browser) (int64, int) {
 	t.Helper()
 	var u wire.RelayUsageResponse
 	st, _ := as(t, b).API(http.MethodGet, "/v1/relay/usage", nil, "relay.usage.response", &u)
-	return u.Used, st == http.StatusOK
+	return u.Used, st
 }
 
 // relay (ADR-0013 §8): a guest's relayed traffic is metered to the
 // guest's allowance, never the owner's.
 func (w *appWorld) relay(t *testing.T) {
 	w.needs(t, "email")
-	if _, ok := usageOf(t, w.bob); !ok {
+	// As needAllowanceLane: no meter is a 404; anything else is an answer
+	// or a failure, never a skip.
+	if _, st := usageOf(t, w.bob); st == http.StatusNotFound {
 		t.Skip("no relay meter on this control plane")
+	}
+	used := func(b *Browser) int64 {
+		t.Helper()
+		v, st := usageOf(t, b)
+		if st != http.StatusOK {
+			t.Fatalf("GET /v1/relay/usage as %s: %d", b.Sub, st)
+		}
+		return v
 	}
 	// Settled: two reports' worth of nothing new, so what an earlier test
 	// relayed is counted before the baseline.
@@ -810,7 +857,7 @@ func (w *appWorld) relay(t *testing.T) {
 		var last int64 = -1
 		var v int64
 		Eventually(t, 2*time.Minute, b.Sub+"'s relay usage to settle", func() bool {
-			v, _ = usageOf(t, b)
+			v = used(b)
 			if v == last {
 				return true
 			}
@@ -836,13 +883,12 @@ func (w *appWorld) relay(t *testing.T) {
 	}
 	c.Close()
 	Eventually(t, 2*time.Minute, "bob's relay usage to count his download", func() bool {
-		v, _ := usageOf(t, w.bob)
-		return v-b0 >= mb<<20
+		return used(w.bob)-b0 >= mb<<20
 	})
-	b1, _ := usageOf(t, w.bob)
+	b1 := used(w.bob)
 	// Another report's worth for anything counted to the owner to show.
 	time.Sleep(12 * time.Second)
-	o1, _ := usageOf(t, w.owner)
+	o1 := used(w.owner)
 	t.Logf("MEASURE: bob's %d MiB relayed download: bob's usage +%d, the owner's +%d", mb, b1-b0, o1-o0)
 	if o1-o0 >= 1<<20 {
 		t.Errorf("SECURE: the guest's relayed download counted %d bytes to the owner's allowance", o1-o0)
@@ -865,6 +911,9 @@ func (w *appWorld) expiryStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// SA-09: his connection under the X2 share reaches X2 (above) and not
+	// X, which he holds a share of too (sx, active).
+	refused(t, c, "X under the X2 share's connection", map[string]any{"type": "http", "resource": w.x, "method": "GET", "pathname": "/"})
 	w.exp.ended = make(chan ended, 3)
 	go func() {
 		<-c.Dead()
@@ -1132,20 +1181,13 @@ func (w *appWorld) pin(t *testing.T) {
 		}
 	}
 	uniform(t, "bob's connection to the deleted app", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, p, id) }, s.ID, ghost)
-	// The end reason on machine a. Its engine is on the first run after
-	// enrollment: no state.json yet, with key material, which the engine
-	// reports as hello.degraded "state_lost" (state.Open), and the control
-	// plane then ends every app share of that session lost_on_machine,
-	// deleted or not (live/shares.go reconcile, a.degraded). A known
-	// product bug, reported with this PR: the subtest skips while it holds
-	// and passes once fixed. old-engine checks resource_gone on machine b,
-	// whose engine is past its first run.
+	// The end reason on machine a, whose engine is usually on its first run
+	// after enrollment (no state.json yet): a new machine's first run is not
+	// state loss (#234), so the share ends resource_gone there too. old-engine
+	// checks the same on machine b, past its first run.
 	t.Run("end reason on a first run", func(t *testing.T) {
-		switch got.EndReason {
-		case "resource_gone":
-		case "lost_on_machine":
-			t.Skip("KNOWN PRODUCT BUG: an app deleted during the engine's first run after enrollment ends its share lost_on_machine, not resource_gone (ADR-0013 §5.1)")
-		default:
+		t.Logf("machine a's engine start %d", strings.Count(top.Log("a-engine.log"), "machine-engine.sh: "))
+		if got.EndReason != "resource_gone" {
 			t.Errorf("the deleted app's share ended %q, want resource_gone", got.EndReason)
 		}
 	})
@@ -1206,12 +1248,22 @@ func (w *appWorld) ending(t *testing.T) {
 	upStarted := make(chan struct{})
 	go func() {
 		close(upStarted)
-		_, err := c.HTTP(w.x, "POST", "/upload?seed=5", map[string]string{"origin": w.bobOrigin, "content-type": "application/octet-stream"}, pr, 64<<20)
-		ends <- ended{fmt.Sprintf("upload (%v)", err), time.Now()}
+		r, err := c.HTTP(w.x, "POST", "/upload?seed=5", map[string]string{"origin": w.bobOrigin, "content-type": "application/octet-stream"}, pr, 64<<20)
+		if err == nil {
+			// A response is not a cut: the upload was answered.
+			ends <- ended{fmt.Sprintf("%s %d", answeredUpload, r.Status), time.Now()}
+		} else {
+			ends <- ended{fmt.Sprintf("upload (%v)", err), time.Now()}
+		}
 		_ = pr.CloseWithError(errors.New("done"))
 	}()
 	<-upStarted
 	time.Sleep(time.Second) // the upload under way
+	// The raw guest-connection request the uniform checks use is one that
+	// works (a second connection: within his 2, limits being over).
+	if st, b := guestCall(t, w.bob, w.a, w.x, w.sx.ID); st != http.StatusCreated {
+		t.Fatalf("precondition: bob's guest connection request under his share: %d %s", st, b)
+	}
 	begin := time.Now()
 	if st, code := as(t, w.owner).EndShare(w.sx.ID, "revoke"); st != http.StatusNoContent {
 		t.Fatalf("stop sharing: %d %s", st, code)
@@ -1222,8 +1274,17 @@ wait:
 	for len(seen) < 4 {
 		select {
 		case e := <-ends:
-			seen = append(seen, e.what)
-			t.Logf("MEASURE: bob's %s ended %s after Stop sharing", e.what, e.at.Sub(begin).Round(10*time.Millisecond))
+			switch {
+			case e.at.Before(begin):
+				t.Errorf("SECURE: bob's %s ended %s before Stop sharing, so it cannot show the end", e.what, begin.Sub(e.at).Round(10*time.Millisecond))
+			case strings.HasPrefix(e.what, answeredUpload):
+				t.Errorf("SECURE: bob's upload was answered, not cut, at Stop sharing: %s", e.what)
+			default:
+				seen = append(seen, e.what)
+				t.Logf("MEASURE: bob's %s ended %s after Stop sharing", e.what, e.at.Sub(begin).Round(10*time.Millisecond))
+				continue
+			}
+			break wait
 		case <-deadline:
 			t.Errorf("SECURE: %s after Stop sharing only these of bob's had ended: %q (want his connection, WebSocket, event stream and upload)", revokedWithin, seen)
 			break wait
@@ -1394,12 +1455,17 @@ func (w *appWorld) expiryEnd(t *testing.T) {
 		t.Fatalf("bob's %s on X2 ended %s before its not_after", e.what, w.exp.notAfter.Sub(e.at))
 	default:
 	}
+	// The slack: how long the steps since expiry-start could still have
+	// taken before the control plane's stop would come too late.
+	t.Logf("MEASURE: expiry-end began %s before not_after (slack %s before not_after - 15 s)",
+		time.Until(w.exp.notAfter).Round(time.Second), time.Until(w.exp.notAfter.Add(-15*time.Second)).Round(time.Second))
 	if d := time.Until(w.exp.notAfter.Add(-15 * time.Second)); d > 0 {
 		t.Logf("waiting %s for the expiry", d.Round(time.Second))
 		time.Sleep(d)
 	}
 	top.Ask(t, "stop control", 2*time.Minute)
 	stopped := time.Now()
+	t.Logf("MEASURE: the control plane stopped %s before not_after", w.exp.notAfter.Sub(stopped).Round(100*time.Millisecond))
 	defer func() {
 		top.Ask(t, "start control", 2*time.Minute)
 		sw := &shareWorld{owner: w.owner}

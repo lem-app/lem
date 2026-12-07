@@ -33,6 +33,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
@@ -769,5 +770,61 @@ func TestAppPresence(t *testing.T) {
 	}
 	if snap, _ = e.m.Snapshot(); len(snap.AttachedBy) != 0 {
 		t.Fatalf("a deleted app's presence: %+v", snap.AttachedBy)
+	}
+}
+
+// SA-09, the resource side (ADR-0013 §6; ADR-0004 §6.3 steps 2-4): an app
+// guest's stream needs a share, read again here, that admits this user,
+// this target and this action (guestAdmitted); and the lease's own scope
+// must name the target (inScope), whatever the share admits. Each refusal
+// has a positive of the same shape beside it.
+func TestSA09AppGuestStreamNeedsItsShare(t *testing.T) {
+	const shrC = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC"
+	e := newEnv(t)
+	x, y := e.createApp(newPortApp(t).port), e.createApp(newPortApp(t).port)
+	tid := e.createTerminal("t")
+	e.fakePrograms(progA)
+	view := func(l *fakeLease, id string) error {
+		s, err := e.m.openTerminal(context.Background(), l, trm(id), provider.AttachView, 80, 24)
+		if err == nil {
+			_ = s.Close()
+		}
+		return err
+	}
+	if o := e.grantApp(shrA, x, time.Hour, ""); o.State != resource.OpSucceeded {
+		t.Fatalf("share.grant X: %+v %v", o, o.Error)
+	}
+	if o := e.grantShare(shrC, tid, guest.Subject, protocol.RoleTerminalViewer, time.Hour, ""); o.State != resource.OpSucceeded {
+		t.Fatalf("share.grant the terminal: %+v %v", o, o.Error)
+	}
+	if err := e.fetch(e.guestLease(guest, shrA, app(x), protocol.ActAppOpen), x, "/"); err != nil {
+		t.Fatalf("precondition: X, under its share: %v", err)
+	}
+	if err := view(e.guestLease(guest, shrC, trm(tid), protocol.ActTerminalView), tid); err != nil {
+		t.Fatalf("precondition: the terminal, under its share: %v", err)
+	}
+
+	// guestAdmitted: the lease's scope names the target, so inScope passes;
+	// the share named by Via does not admit it.
+	if err := e.fetch(e.guestLease(guest, shrA, app(y), protocol.ActAppOpen), y, "/"); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("SECURE: another app, under X's share: %v", err)
+	}
+	if err := view(e.guestLease(guest, shrA, trm(tid), protocol.ActTerminalView), tid); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("SECURE: a terminal, under an app share: %v", err)
+	}
+	if err := e.fetch(e.guestLease(guest, shrC, app(x), protocol.ActAppOpen), x, "/"); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("SECURE: an app, under a terminal share: %v", err)
+	}
+
+	// inScope: share B admits Y, so guestAdmitted passes for Y; the lease
+	// is scoped to X.
+	if o := e.grantApp(shrB, y, time.Hour, ""); o.State != resource.OpSucceeded {
+		t.Fatalf("share.grant Y: %+v %v", o, o.Error)
+	}
+	if err := e.fetch(e.guestLease(guest, shrB, app(y), protocol.ActAppOpen), y, "/"); err != nil {
+		t.Fatalf("precondition: Y, under its share, its lease scoped to Y: %v", err)
+	}
+	if err := e.fetch(e.guestLease(guest, shrB, app(x), protocol.ActAppOpen), y, "/"); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("SECURE: a target outside the lease's scope: %v", err)
 	}
 }
