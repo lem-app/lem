@@ -9,7 +9,7 @@
 # Build context (made by release-publish.sh): src/ (`git archive` of the
 # commit) and release/ (the signed release directory). No image is kept.
 
-FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS verify
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS verify
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 WORKDIR /src
 COPY src/go.mod src/go.sum ./
