@@ -462,6 +462,78 @@ ALTER TABLE shares ADD COLUMN invite_sid TEXT
 ALTER TABLE shares ADD COLUMN owner_notice_at INTEGER
 	CHECK (owner_notice_at IS NULL OR owner_notice_at > 0);
 `},
+	{16, "shares: apps (Can use) and a held grant", `
+-- ADR-0013 §10.3: an app can be shared, with the role app.user (Can use),
+-- and an active app share can be held: its engine reports that a program
+-- other than the one pinned for guests serves the app's port (§5.2). SQLite
+-- cannot change a CHECK, so the table is rebuilt in this one transaction:
+-- the same columns in the same order, with the same constraints but for
+-- the resource kind and the role, which go together, plus held. Every row
+-- is copied as it is; the old table goes and the new one takes its name;
+-- its ten indexes are made again. No table, index, trigger or view refers
+-- to shares (reports.subject_grant_id and audit_events.grant_id carry no
+-- foreign key), so nothing else changes.
+CREATE TABLE shares_v16 (
+	id                TEXT PRIMARY KEY,
+	owner_user_id     TEXT NOT NULL REFERENCES users (id),
+	tenant_id         TEXT NOT NULL REFERENCES tenants (id),
+	machine_id        TEXT NOT NULL REFERENCES machines (id),
+	resource_id       TEXT NOT NULL,
+	resource_kind     TEXT NOT NULL CHECK (resource_kind IN ('terminal', 'app')),
+	role              TEXT NOT NULL CHECK (role IN ('terminal.viewer', 'terminal.typist', 'app.user')),
+	state             TEXT NOT NULL CHECK (state IN ('invited', 'accepted', 'active', 'declined', 'cancelled',
+	                                                 'invite_expired', 'revoked', 'left', 'expired', 'ended')),
+	lifetime          INTEGER NOT NULL CHECK (lifetime BETWEEN 1 AND 7776000),
+	invite_email      TEXT CHECK (invite_email IS NULL OR (invite_email = lower(invite_email)
+	                                                      AND length(invite_email) BETWEEN 3 AND 254)),
+	token_hash        BLOB UNIQUE CHECK (token_hash IS NULL OR length(token_hash) = 32),
+	grantee_user_id   TEXT REFERENCES users (id),
+	created_at        INTEGER NOT NULL,
+	invite_expires_at INTEGER NOT NULL,
+	accepted_at       INTEGER,
+	granted_at        INTEGER,
+	not_after         INTEGER,
+	ended_at          INTEGER,
+	end_reason        TEXT CHECK (end_reason IS NULL OR end_reason IN ('resource_gone', 'machine_removed',
+	                                  'lost_on_machine', 'owner_disabled', 'grantee_disabled', 'sharing_off')),
+	revoke_pending    INTEGER NOT NULL DEFAULT 0 CHECK (revoke_pending IN (0, 1)),
+	invite_sid        TEXT
+		CHECK (invite_sid IS NULL OR (invite_email IS NOT NULL AND length(invite_sid) BETWEEN 1 AND 128)),
+	owner_notice_at   INTEGER
+		CHECK (owner_notice_at IS NULL OR owner_notice_at > 0),
+	-- An active app share's engine reports its grant held (ADR-0013 §5.2):
+	-- NULL otherwise, and cleared by every change of state.
+	held              TEXT CHECK (held IS NULL OR (held = 'listener_changed' AND state = 'active'
+	                                                AND resource_kind = 'app')),
+	CHECK ((resource_kind = 'terminal') = (role <> 'app.user')),
+	CHECK (token_hash IS NULL OR state = 'invited'),
+	CHECK (state NOT IN ('accepted', 'active') OR (grantee_user_id IS NOT NULL AND accepted_at IS NOT NULL)),
+	CHECK (state <> 'active' OR (granted_at IS NOT NULL AND not_after IS NOT NULL)),
+	CHECK ((ended_at IS NULL) = (state IN ('invited', 'accepted', 'active'))),
+	CHECK ((end_reason IS NOT NULL) = (state = 'ended')),
+	CHECK (revoke_pending = 0 OR state IN ('revoked', 'left', 'expired', 'ended')),
+	CHECK (grantee_user_id IS NULL OR grantee_user_id <> owner_user_id)
+) STRICT;
+INSERT INTO shares_v16 (id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
+	invite_email, token_hash, grantee_user_id, created_at, invite_expires_at, accepted_at, granted_at, not_after,
+	ended_at, end_reason, revoke_pending, invite_sid, owner_notice_at, held)
+SELECT id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
+	invite_email, token_hash, grantee_user_id, created_at, invite_expires_at, accepted_at, granted_at, not_after,
+	ended_at, end_reason, revoke_pending, invite_sid, owner_notice_at, NULL
+FROM shares ORDER BY rowid;
+DROP TABLE shares;
+ALTER TABLE shares_v16 RENAME TO shares;
+CREATE INDEX shares_owner ON shares (owner_user_id, state);
+CREATE INDEX shares_owner_created ON shares (owner_user_id, created_at);
+CREATE INDEX shares_grantee ON shares (grantee_user_id, state);
+CREATE INDEX shares_machine ON shares (machine_id, state);
+CREATE INDEX shares_resource ON shares (resource_id, state);
+CREATE INDEX shares_invite_email ON shares (invite_email, state);
+CREATE INDEX shares_invites_due ON shares (invite_expires_at) WHERE state IN ('invited', 'accepted');
+CREATE INDEX shares_active_due ON shares (not_after) WHERE state = 'active';
+CREATE INDEX shares_revoke_pending ON shares (machine_id) WHERE revoke_pending = 1;
+CREATE INDEX shares_ended_email ON shares (ended_at) WHERE invite_email IS NOT NULL;
+`},
 }
 
 func checksum(m migration) []byte {

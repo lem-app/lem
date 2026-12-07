@@ -33,8 +33,9 @@ import (
 )
 
 // Shares (ADR-0010 §5.2, phase 1, migration 14): one terminal shared with
-// one Lem user. A share starts as an invitation (invited), is bound to the
-// signed-in user who accepts it (accepted), and is access only once the
+// one Lem user; from migration 16 also one app (ADR-0013, role app.user).
+// A share starts as an invitation (invited), is bound to the signed-in
+// user who accepts it (accepted), and is access only once the
 // owner confirms that user and the engine acknowledges share.grant
 // (active). Every other state is final, and every end is final: sharing
 // again is a new invitation.
@@ -91,7 +92,7 @@ func (s ShareState) Final() bool { return !s.Pending() && s != ShareActive }
 
 // The reasons a share is ended (state ended), as its end_reason.
 const (
-	EndResourceGone    = "resource_gone"    // the terminal exited or was stopped
+	EndResourceGone    = "resource_gone"    // the terminal exited or was stopped, the app was deleted
 	EndMachineRemoved  = "machine_removed"  // the machine was removed for good
 	EndLostOnMachine   = "lost_on_machine"  // the engine does not hold a grant the CP holds active (reconciliation)
 	EndOwnerDisabled   = "owner_disabled"   // the owner's account was disabled
@@ -132,19 +133,45 @@ const (
 	Unlimited int64 = -1
 )
 
-// ShareMaxLifetime is each role's longest grant (ADR-0010 §8.2): Can type
-// 30 days, Can view 90. The engine enforces the same maxima.
+// ShareMaxLifetime is each role's longest grant (ADR-0010 §8.2, ADR-0013
+// §4): Can type 30 days, Can view and Can use 90. The engine enforces the
+// same maxima.
 var ShareMaxLifetime = map[protocol.Role]time.Duration{
 	protocol.RoleTerminalViewer: protocol.MaxShareLifetime,
 	protocol.RoleTerminalTypist: 30 * 24 * time.Hour,
+	protocol.RoleAppUser:        protocol.MaxShareLifetime,
 }
 
-// DefaultShareLifetime is each role's default grant (ADR-0010 §8.2): Can
-// type 24 hours, Can view 7 days.
+// DefaultShareLifetime is each role's default grant (ADR-0010 §8.2, ADR-0013
+// §4): Can type 24 hours, Can view and Can use 7 days.
 var DefaultShareLifetime = map[protocol.Role]time.Duration{
 	protocol.RoleTerminalViewer: 7 * 24 * time.Hour,
 	protocol.RoleTerminalTypist: 24 * time.Hour,
+	protocol.RoleAppUser:        7 * 24 * time.Hour,
 }
+
+// The resource kinds a share names (ADR-0013 §10.3).
+const (
+	KindTerminal = "terminal"
+	KindApp      = "app"
+)
+
+// shareKind is a kind's ID grammar and the roles it takes: the role goes
+// with the kind, as the table's CHECK pairs them.
+type shareKind struct {
+	id    *regexp.Regexp
+	roles map[protocol.Role]bool
+}
+
+var shareKinds = map[string]shareKind{
+	KindTerminal: {terminalIDRE, map[protocol.Role]bool{protocol.RoleTerminalViewer: true, protocol.RoleTerminalTypist: true}},
+	KindApp:      {appIDRE, map[protocol.Role]bool{protocol.RoleAppUser: true}},
+}
+
+// HeldListenerChanged is an active app share's Held while its engine
+// reports that another program serves the app's port (ADR-0013 §5.2; the
+// wire's held).
+const HeldListenerChanged = "listener_changed"
 
 // Share refusals besides ErrNotFound and ErrConflict.
 var (
@@ -183,8 +210,8 @@ type Share struct {
 	OwnerUserID  string
 	TenantID     string // the machine's tenant (the owner's personal one)
 	MachineID    string
-	ResourceID   string // trm_…
-	ResourceKind string // "terminal"
+	ResourceID   string // trm_… or app_…
+	ResourceKind string // KindTerminal or KindApp
 	Role         protocol.Role
 	State        ShareState
 	// Lifetime is how long the grant lives once confirmed (whole seconds).
@@ -214,6 +241,10 @@ type Share struct {
 	// RevokePending: the share ended while the engine held its grant, and
 	// the engine has not yet reported it gone.
 	RevokePending bool
+	// Held is HeldListenerChanged while the share is an active app share
+	// whose engine reports its grant held (ADR-0013 §5.2); "" otherwise.
+	// Every change of state clears it.
+	Held string
 }
 
 // From is where a request that changes a share came from, for its audit
@@ -238,11 +269,15 @@ var NoInvitationLimits = InvitationLimits{PerDay: Unlimited, Pending: Unlimited,
 // reached reports whether n already uses up limit.
 func reached(limit, n int64) bool { return limit != Unlimited && n >= limit }
 
-var terminalIDRE = regexp.MustCompile(`^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+var (
+	terminalIDRE = regexp.MustCompile(`^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+	appIDRE      = regexp.MustCompile(`^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+)
 
 const shareCols = `id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
 	coalesce(invite_email, ''), coalesce(grantee_user_id, ''), created_at, invite_expires_at, accepted_at, granted_at,
-	not_after, ended_at, coalesce(end_reason, ''), revoke_pending, coalesce(invite_sid, ''), owner_notice_at`
+	not_after, ended_at, coalesce(end_reason, ''), revoke_pending, coalesce(invite_sid, ''), owner_notice_at,
+	coalesce(held, '')`
 
 func scanShare(row rowScanner) (Share, error) {
 	var s Share
@@ -251,7 +286,7 @@ func scanShare(row rowScanner) (Share, error) {
 	var accepted, granted, notAfter, ended, notice sql.NullInt64
 	err := row.Scan(&s.ID, &s.OwnerUserID, &s.TenantID, &s.MachineID, &s.ResourceID, &s.ResourceKind, &role, &state,
 		&lifetime, &s.InviteEmail, &s.GranteeUserID, &created, &expires, &accepted, &granted, &notAfter, &ended,
-		&s.EndReason, &s.RevokePending, &s.InviteSID, &notice)
+		&s.EndReason, &s.RevokePending, &s.InviteSID, &notice, &s.Held)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Share{}, ErrNotFound
 	}
@@ -329,15 +364,16 @@ func NormalizeEmail(email string) string {
 // validInvitation checks s as CreateInvitation takes it.
 func validInvitation(s Share, tokenHash []byte) error {
 	max, ok := ShareMaxLifetime[s.Role]
+	kind, known := shareKinds[s.ResourceKind]
 	switch {
 	case !protocol.ValidShareID(s.ID):
 		return fmt.Errorf("%w: id %q", ErrBadShare, s.ID)
 	case s.OwnerUserID == "" || s.TenantID == "" || s.MachineID == "":
 		return fmt.Errorf("%w: an owner, a tenant and a machine are required", ErrBadShare)
-	case s.ResourceKind != "terminal" || !terminalIDRE.MatchString(s.ResourceID):
-		return fmt.Errorf("%w: only a terminal is shared", ErrBadShare)
-	case !ok:
-		return fmt.Errorf("%w: role %q", ErrBadShare, s.Role)
+	case !known || !kind.id.MatchString(s.ResourceID):
+		return fmt.Errorf("%w: only a terminal or an app is shared", ErrBadShare)
+	case !ok || !kind.roles[s.Role]:
+		return fmt.Errorf("%w: role %q on a %s", ErrBadShare, s.Role, s.ResourceKind)
 	case s.Lifetime < time.Second || s.Lifetime > max || s.Lifetime%time.Second != 0:
 		return fmt.Errorf("%w: lifetime %s is not whole seconds of at most %s", ErrBadShare, s.Lifetime, max)
 	case s.CreatedAt.IsZero():
@@ -356,8 +392,9 @@ func validInvitation(s Share, tokenHash []byte) error {
 
 // CreateInvitation stores a new invitation and records share.invited (the
 // owner as actor, the role as reason), in one transaction. s carries the
-// ID, owner, tenant, machine, resource (ResourceKind "terminal"), role,
-// lifetime, creation time and, for an email-bound invitation, the address
+// ID, owner, tenant, machine, resource (KindTerminal with a terminal role,
+// or KindApp with app.user), role, lifetime, creation time and, for an
+// email-bound invitation, the address
 // (stored lower-cased) and the owner's session it is made in (InviteSID,
 // ADR-0010 §18; optional); every other field is set here: state invited,
 // InviteExpiresAt CreatedAt + InvitationLifetime. tokenHash is the SHA-256
@@ -455,7 +492,9 @@ func nullTime(t time.Time) sql.NullInt64 {
 // then the audit event. The link token goes with every transition (no
 // transition leads to invited), and ended_at is set exactly in a final
 // state. The inviting session (invite_sid) is kept only into accepted,
-// where giveOnAccept reads it once; any other state clears it.
+// where giveOnAccept reads it once; any other state clears it. Held goes
+// with every transition: only an active share is ever held, and none
+// enters active held.
 // ErrConflict if the state moved since s was read.
 func apply(ctx context.Context, tx *sql.Tx, s Share, c change, now time.Time, from From) (Share, error) {
 	var ended sql.NullInt64
@@ -466,8 +505,8 @@ func apply(ctx context.Context, tx *sql.Tx, s Share, c change, now time.Time, fr
 		grantee_user_id = coalesce(?, grantee_user_id), accepted_at = coalesce(?, accepted_at),
 		granted_at = coalesce(?, granted_at), not_after = coalesce(?, not_after),
 		ended_at = ?, end_reason = ?, revoke_pending = ?,
-		invite_sid = CASE WHEN ? THEN invite_sid END, owner_notice_at = coalesce(?, owner_notice_at)
-		WHERE id = ? AND state = ? RETURNING `+shareCols,
+		invite_sid = CASE WHEN ? THEN invite_sid END, owner_notice_at = coalesce(?, owner_notice_at),
+		held = NULL WHERE id = ? AND state = ? RETURNING `+shareCols,
 		string(c.to), nullStr(c.grantee), nullTime(c.acceptedAt), nullTime(c.grantedAt), nullTime(c.notAfter),
 		ended, nullStr(c.endReason), c.revokePending, c.to == ShareAccepted, nullTime(c.noticeAt),
 		s.ID, string(s.State)))
@@ -1050,18 +1089,83 @@ func (d *DB) ClearRevokePending(ctx context.Context, machineID string, ids []str
 // another machine, or not active, are left alone. It returns those it
 // ended.
 func (d *DB) MarkLostOnMachine(ctx context.Context, machineID string, ids []string, now time.Time) ([]Share, error) {
+	return d.EndActiveOnMachine(ctx, machineID, ids, EndLostOnMachine, now)
+}
+
+// EndActiveOnMachine is MarkLostOnMachine for reason: lost_on_machine, or
+// resource_gone when the engine's inventory no longer lists the share's
+// resource (an app deleted, ADR-0013 §5.1). The engine holds no such grant
+// either way; for resource_gone the grant is still marked revoke_pending,
+// so that its ID is sent once more and tombstoned on the engine.
+func (d *DB) EndActiveOnMachine(ctx context.Context, machineID string, ids []string, reason string, now time.Time) ([]Share, error) {
 	if len(ids) == 0 {
 		return nil, nil
+	}
+	if reason != EndLostOnMachine && reason != EndResourceGone {
+		return nil, fmt.Errorf("%w: end reason %q on the machine", ErrBadShare, reason)
 	}
 	ph, args, err := idList(ids)
 	if err != nil {
 		return nil, err
 	}
 	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
-		c, err := endChange(s, EndLostOnMachine)
+		c, err := endChange(s, reason)
 		return c, err == nil
 	}, `SELECT `+shareCols+` FROM shares WHERE machine_id = ? AND state = 'active' AND id IN (`+ph+`) ORDER BY id`,
 		append([]any{machineID}, args...)...)
+}
+
+// SetShareHeld records what the machine's engine reports of an active app
+// share's grant (ADR-0013 §5.2): held is HeldListenerChanged, or "" when
+// the grant is not held. Only an active app share of that machine is
+// changed, and only when the value differs; it reports whether it was.
+// No audit event: held is the engine's report, not anyone's act.
+func (d *DB) SetShareHeld(ctx context.Context, machineID, id, held string) (bool, error) {
+	if held != "" && held != HeldListenerChanged {
+		return false, fmt.Errorf("%w: held %q", ErrBadShare, held)
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE shares SET held = ? WHERE id = ? AND machine_id = ? AND state = 'active'
+		AND resource_kind = 'app' AND held IS NOT ?`, nullStr(held), id, machineID, nullStr(held))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// Repinned records the owner's Continue sharing of an active app share
+// once its engine pinned the program that serves the port now (ADR-0013
+// §5.2, share.grant with repin): held is cleared at once, without waiting
+// for the engine's next snapshot, and share.updated recorded with the
+// reason "repin" and the owner as actor. ErrNotFound for anyone but the
+// owner; ErrConflict unless the share is an active app share.
+func (d *DB) Repinned(ctx context.Context, id, owner string, now time.Time, from From) (Share, error) {
+	var out Share
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		s, err := shareByID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := ownerOnly(s, owner); err != nil {
+			return err
+		}
+		if s.State != ShareActive || s.ResourceKind != KindApp {
+			return ErrConflict
+		}
+		out, err = scanShare(tx.QueryRowContext(ctx, `UPDATE shares SET held = NULL WHERE id = ? AND state = 'active'
+			RETURNING `+shareCols, s.ID))
+		if errors.Is(err, ErrNotFound) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		return insertAudit(ctx, tx, now, shareEvent(out, audit.ShareUpdated, owner, "repin", from))
+	})
+	if err != nil {
+		return Share{}, err
+	}
+	return out, nil
 }
 
 // ListOwnerShares returns the shares owner made, in every state (history

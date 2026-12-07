@@ -45,9 +45,15 @@ import (
 // sharing's members too, and with sharing off no engine may negotiate
 // those. With sharing off, app.discover is answered engine_outdated and
 // the dashboard shows Connect an app without the list.
+//
+// Sharing apps' version (wire.VersionAppSharing, ADR-0013 §10.1) is
+// offered with sharing's too, whether or not the deployment can share apps
+// (config.Config.AppSharing): the version is what an engine can do, the
+// deployment's gate decides the routes. Only a session at 4 is ever sent
+// an app's share.grant or a guest permit for an app.
 var (
 	SupportedProto = []int{wire.Version}
-	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery}
+	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
 )
 
 // supportedProto is the versions this hub offers.
@@ -102,6 +108,13 @@ func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
 // discovery reports whether the session negotiated app discovery's
 // version: operation.result may carry sealed.
 func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscovery }
+
+// appSharing reports whether the session negotiated sharing apps' version
+// (ADR-0013 §10.1): the only sessions sent an app's share.grant (or its
+// repin) and whose engines are asked to admit a guest permit for an app.
+// Engines at 2 and 3 accept both without the controls sharing an app
+// needs (§3 F1).
+func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
 
 func (a *engineSession) setReconciled() {
 	a.mu.Lock()

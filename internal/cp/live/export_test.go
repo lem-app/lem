@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -97,3 +99,11 @@ func (h *Hub) SessionAsSeen(f func(error)) {
 // is minted and before the connection is recorded, where a revocation of
 // the share could land.
 func (h *Hub) GuestMinted(f func()) { h.guestMinted.Store(&f) }
+
+// EncodeGrantAt is the share.grant the control plane builds for a share of
+// kind on resource in role (repin or not), encoded for a session at proto
+// as sendGrant encodes it.
+func EncodeGrantAt(proto int, kind, resource string, role protocol.Role, repin bool) ([]byte, error) {
+	s := store.Share{ID: "shr_01JDX5Q0Z8K3M4N5P6R7S8T9Z1", ResourceKind: kind, ResourceID: resource, Role: role}
+	return encodeGrant(proto, grantDocument(s, store.User{ID: "u_bob"}, time.Unix(1_900_000_000, 0), repin))
+}

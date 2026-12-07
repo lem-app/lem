@@ -142,6 +142,15 @@ func WithSharing(s *Setup) {
 	}
 }
 
+// WithAppSharing is WithSharing on a deployment whose resource frames are
+// cross-site with its dashboard, so that apps can be shared too (ADR-0013
+// §7.1): the test hook of config.Sharing.Apps, which the site check sets
+// in a real deployment.
+func WithAppSharing(s *Setup) {
+	WithSharing(s)
+	s.Config.Sharing.Apps = true
+}
+
 // New starts a harness. Its database and key live in t.TempDir(). By
 // default the core trusts X-Real-IP, which is how engines here choose their
 // address; an option can turn that off (as production defaults it).

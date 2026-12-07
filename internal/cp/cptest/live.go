@@ -255,6 +255,21 @@ func (m *Machine) Discovery() *Machine {
 	return m
 }
 
+// AppSharing makes m an engine that speaks sharing apps' control version
+// (4, ADR-0013 §10.1), and so every version before it.
+func (m *Machine) AppSharing() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
+	return m
+}
+
+// App is an inventory item for an app on a loopback port.
+func App(id string, port int) wire.InventoryItem {
+	published := false
+	return wire.InventoryItem{Ref: wire.Ref{Kind: "app", ID: id}, Label: "vite", CreatedAt: 1, UpdatedAt: 1,
+		Upstream: &wire.Upstream{Kind: "loopback", Port: port, Family: "v4"}, Published: &published,
+		Reachability: "reachable"}
+}
+
 // EnrollMachine enrolls a for b's user and returns the engine's state.
 func EnrollMachine(t testing.TB, b *Browser, a *Engine) *Machine {
 	c := Enroll(t, b, a, nil)

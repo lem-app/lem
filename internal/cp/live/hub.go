@@ -350,6 +350,11 @@ func (h *Hub) Mount(r Router) {
 // sharing.enabled).
 func (h *Hub) sharing() bool { return h.cfg != nil && h.cfg.Sharing.Enabled }
 
+// appSharing reports whether apps can be shared on this deployment
+// (ADR-0013 §7.1; config.Config.AppSharing, the site check's seam). It
+// gates the routes, never the control version.
+func (h *Hub) appSharing() bool { return h.cfg.AppSharing() }
+
 func ulidNow() string { return token.ULID(time.Now()) }
 
 func env() wire.Envelope { return wire.Envelope{ID: ulidNow()} }

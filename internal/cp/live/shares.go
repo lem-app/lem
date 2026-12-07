@@ -241,8 +241,9 @@ func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 // guestStillAllowed is a guest connection's half of stillAllowed: the
 // share active and unexpired for this grantee, owner and machine, the
 // owner active, sharing on, the engine (when connected) at sharing's
-// version, and for "Can type" the grantee's session authenticated within
-// GuestTypeReauth, as at mint (S-11).
+// version, for "Can type" the grantee's session authenticated within
+// GuestTypeReauth, as at mint (S-11), and for an app the deployment's app
+// sharing and the engine at sharing apps' version.
 func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session, now time.Time) bool {
 	if !h.sharing() {
 		return false
@@ -261,6 +262,17 @@ func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session
 	}
 	if a := h.engine(c.machineID); a != nil && !a.sharing() {
 		return false
+	}
+	if s.ResourceKind == store.KindApp {
+		// An app guest, as at mint: the deployment shares apps, and the
+		// engine (when connected) is at sharing apps' version (ADR-0013
+		// §7.1, §10.1).
+		if !h.appSharing() {
+			return false
+		}
+		if a := h.engine(c.machineID); a != nil && !a.appSharing() {
+			return false
+		}
 	}
 	return true
 }
@@ -300,14 +312,38 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 	for _, s := range active {
 		byID[s.ID] = s
 	}
+	// An engine below sharing apps' version holds no app grant the control
+	// plane gave (it sends none there), and could admit none of its guests
+	// with the controls an app needs (ADR-0013 §3 F1, §10.1): every app
+	// grant it reports is revoked, whatever the control plane holds, and
+	// every active app share of the machine ends lost_on_machine.
+	apps := a.appSharing()
 	onEngine := map[string]bool{}
 	var revoke []string
 	for _, g := range snap.Grants {
+		if !apps && appID(g.Resource) {
+			revoke = append(revoke, g.ID)
+			continue
+		}
 		s, ok := byID[g.ID]
 		match := ok && g.Grantee.Kind == "user" && g.Grantee.Sub == s.GranteeUserID && g.Resource == s.ResourceID &&
 			g.Role == string(s.Role)
 		if match {
 			onEngine[g.ID] = true
+			if fresh && s.ResourceKind == store.KindApp {
+				// The engine's word on the program pin (ADR-0013 §5.2):
+				// shown on the share, never acted on here (the engine
+				// refuses the guests itself).
+				held := ""
+				if g.Held == wire.HeldListenerChanged {
+					held = store.HeldListenerChanged
+				}
+				if held != s.Held {
+					if _, err := h.db.SetShareHeld(ctx, a.machineID, s.ID, held); err != nil {
+						slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
+					}
+				}
+			}
 			continue
 		}
 		if holding[g.ID] {
@@ -317,14 +353,29 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 		revoke = append(revoke, g.ID)
 	}
 	now := h.now()
-	var lost []string
+	listedResources := map[string]bool{}
+	for _, it := range snap.Resources {
+		listedResources[it.Ref.ID] = true
+	}
+	// lost end lost_on_machine; resourceGone, resource_gone: an app the
+	// engine lists no more (deleted: its grant went with it, ADR-0013
+	// §5.1). A terminal's share ends lost_on_machine as before.
+	var lost, resourceGone []string
 	for _, s := range active {
+		if !apps && s.ResourceKind == store.KindApp {
+			lost = append(lost, s.ID)
+			continue
+		}
 		if onEngine[s.ID] || holding[s.ID] || !fresh || (s.GrantedAt != nil && now.Sub(*s.GrantedAt) < reconcileGrace) {
 			continue
 		}
 		if s.NotAfter != nil && !now.Before(*s.NotAfter) {
 			// Past its not_after the engine drops the grant itself: the
 			// share expired, and the sweep ends it so.
+			continue
+		}
+		if s.ResourceKind == store.KindApp && !listedResources[s.ResourceID] {
+			resourceGone = append(resourceGone, s.ID)
 			continue
 		}
 		lost = append(lost, s.ID)
@@ -347,16 +398,24 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 		}
 		gone = gone[n:]
 	}
-	for len(lost) > 0 {
-		n := min(len(lost), store.MaxIDsPerCall)
-		ended, err := h.db.MarkLostOnMachine(ctx, a.machineID, lost[:n], now)
+	h.endOnMachine(ctx, a.machineID, lost, store.EndLostOnMachine, now)
+	h.endOnMachine(ctx, a.machineID, resourceGone, store.EndResourceGone, now)
+	a.setReconciled()
+}
+
+// endOnMachine ends the machine's active shares ids for reason
+// (store.EndActiveOnMachine), at most store.MaxIDsPerCall at a time, and
+// acts on those it ended.
+func (h *Hub) endOnMachine(ctx context.Context, machineID string, ids []string, reason string, now time.Time) {
+	for len(ids) > 0 {
+		n := min(len(ids), store.MaxIDsPerCall)
+		ended, err := h.db.EndActiveOnMachine(ctx, machineID, ids[:n], reason, now)
 		if err != nil {
-			slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
+			slog.Error("cp: reconcile", "machine", machineID, "err", err)
 		}
 		h.sharesEnded(ctx, ended)
-		lost = lost[n:]
+		ids = ids[n:]
 	}
-	a.setReconciled()
 }
 
 // sweepShares ends what is due (ADR-0010 §6.5, §8.4): invitations and
@@ -446,50 +505,24 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	if a == nil {
 		return store.Share{}, errOffline
 	}
-	if !a.sharing() {
+	if !a.sharing() || (s.ResourceKind == store.KindApp && !a.appSharing()) {
+		// An app is granted only to an engine at sharing apps' version
+		// (ADR-0013 §3 F1): the share stays accepted.
 		return store.Share{}, errEngineOutdated
 	}
 	now := h.now()
 	notAfter := now.Add(s.Lifetime).Truncate(time.Second)
-	doc := wire.ShareGrant{Key: ulidNow(), Target: wire.Ref{Kind: s.ResourceKind, ID: s.ResourceID},
-		Args: wire.ShareGrantArgs{GrantID: s.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: grantee.ID},
-			Role: string(s.Role), NotAfter: notAfter.UnixMilli(), Display: wire.SanitizeText(grantee.Name(), 128)}}
-	raw, err := wire.Encode(wire.ChanOperation, &doc)
-	if err != nil {
-		return store.Share{}, err
-	}
-	issued, err := h.signer.IssueOperation(ctx, p, t, signing.OperationRequest{Resource: s.ResourceID,
-		Action: protocol.ActShareGrant, OpKey: doc.Key, Request: raw}, now)
-	if err != nil {
-		return store.Share{}, err
-	}
-	h.hold(s.ID, s.MachineID, time.Now().Add(h.t.ShareGrant+h.t.ConfirmHold))
-	requestID := ulidNow()
-	o := &op{requestID: requestID, machineID: s.MachineID, key: doc.Key, jti: issued.PermitID, sid: p.Session.SID,
-		wait: make(chan *wire.OperationResult, 1)}
-	h.addOp(o)
-	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
-		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
-		h.dropOp(o)
+	doc := grantDocument(s, grantee, notAfter, false)
+	res, err := h.sendGrant(ctx, a, p, t, s, doc, func() {
+		h.hold(s.ID, s.MachineID, time.Now().Add(h.t.ShareGrant+h.t.ConfirmHold))
+	})
+	if errors.Is(err, errOffline) {
 		h.release(s.ID)
-		return store.Share{}, errOffline
 	}
-	timer := time.NewTimer(h.t.ShareGrant)
-	defer timer.Stop()
-	var res *wire.OperationResult
-	select {
-	case res = <-o.wait:
-	case <-timer.C:
-		// The hold stays: the grant may have landed, and a retry renews it.
-		h.dropOp(o)
-		h.revokePermits(s.MachineID, []string{issued.PermitID})
-		return store.Share{}, errGrantTimeout
-	case <-ctx.Done():
-		// As for the timeout: the permit goes, the hold stays (the grant
-		// may have landed, and a retry renews it).
-		h.dropOp(o)
-		h.revokePermits(s.MachineID, []string{issued.PermitID})
-		return store.Share{}, ctx.Err()
+	if err != nil {
+		// On a timeout or the request's end the hold stays: the grant may
+		// have landed, and a retry renews it.
+		return store.Share{}, err
 	}
 	if res.State != "succeeded" {
 		h.release(s.ID)
@@ -532,6 +565,138 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	slog.Error("cp: confirm: activation failed after the engine granted", "share", s.ID, "err", err)
 	h.hold(s.ID, s.MachineID, time.Now().Add(h.t.ConfirmHold))
 	return store.Share{}, errActivateUnsettled
+}
+
+// grantDocument is the share.grant the control plane builds from s, which
+// it holds (never from anything a page sent): s's grant ID, resource and
+// role, grantee to notAfter. display, the grantee's name for the notice in
+// a terminal, goes on a terminal's grant only: nothing is drawn inside an
+// app. repin is the owner's Continue sharing of an app share (ADR-0013
+// §5.2), with the values the engine holds already.
+func grantDocument(s store.Share, grantee store.User, notAfter time.Time, repin bool) *wire.ShareGrant {
+	doc := &wire.ShareGrant{Key: ulidNow(), Target: wire.Ref{Kind: s.ResourceKind, ID: s.ResourceID},
+		Args: wire.ShareGrantArgs{GrantID: s.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: grantee.ID},
+			Role: string(s.Role), NotAfter: notAfter.UnixMilli(), Repin: repin}}
+	if s.ResourceKind == store.KindTerminal {
+		doc.Args.Display = wire.SanitizeText(grantee.Name(), 128)
+	}
+	return doc
+}
+
+// encodeGrant is the share.grant doc's bytes for a session at proto, or an
+// error when that version does not define it: an app's grant, or its
+// repin, below sharing apps' version (ADR-0013 §3 F1), and any grant below
+// sharing's. The last guard of the version gate, behind grantShare's and
+// repinShare's own checks of the session.
+func encodeGrant(proto int, doc *wire.ShareGrant) ([]byte, error) {
+	return wire.EncodeOperationAt(proto, doc)
+}
+
+// sendGrant mints an owner operation permit for the share.grant doc (on
+// s's resource, under p and its MachineOperate decision t), sends it on a,
+// and waits up to Timing.ShareGrant for the engine's final result. The
+// document is encoded at a's control version (wire.EncodeOperationAt):
+// one that version does not define, an app's grant or repin below sharing
+// apps' version (ADR-0013 §3 F1), is refused here and never sent. before,
+// if set, runs once the permit is minted, before anything is sent. A send
+// that fails is errOffline; no result in time is errGrantTimeout, and the
+// request's end its error, both with the permit revoked.
+func (h *Hub) sendGrant(ctx context.Context, a *engineSession, p auth.Principal, t authz.Target, s store.Share,
+	doc *wire.ShareGrant, before func()) (*wire.OperationResult, error) {
+	raw, err := encodeGrant(a.proto, doc)
+	if err != nil {
+		return nil, err
+	}
+	issued, err := h.signer.IssueOperation(ctx, p, t, signing.OperationRequest{Resource: s.ResourceID,
+		Action: protocol.ActShareGrant, OpKey: doc.Key, Request: raw}, h.now())
+	if err != nil {
+		return nil, err
+	}
+	if before != nil {
+		before()
+	}
+	requestID := ulidNow()
+	o := &op{requestID: requestID, machineID: s.MachineID, key: doc.Key, jti: issued.PermitID, sid: p.Session.SID,
+		wait: make(chan *wire.OperationResult, 1)}
+	h.addOp(o)
+	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
+		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
+		h.dropOp(o)
+		return nil, errOffline
+	}
+	timer := time.NewTimer(h.t.ShareGrant)
+	defer timer.Stop()
+	select {
+	case res := <-o.wait:
+		return res, nil
+	case <-timer.C:
+		h.dropOp(o)
+		h.revokePermits(s.MachineID, []string{issued.PermitID})
+		return nil, errGrantTimeout
+	case <-ctx.Done():
+		h.dropOp(o)
+		h.revokePermits(s.MachineID, []string{issued.PermitID})
+		return nil, ctx.Err()
+	}
+}
+
+// Repin's refusals besides the confirm's.
+var (
+	// errNotHeld: the share is not an active, unexpired app share that is
+	// held, so there is nothing to continue (conflict).
+	errNotHeld = errors.New("live: the share is not a held app share")
+)
+
+// repinShare is the owner's Continue sharing of a held app share
+// (ADR-0013 §5.2; share.repin.request): share.grant with repin, built from
+// the share the control plane holds (its grant ID, grantee, resource,
+// role and not_after, so it never renews or shortens it), to the
+// machine's engine at sharing apps' version only; on success held is
+// cleared at once and share.updated recorded. It runs as a confirm does:
+// one confirm or repin per share at a time (errConfirmInFlight), and the
+// share read again under that mark. A repin adds no grant, so nothing is
+// held from reconciliation. t is p's MachineOperate decision for the
+// share's machine.
+func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, from store.From) (store.Share, error) {
+	if !h.beginConfirm(s.ID) {
+		return store.Share{}, errConfirmInFlight
+	}
+	defer h.endConfirm(s.ID)
+	cur, err := h.db.ShareByID(ctx, s.ID)
+	if err != nil {
+		return store.Share{}, err
+	}
+	now := h.now()
+	if cur.OwnerUserID != p.User.ID || cur.ResourceKind != store.KindApp || cur.State != store.ShareActive ||
+		cur.Held == "" || cur.NotAfter == nil || !now.Before(*cur.NotAfter) {
+		return store.Share{}, errNotHeld
+	}
+	grantee, err := h.db.UserByID(ctx, cur.GranteeUserID)
+	if err != nil || !grantee.Active() {
+		return store.Share{}, errNotHeld
+	}
+	a := h.engine(cur.MachineID)
+	if a == nil {
+		return store.Share{}, errOffline
+	}
+	if !a.appSharing() {
+		return store.Share{}, errEngineOutdated
+	}
+	res, err := h.sendGrant(ctx, a, p, t, cur, grantDocument(cur, grantee, *cur.NotAfter, true), nil)
+	if err != nil {
+		return store.Share{}, err
+	}
+	if res.State != "succeeded" {
+		code := "internal"
+		if res.Error != nil {
+			code = res.Error.Code
+		}
+		return store.Share{}, &grantRefused{code: code}
+	}
+	// The engine pinned: recorded whether or not the request is still there.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activateTimeout)
+	defer cancel()
+	return h.db.Repinned(rctx, cur.ID, p.User.ID, h.now(), from)
 }
 
 // guestConnections counts the guest connections to one resource that

@@ -183,7 +183,22 @@ type Config struct {
 // Sharing is control.json's "sharing" block (LEM_SHARING_ENABLED).
 type Sharing struct {
 	Enabled bool
+	// Apps is whether the deployment's resource frames are cross-site with
+	// its dashboard, so that apps may be shared too (ADR-0013 §7.1: the
+	// registrable domain, by the public suffix list, of the resource-origin
+	// suffix differs from that of the dashboard's origin). It is never read
+	// from a file or the environment: the site check computes it at startup
+	// (the frame-domain move, ADR-0013 §14 PR 1, sets it), and until then it
+	// is false and no app can be shared. Read it through Config.AppSharing.
+	Apps bool
 }
+
+// AppSharing reports whether apps can be shared on this deployment
+// (ADR-0013 §7.1): sharing on, and the site check passed (Sharing.Apps).
+// Off, creating a share of an app, confirming or repinning one, and a
+// guest's connection to one are the uniform not_found, and me.response
+// carries no app_sharing. The one seam the control plane reads it by.
+func (c *Config) AppSharing() bool { return c != nil && c.Sharing.Enabled && c.Sharing.Apps }
 
 // abuseContactRE is an email address, plainly: one @, no space or angle
 // bracket, a dot in the domain.
