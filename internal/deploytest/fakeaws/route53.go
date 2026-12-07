@@ -37,6 +37,7 @@ type Zone struct {
 
 	mu      sync.Mutex
 	a       map[string]string
+	cname   map[string]string // static CNAME records: name → target
 	rrsets  map[string]*RRSet // key: name + "|" + type
 	changes int
 }
@@ -51,7 +52,8 @@ type RRSet struct {
 
 // NewZone is an empty zone with the given static A records.
 func NewZone(id, apex string, a map[string]string) *Zone {
-	z := &Zone{ID: id, Apex: strings.TrimSuffix(strings.ToLower(apex), "."), a: map[string]string{}, rrsets: map[string]*RRSet{}}
+	z := &Zone{ID: id, Apex: strings.TrimSuffix(strings.ToLower(apex), "."), a: map[string]string{}, cname: map[string]string{},
+		rrsets: map[string]*RRSet{}}
 	for k, v := range a {
 		z.a[strings.TrimSuffix(strings.ToLower(k), ".")] = v
 	}
@@ -84,6 +86,27 @@ func (z *Zone) A(name string) string {
 		}
 	}
 	return ""
+}
+
+// SetCNAME adds a static CNAME record: name is an alias of target.
+func (z *Zone) SetCNAME(name, target string) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.cname[canonical(name)] = canonical(target)
+}
+
+// CNAME returns the target name is an alias of, or "".
+func (z *Zone) CNAME(name string) string {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.cname[canonical(name)]
+}
+
+// SetA adds a static A record (a "*." wildcard allowed).
+func (z *Zone) SetA(name, ip string) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.a[canonical(name)] = ip
 }
 
 // InZone reports whether name is the apex or below it.

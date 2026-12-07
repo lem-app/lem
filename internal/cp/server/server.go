@@ -181,6 +181,12 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		// unlimited too: say so at every start.
 		slog.Warn(NoPlansWarning)
 	}
+	if cfg.Sharing.Enabled && !cfg.AppSharing() {
+		// ADR-0013 §7.1: a shared app would run same-site with the guest's
+		// dashboard, so this deployment shares terminals only.
+		slog.Info("cp: sharing apps is off: the resource frames are on the dashboard's site (put origin_suffix on another registrable domain to turn it on)",
+			"public_origin", cfg.PublicOrigin, "origin_suffix", cfg.OriginSuffix)
+	}
 	ledger, err := relay.New(ctx, relay.Options{Metered: cfg.TURN.Allowance > 0, Entitlements: ents,
 		Secret: cfg.TURN.Secret, DB: db, Now: now})
 	if err != nil {

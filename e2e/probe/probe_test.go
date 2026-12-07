@@ -175,6 +175,21 @@ func TestSignIn(t *testing.T) {
 	if st != http.StatusOK || me.User.Email != "alice@lem.test" || me.CPOrigin != top.CP {
 		t.Fatalf("/v1/me: %d %+v", st, me)
 	}
+	// ADR-0013 §7.1: app_sharing only with sharing on and the frames on
+	// another registrable domain than the dashboard (the harness's names
+	// are under unlisted TLDs, so a site is a name's last two labels). The
+	// samesite lane (sharing on, frames under u.lem.test) is where this
+	// fails without the site check; the cross-site lanes, where it fails
+	// without sharing's own check.
+	site := func(h string) string {
+		l := strings.Split(h, ".")
+		return strings.Join(l[max(0, len(l)-2):], ".")
+	}
+	want := me.Sharing && site(strings.TrimPrefix(top.CP, "https://")) != site(top.Suffix)
+	if me.AppSharing != want {
+		t.Fatalf("SECURE: /v1/me app_sharing %v with sharing %v, dashboard %s, frames under %s: want %v",
+			me.AppSharing, me.Sharing, top.CP, top.Suffix, want)
+	}
 }
 
 func TestEnrollmentAndMachinesOnline(t *testing.T) {
@@ -1111,7 +1126,10 @@ func TestZZEgress(t *testing.T) {
 			t.Fatalf("SECURE: %s is reachable from the topology", addr)
 		}
 	}
-	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.u\.lem\.test|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
+	// Labels under the lane's suffix only (lemhost.test, or u.lem.test on the
+	// samesite lane).
+	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.` + regexp.QuoteMeta(top.Suffix) +
+		`|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
 	query := regexp.MustCompile(`query\[[A-Z]+\] (\S+) from`)
 	for _, log := range []string{"dnsmasq.log", "dnsmasq-engine.log"} {
 		ms := query.FindAllStringSubmatch(top.Log(log), -1)

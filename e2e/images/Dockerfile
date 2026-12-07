@@ -59,7 +59,7 @@ COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
 # The admin dashboard's own build (ADR-0012 §4), served only on its socket.
 COPY --from=dashboard /src/web/dashboard/dist-admin /usr/share/lem-control/admin
-COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json /etc/lem-control/
+COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json e2e/config/control-samesite.json /etc/lem-control/
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control
 USER 10001:10001
 ENV LEM_CONFIG=/etc/lem-control/control.json SSL_CERT_FILE=/certs/ca.crt

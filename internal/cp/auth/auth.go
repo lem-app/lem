@@ -799,6 +799,10 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		// Whether the sharing routes exist (ADR-0010), so the dashboard
 		// need not probe them; absent with sharing off.
 		Sharing: s.cfg.Sharing.Enabled,
+		// Whether sharing apps may be on: sharing on, and the frames on
+		// another registrable domain than the dashboard (ADR-0013 §7.1).
+		// Absent on a same-site deployment, which shares terminals only.
+		AppSharing: s.cfg.AppSharing(),
 	})
 }
 

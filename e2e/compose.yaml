@@ -346,6 +346,10 @@ services:
       E2E_FULL: ${E2E_FULL:-}
       # The relay specs count their user's allocations by relay handle.
       LEM_E2E_TURN_SECRET: *turn-secret
+      # The resource origins' suffix the control plane serves (its
+      # control*.json): lemhost.test, cross-site with app.lem.test, unless the
+      # lane runs the same-site layout (scripts/e2e.sh, the samesite lane).
+      LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
     # Read-write: the enrolment FIFO and the harness requests are there.
     # admin-sock: the admin dashboard's socket (admin.spec.ts), read-only
     # (connecting to a socket needs no write to its directory).
@@ -379,6 +383,8 @@ services:
       LEM_E2E_COTURN_IMAGE: ${COTURN_IMAGE:?}
       # pion's turns: client verifies coturn's certificate (the run's CA).
       SSL_CERT_FILE: /certs/ca.crt
+      # As the playwright service's.
+      LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:
       a-engine: { condition: service_started }
