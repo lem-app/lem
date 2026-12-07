@@ -63,12 +63,13 @@ import {
   invitationToken,
   INVITATION_PATH,
   inviteeRoleLine,
+  isAppShare,
   machineName,
   ownerName,
   problemCode,
   ROLE_LABEL,
   tabStorage,
-  terminalName,
+  resourceName,
 } from '@/lib/sharing';
 import { Identity, Text, useStepFocus } from './bits';
 
@@ -124,6 +125,7 @@ export function InvitationView({
   const [error, setError] = useState<string | null>(null);
   const owner = ownerName(share);
   const machine = machineName(share);
+  const app = isAppShare(share);
 
   const answer = async (o: Outcome) => {
     setBusy(o);
@@ -149,8 +151,8 @@ export function InvitationView({
         </dd>
         <dt className="text-muted-foreground">What</dt>
         <dd className="min-w-0">
-          Terminal <Text value={terminalName(share)} className="font-medium" /> on {owner}&apos;s machine{' '}
-          <Text value={machineName(share)} className="font-medium" />
+          {app ? 'App' : 'Terminal'} <Text value={resourceName(share)} className="font-medium" /> on {owner}
+          &apos;s machine <Text value={machineName(share)} className="font-medium" />
         </dd>
         <dt className="text-muted-foreground">Access</dt>
         <dd className="min-w-0">
@@ -178,15 +180,24 @@ export function InvitationView({
             ) : (
               'your verified email'
             )}
-            . If you accept, you get access straight away, and <Text value={owner} /> sees your name and
-            verified email. Once you&apos;re in, <Text value={owner} /> and anyone else on this terminal see
-            your name and when you&apos;re connected.
+            . If you accept, {app ? '' : 'you get access straight away, and '}
+            <Text value={owner} /> sees your name and verified email. Once you&apos;re in,{' '}
+            <Text value={owner} /> and anyone else {app ? 'using this app' : 'on this terminal'} see your name
+            and when you&apos;re connected.
+            {app && (
+              // The grant needs the app running (ADR-0013 §5.2): one that is
+              // not is given by the owner once it is, never by itself.
+              <span className="mt-1 block" data-testid="invite-app-access">
+                You get access straight away if the app is running. Otherwise <Text value={owner} /> gives it
+                to you once it is.
+              </span>
+            )}
           </p>
         ) : (
           <p>
             If you accept, <Text value={owner} /> sees your name and verified email, and checks it&apos;s you
-            before you get access. Once you&apos;re in, <Text value={owner} /> and anyone else on this
-            terminal see your name and when you&apos;re connected.
+            before you get access. Once you&apos;re in, <Text value={owner} /> and anyone else{' '}
+            {app ? 'using this app' : 'on this terminal'} see your name and when you&apos;re connected.
           </p>
         )}
         <p className="mt-1">
@@ -269,14 +280,14 @@ function AcceptedNext({ share }: { share: ShareItem }) {
   if (share.state === 'active')
     return (
       <p className="text-sm text-muted-foreground" data-testid="accepted-access">
-        <Text value={terminalName(share)} /> opens from Shared with me
+        <Text value={resourceName(share)} /> opens from Shared with me
         {share.not_after !== undefined ? `, until ${dateText(share.not_after)}` : ''}.
       </p>
     );
   return (
     <p className="text-sm text-muted-foreground">
       Lem doesn&apos;t email <Text value={owner} />. Let them know you&apos;ve accepted. Once they give
-      access, <Text value={terminalName(share)} /> opens from Shared with me.
+      access, <Text value={resourceName(share)} /> opens from Shared with me.
     </p>
   );
 }
@@ -381,12 +392,13 @@ export function InvitationPage() {
         <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
           {state.name === 'answered' && owner !== null ? (
             answeredTitle(state.outcome, owner, state.share)
-          ) : owner !== null ? (
+          ) : owner !== null && state.name === 'ok' ? (
             <>
-              <Text value={owner} wrap /> wants to share a terminal with you
+              <Text value={owner} wrap /> wants to share {isAppShare(state.share) ? 'an app' : 'a terminal'}{' '}
+              with you
             </>
           ) : (
-            'A shared terminal'
+            'An invitation'
           )}
         </h1>
       </div>
@@ -414,7 +426,7 @@ export function InvitationPage() {
               </p>
               {token === null && (
                 <p className="text-sm text-muted-foreground">
-                  The link from the person who shared the terminal brings you here with the invitation.
+                  The link from the person who shared it with you brings you here with the invitation.
                 </p>
               )}
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -458,7 +470,8 @@ export function InvitationDialog({ request, close }: DialogProps<'invitation'>) 
         <DialogTitle ref={heading} tabIndex={-1} className="[overflow-wrap:anywhere] focus:outline-none">
           {done === null ? (
             <>
-              <Text value={owner} wrap /> wants to share a terminal with you
+              <Text value={owner} wrap /> wants to share {isAppShare(request.share) ? 'an app' : 'a terminal'}{' '}
+              with you
             </>
           ) : (
             answeredTitle(done.outcome, owner, done.share)

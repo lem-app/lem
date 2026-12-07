@@ -37,13 +37,16 @@ import { createContext, useContext, useEffect, useSyncExternalStore } from 'reac
 import { ProblemError, type Api } from '@/api/client';
 import type { ShareItem, SharedListResponse } from '@/api/types';
 import type { Loaded } from '@/app-context';
-import { activatedAt, SHARE_POLL_MS } from './sharing';
+import { activatedAt, isAppShare, SHARE_POLL_MS } from './sharing';
 
 export type SharingState = 'on' | 'off';
 export type ListKind = 'owned' | 'shared';
 
 export interface SharingSnapshot {
   state: SharingState;
+  /** Apps can be shared too (GET /v1/me app_sharing, ADR-0013 §7.1): off,
+   * nothing about sharing apps shows, and the lists hold no app share. */
+  apps: boolean;
   /** The shares the user made (GET /v1/shares), newest first. */
   owned: Loaded<ShareItem[]>;
   /** Shared with me (GET /v1/shared). */
@@ -107,6 +110,7 @@ export function joined(s: ShareItem): boolean {
 
 const OFF: SharingSnapshot = {
   state: 'off',
+  apps: false,
   owned: { state: 'ok', value: [] },
   shared: { state: 'ok', value: [] },
   sharedMore: 0,
@@ -141,6 +145,8 @@ export class SharingStore {
      * user last looked at Shared with me is kept. */
     private readonly seen: {
       on: boolean;
+      /** Apps can be shared too (GET /v1/me app_sharing). */
+      apps?: boolean;
       storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
       key?: string;
     },
@@ -152,7 +158,14 @@ export class SharingStore {
       // No storage: every given share counts until looked at.
     }
     this.snap = seen.on
-      ? { state: 'on', owned: { state: 'loading' }, shared: { state: 'loading' }, sharedMore: 0, seenAt }
+      ? {
+          state: 'on',
+          apps: seen.apps === true,
+          owned: { state: 'loading' },
+          shared: { state: 'loading' },
+          sharedMore: 0,
+          seenAt,
+        }
       : OFF;
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisible);
   }
@@ -196,14 +209,16 @@ export class SharingStore {
         (r) => {
           if (this.stopped) return;
           const before = this.snap[kind];
+          // Where apps are not shared, no app share shows (one a control
+          // plane still lists gives no access: messages.md, app sharing).
+          const shares = this.snap.apps ? r.shares : r.shares.filter((s) => !isAppShare(s));
           this.set({
             state: 'on',
-            [kind]: { state: 'ok', value: r.shares },
+            [kind]: { state: 'ok', value: shares },
             ...(kind === 'shared' ? { sharedMore: moreInvitations(r as SharedListResponse) } : {}),
           });
           if (before.state === 'ok')
-            for (const ev of sharingEvents(kind, before.value, r.shares))
-              for (const fn of this.events) fn(ev);
+            for (const ev of sharingEvents(kind, before.value, shares)) for (const fn of this.events) fn(ev);
         },
         (e: unknown) => {
           if (this.stopped) return;
@@ -277,6 +292,13 @@ export function useSharing(): SharingSnapshot {
 /** The store, or null where none is provided. */
 export function useSharingStore(): SharingStore | null {
   return useContext(SharingContext);
+}
+
+/** Whether apps can be shared here: sharing on, and the deployment's
+ * frames cross-site with its dashboard (me.response app_sharing). */
+export function useAppSharing(): boolean {
+  const s = useSharing();
+  return s.state === 'on' && s.apps;
 }
 
 /** Reads `kind` every SHARE_POLL_MS while the caller is mounted (and

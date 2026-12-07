@@ -14,10 +14,10 @@
 // Public License for more details.
 
 /**
- * Sharing a terminal with another Lem user (ADR-0010; the API is
- * docs/design/sharing-api.md, the screens docs/design/sharing.md): the words
- * the screens use for roles, states, expiries and refusals, and the
- * invitation link.
+ * Sharing a terminal or an app with another Lem user (ADR-0010, ADR-0013;
+ * the API is docs/design/sharing-api.md, the screens docs/design/sharing.md):
+ * the words the screens use for roles, states, expiries and refusals, and
+ * the invitation link.
  *
  * Every name, email, machine alias and terminal label in a share comes from
  * an identity provider or another user. The control plane sanitises them;
@@ -69,6 +69,14 @@ export const ROLE_LABEL: Record<ShareRole, string> = {
 export const TERMINAL_ROLES = ['terminal.viewer', 'terminal.typist'] as const;
 export type TerminalRole = (typeof TERMINAL_ROLES)[number];
 
+/** An app's ID (app_ and a ULID), as against a terminal's (trm_). */
+export const isAppId = (id: string): boolean => id.startsWith('app_');
+/** A share of an app ("Can use", ADR-0013), as against a terminal's. */
+export const isAppShare = (s: Pick<ShareItem, 'resource'>): boolean => isAppId(s.resource);
+/** What a share's resource is called in a sentence. */
+export type Noun = 'terminal' | 'app';
+export const nounOf = (id: string): Noun => (isAppId(id) ? 'app' : 'terminal');
+
 /** What a role lets the other person do, in one plain line (ADR-0010 §7.1). */
 export function roleLine(role: ShareRole, machine: string): string {
   switch (role) {
@@ -77,7 +85,7 @@ export function roleLine(role: ShareRole, machine: string): string {
     case 'terminal.typist':
       return `Can run any command as you on ${machine}, read and change your files, and open your other terminals there.`;
     case 'app.user':
-      return 'Can use this app as any visitor could.';
+      return `Can use this app as you can from ${machine}.`;
   }
 }
 
@@ -89,7 +97,8 @@ export function inviteeRoleLine(role: ShareRole, owner: string, machine: string)
     case 'terminal.typist':
       return `You can type in this terminal. Commands you run act as ${owner} on ${machine}. You'll sign in again before you type.`;
     case 'app.user':
-      return 'You can use the app.';
+      // ADR-0013 §11's accept page.
+      return `You use this app as ${owner} can. ${owner} and the app can see what you do in it. It runs in your browser like any website; Lem never asks you to sign in inside it.`;
   }
 }
 
@@ -99,18 +108,20 @@ const DAY = 24 * HOUR;
 /** The expiries offered, in seconds (sharing.md §3.1): no "never". */
 const LIFETIMES = [HOUR, 8 * HOUR, DAY, 7 * DAY, 30 * DAY, 90 * DAY] as const;
 
-/** The longest a role's access can last (ADR-0010 §8.2). */
-export const MAX_LIFETIME: Record<TerminalRole, number> = {
+/** The longest a role's access can last (ADR-0010 §8.2, ADR-0013 §4). */
+export const MAX_LIFETIME: Record<ShareRole, number> = {
   'terminal.viewer': 90 * DAY,
   'terminal.typist': 30 * DAY,
+  'app.user': 90 * DAY,
 };
 
-export const DEFAULT_LIFETIME: Record<TerminalRole, number> = {
+export const DEFAULT_LIFETIME: Record<ShareRole, number> = {
   'terminal.viewer': 7 * DAY,
   'terminal.typist': DAY,
+  'app.user': 7 * DAY,
 };
 
-export function lifetimes(role: TerminalRole): number[] {
+export function lifetimes(role: ShareRole): number[] {
   return LIFETIMES.filter((s) => s <= MAX_LIFETIME[role]);
 }
 
@@ -155,8 +166,10 @@ export const isPending = (s: ShareItem): boolean => s.state === 'invited' || s.s
 /** Over: nothing more can happen to it. */
 export const isOver = (s: ShareItem): boolean => !isPending(s) && s.state !== 'active';
 
-/** The terminal's name, or a stand-in when the engine has not reported one. */
-export const terminalName = (s: ShareItem): string => plain(s.resource_label ?? '') || 'Terminal';
+/** The terminal's or app's name, or a stand-in when the engine has not
+ * reported one. */
+export const resourceName = (s: ShareItem): string =>
+  plain(s.resource_label ?? '') || (isAppShare(s) ? 'App' : 'Terminal');
 /** The machine's name, likewise. */
 export const machineName = (s: ShareItem): string => plain(s.machine_alias ?? '') || 'a machine';
 export const ownerName = (s: ShareItem): string => plain(s.owner_name) || 'Unnamed account';
@@ -194,7 +207,7 @@ export function dayText(ms: number, now: number = Date.now()): string {
 /** The expiry hint under the form's "Access ends after". An invitation by
  * email gives access when it is accepted, and the sign-in it needs comes
  * before it is made (ADR-0010 §18); a link waits for the owner's confirm. */
-export function expiryHint(role: TerminalRole, byEmail = false): string {
+export function expiryHint(role: ShareRole, byEmail = false): string {
   const tail = 'You can stop sharing at any time. If no one accepts, the invitation expires after 7 days.';
   if (byEmail) return `Starts when they accept. ${tail} You'll confirm it's you before it's sent.`;
   const base = `Starts when you give access. ${tail}`;
@@ -217,6 +230,20 @@ const END_GRANTEE: Record<EndReason, string> = {
   owner_disabled: "The owner's account was disabled.",
   grantee_disabled: 'Your account was disabled.',
   sharing_off: 'Sharing was turned off.',
+};
+
+/** An app's: deleted, or its machine reset or running a Lem Engine too old
+ * to share apps (ADR-0013 §10.1: reconciliation ends it lost_on_machine). */
+const END_APP: Record<Side, Partial<Record<EndReason, string>>> = {
+  owner: {
+    resource_gone: 'The app was deleted.',
+    lost_on_machine:
+      'The machine no longer had it (reset, or its Lem Engine is too old to share apps). Share again.',
+  },
+  grantee: {
+    resource_gone: 'The app no longer exists.',
+    lost_on_machine: 'Its machine was reset, or needs a newer Lem Engine.',
+  },
 };
 
 /** A share's state in a few words, for the side looking at it. */
@@ -251,13 +278,42 @@ export function stateText(s: ShareItem, side: Side, now: number = Date.now()): s
 /** Why an ended share ended, as a sentence; null for other states. */
 export function endText(s: ShareItem, side: Side): string | null {
   if (s.state !== 'ended' || s.end_reason === undefined) return null;
-  return (side === 'owner' ? END_OWNER : END_GRANTEE)[s.end_reason];
+  const app = isAppShare(s) ? END_APP[side][s.end_reason] : undefined;
+  return app ?? (side === 'owner' ? END_OWNER : END_GRANTEE)[s.end_reason];
 }
 
-/** The people a terminal is shared with or offered to (invited, accepted
- * or active): what the per-terminal limit counts. */
-export function peopleOn(shares: readonly ShareItem[], machineId: string, terminalId: string): number {
-  return shares.filter((s) => s.machine_id === machineId && s.resource === terminalId && !isOver(s)).length;
+/** An active app share that is held (ADR-0013 §5.2): another program
+ * serves the app's port, and the guests' requests are refused until the
+ * owner continues sharing (or the pinned program is back). */
+export const isHeld = (s: ShareItem): boolean => s.state === 'active' && s.held === 'listener_changed';
+
+/** What a held share says to its owner (ADR-0013 §11). The port is the
+ * share's (upstream), else the inventory's when the caller has it (absent
+ * from the share once the app left the machine's inventory). "Changed",
+ * not "another program": the engine pins the executable, working directory
+ * and arguments, so a restart with other flags holds it too. */
+export function heldOwnerText(s: ShareItem, fallback?: number): string {
+  const port = s.upstream?.port ?? fallback;
+  return port !== undefined
+    ? `Paused for guests: the program on port ${port} changed.`
+    : 'Paused for guests: the program serving this app changed.';
+}
+
+/** And to its guest. */
+export function heldGuestText(s: ShareItem): string {
+  return `The app changed. Waiting for ${ownerName(s)} to continue sharing.`;
+}
+
+/** The people a terminal or app is shared with or offered to (invited,
+ * accepted or active): what the per-resource limit counts. */
+export function peopleOn(shares: readonly ShareItem[], machineId: string, resourceId: string): number {
+  return shares.filter((s) => s.machine_id === machineId && s.resource === resourceId && !isOver(s)).length;
+}
+
+/** Where a limit was hit: the terminal or app being shared. */
+export interface Where {
+  machineId: string;
+  resourceId: string;
 }
 
 /** The limits a limit_reached refusal can name (its `limit`). */
@@ -291,13 +347,13 @@ export function limitKind(
   action: 'create' | 'confirm',
   e: unknown,
   owned: readonly ShareItem[],
-  where?: { machineId: string; terminalId: string },
+  where?: Where,
 ): LimitKind {
   const said = limitOf(e);
   if (said !== null) return said;
   if (action === 'confirm') return 'active';
   if (owned.filter(isPending).length >= FREE_LIMITS.pending) return 'pending';
-  if (where !== undefined && peopleOn(owned, where.machineId, where.terminalId) >= FREE_LIMITS.perTerminal)
+  if (where !== undefined && peopleOn(owned, where.machineId, where.resourceId) >= FREE_LIMITS.perTerminal)
     return 'per_terminal';
   return 'per_day';
 }
@@ -306,16 +362,19 @@ export function limitKind(
 export function limitText(
   action: 'create' | 'confirm',
   owned: readonly ShareItem[],
-  where?: { machineId: string; terminalId: string },
+  where?: Where,
   e?: unknown,
 ): string {
   const kind = limitKind(action, e, owned, where);
+  const noun = where === undefined ? 'terminal' : nounOf(where.resourceId);
   switch (kind) {
     case 'active': {
       const n = owned.filter((s) => s.state === 'active').length;
+      // One limit counts terminals and apps together.
+      const what = noun === 'app' || owned.some(isAppShare) ? 'terminals and apps' : 'terminals';
       return n >= FREE_LIMITS.active
-        ? `You're sharing ${n} terminals with people, the most at once. Stop one, then give access here.`
-        : "You're sharing as many terminals as you can at once. Stop one, then give access here.";
+        ? `You're sharing ${n} ${what} with people, the most at once. Stop one, then give access here.`
+        : `You're sharing as many ${what} as you can at once. Stop one, then give access here.`;
     }
     case 'pending': {
       const n = owned.filter(isPending).length;
@@ -324,17 +383,17 @@ export function limitText(
         : 'You have as many open invitations as you can. Cancel one, or wait for one to be accepted.';
     }
     case 'per_terminal': {
-      const n = where === undefined ? 0 : peopleOn(owned, where.machineId, where.terminalId);
+      const n = where === undefined ? 0 : peopleOn(owned, where.machineId, where.resourceId);
       return n >= FREE_LIMITS.perTerminal
-        ? `${n} people have this terminal or are invited to it, the most for one terminal. Stop sharing with one to add someone else.`
-        : 'This terminal has as many people as it can. Stop sharing with one to add someone else.';
+        ? `${n} people have this ${noun} or are invited to it, the most for one ${noun}. Stop sharing with one to add someone else.`
+        : `This ${noun} has as many people as it can. Stop sharing with one to add someone else.`;
     }
     case 'per_day':
       return "You've sent as many invitations as you can today. Try again tomorrow.";
     case 'connections':
-      return 'This terminal has as many people connected as its owner allows. Try again later.';
+      return `This ${noun} has as many people connected as its owner allows. Try again later.`;
     case 'per_person':
-      return 'You already have this terminal open in two places.';
+      return `You already have this ${noun} open in two places.`;
   }
 }
 
@@ -453,13 +512,19 @@ export const REPORT_REASONS = [
 
 /** A share being made, kept in this tab across the sign-in a "Can type"
  * invitation, or one by email, needs (never in the URL: the return path
- * reaches server logs). */
+ * reaches server logs). The role goes with the resource's kind: Can view or
+ * Can type for a terminal, Can use for an app. */
 export interface ShareDraft {
   machineId: string;
-  terminalId: string;
+  resourceId: string;
   email: string;
-  role: TerminalRole;
+  role: ShareRole;
   lifetime: number;
+}
+
+/** Whether a role is one the resource can be shared with. */
+export function roleFits(resourceId: string, role: ShareRole): boolean {
+  return isAppId(resourceId) ? role === 'app.user' : role !== 'app.user';
 }
 
 const DRAFT_KEY = 'lem-share-draft';
@@ -488,16 +553,17 @@ export function takeDraft(store: Pick<Storage, 'getItem' | 'removeItem'> | null)
     const v = JSON.parse(raw) as Partial<ShareDraft>;
     if (
       typeof v.machineId !== 'string' ||
-      typeof v.terminalId !== 'string' ||
+      typeof v.resourceId !== 'string' ||
       typeof v.email !== 'string' ||
-      (v.role !== 'terminal.viewer' && v.role !== 'terminal.typist') ||
+      (v.role !== 'terminal.viewer' && v.role !== 'terminal.typist' && v.role !== 'app.user') ||
+      !roleFits(v.resourceId, v.role) ||
       typeof v.lifetime !== 'number' ||
       !lifetimes(v.role).includes(v.lifetime)
     )
       return null;
     return {
       machineId: v.machineId,
-      terminalId: v.terminalId,
+      resourceId: v.resourceId,
       email: v.email,
       role: v.role,
       lifetime: v.lifetime,
@@ -510,11 +576,19 @@ export function takeDraft(store: Pick<Storage, 'getItem' | 'removeItem'> | null)
 /** Leaves the page for another address (the step-up); tests replace it. */
 export const leavePage = { to: (url: string): void => location.assign(url) };
 
-export type Resume = { share: 'resume' } | { confirm: string };
+/** What a step-up's return path picks up: the form kept in this tab, an
+ * accepted share's confirmation, or a held app share's Continue sharing.
+ * Each is shown again for one more click; none does anything by itself. */
+export type Resume = { share: 'resume' } | { confirm: string } | { repin: string };
 
 /** Where a step-up returns to: this page, with what to pick up again. */
 export function resumePath(pathname: string, what: Resume): string {
-  const q = 'share' in what ? 'share=resume' : `confirm=${encodeURIComponent(what.confirm)}`;
+  const q =
+    'share' in what
+      ? 'share=resume'
+      : 'confirm' in what
+        ? `confirm=${encodeURIComponent(what.confirm)}`
+        : `repin=${encodeURIComponent(what.repin)}`;
   return `${pathname}?${q}`;
 }
 
@@ -524,6 +598,8 @@ export function readResume(search: string): Resume | null {
   if (q.get('share') === 'resume') return { share: 'resume' };
   const c = q.get('confirm');
   if (c !== null && isShareId(c)) return { confirm: c };
+  const r = q.get('repin');
+  if (r !== null && isShareId(r)) return { repin: r };
   return null;
 }
 

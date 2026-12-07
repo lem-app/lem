@@ -20,13 +20,19 @@ import { SHR, TOKEN, share as base, shareN } from '@/test-sharing';
 import {
   accountAge,
   captureInvitation,
+  DEFAULT_LIFETIME,
   durationText,
   endText,
   forgetInvitation,
   forgetOnSignOut,
   granteeName,
+  heldGuestText,
+  heldOwnerText,
   invitationLink,
   invitationToken,
+  inviteeRoleLine,
+  isAppShare,
+  isHeld,
   lifetimes,
   limitKind,
   limitText,
@@ -34,7 +40,10 @@ import {
   markPendingOpen,
   plain,
   readResume,
+  resourceName,
   resumePath,
+  roleFits,
+  roleLine,
   saveDraft,
   stateText,
   takeDraft,
@@ -44,6 +53,7 @@ import {
 } from './sharing';
 
 const share = (over: Partial<ShareItem> = {}) => base({ owner_name: 'Alice', ...over });
+const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VX';
 
 describe('plain: text from another person', () => {
   it('[secure] removes bidi overrides, control and zero-width characters', () => {
@@ -118,7 +128,7 @@ describe('limits: which one, from the lists', () => {
     expect(limitText('create', many(20, { state: 'invited' }))).toBe(
       'You have 20 open invitations, the most at once. Cancel one, or wait for one to be accepted.',
     );
-    const where = { machineId: 'm_1', terminalId: share().resource };
+    const where = { machineId: 'm_1', resourceId: share().resource };
     expect(limitText('create', many(10, { state: 'active' }), where)).toMatch(
       /^10 people have this terminal/,
     );
@@ -131,7 +141,7 @@ describe('limits: which one, from the lists', () => {
   it("the refusal's limit, as the API names it, wins over the lists", () => {
     const said = (limit: SharingLimit) =>
       new ProblemError({ type: 'about:blank', title: 'Limit', status: 429, code: 'limit_reached', limit });
-    const where = { machineId: 'm_1', terminalId: share().resource };
+    const where = { machineId: 'm_1', resourceId: share().resource };
     expect(limitKind('create', said('invitations_per_day'), many(20, { state: 'invited' }), where)).toBe(
       'per_day',
     );
@@ -229,7 +239,7 @@ describe('across a sign-in', () => {
     };
     const d = {
       machineId: 'm_1',
-      terminalId: 'trm_x',
+      resourceId: 'trm_x',
       email: 'b@example.com',
       role: 'terminal.typist' as const,
       lifetime: 86400,
@@ -248,6 +258,98 @@ describe('across a sign-in', () => {
     expect(readResume('?confirm=shr_<x>')).toBeNull();
     expect(readResume('?share=resume')).toEqual({ share: 'resume' });
     expect(readResume('')).toBeNull();
+    expect(resumePath('/apps', { repin: SHR })).toBe(`/apps?repin=${SHR}`);
+    expect(readResume(`?repin=${SHR}`)).toEqual({ repin: SHR });
+    expect(readResume('?repin=shr_<x>')).toBeNull();
+  });
+
+  it("an app's draft: Can use only, up to 90 days; a terminal role on an app, or Can use on a terminal, is dropped", () => {
+    const m = new Map<string, string>();
+    const s = {
+      setItem: (k: string, v: string) => void m.set(k, v),
+      getItem: (k: string) => m.get(k) ?? null,
+      removeItem: (k: string) => void m.delete(k),
+    };
+    const d = {
+      machineId: 'm_1',
+      resourceId: APP,
+      email: '',
+      role: 'app.user' as const,
+      lifetime: 90 * 86400,
+    };
+    saveDraft(s, d);
+    expect(takeDraft(s)).toEqual(d);
+    saveDraft(s, { ...d, role: 'terminal.viewer' });
+    expect(takeDraft(s)).toBeNull();
+    saveDraft(s, { ...d, resourceId: 'trm_x' });
+    expect(takeDraft(s)).toBeNull();
+  });
+});
+
+describe('apps (ADR-0013)', () => {
+  const app = (over: Partial<ShareItem> = {}) =>
+    share({ resource: APP, resource_label: 'grafana', role: 'app.user', ...over });
+
+  it('Can use: what it gives, both sides; 7 days by default, at most 90', () => {
+    expect(roleLine('app.user', 'nas')).toBe('Can use this app as you can from nas.');
+    expect(inviteeRoleLine('app.user', 'Alice', 'nas')).toBe(
+      'You use this app as Alice can. Alice and the app can see what you do in it. It runs in your browser like any website; Lem never asks you to sign in inside it.',
+    );
+    expect(DEFAULT_LIFETIME['app.user']).toBe(7 * 86400);
+    expect(lifetimes('app.user').at(-1)).toBe(90 * 86400);
+    expect(roleFits(APP, 'app.user')).toBe(true);
+    expect(roleFits(APP, 'terminal.viewer')).toBe(false);
+    expect(roleFits('trm_x', 'app.user')).toBe(false);
+    expect(isAppShare(app())).toBe(true);
+    expect(isAppShare(share())).toBe(false);
+  });
+
+  it('an unnamed app is "App"', () => {
+    expect(resourceName(app({ resource_label: undefined }))).toBe('App');
+    expect(resourceName(share({ resource_label: undefined }))).toBe('Terminal');
+  });
+
+  it('held: only an active share; what each side reads', () => {
+    const held = app({ state: 'active', held: 'listener_changed', upstream: { port: 3000, family: 'v4' } });
+    expect(isHeld(held)).toBe(true);
+    expect(isHeld({ ...held, state: 'revoked' })).toBe(false);
+    expect(isHeld(app({ state: 'active' }))).toBe(false);
+    // "Changed", never "another program": a restart with other flags holds it too.
+    expect(heldOwnerText(held)).toBe('Paused for guests: the program on port 3000 changed.');
+    expect(heldOwnerText({ ...held, upstream: undefined })).toBe(
+      'Paused for guests: the program serving this app changed.',
+    );
+    // The owner's item has no port: the inventory's, given.
+    expect(heldOwnerText({ ...held, upstream: undefined }, 8080)).toBe(
+      'Paused for guests: the program on port 8080 changed.',
+    );
+    expect(heldGuestText(held)).toBe('The app changed. Waiting for Alice to continue sharing.');
+  });
+
+  it('why it ended: deleted, or lost on its machine (reset, or an engine too old)', () => {
+    const gone = app({ state: 'ended', end_reason: 'resource_gone' });
+    const lost = app({ state: 'ended', end_reason: 'lost_on_machine' });
+    expect(endText(gone, 'owner')).toBe('The app was deleted.');
+    expect(endText(gone, 'grantee')).toBe('The app no longer exists.');
+    expect(endText(lost, 'owner')).toBe(
+      'The machine no longer had it (reset, or its Lem Engine is too old to share apps). Share again.',
+    );
+    expect(endText(lost, 'grantee')).toBe('Its machine was reset, or needs a newer Lem Engine.');
+  });
+
+  it('limits name the app; the active limit counts terminals and apps together', () => {
+    const where = { machineId: 'm_1', resourceId: APP };
+    const said = (limit: SharingLimit) =>
+      new ProblemError({ type: 'about:blank', title: 'Limit', status: 429, code: 'limit_reached', limit });
+    expect(limitText('create', [], where, said('people_per_resource'))).toBe(
+      'This app has as many people as it can. Stop sharing with one to add someone else.',
+    );
+    expect(limitText('confirm', [], where, said('guest_connections'))).toBe(
+      'This app has as many people connected as its owner allows. Try again later.',
+    );
+    expect(limitText('confirm', [], where, said('shares'))).toBe(
+      "You're sharing as many terminals and apps as you can at once. Stop one, then give access here.",
+    );
   });
 });
 

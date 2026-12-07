@@ -14,18 +14,20 @@
 // Public License for more details.
 
 /**
- * Share a terminal (docs/design/sharing.md §3.1-§3.3). Once the terminal
- * has anyone, the people and invitations come first, and the form waits
- * behind Add people. The form: invite by email (the default) or create a
- * link, each said plainly; "Can view" or "Can type", each in one line; how
- * long access lasts. An engine too old to share is said before anything is
- * made. "Can type" first says what it hands over (§3.2). "Can type", and
- * any invitation by email, needs a recent sign-in: the form is kept in this
- * tab (never the URL) across it, and comes back filled in. The link is
- * shown once, to copy or share; the owner sends it. An invitation by email
- * gives access as soon as its invitee accepts it (ADR-0010 §18), so the
- * sign-in to make it is the owner's yes; one by link waits for the confirm
- * step, which ends with what was given.
+ * Share a terminal or an app (docs/design/sharing.md §3.1-§3.3; ADR-0013
+ * §11). Once it has anyone, the people and invitations come first, and the
+ * form waits behind Add people. The form: invite by email (the default) or
+ * create a link, each said plainly; for a terminal "Can view" or "Can
+ * type", each in one line, for an app "Can use" alone, with what that hands
+ * over always shown above Invite (AppShareNotice); how long access lasts.
+ * An engine too old to share is said before anything is made. "Can type"
+ * first says what it hands over (§3.2). "Can type", and any invitation by
+ * email, needs a recent sign-in: the form is kept in this tab (never the
+ * URL) across it, and comes back filled in. The link is shown once, to copy
+ * or share; the owner sends it. An invitation by email gives access as soon
+ * as its invitee accepts it (ADR-0010 §18), so the sign-in to make it is
+ * the owner's yes; one by link waits for the confirm step, which ends with
+ * what was given.
  *
  * Each step change moves the focus to the dialog's heading (useStepFocus):
  * the control that had it goes with the step before.
@@ -44,7 +46,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { stepUpUrl } from '@/api/client';
-import type { ShareItem } from '@/api/types';
+import type { ShareItem, ShareRole } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert, FieldError, Input, Label, Select, Skeleton } from '@/components/ui/card';
@@ -56,9 +58,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { newerEngineNeeded } from '@/lib/engine-features';
+import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
-import { usePoll, useSharing, useSharingStore } from '@/lib/share-store';
+import { useAppSharing, usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {
   DEFAULT_LIFETIME,
   durationText,
@@ -67,6 +69,7 @@ import {
   dateText,
   granteeName,
   invitationLink,
+  isAppId,
   leavePage,
   isOver,
   isPending,
@@ -77,11 +80,12 @@ import {
   plain,
   problemCode,
   resumePath,
+  roleFits,
   roleLine,
   ROLE_LABEL,
   saveDraft,
   tabStorage,
-  terminalName,
+  resourceName,
   TERMINAL_ROLES,
   type TerminalRole,
 } from '@/lib/sharing';
@@ -97,8 +101,6 @@ const RECENT_MS = 14 * 24 * 3600 * 1000;
 /** A plausible address; the control plane decides. */
 const looksLikeEmail = (s: string): boolean => /^[^\s@]+@[^\s@]+$/.test(s);
 
-const isTerminalRole = (r: string): r is TerminalRole => (TERMINAL_ROLES as readonly string[]).includes(r);
-
 type Step =
   | { name: 'form' }
   | { name: 'warn' }
@@ -110,7 +112,7 @@ type Mode = 'email' | 'link';
 
 interface Terms {
   email: string;
-  role: TerminalRole;
+  role: ShareRole;
   lifetime: number;
 }
 
@@ -135,7 +137,11 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const { owned } = useSharing();
   usePoll('owned');
   const live = useLive();
-  const { machineId, terminalId, draft } = request;
+  const { machineId, resourceId, draft } = request;
+  const isApp = isAppId(resourceId);
+  const appsOn = useAppSharing();
+  // A terminal's first offer is Can view; an app has Can use alone.
+  const firstRole: ShareRole = isApp ? 'app.user' : 'terminal.viewer';
   const [step, setStep] = useState<Step>(
     request.confirm !== undefined
       ? { name: 'confirm', shareId: request.confirm }
@@ -147,8 +153,8 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const [resumed, setResumed] = useState(draft !== undefined && draft.role !== 'terminal.typist');
   const [mode, setMode] = useState<Mode>(draft !== undefined && draft.email === '' ? 'link' : 'email');
   const [email, setEmail] = useState(draft?.email ?? '');
-  const [role, setRole] = useState<TerminalRole>(draft?.role ?? 'terminal.viewer');
-  const [lifetime, setLifetime] = useState<number>(draft?.lifetime ?? DEFAULT_LIFETIME['terminal.viewer']);
+  const [role, setRole] = useState<ShareRole>(draft?.role ?? firstRole);
+  const [lifetime, setLifetime] = useState<number>(draft?.lifetime ?? DEFAULT_LIFETIME[firstRole]);
   const [adding, setAdding] = useState<boolean | null>(draft !== undefined ? true : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
@@ -159,20 +165,28 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
 
   const machine = inv.machine(machineId);
   const list = inv.resources[machineId];
-  const terminal =
+  const resource =
     list?.state === 'ok'
-      ? list.value.resources.find((r) => r.ref.kind === 'terminal' && r.ref.id === terminalId)
+      ? list.value.resources.find(
+          (r) => r.ref.kind === (isApp ? 'app' : 'terminal') && r.ref.id === resourceId,
+        )
       : undefined;
   const all = owned.state === 'ok' ? owned.value : [];
-  const mine = all.filter((s) => s.machine_id === machineId && s.resource === terminalId);
+  const mine = all.filter((s) => s.machine_id === machineId && s.resource === resourceId);
   const mineOpen = mine.filter((s) => !isOver(s));
-  const label = terminal?.label ?? mine[0]?.resource_label ?? 'Terminal';
+  const label = resource?.label ?? mine[0]?.resource_label ?? (isApp ? 'App' : 'Terminal');
   const alias = machine?.alias ?? mine[0]?.machine_alias ?? 'your machine';
+  const port =
+    resource !== undefined && 'upstream' in resource ? resource.upstream.port : mine[0]?.upstream?.port;
   const target = mode === 'email' ? email.trim() : '';
   const who = target === '' ? 'the person you send the link to' : target;
-  const outdated = newerEngineNeeded('sharing', machine?.engine_version) !== null;
+  const outdated = newerEngineNeeded(isApp ? 'appSharing' : 'sharing', machine?.engine_version) !== null;
+  // Apps where this deployment does not share them (a link to the dialog
+  // from before): what it says, and no form.
+  const unavailable = isApp && !appsOn;
   const showForm = adding ?? (owned.state !== 'ok' || mineOpen.length === 0);
   const blocked = limited !== null && limited === openKey(all);
+  const where = { machineId, resourceId };
 
   const pickRole = (r: TerminalRole) => {
     setRole(r);
@@ -195,7 +209,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     try {
       const out = await api.createShare({
         machine_id: machineId,
-        resource: terminalId,
+        resource: resourceId,
         role: t.role,
         lifetime: t.lifetime,
         ...(t.email === '' ? {} : { email: t.email }),
@@ -210,13 +224,13 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
       switch (problemCode(err)) {
         case 'reauth_required':
           // The form waits in this tab; the sign-in comes back to it.
-          saveDraft(tabStorage(), { machineId, terminalId, ...t });
+          saveDraft(tabStorage(), { machineId, resourceId, ...t });
           leavePage.to(stepUpUrl(resumePath(location.pathname, { share: 'resume' })));
           return;
         case 'limit_reached': {
-          const kind = limitKind('create', err, all, { machineId, terminalId });
+          const kind = limitKind('create', err, all, where);
           f = {
-            text: before + limitText('create', all, { machineId, terminalId }, err),
+            text: before + limitText('create', all, where, err),
             settings: kind === 'pending',
           };
           setLimited(openKey(all));
@@ -228,7 +242,13 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
           };
           break;
         case 'engine_outdated':
-          f = { text: `${before}${plain(alias)} runs an older Lem Engine that can't share terminals.` };
+          f = {
+            text:
+              before +
+              (isApp && engineHas('appSharing', machine?.engine_version)
+                ? `${plain(alias)} needs to reconnect before it can share apps. Try again in a moment.`
+                : `${plain(alias)} runs an older Lem Engine that can't share ${isApp ? 'apps' : 'terminals'}.`),
+          };
           break;
         case 'bad_request':
           f = {
@@ -249,7 +269,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   /** New link: the old invitation is cancelled, then one with the same
    * terms is made (the client does both: there is no reissue). */
   const renew = async (old: ShareItem) => {
-    if (!isTerminalRole(old.role)) return;
+    if (!roleFits(resourceId, old.role)) return;
     const t: Terms = { email: old.email ?? '', role: old.role, lifetime: old.lifetime };
     setBusy(true);
     setError(null);
@@ -288,7 +308,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
 
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
-    if (busy || outdated || blocked) return;
+    if (busy || outdated || blocked || unavailable) return;
     const e = mode === 'email' ? email.trim() : '';
     if (mode === 'email' && !looksLikeEmail(e)) {
       setEmailError('Enter the email address they sign in to Lem with.');
@@ -334,7 +354,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         </DialogTitle>
         <DialogDescription className="flex min-w-0 gap-1">
           <span className="min-w-0 truncate">
-            Terminal on <Text value={alias} />
+            {isApp ? 'App' : 'Terminal'} on <Text value={alias} />
           </span>
         </DialogDescription>
       </DialogHeader>
@@ -394,18 +414,26 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                 {mineOpen.length > 0 || owned.state === 'loading' ? (
                   <PeopleList
                     shares={mine}
+                    isApp={isApp}
+                    alias={alias}
+                    port={port}
                     loading={owned.state === 'loading'}
                     onReview={(s) => setStep({ name: 'confirm', shareId: s.id })}
                     onNewLink={(s) => void renew(s)}
                   />
                 ) : null}
-                {outdated ? (
+                {unavailable ? (
+                  <Alert data-testid="apps-unavailable">
+                    Sharing apps isn&apos;t available on this Lem service.
+                  </Alert>
+                ) : outdated ? (
                   // No form that cannot be sent: what to do instead.
                   <EngineOutdated
                     alias={alias}
                     engineVersion={machine?.engine_version}
                     cfg={cfg}
                     then="share it"
+                    apps={isApp}
                   />
                 ) : showForm ? (
                   <ShareForm
@@ -423,6 +451,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                     lifetime={lifetime}
                     setLifetime={setLifetime}
                     alias={alias}
+                    app={isApp ? { label, port } : null}
                     busy={busy}
                     separated={mineOpen.length > 0}
                     autofocus={adding === null}
@@ -491,7 +520,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                 <Button type="button" variant="outline" onClick={close}>
                   Close
                 </Button>
-                {showForm && !outdated && (
+                {showForm && !outdated && !unavailable && (
                   <Button
                     type="submit"
                     disabled={busy || outdated || blocked || (mode === 'email' && email.trim() === '')}
@@ -531,6 +560,7 @@ function ShareForm({
   lifetime,
   setLifetime,
   alias,
+  app,
   busy,
   separated,
   autofocus,
@@ -541,11 +571,14 @@ function ShareForm({
   email: string;
   setEmail: (s: string) => void;
   emailError: string | null;
-  role: TerminalRole;
+  role: ShareRole;
   pickRole: (r: TerminalRole) => void;
   lifetime: number;
   setLifetime: (n: number) => void;
   alias: string;
+  /** Sharing an app: its name and port (Can use alone, and what it hands
+   * over); null for a terminal. */
+  app: { label: string; port: number | undefined } | null;
   busy: boolean;
   separated: boolean;
   autofocus: boolean;
@@ -628,36 +661,52 @@ function ShareForm({
           Anyone who opens the link can accept it. You check who it was before they get access.
         </p>
       )}
-      <fieldset className="flex flex-col gap-2" disabled={busy}>
-        <legend className="mb-1.5 text-[13px] font-medium leading-none text-secondary-foreground">
-          Access
-        </legend>
-        {TERMINAL_ROLES.map((r) => (
-          <label
-            key={r}
-            className={cn(
-              'flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
-              role === r ? 'border-foreground bg-subtle' : 'border-border hover:bg-subtle/60',
-            )}
+      {app !== null ? (
+        // One role for an app (ADR-0013 §4): said, not offered.
+        <div className="flex flex-col gap-2" role="group" aria-labelledby={`${ids}-access`}>
+          <p
+            id={`${ids}-access`}
+            className="mb-1.5 text-[13px] font-medium leading-none text-secondary-foreground"
           >
-            <input
-              type="radio"
-              name={`${ids}-role`}
-              value={r}
-              checked={role === r}
-              onChange={() => pickRole(r)}
-              className="mt-0.5 size-4 shrink-0 accent-foreground"
-              aria-describedby={`${ids}-${r}`}
-            />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium">{ROLE_LABEL[r]}</span>
-              <span id={`${ids}-${r}`} className="text-xs text-muted-foreground">
-                {roleLine(r, plain(alias))}
+            Access
+          </p>
+          <div className="flex flex-col gap-0.5 rounded-lg border border-border bg-subtle p-3">
+            <span className="text-sm font-medium">{ROLE_LABEL['app.user']}</span>
+            <span className="text-xs text-muted-foreground">{roleLine('app.user', plain(alias))}</span>
+          </div>
+        </div>
+      ) : (
+        <fieldset className="flex flex-col gap-2" disabled={busy}>
+          <legend className="mb-1.5 text-[13px] font-medium leading-none text-secondary-foreground">
+            Access
+          </legend>
+          {TERMINAL_ROLES.map((r) => (
+            <label
+              key={r}
+              className={cn(
+                'flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                role === r ? 'border-foreground bg-subtle' : 'border-border hover:bg-subtle/60',
+              )}
+            >
+              <input
+                type="radio"
+                name={`${ids}-role`}
+                value={r}
+                checked={role === r}
+                onChange={() => pickRole(r)}
+                className="mt-0.5 size-4 shrink-0 accent-foreground"
+                aria-describedby={`${ids}-${r}`}
+              />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-sm font-medium">{ROLE_LABEL[r]}</span>
+                <span id={`${ids}-${r}`} className="text-xs text-muted-foreground">
+                  {roleLine(r, plain(alias))}
+                </span>
               </span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${ids}-life`}>Access ends after</Label>
         <Select
@@ -677,6 +726,65 @@ function ShareForm({
           {expiryHint(role, mode === 'email')}
         </p>
       </div>
+      {app !== null && <AppShareNotice label={app.label} alias={alias} port={app.port} />}
+    </div>
+  );
+}
+
+/**
+ * ADR-0013 §4, §11: what sharing an app hands over, always shown above
+ * Invite, never behind a click. The app sees a guest's visits as the
+ * owner's, from the machine itself; Lem bounds where they go, not what the
+ * app does with them. The pause when what serves the port changes (the
+ * engine pins its executable, working directory and arguments, so a
+ * restart with other flags pauses too) is said with its limit: the engine
+ * pins the program only for an app of its own user, so another user's app,
+ * or one in a container, has no such check. The inventory does not say
+ * which an app is, so this one line stands for §11's three; ADR-0013's
+ * "Served by the user root on nas, not by you." (SA-16's other-UID part)
+ * is not shown, and not tested, until the inventory reports the pin.
+ */
+export function AppShareNotice({
+  label,
+  alias,
+  port,
+}: {
+  label: string;
+  alias: string;
+  port: number | undefined;
+}) {
+  const id = useId();
+  const where = port === undefined ? 'this app' : `port ${port}`;
+  return (
+    <div
+      role="group"
+      aria-labelledby={`${id}-title`}
+      className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+      data-testid="app-share-notice"
+    >
+      <p id={`${id}-title`} className="flex items-start gap-2">
+        <WarningIcon className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+        <span className="min-w-0">
+          People you share <Text value={label} className="font-semibold" /> with can use it as you can from{' '}
+          <Text value={alias} className="font-semibold" />. The app sees their visits as yours, from{' '}
+          <Text value={alias} /> itself, and Lem can&apos;t limit what they do inside it:
+        </span>
+      </p>
+      <ul className="ml-6 flex list-disc flex-col gap-1">
+        <li>
+          if it has no sign-in of its own, or trusts visits from its own machine (many dev servers, notebooks
+          and admin panels do), they get full use of it;
+        </li>
+        <li>
+          some apps let visitors run commands or read files on <Text value={alias} />;
+        </li>
+        <li>everyone you share it with uses the same app and can see what it shows.</li>
+      </ul>
+      <p className="font-medium">Never share it because someone contacted you offering help or support.</p>
+      <p data-testid="app-share-pause">
+        If what serves {where} changes, their access pauses until you let it continue. Lem can&apos;t check
+        this for an app run by another user or in a container.
+      </p>
     </div>
   );
 }
@@ -826,13 +934,18 @@ function Created({
 /** After Give access: what was given, to whom, until when. */
 function Given({ share, close }: { share: ShareItem; close: () => void }) {
   const who = granteeName(share);
-  const what = share.role === 'terminal.typist' ? 'can now type in' : 'can now see';
+  const what =
+    share.role === 'terminal.typist'
+      ? 'can now type in'
+      : share.role === 'app.user'
+        ? 'can now use'
+        : 'can now see';
   const until = share.not_after !== undefined ? ` until ${dateText(share.not_after)}` : '';
   return (
     <>
       <DialogBody>
         <Alert variant="success" data-testid="access-given">
-          {`${who} ${what} ${terminalName(share)}${until}. They'll find it under Shared with me.`}
+          {`${who} ${what} ${resourceName(share)}${until}. They'll find it under Shared with me.`}
         </Alert>
       </DialogBody>
       <DialogFooter>
@@ -844,14 +957,20 @@ function Given({ share, close }: { share: ShareItem; close: () => void }) {
   );
 }
 
-/** Who has the terminal or is invited to it. */
+/** Who has the terminal or app, or is invited to it. */
 function PeopleList({
   shares,
+  isApp,
+  alias,
+  port,
   loading,
   onReview,
   onNewLink,
 }: {
   shares: ShareItem[];
+  isApp: boolean;
+  alias: string;
+  port: number | undefined;
   loading: boolean;
   onReview: (s: ShareItem) => void;
   onNewLink: (s: ShareItem) => void;
@@ -870,12 +989,21 @@ function PeopleList({
           <span className="ml-auto text-xs text-muted-foreground">Owner</span>
         </li>
         {open.map((s) => (
-          <OwnerShareRow key={s.id} share={s} onReview={onReview} onNewLink={onNewLink} />
+          <OwnerShareRow
+            key={s.id}
+            share={s}
+            alias={alias}
+            port={port}
+            onReview={onReview}
+            onNewLink={onNewLink}
+          />
         ))}
       </ul>
       {loading && <Skeleton className="h-12" />}
       <p className="mt-1 text-xs text-muted-foreground">
-        Everyone in a shared terminal sees who else is connected.
+        {isApp
+          ? 'Everyone using a shared app sees who else is connected.'
+          : 'Everyone in a shared terminal sees who else is connected.'}
       </p>
     </section>
   );

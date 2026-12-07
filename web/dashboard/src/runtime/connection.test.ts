@@ -36,6 +36,7 @@ import {
   RELAY_NOTE,
   RELAY_RETRY_MS,
   GUEST_TEXT,
+  guestText,
   offerMode,
   ResourceConnection,
   touchScrollByVersion,
@@ -334,6 +335,29 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     expect(offerMode(true, 'control')).toEqual({});
     expect(offerMode(true, 'view')).toEqual({ mode: 'view' });
     expect(offerMode(true, undefined)).toBeNull();
+    expect(offerMode(true, undefined, 'terminal')).toBeNull();
+  });
+
+  it("[secure] a guest's app permit has no mode (Can use); one that names a mode is not used", () => {
+    expect(offerMode(true, undefined, 'app')).toEqual({});
+    expect(offerMode(true, 'view', 'app')).toBeNull();
+    expect(offerMode(true, 'control', 'app')).toBeNull();
+    // The owner's own app: no mode, whatever.
+    expect(offerMode(false, 'view', 'app')).toEqual({});
+  });
+
+  it("a guest's refusals in an app's words", () => {
+    expect(guestText('app')).toEqual({
+      gone: "You can't open this app right now. It may no longer be shared with you.",
+      ended: 'Your access to this app ended.',
+      reauth: 'Sign in again to use this app.',
+      limit: 'This app has as many people connected as its owner allows. Try again later.',
+      perPerson: 'You already have this app open in two places.',
+      mode: "Lem couldn't open this app.",
+    });
+    expect(guestText('terminal').limit).toBe(
+      'This terminal has as many people connected as its owner allows. Try again later.',
+    );
   });
 
   it('[secure] an owner connection never offers a mode, whatever its permit says', async () => {

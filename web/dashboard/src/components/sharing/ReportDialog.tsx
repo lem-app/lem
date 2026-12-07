@@ -53,7 +53,7 @@ import {
   ownerName,
   plain,
   REPORT_REASONS,
-  terminalName,
+  resourceName,
 } from '@/lib/sharing';
 import { Text, useStepFocus } from './bits';
 
@@ -193,7 +193,7 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
         <DialogHeader>
           <DialogTitle>Report</DialogTitle>
           <DialogDescription className="flex min-w-0 gap-1">
-            <Text value={terminalName(share)} />
+            <Text value={resourceName(share)} />
             <span aria-hidden="true">·</span>
             <Text value={other} />
           </DialogDescription>

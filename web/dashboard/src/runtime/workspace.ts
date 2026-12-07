@@ -55,14 +55,13 @@ import type {
   ResourceRef,
   ShareItem,
   ShareRole,
-  TerminalItem,
   Transport,
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
 import { stamp } from '@/lib/stamp';
-import { recordOrigin } from '@/session/origins';
+import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
 import { pageStorage, readRail, writeRail } from './persist';
@@ -82,12 +81,13 @@ interface TabBase {
   ref: ResourceRef;
   /** As last known (the inventory updates it); a placeholder until it has. */
   label: string;
-  /** Set on a terminal another user shares with this one (Shared with
-   * me): it connects as a guest, through the share. */
+  /** Set on a terminal or app another user shares with this one (Shared
+   * with me): it connects as a guest, through the share. */
   guest?: GuestInfo;
 }
 
-/** A shared terminal's tab: which share it opens, with which role, whose. */
+/** A shared terminal's or app's tab: which share it opens, with which
+ * role, whose. */
 export interface GuestInfo {
   shareId: string;
   role: ShareRole;
@@ -314,11 +314,17 @@ export class Workspace {
   }
 
   /**
-   * Opens a terminal another user shares with this one (an active share)
-   * in a new tab, or shows its tab. The tab connects as a guest (the
+   * Opens a terminal or app another user shares with this one (an active
+   * share) in a new tab, or shows its tab. The tab connects as a guest (the
    * share's ID on the connection request) and is this page's only: the
    * stored workspace has no way to say "through a share", so it is never
    * written there (toDoc), and a document adopted later keeps it (adopt).
+   *
+   * An app's frame is on the guest's own label (ADR-0013 §7.1, ADR-0003
+   * §3): its origin is derived from this page's user, as for the user's own
+   * apps (frame()), never from the owner's ID, so it differs from the
+   * owner's frame of the same app, and sign-out clears it with the rest.
+   * Its port comes from the share (upstream): without it, nothing opens.
    */
   openShared(share: ShareItem, names: { label: string; machine: string; owner: string }): Promise<string> {
     const existing = this.view.tabs.find((t) => t.guest?.shareId === share.id);
@@ -329,15 +335,31 @@ export class Workspace {
     const key = `share:${share.id}`;
     const inFlight = this.opening.get(key);
     if (inFlight) return inFlight;
+    const app = share.role === 'app.user';
+    if (app && (!share.resource.startsWith('app_') || share.upstream === undefined))
+      return Promise.reject(new Error('This app is not on its machine right now.'));
+    if (!app && !share.resource.startsWith('trm_'))
+      return Promise.reject(new Error('This share cannot be opened.'));
     if (this.full()) return this.refuse();
-    const item: TerminalItem = {
-      ref: { kind: 'terminal', id: share.resource },
-      label: names.label,
-      created_at: share.created_at,
-      updated_at: share.created_at,
-      state: 'running',
-      attached: 0,
-    };
+    const item: InventoryItem =
+      app && share.upstream !== undefined
+        ? {
+            ref: { kind: 'app', id: share.resource },
+            label: names.label,
+            created_at: share.created_at,
+            updated_at: share.created_at,
+            upstream: { kind: 'loopback', port: share.upstream.port, family: share.upstream.family },
+            published: true,
+            reachability: 'reachable',
+          }
+        : {
+            ref: { kind: 'terminal', id: share.resource },
+            label: names.label,
+            created_at: share.created_at,
+            updated_at: share.created_at,
+            state: 'running',
+            attached: 0,
+          };
     const guest: GuestInfo = {
       shareId: share.id,
       role: share.role,
@@ -485,6 +507,9 @@ export class Workspace {
         // awaited from the check above to the frame.
         const entry = { user_id: this.userId, core };
         recordOrigin(localStorage, entry);
+        // When: an ended share's tidy in another tab, judging by an older
+        // list, leaves it alone (session/guest-origins.ts).
+        markFramed(localStorage, entry);
         // Opened again by its own user: its data is theirs, no longer pending.
         unpend(localStorage, entry);
       }

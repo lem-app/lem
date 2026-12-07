@@ -42,6 +42,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
+import { useLem } from '@/app-context';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
 import { FullPresence, GuestBar, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
 import { Dot } from '@/components/brand';
@@ -50,11 +51,20 @@ import { Button } from '@/components/ui/button';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
-import { useSharing } from '@/lib/share-store';
-import { granteeName, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
+import { useAppSharing, useSharing } from '@/lib/share-store';
+import { granteeName, isOver, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
-import { chipTone, connecting, statusLabel, tone, useConn, viewEndText, type TabStatus } from './conn';
+import {
+  chipTone,
+  connecting,
+  overText,
+  statusLabel,
+  tone,
+  useConn,
+  viewEndText,
+  type TabStatus,
+} from './conn';
 import { CopyAsk } from './CopyAsk';
 import { kindIcon } from './TabStrip';
 
@@ -126,6 +136,7 @@ export function PaneHead({
   const dialogs = useDialogs();
   const inv = useInventory();
   const sharing = useSharing().state === 'on';
+  const appsOn = useAppSharing();
   const mine = useSharedByMe(tab);
   const shares = useActiveShares(tab.machineId, tab.ref.id, mine);
   const stop = useStopSharing();
@@ -143,7 +154,10 @@ export function PaneHead({
     onSelect: () => void stop(sh),
   }));
   const engine = inv.machine(tab.machineId)?.engine_version;
-  const tooOld = newerEngineNeeded('sharing', engine) !== null;
+  const app = tab.ref.kind === 'app';
+  const tooOld = newerEngineNeeded(app ? 'appSharing' : 'sharing', engine) !== null;
+  // Apps only where the deployment shares them (me.app_sharing).
+  const shareable = app ? appsOn : sharing && tab.ref.kind === 'terminal';
   const more: MenuItem[] = guest
     ? []
     : [
@@ -157,17 +171,19 @@ export function PaneHead({
           icon: <InfoIcon aria-hidden="true" />,
           onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
         },
-        ...(sharing && tab.ref.kind === 'terminal'
+        ...(shareable
           ? [
               {
                 label: 'Share…',
                 icon: <ShareNetworkIcon aria-hidden="true" />,
                 onSelect: () =>
-                  dialogs.open({ kind: 'share', machineId: tab.machineId, terminalId: tab.ref.id }),
+                  dialogs.open({ kind: 'share', machineId: tab.machineId, resourceId: tab.ref.id }),
                 ...(tooOld
                   ? {
                       disabled: true,
-                      description: `${plain(tab.machineAlias)} needs a newer Lem Engine to share terminals.`,
+                      description: app
+                        ? `Update Lem Engine on ${plain(tab.machineAlias)} to share apps.`
+                        : `${plain(tab.machineAlias)} needs a newer Lem Engine to share terminals.`,
                     }
                   : {}),
               },
@@ -319,6 +335,7 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
   if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)
     return <ViewEnded tab={tab} at={at} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />;
+  if (tab.guest !== undefined && tab.ref.kind === 'app') return <AppGuestState tab={tab} at={at} />;
   const signIn = s.reauth === true && tab.guest !== undefined;
   const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
   const conn = tab.conn;
@@ -374,6 +391,70 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
           </Button>
         ) : (
           s.status !== 'identity_failed' && (
+            <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
+              <ArrowClockwiseIcon aria-hidden="true" />
+              Try again
+            </Button>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Over an app shared with the user that is not connected (ADR-0013 §11):
+ * the share over (why, from Shared with me, and Close tab, never Try
+ * again), its machine offline (it connects once back), else what the
+ * connection said (no longer shared, limit reached, …) and Try again.
+ * Fixed words and the share's own, never the app's.
+ */
+function AppGuestState({ tab, at }: { tab: Tab; at: string }) {
+  const s = useConn(tab);
+  const { workspace } = useLem();
+  const { shared } = useSharing();
+  const id = tab.guest?.shareId;
+  const share = shared.state === 'ok' ? shared.value.find((x) => x.id === id) : undefined;
+  const over = share !== undefined && isOver(share);
+  const conn = tab.conn;
+  const offline = !over && (tab.idle === 'offline' || s.status === 'offline');
+  const title = over ? 'Access ended' : offline ? 'Offline' : statusLabel(s);
+  const why =
+    over && share !== undefined
+      ? overText(share)
+      : offline
+        ? `${plain(tab.machineAlias)} is offline. ${plain(tab.label)} connects once it is back.`
+        : s.detail !== ''
+          ? s.detail
+          : `${plain(tab.label)} is not connected.`;
+  return (
+    <div
+      className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      data-testid="app-guest-state"
+      data-over={over ? 'true' : undefined}
+    >
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
+        <span
+          aria-hidden="true"
+          className="grid size-10 place-items-center rounded-full bg-muted text-secondary-foreground"
+        >
+          {offline ? (
+            <WifiSlashIcon className="size-5" weight="regular" />
+          ) : (
+            <PlugsIcon className="size-5" weight="regular" />
+          )}
+        </span>
+        <div className="flex flex-col gap-1" role="status">
+          <p className="font-medium">{title}</p>
+          <p className="text-sm text-muted-foreground">{why}</p>
+        </div>
+        {over ? (
+          <Button size="sm" variant="outline" onClick={() => workspace.close(tab.id)}>
+            Close tab
+          </Button>
+        ) : (
+          conn !== null &&
+          !offline && (
             <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
               <ArrowClockwiseIcon aria-hidden="true" />
               Try again
@@ -480,9 +561,9 @@ export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
       <ArrowsInSimpleIcon aria-hidden="true" />
     </Button>
   );
-  // Someone else's terminal keeps Lem's mark and its owner's name in full
-  // screen, above the frame: nothing the terminal draws is under them.
-  if (tab.ref.kind === 'terminal' && tab.guest !== undefined) return <GuestBar tab={tab} exit={exit} />;
+  // Someone else's terminal or app keeps Lem's mark and its owner's name in
+  // full screen, above the frame: nothing the frame draws is under them.
+  if (tab.guest !== undefined) return <GuestBar tab={tab} exit={exit} />;
   return (
     <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20 flex items-start gap-1.5 [&>*]:pointer-events-auto">
       <FullPresence tab={tab} />

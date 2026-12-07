@@ -170,13 +170,16 @@ export interface ConnSnapshot {
  * 19): {mode: 'view'} for a guest's view permit, nothing for one that
  * controls (the frame's default), and null for a permit not to be used: a
  * guest's that does not say. The owner's own connections always control,
- * whatever a permit says.
+ * whatever a permit says. An app has no mode, a guest's included (Can use,
+ * ADR-0013 §10.1): a guest's app permit that names one is not used.
  */
 export function offerMode(
   guest: boolean,
   mode: ConnectionCreateResponse['mode'],
+  kind: 'terminal' | 'app' = 'terminal',
 ): { mode: 'view' } | Record<string, never> | null {
   if (!guest) return {};
+  if (kind === 'app') return mode === undefined ? {} : null;
   if (mode === 'control') return {};
   if (mode === 'view') return { mode: 'view' };
   return null;
@@ -205,9 +208,11 @@ export interface ConnectionDeps {
   /** Program copy: this browser's decision per machine (a terminal's init
    * and copy messages carry it; its copy_ask goes here). */
   copy?: ProgramCopy;
-  /** A terminal another user shares with this one: the connection names the
-   * share (a guest permit), program copy is Off, and while signaling is lost
-   * the share's presence, not the machine list, says whether to wait. */
+  /** A terminal or app another user shares with this one: the connection
+   * names the share (a guest permit), program copy is Off, and while
+   * signaling is lost the share's presence, not the machine list, says
+   * whether to wait. An app's init names this page's user, as every frame
+   * does: the guest's own label (ADR-0013 §7.1). */
   guest?: { shareId: string };
 }
 
@@ -230,6 +235,25 @@ export const GUEST_TEXT = {
   perPerson: 'You already have this terminal open in two places.',
   mode: 'Lem did not say how to open this terminal.',
 } as const;
+
+type GuestWords = Record<keyof typeof GUEST_TEXT, string>;
+
+/** The same, for an app shared with the user (ADR-0013). No sign-in is
+ * asked of an app's guest; a permit that names a mode is not used. Its
+ * not_found is uniform: no longer shared, or the owner's engine session
+ * below version 4, or app sharing off; so "may". */
+export const GUEST_APP_TEXT: GuestWords = {
+  gone: "You can't open this app right now. It may no longer be shared with you.",
+  ended: 'Your access to this app ended.',
+  reauth: 'Sign in again to use this app.',
+  limit: 'This app has as many people connected as its owner allows. Try again later.',
+  perPerson: 'You already have this app open in two places.',
+  mode: "Lem couldn't open this app.",
+};
+
+/** A guest connection's words, by what it connects to. */
+export const guestText = (kind: 'terminal' | 'app'): GuestWords =>
+  kind === 'app' ? GUEST_APP_TEXT : GUEST_TEXT;
 
 interface Attempt {
   cid: string;
@@ -385,6 +409,11 @@ export class ResourceConnection {
     for (const fn of this.listeners) fn();
   }
 
+  /** What a guest connection says, by what it connects to. */
+  private get words(): Record<keyof typeof GUEST_TEXT, string> {
+    return guestText(this.d.resource.ref.kind);
+  }
+
   private initMessage(): FrameInit {
     const r = this.d.resource;
     if (r.ref.kind === 'app' && 'upstream' in r) {
@@ -528,11 +557,11 @@ export class ResourceConnection {
         ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
       });
       if (gen !== this.generation || this.closed) return;
-      const mode = offerMode(this.d.guest !== undefined, resp.mode);
+      const mode = offerMode(this.d.guest !== undefined, resp.mode, this.d.resource.ref.kind);
       if (mode === null) {
         // Not opened: a guest permit that does not say its mode.
         if (recovery) this.stopWaiting();
-        this.set({ status: 'failed', path: null, detail: GUEST_TEXT.mode });
+        this.set({ status: 'failed', path: null, detail: this.words.mode });
         return;
       }
       this.set({ view: 'mode' in mode ? true : undefined });
@@ -589,16 +618,16 @@ export class ResourceConnection {
       if (this.d.guest !== undefined && e instanceof ProblemError) {
         const code = e.problem.code;
         if (code === 'not_found') {
-          this.set({ status: 'closed', path: null, detail: GUEST_TEXT.gone });
+          this.set({ status: 'closed', path: null, detail: this.words.gone });
           return;
         }
         if (code === 'reauth_required') {
-          this.set({ status: 'failed', path: null, detail: GUEST_TEXT.reauth, reauth: true });
+          this.set({ status: 'failed', path: null, detail: this.words.reauth, reauth: true });
           return;
         }
         if (code === 'limit_reached') {
           const mine = e.problem.limit === 'guest_connections_per_person';
-          this.set({ status: 'failed', path: null, detail: mine ? GUEST_TEXT.perPerson : GUEST_TEXT.limit });
+          this.set({ status: 'failed', path: null, detail: mine ? this.words.perPerson : this.words.limit });
           return;
         }
       }
@@ -648,7 +677,7 @@ export class ResourceConnection {
           sdp: m.sdp,
           ice_servers: a.resp.ice_servers,
           transport: a.transport,
-          ...offerMode(this.d.guest !== undefined, a.resp.mode),
+          ...offerMode(this.d.guest !== undefined, a.resp.mode, this.d.resource.ref.kind),
         });
         for (const c of a.queued) this.d.host.post({ v: 1, t: 'ice', cid: a.cid, candidate: c });
         a.queued = [];
@@ -696,7 +725,7 @@ export class ResourceConnection {
           path: null,
           detail: revoked
             ? this.d.guest !== undefined
-              ? GUEST_TEXT.ended
+              ? this.words.ended
               : 'Access was revoked.'
             : 'The connection ended.',
         });
@@ -713,7 +742,7 @@ export class ResourceConnection {
     this.set({
       status: 'closed',
       path: null,
-      detail: GUEST_TEXT.ended,
+      detail: this.words.ended,
       revoked: true,
       ...(a?.view === true ? { viewEnd: a.viewEnd ?? 'ended' } : {}),
     });

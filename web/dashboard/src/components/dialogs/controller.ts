@@ -40,16 +40,18 @@ export type DialogRequest =
   | { kind: 'connection'; tabId: string }
   | { kind: 'search' }
   | { kind: 'activity' }
-  /** Share a terminal (the owner's): who has it, and inviting someone.
-   * confirm opens one accepted share's confirmation; draft is a form kept
-   * across a sign-in. */
+  /** Share a terminal or an app (the owner's): who has it, and inviting
+   * someone. confirm opens one accepted share's confirmation; draft is a
+   * form kept across a sign-in. */
   | {
       kind: 'share';
       machineId: string;
-      terminalId: string;
+      /** The terminal's (trm_) or the app's (app_) ID. */
+      resourceId: string;
       confirm?: string;
       draft?: ShareDraft;
-      /** Back from the sign-in giving access needs: it is not asked again. */
+      /** Back from the sign-in giving access (or Continue sharing) needs:
+       * it is not asked again. */
       signedIn?: true;
       /** An invitation whose link was lost: cancel it and make a new one
        * with the same terms (the row's "New link"). */

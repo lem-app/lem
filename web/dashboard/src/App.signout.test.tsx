@@ -54,7 +54,7 @@ function keep() {
     'lem-share-draft',
     JSON.stringify({
       machineId: 'm_1',
-      terminalId: 'trm_1',
+      resourceId: 'trm_1',
       email: '',
       role: 'terminal.viewer',
       lifetime: 3600,

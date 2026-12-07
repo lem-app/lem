@@ -59,8 +59,8 @@ export function ResourceCard({
   const up = machineUp(machine);
   const verb = terminal ? 'Resume' : 'Open';
   const { owned } = useSharing();
+  // An app's shares are in the list only where apps are shared.
   const shared =
-    terminal &&
     owned.state === 'ok' &&
     owned.value.some(
       (s) => s.state === 'active' && s.machine_id === machine.machine_id && s.resource === item.ref.id,

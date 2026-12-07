@@ -101,7 +101,7 @@ async function render(ui: React.ReactNode, api: ReturnType<typeof fakeApi>, lem 
 const shareDialog = (over: Partial<DialogRequest & { kind: 'share' }> = {}): DialogRequest => ({
   kind: 'share',
   machineId: 'm_1',
-  terminalId: TRM,
+  resourceId: TRM,
   ...over,
 });
 
@@ -319,7 +319,7 @@ describe('Share dialog: inviting', () => {
       'lem-share-draft',
       JSON.stringify({
         machineId: 'm_1',
-        terminalId: TRM,
+        resourceId: TRM,
         email: 'bob@example.com',
         role: 'terminal.typist',
         lifetime: 8 * 3600,
@@ -1777,7 +1777,7 @@ describe('security review: return paths never act by themselves (P1)', () => {
       'lem-share-draft',
       JSON.stringify({
         machineId: 'm_1',
-        terminalId: TRM,
+        resourceId: TRM,
         email: 'bob@example.com',
         role: 'terminal.typist',
         lifetime: 3600,
@@ -1988,7 +1988,7 @@ describe('security review: smaller fixes (L2, L3, P3)', () => {
       grantee_provider: 'GitHub',
     });
     await render(
-      <OpenDialog request={{ kind: 'share', machineId: 'm_1', terminalId: TRM, confirm: unknownAge.id }} />,
+      <OpenDialog request={{ kind: 'share', machineId: 'm_1', resourceId: TRM, confirm: unknownAge.id }} />,
       fakeApi({ owned: [unknownAge] }),
     );
     const d = await screen.findByRole('dialog', { name: 'Give access?' });

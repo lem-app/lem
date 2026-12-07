@@ -155,7 +155,7 @@ export function viewEndText(
 
 /** Why the share is over. The owner's name, when it is there, quoted and
  * bounded (toastName), so it cannot read as the dashboard's own words. */
-function overText(share: ShareItem): string {
+export function overText(share: ShareItem): string {
   const why = endText(share, 'grantee');
   if (why !== null) return why;
   if (share.state === 'revoked')

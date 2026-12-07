@@ -52,7 +52,7 @@ import { engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
-import { useSharing } from '@/lib/share-store';
+import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName } from '@/lib/sharing';
 import { Text } from '@/components/sharing/bits';
 import { useDialogs, type DialogProps } from './controller';
@@ -167,8 +167,9 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
       : undefined;
   const item = step === 'busy' ? (held ?? found) : found;
   const terminal = ref.kind === 'terminal';
+  const appsOn = useAppSharing();
   const sharedWith =
-    terminal && owned.state === 'ok'
+    owned.state === 'ok'
       ? owned.value.filter((x) => x.state === 'active' && x.machine_id === machineId && x.resource === ref.id)
       : [];
   const noun = terminal ? 'terminal' : 'app';
@@ -318,6 +319,17 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
                 <>
                   It is no longer connected and its open tabs close. The program on port {item.upstream.port}{' '}
                   keeps running, and you can connect it again.
+                  {sharedWith.length > 0 && (
+                    <span className="mt-1 block font-medium" data-testid="stop-ends-sharing">
+                      {sharedWith.length === 1 && sharedWith[0] !== undefined ? (
+                        <>
+                          Deleting it also ends sharing with <Text value={granteeName(sharedWith[0])} />.
+                        </>
+                      ) : (
+                        `Deleting it also ends sharing with ${sharedWith.length} people.`
+                      )}
+                    </span>
+                  )}
                 </>
               )}
             </p>
@@ -368,11 +380,11 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
             <PencilSimpleIcon aria-hidden="true" />
             Rename
           </Button>
-          {sharing && terminal && (
+          {(terminal ? sharing : appsOn) && (
             <Button
               variant="outline"
               onClick={() =>
-                dialogs.open({ kind: 'share', machineId: machine.machine_id, terminalId: item.ref.id })
+                dialogs.open({ kind: 'share', machineId: machine.machine_id, resourceId: item.ref.id })
               }
             >
               <ShareNetworkIcon aria-hidden="true" />

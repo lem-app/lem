@@ -42,7 +42,7 @@
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import { forgetWorkspaces } from '@/runtime/persist';
-import { appOrigin, readOrigins, writeOrigins, type OriginEntry } from './origins';
+import { appOrigin, FRAMED_KEY, readOrigins, writeOrigins, type OriginEntry } from './origins';
 
 export const SESSION_CHANNEL = 'lem-session';
 export const FRAMES_LOCK = 'lem-frames';
@@ -206,6 +206,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   for (const e of readOrigins(deps.storage)) if (!pending.some((p) => same(p, e))) pending.push(e);
   writeOrigins(deps.storage, pending, CLEAR_KEY);
   writeOrigins(deps.storage, []);
+  deps.storage.removeItem(FRAMED_KEY);
   // The kept workspace goes with the rest: at once, and again at the end,
   // after any write another tab made before it heard the broadcast.
   forgetWorkspaces(deps.storage);
