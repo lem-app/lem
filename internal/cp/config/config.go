@@ -57,6 +57,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -355,6 +356,67 @@ func (c *Config) TrustedEmail(issuer, email string, verified bool) string {
 // PublicHost is the host[:port] of PublicOrigin.
 func (c *Config) PublicHost() string {
 	return strings.TrimPrefix(c.PublicOrigin, "https://")
+}
+
+// FramesCrossSite reports whether the resource frames (labels under
+// OriginSuffix) are on another site than the dashboard (PublicOrigin):
+// whether the registrable domains, by the public suffix list embedded in
+// golang.org/x/net/publicsuffix, differ (ADR-0013 §7.1, ADR-0003 §8.2).
+// It fails closed: anything it cannot place on a registrable domain, an
+// IP-literal dashboard, localhost (or a name under it), a single label, a
+// host that is itself a public suffix, says same-site (false).
+func (c *Config) FramesCrossSite() bool {
+	return CrossSite(c.PublicOrigin, c.OriginSuffix)
+}
+
+// AppSharing reports whether sharing apps may be on (me.response's
+// app_sharing): sharing between users is on, and the frames are cross-site
+// with the dashboard (ADR-0013 §7.1). A same-site deployment shares
+// terminals only.
+func (c *Config) AppSharing() bool {
+	return c.Sharing.Enabled && c.FramesCrossSite()
+}
+
+// CrossSite is FramesCrossSite for a dashboard origin (https://host[:port])
+// and an origin suffix.
+func CrossSite(publicOrigin, suffix string) bool {
+	host := strings.TrimPrefix(publicOrigin, "https://")
+	if host == publicOrigin || host == "" {
+		return false
+	}
+	if strings.HasPrefix(host, "[") {
+		return false // an IPv6 literal
+	}
+	if i := strings.LastIndexByte(host, ':'); i >= 0 {
+		host = host[:i]
+	}
+	d, ok := registrableDomain(host)
+	if !ok {
+		return false
+	}
+	s, ok := registrableDomain(suffix)
+	if !ok {
+		return false
+	}
+	return d != s
+}
+
+// registrableDomain is a DNS name's eTLD+1, lower-cased; false for an IP
+// literal, localhost or a name under it, a single label, and a name that is
+// itself a public suffix.
+func registrableDomain(name string) (string, bool) {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	if name == "" || net.ParseIP(name) != nil || !strings.Contains(name, ".") {
+		return "", false
+	}
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return "", false
+	}
+	d, err := publicsuffix.EffectiveTLDPlusOne(name)
+	if err != nil || d == "" {
+		return "", false
+	}
+	return d, true
 }
 
 // ErrDisabled is returned by Load when no control-plane setting is present

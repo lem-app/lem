@@ -85,6 +85,14 @@ services:
       FAKEAWS_RECORDS: >-
         fakeaws.lem.test=${BUNDLE_NET}.2 pebble.lem.test=${BUNDLE_NET}.5 idp.lem.test=${BUNDLE_NET}.10
         app.lem.test=${BUNDLE_NET}.20 *.u.lem.test=${BUNDLE_NET}.20 turn.lem.test=${BUNDLE_NET}.30
+        *.lemhost.test=${BUNDLE_NET}.20
+      # The frames' own domain (ADR-0013 §7.1), as the hosted service's
+      # lemhost.app beside lem.gg: another zone, not this Route 53 account's;
+      # its _acme-challenge is a CNAME into lem.test, where lego's key may
+      # write (docs/operations/frame-domain.md). *.u.lem.test: the same-site
+      # layout the move's rollback returns to.
+      FAKEAWS_STATIC_ZONES: lemhost.test
+      FAKEAWS_CNAMES: _acme-challenge.lemhost.test=lemhost-test.acme.lem.test
       # pebble checks HTTP-01 for the TURN name where the TURN host's
       # published port 80 would take it: lego's container.
       FAKEAWS_VIEWS: ${BUNDLE_NET}.5/turn.lem.test=${BUNDLE_NET}.32
@@ -192,7 +200,7 @@ services:
     environment:
       LEM_E2E_BUNDLE: "1"
       LEM_E2E_CP: https://app.lem.test
-      LEM_E2E_SUFFIX: u.lem.test
+      LEM_E2E_SUFFIX: lemhost.test
       LEM_E2E_IDP: https://idp.lem.test
       LEM_E2E_IDP_SLUG: idp
       LEM_E2E_TURN_SECRET: ${BUNDLE_TURN_SECRET:?}

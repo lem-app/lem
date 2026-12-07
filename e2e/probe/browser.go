@@ -49,7 +49,7 @@ import (
 // Topology is what the probe needs to know about the harness.
 type Topology struct {
 	CP      string // the control plane's origin, https://app.lem.test
-	Suffix  string // the resource-origin suffix, u.lem.test
+	Suffix  string // the resource-origin suffix, lemhost.test (cross-site, the default) or u.lem.test
 	IdPSlug string // the fake OIDC issuer's slug in the CP configuration
 	IdP     string // its issuer URL
 	CAFile  string // the run's CA
@@ -65,7 +65,7 @@ func FromEnv() Topology {
 		return d
 	}
 	return Topology{
-		CP: get("LEM_E2E_CP", "https://app.lem.test"), Suffix: get("LEM_E2E_SUFFIX", "u.lem.test"),
+		CP: get("LEM_E2E_CP", "https://app.lem.test"), Suffix: get("LEM_E2E_SUFFIX", "lemhost.test"),
 		IdPSlug: get("LEM_E2E_IDP_SLUG", "idp"), IdP: get("LEM_E2E_IDP", "https://idp.lem.test"),
 		CAFile: get("LEM_E2E_CA", "/certs/ca.crt"), Logs: get("LEM_E2E_LOGS", "/logs"),
 	}

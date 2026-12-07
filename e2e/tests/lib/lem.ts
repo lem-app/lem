@@ -23,7 +23,17 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { expect, test, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
-export const SUFFIX = 'u.lem.test';
+/** The resource origins' suffix the control plane serves (e2e/compose.yaml):
+ * lemhost.test, another registrable domain than D's (the default, as the
+ * hosted service's lemhost.app), or u.lem.test, the same-site self-host
+ * layout (the samesite lane). */
+export const SUFFIX = process.env.LEM_E2E_SUFFIX ?? 'lemhost.test';
+/** A host's registrable domain under the harness's unlisted TLDs (.test):
+ * its last two labels, as browsers and the public suffix list's default
+ * rule take it. */
+export const siteOf = (host: string): string => host.split('.').slice(-2).join('.');
+/** The frames are on another site than D (ADR-0013 §7.1). */
+export const CROSS_SITE = siteOf(new URL(D).hostname) !== siteOf(SUFFIX);
 export const LOGS = '/logs';
 export const APP_PORT = 8080;
 /** c is behind a NAT, out of the browsers' reach (e2e/README.md, "Machine c"). */
@@ -620,21 +630,61 @@ export async function storageOf(f: Frame): Promise<Storage> {
 }
 
 /** A same-origin document of r, outside the app's own frames, to read its
- * storage from, in the app's own storage partition. On Chromium and Firefox
- * that is a top-level page of the origin: the refusal page a top-level load
- * gets, which runs no script (the app's origin and D are one site, so one
+ * storage from, in the app's own storage partition.
+ *
+ * Cross-site (the default layout): every engine keys a framed origin's
+ * storage by the top-level site, so a top-level page of the origin would read
+ * another partition. The probe is framed under D on every engine
+ * (probeFramed): D's own entry document, served by the control plane with
+ * D's CSP, its scripts refused so that no dashboard code runs, frames the
+ * origin's /__bb/clear (an app; it acts only on D's message) or /__bb/term
+ * (a terminal; it acts only on D's init).
+ *
+ * Same-site (the samesite lane): on Chromium and Firefox the probe is a
+ * top-level page of the origin: the refusal page a top-level load gets,
+ * which runs no script (the app's origin and D are one site, so one
  * partition). WebKit keeps a top-level page and a framed one apart (its
  * IndexedDB and CacheStorage, measured), so there the probe is framed under
  * D, as the app is: a page on D's origin that runs no Lem code (Playwright
- * serves it) frames the origin's /__bb/clear, which acts only on D's
- * message. (Chromium refuses that frame: the served page does not count as
- * D for frame-ancestors.) A terminal's origin is always probed top-level. */
+ * serves it) frames the origin's /__bb/clear. (Chromium refuses that frame:
+ * the served page does not count as D for frame-ancestors.) A terminal's
+ * origin is probed top-level. */
 export async function probe(context: BrowserContext, page: Page, r: Res): Promise<Frame> {
   const origin = await originOf(page, r);
+  if (CROSS_SITE) return probeFramed(context, origin, r.kind === 'app' ? '/__bb/clear' : '/__bb/term');
   return r.kind === 'app' ? probeOrigin(context, origin) : probeTopLevel(context, origin);
 }
 
+/** A page of D's origin whose own scripts never run: the control plane's
+ * dashboard document with D's real headers, every script it loads refused. */
+export async function inertDashboardPage(context: BrowserContext): Promise<Page> {
+  const p = await context.newPage();
+  await p.route(
+    (u) => u.origin === D && /\.m?js$/.test(u.pathname),
+    (route) => route.abort(),
+  );
+  await p.goto(`${D}/__e2e-probe-${Date.now()}`);
+  return p;
+}
+
+/** Frames origin+path in an inert D page (inertDashboardPage) and returns the frame. */
+export async function probeFramed(context: BrowserContext, origin: string, path: string): Promise<Frame> {
+  const p = await inertDashboardPage(context);
+  const src = `${origin}${path}`;
+  await p.evaluate((u) => {
+    const f = document.createElement('iframe');
+    f.src = u;
+    document.body.appendChild(f);
+  }, src);
+  await expect.poll(() => p.frames().some((f) => f.url() === src)).toBe(true);
+  const f = p.frames().find((x) => x.url() === src);
+  if (!f) throw new Error('no probe frame');
+  await f.waitForLoadState('load');
+  return f;
+}
+
 export async function probeOrigin(context: BrowserContext, origin: string): Promise<Frame> {
+  if (CROSS_SITE) return probeFramed(context, origin, '/__bb/clear');
   if (context.browser()?.browserType().name() !== 'webkit') return probeTopLevel(context, origin);
   const p = await context.newPage();
   const host = `${D}/__e2e-probe-${Date.now()}`;

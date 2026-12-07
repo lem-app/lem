@@ -589,6 +589,7 @@ viewer's browser from sending what the engine would drop.
   B-4, B-6 and B-8 pass in the cross-site profile on the lab instance (ADR-0006 §5.3). If they
   fail on a supported browser, app sharing waits for the owner's ruling under ADR-0006 §5.3; it
   does not ship same-site. Publications are a third site, `lemhosted.app` (ADR-0011 §7.1).
+  *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**. The control plane says `app_sharing` in `/v1/me` only when the frames are cross-site.
 
 ## 8. Lifecycle and UX
 

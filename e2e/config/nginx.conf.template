@@ -14,7 +14,10 @@ map $http_upgrade $connection_upgrade {
 
 server {
     listen 443 ssl;
-    server_name app.lem.test *.u.lem.test;
+    # The resource origins in both layouts: *.lemhost.test, cross-site with the
+    # dashboard (the default), and *.u.lem.test, same-site (the samesite lane's
+    # control-samesite.json). The control plane serves only its own suffix.
+    server_name app.lem.test *.lemhost.test *.u.lem.test;
     ssl_certificate     /certs/server.fullchain.crt;
     ssl_certificate_key /certs/server.key;
     ssl_protocols       TLSv1.2 TLSv1.3;

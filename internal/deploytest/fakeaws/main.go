@@ -29,6 +29,10 @@
 //	FAKEAWS_ZONE        the zone apex, e.g. lem.test (required)
 //	FAKEAWS_ZONE_ID     its hosted zone id (required)
 //	FAKEAWS_RECORDS     A records: space-separated name=address, "*." wildcards allowed
+//	FAKEAWS_STATIC_ZONES other zone apexes served from FAKEAWS_RECORDS and
+//	                    FAKEAWS_CNAMES only, never written through the API
+//	                    (a domain whose DNS is elsewhere), space-separated
+//	FAKEAWS_CNAMES      CNAME records: space-separated name=target
 //	FAKEAWS_VIEWS       per-client A records: space-separated client/name=address
 //	FAKEAWS_SELF_IP     this server's address: ns.<zone> (required)
 //	FAKEAWS_POLICY      the IAM policy file (required)
@@ -101,7 +105,26 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	zone := NewZone(cfg[1], cfg[0], records)
+	zone := NewZone(cfg[1], cfg[0], nil)
+	d := &DNS{Zone: zone, SelfIP: cfg[2]}
+	for _, apex := range strings.Fields(os.Getenv("FAKEAWS_STATIC_ZONES")) {
+		d.Static = append(d.Static, NewZone("", apex, nil))
+	}
+	for name, ip := range records {
+		z := d.ZoneOf(name)
+		if z == nil {
+			return fmt.Errorf("FAKEAWS_RECORDS: %s is in no zone served", name)
+		}
+		z.SetA(name, ip)
+	}
+	for _, f := range strings.Fields(os.Getenv("FAKEAWS_CNAMES")) {
+		name, target, ok := strings.Cut(f, "=")
+		z := d.ZoneOf(name)
+		if !ok || target == "" || z == nil {
+			return fmt.Errorf("FAKEAWS_CNAMES: %q is not name=target with name in a zone served", f)
+		}
+		z.SetCNAME(name, target)
+	}
 	logf, err := newLogger(os.Getenv("FAKEAWS_LOG"))
 	if err != nil {
 		return err
@@ -120,7 +143,7 @@ func serve() error {
 			views[client][canonical(k)] = v
 		}
 	}
-	d := &DNS{Zone: zone, SelfIP: cfg[2], Views: views, Log: logf}
+	d.Views, d.Log = views, logf
 	api := &API{Zone: zone, Policy: policy, AccessKey: cfg[4], Log: logf}
 	dnsAddr, httpAddr := or(os.Getenv("FAKEAWS_DNS"), ":53"), or(os.Getenv("FAKEAWS_HTTP"), ":8080")
 	udp, err := net.ListenPacket("udp", dnsAddr)

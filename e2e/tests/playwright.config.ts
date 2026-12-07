@@ -73,12 +73,12 @@ export default defineConfig({
       name: 'chromium',
       // mobile: touch is driven through CDP, so Chromium only. admin: the
       // operator's dashboard (ADR-0012), one browser's look is enough.
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing|frame-site)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {
       name: 'firefox',
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site)\.spec\.ts$/,
       use: {
         ...devices['Desktop Firefox'],
         // Playwright's Firefox cannot be made to trust the run's CA (a fresh
@@ -89,7 +89,12 @@ export default defineConfig({
         launchOptions: { firefoxUserPrefs: firefoxPrefs },
       },
     },
-    { name: 'webkit', testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
+    { name: 'webkit', testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
+    // The samesite lane (scripts/e2e.sh): the frames' site checks against a
+    // control plane whose frames are same-site with the dashboard
+    // (control-samesite.json, the self-host minimum): terminals and the
+    // owner's own apps still work there, and its residuals are as stated.
+    { name: 'samesite', testMatch: /frame-site\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });

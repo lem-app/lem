@@ -116,6 +116,8 @@ warnings() {
     w+=("no certificate")
   elif ! openssl x509 -noout -checkend $((LEM_CERT_WARN_DAYS * 86400)) >/dev/null <<<"$pem"; then
     w+=("certificate expires within $LEM_CERT_WARN_DAYS days ($(openssl x509 -noout -enddate <<<"$pem"))")
+  elif ! miss="$(lem_cert_missing "$pem")"; then
+    w+=("the certificate does not cover $miss (run lem-renew)")
   fi
   pct="$(df --output=pcent "${LEM_DISK_PATH:-/}" | tail -1 | tr -dc 0-9)"
   if [ "${pct:-100}" -gt "$LEM_DISK_WARN_PCT" ]; then w+=("disk ${pct}% full (over $LEM_DISK_WARN_PCT%)"); fi

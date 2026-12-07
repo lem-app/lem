@@ -16,7 +16,9 @@ Three compose projects, `lem-e2e-<checkout id>-bundle-<run>-{world,cp,turn}`:
 - **turn**: `deploy/turn/compose.yaml` with [`turn.yaml`](turn.yaml), the same way;
 - **world** ([`world.yaml`](world.yaml)): `fakeaws` (`internal/deploytest/fakeaws`: the zone's
   authoritative DNS, every container's resolver, and a Route 53 API that decides every call by the
-  rendered IAM policy as IAM would), Let's Encrypt's `pebble`, the fake OIDC provider behind its own
+  rendered IAM policy as IAM would; it also serves `lemhost.test`, the frames' own domain, as a
+  zone the API never writes, its `_acme-challenge` a CNAME into `lem.test`:
+  [`docs/operations/frame-domain.md`](../../docs/operations/frame-domain.md)), Let's Encrypt's `pebble`, the fake OIDC provider behind its own
   TLS front, two machines (as `e2e/compose.yaml`'s) and the probe (`e2e/probe`, its `TestBundle*`
   tests and the baseline ones).
 
@@ -66,7 +68,10 @@ address over HTTP/2 with each host as :authority, as a coalescing browser sends 
 WebSockets held) sees no 429 or 503; slow
 headers cut after 10 s; the static paths' rate limit; the Route 53 key's policy (each condition,
 the source address, no zone listing); the CAA values `lem-acme-account` prints name the registered
-accounts with the right method; the self-check's warnings (`/healthz` 503 on the CP, the warning
+accounts with the right method, one change batch per zone; the frames' domain moved back to
+`u.lem.test` (same-site) and to `lemhost.test` again as the runbook does it, `lem-up` refusing a
+certificate that does not name the new suffix and each new certificate naming exactly the
+configured names (plant: lego renewing for the union of old and new); the self-check's warnings (`/healthz` 503 on the CP, the warning
 listener closed on the TURN host), and the same signal when the self-check cannot run at all
 (`lem-signal-failure`); the byte stop (899 GB up, 902 GB down, held across `lem-up`, tripped by a
 seeded count); renewal reloads nginx and coturn when, and only when, the certificate changed;

@@ -31,7 +31,8 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | Variable | Set to |
 |---|---|
 | `LEM_ROLE` | `cp` on the control-plane host, `turn` on the relay host |
-| `LEM_APP_HOST`, `LEM_ORIGIN_SUFFIX`, `LEM_TURN_HOST` | your three names |
+| `LEM_APP_HOST`, `LEM_ORIGIN_SUFFIX`, `LEM_TURN_HOST` | your three names. A suffix under the dashboard's domain (`u.example.org`) runs terminals and your own apps; sharing apps with other people needs a domain of its own ([`frame-domain.md`](frame-domain.md)) |
+| `LEM_ORIGIN_ACME_CNAME` | empty, or with the suffix on a domain of its own, the name in your dashboard's zone that `_acme-challenge.<suffix>` is a CNAME to ([`frame-domain.md`](frame-domain.md)) |
 | `LEM_ACME_EMAIL`, `LEM_ACME_SERVER` | your address; staging first, then `https://acme-v02.api.letsencrypt.org/directory`, and after that switch `sudo /opt/lem/deploy/bin/lem-renew --fresh` once (a plain renewal keeps the staging certificate, which is not due; a forced one sends it to production as the certificate to replace, which production refuses) |
 | `LEM_MAINTENANCE_CALENDAR` | your weekly reboot window, in your time zone |
 | `LEM_SIGNUP` | `allowlist` (you `allow` each person) or `open` (anyone your provider signs in) |

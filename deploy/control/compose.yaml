@@ -178,6 +178,11 @@ services:
       LEGO_ACCEPT_TOS: "true"
       LEGO_CERT_NAME: cp
       LEGO_DOMAINS: "${LEM_APP_HOST:?},*.${LEM_ORIGIN_SUFFIX:?}"
+      # The certificate names exactly LEGO_DOMAINS: when they change (the
+      # frames moved to another domain, or back), the next lem-renew issues
+      # one for the new names only. Without it lego 5 renews for the union
+      # of the old and the new names, and keeps a dropped name forever.
+      LEGO_FORCE_CERT_DOMAINS: "true"
       # A P-384 key (ADR-0006 §4.2, amended 2026-12-03). lego reads it at
       # each issuance; a key type change alone re-issues nothing until the
       # certificate is due, or `lem-renew --renew-force`.

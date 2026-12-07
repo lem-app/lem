@@ -107,6 +107,7 @@ The fork's browser runtime works as follows.
      (owned). Resource frames move to it from `*.u.lem.gg` after B-4, B-6 and B-8 pass in profile X
      (ADR-0006 §5.3), and before app sharing ships. Publications use a third domain,
      `lemhosted.app` ([ADR-0011](0011-publishing-apps.md) §7.1).
+     *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**.
    - Every value is configured. Nothing is derived from the first dot.
 6. **Assets and cleanup.**
    - No third-party script.
@@ -654,6 +655,9 @@ layout. A second registrable domain is the only fix.
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §7.4, §14 item 3):* decided: **`lemhost.app`**, already owned. The B-4,
 B-6 and B-8 measurement below still gates the move (ADR-0006 §5.3), and the move gates app sharing.
+*Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**. The harness automates B-4, B-6 (reload and browser restart) and B-8 where a browser can be
+put in the mode (Chromium with third-party cookies blocked, Firefox Strict) on Chromium, Firefox and
+WebKit (`e2e/tests/specs/frame-site.spec.ts`); iOS, private windows and Brave stay by hand.
 
 **Gains:**
 
@@ -718,6 +722,8 @@ each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox
 - Docker with dnsmasq and a local CA, egress blocked.
 - **Profile S** (default, as alpha): `app.lem.test` and `*.u.lem.test`.
 - **Profile X**: `*.lemuc.test`.
+- *Amended 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* profile X is the default, as
+  `*.lemhost.test`, on every lane; profile S runs on the `samesite` lane (`e2e/README.md`).
 - `evil.test` as the foreign site.
 - Playwright on Chromium, Firefox and WebKit; iOS by hand.
 

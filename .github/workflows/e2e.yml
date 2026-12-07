@@ -10,7 +10,9 @@
 # lanes in parallel (Chromium, Firefox, WebKit: machines enrolled through
 # the real dashboard, the Playwright suite; Chromium also removes a machine
 # and enrols it again; the protocol suite, e2e/probe; the relay allowance;
-# each lane's egress check last) and tears it all down. Every test must
+# the frames' site checks against a same-site control plane, the samesite
+# lane, where every other lane's frames are cross-site; each lane's egress
+# check last) and tears it all down. Every test must
 # pass; the skips are named in e2e/README.md, and e2e/known-failing.txt is
 # empty.
 #
