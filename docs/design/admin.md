@@ -142,8 +142,8 @@ Numbers right-aligned with tabular figures (`tabular-nums`).
   operator's decision of 2026-12-06). `⧉` copies the full id (§4.3). Activating a row opens
   the User page.
 - **Search by user id**: a prefix of the id (in the URL). **Search by email**: a part of an
-  address, case-insensitive, held in the page and never put in the address bar; it narrows the
-  list. It is how a support request ("I am user@…, I'm stuck") becomes a user id. A search by
+  address (at most 320 bytes, no space, control or bidirectional character), case-insensitive,
+  held in the page and never put in the address bar; it narrows the list. It is how a support request ("I am user@…, I'm stuck") becomes a user id. A search by
   email is audited as its own view (§7), without the address.
 - Sort by Created (default, newest first), Last seen, Relay (this month) or Email. Filter by
   status.
@@ -187,9 +187,12 @@ machines), the latest release marked "latest"; activating a bar filters the tabl
 table: machine id, name (the alias its owner gave it), owner (user id and email), status
 (`Active`, `Removed`), online (a dot and the word), engine version (with a `Behind` outline badge),
 enrolled, last seen. Filters: status, online, version; search by machine id prefix (in the URL),
-owner user id (in the URL), or a part of the name or of the owner's email, case-insensitive, held
-in the page and never put in the address bar (audited as its own view, without the text, §7). Sort
-by Enrolled (default), Last seen, Engine, Name or Owner (by email).
+owner user id (in the URL), or a part of the name or of the owner's email (at most 320 bytes;
+spaces allowed, as names have them; no control, bidirectional or other invisible character),
+case-insensitive, held in the page and never put in the address bar (audited as its own view,
+without the text, §7). Sort by Enrolled (default), Last seen, Engine, Name or Owner (by email).
+A name may predate today's label rules, so every page shows a machine's name, now or at an event,
+with each character the display-text rule refuses as U+FFFD, as a report's text is shown (§3.7a).
 
 ### 3.5 Machine `/admin/machines/:id`
 
@@ -220,7 +223,9 @@ then three sections:
   linked, with that user's email) or "Not signed in yet" (an invited person who never came: the
   "stuck" signal), added. An email entry's own address is hidden; `Show email` reveals it in that
   row (one audited read per entry, §7): an invited person is not a user, so their address is never
-  in a list. The command to remove an entry is shown for copying.
+  in a list. A bound row offers it too: the address the entry was made for may differ from the
+  user's email now (a provider's address for a user can change after binding), and the row shows
+  the user's. The command to remove an entry is shown for copying.
 - **Refused sign-ups** (the newest 50 of the 1,000 the control plane keeps): time and network.
   Counts for 24 hours and 7 days. The text says where the identity to `allow` is: "The provider
   and subject of each refusal are in lem-control's log (`docker compose logs control`), never in
@@ -349,9 +354,9 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 |---|---|
 | `service` | `service` (origin, version, commit, started, sign-up mode): the shell's banner on every page; no account data, not audited |
 | `overview?window=24h\|7d\|30d` | `attention[]` (`level`, `code`, `count`, `link`), `users`, `machines`, `live`, `relay`, `enrollments`, `signups`, `daily[]` (30 days of `new_users`, `sign_ins`, `machines_enrolled`), `service` |
-| `users?q=&email=&status=&sort=created\|last_seen\|relay\|email&order=&offset=&limit=` (`email`: a part of an address) | `items[]` (`id`, `email`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
+| `users?q=&email=&status=&sort=created\|last_seen\|relay\|email&order=&offset=&limit=` (`email`: a part of an address, at most 320 bytes) | `items[]` (`id`, `email`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
 | `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (12 months), `workspace`, `events[]` (50) |
-| `machines?q=&owner=&search=&status=&online=&version=&sort=enrolled\|last_seen\|version\|name\|owner&order=&offset=&limit=` (`search`: a part of the name or of the owner's email) | `items[]` (`id`, `name`, `owner_user_id`, `owner_email`, `status`, `online`, `engine_version`, `behind`, `key_version`, `enrolled_ms`, `last_seen_ms`, `revoked_ms`), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
+| `machines?q=&owner=&search=&status=&online=&version=&sort=enrolled\|last_seen\|version\|name\|owner&order=&offset=&limit=` (`search`: a part of the name or of the owner's email, at most 320 bytes, spaces allowed) | `items[]` (`id`, `name`, `owner_user_id`, `owner_email`, `status`, `online`, `engine_version`, `behind`, `key_version`, `enrolled_ms`, `last_seen_ms`, `revoked_ms`), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
 | `machines/{id}` | `machine` (with `name`, `owner_email`, `fingerprint`), `keys[]`, `enrollment`, `inventory` (counts only), `live`, `events[]` (50) |
 | `enrollments?status=&id=&offset=&limit=` | `items[]` (with `approver_email`, `machine_name`, `replaces_machine_name`; no hostname, no address, no code), `total`, `retention_s` |
 | `signups` | `mode`, `providers[]`, `entries[]` (with the bound user's `user_email`; never the entry's own email), `refused` (`recent[]` 50, `in_24h`, `in_7d`, `kept_max`), `without_entry[]` (with `user_email`) |

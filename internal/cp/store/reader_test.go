@@ -19,6 +19,7 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,7 +183,7 @@ func TestReaderQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.User.Email != seed.Emails[0] || len(d.Sessions) != 2 || len(d.Machines) != 2 || d.Workspace == nil || d.Workspace.Revision != 7 ||
+	if d.User.Email != seed.Emails[0] || len(d.Sessions) != 2 || len(d.Machines) != 1 || d.Workspace == nil || d.Workspace.Revision != 7 ||
 		len(d.Entries) != 1 || len(d.Relay) != 2 || len(d.Events) == 0 || d.User.Plan != "free" || len(d.Overrides) != 2 ||
 		d.Overrides[1].Key != "relay" || d.Overrides[1].Note != seed.OverrideNote {
 		t.Errorf("user detail %+v", d)
@@ -244,7 +245,7 @@ func TestReaderQueries(t *testing.T) {
 		}
 	}
 	byUser, _ := r.Audit(ctx, adminview.AuditQuery{Limit: 100, UserID: seed.Users[1]})
-	if len(byUser) != 3 {
+	if len(byUser) != 4 {
 		t.Errorf("events of user 1: %d", len(byUser))
 	}
 	sec, _ := r.Audit(ctx, adminview.AuditQuery{Limit: 100, Types: []string{"machine.auth_failed", "signup.refused"}})
@@ -295,8 +296,8 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 			t.Errorf("machine %s: name %q owner email %q", m.ID, m.Name, m.OwnerEmail)
 		}
 	}
-	for search, want := range map[string]int{"seed-alias-1": 1, "alias": 2, "person-0@": 2, "lem.test": 2, "person-1": 0,
-		"seed%": 0, "seed_alias": 0, "nobody": 0} {
+	for search, want := range map[string]int{"seed-alias-1": 1, "alias": 2, "person-0@": 1, "lem.test": 2, "person-1": 1,
+		"seed-person": 2, "seed%": 0, "seed_alias": 0, "nobody": 0} {
 		got, total, err := r.Machines(ctx, adminview.MachineQuery{Search: search, Limit: 50})
 		if err != nil || total != want || len(got) != want {
 			t.Errorf("machines searched for %q: %d (%d rows), want %d (%v)", search, total, len(got), want, err)
@@ -311,19 +312,48 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 		t.Errorf("a case-insensitive name search: %+v", got)
 	}
 	name[seed.Machines[0]] = "Studio-BOX"
+	// Each sort to an order no other gives: by enrollment Machines[0]
+	// first, by name (Studio-BOX) Machines[1] first, by owner Machines[1]
+	// first once the owners are swapped. Users by email: Users[0], [1],
+	// [2]; by creation Users[1] is the oldest.
+	if _, err := db.SQL().Exec(`UPDATE machines SET owner_user_id = CASE id WHEN ?1 THEN ?2 ELSE ?3 END`, seed.Machines[0],
+		seed.Users[1], seed.Users[0]); err != nil {
+		t.Fatal(err)
+	}
+	m0, m1 := seed.Machines[0], seed.Machines[1]
 	for _, c := range []struct {
-		sort  string
-		desc  bool
-		first string
-	}{{"name", false, seed.Machines[1]}, {"name", true, seed.Machines[0]}, {"owner", false, seed.Machines[0]}} {
+		sort string
+		desc bool
+		want []string
+	}{{"enrolled", false, []string{m0, m1}}, {"name", false, []string{m1, m0}}, {"name", true, []string{m0, m1}},
+		{"owner", false, []string{m1, m0}}, {"owner", true, []string{m0, m1}}} {
 		got, _, err := r.Machines(ctx, adminview.MachineQuery{Sort: c.sort, Desc: c.desc, Limit: 50})
-		if err != nil || len(got) != 2 || got[0].ID != c.first {
-			t.Errorf("machines by %s (desc %v): %+v %v", c.sort, c.desc, got, err)
+		var ids []string
+		for _, m := range got {
+			ids = append(ids, m.ID)
+		}
+		if err != nil || !slices.Equal(ids, c.want) {
+			t.Errorf("machines by %s (desc %v): %v, want %v (%v)", c.sort, c.desc, ids, c.want, err)
 		}
 	}
-	users, _, err := r.Users(ctx, adminview.UserQuery{Sort: "email", Desc: true, Limit: 50, Now: now})
-	if err != nil || len(users) != 3 || users[0].ID != seed.Users[2] || users[2].ID != seed.Users[0] {
-		t.Errorf("users by email: %+v %v", users, err)
+	if _, err := db.SQL().Exec(`UPDATE machines SET owner_user_id = CASE id WHEN ?1 THEN ?2 ELSE ?3 END`, seed.Machines[0],
+		seed.Users[0], seed.Users[1]); err != nil {
+		t.Fatal(err)
+	}
+	u0, u1, u2 := seed.Users[0], seed.Users[1], seed.Users[2]
+	for _, c := range []struct {
+		sort string
+		desc bool
+		want []string
+	}{{"created", false, []string{u1, u0, u2}}, {"email", false, []string{u0, u1, u2}}, {"email", true, []string{u2, u1, u0}}} {
+		users, _, err := r.Users(ctx, adminview.UserQuery{Sort: c.sort, Desc: c.desc, Limit: 50, Now: now})
+		var ids []string
+		for _, u := range users {
+			ids = append(ids, u.ID)
+		}
+		if err != nil || !slices.Equal(ids, c.want) {
+			t.Errorf("users by %s (desc %v): %v, want %v (%v)", c.sort, c.desc, ids, c.want, err)
+		}
 	}
 
 	md, err := r.Machine(ctx, seed.Machines[0], now)
@@ -363,6 +393,15 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 		if e.ID == seed.Entries[3] && (e.UserID != "" || e.UserEmail != "") {
 			t.Errorf("the invitation never bound carries a user: %+v", e)
 		}
+	}
+	// A bound entry whose own address is not its user's email now: the row
+	// reads the user's.
+	if i := slices.IndexFunc(s.Entries, func(e adminview.AllowEntry) bool { return e.ID == seed.Entries[1] }); i < 0 ||
+		s.Entries[i].UserEmail != seed.Emails[1] {
+		t.Errorf("the entry bound to Users[1]: %+v", s.Entries)
+	}
+	if e, _ := r.EntryEmail(ctx, seed.Entries[1]); e != seed.OldEntryEmail || e == seed.Emails[1] {
+		t.Errorf("the entry's own address %q", e)
 	}
 	if _, err := db.SQL().Exec(`DELETE FROM allowlist WHERE id = ?`, seed.Entries[1]); err != nil {
 		t.Fatal(err)
@@ -409,6 +448,13 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 	byMachine, _ := r.Audit(ctx, adminview.AuditQuery{Limit: 100, MachineID: seed.Machines[0], Types: []string{"machine.enrolled"}})
 	if len(byMachine) != 1 || byMachine[0].MachineName != "Studio-BOX" || byMachine[0].Alias != seed.Aliases[0] {
 		t.Errorf("the machine's events filtered: %+v", byMachine)
+	}
+	// The store reads a machine's names at an event as they were (the
+	// handler blanks them in the log): its name now, at the rename, before.
+	renamed, _ := r.Audit(ctx, adminview.AuditQuery{Limit: 100, MachineID: seed.Machines[0], Types: []string{"machine.renamed"}})
+	if len(renamed) != 1 || renamed[0].MachineName != "Studio-BOX" || renamed[0].Alias != seed.Aliases[0] ||
+		renamed[0].PreviousAlias != seed.OldName {
+		t.Errorf("the rename: %+v", renamed)
 	}
 	ud, err := r.User(ctx, seed.Users[0], now)
 	if err != nil {

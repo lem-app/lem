@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/cp/adminview"
 	"github.com/lem-app/lem/internal/cp/audit"
@@ -329,12 +330,31 @@ func ms(t time.Time) adminview.Ms { return t.UnixMilli() }
 var (
 	idRE    = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
 	monthRE = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
-	// partRE is what a list's text search takes (the Users list's email,
-	// the Machines list's name or owner's email): a part of an address or a
-	// name, printable and without spaces.
-	partRE = regexp.MustCompile(`^[^\s\p{Cc}\p{Cf}]{1,320}$`)
-	verRE  = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
+	// searchRE refuses a control or format character in a search.
+	searchRE = regexp.MustCompile(`^[^\p{Cc}\p{Cf}]+$`)
+	verRE     = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
 )
+
+// maxSearch bounds a list's search text, in bytes: an address's longest.
+const maxSearch = 320
+
+// searchable reports whether s is what a list's text search takes: 1 to
+// maxSearch bytes of valid UTF-8, with no control or format character, no
+// character the display-text rule refuses (wire.ForbiddenText: bidirectional
+// controls, separators, invisibles) and no white space but, if spaces (the
+// Machines list's search: names have them), U+0020. The Users list's email
+// search takes no space: an address has none.
+func searchable(s string, spaces bool) bool {
+	if s == "" || len(s) > maxSearch || !utf8.ValidString(s) || !searchRE.MatchString(s) {
+		return false
+	}
+	for _, r := range s {
+		if wire.ForbiddenText(r) || unicode.IsSpace(r) && (r != ' ' || !spaces) {
+			return false
+		}
+	}
+	return true
+}
 
 // behind reports an engine version strictly older than latest, both
 // release versions (web/dashboard/src/lib/engine-version.ts's rule).
@@ -379,19 +399,24 @@ func network(addr string) string {
 }
 
 // networks shows each event's address as its network: no page shows a
-// person's address (docs/design/admin.md §8).
+// person's address (docs/design/admin.md §8). And it shows the machine's
+// names, now and at the event, as names are shown (shownName).
 func networks(es []adminview.AuditEvent) []adminview.AuditEvent {
 	for i := range es {
 		es[i].Client = network(es[i].Client)
+		es[i].MachineName = shownName(es[i].MachineName)
+		es[i].Alias, es[i].PreviousAlias = shownName(es[i].Alias), shownName(es[i].PreviousAlias)
 	}
 	return es
 }
 
 // networkOf shows an enrollment's start as its network: the store keeps
-// the rate limit's key there, which may be the address itself.
+// the rate limit's key there, which may be the address itself. And it
+// shows its machines' names as names are shown (shownName).
 func networkOf(e *adminview.EnrollmentRow) *adminview.EnrollmentRow {
 	if e != nil {
 		e.Network = network(e.Network)
+		e.MachineName, e.ReplacesMachineName = shownName(e.MachineName), shownName(e.ReplacesMachineName)
 	}
 	return e
 }
@@ -698,7 +723,7 @@ func (h *Handler) users(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	if e := q.Get("email"); e != "" {
-		if !partRE.MatchString(e) {
+		if !searchable(e, false) {
 			return nil, errBadRequest
 		}
 		uq.Email = store.NormalEmail(e)
@@ -754,6 +779,7 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	for i := range d.Machines {
 		m := &d.Machines[i]
+		m.Alias = shownName(m.Alias)
 		m.Online = m.Status == "active" && online[m.ID]
 		m.Behind = m.Status == "active" && behind(m.EngineVersion, h.o.LatestEngineVersion)
 	}
@@ -803,7 +829,7 @@ func (h *Handler) machines(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, errBadRequest
 	}
 	if s := r.URL.Query().Get("search"); s != "" {
-		if !partRE.MatchString(s) {
+		if !searchable(s, true) {
 			return nil, errBadRequest
 		}
 		mq.Search = store.NormalEmail(s)
@@ -844,6 +870,7 @@ func (h *Handler) machines(_ http.ResponseWriter, r *http.Request) (any, error) 
 	}
 	for i := range items {
 		m := &items[i]
+		m.Name = shownName(m.Name)
 		m.Online = m.Status == "active" && online[m.ID]
 		m.Behind = m.Status == "active" && behind(m.EngineVersion, h.o.LatestEngineVersion)
 	}
@@ -869,6 +896,7 @@ func (h *Handler) machine(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	m := &d.Machine
+	m.Name = shownName(m.Name)
 	online := m.Status == "active"
 	if online {
 		online = false
@@ -1140,8 +1168,7 @@ func (h *Handler) audit(_ http.ResponseWriter, r *http.Request) (any, error) {
 	// The log is a list: an address as its network; the machine's name now
 	// (machine_name), not its names at the event (those on the user's and
 	// machine's pages).
-	for i := range items {
-		items[i].Client = network(items[i].Client)
+	for i := range networks(items) {
 		items[i].Alias, items[i].PreviousAlias = "", ""
 	}
 	var next *int64
@@ -1313,9 +1340,18 @@ func (h *Handler) reportText(_ http.ResponseWriter, r *http.Request) (any, error
 // (controls, bidirectional controls, line and paragraph separators,
 // invisible characters, tags, noncharacters; wire.ForbiddenText) but
 // newline and tab, each shown as U+FFFD, as is invalid UTF-8.
-func printable(s string) string {
+func printable(s string) string { return replaced(s, "\n\t") }
+
+// shownName is a machine's name as a page shows it, now or at an event: a
+// stored name may predate today's label grammar (audit.go), so it is made
+// printable as a report's text is, a newline and a tab replaced too.
+func shownName(s string) string { return replaced(s, "") }
+
+// replaced is s with each character the display-text rule refuses but
+// those in keep, and invalid UTF-8, as U+FFFD.
+func replaced(s, keep string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && wire.ForbiddenText(r) {
+		if wire.ForbiddenText(r) && !strings.ContainsRune(keep, r) {
 			return unicode.ReplacementChar
 		}
 		return r

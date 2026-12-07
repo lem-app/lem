@@ -228,8 +228,29 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   await loaded(page);
   await expect(page.locator('table tbody').getByText(m0.owner_email).first()).toBeVisible();
   if (m0.name !== '') await expect(page.locator('table tbody').getByText(m0.name).first()).toBeVisible();
-  await page.getByLabel('Search by name or owner email').fill(m0.owner_email.toUpperCase());
+  const search = page.getByLabel('Search by name or owner email');
+  // The list's request with this search, as the page sends it after its
+  // debounce.
+  const searched = (q: string) =>
+    page.waitForResponse((r) => {
+      const u = new URL(r.url());
+      return u.pathname === '/admin/api/v1/machines' && u.searchParams.get('search') === q;
+    });
+  // A search that matches nothing empties the list: the search ran, and the
+  // checks below cannot pass on the unfiltered list.
+  const none = `no-such-machine-${Date.now()}`;
+  let done = searched(none);
+  await search.fill(none);
+  expect((await done).status(), 'the search that matches nothing').toBe(200);
+  await expect(page.locator('table tbody').getByText(m0.owner_email)).toHaveCount(0);
+  const q = m0.owner_email.toUpperCase();
+  done = searched(q);
+  await search.fill(q);
+  const found = (await (await done).json()) as Paged<{ id: string; owner_email: string }>;
+  expect(found.items.length, 'the search by the owner email finds their machines').toBeGreaterThan(0);
+  expect(found.items.filter((m) => m.owner_email !== m0.owner_email)).toEqual([]);
   await expect(page.locator('table tbody tr').first()).toContainText(m0.owner_email);
+  await expect(page.locator('table tbody tr')).toHaveCount(found.items.length);
   await expect(page.locator('table tbody tr').filter({ hasNotText: m0.owner_email })).toHaveCount(0);
   expect(page.url(), `${SECURE} an email searched for is in the URL`).not.toContain(m0.owner_email.split('@')[0]!);
   expect(page.url()).not.toContain('%40');
