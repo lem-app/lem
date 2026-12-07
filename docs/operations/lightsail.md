@@ -449,6 +449,8 @@ for h in "$CP_IP" "$TURN_IP"; do
   # jq -e: anything but a JSON batch (an error message, nothing at all) stops here
   echo "$batch" | jq -e '.Changes | length > 0' >/dev/null || { echo "not a change batch from $h: $batch"; break; }
   echo "$batch" | jq .   # CP: app.lem.gg. (issue x2) and u.lem.gg. (issue x2, issuewild x2); TURN: turn.lem.gg. (issue x2)
+  # (frames on a domain of their own, LEM_ORIGIN_ACME_CNAME set: the CP's batch is app.lem.gg.'s only,
+  #  and --route53-batch-origin prints the frames' for their zone: frame-domain.md)
   aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch "$batch"
 done
 dig +short CAA app.lem.gg; dig +short CAA u.lem.gg; dig +short CAA turn.lem.gg

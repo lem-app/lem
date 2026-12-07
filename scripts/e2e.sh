@@ -18,7 +18,7 @@
 # The end-to-end harness, start to finish (see e2e/README.md).
 #
 # A full run builds every image from this checkout once (the only step with
-# network access), then runs four lanes at once, each on its own topology
+# network access), then runs six lanes at once, each on its own topology
 # (its own project name and free /24, so lanes and checkouts never meet):
 #   chromium: enroll, browsers (Chromium), revoke, egress
 #   firefox:  enroll, browsers (Firefox), egress
@@ -27,6 +27,13 @@
 #   allowance: the relay allowance's suite (TestRelayAllowance*) against a
 #             control plane with a 50 MB allowance
 #             (E2E_CONTROL_CONFIG=control-allowance.json), egress
+#   samesite: enroll, browsers (frame-site, hostile and signout on
+#             Chromium), the protocol suite, egress, against a control plane
+#             whose frames are same-site with the dashboard
+#             (control-samesite.json, u.lem.test: production's layout until
+#             the frames' move, and the self-host minimum)
+# Every other lane's frames are under lemhost.test, another registrable
+# domain than the dashboard's app.lem.test (ADR-0013 §7.1).
 # E2E_LANES picks lanes ("chromium probe", say).
 #
 # One lane, or a single topology with E2E_PHASES / E2E_PROJECTS set:
@@ -51,7 +58,9 @@
 # phase only; extra script arguments go to the probe phase's test binary:
 #   E2E_PHASES="enroll probe" scripts/e2e.sh -test.run 'TestTerminals'
 # E2E_CONTROL_CONFIG=control-ttl1m.json runs the control plane with 1-minute
-# TURN credentials (the TURN expiry measurement).
+# TURN credentials (the TURN expiry measurement). E2E_SUFFIX names the
+# frames' suffix the suites expect (lemhost.test by default; u.lem.test with
+# control-samesite.json).
 # E2E_FULL=1 is the full run (e2e.yml on pushes to the trunk): O-18's
 # 10-minute stream and 100 MB through the relay, where the default (pull
 # requests, local runs) streams 90 s and relays 10 MB. Same assertions either
@@ -90,7 +99,7 @@ OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}"
 RUNNER="$E2E_PROJECT-run"
 PHASES="${E2E_PHASES:-enroll browsers probe revoke egress}"
 PROJECTS="${E2E_PROJECTS:-chromium firefox webkit}"
-LANES="${E2E_LANES:-chromium firefox webkit probe allowance}"
+LANES="${E2E_LANES:-chromium firefox webkit probe allowance samesite}"
 started=$SECONDS
 
 say() { printf '==> %s\n' "$*"; }
@@ -280,18 +289,23 @@ run_lanes() {
       chromium) phases="enroll browsers revoke egress" ;;
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
+      samesite) phases="enroll browsers probe egress" ;;
       *) echo "e2e: unknown lane $l" >&2; return 1 ;;
     esac
     # The allowance lane: its own control configuration and probe tests.
-    local cfg="${E2E_CONTROL_CONFIG:-}" run=""
+    # The samesite lane: frames under u.lem.test, same-site with the
+    # dashboard (the self-host minimum); every other lane's are under
+    # lemhost.test, another registrable domain (ADR-0013 §7.1).
+    local cfg="${E2E_CONTROL_CONFIG:-}" run="" suffix="${E2E_SUFFIX:-}"
     if [ "$l" = allowance ]; then cfg=control-allowance.json run='^TestRelayAllowance'; fi
+    if [ "$l" = samesite ]; then cfg=control-samesite.json suffix=u.lem.test; fi
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")
     lan="$(pick_subnet "${nets[@]}")"
     nets+=("$lan")
     say "lane $l: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
     E2E_LANE="$l" E2E_PROJECT="$E2E_PROJECT-$l" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$l" \
-      E2E_PHASES="$phases" E2E_PROJECTS="$l" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" \
+      E2E_PHASES="$phases" E2E_PROJECTS="$l" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" E2E_SUFFIX="$suffix" \
       bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$l.log" 2>&1 &
     pids+=("$!")
     names+=("$l")

@@ -116,6 +116,18 @@ warnings() {
     w+=("no certificate")
   elif ! openssl x509 -noout -checkend $((LEM_CERT_WARN_DAYS * 86400)) >/dev/null <<<"$pem"; then
     w+=("certificate expires within $LEM_CERT_WARN_DAYS days ($(openssl x509 -noout -enddate <<<"$pem"))")
+  elif ! miss="$(lem_cert_missing "$pem")"; then
+    w+=("the certificate $miss (run lem-renew)")
+  fi
+  # lem.env's names against those nginx serves: they differ from an edit of
+  # lem.env until lem-up (the frames' move or its rollback, half done).
+  if [ "$LEM_ROLE" = cp ] && lem_running nginx; then
+    local sh ss
+    sh="$(lem_nginx_env LEM_APP_HOST || true)"
+    ss="$(lem_nginx_env LEM_ORIGIN_SUFFIX || true)"
+    if [ "$sh" != "$LEM_APP_HOST" ] || [ "$ss" != "$LEM_ORIGIN_SUFFIX" ]; then
+      w+=("nginx serves ${sh:-?} and *.${ss:-?}, lem.env names $LEM_APP_HOST and *.$LEM_ORIGIN_SUFFIX: finish with lem-renew --move and lem-up, or put the previous lem.env back (frame-domain.md)")
+    fi
   fi
   pct="$(df --output=pcent "${LEM_DISK_PATH:-/}" | tail -1 | tr -dc 0-9)"
   if [ "${pct:-100}" -gt "$LEM_DISK_WARN_PCT" ]; then w+=("disk ${pct}% full (over $LEM_DISK_WARN_PCT%)"); fi

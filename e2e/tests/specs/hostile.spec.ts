@@ -22,7 +22,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
-  D, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
+  D, SUFFIX, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
   signIn, storageOf, expectProbeSees, typeIn, type Res,
 } from '../lib/lem.ts';
 
@@ -95,7 +95,7 @@ test('ADR-0001 #5: app script cannot poison routing so that apps share an origin
   });
   await open(page, w.a2);
   await contentFrame(page, w.a2);
-  expect(page.frames().map((f) => new URL(f.url()).origin).filter((o) => o.endsWith('.u.lem.test')).every((o) => origins.includes(o)), SECURE).toBe(true);
+  expect(page.frames().map((f) => new URL(f.url()).origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o)), SECURE).toBe(true);
 });
 
 test('ADR-0001 #5, O-04: dashboard messages forged by app content or another app change nothing', async ({ page }) => {

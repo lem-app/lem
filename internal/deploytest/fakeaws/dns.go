@@ -30,9 +30,15 @@ import (
 // DNS is the zone's authoritative server, and the only resolver of the
 // bundle test's world: no upstream, so a name outside the zone does not
 // exist. It answers A (static records and wildcards), TXT (the record sets
-// the API wrote), SOA and NS at the apex, whose one name server is itself.
+// the API wrote), CNAME (static records; a query of another type gets the
+// target's records after the CNAME, as a resolver answers), SOA and NS at
+// the apex, whose one name server is itself.
 type DNS struct {
-	Zone   *Zone
+	Zone *Zone
+	// Static: other zones it serves the same way, which the API does not
+	// write (a domain whose DNS is elsewhere: the frames' own, ADR-0013
+	// §7.1, its _acme-challenge a CNAME into Zone).
+	Static []*Zone
 	SelfIP string // the address of ns.<apex>
 	// Views: for a query from one client address, other A records (the
 	// bundle test: pebble validates HTTP-01 at the address that stands in
@@ -95,10 +101,10 @@ func (d *DNS) hdr(name string, t dnsmessage.Type, ttl uint32) dnsmessage.Resourc
 	return dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(name + "."), Type: t, Class: dnsmessage.ClassINET, TTL: ttl}
 }
 
-func (d *DNS) soa() rr {
+func (d *DNS) soa(z *Zone) rr {
 	return func(b *dnsmessage.Builder) error {
-		return b.SOAResource(d.hdr(d.Zone.Apex, dnsmessage.TypeSOA, 60), dnsmessage.SOAResource{
-			NS: dnsmessage.MustNewName("ns." + d.Zone.Apex + "."), MBox: dnsmessage.MustNewName("hostmaster." + d.Zone.Apex + "."),
+		return b.SOAResource(d.hdr(z.Apex, dnsmessage.TypeSOA, 60), dnsmessage.SOAResource{
+			NS: dnsmessage.MustNewName("ns." + z.Apex + "."), MBox: dnsmessage.MustNewName("hostmaster." + z.Apex + "."),
 			Serial: uint32(time.Now().Unix()), Refresh: 60, Retry: 60, Expire: 600, MinTTL: 5,
 		})
 	}
@@ -114,10 +120,33 @@ func (d *DNS) a(name, ip string) rr {
 	}
 }
 
+// ZoneOf is the served zone name is in (the closest apex), or nil.
+func (d *DNS) ZoneOf(name string) *Zone {
+	var best *Zone
+	for _, z := range append([]*Zone{d.Zone}, d.Static...) {
+		if z.InZone(name) && (best == nil || len(z.Apex) > len(best.Apex)) {
+			best = z
+		}
+	}
+	return best
+}
+
 func (d *DNS) resolve(name string, t dnsmessage.Type, client string) (dnsmessage.RCode, []rr, []rr, []rr) {
-	z := d.Zone
-	if !z.InZone(name) {
+	z := d.ZoneOf(name)
+	if z == nil {
 		return dnsmessage.RCodeRefused, nil, nil, nil
+	}
+	if target := z.CNAME(name); target != "" {
+		cname := func(b *dnsmessage.Builder) error {
+			return b.CNAMEResource(d.hdr(name, dnsmessage.TypeCNAME, 5), dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(target + ".")})
+		}
+		if t == dnsmessage.TypeCNAME || d.ZoneOf(target) == nil || d.ZoneOf(target).CNAME(target) != "" {
+			// The alias alone: asked for, or its target outside what this
+			// server serves, or a chain (none in the world: one step only).
+			return dnsmessage.RCodeSuccess, []rr{cname}, nil, nil
+		}
+		rcode, answers, authority, extra := d.resolve(target, t, client)
+		return rcode, append([]rr{cname}, answers...), authority, extra
 	}
 	ns := "ns." + z.Apex
 	ip := z.A(name)
@@ -142,15 +171,15 @@ func (d *DNS) resolve(name string, t dnsmessage.Type, client string) (dnsmessage
 		}
 		return dnsmessage.RCodeSuccess, out, nil, nil
 	case t == dnsmessage.TypeSOA && name == z.Apex:
-		return dnsmessage.RCodeSuccess, []rr{d.soa()}, nil, nil
+		return dnsmessage.RCodeSuccess, []rr{d.soa(z)}, nil, nil
 	case t == dnsmessage.TypeNS && name == z.Apex:
 		return dnsmessage.RCodeSuccess, []rr{func(b *dnsmessage.Builder) error {
 			return b.NSResource(d.hdr(z.Apex, dnsmessage.TypeNS, 60), dnsmessage.NSResource{NS: dnsmessage.MustNewName(ns + ".")})
 		}}, nil, []rr{d.a(ns, d.SelfIP)}
 	case exists:
-		return dnsmessage.RCodeSuccess, nil, []rr{d.soa()}, nil
+		return dnsmessage.RCodeSuccess, nil, []rr{d.soa(z)}, nil
 	default:
-		return dnsmessage.RCodeNameError, nil, []rr{d.soa()}, nil
+		return dnsmessage.RCodeNameError, nil, []rr{d.soa(z)}, nil
 	}
 }
 

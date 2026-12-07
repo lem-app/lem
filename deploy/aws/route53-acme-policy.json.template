@@ -10,7 +10,7 @@
         "ForAllValues:StringEquals": {
           "route53:ChangeResourceRecordSetsNormalizedRecordNames": [
             "_acme-challenge.@LEM_APP_HOST@",
-            "_acme-challenge.@LEM_ORIGIN_SUFFIX@"
+            "@LEM_ORIGIN_ACME_RECORD@"
           ],
           "route53:ChangeResourceRecordSetsRecordTypes": ["TXT"],
           "route53:ChangeResourceRecordSetsActions": ["UPSERT", "DELETE"]

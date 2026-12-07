@@ -5,7 +5,7 @@ real control plane and engines, built from this checkout, on a self-contained
 Docker network, with machines enrolled through the real flow.
 
 ```bash
-scripts/e2e.sh                                          # everything (five lanes, short run); non-zero on any failure
+scripts/e2e.sh                                          # everything (six lanes, short run); non-zero on any failure
 E2E_FULL=1 scripts/e2e.sh                               # the full run, as on pushes to the trunk
 E2E_LANES="chromium probe" scripts/e2e.sh               # some lanes
 E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # one topology: some phases, one browser
@@ -52,6 +52,18 @@ and never deleted by the scripts; remove it when you no longer need it.
 | `webkit` | `enroll`, `browsers` (WebKit), `egress` |
 | `probe` | `probe` (it enrols the machines itself, through the API), `egress` |
 | `allowance` | `probe` (the relay allowance's suite, `TestRelayAllowance*`, against a 50 MB allowance), `egress` |
+| `samesite` | `enroll`, `browsers` (`frame-site`, `hostile` and `signout` on Chromium, project `samesite`), `probe` (the whole protocol suite), `egress`, against a control plane whose frames are same-site with the dashboard ([`control-samesite.json`](config/control-samesite.json): `*.u.lem.test`, production's layout until the frames' move and the self-host minimum) |
+
+**The frames' site.** Every lane but `samesite` runs the resource frames on
+`*.lemhost.test`, another registrable domain than the dashboard's
+`app.lem.test`, as the hosted service runs them on `*.lemhost.app` beside
+`app.lem.gg` (ADR-0013 §7.1): the cross-site layout is the default
+(ADR-0003's profile X). The `samesite` lane keeps the same-site layout
+(profile S, `*.u.lem.test`) in the gate: terminals and the owner's own apps,
+storage and framing (`hostile`), sign-out clearing (`signout`) and the
+protocol suite, whose `TestSignIn` checks there that `app_sharing` stays off.
+The suites read the lane's suffix from `LEM_E2E_SUFFIX` (`E2E_SUFFIX` to
+`scripts/e2e.sh`).
 
 **Teardown.** Each topology is torn down by its project's compose label
 (compose's own `down` by project name, then whatever still carries the
@@ -101,12 +113,12 @@ run's /24.
 
 | Service | What | Address |
 |---|---|---|
-| `certs` | one-shot: a throwaway CA and one leaf for `app.lem.test`, `*.u.lem.test`, `idp.lem.test`, `github.lem.test`, `evil.test`, `turn.test`. The CA key is deleted once the leaf is signed | no network |
-| `dns` | dnsmasq, no upstream; `*.lem.test` → `edge`, `evil.test`, `turn.test`; logs every query | .2 |
+| `certs` | one-shot: a throwaway CA and one leaf for `app.lem.test`, `*.lemhost.test`, `*.u.lem.test`, `idp.lem.test`, `github.lem.test`, `evil.test`, `turn.test`. The CA key is deleted once the leaf is signed | no network |
+| `dns` | dnsmasq, no upstream; `*.lem.test` and `*.lemhost.test` → `edge`, `evil.test`, `turn.test`; logs every query | .2 |
 | `dns-engine` | the same for the machines, but `*.lem.test` → `edge-engine` | .3 |
 | `edge` | nginx: TLS for the dashboard origin, the resource origins and the fake issuer; serves the hostile `evil.test` | .10 |
 | `edge-engine` | the same nginx, the engines' only way to the control plane, so their control channel can be cut alone | .9 |
-| `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.u.lem.test`, SQLite, the fake issuer, `stun:` and `turn:` on UDP 3478 and `turns:` on TCP 443 (coturn REST credentials for the last two), as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min); sharing on, with the free plan's limits written out except `guest_connections`, 5 where the free plan has 8 (`TestSharing` reaches it with three grantees, each limited to 2), and an abuse contact | .11 |
+| `control` | `cmd/lem-control` with [`config/control.json`](config/control.json): `https://app.lem.test`, resource origins `*.lemhost.test` (cross-site; the samesite lane's [`control-samesite.json`](config/control-samesite.json): `*.u.lem.test`), SQLite, the fake issuer, `stun:` and `turn:` on UDP 3478 and `turns:` on TCP 443 (coturn REST credentials for the last two), as production lists them (TTL 10 min; [`control-ttl1m.json`](config/control-ttl1m.json): 1 min); sharing on, with the free plan's limits written out except `guest_connections`, 5 where the free plan has 8 (`TestSharing` reaches it with three grantees, each limited to 2), and an abuse contact | .11 |
 | `coturn` | coturn as [`deploy/pins.env`](../deploy/pins.env) pins it (4.19.2), from the shipped template [`deploy/coturn/turnserver.conf`](../deploy/coturn/turnserver.conf), only its `CHANGE` lines filled in ([`config/coturn.sh`](config/coturn.sh)), the run's /24 allowed as a peer, and its log also in the `logs` volume (`coturn.log`) | .12 |
 | `idp` | the fake OIDC provider ([`fakeoidc/`](fakeoidc/README.md)): users `alice` (owns the machines), `bob` (the person sharing invites), `dave` (a stranger to every share), `erin` (claims bob's address, unverified) and `carol` (not allowed: below) | .14 |
 | `github` | the fake GitHub (the same binary, `FAKE_KIND=github`, at `https://github.lem.test`): accounts `alice-gh` (Alice's email, verified) and `bob-gh` | .15 |
@@ -210,7 +222,7 @@ message starts with `SECURE:`.
 | `TestRelayEgressPerUser` | H6: one user's 8 allocations driven both ways at twice `max-bps`; coturn sends at most 2 × `max-bps` out per allocation |
 | `TestRelayAbandoned` | H2, a measurement (`LEM_E2E_TURN_ABANDON=1`): how long an allocation no one deallocates holds its user's quota, before and after its first Refresh; two relayed connections across a control-plane restart |
 | `TestCoturn` | coturn runs the version `deploy/pins.env` pins, and warned about no line of the template (an unknown option is only a warning) |
-| `TestSignIn` | sign-in through the fake issuer; `/v1/me` |
+| `TestSignIn` | sign-in through the fake issuer; `/v1/me`, its `app_sharing` true only with sharing on and the frames on another registrable domain (`SECURE:`) |
 | `TestEnrollmentAndMachinesOnline` | both enrolments (above); both machines listed, online, with an inventory |
 | `TestTerminals` | a terminal on each machine, direct and with relay forced (the selected candidate pair checked in each mode): input round trip, resize reaches the PTY, close and reattach to the same shell |
 | `TestTerminalSurvivesEngineRestart` | the engine's container restarts; the browser reconnects to the same shell (same PID) |
@@ -250,6 +262,7 @@ those listed under *Skips*.
 | `workspace` | the workspace is the control plane's: made in one browser, it is in a fresh one of the same user, where restoring it (and reloading) connects only the tab shown; another user's browser never sees it. The sign-in helper empties the user's workspace (`PUT /v1/workspace`) once per test, so each test starts from an empty one |
 | `long` | O-18: a 10-minute SSE stream (90 s unless `E2E_FULL=1`) and a 2 GB byte-checked download at once on one connection (direct; Chromium and Firefox); O-19: two tabs on one app, one closed mid-download, the other's download completes and its connection keeps serving |
 | `sharing` | Chromium: three people signed in at once in contexts of their own (`lib/people.ts`: owner alice, grantee bob, stranger dave), sharing's lists answer each, and the owner's machine presence is hers only. The flows are the probe's `TestSharing` until the dashboard has sharing's pages (and the frame runtime a view mode) |
+| `frame-site` | ADR-0013 §7.1 and §14 PR 1, on every browser lane (cross-site) and the samesite lane (same-site): `/v1/me`'s `app_sharing` (`[secure]`); **B-4** a terminal works and Lem's worker registers and controls the app's frames; **B-6** the app's cookie jar, IndexedDB and `localStorage` survive a reload, and a browser restart (a persistent profile closed and launched again), except WebKit's cross-site `localStorage`, which lasts the session only (measured; the test expects it, so it fails the day WebKit keeps it); **B-8** Chromium with third-party cookies blocked (precondition: a native third-party cookie is refused) and Firefox's strict tracking protection; the dashboard's session cookie never reaches a frame host (`[secure]` on the samesite lane, where a `Domain=` session cookie would, with the precondition that a cookie planted on the frames' site shows in a frame host's request; cross-site no cookie of the dashboard's host can, whatever Lem does, so there it only documents the layout); `[secure]` app script's credentialed request to the dashboard carries no session cookie (read on the server side, from the edge's harness-only `/__e2e/session-seen`, which says whether the cookie arrived and never its value: Playwright does not report the cookies of a worker-controlled frame's requests), and a frame's `Domain=` cookies never reach the dashboard's host. On the samesite lane the last two are asserted as ADR-0003 §8.1's residuals (the dashboard does receive both): what the cross-site checks would see without the move |
 | `revoke` | the owner removes machine b with a terminal open, and a second page's terminal on it in a signaling blip: both close within seconds, the engine exits with status 3 and the removal message and is not restarted, the machine is listed `revoked`; the same host enrols again as a new machine |
 
 ### What the browser suite does not prove
@@ -260,19 +273,28 @@ those listed under *Skips*.
 - **Firefox service workers** run under `dom.serviceWorkers.testing.enabled`
   (needed with certificate errors overridden): their behaviour is shown only
   under that testing preference.
+- **Private windows, iOS and Brave are by hand.** B-8 is automated where a
+  browser can be put in the mode here (Chromium with third-party cookies
+  blocked, Firefox strict); every Chromium and WebKit context is already an
+  off-the-record one. Safari on iOS and macOS with ITP as shipped, Firefox's
+  and Safari's private windows and Brave are checked by hand (ADR-0006
+  §5.3, `docs/operations/frame-domain.md`).
 - **Firefox speculation is off** (DNS prefetch, the predictor, speculative
   connections): it resolved the `support.mozilla.org` links on its own error
   pages. That suppresses only lookups the browser makes ahead of a click; every
   request a page actually makes still resolves and is logged, and Chromium and
   WebKit run without such preferences.
-- **Storage checks read the app's own partition.** WebKit keeps a top-level
-  page and a framed page of one origin in separate IndexedDB and CacheStorage
-  partitions (measured: a top-level probe saw neither), so on WebKit the
-  storage probe is framed under the dashboard's origin, as the app is: a page
-  on D's origin that runs no Lem code (Playwright serves it) frames the app
-  origin's `/__bb/clear`, which acts only on the dashboard's message. On
-  Chromium and Firefox (where the app's origins and D are one site, one
-  partition) it is a top-level page of the origin. Each storage check (O-03,
+- **Storage checks read the app's own partition.** Cross-site, every engine
+  keys a framed origin's storage by the top-level site, so the storage probe
+  is framed under the dashboard's origin, as the app is: the control plane's
+  own dashboard document (D's real headers), its scripts refused so that no
+  dashboard code runs, frames the app origin's `/__bb/clear` (or a
+  terminal's `/__bb/term`), which acts only on the dashboard's message. On
+  the samesite lane, WebKit keeps a top-level page and a framed page of one
+  origin in separate partitions (measured), so the probe is framed there
+  too (a page Playwright serves at D's origin); on Chromium and Firefox,
+  where the app's origins and D are one site, it is a top-level page of the
+  origin. Each storage check (O-03,
   O-15, O-15b, O-16) first asserts that the probe sees what was planted in
   `localStorage`, CacheStorage and IndexedDB (`expectProbeSees`), so a probe
   that cannot see a store fails instead of passing.
