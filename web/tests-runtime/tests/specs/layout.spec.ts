@@ -31,6 +31,15 @@
 // drags over the sidebar, the header and the page, which must move neither
 // the document nor the shell. How it sits under Safari's toolbar is for
 // the device.
+//
+// What CSS alone did not hold on the device (lib/root-lock.ts): after
+// Safari's keyboard had been up the page stayed offset and pannable, so a
+// one-finger drag that nothing under it scrolls is cancelled (Safari's
+// touch events, synthesised here: neither browser pans like iPadOS), and
+// an offset the page is left at goes back to 0 once no keyboard is up
+// (Safari's keyboard stood in for by a visual viewport shorter than the
+// layout one). And the home indicator's inset (Chromium: CDP sets it) is
+// padding inside the sidebar and the page, not a strip under the shell.
 
 import { expect, test, type Page } from '@playwright/test';
 import { D, go, signIn } from '../lib/rt.ts';
@@ -156,12 +165,12 @@ test('the root is no scroller: a wheel or a drag anywhere moves neither the docu
   await go(page, '/');
   await expect.poll(() => shellState(page)).toEqual(STILL);
   // Safari's own range on the root, stood in for: the document 120px
-  // taller than the viewport.
+  // taller than the viewport (after body, which clips what is in it).
   await page.evaluate(() => {
     const strip = document.createElement('div');
     strip.id = 'stand-in';
     strip.style.height = `${innerHeight + 120}px`;
-    document.body.append(strip);
+    document.documentElement.append(strip);
   });
   const header = await page.locator('header').first().boundingBox();
   const side = await page.getByRole('navigation', { name: 'Main' }).boundingBox();
@@ -205,4 +214,127 @@ test('the root is no scroller: a wheel or a drag anywhere moves neither the docu
     .poll(() => page.evaluate(() => document.querySelector<HTMLElement>('[data-page-scroll]')?.scrollTop ?? 0))
     .toBeGreaterThan(0);
   expect(await shellState(page)).toEqual(STILL);
+});
+
+// An iPad's home indicator: Safari's bottom safe-area inset (20 points).
+// Chromium only: CDP can set the insets env(safe-area-inset-*) reads.
+test("the home indicator's inset is inside the sidebar and the page, and the shell reaches the bottom", async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'CDP sets the safe-area insets');
+  await page.setViewportSize(TABLET);
+  const cdp = await page.context().newCDPSession(page);
+  // (Not in Playwright's CDP types.)
+  await (cdp.send as (m: string, p: object) => Promise<unknown>)('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 20 } });
+  await signIn(page);
+  await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+  for (const path of ['/', '/workspace']) {
+    await go(page, path);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            // The override took: env() reads 20 here.
+            const probe = document.createElement('div');
+            probe.style.paddingBottom = 'env(safe-area-inset-bottom)';
+            document.body.append(probe);
+            const inset = getComputedStyle(probe).paddingBottom;
+            probe.remove();
+            const aside = document.querySelector('aside');
+            const main = document.querySelector('main');
+            const out = aside?.querySelector('button[aria-label="Sign out"]')?.getBoundingClientRect();
+            return {
+              inset,
+              sidebarToBottom: aside !== null && Math.abs(aside.getBoundingClientRect().bottom - innerHeight) < 1,
+              mainToBottom: main !== null && Math.abs(main.getBoundingClientRect().bottom - innerHeight) < 1,
+              signOutClear: out !== undefined && out.bottom <= innerHeight - 20,
+            };
+          }),
+        { message: `${path}: the shell to the bottom, its content clear of the inset` },
+      )
+      .toEqual({ inset: '20px', sidebarToBottom: true, mainToBottom: true, signOutClear: true });
+  }
+  await cdp.detach();
+});
+
+/** A one-finger drag by dy on the dashboard's own page, from the middle of
+ * what matches selector (or 200px into it), as Safari's touch events carry
+ * it: whether the move was cancelled. */
+function dragCancelled(page: Page, selector: string, dy: number): Promise<boolean> {
+  return page.evaluate(
+    ({ selector, dy }) => {
+      const el = document.querySelector(selector);
+      if (el === null) throw new Error(`no ${selector}`);
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + Math.min(r.height / 2, 200);
+      const target = document.elementFromPoint(x, y) ?? el;
+      const fire = (type: string, py: number) => {
+        const e = new Event(type, { bubbles: true, cancelable: true });
+        const pt = { clientX: x, clientY: py, target };
+        Object.defineProperty(e, 'touches', { value: { length: 1, item: (i: number) => (i === 0 ? pt : null), 0: pt } });
+        target.dispatchEvent(e);
+        return e.defaultPrevented;
+      };
+      fire('touchstart', y);
+      const cancelled = fire('touchmove', y + dy);
+      fire('touchend', y + dy);
+      return cancelled;
+    },
+    { selector, dy },
+  );
+}
+
+test('a drag that nothing under it scrolls cannot pan the page; a scroller keeps its own', async ({ page }) => {
+  await page.setViewportSize(TABLET);
+  await signIn(page);
+  await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+  await go(page, '/');
+  for (const dy of [-60, 60]) {
+    expect(await dragCancelled(page, 'header', dy), `the header, ${dy}`).toBe(true);
+    expect(await dragCancelled(page, 'aside', dy), `the sidebar, ${dy}`).toBe(true);
+  }
+  // The home page at its top: a pull down has nothing to scroll.
+  expect(await dragCancelled(page, '[data-page-scroll]', 60), 'the home page at its top, finger down').toBe(true);
+  // A page that does not fit scrolls by the finger, down from its top; at
+  // its top a pull down has nothing to scroll.
+  await page.setViewportSize(SHORT);
+  await go(page, '/settings');
+  await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('[data-page-scroll]')?.scrollTop)).toBe(0);
+  expect(await dragCancelled(page, '[data-page-scroll]', -60), 'settings, finger up').toBe(false);
+  expect(await dragCancelled(page, '[data-page-scroll]', 60), 'settings at its top, finger down').toBe(true);
+});
+
+test("an offset Safari's keyboard left the page at goes back to 0 once the keyboard is down", async ({ page }) => {
+  await page.setViewportSize(TABLET);
+  await signIn(page);
+  await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+  await go(page, '/');
+  // Room for Safari's scroll, stood in for as above.
+  await page.evaluate(() => {
+    const strip = document.createElement('div');
+    strip.id = 'stand-in';
+    strip.style.height = `${innerHeight + 120}px`;
+    document.documentElement.append(strip);
+  });
+  // Safari's keyboard up: the visual viewport 400px short of the layout
+  // viewport, and the page scrolled to the caret.
+  await page.evaluate(() => {
+    const w = window as unknown as { __vv?: PropertyDescriptor };
+    w.__vv = Object.getOwnPropertyDescriptor(window, 'visualViewport') ?? Object.getOwnPropertyDescriptor(Window.prototype, 'visualViewport');
+    const fake = Object.assign(new EventTarget(), { height: innerHeight - 400, width: innerWidth, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake });
+    window.scrollTo(0, 80);
+  });
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => Math.round(scrollY)), "the keyboard up: Safari's scroll stays").toBe(80);
+  // The keyboard goes down, and the page is left where it was.
+  await page.evaluate(() => {
+    const w = window as unknown as { __vv?: PropertyDescriptor };
+    if (w.__vv !== undefined) Object.defineProperty(window, 'visualViewport', w.__vv);
+    dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(() => page.evaluate(() => Math.round(scrollY)), 'the keyboard down: back to 0').toBe(0);
+  // A later offset (Safari panning the page) goes back too.
+  await page.evaluate(() => window.scrollTo(0, 50));
+  await expect.poll(() => page.evaluate(() => Math.round(scrollY)), 'a later offset: back to 0').toBe(0);
+  await page.evaluate(() => document.getElementById('stand-in')?.remove());
 });
