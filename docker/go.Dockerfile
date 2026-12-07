@@ -16,13 +16,14 @@
 # Node, only for its binary: the browser module internal/control/web/
 # lem-protocol.js is tested with Node's built-in test runner against the same
 # vector files as the Go code, and internal/protocol's TestGoAndJSAgree runs
-# it. node:24-bookworm-slim (an LTS line), pinned by its multi-arch index
+# it. node:26-bookworm-slim (an LTS line), pinned by its multi-arch index
 # digest; the binary needs only glibc and libstdc++, both in the Go image,
 # which is bookworm too. No npm packages are installed.
-FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node
 
-# golang:1.25-bookworm, pinned by digest. go.mod says go 1.25.0.
-FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
+# golang:1.27-bookworm (Go 1.27.4), pinned by digest. With GOTOOLCHAIN=local,
+# go.mod's go line must not name a newer Go than this.
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
