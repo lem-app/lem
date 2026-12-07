@@ -760,12 +760,24 @@ func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
 // waiting for the engine's next snapshot.
 func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	w := sharingSetup(t, false)
+	// The trigger is planted and removed on one connection of its own. Each
+	// pooled connection caches the schema, and SQLite parses CREATE TRIGGER
+	// against that cache: a connection idle since it last saw the trigger,
+	// handed out after another one dropped it, refuses "already exists".
+	ddl, err := w.h.Core.DB.SQL().Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ddl.Close() })
 	trigger := func(on bool) {
+		t.Helper()
+		q := `DROP TRIGGER planted_fail`
 		if on {
-			w.exec(`CREATE TRIGGER planted_fail BEFORE UPDATE OF state ON shares WHEN NEW.state = 'active'
-				BEGIN SELECT RAISE(ABORT, 'planted'); END`)
-		} else {
-			w.exec(`DROP TRIGGER planted_fail`)
+			q = `CREATE TRIGGER planted_fail BEFORE UPDATE OF state ON shares WHEN NEW.state = 'active'
+				BEGIN SELECT RAISE(ABORT, 'planted'); END`
+		}
+		if _, err := ddl.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
 		}
 	}
 	sv, tok := w.invite(trm, "terminal.viewer", "")

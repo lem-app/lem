@@ -18,7 +18,7 @@
 # Removes each control in web/tests-runtime/fakecp/mutations.json in turn and
 # runs the spec that guards it (Chromium, or the entry's "project"): every run must FAIL, on a
 # [secure] assertion. Prints one line per mutation and exits non-zero if any
-# mutation survived.
+# mutation survived, or was not applied (BROKEN: an edit no longer matches).
 #
 #   scripts/runtime-mutations.sh                 # all
 #   scripts/runtime-mutations.sh O-08-name ...   # the named mutations only
@@ -51,10 +51,17 @@ for name in "${names[@]}"; do
   out="$(mktemp)"
   env_engines=()
   [ "$project" != chromium ] && env_engines=(RT_ALL_ENGINES=1)
-  env "${env_engines[@]}" RT_MUTATE="$name" RT_OUT="$REPO_ROOT/web/tests-runtime/out/mutation-$name" \
+  dir="$REPO_ROOT/web/tests-runtime/out/mutation-$name"
+  env "${env_engines[@]}" RT_MUTATE="$name" RT_OUT="$dir" \
     scripts/runtime-e2e.sh --project="$project" -g "$spec" >"$out" 2>&1
   rc=$?
-  if [ "$rc" -ne 0 ] && grep -qE 'Error: \[secure\]' "$out" && grep -q "MUTATION ACTIVE: $name\|mutations: $name" "$out"; then
+  # The fake CP says it applied the mutation only once every edit of every
+  # entry matched what it serves as often as the entry says (server.mjs): no
+  # line, no mutation, whatever the suite did.
+  if ! grep -qF "MUTATION ACTIVE: $name (" "$dir/compose.log" 2>/dev/null; then
+    echo "BROKEN   $name  (the fake CP did not apply it; see $dir/compose.log) rc=$rc"
+    survived=1
+  elif [ "$rc" -ne 0 ] && grep -qE 'Error: \[secure\]' "$out"; then
     echo "killed   $name  ($spec)"
   else
     echo "SURVIVED $name  ($spec) rc=$rc"
