@@ -162,6 +162,10 @@ the grantee as the viewing user, as this section already provides. Publication o
 `lemhosted.app` are not labels: they are named by the owner or random, never derived from IDs, and
 the label regex never matches them; the CP refuses overlapping configuration (ADR-0011 P-21).
 
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* a third prefix,
+`t<core>`, would name a resource's top-level tab shell, never a frame origin; the CP's Host regex
+would become `^[art]…` (ADR-0014 §3, §12).
+
 ## 4. Topology and custody
 
 ```
@@ -252,7 +256,7 @@ title, icon or location.
 - Without an `init` from its parent with origin `D`, the frame never acts.
 
 *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* a frame would
-also accept its parent at `https://r<own core>.<suffix>`, the top-level tab shell on deployments
+also accept its parent at `https://t<own core>.<suffix>`, the top-level tab shell on deployments
 whose frames are cross-site; app `init` would gain `path?` (ADR-0014 §3.2).
 
 **Connection frame ↔ content frame** (same origin):
@@ -291,9 +295,10 @@ with the publication's bootstrap, not the refusal page; the worker sends `/__lem
 network; `X-Frame-Options` and `frame-ancestors` are rewritten for the one same-origin content
 frame. Label hosts (`*.u.lem.gg`, later `lemhost.app`) keep this rule unchanged.
 
-*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* `a` hosts keep
-this rule; `r` hosts would serve Lem's tab shell to a top-level document, which shows any path but
-`/` on an interstitial before the app sees it (ADR-0014 §3.2, §6).
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* `a` and `r`
+hosts keep this rule; a third kind, `t<core>`, would serve only Lem's tab shell to a top-level
+document, which shows any path but `/` on an interstitial before the app sees it (ADR-0014 §3.2,
+§6).
 
 ### 6.2 Attribution
 
@@ -955,8 +960,7 @@ and WebSocket traffic.
 **Other LATER items:**
 
 - an isolated top-level tab for COOP/COEP, OAuth or frame-busting apps (ADR-0014, proposed, opens
-  resources in their own tab but keeps the app framed, so this item stays LATER; it would also use
-  `r<core of an app>` for the tab shell, §3 above);
+  resources in their own tab but keeps the app framed, so this item stays LATER);
 - PSL listing of the suffix (after the alpha, by owner decision). In the same-site layout, listing
   makes every app cross-site to `D`. That flips the cross-site-ancestor bit and **resets every app's
   stored data**;

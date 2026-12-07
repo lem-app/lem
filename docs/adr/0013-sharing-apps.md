@@ -339,7 +339,8 @@ permit can then use. Ending them (`sharing_off`) is not built.
   nothing that matters [A, test SA-11]), and it may share a process with the guest's own app frames
   (Spectre-class reads, ADR-0003 §7). Listing `lemhost.app` removes both; open question Q4.
   *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* with own tabs,
-  such cookies can evict a user's `__Host-lem_tab` cookies, and a listing turns own tabs for apps off.
+  this still holds (no Lem credential on a label host is a cookie), and a listing turns own tabs for
+  apps off.
 
 *Amended 2026-12-07 (#225, #228; reviews frame-domain-move-1 S2-2, S3-6, S3-7, item 7 and
 frame-domain-move-2 N1):*
@@ -735,7 +736,8 @@ sharing (ADR-0010 phase 3); a plugin system.
   (`LEM_ORIGIN_SUFFIX_OWNED=yes`) must be set before a control plane is built with a list that has
   the entry (`golang.org/x/net/publicsuffix`), or that control plane refuses to start (§7.1).
   *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* a listing
-  would make an app's `a` and `r` labels cross-site and undo own tabs' first-party storage; ADR-0014
+  would make an app's `a` label cross-site with its tab shell's `t` label and undo own tabs'
+  first-party storage; ADR-0014
   §20 Q2 weighs the two.
 - **Relay** stays metered to the guest's own allowance (§8), confirmed.
 - **WebKit's session-only `localStorage`** for cross-site frames is accepted (§7.1).
