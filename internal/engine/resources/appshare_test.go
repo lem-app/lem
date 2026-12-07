@@ -249,7 +249,9 @@ func TestAppShareProgramPin(t *testing.T) {
 	progs.set(progB)
 	web.restart()
 	seq0 := e.seq()
-	if err := get(u, "/"); !resource.IsAppChanged(err) {
+	// Refused "app changed", or cancelled by the hold's own sweep of the
+	// guest's streams if it came first: never served.
+	if err := get(u, "/"); err == nil || (!resource.IsAppChanged(err) && e.held(shrA) != wire.HeldListenerChanged) {
 		t.Fatalf("SECURE: a guest's dial to another program: %v", err)
 	}
 	if h := e.held(shrA); h != wire.HeldListenerChanged || e.seq() <= seq0 {
@@ -435,8 +437,10 @@ func TestAppProgramCheckRate(t *testing.T) {
 		// refused at its dial, and the held grant on the next open.
 		progs.set(progB)
 		web.restart()
-		if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
-			t.Fatalf("SECURE: a new connection to another program within the limit: %v", err)
+		// The refused dial holds the grant, whose sweep may cancel this very
+		// stream first: refused either way, never served.
+		if err := e.fetch(gl, id, "/"); err == nil || e.held(shrA) != wire.HeldListenerChanged {
+			t.Fatalf("SECURE: a new connection to another program within the limit: %v, held %q", err, e.held(shrA))
 		}
 		if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
 			t.Fatalf("SECURE: a held grant within the limit: %v", err)
