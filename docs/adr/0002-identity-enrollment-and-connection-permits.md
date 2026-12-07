@@ -766,7 +766,7 @@ unexpired grant, an active owner and no block between the two users. `policy.rev
 with its own before routing any connection, so a revocation made while the machine was offline
 lands first.
 
-*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (proposed 2026-12-07):* for a connection
+*Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* for a connection
 opened from a resource's own tab, "its session" is the tab session and its parent session, and "the
 signaling WSS" is the tab's own socket on the label host (ADR-0014 §5.2).
 

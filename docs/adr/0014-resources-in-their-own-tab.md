@@ -1,8 +1,9 @@
 # ADR-0014: Resources in their own tab
 
-- **Status:** Proposed 2026-12-07, **revision 5** (same day). Revisions 2 to 5 answer the review
-  `adr-0014-own-tab-review.md` and its verifications of revisions 2 to 4; Appendix A has the
-  disposition of every finding. Nothing is built.
+- **Status:** **Accepted** 2026-12-07 (revision 5): the owner ruled on every question as
+  recommended (§20). The build is gated on step 0's measurements, M-1 first (§17). Revisions 2 to 5
+  answer the review `adr-0014-own-tab-review.md` and its verifications of revisions 2 to 4;
+  Appendix A has the disposition of every finding. Nothing is built.
 - **Date:** 2026-12-07 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0013 sharing apps; 0014 is the next
   free number.
@@ -19,7 +20,8 @@
 
 Evidence marks: **[V path:line]** read in this tree at `d9b2c79`; **[to measure]** a browser
 behaviour this repository has not measured, each one a step-0 measurement in §17 (M-n) with what
-happens if it fails.
+happens if it fails. The (Q1) to (Q9) in headings are the questions of the design brief; the
+owner's decisions are §20's D1 to D11.
 
 ## 1. Context
 
@@ -156,7 +158,7 @@ frame origin.
 keeps both app script and terminal output out of the shell, and reuses the topology `D` already
 drives. (A) is **not** a fallback: it gives app script the shell. So a listing of `lemhost.app`
 turns own tabs **off for apps** (terminal tabs keep working: their frame holds nothing that needs
-first-party storage), unless a new design is reviewed (§20 Q2).
+first-party storage), unless a new design is reviewed (§20 D2).
 
 ### 3.2 What changes in the runtime
 
@@ -346,7 +348,7 @@ first-party storage), unless a new design is reviewed (§20 Q2).
 - **Bounded by its parent:** valid only while the parent session is live (revoked, idle and
   absolute expiry checked at the call, not only by the sweep), its user active and, for a guest, its
   share active and unexpired. Checked at every token, every tab API call and every lease extension.
-  Using a tab does **not** touch the parent session's idle timer (§20 Q9): a user who lives in tabs
+  Using a tab does **not** touch the parent session's idle timer (§20 D9): a user who lives in tabs
   comes back through `D`, and its machine notices, at least every 7 days.
 - **No cookie.** The current key is the only lasting credential; it never leaves the browser and
   lasts no longer than the next open or the parent session.
@@ -492,7 +494,7 @@ The mechanics:
 - **Terminals** ignore path, query and fragment entirely (§9).
 
 Why the interstitial and not always the front page: the owner's own links (a media item sent from
-his phone) keep working with one armed click, and no URL reaches the app without one (§20 Q5).
+his phone) keep working with one armed click, and no URL reaches the app without one (§20 D5).
 
 ## 7. The Lem bar and what frames can do (Q4)
 
@@ -583,7 +585,7 @@ the bar in full screen; read the shell's memory through a side channel where pro
     nothing is cleared: the tab simply opens. So both kinds of expiry keep
     data for 30 days and clear after.
 - **No top-level hop at sign-out** through every tab's origin: it is one navigation per origin,
-  fails half-way on a closed lid, and reaches only the tabs this sign-in opened (§20 Q4).
+  fails half-way on a closed lid, and reaches only the tabs this sign-in opened (§20 D4).
 - **What `clear` cannot reach:** native cookies an app set with `Domain=lemhost.app` (`clear.js`
   expires only the host's own, path `/` [V `internal/control/web/clear.js:71-76`]), as today.
 - **On a shared computer:** after Lem sign-out, apps opened in their own tab but closed keep their
@@ -809,7 +811,7 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 
 Public access or any visitor (ADR-0011, postponed); top-level app documents (frame-busting,
 OAuth to the app, COOP+COEP: still ADR-0003 §12's LATER "isolated top-level tab"); mirroring the
-app's path into the address bar (§20 Q5); a web app manifest; Disconnect one person (not built
+app's path into the address bar (§20 D5); a web app manifest; Disconnect one person (not built
 anywhere); a native app or browser extension; a tab for a resource the user cannot open in the
 Workspace; own tabs on same-site deployments.
 
@@ -834,26 +836,28 @@ Workspace; own tabs on same-site deployments.
 | A top-level clear hop through every tab origin at sign-out | §8 |
 | A `presentation: tab` permit claim | The engine has no use for it; it would need an engine release |
 
-## 20. Open questions for the owner
+## 20. Decided
 
-| # | Question | Recommended |
+The owner ruled on 2026-12-07, on every question as this ADR recommended. The design is accepted;
+the build is gated on step 0's measurements, M-1 first (§17).
+
+| # | Question | Decision |
 |---|---|---|
-| Q1 | The tab's shell on a third label kind, `t<core>`, framing the resource's unchanged `a` or `r` origin (B2)? | **Yes** (§3.1): `a` and `r` keep every rule, and no frame shares the shell's origin |
-| Q2 | ADR-0013 Q4: apply to list `lemhost.app` on the public suffix list? A listing makes `t` and `a` cross-site: own tabs for apps then turn off (terminal tabs keep working). It buys separation of a hostile shared app from the guest's own apps (cookie eviction, processes) | **Do not apply while own tabs for apps are wanted**: Safari storage is what users asked for; the separation it buys is availability and side channels |
-| Q3 | The tab's credential: the key only (with short tokens), or the key plus a `__Host-` cookie as a second factor? | **Key only**: a cookie adds nothing a same-site writer cannot disturb, and it would make nginx pass `Cookie` on label hosts |
-| Q4 | Clear closed tabs' app data at sign-out with a top-level hop, to keep ADR-0003 §9.4's promise exactly? | **No**: clear at the next load, and on an unknown end (more than 30 days after expiry), and say so on the sign-out page (§8) |
-| Q5 | Deep links: interstitial for every non-`/` URL (this design), or no paths at all in the first build (front page only, paths and mirroring later)? | **Interstitial**; mirroring the path into the address bar later, with its own review |
-| Q6 | Carry "Allowed" program copy into the owner's tabs, or ask in every new tab? | **Carry it**; downgrades reach open tabs, guests are always Off (§9) |
-| Q7 | Self-hosted, frames same-site with the dashboard: own tabs off? | **Off** (§11) |
-| Q8 | The bar's **Workspace**: a new tab, or this tab? | **A new tab**: this one keeps the app |
-| Q9 | Does using a tab keep the dashboard session from idling out? | **No**: a tab-only user returns through the dashboard, and sees its machine notices (ADR-0007 §3.4), at least every 7 days |
-| Q10 | Own tabs for guests, apps and terminals, since a hostile owner's app content then runs first-party on `lemhost.app` beside the guest's own tabs? | **Yes**: the bar marks it, the binding keeps it to accepted shares, terminal output stays in a cross-origin frame, and what it adds (cookie eviction among the guest's apps, side channels) is ADR-0013 Q4's residual |
-| Q11 | Two sign-ins to the app (Workspace and tab) as accepted behaviour? | **Yes**, said in the menu (§13) |
+| D1 | The tab's shell on a third label kind, `t<core>`, framing the resource's unchanged `a` or `r` origin (B2)? | **Yes** (§3.1) |
+| D2 | List `lemhost.app` on the public suffix list (ADR-0013 Q4)? A listing makes `t` and `a` cross-site and turns own tabs for apps off | **No, not while own tabs for apps are wanted.** This supersedes ADR-0013 Q4's recommendation to apply now |
+| D3 | The tab's credential: the key only, or the key plus a `__Host-` cookie? | **Key only, no cookie** (§4.1, §5.2) |
+| D4 | Clear closed tabs' app data at sign-out with a top-level walk through them? | **No.** Clear at the next load (§8); the sign-out page says: "Apps you opened in their own tab keep their data in this browser until you open them here again." |
+| D5 | Deep links: an interstitial for every non-`/` URL, or the front page only? | **Interstitial** (§6); mirroring the path into the address bar is later, with its own review |
+| D6 | Carry "Allowed" program copy into the owner's tabs? | **Yes**; downgrades reach open tabs; guests are always Off (§9) |
+| D7 | Own tabs on deployments whose frames are same-site with the dashboard? | **Off** (§11) |
+| D8 | The bar's **Workspace**: a new tab, or this tab? | **A new tab** |
+| D9 | Does using a tab keep the dashboard session from idling out? | **No** (§5.1) |
+| D10 | Own tabs for guests? | **Yes, apps and terminals** (§7.2, §9) |
+| D11 | Two sign-ins to the app (Workspace and tab)? | **Accepted**, and said in the menu (§13) |
 
 ## 21. Changes to earlier decisions
 
-Each gets a one-line pointer where it lives now, and a dated amendment note when this ADR is
-accepted.
+Each has a one-line pointer, dated 2026-12-07, where it lives.
 
 | Where | Today | Becomes |
 |---|---|---|
@@ -864,7 +868,7 @@ accepted.
 | ADR-0002 §10 | Lease tied to the session and the signaling socket that opened the connection | For a tab connection: the tab session, its parent and the tab socket (§5.2) |
 | ADR-0011 §6.2 | The bootstrap design for publications | Its page design reused for own tabs on label hosts; publishing unchanged and postponed |
 | ADR-0013 §7.1 | `Domain=lemhost.app` cookies "flood nothing that matters" | Still true with own tabs: no Lem credential on label hosts is a cookie (§4.3); a listing turns own tabs for apps off |
-| ADR-0013 Q4 | Apply for the listing now | Weighed against own tabs for apps (§20 Q2) |
+| ADR-0013 Q4 | Apply for the listing now | Not while own tabs for apps are wanted (§20 D2) |
 
 ## Appendix A. Response to the review
 
@@ -882,7 +886,7 @@ accepted.
 | S2-6 copy for guests and downgrades | **Fixed** (§9); OT-15 |
 | S2-7 ending a tab session | **Fixed** (§5.3 rule); OT-17 |
 | S2-8 4001 means both | **Fixed** (§8): the end reason from the row; OT-17 |
-| S2-9 PSL fallback is (A) | **Fixed** (§3.1, §20 Q2); ADR-0013 §7.1 pointer |
+| S2-9 PSL fallback is (A) | **Fixed** (§3.1, §20 D2); ADR-0013 §7.1 pointer |
 | S2-10 nginx and CP cookie gate | **Superseded in revision 3**: no cookie on label hosts, so no gate; nginx unchanged |
 | S2-11 Strict cookie after cross-site arrival | **Superseded in revision 3**: no cookie; the measurement is gone |
 | S2-12 tests that fail without their control | **Fixed** (§16), mutations entries, per-engine clipboard (OT-14) |
@@ -895,10 +899,10 @@ accepted.
 | S3-7 clearing needs the cookie | **Fixed** (§8): an unknown end clears |
 | S3-8 partitions and cookies | **Fixed** (§8); OT-18's canaries |
 | S3-9 stop rules, bfcache | **Fixed** (§17, §3.3) |
-| S3-10 machine notices | **Fixed** (§5.1, §20 Q9, the confirm page's banner) |
+| S3-10 machine notices | **Fixed** (§5.1, §20 D9, the confirm page's banner) |
 | S3-11 caps | **Fixed** (§4.2, §5.1); OT-25 |
 | S3-12 interstitial path | **Fixed** (§6) |
-| S3-13 YAGNI | **Partly taken**: the provenance stamp and the manifest are gone; the interstitial stays; "no paths at all" is §20 Q5 |
+| S3-13 YAGNI | **Partly taken**: the provenance stamp and the manifest are gone; the interstitial stays; "no paths at all" is §20 D5 |
 
 **Verification of revision 2** (revision 2 → 3).
 
