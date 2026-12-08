@@ -1,8 +1,8 @@
 # ADR-0015: Workspace blocks
 
-- **Status:** **Proposed** 2026-12-07, revision 2. Nothing is built. The build is gated on step 0's
-  measurements (§12, §13). Revision 2 answers the review `adr-0015-workspace-blocks-review.md`
-  (2 S1, 8 S2, 17 S3); Appendix A has the disposition of every finding.
+- **Status:** **Proposed** 2026-12-07, revision 3. Nothing is built. The build is gated on step 0's
+  measurements (§12, §13). Revisions 2 and 3 answer the review `adr-0015-workspace-blocks-review.md`
+  and its verification of revision 2; Appendix A has the disposition of every finding.
 - **Date:** 2026-12-07 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0014 resources in their own tab;
   0015 is the next free number.
@@ -119,12 +119,14 @@ roles, apps beside terminals, many machines in one layout. Designed for a public
    are left with a click on any header, or the browser's own Tab where the app does not trap it
    (§6).
 6. **Connections (Q4).** One connection per live block. Soft and hard caps (16/20 wide, 6/8
-   narrow), a block shown in the last 10 minutes kept, terminals and shared apps hidden 30 minutes
-   suspended, starts paced under the CP's limits with a waiting card, never a refusal (§7).
+   narrow), a block shown in the last 10 minutes kept. Blocks on the current page are never
+   suspended for idleness, even with the dashboard tab in the background; terminals and shared apps
+   away on other pages 30 minutes are. Starts are paced under the CP's limits with a waiting card,
+   never a refusal (§7).
 7. **Sharing (Q5).** Shared blocks are synced; every header says whose and the role; shared app
-   frames lose `fullscreen`; **blocks are islands** (§8). A hostile shared app harvesting the guest's
-   relay credentials exists today; its fix (a relay handle per share) is put to the owner on its own
-   track (§8.4).
+   frames lose `fullscreen` and `allow-modals`; **blocks are islands** (§8). A hostile shared app
+   harvesting the guest's relay credentials exists today; its fix (a second relay handle per guest
+   for everything shared with them) is put to the owner on its own track (§8.4).
 8. **Own tabs (Q6)**, **status (Q7)**, **security (Q8)**, **build (Q9)**: §9-§13. Nothing in ADR-0003
    is loosened; the wire's depth cap is unchanged; the engine is unchanged in every step.
 
@@ -144,6 +146,7 @@ roles, apps beside terminals, many machines in one layout. Designed for a public
 | **Block mode** | `D` has the keys; arrows move the selection between blocks | `blockMode` |
 | **Shown** | A block on the current page, not zoomed away, in a dashboard tab whose document is visible | — |
 | **Hidden** | Not shown, for any reason, the dashboard tab in the background included | — |
+| **Away** | On another page of this device, or on the current page but drawn only as an entry (zoomed away, narrow, the fit rule); the dashboard tab's state does not matter | — |
 | **Live / suspended** | Holding a frame and connection / holding neither | — |
 
 **Why "page", not "tab":** browser tabs and "Open in its own tab" (ADR-0014) already use "tab";
@@ -205,7 +208,7 @@ unknown member is refused) and **four levels deep at most**, like every message:
 ```
 workspace_state v2 = {
   "v":      2,
-  "pages":  [ {"id": tab_id, "name"?: text 1..32} ],                          1..20 items
+  "pages":  [ {"id": tab_id, "name"?: text 1..32 bytes} ],                    1..20 items
   "blocks": [ {"id": tab_id, "machine_id": machine_id, "kind": "terminal", "ref": terminal_id, "share_id"?: share_id}
             | {"id": tab_id, "machine_id": machine_id, "kind": "app",      "ref": app_id,      "share_id"?: share_id} ],
                                                                               0..50 items
@@ -218,10 +221,14 @@ workspace_state v2 = {
   block. `parent` is the position, **within the same page's cells**, of the cell's parent.
 - `tab_id` is today's `workspace_tab_id` pattern. `machine_id` is `^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$`,
   the only form the CP mints [V `internal/cp/enroll/enroll.go:417`; `internal/cp/token/token.go:70`],
-  tighter than version 1's `str16` (1-255 characters [V `schema.json:10`]).
+  tighter than version 1's `str16` (1-255 characters [V `schema.json:10`]). The fake CP's machine
+  IDs `m_alpha`, `m_beta`, `m_gamma` [V `web/tests-runtime/fakecp/server.mjs:192-196`] fail it, so
+  step 1 changes them to the minted form (migration would otherwise drop every fixture tab).
+- Wire lengths are UTF-8 bytes [V `internal/protocol/wire/catalogue.go:39`]: a page name is at most
+  32 bytes, about 10 CJK characters; **Rename** counts bytes.
 - **Size.** `workspace.put.request`'s `max_bytes` and `MaxBody` become **32 KiB**. Worst case under
-  the caps of §4.8: 20 pages with 32-character IDs and 32-character names of 4-byte characters,
-  about 3.7 KB; 50 blocks with `share_id`, about 9.4 KB; cells at most 2 × min(50 + P, 8P) − P for
+  the caps of §4.8: 20 pages with 32-character IDs and 32-byte names, at most 3.7 KB with
+  JSON escaping; 50 blocks with `share_id`, about 9.4 KB; cells at most 2 × min(50 + P, 8P) − P for
   P pages, so 120, about 9.7 KB; the envelope with a 255-byte `user_id`, about 0.4 KB: **about
   23 KB**. Writes go with `keepalive`, whose allowance is 64 KiB for all of a page's requests in
   flight [V `web/dashboard/src/api/client.ts:91-92`, `:358`]. Step 1's vectors include this schema-maximal
@@ -236,8 +243,8 @@ workspace_state v2 = {
 Beyond the schema, the CP refuses with 400, storing nothing, a version-2 state unless all hold:
 
 1. Page IDs are distinct; block IDs are distinct.
-2. Cells are grouped by `page` in ascending order, and every page index below the number of pages
-   has at least one cell.
+2. Every cell's `page` is below the number of pages; cells are grouped by `page` in ascending
+   order; every page has at least one cell.
 3. Within a page, its first cell has no `parent` and weight 10000; every later cell at position
    *k* has `parent` < *k*, naming a split cell of the same page, and is in pre-order: its parent is
    the cell at *k* − 1 or an ancestor of it.
@@ -252,31 +259,43 @@ Version 1 keeps its existing checks.
 
 ### 4.4 Normalisation: every edit and merge ends here
 
-The dashboard keeps the tree as a structure and runs one total function, `normalise`, after every
-edit, every migration and every merge, before anything is shown or written. Its output passes §4.3
-for any input that decodes; it changes nothing in a document that already passes (idempotent). In
-order:
+The dashboard keeps the tree as a structure and runs one total, deterministic function,
+`normalise(doc, stored)`, after every edit, every migration and every merge, before anything is
+shown or written. `stored` is the last document read from the CP (in a merge, the remote one); it
+only breaks ties. The output passes §4.3 for any input that decodes; a document that already passes
+is returned unchanged. The steps run in this order, and the whole is repeated until a pass changes
+nothing (the order makes a second pass a no-op; the implementation asserts it):
 
-1. **Blocks:** drop a leaf naming no block; of two blocks breaking rule 7, keep the one the stored
-   document had, else the first in page and pre-order, and drop the others' leaves.
-2. **Trees, per page:** drop the second and later empty leaves; replace a split of one child by that
-   child (taking its weight); flatten a child split of its parent's direction into the parent, each
-   grandchild's weight scaled by its parent's share; drop a split of no child.
-3. **Weights:** a split whose weights already pass rule 4 keeps them. Otherwise, for *n* children
-   with positive weights *r*: each gets 1000 + ⌊(10000 − 1000*n*) · *r* / Σ*r*⌋, and the remainder goes
-   one unit at a time to the children with the largest fractional parts, the leftmost first.
-4. **Overflow:** a page past 8 leaves keeps its first 8 in pre-order; the rest, and any block in no
+1. **Blocks:**
+   - drop a leaf naming no block;
+   - of blocks breaking rule 7 (one terminal, or one `share_id`, twice), keep the one `stored` has,
+     else the first in page and pre-order; drop the others and their leaves;
+   - a block named by **several leaves** keeps the leaf on the page that came from `stored` (so the
+     move saved first wins), else the first in page and pre-order; its other leaves go;
+   - past **50 blocks**, keep those `stored` has, then the others in page and pre-order; the rest
+     are closed and counted.
+2. **Overflow:** a page past 8 leaves keeps its first 8 in pre-order; the rest, and any block in no
    leaf, go in order to a new page after it while there are fewer than 20 pages, else into the last
    page with room (as a child of its root, made a `row` if it is a leaf), else they are closed and
    counted.
-5. **Pages:** a page with no leaf is removed, unless it is the only page, which keeps one empty
+3. **Pages:** a page with no leaf is removed, unless it is the only page, which keeps one empty
    leaf.
+4. **Trees, per page, bottom up:** drop the second and later empty leaves; drop a split of no child;
+   replace a split of one child by that child (taking its weight); flatten a child split of its
+   parent's direction into the parent, each grandchild's weight scaled by its parent's share.
+5. **Weights:** a split whose weights already pass rule 4 keeps them. Otherwise, for *n* children
+   with positive weights *r*: each gets 1000 + ⌊(10000 − 1000*n*) · *r* / Σ*r*⌋, and the remainder goes
+   one unit at a time to the children with the largest fractional parts, the leftmost first.
 6. **Canonical order:** cells by page, then pre-order.
+
+Step 4 never empties a page (it keeps one empty leaf and every block leaf) nor adds a leaf, and
+step 5 changes no structure, so no earlier step has work left after them.
 
 **Edits never need the overflow branch:** Split is disabled at 8 leaves and while the page has an
 empty block; **New page** at 20 pages; an open at 50 blocks says the Workspace is full, as today.
-Before every write the dashboard runs the CP's checks itself; a failure there is a bug, is not sent,
-and shows §4.6's banner.
+**Delete page** closes the page's blocks, after a confirmation naming how many. Before every write
+the dashboard runs the CP's checks itself; a failure there is a bug, is not sent, and shows §4.6's
+banner. **No sequence of ordinary edits on any number of devices reaches that banner** (WB-09).
 
 ### 4.5 Migration from version 1
 
@@ -309,15 +328,24 @@ deletes those rows; only layouts are lost.
 ### 4.6 Sync, merge and a refused write
 
 As today: whole-document `PUT` over a revision, debounced, read again on show and focus, no push.
-The merge of a 409, then `normalise`:
+The merge of a 409, then `normalise(merged, remote)`:
 
 1. **Blocks:** what is stored, less the blocks this device closed since the base, plus those it
-   opened.
+   opened while there are fewer than 50; the rest are closed and counted.
 2. **Pages**, by ID: a page this device created or changed since the base (tree, weights, name) is
-   this device's; a page it deleted is deleted; every other page is the stored one. Order: the stored
-   order, new pages after the page they followed here.
-3. `normalise` (§4.4) settles what the two sides did to the same block. What it closed is counted
-   and said, as `lostInMerge` does today.
+   this device's; a page it deleted is deleted, unless the stored side changed it since the base,
+   when the stored page is kept (the blocks this device closed with it stay closed); every other
+   page is the stored one. Order: the stored order, new pages after the page they followed here.
+3. `normalise` (§4.4) settles what the two sides did to the same block: a block moved on one device
+   while its page was resized on the other ends on one page. What it closed is counted and said, as
+   `lostInMerge` does today.
+
+**A remote document that arrives while it cannot be adopted** (a pointer down in `D`, a drag, §5.2)
+defers the **whole** take: the sync base is not advanced and nothing is written until it is taken.
+When the pointer is released, it is merged with this device's current document over the old base,
+exactly as a 409 would be. Today `load()` advances the base before `take()` [V
+`workspace-sync.ts:299-303`]; step 2 keeps the two together. Otherwise the next write would go over
+the new revision with no merge and silently undo the other device's edits.
 
 **A refused write is visible and recoverable.** Today a 400 or 413 stops writes until the next
 change. Instead the Workspace shows a banner, "Your layout could not be saved", with **Use the saved
@@ -389,10 +417,12 @@ Pointer events over a cross-origin frame go to that frame; `D` sees none.
 - **The settle (one rule).** Whenever any shown slot's rectangle changes, **whatever the cause**
   (an edit here, adopting another device's document, an inventory read, a share ending, a
   suspension or resume, zoom, the fit rule, a page switch), every slot gets `pointer-events: none`
-  until no pointer is down **and** 300 ms have passed. So no click, nor a double click's second,
-  lands in a frame a change moved under the pointer. No layout action is bound to a double click.
-- **Remote changes wait for the pointer.** A document adopted from another device while a pointer is
-  down or a drag is under way is applied after it ends.
+  until no pointer is down in `D` **and** 300 ms have passed. So no click, nor a double click's
+  second, lands in a frame a change moved under the pointer. No layout action is bound to a double
+  click. `D` sees only its own document's presses: a press held inside a frame stays that frame's,
+  and the 300 ms still applies to the next press.
+- **Remote changes wait for the pointer.** A document from another device that arrives while a
+  pointer is down in `D` or a drag is under way is taken after it ends, base and all (§4.6).
 
 ### 5.3 Zoom
 
@@ -409,8 +439,9 @@ in the browser's full screen, implementation notes §G.2) is kept.
 - Dividers follow the WAI-ARIA window splitter (`role="separator"`, orientation, value in percent,
   arrows, Home, End).
 - Every drag has a keyboard path: Shift+arrows in block mode; **Move to page…** and **Move left,
-  right, up, down** in the header's menu. Changes are said in the existing status line [V
-  `WorkspaceView.tsx:355-357`].
+  right, up, down** in the header's menu. Changes are said in the existing status line, which is for
+  screen readers only [V `WorkspaceView.tsx:355-357`]; what sighted users must see goes in the
+  visible keys line (§6.2).
 - No layout animation under `prefers-reduced-motion`.
 
 ## 6. Focus and keyboard (Q3)
@@ -423,15 +454,22 @@ in the browser's full screen, implementation notes §G.2) is kept.
 - **Events:** `D`'s window blurs when the keys enter a frame from `D`; a move from one frame to
   another fires nothing in `D` [to measure, M-4]. So while its window is blurred and its document
   visible, `D` reads `activeElement` every 100 ms (or what M-4 shows works).
+- **Where the pointer is:** `pointerover` and `pointerleave` on each iframe element fire in `D`
+  [to measure, M-4], so `D` knows which frame, if any, the pointer is over.
 - **What `D` cannot know:** whether a frame took the keys because the user clicked in it or because
-  its own script called `focus()`; keys typed inside a frame.
+  its own script called `focus()`; keys typed inside a frame. But a frame that gets the keys while
+  the pointer is not over it, with no action in `D`, did not get them by a click.
 
-### 6.2 The keys ring
+### 6.2 The keys ring, the keys line, the alarm
 
-The ring drawn by `D` around a block (and the block's accessible "has the keys" state) follows §6.1's
-holder, nothing else: not the selection, not the synced document. When the keys move from one frame
-to another without an action in `D`, the new block's ring pulses once and the status line names it,
-so a change mid-typing is visible.
+- **The ring** drawn by `D` around a block (and the block's accessible "has the keys" state)
+  follows §6.1's holder, nothing else: not the selection, not the synced document.
+- **The keys line** is one visible line of `D`'s under the page strip, shown for 5 s whenever the
+  keys moved without the user's own act, naming where they are ("Keys: *shell* on *nas*", "Keys:
+  page strip; *shell* is no longer shown"); the status line says the same for screen readers.
+- **The alarm.** When the keys reach a frame the pointer is not over, without an action in `D` (a
+  frame's self-focus, a sibling's `focus()`), the new block's ring pulses once and the keys line
+  names the block. A click into a frame never pulses, so a pulse means something.
 
 ### 6.3 Where the keys go after a change
 
@@ -442,7 +480,12 @@ so a change mid-typing is visible.
    applies.
 3. **It stops being shown** (closed here or on another device, moved to another page, zoomed away,
    suspended, its share ended, removed after an inventory read, the fit rule, a page switch): `D`
-   puts the keys on the current page's strip entry and says so ("*shell* is no longer shown").
+   puts the keys on the current page's strip entry and says so in the keys line. When that was
+   **not** the user's own act on this device (another device, the inventory, a share ending, a
+   suspension), headers and the strip ignore Enter and Space for 800 ms after the move, as
+   `CopyAsk` arms its buttons [V `web/dashboard/src/components/workspace/CopyAsk.tsx:39`]. So
+   `rm -rf bu`, Tab, Enter typed into a terminal whose share ends after `bu` cannot hand the keys to
+   the next header's block.
 4. **Automatic and remote changes never switch this device's page.** If the current page was
    deleted elsewhere, the page now at its position becomes current, and rule 3 applies.
 5. **Block mode** returns the keys only to the block it came from, and only if that block is still
@@ -458,11 +501,15 @@ so a change mid-typing is visible.
   nothing. In `D`'s own document the chord enters block mode directly. Settings offer a short list
   and **Off**, per browser. Collisions are M-7.
 - **Block mode** shows a hint line naming the selected block ("*shell* on *nas2*: Enter to type
-  there"): arrows (or `h j k l`) select the neighbouring block; Shift+arrows move the selected block
-  (swap, or split at the edge); `z` zoom; `1`-`9` go to a page; **Enter** gives the selected block the
-  keys; **Escape**, and **any key with no binding**, return the keys to the block block mode came
-  from, and that key is dropped. No key typed in block mode reaches any frame: `D` cannot send keys
-  into a frame, and never tries.
+  there"): arrows select the neighbouring block; Shift+arrows move the selected block (swap, or
+  split at the edge); `z` zoom; `1`-`9` go to a page; **Enter** gives the selected block the keys;
+  **Escape**, and **any key with no binding**, return the keys to where block mode was entered from
+  (the block, or the `D` element that had them), and that key is dropped. No key typed in block
+  mode reaches any frame: `D` cannot send keys into a frame, and never tries.
+- **`h j k l`** also select, but only when block mode was entered by the chord in `D`'s own
+  document. Entered by a frame's `focus_out`, they are unbound and so return the keys: a compromised
+  terminal that sends `focus_out` after `git pus` cannot turn `h`, Enter into "select the left block
+  and type there".
 
 ### 6.5 Leaving an app by keyboard: a limit
 
@@ -485,8 +532,8 @@ frame's own transient and sticky activation, for shown and hidden siblings, and 
   input window (ADR-0003 §7) does not open. If no engine honours it, no gate is built (a control
   needs an attack that fails without it) and M-4's check stays as a regression test.
 - **Self-focus honoured:** a hostile block can take the keys mid-typing (the rest of a password goes
-  to it). `D` cannot tell it from a click (§6.1). Controls: the policy, if M-4 shows an engine
-  enforces it on `D`'s frames; the ring's pulse (§6.2). The rest is a residual (§11.2).
+  to it). Controls: the policy, if M-4 shows an engine enforces it on `D`'s frames; the alarm, since
+  the pointer is not over the thief (§6.2). The rest is a residual (§11.2).
 - **`top.focus()` honoured:** the keys go to `D`'s document, where a key does nothing until the user
   acts; harmless, recorded.
 
@@ -509,7 +556,7 @@ no title, no text, no size, no layout, nothing naming another block. **Re-examin
 app:** none of the four is taken from an app frame; `focus` is `D`'s to send. **Against a
 compromised terminal frame** (an xterm bug fed hostile output): it can send `focus_out` at a time it
 picks and draw a lure ("press → then Enter"); block mode's hint names the block Enter would type into,
-and an unbound key returns the keys to it. Recorded in §11.2.
+an unbound key returns the keys to it, and `h j k l` are unbound in that mode. Recorded in §11.2.
 
 ## 7. Connections and cost (Q4)
 
@@ -535,17 +582,25 @@ run all blocks in one process [to measure, M-1, M-11], separate from `D`'s.
 ### 7.2 Policy
 
 - **Shown blocks are live.**
-- **Hidden blocks** (§3.1) stay live until one of:
-  - **the soft cap** (16 wide, 6 narrow) is passed: the hidden block shown least recently is
+- **Blocks on the current page** stay live while the dashboard tab is in the background: a long job
+  left running while the user works in another browser tab keeps its connection, as today. They are
+  never suspended for idleness and are outside the soft cap; the hard cap counts them but suspends
+  every other block first (a page holds at most 8, no more than either hard cap).
+- **Away blocks** are the rest: blocks on this device's other pages, and blocks of the current page
+  drawn only as an entry, not as themselves (zoomed away; not the selected one on a narrow screen or
+  under the fit rule). A popped-out block (§9) holds no connection at all. Away blocks stay live
+  until one of:
+  - **the soft cap** (16 wide, 6 narrow) is passed: the away block shown least recently is
     suspended, **except** a block shown in the last 10 minutes, which is suspended only past the
     **hard cap** (20 wide, 8 narrow). So flipping through a page's blocks or between two pages
     does not churn;
-  - **a terminal or a shared app hidden 30 minutes** is suspended. **The user's own apps are never
-    suspended for idleness.** For a shared app, suspension ends its page state: the app starts again
-    at `/` [V `internal/control/web/app-frame.js:126`], unsent form input, a live view or stream and
-    a download or upload in progress are lost; the app's own sign-in, kept in its jar, survives.
-    Accepted for other people's apps, which hold the guest's relay credentials while live (§8.4);
-    not for the user's own (O-6).
+  - **a terminal or a shared app away for 30 minutes** is suspended, the dashboard tab's time in
+    the background included. **The user's own apps are never suspended for idleness.** For a shared
+    app, suspension ends its page state: the app starts again at `/` [V
+    `internal/control/web/app-frame.js:126`]; unsent form input, a live view or stream and a download
+    or upload in progress are lost; the app's own sign-in, kept in its jar, survives. Accepted for
+    other people's apps, which hold the guest's relay credentials while live (§8.4); not for the
+    user's own (O-6).
 - **Suspended** is today's idle `ready` state: connection closed, frame unmounted through
   `about:blank` [V `workspace.ts:707-740`; `frame-host.ts:119-124`]. Its card: "Suspended to save
   connections" and **Resume**; showing the block resumes it. It holds no frame, so sign-out's
@@ -568,12 +623,15 @@ Every first connect and resume goes through one queue per dashboard tab:
 - A guest's suspended connection is closed before its resume is queued, so the 2-per-person count
   has room; a resume refused `limit_reached` within the CP's grace waits once in the queue before it
   shows the card [V `shares.go:766-786`].
+- **Automatic reconnects bypass the queue** (N-30 already caps them). After a CP restart, up to 20
+  live blocks recover at once and can mint past the bucket; a refused recovery waits and is refunded
+  [V `connection.ts:607-614`], so nothing is refused.
 
 ### 7.4 Phones
 
 The narrow caps (6 soft, 8 hard): one block shown, a page of 8 flipped through stays live. Mobile
 systems freeze hidden tabs; connections that die reconnect by today's path, and the 30-minute rule
-counts a backgrounded dashboard tab as hidden. M-9 measures the battery and may lower the caps.
+counts a backgrounded dashboard tab's time for away blocks. M-9 measures the battery and may lower the caps.
 
 ### 7.5 Many blocks on one machine
 
@@ -654,19 +712,37 @@ spent the guest is STUN only. This follows from the guest opening the app once; 
 record it.
 
 **What this ADR adds:** shared blocks synced to every device, started when shown, beside the guest's
-own blocks; each start mints fresh credentials. **What it does about it:** hidden shared apps are
-suspended after 30 minutes (§7.2), so fewer credentials are handed out; the relay card says the
-relay limit or allowance was reached. That bounds how often credentials reach the app, not what a
+own blocks; each start mints fresh credentials. **What it does about it:** shared apps away 30
+minutes are suspended (§7.2), so fewer credentials are handed out; the relay card says the relay
+limit or allowance was reached. That bounds how often credentials reach the app, not what a
 harvested one does.
 
-**Smallest sound fix, on its own track (O-11):** mint a guest's credentials under a **relay handle
-per share**, HMAC(secret, user ‖ share), so `user-quota` counts per (guest, share) and a hostile share
-can exhaust only its own 16 allocations; the stage-2 meter maps that handle to the guest and the
-share, and a **per-share monthly relay cap** (a new entitlement row) bounds what one share spends of
-the guest's allowance. coturn is unchanged (`total-quota` 160 still bounds the server [V
-`deploy/coturn/turnserver.conf:61`]); the CP's mint and the meter's table change. A guest with
-several shares can then hold more than 16 allocations, which `total-quota`'s sizing must allow for. **Not a prerequisite for blocks:** it is a weakness of
-app sharing as built; recommended before app sharing is public.
+**The constraint any fix must keep.** coturn's sizing rests on "a hostile app holds at most its own
+user's 16, so it denies relay to that user only", with `total-quota` kept at "at least 3 ×
+user-quota, so one user cannot deny the rest" [V `deploy/coturn/turnserver.conf:46-61`]. A handle
+per share would break it: a guest of *k* shares holds 16 × (*k* + 1) allocations, and *k* is set by
+whoever creates shares, so ten sock-puppet shares give one person the hosted server's whole 160.
+
+**Smallest sound fix, on its own track (O-11): one second handle per guest.**
+
+- **Two buckets per person.** The CP mints credentials for connections to the user's own resources
+  under today's handle, and for every connection through a share under a second one,
+  HMAC(secret, "shared" ‖ user ID). coturn's `user-quota` then counts each bucket on its own: no
+  share can starve the guest's own blocks; shares can still starve each other (recorded).
+- **Allowance, the same split.** When the meter maps handles back (stage 2, ADR-0006 Appendix C), it
+  writes the shared handle to the guest's **shared** relay allowance, a new entitlement row beside
+  today's, so a hostile share cannot spend what the guest's own blocks need.
+- **The new per-person maximum is 32 allocations.** `total-quota` must then be at least 3 × 32 = 96
+  to keep "one user cannot deny the rest"; the hosted 160 passes, and the sizing comment in
+  `turnserver.conf` changes in the same change.
+- coturn is unchanged; the CP's mint (one more label to `Handle`) and the meter's table change. The
+  second handle is a second stable pseudonym in cleartext on UDP, like the first.
+- Checked for soundness: a guest cannot choose which bucket a connection uses (the CP picks it from
+  whether the connection is through a share); an owner cannot spend the guest's own bucket; the
+  bound per person is fixed, not set by others.
+
+**Not a prerequisite for blocks:** it is a weakness of app sharing as built; recommended before app
+sharing is public.
 
 ### 8.5 A layout shared with another person: out of scope
 
@@ -707,9 +783,15 @@ and the bell.
 - **ADR-0003 §4 / ADR-0013 §7.1, tightened:** a guest's app frame gets `allow="clipboard-write"`
   without `fullscreen` (O-10): a hostile shared app can no longer cover the Workspace with fake
   headers. `D`'s own Full screen does not need the frame's permission (implementation notes §G.2).
+- **Also tightened (O-14):** a guest's app frame loses `allow-modals` [V `frame-host.ts:33`], so a
+  shared app's `prompt("Lem: re-enter your password")` cannot put a dialog over the whole Workspace.
+  **What it breaks**, for guests only: `alert()` shows nothing, `confirm()` returns false, `prompt()`
+  returns null, `print()` does nothing. An app that guards an action with `confirm()` silently
+  cancels it for guests; that is a real cost, hence an owner question. Whether an engine already
+  suppresses dialogs from cross-origin frames is M-12. The user's own app frames keep it.
 - **The wire contract:** `workspace_state` version 2, 32 KiB for the workspace messages; **the
   4-level depth cap is unchanged** for every channel.
-- **Unchanged:** labels, origins, sandbox; every listener rule; "`D` shows no frame-supplied title,
+- **Unchanged:** labels, origins, the sandbox except the tightening above; every listener rule; "`D` shows no frame-supplied title,
   icon or location"; the reconnect cap; program copy; sign-out. **Nothing is loosened.**
 
 ### 11.2 Threats
@@ -719,14 +801,16 @@ and the bell.
 | A hostile app (another user's shared app) | Enter block mode at a moment it picks and steer typing into another block | No new message taken from app frames; an unbound key returns the keys and is dropped (§6.4, §6.7; WB-02) | — |
 | A hostile block | Message, navigate or read another block; reach `D` through a popup | §8.3: listener checks, origins, sandbox, COOP (WB-01) | §8.3's known leaks |
 | A hostile block | Move the keys into the user's terminal (`focus()` on a sibling) | The focus gate, if M-4 shows it works (§6.6; WB-03) | Into an app block: not gated |
-| A hostile block | Take the keys for itself while the user types elsewhere | The policy if an engine enforces it; the ring's pulse (§6.2, §6.6; WB-18) | Where an engine allows it: keystrokes typed before the user notices |
+| A hostile block | Take the keys for itself while the user types elsewhere | The policy if an engine enforces it; the alarm when the pointer is not over it (§6.2, §6.6; WB-18) | Where an engine allows it: keystrokes typed before the user notices |
+| A hostile owner of a shared terminal | End the share mid-typing so Tab, Enter hand the keys to another block | Enter and Space ignored 800 ms after an automatic move; the keys line (§6.3; WB-19) | — |
+| A hostile shared app | A dialog over the Workspace asking for a password | No `allow-modals` for guest app frames (§11.1; WB-11) | Where the owner rules against O-14 |
 | A hostile block | Clickjacking by layout: a click landing in a frame the user did not aim at | The cover; the settle on every rectangle change, remote ones included (§5.2; WB-06) | — |
 | Another device, the inventory, a share's end | Move the keys into a different block, or switch the page | §6.3 (WB-19) | — |
 | A hostile block | Look like another block or like Lem's header; full screen over the Workspace | Headers, borders, whose mark outside every frame at every size; no `fullscreen` for shared apps (§8.1, §11.1; WB-11) | Fake content inside its own rectangle; the user's own app in full screen |
-| A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another block | Block mode's hint names the target; unbound keys return (§6.4) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
+| A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another block | Block mode's hint names the target; unbound keys return; no `h j k l` after a frame's `focus_out` (§6.4; WB-05) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
 | A hostile program | Trigger the chord or block mode | Only a trusted `keydown` in the frame (WB-04) | — |
 | A hostile program | Claim attention (`blocked`, bells) | Enums, rate-capped, display only, its own block (§10; WB-14) | The user looks at that block |
-| A hostile shared app | Take the guest's relay quota and allowance with harvested credentials | Existing weakness (§8.4); hidden shared apps suspended; per-share handle and cap on their own track | Until O-11 is built, as today |
+| A hostile shared app | Take the guest's relay quota and allowance with harvested credentials | Existing weakness (§8.4); away shared apps suspended; a second handle and allowance per guest for shares, on their own track | Until O-11 is built, as today; after it, shares can starve each other |
 | A hostile shared app | Crash every block's shared frame process | M-11; the user suspends or removes it (§7.6) | Blocks down for up to 5 minutes per three crashes |
 | A forged document | Open someone else's resource or share | IDs grant nothing; the CP's checks (§4.2, §4.3; WB-08) | — |
 | Many blocks | Exhaust permits, credentials, relay, the engine | Caps, hysteresis, pacing (§7; WB-12) | A relayed user has 3-4 live blocks |
@@ -744,21 +828,21 @@ Each `[secure]` test plants the attack and fails with its control removed; every
 | WB-02 | `[secure]` a **focused** hostile app posts `focus_out`, `status` and `bell`, then within 1 s the keys `l`, `s`, Space, Enter, Tab, Enter, `ls⏎` are typed → no byte at the user's terminal, block mode never entered, layout, page and zoom unchanged; fails with the kind check removed. A terminal frame's `focus_out`, then Enter back into it and a second `focus_out`, five times in a second → the fifth dropped; in block mode an unbound key returns the keys to the origin block and reaches no frame | §6.4, §6.7 | `runtime-e2e`, three lanes; vitest |
 | WB-03 | `[secure]` (if M-4) the user clicks in the terminal, a hostile block steals the keys, then calls `frames[t].focus()`, the user types → nothing reaches the engine, "Click here to type" shown; after a click in it or block mode's Enter → bytes arrive | §6.6 | `runtime-e2e`, three lanes |
 | WB-04 | `[secure]` the chord in a terminal, and in a guest's view-only terminal → no byte to the engine, block mode; Ctrl+Space still sends NUL; output of any bytes never enters block mode | §6.4 | `runtime-e2e` |
-| WB-05 | `[secure]` block mode: letters, digits past the pages, Tab → no byte anywhere, the keys back at the origin block; Enter → the selected block has the keys | §6.4 | `runtime-e2e` |
+| WB-05 | `[secure]` block mode: letters, digits past the pages, Tab → no byte anywhere, the keys back at the origin block; Enter → the selected block has the keys. **Entered by a terminal's `focus_out`: `h`, then Enter → the keys back in that terminal, the left block gets nothing**; fails with the alias rule removed. Entered by the chord in `D`: `h` selects | §6.4 | `runtime-e2e` |
 | WB-06 | `[secure]` a planted counter in a hostile app sees no pointer event during a header or divider drag over it; a click within 300 ms of a drop at the old pointer place reaches no frame; **a remote document adopted on window focus that moves the hostile block under the pointer, then a click within 300 ms → no frame gets it**; the same after an inventory removal and a suspension; `pointercancel`, Escape and blur restore the frames' pointer | §5.2 | `runtime-e2e`, three lanes |
 | WB-07 | Frames never move: through split, swap, drag, zoom, page switch, migration and adoption, every live frame keeps its element, fires no `load`, keeps its `cid`; a `MutationObserver` sees slots only added at a start and removed at a close or suspension | §5.1 | vitest; `runtime-e2e` |
-| WB-08 | CP checks: each rule of §4.3 broken, an unknown member, a 9th leaf, a second empty leaf, a parent ahead of its child or on another page, a cycle, 9 children, nested same direction, weights off 10000 or under 1000, a terminal twice, a `share_id` twice, a `machine_id` not minted, over 32 KiB → refused; the schema-maximal document of §4.2 → accepted; version 1 still accepted; a forged `share_id` → stored, its connection `not_found` | §4.2, §4.3 | `internal/cp` unit; schema vectors |
-| WB-09 | Property: random sequences of edits, and merges of random edits of one base on two sides, always give a document `Check` accepts, and `normalise` is idempotent; migration golden cases (`single`, `split`, `stack`, empty panes, 0, 1, 20 and 50 tabs, a bad `machine_id`, a repeated terminal); two devices migrating one version-1 revision concurrently end with exactly one migration's document; one terminal opened on two devices before syncing → one block | §4.4-§4.6 | vitest |
-| WB-10 | An older dashboard given version 2 writes nothing; its stale version-1 write gets 409 and it retries harmlessly; a write the CP refuses shows the banner, **Use the saved layout** adopts the stored one | §4.5, §4.6 | vitest; `internal/cp` unit |
-| WB-11 | `[secure]` a share's block shows its mark, owner, role and border at the minimum size, zoomed, narrow and in block mode, also when named like one of the user's own; `<img src=x onerror=…>` names are text; a guest app frame has no `fullscreen` in `allow` and its `requestFullscreen()` is refused | §8.1, §11.1 | vitest; e2e |
-| WB-12 | Caps: the 9th leaf, the 21st page, the 51st block refused with a notice; past the soft cap the least recently shown hidden block is suspended, one shown in the last 10 minutes only past the hard cap; terminals and shared apps hidden 30 minutes (fake clock, the dashboard tab in the background counts) suspended, own apps not; **10 flips a minute for 10 minutes on a narrow screen through a page of 8 and between two pages → no block shows a refusal**; a CP `rate_limited` → the waiting card, then connected; no start spends N-30's cap | §4.8, §7.2, §7.3 | vitest; probe |
+| WB-08 | CP checks: each rule of §4.3 broken, **cells on a page index at or past the number of pages (2 pages, cells on page 5)**, an unknown member, a 9th leaf, a second empty leaf, a parent ahead of its child or on another page, a cycle, 9 children, nested same direction, weights off 10000 or under 1000, a terminal twice, a `share_id` twice, a `machine_id` not minted, over 32 KiB → refused; the schema-maximal document of §4.2 → accepted; version 1 still accepted; a forged `share_id` → stored, its connection `not_found` | §4.2, §4.3 | `internal/cp` unit; schema vectors |
+| WB-09 | Property: random sequences of edits, and merges of random edits of one base on two sides, always give a document `Check` accepts (so never the banner), and `normalise` reaches a fixed point in one pass and is idempotent; named cases: **A resizes page P while B moves block X from P to Q and writes first → X on exactly one page, no banner**; stored 48 blocks plus 3 opened here → 50, one counted; a page deleted here and changed there → kept; migration golden cases (`single`, `split`, `stack`, empty panes, 0, 1, 20 and 50 tabs, a bad `machine_id`, a repeated terminal); two devices migrating one version-1 revision concurrently end with exactly one migration's document; one terminal opened on two devices before syncing → one block | §4.4-§4.6 | vitest |
+| WB-10 | An older dashboard given version 2 writes nothing; its stale version-1 write gets 409 and it retries harmlessly; a write the CP refuses shows the banner, **Use the saved layout** adopts the stored one. **Deferred take:** another device's write arrives during a drag here, the drag drops, the next write → both edits survive (the other's opened block present, its closed block absent, this drop applied); fails if the base advances before the take | §4.5, §4.6 | vitest; `internal/cp` unit |
+| WB-11 | `[secure]` a share's block shows its mark, owner, role and border at the minimum size, zoomed, narrow and in block mode, also when named like one of the user's own; `<img src=x onerror=…>` names are text; a guest app frame has no `fullscreen` in `allow` and its `requestFullscreen()` is refused; it has no `allow-modals` and its `prompt()` shows no dialog (if O-14); the user's own app frame keeps both | §8.1, §11.1 | vitest; e2e |
+| WB-12 | Caps: the 9th leaf, the 21st page, the 51st block refused with a notice; past the soft cap the least recently shown away block is suspended, one shown in the last 10 minutes only past the hard cap; terminals and shared apps away 30 minutes (fake clock, the dashboard tab in the background counts) suspended, own apps not; **a terminal and a shared app on the current page, the dashboard tab in the background for 2 hours → both still live**; **10 flips a minute for 10 minutes on a narrow screen through a page of 8 and between two pages → no block shows a refusal**; a CP `rate_limited` → the waiting card, then connected; no start spends N-30's cap | §4.8, §7.2, §7.3 | vitest; probe |
 | WB-13 | `[secure]` sign-out with blocks live, suspended, waiting and popped out: every frame gone, `lem-frames` released, app origins cleared (ADR-0003 §9.4), `lem.workspace.page` and `.out` keys removed | §7.2, §9 | e2e, three lanes |
 | WB-14 | `[secure]` (step 8) `status` with an unknown value, a text member, past 4 a second, or from an app frame → dropped; neither message moves the keys, the page or the layout | §6.7, §10 | vitest; `runtime-e2e` |
 | WB-15 | `[secure]` the owner's shared block shows presence and Stop sharing at the minimum size; Stop sharing closes the guest within 5 s, whose block shows Access ended, holds no connection and is not removed | §8.1, §8.2 | e2e |
 | WB-16 | Accessibility: axe on a 4-block page; separators by keyboard, applied after the last press; header order follows the screen; moves announced | §5.4 | Playwright |
 | WB-17 | Pop out: the block becomes a placeholder, its connection closes, the state survives a reload; Show here again starts it; no item on a same-site deployment | §9 | e2e (after ADR-0014) |
-| WB-18 | The ring follows within 200 ms a click in another frame, a sibling's `focus()` and a frame's self-focus (where M-4 shows they work), and pulses when `D` did not cause the move | §6.2 | `runtime-e2e`, three lanes |
-| WB-19 | `[secure]` a remote document that moves the block with the keys to another page, closes it, or deletes the current page; a share ended; an inventory removal; a suspension → the keys on the strip entry, never in another frame, this device's page unchanged (or the neighbour when deleted) | §6.3 | vitest; `runtime-e2e` |
+| WB-18 | The ring follows within 200 ms a click in another frame, a sibling's `focus()` and a frame's self-focus (where M-4 shows they work). A click never pulses; a move to a frame the pointer is not over pulses and the visible keys line names the block | §6.2 | `runtime-e2e`, three lanes |
+| WB-19 | `[secure]` a remote document that moves the block with the keys to another page, closes it, or deletes the current page; a share ended; an inventory removal; a suspension → the keys on the strip entry, never in another frame, this device's page unchanged (or the neighbour when deleted), the keys line visible. **A guest typing in a shared terminal; the owner stops sharing; Tab then Enter within 300 ms → no frame gets the keys, no block's header activated**; fails with the 800 ms guard removed | §6.3 | vitest; `runtime-e2e` |
 
 ## 12. Measurements (step 0)
 
@@ -770,7 +854,7 @@ on Chromium, Firefox and WebKit; phones and Safari by hand.
 | M-1 | Per live terminal and app block, idle and streaming, with 1, 4, 8, 16 and 20 live: **keystroke-to-echo latency in the focused terminal with 0, 1, 4 and 7 others streaming**; the memory of `D`'s process **and of every frame process** of the dashboard tab; which frames share a process; the engine's memory and CPU per idle connection | Visible cap = the largest of 4, 6, 8 keeping echo p95 under 50 ms over a direct path on a mid-range laptop; soft cap = the largest of 8, 12, 16 keeping all the tab's processes under 1.5 GB. Under 4 visible: **stop**, to the owner |
 | M-2 | Peer connections per page and per process before failure | Hard cap at most half the lowest |
 | M-3 | Relay allocations per live block in `auto` | If a relayed user cannot hold 4 live blocks at `user-quota` 16, O-11 goes to the owner before step 6 |
-| M-4 | Per engine, with and without transient and sticky activation, shown and hidden: a frame's `top.frames[i].focus()`; a frame focusing its own element while the keys are in a sibling; `top.focus()` and `parent.focus()`; whether `D` gets any event on a frame-to-frame move; Chromium's `focus-without-user-activation` on `D`'s frames | Sibling focus works anywhere: build the gate. Self-focus works: the residual stands, the ring's pulse ships, the policy where enforced |
+| M-4 | Per engine, with and without transient and sticky activation, shown and hidden: a frame's `top.frames[i].focus()`; a frame focusing its own element while the keys are in a sibling; `top.focus()` and `parent.focus()`; whether `D` gets any event on a frame-to-frame move; whether `pointerover`/`pointerleave` on the iframe element fire in `D`; Chromium's `focus-without-user-activation` on `D`'s frames | Sibling focus works anywhere: build the gate. Self-focus works: the residual stands, the alarm ships, the policy where enforced. No pointer events in `D`: the alarm falls back to every move `D` did not cause |
 | M-5 | With the cover, `pointer-events: none` and `touch-action: none`, no pointer event reaches any frame, mouse and touch (iPad), per engine | **Stop**: §5.2 needs it |
 | M-6 | Resize messages to the engine during a divider drag, on release versus live | Informational |
 | M-7 | The chord reaches the terminal frame's `keydown` on Windows, macOS, Linux and ChromeOS, with common input methods on and off, and is not taken by the browser or the system (ChromeOS uses it to switch input methods) | Another default where it collides; if none works anywhere, **Off** by default |
@@ -778,6 +862,7 @@ on Chromium, Firefox and WebKit; phones and Safari by hand.
 | M-9 | Battery: a phone with 0 and 8 hidden live terminal blocks for 30 minutes, the dashboard tab hidden | Noticeable drain: lower the narrow caps |
 | M-10 | The schema-maximal version-2 document's size | Over 32 KiB: lower name length or the page cap |
 | M-11 | A frame allocating until its process dies: which blocks die with it, per engine; what `D` shows; how many reconnects each block spends to recover | Informational; §7.6's reload if `D` does not recover |
+| M-12 | Per engine, whether a cross-origin frame's `alert`, `confirm` and `prompt` show a dialog, with and without `allow-modals` | Informational for O-14 |
 
 ## 13. Build sequence
 
@@ -786,10 +871,10 @@ an engine release.
 
 | Step | What | After | Independent security review |
 |---|---|---|---|
-| 0 | Measurements M-1 to M-11 | — | — |
-| 1 | **Wire and CP:** `workspace_state` version 2 (flat cells), §4.3's checks, 32 KiB, vectors including the schema-maximal document | 0 | Yes, light: a parser and its limits |
-| 2 | **Model, no new controls:** the tree module and `normalise`, migration, the per-page merge, the refused-write banner, version-2 sync, per-device page; slots placed from the tree; today's layouts as trees; shared blocks stored; the keys ring and §6.3's rules | 1 | **Yes**: frames never moved, the whose mark, where the keys go |
-| 3 | **Tiling:** pages strip, Split, the empty block, Close, dividers, the cover and the settle, Zoom, the narrow switcher, the fit rule, accessibility; no `fullscreen` for guest app frames | 2 | **Yes**: the cover, the settle, `allow` |
+| 0 | Measurements M-1 to M-12 | — | — |
+| 1 | **Wire and CP:** `workspace_state` version 2 (flat cells), §4.3's checks, 32 KiB, vectors including the schema-maximal document; the fake CP's machine IDs in the minted form | 0 | Yes, light: a parser and its limits |
+| 2 | **Model, no new controls:** the tree module and `normalise`, migration, the per-page merge, the deferred take, the refused-write banner, version-2 sync, per-device page; slots placed from the tree; today's layouts as trees; shared blocks stored; the keys ring, the keys line and §6.3's rules with the 800 ms guard | 1 | **Yes**: frames never moved, the whose mark, where the keys go |
+| 3 | **Tiling:** pages strip, Split, the empty block, Close, dividers, the cover and the settle, Zoom, the narrow switcher, the fit rule, accessibility; no `fullscreen` (and, if O-14, no `allow-modals`) for guest app frames | 2 | **Yes**: the cover, the settle, `allow`, sandbox |
 | 4 | **Drag** of blocks and rail items | 3 | **Yes**, with 3's reviewer |
 | 5 | **Keyboard:** the chord in `term.js` (before view mode), `focus_out` from terminal frames only, block mode, the focus gate if M-4 calls for it, the frame schema and vectors | 2 | **Yes**: new messages, the kind check, input gating |
 | 6 | **Connections:** caps and hysteresis, suspend and resume, idle suspension, the pacing queue, first connects that wait, §7.6's reload if M-11 calls for it | 2 | **Yes**: connection lifecycle, sign-out |
@@ -820,6 +905,8 @@ zoom or current page; a key path from app frames; any engine change.
 | Syncing the page, keys and zoom | Devices would move each other's view |
 | An operation log or CRDT for the layout | One user's document, rarely written twice at once; the per-page merge and `normalise` suffice |
 | A frame message carrying the program's title | ADR-0003 §5 |
+| A relay handle per share (revision 2's O-11) | A guest of *k* shares would hold 16 × (*k* + 1) allocations, *k* set by others: one person could take the whole `total-quota` (§8.4) |
+| Capping relay mints to 2 distinct share handles per user per credential lifetime | Sound, but a CP-side rule with state per user and lifetime, for the same bound the second handle gives by construction |
 
 ## 16. Open questions for the owner
 
@@ -830,14 +917,15 @@ zoom or current page; a key path from app frames; any engine change.
 | O-3 | Apps are left by keyboard only through the browser's Tab where the app allows it, else by a click on a header? | **Accept** (§6.5) |
 | O-4 | The current page, keys and zoom per device, not synced? | **Yes** (§4.6) |
 | O-5 | 8 blocks a page, 20 pages, live caps 16/20 wide and 6/8 narrow, a block shown in the last 10 minutes kept? | **Yes** as starting numbers; M-1, M-2, M-9 set them |
-| O-6 | Suspend terminals and shared apps hidden 30 minutes (a background dashboard tab counts), never the user's own apps for idleness? It ends a shared app's page state | **Yes** (§7.2) |
+| O-6 | Never suspend a block on the current page for idleness, even with the dashboard tab in the background; suspend terminals and shared apps away on other pages (or zoomed away) 30 minutes; never the user's own apps for idleness? It ends an away shared app's page state | **Yes** (§7.2) |
 | O-7 | Opening a resource fills the selected empty block if there is one, otherwise opens a new page; dragging from the list splits? | **Yes** (§4.7) |
 | O-8 | Store shared blocks in the document, so they follow the user across devices? | **Yes** (§4.2) |
 | O-9 | A terminal in one block; the user's own apps may be duplicated, shared apps not in the first build? | **Yes** (§3.3) |
 | O-10 | Drop `fullscreen` from shared app frames? | **Yes**; `D`'s Full screen still works (§11.1) |
-| O-11 | Relay: a relay handle per share and a per-share monthly relay cap for guests (an existing weakness of app sharing, §8.4); and `user-quota` 16 versus 24 or relay after a direct attempt fails (ADR-0006) | **Per-share handle and cap: yes, on its own track before app sharing is public**; quota after M-3 |
+| O-11 | Relay (an existing weakness of app sharing, §8.4): one second relay handle per guest for everything shared with them, with its own quota and its own relay allowance, so a hostile share cannot starve the guest's own blocks; each person at most 32 allocations, `total-quota` at least 96. Separately, `user-quota` 16 versus 24, or relay only after a direct attempt fails (ADR-0006) | **Second handle: yes, on its own track before app sharing is public**; quota after M-3 |
 | O-12 | Accept that a hostile shared app can crash every block's frame process, recovered by the user removing it? | **Accept** pending M-11 |
 | O-13 | Machine status, files and note blocks LATER? | **Yes** (§3.4) |
+| O-14 | Drop `allow-modals` from shared app frames? Guests then get no `alert`, `confirm` returns false, `prompt` null: an app that confirms deletions cancels them for guests | **Yes**: a shared app's dialog over the whole Workspace is a phishing surface; owners whose apps need dialogs are rare and the guest still has the app's own UI (§11.1) |
 
 ## 17. Changes to earlier decisions (on acceptance)
 
@@ -846,7 +934,8 @@ Each gets a dated one-line pointer where it lives.
 | Where | Today | Becomes |
 |---|---|---|
 | ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus` (if M-4), later `status` and `bell`, terminal frames only (§6.7) |
-| ADR-0003 §4; ADR-0013 §7.1 | App frames `allow` `fullscreen` | Not for a guest's app frame (§11.1) |
+| ADR-0003 §4; ADR-0013 §7.1 | App frames `allow` `fullscreen`, sandbox `allow-modals` | Neither for a guest's app frame (§11.1; `allow-modals` if O-14) |
+| `deploy/coturn/turnserver.conf` sizing comment; ADR-0006 §3.6 | One handle per user, 16 per person | If O-11 is ruled: two handles, 32 per person, `total-quota` at least 96 (its own change) |
 | ADR-0003 implementation notes §G.3 | A terminal-only chord as a follow-up | Built as §6.4 |
 | ADR-0013 §8 | Guest relay metered to the guest's allowance | Records §8.4's harvest; O-11's fix if ruled |
 | `docs/design/dashboard-workspace.md` §4 | Tabs, two panes, focus synced, refused writes stop | Pages of blocks; page and keys per device; 50 blocks, 20 pages; the refused-write banner |
@@ -868,7 +957,7 @@ against the tree; all were found correct.
 | S2-4 normal form not closed; duplicate terminals | **Fixed** (§4.1, §4.4, §4.3 rule 7): children up to 8, so flattening never overflows; one `normalise` after every edit and merge with exact weight renormalisation (unchanged when valid); duplicate terminals and shares removed in the merge and refused by the CP; WB-09 property test |
 | S2-5 migration not deterministic | **Fixed** (§4.5): a pure function, page IDs derived from tab IDs by SHA-256; version-1 inputs migrated before a merge; WB-09 concurrent migration |
 | S2-6 suspension thrash | **Fixed** (§7.1-§7.4): the credential limit listed; soft and hard caps with 10-minute hysteresis; narrow caps raised to 6/8; a pacing queue under all three CP limits with a waiting card, never a refusal; WB-12's 10-flips-a-minute case |
-| S2-7 relay harvested by a shared app | **Analysed and put to the owner** (§8.4, O-11): it exists today under ADR-0013 for any opened shared app; this ADR's addition and its partial mitigation (shared apps suspended when hidden) stated; the per-share handle and cap proposed on its own track, not a prerequisite |
+| S2-7 relay harvested by a shared app | **Analysed and put to the owner** (§8.4, O-11): it exists today under ADR-0013 for any opened shared app; this ADR's addition and its partial mitigation (shared apps suspended when away) stated; the fix, revised in revision 3 (N-5), on its own track, not a prerequisite |
 | S2-8 M-1's metric; shared process | **Fixed** (§7.6, M-1, M-11): echo latency in the focused terminal and every frame process's memory; the crash blast radius as M-11, residual, recovery, O-12 |
 | S3-1 xterm's NUL | **Fixed** (§6.4): Ctrl+Shift+Space produces no key in xterm 5.5; M-7's expectation removed |
 | S3-2 chord in view mode | **Fixed** (§6.4): handled before the view-mode branch; WB-04 |
@@ -887,3 +976,24 @@ against the tree; all were found correct.
 | S3-15 `fullscreen` on shared apps | **Fixed** (§11.1, O-10): dropped for guest app frames, recommended |
 | S3-16 WB-01 gaps | **Fixed**: popup `opener`, `top.focus()` |
 | S3-17 evidence | **Fixed**: §1's isolation sentence cites ADR-0003 §4 and the sandbox lines for what they show; §8.3 names the sandboxed navigation flag; §4.5 says the stale page retries harmlessly |
+
+**Verification of revision 2** (`1c28770`, same file): no S1 left; five S2 and the S3 notes, each
+checked against the tree and found correct.
+
+| Finding | Disposition (revision 3) |
+|---|---|
+| N-0 the kind check | Verified sound by the review; no change |
+| N-1 `normalise`: one block in two leaves, over 50 blocks, single pass | **Fixed** (§4.4, §4.6): a block named by several leaves keeps the one from `stored`, else the first; blocks capped at 50 in the merge and in `normalise`, `stored`'s first; steps reordered (blocks, overflow, pages, trees, weights, order) and run to a fixed point; a page deleted here and changed there is kept; **Delete page** closes its blocks; "no ordinary edit reaches the banner"; WB-09's A-resizes, B-moves case |
+| N-2 cells on a missing page | **Fixed** (§4.3 rule 2); WB-08 vector |
+| N-3 deferred adoption reverting edits | **Fixed** (§4.6, §5.2): the whole take is deferred, base included, and merged as a 409 would be; WB-10 case |
+| N-4 Tab, Enter after an automatic move | **Fixed** (§6.3 rule 3): headers and the strip ignore Enter and Space 800 ms after a move not made by the user here, as `CopyAsk`; the visible keys line; WB-19 case; threat row |
+| N-5 per-share handle breaks the coturn sizing | **Fixed** (§8.4, O-11, §15): one second handle per guest for everything shared with them, own and shared in separate quota and allowance buckets, 32 per person, `total-quota` at least 96; the per-share handle and the mint-count alternative rejected |
+| N-6 the `h` + Enter path | **Fixed** (§6.4): `h j k l` only when block mode was entered in `D`; Escape from a `D` entry returns the keys to the `D` element; WB-05 |
+| N-7 the pulse is no alarm; `sr-only` line | **Fixed** (§6.1, §6.2): pulse only when the keys reach a frame the pointer is not over; a visible keys line; M-4 measures the pointer events |
+| "No pointer is down" | **Fixed** (§5.2): only `D`'s presses are known, said |
+| N-8 reconnects bypass the queue | **Recorded** (§7.3) |
+| N-9 name length in bytes | **Fixed** (§4.2) |
+| Deleting a page | **Fixed** (§4.4, §4.6) |
+| Fixture machine IDs | **Fixed** (§4.2, §13 step 1) |
+| `allow-modals` on guest app frames | **Proposed, owner question** (§11.1, O-14, M-12, WB-11): what it breaks is stated (`alert`, `confirm`, `prompt`, `print` for guests) and is a real cost for apps that confirm actions; recommended |
+| Product change (not from the review) | Blocks on the current page are never suspended for idleness, even with the dashboard tab in the background; idle suspension applies to away blocks only; the hard cap still counts all (§7.2, WB-12, O-6) |
