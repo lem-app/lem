@@ -628,6 +628,21 @@ type PresenceItem struct {
 type PresenceResponse struct {
 	Online     bool           `json:"online"`
 	AttachedBy []PresenceItem `json:"attached_by"`
+	// Shares is, on GET /__lem/tab/presence for the owner's own tab only,
+	// the active shares of the tab's one resource (ADR-0014 §7.3); absent
+	// on every other answer, a guest's tab's included.
+	Shares []TabShare `json:"shares,omitempty"`
+}
+
+// TabShare is one active share of the owner's tab's resource: what the
+// owner's Stop sharing names (POST /__lem/tab/shares/{share_id}/revoke),
+// and grantee_id, which presence entries' user_id ties to it.
+type TabShare struct {
+	ID          string `json:"id"`
+	GranteeID   string `json:"grantee_id"`
+	GranteeName string `json:"grantee_name,omitempty"`
+	Role        string `json:"role"`
+	State       string `json:"state"`
 }
 
 // ReportCreateRequest is POST /v1/reports: a party to a share reports it.
@@ -738,6 +753,7 @@ type TabTokenResponse struct {
 // TabMeResponse is GET /__lem/tab/me: the frame's init and the bar.
 type TabMeResponse struct {
 	UserID        string         `json:"user_id"`
+	OwnerID       string         `json:"owner_id"`
 	MachineID     string         `json:"machine_id"`
 	Resource      string         `json:"resource"`
 	Kind          string         `json:"kind"`
