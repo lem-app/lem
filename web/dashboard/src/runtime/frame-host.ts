@@ -39,6 +39,14 @@ export const ALLOW: Record<FrameKind, string> = {
 };
 export const ENTRY: Record<FrameKind, string> = { terminal: '/__bb/term', app: '/__bb/start' };
 
+/** How long a give asked for before the frame's init stays good: a tab's
+ * open (Workspace's KEYS_WAIT_MS). */
+export const GIVE_WAIT_MS = 10_000;
+
+/** The one give waiting for its frame's init: the last asked for. Any later
+ * give, to whatever frame, ends it. */
+let waiting: { host: FrameHost; at: number } | null = null;
+
 const F_TO_D = new Set([
   'ready',
   'fp',
@@ -68,6 +76,8 @@ export class FrameHost implements FrameHostLike {
   readonly el: HTMLIFrameElement;
   onMessage: ((m: FrameIn) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
+  /** Whether this document of the frame was sent its init. */
+  private inited = false;
 
   /** The frame's accessible name: what it shows ("Terminal: shell"). */
   static title(kind: FrameKind, label: string): string {
@@ -112,22 +122,53 @@ export class FrameHost implements FrameHostLike {
 
   post(msg: FrameOut): void {
     this.el.contentWindow?.postMessage(msg, this.origin);
+    if (msg.t !== 'init') return;
+    this.inited = true;
+    if (waiting?.host !== this) return;
+    const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
+    waiting = null;
+    if (ok) this.give();
   }
 
   reload(): void {
+    this.inited = false;
     this.el.src = this.origin + ENTRY[this.kind];
   }
 
-  /** The dashboard's own act, which the focus guard takes as the user's. */
+  /**
+   * The dashboard's own act, which the focus guard takes as the user's
+   * (ADR-0015 §6): it marks the give, focuses the frame's window, and asks
+   * the frame to focus its own element (focus). Measured on all three
+   * engines:
+   * - Not this.el.focus(): on Chromium and WebKit the keys it moves into a
+   *   frame can then be taken by a sibling frame while the dashboard's
+   *   document still names this one, a move no read can see.
+   * - The window's focus(): on Chromium, more than 5 s after the user's last
+   *   press in the frame's pane, a frame's own focus() does nothing; the
+   *   dashboard's focus() of its window, made in the user's act, lets it.
+   *   A sibling's grab after it is seen.
+   * - The message: WebKit moves no keys by the window's focus() alone.
+   * Before the frame's init (a tab just opened) the window is focused at
+   * once and the message waits for the init, for GIVE_WAIT_MS, unless
+   * another give is asked for meanwhile.
+   */
   focus(): void {
+    // Before its init the frame drops every message (lem-frame.js): the
+    // message waits for it (a tab just opened). The window is focused now,
+    // in the user's act: on WebKit a frame up seconds later can no longer
+    // take the keys by its own focus() alone (measured).
+    waiting = this.inited ? null : { host: this, at: performance.now() };
+    this.give(this.inited);
+  }
+
+  private give(andMessage = true): void {
     markGiven(this.el);
-    this.el.focus();
-    // Firefox leaves the keys where they were on a cross-origin frame
-    // element's focus() (measured): its window's focus() moves them.
-    if (this.el.ownerDocument.activeElement !== this.el) this.el.contentWindow?.focus();
+    this.el.contentWindow?.focus();
+    if (andMessage) this.post({ v: 1, t: 'focus' });
   }
 
   unmount(): void {
+    if (waiting?.host === this) waiting = null;
     window.removeEventListener('message', this.listener);
     // about:blank first so the frame's PC and app script stop at once.
     this.el.src = 'about:blank';

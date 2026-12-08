@@ -34,4 +34,16 @@ describe('ToastStore', () => {
     expect(t.getSnapshot()).toHaveLength(3);
     t.close();
   });
+
+  it('sticky stays; one note per key, unless the new one replaces it', () => {
+    vi.useFakeTimers();
+    const t = new ToastStore();
+    t.show({ text: 'went', sticky: true, key: 'k' });
+    t.show({ text: 'again', sticky: true, key: 'k' });
+    vi.advanceTimersByTime(TOAST_ACTION_MS * 2);
+    expect(t.getSnapshot().map((x) => x.text)).toEqual(['went']);
+    t.show({ text: 'closed', sticky: true, key: 'k', replace: true });
+    expect(t.getSnapshot().map((x) => x.text)).toEqual(['closed']);
+    t.close();
+  });
 });

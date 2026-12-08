@@ -30,6 +30,13 @@ export interface Toast {
   /** warning: someone who can type joined. */
   tone?: 'default' | 'warning';
   action?: { label: string; run: () => void };
+  /** Stays until dismissed. */
+  sticky?: boolean;
+  /** At most one note with this key at a time: another is not shown while
+   * it is. */
+  key?: string;
+  /** With key: this note takes the place of the one up with that key. */
+  replace?: boolean;
 }
 
 /** How long a note stays; one with an action, longer. */
@@ -58,14 +65,20 @@ export class ToastStore {
 
   /** Shows a note; returns its ID. */
   show = (t: Omit<Toast, 'id'>): number => {
+    const same = t.key === undefined ? undefined : this.list.find((x) => x.key === t.key);
+    if (same !== undefined) {
+      if (t.replace !== true) return same.id;
+      this.dismiss(same.id);
+    }
     const id = this.next++;
     const list = [...this.list, { ...t, id }];
     for (const old of list.slice(0, Math.max(0, list.length - MAX))) this.clearTimer(old.id);
     this.set(list.slice(-MAX));
-    this.timers.set(
-      id,
-      setTimeout(() => this.dismiss(id), t.action === undefined ? TOAST_MS : TOAST_ACTION_MS),
-    );
+    if (t.sticky !== true)
+      this.timers.set(
+        id,
+        setTimeout(() => this.dismiss(id), t.action === undefined ? TOAST_MS : TOAST_ACTION_MS),
+      );
     return id;
   };
 

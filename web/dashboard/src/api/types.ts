@@ -742,7 +742,8 @@ export type FrameOut =
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
   | { v: 1; t: 'copy'; allow: boolean; off?: boolean }
-  | { v: 1; t: 'clear' };
+  | { v: 1; t: 'clear' }
+  | { v: 1; t: 'focus' };
 
 // ---- operation documents ----
 

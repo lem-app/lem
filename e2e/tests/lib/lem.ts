@@ -564,6 +564,24 @@ export async function contentFrame(page: Page, r: Res): Promise<Frame> {
   return f;
 }
 
+/** Gives f's pane the keys as the user does: a press on the dashboard's
+ * cover over it. Every frame without the keys by the dashboard's own act is
+ * covered (the focus guard, web/dashboard/src/runtime/focus-guard.ts); the
+ * press does nothing else, so a click meant for the frame comes after. */
+export async function activateFrame(page: Page, f: Frame): Promise<void> {
+  const slot = await (await f.frameElement()).evaluate((e) => (e as Element).closest('[data-tab]')?.getAttribute('data-testid') ?? '');
+  const cover = page.getByTestId(slot.replace(/^slot-/, 'cover-'));
+  if ((await cover.count()) > 0) {
+    // The cover can go between the count and the press: a give on its way (a
+    // tab just opened gets the keys once its frame is up). A press that waits
+    // for it then never ends, so its error counts only if the cover is there.
+    await cover.click({ timeout: 5000 }).catch(async (e: unknown) => {
+      if ((await cover.count()) > 0) throw e;
+    });
+  }
+  await expect(cover).toHaveCount(0);
+}
+
 /** Types into a terminal frame and waits for the text to appear. */
 export async function typeIn(page: Page, f: Frame, text: string, expectText: string | RegExp): Promise<void> {
   // The keys go where the focus is, and a click can miss the frame: right
@@ -576,6 +594,7 @@ export async function typeIn(page: Page, f: Frame, text: string, expectText: str
   await expect
     .poll(
       async () => {
+        await activateFrame(page, f);
         await f.locator('.xterm').click();
         return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
       },

@@ -33,7 +33,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -73,6 +73,7 @@ async function shell(page: Page): Promise<Frame> {
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   expect(await focusIs(f)).toBe('xterm');
   return f;
@@ -504,6 +505,7 @@ test.describe('key bar, touch', () => {
       expect(await focusIs(f)).toBe('none');
       await expect(toolbar(f)).toBeHidden();
       // A later tap on the grid: the input again (the keyboard comes up).
+      await activateFrame(page, f, { tap: true });
       await f.locator('.xterm').tap();
       await expect.poll(() => focusIs(f)).toBe('xterm');
     }
@@ -514,6 +516,7 @@ test.describe('key bar, touch', () => {
     await expect(toolbar(f)).toBeVisible();
     await key(f, 'Hide keyboard').tap();
     await keyboardDown(page, PHONE);
+    await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     await expect.poll(() => focusIs(f)).toBe('xterm');
     // And the keys still work: up again, a key typed, the focus kept.
@@ -640,6 +643,7 @@ test.describe('key bar, touch', () => {
     });
     await keyboardDown(page, phone);
     await page.setViewportSize(TABLET.viewport);
+    await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     await keyboardUp(page, TABLET);
     await expect(toolbar(f)).toBeVisible();
@@ -668,6 +672,7 @@ async function viewShell(page: Page): Promise<{ f: Frame; v: Viewer }> {
   // or so, too little for any bar (KEYBAR.minTerminal); full screen, a bar
   // would have the room, and only the view keeps it away.
   await page.getByRole('button', { name: 'Full screen: shell' }).click();
+  await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   return { f, v };
 }
@@ -771,6 +776,7 @@ test.describe('key bar, a view', () => {
     expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
     await page.getByRole('button', { name: 'Full screen: shell' }).click();
+    await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     expect(await focusIs(f)).toBe('xterm');
     await keyboardUp(page, PHONE);
@@ -880,6 +886,7 @@ test.describe('key bar, desktop', () => {
     await open(page, RES.termA);
     const f = await resourceFrame(page, RES.termA);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     expect(await focusIs(f)).toBe('xterm');
     await page.setViewportSize({ width: size.width, height: size.height - 400 });

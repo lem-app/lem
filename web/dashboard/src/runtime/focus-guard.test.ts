@@ -16,18 +16,23 @@
 // The focus guard (ADR-0015 §6, docs/adr/0015-implementation-notes.md §1).
 // In jsdom a frame's focus() fires no event the guard reads (no window blur
 // for a frame), as a move from frame to frame does in a browser (M-4): what
-// it sees, it sees by its reads every POLL_MS. Pointer events are plain
-// MouseEvents here (jsdom has no PointerEvent): a mouse's.
+// it sees, it sees by its reads every POLL_MS.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AWAY_POLL_MS,
   FocusGuard,
   GIVE_MS,
+  HIDE_MS,
+  LAND_MS,
   markGiven,
   POLL_MS,
   RETAKE_AT,
-  SETTLE_MS,
   STRIKE_MS,
+  STRIKES,
+  SWALLOW_MAX_MS,
+  SWALLOW_MS,
+  type GuardFrame,
   type Strike,
 } from './focus-guard';
 
@@ -38,12 +43,15 @@ interface World {
   hiddenApp: HTMLIFrameElement;
   other: HTMLIFrameElement;
   button: HTMLButtonElement;
+  field: HTMLInputElement;
   home: HTMLElement;
   strikes: Strike[];
+  frames: GuardFrame[];
   stop: () => void;
 }
 
 let world: World | null = null;
+let focused = true;
 
 function frame(title: string): HTMLIFrameElement {
   const el = document.createElement('iframe');
@@ -52,65 +60,67 @@ function frame(title: string): HTMLIFrameElement {
   return el;
 }
 
-/** Shown on screen, as far as homeElement's check goes. */
+/** Drawn, as far as the guard's check goes. */
 function onScreen(el: HTMLElement): void {
   Object.defineProperty(el, 'getClientRects', { value: () => [{}], configurable: true });
 }
 
-function setup({ arrangement = 'a' } = {}): World {
+function setup(): World {
   const term = frame('Terminal: shell');
   const app = frame('App: hostile');
   const other = frame('App: other');
   const hiddenApp = frame('App: hidden');
   const button = document.createElement('button');
   button.textContent = 'a D button';
-  document.body.appendChild(button);
-  onScreen(button);
+  const field = document.createElement('input');
+  field.setAttribute('aria-label', 'a D field');
   const home = document.createElement('section');
   home.tabIndex = -1;
-  document.body.appendChild(home);
+  document.body.append(button, field, home);
+  onScreen(button);
+  onScreen(field);
   const strikes: Strike[] = [];
-  const guard = new FocusGuard(document, { onStrike: (s) => strikes.push(s), home: () => home }, () =>
-    Date.now(),
+  const guard = new FocusGuard(
+    document,
+    { onStrike: (s) => strikes.push(s), home: () => home, give: () => {} },
+    () => Date.now(),
   );
   const stop = guard.start();
-  guard.setFrames(
-    [
-      { id: 'term', el: term, shown: true },
-      { id: 'app', el: app, shown: true },
-      { id: 'other', el: other, shown: true },
-      { id: 'hidden', el: hiddenApp, shown: false },
-    ],
-    arrangement,
-  );
-  world = { guard, term, app, hiddenApp, other, button, home, strikes, stop };
+  const frames: GuardFrame[] = [
+    { id: 'term', el: term, kind: 'terminal', shown: true },
+    { id: 'app', el: app, kind: 'app', shown: true },
+    { id: 'other', el: other, kind: 'app', shown: true },
+    { id: 'hidden', el: hiddenApp, kind: 'app', shown: false },
+  ];
+  guard.setFrames(frames);
+  world = { guard, term, app, hiddenApp, other, button, field, home, strikes, frames, stop };
   return world;
 }
 
-const pointer = (type: string, el: Element, pointerType = 'mouse') => {
-  const e = new MouseEvent(type, { bubbles: true });
-  Object.defineProperty(e, 'pointerType', { value: pointerType });
-  el.dispatchEvent(e);
-};
-
-/** The user's click into a frame, as D sees it: the pointer crossing into
- * its element, then the keys there. */
-function clickInto(el: HTMLIFrameElement): void {
-  pointer('pointerover', el);
+/** D's own focus call on a frame (FrameHost.focus): a press on its cover,
+ * its Type in, a tab picked. */
+function give(el: HTMLIFrameElement): void {
+  markGiven(el, Date.now());
   el.focus();
   vi.advanceTimersByTime(POLL_MS);
 }
 
-/** The pointer leaves a frame for D's chrome (and rests there). */
-function pointerToD(w: World, from: HTMLIFrameElement): void {
-  pointer('pointerout', from);
-  pointer('pointerover', w.button);
+/** A frame's own grab, or a push into it: no call of D's. */
+function grab(el: HTMLIFrameElement): void {
+  el.focus();
+  vi.advanceTimersByTime(POLL_MS);
 }
+
+const key = (type: string, init: KeyboardEventInit = {}) => {
+  const e = new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+  (document.activeElement ?? document.body).dispatchEvent(e);
+  return e;
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-  // Past SETTLE_MS from setFrames, so pointer crossings count.
+  focused = true;
+  vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
   vi.setSystemTime(1_000_000);
 });
 
@@ -122,277 +132,244 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const settle = () => vi.advanceTimersByTime(SETTLE_MS);
-
-describe('a frame that is not shown', () => {
-  it('[secure] taking the keys from D loses them at once, to the D element the user had', () => {
+describe('the rule: a frame has the keys only by D’s call', () => {
+  it('D’s own focus call gives the frame the keys: no strike, it is the one uncovered', () => {
     const w = setup();
-    settle();
-    pointer('pointerdown', w.button);
-    w.button.focus();
-    w.hiddenApp.focus();
-    expect(document.activeElement, 'before the read').toBe(w.hiddenApp);
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, '[secure] the hidden frame kept the keys').toBe(w.button);
-    expect(w.strikes).toEqual([{ frame: 'hidden', count: 1, chosen: null, closes: false }]);
+    give(w.app);
+    expect(document.activeElement).toBe(w.app);
+    expect(w.guard.granted).toBe('app');
+    expect(w.strikes).toEqual([]);
   });
 
-  it('[secure] taking them from the terminal the user types in: they go to the Workspace, never a D button', () => {
+  it('[secure] a shown frame taking the keys with no call of D’s is struck, wherever the pointer is', () => {
     const w = setup();
-    settle();
-    // A D button the user pressed before: the next Enter typed for the
-    // terminal must not press it.
-    pointer('pointerdown', w.button);
-    w.button.focus();
-    clickInto(w.term);
-    w.hiddenApp.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, '[secure] the hidden frame kept the keys, or a button has them').toBe(
+    give(w.term);
+    grab(w.app);
+    expect(document.activeElement, '[secure] the app kept the keys').toBe(w.home);
+    expect(w.strikes).toEqual([{ frame: 'app', kind: 'app', count: 1, had: 'term', last: false }]);
+    expect(w.guard.granted, 'the keys left the terminal: it is covered again').toBeNull();
+  });
+
+  it('[secure] a call older than GIVE_MS gives nothing', () => {
+    const w = setup();
+    markGiven(w.app, Date.now());
+    vi.advanceTimersByTime(GIVE_MS);
+    grab(w.app);
+    expect(document.activeElement, '[secure] a stale call gave the keys').toBe(w.home);
+    expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
+  });
+
+  it('[secure] one call at a time: one the frame never answered ends at the next', () => {
+    const w = setup();
+    // An open's call the app's frame did not answer, then the user's press
+    // on the terminal.
+    markGiven(w.app, Date.now());
+    give(w.term);
+    grab(w.app);
+    expect(document.activeElement, '[secure] the app took the keys on a call the user had moved past').toBe(
       w.home,
     );
-    expect(w.strikes).toEqual([{ frame: 'hidden', count: 1, chosen: 'term', closes: false }]);
+    expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
   });
 
-  it('[secure] is struck even when the pointer is over nothing known (a touch, or no crossing seen)', () => {
+  it('[secure] a call is used once: the frame’s late answer goes back where the user put the keys, with no strike; a second grab is struck', () => {
     const w = setup();
-    w.term.focus();
+    give(w.app);
+    // The user moves on to a D button before the frame's own answer to the
+    // call (its focus message) lands: that answer is not the frame's grab.
+    w.button.focus();
     vi.advanceTimersByTime(POLL_MS);
-    pointer('pointerdown', w.button, 'touch');
-    w.hiddenApp.focus();
+    grab(w.app);
+    expect(document.activeElement, '[secure] the app took the keys back on the same call').toBe(w.button);
+    expect(w.strikes, 'a frame doing what D asked, late, is struck').toEqual([]);
+    expect(key('keydown', { key: 'Escape' }).defaultPrevented, 'a key swallowed with no strike').toBe(false);
+    // Once: the next time is its own.
+    grab(w.app);
+    expect(document.activeElement, '[secure] the app kept the keys on its second grab').not.toBe(w.app);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] the second grab on one call is not struck',
+    ).toEqual(['app']);
+  });
+
+  it('[secure] a late answer past GIVE_MS from the call is struck', () => {
+    const w = setup();
+    give(w.app);
+    w.button.focus();
+    vi.advanceTimersByTime(GIVE_MS);
+    grab(w.app);
+    expect(document.activeElement, '[secure] the app kept the keys').not.toBe(w.app);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] a grab past GIVE_MS was taken for an answer',
+    ).toEqual(['app']);
+  });
+
+  it('[secure] a tab D has just hidden, found with the keys (Chromium’s late landing): no strike, each time within LAND_MS, the keys back to the tab given them', () => {
+    const w = setup();
+    give(w.app);
+    // The user switches the pane to another tab: the app's frame is hidden,
+    // the other's shown and given the keys.
+    w.guard.setFrames(
+      w.frames.map((f) => (f.id === 'app' || f.id === 'other' ? { ...f, shown: f.id === 'other' } : f)),
+    );
+    give(w.other);
+    // D's give again (FrameHost.focus).
+    const back = vi.fn((id: string) => {
+      const f = w.frames.find((x) => x.id === id);
+      if (f !== undefined) give(f.el);
+    });
+    w.guard.hooks = { ...w.guard.hooks, give: back };
+    // Up to three landings in a row (measured).
+    for (let i = 0; i < 3; i++) {
+      w.app.focus();
+      vi.advanceTimersByTime(POLL_MS);
+    }
+    expect(back.mock.calls, 'the keys did not go back to the tab given them').toEqual([
+      ['other'],
+      ['other'],
+      ['other'],
+    ]);
+    expect(document.activeElement).toBe(w.other);
+    expect(w.guard.granted).toBe('other');
+    expect(w.strikes, 'Chromium’s late landing was struck').toEqual([]);
+    // Past LAND_MS from the hide: the frame's own act (WebKit allows a
+    // hidden frame's focus()).
+    vi.advanceTimersByTime(LAND_MS);
+    grab(w.app);
+    expect(document.activeElement, '[secure] the hidden app kept the keys past LAND_MS').not.toBe(w.app);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] the hidden app’s grab past LAND_MS is not struck',
+    ).toEqual(['app']);
+  });
+
+  it('[secure] the page left: a hidden frame landing with the keys goes back to D, no strike', () => {
+    const w = setup();
+    give(w.app);
+    w.button.focus();
+    vi.advanceTimersByTime(GIVE_MS);
+    w.guard.setFrames(w.frames.map((f) => ({ ...f, shown: false })));
+    for (let i = 0; i < 3; i++) {
+      w.app.focus();
+      vi.advanceTimersByTime(POLL_MS);
+    }
+    expect(document.activeElement, 'the keys stayed in the hidden frame').not.toBe(w.app);
+    expect(w.strikes, 'Chromium’s late landing was struck').toEqual([]);
+  });
+
+  it('[secure] a frame hidden all along (never hidden by D here): its grab is struck', () => {
+    const w = setup();
+    grab(w.hiddenApp);
+    expect(document.activeElement, '[secure] the hidden app kept the keys').not.toBe(w.hiddenApp);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] a grab by a frame D did not just hide was taken for a late landing',
+    ).toEqual(['hidden']);
+  });
+
+  it('[secure] a late answer is the called frame’s only: another frame grabbing then is struck', () => {
+    const w = setup();
+    give(w.app);
+    w.button.focus();
     vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, '[secure] the hidden frame kept the keys').not.toBe(w.hiddenApp);
+    grab(w.other);
+    expect(document.activeElement, '[secure] the other app kept the keys').not.toBe(w.other);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] another frame’s grab was taken for the answer',
+    ).toEqual(['other']);
+  });
+
+  it('[secure] after a strike, Tab to a D element, then a grab: struck again (S1-2)', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    w.field.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    grab(w.app);
+    expect(document.activeElement, '[secure] the app had the keys after the user’s Tab').toBe(w.field);
+    expect(w.strikes.map((s) => s.count)).toEqual([1, 2]);
+  });
+
+  it('the given frame keeps the keys across its window’s blur and focus: no strike', () => {
+    const w = setup();
+    give(w.term);
+    focused = false;
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(AWAY_POLL_MS * 3);
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(POLL_MS * 3);
+    expect(document.activeElement).toBe(w.term);
+    expect(w.guard.granted).toBe('term');
+    expect(w.strikes).toEqual([]);
+  });
+
+  it('[secure] a frame not shown is struck, even one D called', () => {
+    const w = setup();
+    give(w.hiddenApp);
+    expect(document.activeElement, '[secure] the hidden frame kept the keys').toBe(w.home);
     expect(w.strikes.map((s) => s.frame)).toEqual(['hidden']);
   });
 
-  it('D gives the keys nowhere it cannot: no D element, no home, the frame is blurred', () => {
+  it('[secure] the pane the user typed in, hidden by no act of theirs: the keys go to the Workspace; no strike', () => {
     const w = setup();
-    w.guard.hooks = { ...w.guard.hooks, home: () => null };
-    w.hiddenApp.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement).not.toBe(w.hiddenApp);
+    give(w.term);
+    w.guard.setFrames(w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)));
+    expect(document.activeElement, '[secure] the hidden terminal kept the keys').toBe(w.home);
+    vi.advanceTimersByTime(POLL_MS * 5);
+    expect(w.strikes).toEqual([]);
   });
 
-  it('[secure] with no Workspace drawn (another page) and a frame element whose blur() leaves it the keys (WebKit): D’s body has them, no strike', () => {
+  it('[secure] with no Workspace drawn and a frame element whose blur() leaves it the keys (WebKit): D’s body has them', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
+    give(w.term);
     w.guard.hooks = { ...w.guard.hooks, home: () => null };
     vi.spyOn(w.term, 'blur').mockImplementation(() => {});
-    w.guard.setFrames(
-      [
-        { id: 'term', el: w.term, shown: false },
-        { id: 'app', el: w.app, shown: false },
-      ],
-      'away',
-    );
+    w.guard.setFrames(w.frames.map((f) => ({ ...f, shown: false })));
     expect(document.activeElement, '[secure] the hidden terminal kept the keys').toBe(document.body);
     vi.advanceTimersByTime(POLL_MS * 5);
     expect(w.strikes, 'the user’s own leaving is no strike').toEqual([]);
   });
 
-  it('[secure] the pane the user typed in, hidden by no act of theirs: the keys go to the Workspace, never a button; no strike', () => {
+  it('[secure] a frame D does not hold taking the keys is taken back (S3-3)', () => {
     const w = setup();
-    settle();
-    // The user pressed a D button before (Enter typed for the terminal
-    // must not press it).
-    pointer('pointerdown', w.button);
-    w.button.focus();
-    clickInto(w.term);
-    w.guard.setFrames(
-      [
-        { id: 'term', el: w.term, shown: false },
-        { id: 'app', el: w.app, shown: true },
-      ],
-      'b',
-    );
-    expect(document.activeElement).toBe(w.home);
-    expect(w.strikes).toEqual([]);
+    const stray = frame('not a tab');
+    give(w.term);
+    grab(stray);
+    expect(document.activeElement, '[secure] an unknown frame kept the keys').toBe(w.home);
+    expect(w.strikes, 'no tab to name').toEqual([]);
   });
 });
 
-describe('a shown frame', () => {
-  it('[secure] taking the keys from the frame the user chose, the pointer not over it: D takes them', () => {
+describe('where the keys go back', () => {
+  it('[secure] taken from the field the user typed in: back to that field', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
-    // The pointer rests over the terminal; the app takes the keys.
-    w.app.focus();
-    expect(w.guard.holder, 'the ring follows the keys').toBe('term');
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, '[secure] the app kept the keys').toBe(w.home);
-    expect(w.guard.holder).toBeNull();
-    expect(w.strikes).toEqual([{ frame: 'app', count: 1, chosen: 'term', closes: false }]);
-    // Still the user's choice: their click back into it is theirs.
-    pointer('pointerout', w.app);
-    clickInto(w.term);
-    expect(document.activeElement).toBe(w.term);
-    expect(w.strikes).toHaveLength(1);
+    w.field.focus();
+    grab(w.app);
+    expect(document.activeElement).toBe(w.field);
   });
 
-  it('[secure] with the pointer over D: into D, never into a frame', () => {
+  it('[secure] taken from a D button: to the Workspace, never the button (an Enter would press it)', () => {
     const w = setup();
-    settle();
-    // The user types in the app (the second frame of three).
-    clickInto(w.app);
-    pointerToD(w, w.app);
-    // A frame pushes the keys into another (top.frames[i].focus()).
-    const focusApp = vi.spyOn(w.app, 'focus');
-    const focusTerm = vi.spyOn(w.term, 'focus');
-    w.other.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, '[secure] the keys stayed in a frame').toBe(w.home);
-    expect(focusApp, '[secure] D focused a frame').not.toHaveBeenCalled();
-    expect(focusTerm, '[secure] D focused a frame').not.toHaveBeenCalled();
-    expect(w.strikes[0]).toMatchObject({ frame: 'other', chosen: 'app' });
-  });
-
-  it('[secure] two steps (top.focus(), then its own focus) are one: struck', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
-    // top.focus(): the keys to D's body, no act of the user's in D.
-    w.term.blur();
-    vi.advanceTimersByTime(POLL_MS * 3);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, '[secure] the app kept the keys').toBe(w.home);
-    expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
-  });
-
-  it('[secure] a D element taking the keys with no press or key in D chooses nothing (WebKit, on a frame’s focus())', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
-    pointerToD(w, w.term);
-    // On the way into the app's frame, WebKit puts the keys on D's last
-    // element first.
-    vi.advanceTimersByTime(GIVE_MS);
     w.button.focus();
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, '[secure] the app kept the keys').toBe(w.home);
-    expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
+    grab(w.app);
+    expect(document.activeElement, '[secure] the keys went back to a button').toBe(w.home);
   });
 
-  it('Tab in D to a D element, then into a frame: the user’s', () => {
+  it('[secure] a field no longer there or not drawn: to the Workspace (S3-1)', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
-    pointerToD(w, w.term);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-    w.button.focus();
-    w.app.focus();
+    w.field.focus();
     vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement).toBe(w.app);
-    expect(w.strikes).toEqual([]);
-  });
-
-  it('a click into it (the pointer crossed into it) is the user’s: no strike', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
-    pointer('pointerout', w.term);
-    clickInto(w.app);
-    expect(document.activeElement).toBe(w.app);
-    expect(w.guard.holder).toBe('app');
-    expect(w.strikes).toEqual([]);
-  });
-
-  it('residual: a frame under a resting pointer that takes the keys looks like a click', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
-    pointer('pointerout', w.term);
-    pointer('pointerover', w.app);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement).toBe(w.app);
-    expect(w.strikes).toEqual([]);
-  });
-
-  it('D’s own focus call (markGiven) is the user’s act, for GIVE_MS', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
-    pointerToD(w, w.term);
-    markGiven(w.app, Date.now());
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement).toBe(w.app);
-    expect(w.strikes).toEqual([]);
-    // Later, a give long past counts for nothing.
-    clickInto(w.term);
-    pointerToD(w, w.term);
-    markGiven(w.other, Date.now() - GIVE_MS);
-    w.other.focus();
-    vi.advanceTimersByTime(POLL_MS);
+    w.field.remove();
+    grab(w.app);
     expect(document.activeElement).toBe(w.home);
   });
 
-  it('with the keys D’s (a press in D), the frame that takes them is the one chosen', () => {
+  it('[secure] D’s window lost the keys: read after the blur, not inside it (a focus() there is undone)', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
-    pointerToD(w, w.term);
-    pointer('pointerdown', w.button);
-    w.button.focus();
-    // An app focusing its field as it loads.
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement).toBe(w.app);
-    expect(w.strikes).toEqual([]);
-  });
-
-  it('pointer knowledge counts only once a crossing was seen, not one a layout change made', () => {
-    const w = setup({ arrangement: 'x' });
-    // Every crossing so far came within SETTLE_MS of the frames moving.
-    pointer('pointerover', w.term);
-    w.term.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    pointer('pointerout', w.term);
-    pointer('pointerover', w.button);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement, 'unproven: taken to be a click').toBe(w.app);
-    expect(w.strikes).toEqual([]);
-  });
-
-  it('a touch press in D leaves the pointer unknown: a tap into a frame is not struck', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
-    pointerToD(w, w.term);
-    pointer('pointerdown', w.button, 'touch');
-    w.term.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    expect(document.activeElement).toBe(w.app);
-    expect(w.strikes).toEqual([]);
-  });
-});
-
-describe('strikes', () => {
-  it('[secure] the third within STRIKE_MS closes the tab; never a fight', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
-    for (let i = 0; i < 3; i++) {
-      w.app.focus();
-      vi.advanceTimersByTime(POLL_MS);
-      expect(document.activeElement).toBe(w.home);
-    }
-    expect(w.strikes.map((s) => [s.count, s.closes])).toEqual([
-      [1, false],
-      [2, false],
-      [3, true],
-    ]);
-  });
-
-  it('[secure] a frame taking the keys from D: read after the blur, not inside it (a focus() there is undone)', () => {
-    const w = setup();
-    settle();
-    clickInto(w.term);
+    give(w.term);
     w.app.focus();
     const home = vi.spyOn(w.home, 'focus');
     window.dispatchEvent(new Event('blur'));
@@ -402,58 +379,158 @@ describe('strikes', () => {
     expect(document.activeElement).toBe(w.home);
   });
 
-  it('[secure] after a strike, D takes the keys off its element and on again, while it still names it', () => {
+  it('[secure] after a strike, D takes the keys off the Workspace and on again, while it still names it', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
+    give(w.term);
+    grab(w.app);
     expect(document.activeElement).toBe(w.home);
-    // The app's move lands after D's focus() (Chromium): D's document
-    // still names the Workspace, and a focus() of it would do nothing.
     const blur = vi.spyOn(w.home, 'blur');
     const focus = vi.spyOn(w.home, 'focus');
     vi.advanceTimersByTime(Math.max(...RETAKE_AT));
     expect(blur, '[secure] D did not take the keys off its element').toHaveBeenCalledTimes(RETAKE_AT.length);
     expect(focus, '[secure] D did not take the keys again').toHaveBeenCalledTimes(RETAKE_AT.length);
-    expect(document.activeElement).toBe(w.home);
-    expect(w.strikes, 'no act of the user’s, no strike').toHaveLength(1);
+    expect(w.strikes).toHaveLength(1);
   });
 
   it('the re-takes stop once the user moves the keys', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    pointer('pointerout', w.app);
-    clickInto(w.term);
+    give(w.term);
+    grab(w.app);
+    give(w.term);
     const focus = vi.spyOn(w.home, 'focus');
     vi.advanceTimersByTime(Math.max(...RETAKE_AT));
     expect(focus).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(w.term);
   });
+});
+
+describe('strikes', () => {
+  it('[secure] an app’s STRIKES-th within STRIKE_MS (10 minutes) is its last, however paced', () => {
+    const w = setup();
+    for (let i = 0; i < STRIKES; i++) {
+      give(w.term);
+      grab(w.app);
+      expect(document.activeElement).toBe(w.home);
+      vi.advanceTimersByTime(60_000);
+    }
+    expect(w.strikes.map((s) => [s.count, s.last])).toEqual([
+      [1, false],
+      [2, false],
+      [3, true],
+    ]);
+  });
 
   it('strikes older than STRIKE_MS are forgotten', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
+    grab(w.app);
+    grab(w.app);
     vi.advanceTimersByTime(STRIKE_MS);
-    w.app.focus();
-    vi.advanceTimersByTime(POLL_MS);
+    grab(w.app);
     expect(w.strikes.map((s) => s.count)).toEqual([1, 2, 1]);
+  });
+
+  it('[secure] an app found with the keys is out of the page for HIDE_MS (it cannot take them again there); a terminal never', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    expect(w.app.hidden, '[secure] the app stayed drawn while D took the keys back').toBe(true);
+    vi.advanceTimersByTime(HIDE_MS - POLL_MS - 1);
+    expect(w.app.hidden).toBe(true);
+    vi.advanceTimersByTime(POLL_MS + 1);
+    expect(w.app.hidden).toBe(false);
+    give(w.app);
+    grab(w.term);
+    expect(w.term.hidden).toBe(false);
+  });
+
+  it('[secure] the stop draws a hidden app again', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    expect(w.app.hidden).toBe(true);
+    w.stop();
+    world = null;
+    expect(w.app.hidden, '[secure] the app stayed out of the page after the stop').toBe(false);
+  });
+
+  it('[secure] a terminal is never counted and never last; taken from nowhere (its own focus as it connects), no note', () => {
+    const w = setup();
+    grab(w.term);
+    expect(document.activeElement).toBe(w.home);
+    expect(w.strikes, 'a terminal focusing itself from nowhere is told').toEqual([]);
+    for (let i = 0; i < STRIKES + 1; i++) {
+      give(w.app);
+      grab(w.term);
+    }
+    expect(w.strikes.every((s) => s.kind === 'terminal' && s.count === 0 && !s.last)).toBe(true);
+    expect(w.strikes).toHaveLength(STRIKES + 1);
+  });
+});
+
+describe('the keys typed after a strike', () => {
+  it('[secure] are swallowed in D for SWALLOW_MS: no Tab, Enter or shortcut lands', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    const seen: string[] = [];
+    document.addEventListener('keydown', (e) => seen.push(e.key));
+    const tab = key('keydown', { key: 'Tab', code: 'Tab' });
+    key('keyup', { key: 'Tab', code: 'Tab' });
+    const k = key('keydown', { key: 'k', code: 'KeyK', ctrlKey: true });
+    expect(tab.defaultPrevented, '[secure] a Tab typed for the frame moved in D').toBe(true);
+    expect(k.defaultPrevented).toBe(true);
+    expect(seen, '[secure] D’s handlers heard the keys').toEqual([]);
+  });
+
+  it('[secure] a key held from then is swallowed until released, past SWALLOW_MS', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    key('keydown', { key: 'Enter', code: 'Enter' });
+    vi.advanceTimersByTime(SWALLOW_MS);
+    expect(key('keydown', { key: 'Enter', code: 'Enter', repeat: true }).defaultPrevented).toBe(true);
+    expect(
+      key('keydown', { key: 'a', code: 'KeyA' }).defaultPrevented,
+      '[secure] a key held let another through',
+    ).toBe(true);
+    key('keyup', { key: 'a', code: 'KeyA' });
+    key('keyup', { key: 'Enter', code: 'Enter' });
+    expect(key('keydown', { key: 'b', code: 'KeyB' }).defaultPrevented, 'a fresh key after').toBe(false);
+  });
+
+  it('[secure] a modifier held from then: Ctrl+K is swallowed until Ctrl is released', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    vi.advanceTimersByTime(SWALLOW_MS);
+    expect(key('keydown', { key: 'k', code: 'KeyK', ctrlKey: true }).defaultPrevented).toBe(true);
+    key('keyup', { key: 'k', code: 'KeyK', ctrlKey: true });
+    key('keyup', { key: 'Control', code: 'ControlLeft' });
+    expect(key('keydown', { key: 'Control', code: 'ControlLeft', ctrlKey: true }).defaultPrevented).toBe(
+      false,
+    );
+  });
+
+  it('never for longer than SWALLOW_MAX_MS past SWALLOW_MS (a release D never saw)', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    key('keydown', { key: 'a', code: 'KeyA' });
+    vi.advanceTimersByTime(SWALLOW_MS + SWALLOW_MAX_MS);
+    expect(key('keydown', { key: 'b', code: 'KeyB' }).defaultPrevented).toBe(false);
+  });
+
+  it('nothing is swallowed with no strike', () => {
+    const w = setup();
+    w.field.focus();
+    expect(key('keydown', { key: 'Tab', code: 'Tab' }).defaultPrevented).toBe(false);
   });
 });
 
 describe('the reads', () => {
   it('[secure] a move from frame to frame is read within POLL_MS, with no event at all', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
+    give(w.term);
     w.app.focus();
     vi.advanceTimersByTime(POLL_MS - 1);
     expect(document.activeElement).toBe(w.app);
@@ -463,8 +540,7 @@ describe('the reads', () => {
 
   it('stop while the document is hidden, and read again as it shows', () => {
     const w = setup();
-    settle();
-    clickInto(w.term);
+    give(w.term);
     const vis = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     document.dispatchEvent(new Event('visibilitychange'));
     expect(vi.getTimerCount()).toBe(0);
@@ -478,27 +554,65 @@ describe('the reads', () => {
 
   it('stop while a D element has the keys in a focused window; its blur reads at once', () => {
     const w = setup();
-    pointer('pointerdown', w.button);
-    w.button.focus();
+    w.field.focus();
     vi.advanceTimersByTime(POLL_MS);
     expect(vi.getTimerCount(), 'no reads while D has the keys').toBe(0);
     w.hiddenApp.focus();
     window.dispatchEvent(new Event('blur'));
     vi.advanceTimersByTime(0);
-    expect(document.activeElement).toBe(w.button);
+    expect(document.activeElement).toBe(w.field);
     expect(w.strikes.map((s) => s.frame)).toEqual(['hidden']);
   });
 
-  it('the holder follows the keys: the ring', () => {
+  it('[secure] S3-5: with the window unfocused, no reads unless a frame has the keys, and those slower', () => {
     const w = setup();
-    settle();
-    const seen: (string | null)[] = [];
-    w.guard.subscribe(() => seen.push(w.guard.holder));
-    clickInto(w.term);
-    pointer('pointerout', w.term);
-    clickInto(w.app);
-    w.button.focus();
+    w.field.focus();
+    focused = false;
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(0);
+    expect(vi.getTimerCount(), 'reads while away with D’s element').toBe(0);
+    focused = true;
+    give(w.term);
+    focused = false;
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(0);
+    // A frame moving the keys while away is read within AWAY_POLL_MS: no
+    // event comes as the window is focused again with a frame's keys.
+    w.app.focus();
+    vi.advanceTimersByTime(AWAY_POLL_MS - 1);
+    expect(document.activeElement).toBe(w.app);
+    vi.advanceTimersByTime(1);
+    expect(document.activeElement, '[secure] a frame took the keys while the window was away').toBe(w.home);
+  });
+
+  it('[secure] S3-2: no timer of the guard’s runs after the stop', () => {
+    const w = setup();
+    give(w.term);
+    const before = vi.getTimerCount();
+    grab(w.app);
+    window.dispatchEvent(new Event('blur'));
+    // Its re-takes (RETAKE_AT) and the read after the blur are pending.
+    expect(vi.getTimerCount()).toBeGreaterThan(before);
+    w.stop();
+    world = null;
+    expect(document.activeElement).toBe(w.home);
+    const blur = vi.spyOn(w.home, 'blur');
+    const focus = vi.spyOn(w.home, 'focus');
+    vi.advanceTimersByTime(1000);
+    expect(blur, '[secure] a re-take ran after the stop').not.toHaveBeenCalled();
+    expect(focus, '[secure] a re-take ran after the stop').not.toHaveBeenCalled();
+  });
+
+  it('the holder and the uncovered frame follow the keys', () => {
+    const w = setup();
+    const seen: [string | null, string | null][] = [];
+    w.guard.subscribe(() => seen.push([w.guard.holder, w.guard.granted]));
+    give(w.term);
+    give(w.app);
+    w.field.focus();
     vi.advanceTimersByTime(POLL_MS);
-    expect(seen).toEqual(['term', 'app', null]);
+    expect(seen.at(-1)).toEqual([null, null]);
+    expect(seen).toContainEqual(['term', 'term']);
+    expect(seen).toContainEqual(['app', 'app']);
   });
 });

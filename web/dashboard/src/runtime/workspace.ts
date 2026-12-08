@@ -131,6 +131,11 @@ export interface IdleTab extends TabBase {
   host: null;
 }
 
+/** A tab the user showed gets the keys if its frame is drawn within this
+ * long (ms): an open's frame is made after the click, and a kept tab
+ * connects once shown. */
+export const KEYS_WAIT_MS = 10_000;
+
 /** An open refused: the workspace has MAX_TABS tabs. */
 export class WorkspaceFull extends Error {
   constructor() {
@@ -211,6 +216,10 @@ export class Workspace {
   /** Frames being made (between the lock and their tab). */
   private framing = 0;
   private seq = 0;
+  /** The tab the user last showed here (show), and when: its frame is to
+   * get the keys once drawn (wantsKeys). Never one adopted from another
+   * device's document. */
+  private keysTo: { id: string; at: number } | null = null;
   private shown = false;
   private narrow = false;
   /** The inventory as reconcile last had it, for tabs adopted later. */
@@ -538,7 +547,22 @@ export class Workspace {
     }
   }
 
+  /** The tab the user last showed on this device, for KEYS_WAIT_MS:
+   * WorkspaceView gives its frame the keys once it is drawn, and calls
+   * gaveKeys (runtime/focus-guard.ts). */
+  wantsKeys(now: number = performance.now()): string | null {
+    const k = this.keysTo;
+    return k !== null && now - k.at < KEYS_WAIT_MS ? k.id : null;
+  }
+
+  gaveKeys(): void {
+    this.keysTo = null;
+  }
+
+  /** Shows a tab in the focused pane: the user's act on this device (a tab
+   * picked, opened or opened again), so its frame is to get the keys. */
   show(tabId: string): void {
+    this.keysTo = { id: tabId, at: performance.now() };
     const v = this.view;
     const away = v.focus === 0 ? 1 : 0;
     // A narrow screen shows the focused pane only: a tab in the other pane

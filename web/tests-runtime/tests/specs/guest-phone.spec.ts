@@ -24,7 +24,7 @@
 
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, resourceFrame, workspace } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, resourceFrame, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 const T = RES.termA;
@@ -87,6 +87,16 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   const badge = line.getByTestId(/^(view-only|can-type)$/);
   await expect(line).toHaveAttribute('data-compact', 'true');
   await expect(marker, `${SECURE} ${what}: no mark of someone else's terminal`).toBeVisible();
+  // The layout settles first: on WebKit a resize scrolls the page to the
+  // terminal's grid when it has the keys (a guest's pane opens with them).
+  await expect
+    .poll(async () => {
+      const a = await marker.boundingBox();
+      await page.waitForTimeout(150);
+      const b = await marker.boundingBox();
+      return a !== null && b !== null && a.x === b.x && a.y === b.y;
+    })
+    .toBe(true);
   await expect(marker).toHaveText('Shared with you');
   await expect(owner, `${SECURE} ${what}: the owner's name is not shown`).toBeVisible();
   await expect(owner).toHaveText('Shared by Alice Martin');
@@ -146,6 +156,12 @@ test.describe('a guest on a phone', () => {
     await openAsViewer(page);
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
+    // The pane opened with the keys: its grid has them before the resize
+    // (WebKit refuses the grid's focus for up to about 600 ms, term.js
+    // focusGrid), so the page's scroll to it is the resize's (markedAndTall).
+    await expect
+      .poll(() => f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true))
+      .toBe(true);
     const line = workspace(page).getByTestId('shared-line');
     await expect(line.getByTestId('view-only')).toBeVisible();
     await expect(line.getByTestId('view-size')).toHaveText(/100×30$/);
@@ -165,6 +181,7 @@ test.describe('a guest on a phone', () => {
     const ws = workspace(page);
     const line = ws.getByTestId('shared-line');
     await expect(line).toContainText('Can type');
+    await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     const rowsDown = await rowsOf(f);
     await keyboardUp(page);
@@ -200,6 +217,7 @@ test.describe('a guest on a phone', () => {
     // guest's line over the frame; who else is here, counted; Exit.
     await page.setViewportSize({ width: PHONE.width, height: 664 });
     const bar = await fullScreen(page);
+    await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     await page.setViewportSize(SAFARI);
     await expect(keyBar(f)).toBeVisible();

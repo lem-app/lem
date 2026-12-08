@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 22 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 13 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 17 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 18 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 8 | 16 KiB | the carrying channel's |
-| **total** | **114** | | |
+| **total** | **115** | | |
 
 ## control
 
@@ -154,6 +154,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `ice` | both | trickled candidates; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0003 §5 |
 | `close` | D→frame | D ends the connection | `cid` `id16`; `reason` `"user"` \| `"host"` \| `"revoked"` \| `"signout"` \| `"error"` | — | ADR-0003 §5 |
 | `copy` | D→frame | a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says ("copy":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D) | `allow` boolean; `off?` boolean | — | ADR-0003 §9.1 |
+| `focus` | D→frame | D gives the frame the keys (ADR-0015 §6: a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself | none | — | ADR-0015 §6 |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — | ADR-0003 §5 |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — | ADR-0003 §5 |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — | ADR-0003 §5 |

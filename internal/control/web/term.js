@@ -3409,13 +3409,41 @@ function main() {
         refit();
     });
     el.addEventListener('click', () => term.focus());
-    // The dashboard hands the keys back with iframe.focus() as a pane goes
-    // full screen or comes back: they go to the grid, not to the body.
-    // While find is open the keys go to its field.
+    // The frame's window takes the keys (the dashboard's give, ADR-0015 §6;
+    // a pane going full screen or coming back): they go to the grid, not to
+    // the body. While find is open the keys go to its field.
     window.addEventListener('focus', () => {
         if (findBar.hidden) term.focus();
         else if (document.activeElement !== findInput) findInput.focus();
     });
+
+    // The grid takes the keys this frame was given (D's focus, ADR-0015 §6),
+    // or already has (a new connection). WebKit refuses the grid's focus()
+    // for a while after the frame's window takes them as a tab opens
+    // (measured: up to about 600 ms, the window already focused): it is asked
+    // again every 50 ms for up to 2 s, while this frame keeps the keys and
+    // nothing else in it took them.
+    let gridRetry = 0;
+    function focusGrid() {
+        clearTimeout(gridRetry);
+        const t0 = performance.now();
+        // A retry only while the frame still has the keys: one that ran on
+        // after they left (to a dashboard button) took them back on WebKit,
+        // where an element's focus() takes its frame's window focus.
+        const go = (retry) => {
+            if (retry && !document.hasFocus()) return;
+            term.focus();
+            if (document.activeElement !== document.body || !document.hasFocus()) return;
+            if (performance.now() - t0 < 2000) gridRetry = setTimeout(go, 50, true);
+        };
+        go(false);
+    }
+    // The keys this frame has: to find's field while find is open, else to
+    // the grid.
+    function keysIn() {
+        if (findBar.hidden) focusGrid();
+        else findInput.focus();
+    }
 
     // view_size and stream_end, built by their own functions (numbers and
     // an enum), go to the dashboard only from a view.
@@ -3574,6 +3602,14 @@ function main() {
                     programWrite(p.text);
                 }
             },
+            // D gives this frame the keys (ADR-0015 §6): the frame takes
+            // them itself. D's own iframe.focus() leaves them where a sibling
+            // frame can take them with no change D can read (Chromium,
+            // WebKit: measured).
+            onFocus() {
+                window.focus();
+                keysIn();
+            },
             onSession(session) {
                 setView(sessionMode(session) === 'view');
                 const swsp = session.swsp;
@@ -3599,9 +3635,12 @@ function main() {
                     ...synCopyMember(copyAllowed, copyOff),
                 }));
                 term.reset();
-                // Not from find's field while it is open.
-                if (findBar.hidden) term.focus();
-                else findInput.focus();
+                // Only where the keys already are: a frame gets them by D's
+                // give alone (ADR-0015 §6). A reconnect while the keys were on
+                // a dashboard button took them from it, and the focus guard
+                // took them back with a note no one caused. Not from find's
+                // field while it is open (keysIn).
+                if (document.hasFocus()) keysIn();
             },
             onStreamFrame(f) {
                 if (stream === null || f.streamId !== stream.id) return;

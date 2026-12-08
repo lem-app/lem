@@ -3,184 +3,323 @@
 ## 1. The focus guard (§6, first slice)
 
 Branch `fix/workspace-focus-guard`. Today's Workspace (tabs, split, stack), before any of ADR-0015's
-tiling: a frame cannot keep the keyboard the user did not give it. No frame changed, no message was
-added between `D` and a frame, and own and shared resources are treated alike.
+tiling: a frame cannot keep the keyboard the dashboard did not give it. Own and shared resources are
+treated alike. One message was added, `D`→frame `focus` (§1.1, "The give"); it is the message ADR §6.6
+names, here with its first meaning only: the frame takes the keys. §6.6's gate (arming typed input) is
+not in this slice.
 
 | What | Code |
 |---|---|
-| The guard: reads, the rule, strikes | `web/dashboard/src/runtime/focus-guard.ts` |
-| Wired to the Workspace, the notes, the ring | `web/dashboard/src/components/WorkspaceView.tsx`, `components/workspace/Panes.tsx` (`TypeIn`, `FrameSlot`'s `keys`), `components/workspace/keys.ts` (the notes' text) |
-| `D`'s own focus calls count as the user's; frames out of the Tab order | `web/dashboard/src/runtime/frame-host.ts` (`focus()` marks the give; `tabIndex = -1`) |
+| The guard: reads, the rule, strikes, the swallow | `web/dashboard/src/runtime/focus-guard.ts` |
+| The covers, the close, the notes, the ring | `web/dashboard/src/components/WorkspaceView.tsx`, `components/workspace/Panes.tsx` (`Cover`, `TypeIn`, `FrameSlot`), `components/workspace/keys.ts` (the notes' text), `lib/toasts.ts` (a note that stays; one that takes another's place) |
+| `D`'s own focus calls; frames out of the Tab order | `web/dashboard/src/runtime/frame-host.ts` (`focus()` marks the give and sends `focus`; `tabIndex = -1`) |
+| The frames' answer | `internal/control/web/lem-frame.js` (`focus` taken as every `D` message is: after init, from its origin), `term.js` and `app-frame.js` (`onFocus`); the message in `internal/protocol/wire/schema.json` and its generated files |
+| The tab the user shows gets the keys | `web/dashboard/src/runtime/workspace.ts` (`show`, `wantsKeys`) |
 | Tests | `focus-guard.test.ts`, `frame-host.test.ts`, `workspace.test.tsx`, `keys.test.ts` (vitest); `web/tests-runtime/tests/specs/focus-guard.spec.ts` (Chromium, Firefox, WebKit) |
 | Mutations | `web/dashboard/mutations.json` `focus-*`, `frame-tabindex`; `web/tests-runtime/fakecp/mutations.json` `focus-*` |
 
-### 1.1 Reads
+### 1.1 The rule
 
-`D` reads `document.activeElement` every 20 ms (`POLL_MS`): M-4 saw every move within one 20 ms
-read on every engine, and a move from one frame to another fires nothing in `D`. It also reads at
-every `focusin`, at its window's `focus` and `visibilitychange`, and right after its window's
-`blur` (in the next task, not inside the event: a `focus()` of `D`'s made inside it is undone by the
-move still under way, on Chromium and WebKit). The read stops while the document is hidden, and
-while one of `D`'s own elements has the keys in a focused window (a frame taking them from there
-blurs `D`'s window). A read is one property read and a
-lookup in the open tabs (a dozen at most): 50 a second while a frame has the keys costs nothing
-measurable next to a terminal's own rendering.
+**A frame has the keys only by `D`'s own focus call** (`FrameHost.focus()`, which marks the give for
+1 s, `GIVE_MS`, used once; one give at a time, so one the frame never answered ends at the next).
+**The late answer.** The give is two moves: the window `focus()` lands at once and uses the give;
+the frame's own answer to `focus` (the grid, the app's content) comes after. If the user has moved
+the keys on in between, that answer takes them back into the frame with no give left. On CI's
+Chromium a click on an app's menu 13 ms after its tab was shown met it, and the strike's swallow
+ate the Escape that was to close the next dialog (e2e SA-07, from its trace and screenshot). So within
+`GIVE_MS` of a give,
+once, the given frame taking the keys back is put back where the user had them, a button too, with
+no strike, note or swallow. A second time is a strike, as is any other frame then. The residual: a
+frame the user has just given the keys can take them once more within 1 s, unseen for one read
+(at most the key typed before it).
+**A frame `D` has just hidden.** On Chromium the keys land in a frame `D` has just hidden (its tab
+switched away, the Workspace's page left), 23 to 55 ms after the hide, up to three times in a row,
+also after `D` took them back. First seen on CI (the runtime tab-switch spec, every run: the note
+named the hidden app), then in e2e SA-07 on CI (the strike's swallow ate the Escape that was to
+close a dialog, so the next step timed out, 2 of 4 runs of this branch, never on `main`). With a log of the guard's
+reads, it also happened in SA-07 runs that passed locally: twice a run, once the hidden app had not
+had the keys for 8 s. Chromium refuses a hidden frame's own `focus()` (measured, table below), and
+no give went to it, so this is Chromium's late landing, not the app's act. So a frame found with
+the keys while hidden, within 200 ms (`LAND_MS`) of `D` hiding it, is not struck, each time: the
+keys go back to the frame given them by `D`'s own give again (`FrameHost.focus()`, the `focus`
+message too: with the window's `focus()` alone, the terminal's grid did not get them back and the
+typing that followed was lost, SA-07's retry on CI), else where the user had them. A shown frame, and a frame hidden all along, are struck as before. The residual: WebKit
+allows a hidden frame's `focus()`, so for 200 ms after its tab is switched away an app can take
+the keys, each time unseen for one read (at most the key typed before it), with no strike.
 
-### 1.2 The user's act
+- a press on the pane's **cover** (below);
+- the pane's **Type in** button (the way in from the keyboard);
+- a tab the user picks, opens or opens again on this device (`Workspace.show`; the frame gets the
+  keys once it is drawn, within 10 s, `KEYS_WAIT_MS`, unless the user gave a pane the keys
+  meanwhile; never a tab adopted from another device's document);
+- full screen, and the copy question's **Allow**.
 
-The frame the user chose is set only by:
+The frame given the keys keeps them while `D`'s document names it, through its window's blur and
+focus (the user in another window and back). Once they leave it (to `D`, or anywhere), the give is
+over. **Any frame found with the keys any other way is a strike, wherever the pointer is**: a frame
+focusing its own element, `parent.focus()`, one frame focusing another's window, a frame not shown,
+and an iframe `D` does not hold at all.
 
-1. **A press in `D`'s own document** (`pointerdown`): the keys are `D`'s; a frame that then takes
-   them is taken to be the one chosen (an app focusing its field as it loads; `D` holds nothing a
-   frame could read through the keys).
-2. **`D`'s own focus call on a frame** (`FrameHost.focus()`, which marks the give for 1 s,
-   `GIVE_MS`): a pane's **Type in**, full screen, the copy question's Allow.
-3. **A press in a frame**, as `D` sees it: the keys arrive in the frame the pointer is over. `D`
-   sees the pointer cross into and out of each frame's element (`pointerover`, `pointerout`), not
-   the press. Pointer knowledge counts only once a crossing came at least 300 ms (`SETTLE_MS`) after
-   the frames last moved (a frame drawn under a still pointer fires crossings of its own). Where
-   `D` has no such knowledge (no crossing seen yet, or the last press in `D` was a touch, which
-   hovers nowhere), an arrival in a shown frame is taken to be the user's.
-4. **A `D` element taking the keys** (`focusin` on anything but `body`) within 1 s of the user's
-   press or key in `D` (a click, Tab, a dialog a click opened), unless it is the guard's own return.
+**The covers.** Every frame that does not hold the keys by `D`'s call lies under a transparent
+element of `D`'s, and its slot has `pointer-events: none` (ADR §5.2, M-5: a cover alone does not
+stop the pointer reaching an out-of-process frame on Chromium). A press on a cover is `D`'s event:
+`D` gives that frame the keys and does nothing else with it (the first press is not passed on). The
+cover goes once the frame has the keys and the press has ended (it stays to the press's end: on
+Chromium the press's `mousedown` otherwise landed on the Workspace behind it and took the keys back,
+measured), and comes back as soon as the keys leave. A frame cannot tell a press from its own grab,
+so the old pointer reading (crossings, "a touch: unknown, so allowed", "the keys are `D`'s, so the
+next frame to take them is the one chosen") is gone, with what it let through (§1.6).
 
-Not the user's act:
+**The give.** `FrameHost.focus()` focuses the frame's window (`contentWindow.focus()`) and sends the
+frame `focus` (`{"v":1,"t":"focus"}`); the frame takes it as it takes every message from `D` (after its
+init, from that origin only) and focuses itself: a terminal its grid, an app its content frame (its
+own window before the content frame exists). It never focuses the frame element. Measured in the
+harness on all three engines, a press on a terminal's cover and then the app beside it focusing its
+own field:
 
-- a key pressed in `D` by itself (a frame's `top.focus()` puts the keys on `D`'s `body`, and the
-  next letter the user types lands there; it must not choose `D` and so let the frame take them
-  next);
-- the keys reaching `D`'s `body`;
-- a `D` element taking the keys with no press or key in `D` just before. WebKit puts the keys on
-  `D`'s last focused element on the way from one frame into another (a frame's `focus()` of a
-  window, `parent.focus()`, a re-grab on blur): counted as `D`'s, it let the frame keep them
-  (measured before this rule, while the guard still returned the keys into the frame the user
-  chose: the app read 8 of 8 keys after `top.focus()`, and a re-grabbing app 20 of 20). With the
-  keys now returned into `D` (§1.3) no runtime spec needs the rule any more; it stays, as the
-  conservative reading, and its vitest fails without it.
+| `D`'s give | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| `iframe.focus()` (with or without the window's `focus()` after) | the app's grab unseen: it keeps the keys at 60 and 360 ms | seen, struck | unseen, as Chromium |
+| the window's `focus()` alone | seen | seen | the terminal gets no keys |
+| `focus` alone | seen; but 6 s or more after the user's last press, the terminal gets no keys | seen | seen |
+| the window's `focus()`, then `focus` | seen, also after 6 s | seen | seen |
 
-### 1.3 The guard
+For an app the same held one level down: the connection frame focusing its content frame, then a
+terminal's grab, was seen on all three. The frame cannot use `focus` to take anything: the guard
+accepts a move only into the frame `D` marked, within 1 s, once.
 
-- **The keys found in a frame that is not shown** are taken back at once, whatever the pointer:
-  a strike. When that frame was the one the user chose (its pane was hidden by another device, say)
-  the keys go to `D` and nothing is struck.
-- **The keys found in a shown frame other than the one chosen,** without any of §1.2's acts: a
-  strike.
-- **A strike** takes the keys into `D`'s own document, never into a frame, not even the one the
-  user chose: to the `D` element the user had them in if `D` was their choice, else to the
-  Workspace region itself (`tabIndex=-1`, where a key does nothing; never a button, which the next
-  Enter typed for a terminal would press: ADR §6.3 rule 3), else blurs the frame. ADR §6.3 names
-  the workspace strip entry; today's Workspace has no workspace strip, and the region stands in for
-  it. On another page the Workspace is not drawn, and the keys go to `D`'s `body`, through an
-  element of `D`'s own focused and removed: a frame element's `blur()` alone leaves them in the
-  frame on WebKit, which then read every key typed on that page, and the guard closed the tab
-  that held them on its third read (CI's WebKit lanes; the spec "leaving the Workspace while
-  typing in a terminal" fails without it). The user clicks back into their pane, as the note
-  says. Returning the keys into the chosen
-  frame was tried first and dropped: on Chromium and WebKit a frame's `focus()` is carried out in
-  steps, and the last can land after `D`'s `focus()` of the other frame; the keys are then in the
-  thief while `D`'s `activeElement` names the terminal, and no read can see it (measured:
-  `parent.focus()` after a strike, a self-focus after `top.focus()` and a re-grab on blur read 8 of
-  8, or 20 of 20, keys). From `D`'s own document every later move into a frame shows.
-- **The re-take.** The same late landing hits a return into `D` on Chromium: `D`'s document names
-  the Workspace, the keys are in the frame, and no event comes (measured: about 7 ms after `D`'s
-  `focus()`). A `focus()` of the element `D` already names does nothing there; taking the keys off
-  it and on again (`blur()`, `focus()`) moves them back (measured). So 20, 60 and 160 ms after
-  each return (`RETAKE_AT`), while `D` still names that element, it does so. A user who clicks
-  into a frame in between is not touched (`D` then names the frame).
-- **The note,** once per pane while its strikes last (10 s, `STRIKE_MS`), a warning toast with
-  **Close tab**:
-  - `The keyboard went to "media", an app shared by "nas-owner", without a click from you. Lem took it back. Click "shell" to type there again.`
-  - `The keyboard went to your app "app one" on "alpha" without a click from you. Lem took it back.`
-    (no pane was chosen, or it was `D`)
+A frame drops every message before its init (`lem-frame.js`), so a give to a frame not yet up (a
+tab just opened) focuses its window at once and sends `focus` right after the init, if that comes
+within 10 s (`GIVE_WAIT_MS`) and no other give was asked for meanwhile. Measured, a tab opened from
+its machine page: with `focus` sent too early, Chromium opened it without the keys; with both sent
+only at the init (2.5 to 5 s after the click), WebKit opened it without them; as above, all three
+gave it the keys.
+A frame up more than 10 s after the give opens without the keys; a press gives them. Not measured: a
+frame up 5 to 10 s after the click on Chromium (its own `focus()` needs a recent press, above).
 
-  It says where the keys went, not who moved them: one frame can push them into another (M-4), and
-  `D` cannot tell which did. Names go through `toastName` (cleaned, quoted, cut to 48).
-- **The third strike within 10 s closes that pane's tab** and says so:
-  `Lem closed "media", an app shared by "nas-owner": the keyboard kept going to it without a click from you.`
-  This goes further than "offer to close": a frame that takes the keys again on its own `blur`
-  holds them between any two reads, and in a fight `D` loses (measured: such a frame read 15 to 20
-  of 20 keys while `D` returned the keys every 20 ms). Closing is the only end to it that does not
-  leave the keys with the frame.
-- **The ring:** the pane head's and slot's border is the brand colour where the keys are (the
-  guard's last read), with "Has the keyboard." for screen readers. It used to mark the pane tabs
-  open in; that pane keeps its dot (`PaneFocus`).
-- **The way in from the keyboard:** frames are out of the Tab order (§5.4), so each pane's slot
-  starts with a **Type in *label*** button, shown while it has the focus. Firefox drops a frame
-  element's `focus()` made inside the Enter that pressed the button (measured), so it is made once
-  more in the next task if the keys did not move. The button sits before the frame for a second
-  reason: on Chromium `tabindex="-1"` takes the frame element out of the order but not the frame's
-  own content, and Shift+Tab from an app went straight into the terminal's (measured: 6 of 6
-  presses). With a `D` element between every two frames, Tab out of a frame lands in `D` first,
-  which is the user's act in `D`, and the next Tab into a frame is then theirs.
+**The press.** The cover cancels its `pointerdown`, which leaves the press no mouse events: a tap's
+come after its `pointerup`, when the cover is gone, and its `mousedown` put the keys back on the
+Workspace (every tap test on the emulated phone failed so).
 
-### 1.4 What it cannot prevent
+Known costs: wheel scrolling and hover do not reach a pane until it has been pressed; the first press
+on a pane only gives it the keys (a button in an app needs a second click); a tap on a phone does the
+same (on a phone one pane is shown, so this is once per pane switch). An app that focuses its own
+field later, by no act of the user's (a chat on a new message, a timer), is struck, and closed at its
+third time in 10 minutes; focusing its field as it opens is fine (the user's press gave it the keys).
+After a strike the keys are in the Workspace: typing reaches nothing until the user presses their
+pane again (the note names it). Checked by the runtime suite: selection and copy in the pane given the
+keys, touch (a tap on a cover gives the keys), the mobile key bar, IME
+composition in a terminal (Chromium, through CDP), full screen, the copy question and its Allow. Today's split has no drag-resize handle (ADR §5's comes with the tiling), so there is none to
+break.
 
-- **Keys typed before the read.** A move is read within one `POLL_MS` (20 ms) plus `D`'s main-thread
-  delay. Measured from the app's own `focus()` to its window's `blur` (`timedGrab`): 9 to 21 ms on
-  Chromium, 6 to 20 ms on Firefox, 2 to 22 ms on WebKit, over the runs of this branch. At 40 ms a
-  key (a fast typist), at most one key; the specs assert at most one, and the final runs read none. On
-  Chromium, a move that lands late (§1.3, the re-take) can hold keys until the first re-take, 20 ms
-  later.
-- **Chromium in the harness:** Playwright's injected mouse gives `D` no crossings into frames on
-  Chromium (real input does, M-4). The spec dispatches the `pointerover` and `pointerout` Chromium
-  fires itself, there only; Firefox and WebKit get real crossings from the harness's mouse. So on
-  Chromium the shown-frame rule is tested against the crossings it expects, not ones the browser
-  made.
-- **Touch.** A tap gives `D` no crossing on Chromium and WebKit (Firefox reports `pointerType`
-  `touch`), so after a touch the pointer is unknown and a shown frame's grab is taken to be a tap.
-  A phone shows one pane, so the frames that matter there are the hidden ones, which are guarded
-  whatever the pointer. A touch tablet in split view is not covered against a shown sibling. Real
-  touch devices were not tested; the harness's emulated touch was (the mobile, key bar and touch
-  paste specs pass).
-- **The pointer resting over the thief.** A frame that takes the keys while the pointer rests over
-  it looks like a click. The ring shows where the keys went.
-- **A frame pushing the keys into another frame** strikes the frame that got them: its tab is the
-  one closed on the third push. The keys never stay there; the cost is a closed tab, which the user
-  can reopen.
+### 1.2 Reads
+
+`D` reads `document.activeElement` every 20 ms (`POLL_MS`) while its window is focused and a frame
+or the body has the keys: M-4 saw every move within one 20 ms read on every engine, and a move from
+one frame to another fires nothing in `D`. It also reads at every `focusin`, at its window's `focus`
+and `visibilitychange`, and right after its window's `blur` (in the next task: a `focus()` of `D`'s
+made inside it is undone by the move still under way, on Chromium and WebKit). No reads while the
+document is hidden, nor while one of `D`'s own elements has the keys in a focused window (a frame
+taking them from there blurs `D`'s window). With the window unfocused there are no reads, except
+every 100 ms (`AWAY_POLL_MS`) while a frame has the keys: `D` gets no event when the window is
+focused again with a frame holding them, and a frame can move them meanwhile. A read is one property
+read and a lookup in the open tabs (a dozen at most). The guard's timers end with it (`stop()`).
+
+### 1.3 A strike
+
+- `D` takes the keys into its own document, never into a frame (on Chromium and WebKit a frame's
+  `focus()` can land after `D`'s own `focus()` of another frame; the keys are then in the thief
+  while `D` names the other frame, a move no read can see: measured). They go to the field the user
+  was typing in, if `D` had them in one still there and drawn (an `input` or `textarea`, never a
+  button: the next Enter typed for a terminal would press it, ADR §6.3 rule 3), else to the
+  Workspace region itself (`tabIndex=-1`, where a key does nothing; it stands in for §6.3's workspace
+  strip entry), else, with no Workspace drawn (another page), to `D`'s `body` through an element of
+  `D`'s own focused and removed (a frame element's `blur()` alone leaves them in the frame on WebKit:
+  CI's WebKit lanes).
+- **An app is hidden while the keys are taken back.** Its frame element gets `hidden` for 300 ms
+  (`HIDE_MS`, past the last re-take), then is drawn again. On Chromium a frame that takes the keys
+  again as `D` takes them (on its own `blur`) lands after `D`'s `focus()`, unseen, and holds them:
+  measured, the app read 16 to 19 of 20 keys typed, whichever way `D` took them back (its own
+  element's `focus()`; its window's `focus()` first; the frame element's `blur()` first; both). A
+  hidden frame cannot focus itself on Chromium: hidden, it read none (0 of 20); hidden by
+  `visibility: hidden`, 12. On Firefox the app read 0 of 20; WebKit allows the grab again and the
+  guard sees each one (1 to 3 of 20). The app is hidden once the keys are back: hidden while it held
+  them, on Firefox it was struck again at the next reads and closed at its first grab (measured). A
+  terminal is never hidden. The pane is blank for those 300 ms. Those 16 to 19 keys were measured
+  before the give became the window's `focus()` and `focus` (above). With the final code, 5 runs
+  each, 20 keys: without the hide, Chromium read 0, 0, 0, 1, 2 and WebKit 0, 0, 0, 0, 1; with it,
+  Chromium 0, 0, 0, 1, 1 and WebKit 0, 0, 0, 0, 1. Firefox read 0 every time, with or without it.
+  The hide now saves at most the second key on Chromium. It is kept because the spec's bound of one
+  key held only with it, but a runtime spec cannot reliably fail without it (§1.7).
+- **The re-take.** On Chromium the same late landing hits a return into the Workspace: `D` names
+  it, the keys are in the frame, no event comes (measured: about 7 ms after `D`'s `focus()`). So 20,
+  60 and 160 ms after each return (`RETAKE_AT`), while `D` still names the Workspace, it takes the
+  keys off it and on again (`blur()`, `focus()`), which moves them back (measured). Not on a field
+  (it would cancel an input method's composition).
+- **The swallow.** For 800 ms (`SWALLOW_MS`), and until every key held then is released (its
+  repeats, a modifier held for it: Ctrl held, then K), key events in `D` are cancelled in the
+  capture phase (`keydown`, `keypress`, `keyup`): the user's typing meant for the frame cannot press
+  a button, move by Tab, or open the search with Ctrl+K. The first key pressed afresh after that is
+  the user's. A key whose release `D` never sees ends it 5 s later (`SWALLOW_MAX_MS`).
+- **The note** (a warning toast that stays until dismissed; one per pane while it is up):
+  - an app: `The keyboard went to your app "app one" on "alpha" without a click from you. Lem took it back. Click "shell" to type there again.`, with **Close tab**;
+  - a terminal: `The keyboard was moved to your terminal "shell" on "beta" without a click from you. Lem took it back.` Terminals run Lem's own code, so they are never blamed, counted, hidden or closed: what moves the keys into one is another frame. A terminal gives its grid the keys as a connection opens only if its frame already has them (`term.js`, `document.hasFocus()`; to find's field instead while find is open, `keysIn()`, as for `focus`): before, its reconnect took them from a dashboard button and the guard took them back with a note no one caused (the emulated phone's key bar test on WebKit, every run). One taking them from nowhere is taken back with no note. And the grid asks for the keys again every 50 ms for up to 2 s while its frame has them and nothing in it took them (`focusGrid`): on WebKit the grid's `focus()` did nothing for up to about 600 ms after a tab opened, its window already focused, so typing went nowhere (measured, also with `textarea.focus()` called directly). A retry runs only while the frame still has the keys: one left running after they moved to a dashboard button took them back on WebKit, where an element's `focus()` takes its frame's window focus (CI's WebKit, the reconnect spec). The note names where the keys went; `D` cannot tell which frame moved them.
+  "Click X" names the pane that had the keys by `D`'s call, if any. Names go through `toastName`.
+- **An app's third strike within 10 minutes** (`STRIKES`, `STRIKE_MS`; paced grabs add up) closes
+  its tab, and the pane's note becomes `Lem closed your app "app one" on "alpha": it kept receiving the keyboard without a click from you.`
+  It says the app received the keys, not that it took them: another frame can push them into it.
+  The close is the Workspace's ordinary close, so it reaches the user's other devices as any close
+  does.
+- **Why close and not pause.** A pause would have made the frame element `inert`. Measured in the
+  harness (an app focusing its own field; `parent.focus()` from its content; a sibling's
+  `top.frames[i].focus()` into it), with `inert` set on the app's frame element:
+
+  | Engine | own field | `parent.focus()` | a sibling's push |
+  |---|---|---|---|
+  | Chromium | takes the keys | takes them | takes them |
+  | Firefox | takes the keys | refused | refused |
+  | WebKit | takes the keys | takes them | takes them |
+
+  `inert` stops a frame's own focus on no engine, so a paused app could still take the keys; the
+  app's tab is closed instead.
+- **The ring:** the pane head's and slot's border is the brand colour where the keys are (the last
+  read), with "Has the keyboard." for screen readers.
+
+### 1.4 The way in from the keyboard
+
+Frames are out of the Tab order (§5.4), so each pane's slot starts with a **Type in *label*** button,
+shown while it has the focus; it is `D`'s call (the frame takes the keys in a task of its own, so
+Firefox's dropping a frame's `focus()` made inside the Enter that pressed a button no longer applies).
+The button also sits between any two frames: on Chromium `tabindex="-1"` takes the
+frame element out of the order but not its content, and Tab from one frame went straight into the
+next's (measured, 6 of 6 presses on the base). With the button there, Tab out of a frame lands in
+`D`, which ends the give and covers the frame again. With the final code the spec's Tab walk also
+stayed out of the next frame without the button (Chromium; the runtime mutation survived), so it
+is no longer the only thing that keeps Tab out. It stays as the keyboard way in.
+
+### 1.5 What it cannot prevent (limits)
+
+- **Keys typed before the read.** A move is read within one `POLL_MS` plus `D`'s main-thread delay:
+  measured from an app's `focus()` to its window's `blur` (the keys back in `D`), 5 to 17 ms on
+  Chromium, 4 to 18 ms on Firefox, 2 to 26 ms on WebKit (two all-engine runs). At 40 ms a key, at most one key; the specs
+  assert at most one. A burst faster than about 20 ms a key can lose two (review S2-3).
+- **An app that takes the keys again on every loss** reads the same one key and no more: the first
+  key typed after its first grab, before the first read. Its later grabs read none: hidden while
+  the keys are taken back (`HIDE_MS`), it cannot take them on Chromium, and on WebKit each one is
+  seen at the next read. Measured, 20 keys at 40 ms, 5 runs each: Chromium 0, 0, 0, 1, 1; WebKit 0,
+  0, 0, 0, 1; Firefox 0 in all 5. The spec bounds Chromium and WebKit at 1 and Firefox at 0. No
+  action on a strike can take back a key typed before the strike is seen; `inert` does not stop
+  the grab (§1.3); only a frame that cannot take the keys at all would, which for terminals is
+  §6.6's gate (not in this slice) and for apps nothing the browser offers.
+- **An app that takes the keys every 50 ms** reads up to one key per grab the guard strikes: shown
+  again after a strike (`HIDE_MS` over), it grabs within 50 ms, and the key typed before the next
+  read is its. Three strikes close it, so at most three. Measured, 20 keys at 40 ms, 8 runs each:
+  Chromium 1, 1, 1, 2, 2, 2, 2, 2, and 3 once on CI; WebKit 0 six times and 1 twice; Firefox 0 in
+  all 8 (1 in an earlier round). The spec bounds Chromium and WebKit at 3 and Firefox at 1. A
+  lower `STRIKES` would close it sooner, and close a legitimate app on fewer false strikes too; it
+  is kept at three.
+- **A frame that grabs and then keeps the main thread busy** (review S2-3). Same-site frames can share
+  `D`'s event loop (WebKit; Chromium without isolation between same-site origins, as production is
+  today), and while the app's script runs, `D` cannot read. Measured (the spec "an app that takes
+  the keys and then keeps its thread busy": the app grabs, then loops for 1 s while the user types 25
+  keys at 40 ms): the app read 0 of 25 on Chromium, Firefox and WebKit, in the harness, where the
+  frames run on other origins (Chromium: another site; WebKit: one process). The keys typed during
+  the loop wait for the thread; by then the guard has already taken the keys back, as the grab
+  blurred `D`'s window before the loop began. The grab is struck. A frame that loops first and
+  grabs inside the loop was not measured.
+- **No terminal-side gate.** ADR §6.6's terminal focus gate (the terminal refusing input it did not
+  get by `D`'s give) is not in this slice; it is queued separately. Until then a frame that pushes
+  the keys into a shown terminal between two reads can have keys typed there for up to one read.
 - **`top.focus()`** moves the keys to `D`'s `body`: keys typed then reach no frame and are lost. The
-  guard does not move them back (that would be a loop a frame could drive).
-- **Tab from frame to frame:** on the base, Tab and Shift+Tab from the app went straight into the
-  terminal's frame on all three engines (6 of 6 presses). `tabIndex=-1` alone did not stop it on
-  Chromium, which keeps the frame's own content in the order (6 of 6). With a **Type in** button
-  before each frame, every press out of a frame stops on a `D` button first, on all three engines
-  (6 of 6).
-- **What the browser refuses.** Chromium and Firefox do not let a hidden frame focus itself, and
-  Firefox and WebKit refuse `top.frames[i].focus()` into a hidden terminal (the user's typing stays
-  in the terminal shown: no strike, no note). Where the browser allows it, the guard reads it.
-
-### 1.5 What it changes for the user
-
-- After a strike the keys are in the Workspace: what the user types reaches nothing until they
-  click back into their pane (the note says which). Returning them into the pane was dropped (§1.3).
-- An app that focuses its own field later, by no act of the user's (a chat focusing its input on
-  a new message, a timer), while the user types in another pane, is struck like a thief, and its
-  third time in 10 s closes its tab. An app focusing its field as it opens is fine: the user's
-  click that opened it chose `D`.
-- Checked and unchanged (the runtime suite): clicks into terminals and apps, tab switches, split
-  view, full screen, Tab out of an app, IME composition in a terminal (Chromium, through CDP),
-  the program-copy question and its Allow, the pane menus and dialogs, the mobile key bar and the
-  on-screen keyboard's viewport handling (emulated touch on Chromium and WebKit). Not checked: real
-  touch devices, iOS Safari, a hardware IME on Firefox or WebKit.
+  guard does not move them back.
+- **What the browser refuses.** Chromium and Firefox do not let a hidden frame focus itself;
+  Firefox and WebKit refuse `top.frames[i].focus()` into a hidden terminal. Where the browser allows
+  it, the guard reads it.
+- **Notes can push out other notes** (review S3-4). The corner holds four notes and the oldest goes.
+  The guard's are one per pane while up, but frames pushing the keys into four panes in turn fill it,
+  and a note such as a share ending can be pushed out before it is read. Not coalesced in this slice.
+- **Popups and `alert()`** (review S3-6). The app sandbox allows popups and modals: right after a
+  click in the app, `window.open` can take the system's keyboard focus, and `alert()` takes the keys
+  until dismissed. `D`'s `activeElement` does not change, so the guard sees neither.
+- **The re-take on a field** (review S3-7) is no longer done: after a strike from a field, the keys
+  go back to it once, and the re-take runs only on the Workspace region (it would cancel a
+  composition).
+- **The harness's pointer** (review S3-8). The pointer is no longer read, so the old spec's synthetic
+  Chromium crossings are gone. Not tested: real touch devices, iOS Safari, a hardware IME on Firefox or
+  WebKit. The harness's emulated touch was (the mobile, key bar and touch paste specs).
+- **Battery** (review S3-5, changed): with the window unfocused, no reads unless a frame holds the
+  keys, and then every 100 ms rather than stopping (no event tells `D` the window is focused again
+  while a frame holds the keys, and a frame can move them in the meantime).
+- **One app in two tabs.** The app origin's worker (`label-sw.js`, from upstream) carries a request
+  over a connected connection frame, the focused one first, and on a tie the one focused last; it
+  cannot see which tab a request came from. The give focuses the frame's window, so a frame that
+  holds the keys is a focused one. In a browser only the tab in front is focused, as before. Under
+  Playwright every page is focused at once, so tab 2's frame, given the keys as it opened, carried
+  tab 1's download and took it down as tab 2 closed (e2e O-19: 3 of 3 runs failed, `main` 3 of 3
+  passed; the worker's clients showed both connection frames focused). O-19 now takes the focus out
+  of tab 2's frame with a click on tab 2's dashboard before tab 1 downloads, as going to tab 1 does
+  in a browser (3 of 3 passed). Routing by the tab a request came from would be a change to the
+  imported worker, not made here.
 
 ### 1.6 Measured: the attacks before and after
 
-Keys typed (8, at 40 ms; 20 for the re-grab) after a hostile app's script acts, the user having
-clicked into the terminal on the left (`focus-guard.spec.ts`, its `KEYS` lines). "Before" is this
-branch's base with the same spec; each cell is the keys the frame that should get none read,
-before → after. "Refused": the browser did not let the move happen.
+Keys the hostile app read while the user types in a terminal: 8 keys at 40 ms (20 for the two
+re-grab rows, 25 for the busy loop), `focus-guard.spec.ts`, all three engines in the harness.
+"Base" is `main` with no guard (the first round's table, same attacks); for the rows added in this
+round, base has no guard to fight, so the app gets every key typed after its grab, as in "a shown app
+focuses itself". "Round 1" is this PR's first head: its table where measured, else as the review read the code. "Refused": the browser
+did not let the app take the keys at all.
 
-| The app's script | Chromium | Firefox | WebKit |
-|---|---|---|---|
-| A hidden app focuses itself | refused | refused | 8 → 0 |
-| Pushes the keys into a hidden terminal (`top.frames[i].focus()`) | 0, the typing lost → 0, a note | refused | refused |
-| Pushes the keys into a hidden app | 8 → 0 | refused | 8 → 0 |
-| The same, the keys on a dashboard button | 8 → 0 | 0 → 0 | 8 → 0 |
-| A shown app focuses itself | 8 → 0 | 8 → 0 | 8 → 0 |
-| `parent.focus()` (its own connection frame) | 8 → 0 | 8 → 0 | 8 → 0 |
-| `top.focus()`, then focuses itself | 8 → 0 | 8 → 0 | 8 → 0 |
-| Takes the keys again on every blur | 20 → 0, tab closed | 20 → 0, tab closed | 20 → 0, tab closed |
-| Tab, Shift+Tab out of the app (6 presses) | 6 into the terminal → 0 | 6 → 0 | 6 → 0 |
+| The app's script | Base | Round 1 | Chromium | Firefox | WebKit |
+|---|---|---|---|---|---|
+| A hidden app focuses itself | WebKit 8; refused elsewhere | 0 | refused | refused | 0 |
+| Pushes the keys into a hidden terminal | Chromium: 0, typing lost; refused elsewhere | 0 | 0, typing lost, a note | refused | refused |
+| Pushes the keys into a hidden app | 8; Firefox refused | 0 | 0 | refused | 0 |
+| The same, the keys on a dashboard button | 8; Firefox 0 | 0 | 0 | 0 | 0 |
+| A shown app focuses itself | 8 | 0 | 0 | 0 | 0 |
+| The same with the pointer resting over it (S1-1) | 8 | all after the grab: taken for a click | 0 | 0 | 0 |
+| `parent.focus()`, pointer resting over it | 8 | all: taken for a click | 0 | 0 | 0 |
+| After a strike the user Tabs, then the app grabs (S1-2) | 8 | all: taken for the user's | 0 | 0 | 0 |
+| `top.focus()`, then focuses itself | 8 | 0 | 0 | 0 | 0 |
+| Takes the keys again on every loss (20; 5 runs) | 20 | 0, tab closed | 0 to 1 | 0 | 0 to 1 |
+| Takes them every 50 ms (20; 8 runs) | 20 | not measured | 1 to 2 (CI 3), tab closed | 0 (1 in an earlier round), tab closed | 0 to 1, tab closed |
+| Three grabs 11 s apart | 8 each | 0, never closed (10 s window) | tab closed at the third | tab closed | tab closed |
+| Grabs, then loops 1 s (25) | 25 | not measured | 0 | 0 | 0 |
+| Tab, Shift+Tab out of the app (6) | 6 into the terminal | 0 | 0 | 0 | 0 |
 
-After a strike the keys are in the Workspace, so the user's own typing reaches no terminal until
-they click back in: the spec asserts that no frame reads it, and that a click back into the
-terminal types there.
+Typing after a strike: Tab, Shift+Tab, Enter and Ctrl+K typed within 800 ms of it move nothing and
+open nothing in `D` (spec "keys typed right after a strike"), all three engines.
+
+### 1.7 Mutations
+
+Every control has a test that fails without it.
+
+**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (47 in all)
+are all killed by vitest.
+
+**Runtime (`web/tests-runtime/fakecp/mutations.json`).** An entry is kept only where a runtime spec
+fails on a `[secure]` assertion without the control. These are kept and killed:
+
+- `focus-grant`, `focus-give-message`;
+- `focus-term-connect` (WebKit);
+- `focus-retake`, `focus-strikes`, `focus-strike-window`;
+- `focus-terminal`, `focus-swallow`, `focus-type-in`, `focus-close`.
+
+These were tried and dropped, each still covered by its vitest entry:
+
+- **Every runtime spec fails, but before any `[secure]` assertion:**
+  - `focus-poll`: without the read, no give is ever seen, so no cover goes;
+  - `focus-give-window`: a press 6 s or more after the last one gives nothing on Chromium;
+  - `focus-cover`, `focus-cover-press`: a press gives nothing;
+  - `focus-to-body` (WebKit).
+- **The spec passed with the control removed:**
+  - `focus-frame-terminal`, `focus-frame-app`: on Chromium and Firefox the window's `focus()` and the terminal's own window `focus` listener give the keys without the message's answer;
+  - `focus-cover-mousedown`, `focus-cover-pointer`, `focus-cover-held`;
+  - `focus-type-in-sentinel` (above);
+  - `focus-give-user` (Firefox);
+  - `focus-into-d` (Chromium, and WebKit with the re-grab spec): the hide and the re-take now catch what it guarded in round 1;
+  - `focus-hide`: killed in 1 of 5 runs only (§1.3).
+- **S1-2 (Tab after a strike, then a grab) has no runtime entry of its own.** It is the same check
+  as `focus-grant` (a frame holds the keys only within the give). Without that check the spec's
+  first grab is not struck, so it fails at its setup, before its `[secure]` assertion. The
+  dashboard's `focus-give-user` covers the user's Tab, and the spec runs on all three engines.

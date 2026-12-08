@@ -915,6 +915,7 @@ func examples() map[string][]example {
 		"frame/answer":         {ex("ok", wire.FrameAnswer{FrameEnvelope: fenv(), CID: cid, SDP: sdp})},
 		"frame/state":          {ex("ok", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open"}), ex("path", wire.FrameState{FrameEnvelope: fenv(), CID: cid, S: "open", Path: "relay"})},
 		"frame/clear":          {ex("ok", wire.FrameClear{FrameEnvelope: fenv()})},
+		"frame/focus":          {ex("ok", wire.FrameFocus{FrameEnvelope: fenv()})},
 		"frame/cleared":        {ex("ok", wire.FrameCleared{FrameEnvelope: fenv()})},
 		"frame/clear_failed":   {ex("ok", wire.FrameClearFailed{FrameEnvelope: fenv()})},
 		"frame/copy":           {ex("allow", wire.FrameCopy{FrameEnvelope: fenv(), Allow: true}), ex("ask", wire.FrameCopy{FrameEnvelope: fenv()}), ex("off", wire.FrameCopy{FrameEnvelope: fenv(), Off: ptr(true)})},

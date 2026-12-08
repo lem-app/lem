@@ -74,7 +74,7 @@ class FakePC {
     close() { this.closed = true; }
 }
 
-function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {} } = {}) {
+function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {} } = {}) {
     FakePC.instances = [];
     FakePC.answerFp = null;
     const posted = [];
@@ -93,7 +93,7 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
     const sessions = [];
     const frame = new ResourceFrame({
         kind, win, rtc: { RTCPeerConnection: FakePC }, config,
-        hooks: { onSession: (s) => sessions.push(s) },
+        hooks: { onSession: (s) => sessions.push(s), ...hooks },
     });
     const started = frame.start();
     const send = (data, { source = parent, origin = CP, ports = [] } = {}) => {
@@ -230,6 +230,27 @@ test('prepare before init is dropped', async () => {
     s.send({ v: 1, t: 'prepare' });
     await settle();
     assert.deepEqual(s.types(), ['ready']);
+});
+
+test('[secure] focus (ADR-0015 §6) is acted on only after init, and only from its origin', async () => {
+    for (const kind of ['terminal', 'app']) {
+        let focused = 0;
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onFocus: () => { focused++; } } });
+        s.send({ v: 1, t: 'focus' });
+        await settle();
+        assert.equal(focused, 0, 'before init');
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        assert.equal(s.frame.state, 'ready');
+        s.send({ v: 1, t: 'focus' }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'focus' }, { source: { postMessage() {} } });
+        s.send({ v: 1, t: 'focus', x: 1 });
+        await settle();
+        assert.equal(focused, 0, 'another origin, another source, or not in the schema');
+        s.send({ v: 1, t: 'focus' });
+        await settle();
+        assert.equal(focused, 1);
+    }
 });
 
 test('offer before prepare is ignored', async () => {

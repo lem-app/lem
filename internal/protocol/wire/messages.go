@@ -1134,6 +1134,9 @@ type FrameState struct {
 
 type FrameClear struct{ FrameEnvelope }
 
+// FrameFocus is D giving the frame the keys (ADR-0015 §6).
+type FrameFocus struct{ FrameEnvelope }
+
 type FrameCleared struct{ FrameEnvelope }
 
 type FrameClearFailed struct{ FrameEnvelope }

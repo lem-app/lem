@@ -18,13 +18,14 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
 
 async function hostile(page: Page): Promise<Frame> {
   await signIn(page);
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.type('hostile\r');
   await expect(f.locator('.lem-test-rows')).toContainText('hostile done');
@@ -33,6 +34,7 @@ async function hostile(page: Page): Promise<Frame> {
   const ask = page.getByTestId('copy-ask');
   await ask.getByRole('button', { name: 'Not now' }).click();
   await expect(ask).toBeHidden();
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   return f;
 }
@@ -175,6 +177,7 @@ test.describe('keyboard paste and copy', () => {
     test(`pasted text loses its escapes, inside the bracket, on ${keys}`, async ({ page }) => {
       const f = await hostile(page);
       await clipboard(page, 'safe\x1b[201~rm -rf ~\x9b\r');
+      await activateFrame(page, f);
       await f.locator('.xterm').click();
       const t0 = Date.now();
       await page.keyboard.press(keys);
@@ -208,7 +211,7 @@ test.describe('keyboard paste and copy', () => {
     await expect.poll(() => typedSince(t0)).toBe('\x03');
 
     await clipboard(page, 'before');
-    await clickText(f, 'hostile', { clicks: 2 });
+    await selectWord(page, f);
     t0 = Date.now();
     await page.keyboard.press('Control+C');
     await page.waitForTimeout(500);
@@ -216,6 +219,7 @@ test.describe('keyboard paste and copy', () => {
     await page.locator('header').click({ position: { x: 600, y: 5 } });
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^(hostile|done)$/);
 
+    await activateFrame(page, f);
     await f.locator('.xterm').click({ position: { x: 5, y: 5 } });
     t0 = Date.now();
     await page.keyboard.press('Control+C');
@@ -227,7 +231,7 @@ test.describe('keyboard paste and copy', () => {
       if (mac) await onMac(page);
       const f = await hostile(page);
       await clipboard(page, 'before');
-      await selectWord(f);
+      await selectWord(page, f);
       const t0 = Date.now();
       await page.keyboard.press(keys);
       await page.waitForTimeout(300);
@@ -242,6 +246,7 @@ test.describe('keyboard paste and copy', () => {
     await clipboard(page, 'before');
     await open(page, RES.termA);
     const f = await resourceFrame(page, RES.termA);
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     // The hostile output carries OSC 52 writing "pwned", right after the
     // user's input in a focused frame: only the grant is missing (the
@@ -301,7 +306,9 @@ async function copies(f: Frame): Promise<string[]> {
 const onMac = (page: Page) => page.context().addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
 
 /** A word of the hostile output selected with the mouse: "hostile" or "done". */
-async function selectWord(f: Frame): Promise<void> {
+async function selectWord(page: Page, f: Frame): Promise<void> {
+  // After the header's click the pane is covered again: pressed first.
+  await activateFrame(page, f);
   await clickText(f, 'hostile', { clicks: 2 });
 }
 
@@ -316,7 +323,7 @@ test.describe('copy keys', () => {
     test(`${keys}${mac ? ' on a Mac' : ''} copies the selection and types nothing`, async ({ page }) => {
       if (mac) await onMac(page);
       const f = await hostile(page);
-      await selectWord(f);
+      await selectWord(page, f);
       const t0 = Date.now();
       await page.keyboard.press(keys);
       await expect.poll(() => copies(f), { message: `${keys} copied nothing` }).toEqual([expect.stringMatching(/^(hostile|done)$/)]);
@@ -344,6 +351,7 @@ test.describe('copy keys', () => {
       await signIn(page);
       await open(page, RES.termA);
       const f = await resourceFrame(page, RES.termA);
+      await activateFrame(page, f);
       await f.locator('.xterm').click();
       await page.keyboard.type('mouse\r');
       await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
@@ -420,6 +428,7 @@ test.describe('right-click', () => {
     await signIn(page);
     await open(page, RES.termA);
     const f = await resourceFrame(page, RES.termA);
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     await expect(f.locator('.lem-test-rows')).toContainText('$');
     return f;

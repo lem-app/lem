@@ -22,7 +22,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
-import { FrameHost } from './frame-host';
+import { FrameHost, GIVE_WAIT_MS } from './frame-host';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
 const CID = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -59,6 +59,20 @@ afterEach(() => {
 const frame = () => {
   const m = mounted();
   open.push(m);
+  return m;
+};
+/** The frame's init, as the connection sends it once the frame is up. */
+const INIT = {
+  v: 1,
+  t: 'init',
+  kind: 'terminal',
+  user_id: 'u',
+  machine_id: 'm',
+  resource_id: 'r',
+} as const;
+const inited = () => {
+  const m = frame();
+  m.host.post(INIT);
   return m;
 };
 
@@ -133,20 +147,87 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(f.host.el.getAttribute('tabindex')).toBe('-1');
   });
 
-  it('focus() is the dashboard’s own act: the guard takes it as the user’s', () => {
+  it('[secure] focus() focuses the frame’s window and asks the frame to take the keys; never the frame element (ADR-0015 §6)', () => {
+    const f = inited();
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    const focus = vi.spyOn(f.host.el, 'focus');
+    const wfocus = vi.spyOn(w, 'focus');
+    f.host.focus();
+    expect(post, '[secure] the frame was not asked to take the keys').toHaveBeenCalledWith(
+      { v: 1, t: 'focus' },
+      ORIGIN,
+    );
+    // Chromium lets a frame focus itself late after the user's press only so
+    // (measured).
+    expect(wfocus, '[secure] the frame’s window was not focused').toHaveBeenCalled();
+    // D's own iframe.focus() leaves the keys where a sibling can take them
+    // unseen (Chromium, WebKit: measured).
+    expect(focus, '[secure] D focused the frame element').not.toHaveBeenCalled();
+  });
+
+  it('focus() is the dashboard’s own act: the frame taking the keys then is the user’s', () => {
     vi.useFakeTimers();
     try {
-      const f = frame();
-      const guard = new FocusGuard(document, { onStrike: () => {}, home: () => null });
+      const f = inited();
+      const guard = new FocusGuard(document, { onStrike: () => {}, home: () => null, give: () => {} });
       const stop = guard.start();
-      guard.setFrames([{ id: 't', el: f.host.el, shown: true }], 'a');
+      guard.setFrames([{ id: 't', el: f.host.el, kind: 'terminal', shown: true }]);
       f.host.focus();
+      // The frame's own focus, as it answers.
+      f.host.el.focus();
       vi.advanceTimersByTime(POLL_MS);
       expect(document.activeElement).toBe(f.host.el);
       expect(guard.holder).toBe('t');
+      expect(guard.granted).toBe('t');
       stop();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a give asked for before the frame’s init waits for it (the frame drops every message before), within GIVE_WAIT_MS', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    try {
+      const f = frame();
+      const w = f.host.el.contentWindow;
+      if (w === null) throw new Error('no frame window');
+      const post = vi.spyOn(w, 'postMessage');
+      const wfocus = vi.spyOn(w, 'focus');
+      f.host.focus();
+      expect(post).not.toHaveBeenCalled();
+      // The window now, in the user's act (WebKit: measured).
+      expect(wfocus).toHaveBeenCalledTimes(1);
+      f.host.post(INIT);
+      expect(post.mock.calls.map((c) => (c[0] as { t: string }).t)).toEqual(['init', 'focus']);
+      expect(wfocus).toHaveBeenCalledTimes(2);
+      // Too late: no give.
+      const g = frame();
+      const gw = g.host.el.contentWindow;
+      if (gw === null) throw new Error('no frame window');
+      const gpost = vi.spyOn(gw, 'postMessage');
+      g.host.focus();
+      now.mockReturnValue(1000 + GIVE_WAIT_MS);
+      g.host.post(INIT);
+      expect(gpost.mock.calls.map((c) => (c[0] as { t: string }).t)).toEqual(['init']);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('[secure] a waiting give ends at any later give: the frame up late does not take the keys from the pane the user chose since', () => {
+    const a = frame();
+    const b = inited();
+    const aw = a.host.el.contentWindow;
+    if (aw === null) throw new Error('no frame window');
+    const apost = vi.spyOn(aw, 'postMessage');
+    a.host.focus();
+    b.host.focus();
+    a.host.post(INIT);
+    expect(
+      apost.mock.calls.map((c) => (c[0] as { t: string }).t),
+      '[secure] the frame up late took the keys',
+    ).toEqual(['init']);
   });
 });

@@ -20,7 +20,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, cpState, go, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, cpState, go, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
 
 /** The rail, shown. */
 async function rail(page: Page) {
@@ -63,6 +63,7 @@ test('a terminal renamed from its pane: the tab, the pane, the rail and the fram
   // The same frame and connection: it still answers.
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
   expect(await made()).toBe(before);
+  await activateFrame(page, frame);
   await frame.locator('.xterm').click();
   await page.keyboard.type('echo renamed\r');
   await expect(frame.locator('.lem-test-rows')).toContainText('echo renamed');

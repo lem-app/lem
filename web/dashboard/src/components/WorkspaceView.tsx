@@ -51,7 +51,7 @@ import {
 import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
-import { closedText, strikeText } from '@/components/workspace/keys';
+import { closedText, movedText, strikeText } from '@/components/workspace/keys';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
 import { useToast } from '@/lib/toasts';
@@ -331,41 +331,71 @@ export function WorkspaceView({
   const loading = empty && status === 'loading';
   const panes: readonly (0 | 1)[] = two ? [0, 1] : [0];
 
-  // The keys stay where the user put them (runtime/focus-guard.ts): a frame
-  // that takes them by no act of the user's, or holds them while not shown,
-  // loses them at once, and the user is told; its third time in 10 s closes
-  // its tab. Hidden frames are watched too, on every page.
+  // A frame has the keys only by the dashboard's act (runtime/focus-guard.ts):
+  // every other frame is under a cover, a press on which gives it them. One
+  // found with the keys otherwise loses them at once, and the user is told
+  // (a note that stays until dismissed); an app's third time in 10 minutes
+  // closes its tab. Hidden frames are watched too, on every page.
   const toast = useToast();
-  const guard = useMemo(() => new FocusGuard(document, { onStrike: () => {}, home: () => null }), []);
+  const guard = useMemo(
+    () => new FocusGuard(document, { onStrike: () => {}, home: () => null, give: () => {} }),
+    [],
+  );
   useEffect(() => guard.start(), [guard]);
   useEffect(() => {
     guard.hooks = {
       home: () => (visible ? section.current : null),
+      give: (id) => {
+        const t = slots.find((x) => x.id === id);
+        if (t?.idle === null) t.host.focus();
+      },
       onStrike: (s) => {
         const tab = view.tabs.find((t) => t.id === s.frame);
-        if (s.closes) {
+        const had = s.had === null ? undefined : view.tabs.find((t) => t.id === s.had);
+        // An app that kept receiving the keys: Lem cannot stop a frame
+        // taking them (inert does not, on Chromium and WebKit: measured), so
+        // its tab is closed.
+        if (s.last) {
           workspace.close(s.frame);
-          toast({ tone: 'warning', text: closedText(tab) });
+          toast({
+            tone: 'warning',
+            text: closedText(tab, had),
+            sticky: true,
+            key: `keys:${s.frame}`,
+            replace: true,
+          });
           return;
         }
-        // Once per pane while its strikes last (STRIKE_MS).
-        if (s.count !== 1) return;
-        const chosen = s.chosen === null ? undefined : view.tabs.find((t) => t.id === s.chosen);
         toast({
           tone: 'warning',
-          text: strikeText(tab, chosen),
-          action: { label: 'Close tab', run: () => workspace.close(s.frame) },
+          text: s.kind === 'app' ? strikeText(tab, had) : movedText(tab, had),
+          sticky: true,
+          key: `keys:${s.frame}`,
+          ...(s.kind === 'app'
+            ? { action: { label: 'Close tab', run: () => workspace.close(s.frame) } }
+            : {}),
         });
       },
     };
   });
   const guarded: GuardFrame[] = slots.flatMap((t) =>
-    t.idle === null ? [{ id: t.id, el: t.host.el, shown: visible && paneOf(t.id) !== null }] : [],
+    t.idle === null
+      ? [{ id: t.id, el: t.host.el, kind: t.ref.kind, shown: visible && paneOf(t.id) !== null }]
+      : [],
   );
-  const arrangement = `${visible}|${place}|${narrow}|${shownPanes.join()}|${view.full ?? ''}`;
-  useEffect(() => guard.setFrames(guarded, arrangement));
+  useEffect(() => guard.setFrames(guarded));
+  // The tab the user showed here gets the keys, once its frame is drawn.
+  useEffect(() => {
+    const id = workspace.wantsKeys();
+    const t = id === null ? undefined : view.tabs.find((x) => x.id === id);
+    if (t?.idle === null && t.host.el.isConnected && visible && paneOf(t.id) !== null) {
+      workspace.gaveKeys();
+      t.host.focus();
+    }
+  });
   // The ring: where the keys really are, not the pane tabs open in.
   const keys = useSyncExternalStore(guard.subscribe, () => guard.holder);
+  const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   return (
     <section
       ref={section}
@@ -455,7 +485,16 @@ export function WorkspaceView({
               );
             })}
             {slots.map((t) => (
-              <FrameSlot key={t.id} tab={t} place={bodyOf(t.id)} bare={full} keys={t.id === keys} />
+              <FrameSlot
+                key={t.id}
+                tab={t}
+                place={bodyOf(t.id)}
+                bare={full}
+                keys={t.id === keys}
+                covered={t.id !== granted}
+                // The user's own give ends the one an open was waiting to make.
+                onGive={() => workspace.gaveKeys()}
+              />
             ))}
             {full ? (
               <PaneState key={`state-${fullTab.id}`} tab={fullTab} place={PLACE.full.body[0]} />

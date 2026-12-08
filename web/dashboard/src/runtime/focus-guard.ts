@@ -18,128 +18,159 @@
  * docs/adr/0015-implementation-notes.md §1). Every resource is a
  * cross-origin frame, and a frame can take the keys with no act of the
  * user's (ADR-0015 measurements, M-4): a frame focusing its own element,
- * shown or hidden, or one frame calling focus() on another's window. The
- * dashboard (D) is told of none of it when the keys go from frame to frame,
- * so it reads where they are (document.activeElement) every POLL_MS while a
- * frame has them or its window lacks the focus, and at every focus event it
- * does get.
+ * shown or hidden, `parent.focus()`, or one frame calling focus() on
+ * another's window. The dashboard (D) is told of none of it when the keys go
+ * from frame to frame, so it reads where they are (document.activeElement)
+ * every POLL_MS while a frame or the body has them, and at every focus event
+ * it does get.
  *
- * The user's act, and nothing else, chooses the frame that has the keys:
- *   - a press in D's own document, or a D element taking the keys within
- *     GIVE_MS of the user's press or key there (the keys are D's until a
- *     frame is chosen: a frame then taking them is taken to be the one
- *     chosen);
- *   - D's own focus call on a frame (markGiven: a pane's "Type in",
- *     full screen, the copy question's Allow), for GIVE_MS;
- *   - a press in a frame: the keys arrive in a frame the pointer is over.
- *     D sees the pointer enter and leave each frame's element
- *     (pointerover, pointerout), not the press itself. Where it has no
- *     knowledge of the pointer (no frame crossing seen yet, or the last
- *     press in D was a touch, which hovers nowhere), the arrival is taken
- *     to be the user's.
- * The keys found in a frame that is not shown, or in a shown frame other
- * than the one chosen without such an act, are a strike: D takes them back
- * at once, into its own document (the Workspace, or the D element the user
- * had them in), never into a frame, not even the one the user chose: on
- * Chromium and WebKit a frame's focus() can land after D's own focus() of
- * another frame, and D's activeElement then names that other frame while
- * the keys are in the thief (measured), a move no read can see. From D's
- * own document every move into a frame shows. A frame's third strike within
- * STRIKE_MS closes its tab (no fight is won by taking the keys back: a frame
- * that takes them again on its blur holds them between any two reads).
+ * The rule: a frame has the keys only by D's own focus call (FrameHost.focus,
+ * markGiven): a press on the pane's cover, its "Type in", a tab switch, full
+ * screen, the copy question's Allow. Every frame without the keys that way
+ * lies under a cover of D's (WorkspaceView), so a press meant for it is D's
+ * to act on. The frame given the keys keeps them while D's document names
+ * it (a window blur and refocus keep them there); once they leave it, it is
+ * covered again. A frame found with the keys any other way is a strike,
+ * whatever the pointer does: D takes the keys at once into its own document,
+ * never into a frame (on Chromium and WebKit a frame's focus() can land
+ * after D's own focus() of another frame, measured), and for a while
+ * swallows what the user was typing (SWALLOW_MS).
  *
- * No message to or from any frame: this reads D's own document only.
+ * D's give is its focus() of the frame's window and the frame's own focus,
+ * asked for by D (FrameHost.focus sends `focus`): after D's own
+ * iframe.focus(), a sibling's grab is a move D's document never shows on
+ * Chromium and WebKit (measured).
+ *
+ * An app found with the keys is hidden (display: none) for HIDE_MS while D
+ * takes them back: on Chromium a frame that takes them again at once lands
+ * after D's focus() unseen, and a hidden frame cannot focus itself there
+ * (measured). Terminals run Lem's own code: one found with the keys is a
+ * sibling's push, or the terminal focusing itself as it connects; it is never
+ * blamed, hidden or closed. An app's STRIKES-th strike within STRIKE_MS is
+ * its last (WorkspaceView closes its tab).
  */
 
-/** How often D reads where the keys are, unless one of its own elements has
- * them in a focused window (M-4: every move was seen within one 20 ms read
+/** How often D reads where the keys are while its window is focused and a
+ * frame or the body has them (M-4: every move was seen within one 20 ms read
  * on every engine). Not while the document is hidden. */
 export const POLL_MS = 20;
+/** The same while the browser window is not focused and a frame has the
+ * keys: no key can be typed then, but no event tells D when the window is
+ * focused again with a frame holding the keys, so it still reads, slower. */
+export const AWAY_POLL_MS = 100;
 
-/** After taking the keys back, D takes them again this long after, each
- * time, if its element still has them by its own account (ms): on
- * Chromium a frame's move can land after D's focus(), and D's document
+/** After taking the keys back to the Workspace, D takes them again this long
+ * after, each time, if the Workspace still has them by its own account (ms):
+ * on Chromium a frame's move can land after D's focus(), and D's document
  * then names D's element while the keys are in the frame, with no event
- * (measured: about 7 ms later). Taking the keys off D's element and on
- * again moves them back (measured); a focus() alone does nothing. */
+ * (measured: about 7 ms later). Taking the keys off the element and on again
+ * moves them back (measured); a focus() alone does nothing. */
 export const RETAKE_AT = [POLL_MS, POLL_MS * 3, POLL_MS * 8] as const;
 
-/** A focus D's own code gives a frame (markGiven) counts as the user's for
- * this long. */
+/** D's own focus call on a frame (markGiven) gives it the keys if they
+ * arrive within this long. Within it too, once the call is used, the
+ * frame's own answer to it (its `focus` message: the grid, the app's content)
+ * landing after the user moved the keys on is taken back with no strike
+ * (answered). */
 export const GIVE_MS = 1000;
-/** Pointer boundary events this soon after the shown frames moved are the
- * browser's own (a frame put under a still pointer): they do not show that
- * this browser reports the pointer crossing into frames. */
-export const SETTLE_MS = 300;
-/** Strikes against one frame within STRIKE_MS: the last one closes its tab. */
+/** A frame D has just hidden (its tab switched away, the Workspace's page
+ * left), found with the keys within this long of it (ms): Chromium's late
+ * landing, not its act (Chromium refuses a hidden frame's own focus()).
+ * Measured: 23 to 55 ms after the hide, up to three times in a row, locally
+ * and on CI. */
+export const LAND_MS = 200;
+/** An app found with the keys is hidden this long (ms): past the last
+ * re-take (RETAKE_AT). */
+export const HIDE_MS = 300;
+/** An app's strikes within STRIKE_MS: the STRIKES-th is its last. */
 export const STRIKES = 3;
-export const STRIKE_MS = 10_000;
+export const STRIKE_MS = 10 * 60_000;
+/** After a strike, keys in D are swallowed this long, and until every key
+ * held then is released: typing meant for the frame must not press a
+ * button, move by Tab or open a dialog (ADR §6.3 rule 3). */
+export const SWALLOW_MS = 800;
+/** A key whose release D never sees (let go in another window) holds the
+ * swallow no longer than this past SWALLOW_MS. */
+export const SWALLOW_MAX_MS = 5000;
 
-/** D's own element, in `chosen` and `over`: no tab has an empty ID. */
-const IN_D = '';
+/** D's last give, until used: one at a time, so a give the frame never
+ * answered ends at the next. */
+let given: { el: HTMLIFrameElement; at: number } | null = null;
 
-const given = new WeakMap<HTMLIFrameElement, number>();
-
-/** D's own code gives `el` the keys (frame-host.ts focus): the user's act,
- * for GIVE_MS. */
+/** D's own code gives `el` the keys (frame-host.ts focus). */
 export function markGiven(el: HTMLIFrameElement, at: number = performance.now()): void {
-  given.set(el, at);
+  given = { el, at };
 }
 
 export interface GuardFrame {
   /** The tab's ID. */
   id: string;
   el: HTMLIFrameElement;
+  kind: 'terminal' | 'app';
   /** On screen: in a shown pane of the shown workspace. */
   shown: boolean;
 }
 
-/** The keys found where the user did not put them, and taken back. */
+/** The keys found in a frame D did not give them to, and taken back. */
 export interface Strike {
   /** The tab whose frame had them. */
   frame: string;
-  /** Strikes against it within STRIKE_MS, this one included. */
+  kind: 'terminal' | 'app';
+  /** An app's strikes within STRIKE_MS, this one included; 0 for a
+   * terminal (never counted). */
   count: number;
-  /** The tab the user chose (to click back into); null: none, or D. */
-  chosen: string | null;
-  /** The STRIKES-th: its tab is to be closed. */
-  closes: boolean;
+  /** The tab whose frame had the keys by D's call just before: where the
+   * user was typing (to click back into); null: none. */
+  had: string | null;
+  /** An app's STRIKES-th: its last. */
+  last: boolean;
 }
 
 export interface GuardHooks {
   onStrike(s: Strike): void;
   /** D's element for the keys when no frame is to have them (the
-   * workspace, while shown); null: the frame is blurred. */
+   * workspace, while shown); null: D's body. */
   home(): HTMLElement | null;
+  /** D's own give to the tab's frame (FrameHost.focus: its window, and its
+   * `focus` message, so a terminal's grid has the keys again). */
+  give(id: string): void;
 }
+
+/** Where the keys were at the last read. */
+type Seen = 'frame' | 'd' | 'none';
 
 export class FocusGuard {
   hooks: GuardHooks;
   private readonly doc: Document;
   private readonly now: () => number;
   private frames: readonly GuardFrame[] = [];
-  /** The frame the user put the keys in (a tab ID), or IN_D. */
-  private chosen = IN_D;
-  /** The frame that has the keys and was judged to be allowed them. */
-  private accepted: string | null = null;
-  /** What the pointer is over: a tab ID, another frame ('?'), IN_D, or
-   * null (not known: a touch, or before any report). */
-  private over: string | null = null;
-  /** A pointer crossing into or out of a frame was reported, not
-   * synthesised for a layout change: pointer knowledge counts. */
-  private proven = false;
-  /** When the shown frames last moved (SETTLE_MS). */
-  private movedAt = -Infinity;
-  private arrangement = '';
-  /** D's element that last had the keys by the user's act. */
+  /** The frame D gave the keys to, while they are still there. */
+  private grantedId: string | null = null;
+  /** D's element that had the keys at the last read, if it is one to type
+   * in (a field): the keys go back there after a strike. */
   private lastD: HTMLElement | null = null;
-  /** D's own focus call under way: its focusin is no act of the user's. */
+  /** D's element that had the keys at the last read, whatever it is. */
+  private lastEl: HTMLElement | null = null;
+  private seen: Seen = 'none';
+  /** The give used last, for GIVE_MS from the call: its frame's own answer
+   * may land after the user moved on (a click on a menu 13 ms after a tab
+   * switch, CI's Chromium). Once. */
+  private answered: { el: HTMLIFrameElement; at: number } | null = null;
+  /** When D last hid each frame (shown, then not): found with the keys
+   * within LAND_MS of it, it is Chromium's late landing (LAND_MS). */
+  private readonly hiddenAt = new Map<HTMLIFrameElement, number>();
+  /** D's own focus call under way: its focusin is not where the user was. */
   private reclaiming = false;
-  /** When the user last pressed or typed in D's own document. */
-  private actedAt = -Infinity;
+  private stopped = false;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private timerMs = 0;
+  /** One-off timers (later), cleared by the stop. */
+  private readonly pending = new Set<ReturnType<typeof setTimeout>>();
   private readonly strikes = new Map<string, number[]>();
+  /** Apps hidden for HIDE_MS. */
+  private readonly hidden = new Set<HTMLIFrameElement>();
   private holderId: string | null = null;
+  private swallow: { until: number; held: Set<string> } | null = null;
   private readonly listeners = new Set<() => void>();
 
   constructor(doc: Document, hooks: GuardHooks, now: () => number = () => performance.now()) {
@@ -153,20 +184,29 @@ export class FocusGuard {
     return this.holderId;
   }
 
+  /** The tab whose frame has the keys by D's call: the one not covered. */
+  get granted(): string | null {
+    return this.grantedId;
+  }
+
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
 
-  /** The frames D holds, and whether each is shown; `arrangement` changes
-   * whenever where they are drawn does. */
-  setFrames(frames: readonly GuardFrame[], arrangement: string): void {
-    this.frames = frames;
-    if (arrangement !== this.arrangement) {
-      this.arrangement = arrangement;
-      this.movedAt = this.now();
+  /** The frames D holds, and whether each is shown. */
+  setFrames(frames: readonly GuardFrame[]): void {
+    const t = this.now();
+    const was = new Map(this.frames.map((f) => [f.el, f.shown]));
+    for (const f of frames) {
+      if (f.shown) this.hiddenAt.delete(f.el);
+      else if (was.get(f.el) === true) this.hiddenAt.set(f.el, t);
     }
+    for (const el of [...this.hiddenAt.keys()])
+      if (!frames.some((f) => f.el === el)) this.hiddenAt.delete(el);
+    this.frames = frames;
     for (const id of [...this.strikes.keys()]) if (!frames.some((f) => f.id === id)) this.strikes.delete(id);
+    if (this.grantedId !== null && !frames.some((f) => f.id === this.grantedId)) this.setGranted(null);
     this.check();
   }
 
@@ -174,84 +214,37 @@ export class FocusGuard {
   start(): () => void {
     const doc = this.doc;
     const win = doc.defaultView;
-    const onOver = (e: Event) => {
-      const t = e.target;
-      if (t instanceof HTMLIFrameElement) {
-        this.over = this.idOf(t) ?? '?';
-        this.crossed();
-      } else this.over = pointerType(e) === 'touch' ? null : IN_D;
-    };
-    const onOut = (e: Event) => {
-      if (!(e.target instanceof HTMLIFrameElement)) return;
-      // Out of the frame: into D, or into another frame, whose pointerover
-      // comes next.
-      this.over = IN_D;
-      this.crossed();
-    };
-    // A press in D's own document (one over a frame goes to the frame).
-    const onDown = (e: Event) => {
-      this.chosen = IN_D;
-      this.actedAt = this.now();
-      if (pointerType(e) === 'touch') this.over = null;
-    };
-    // A key in D's own document: the user's, but it chooses nothing by
-    // itself (after a frame's top.focus() the keys are on D's body, and the
-    // user's next letter lands there); a D element it puts the keys in does.
-    const onKey = () => {
-      this.actedAt = this.now();
-    };
-    // D's own element takes the keys right after the user's press or key in
-    // D (a click, Tab, a dialog it opens): D's is the choice. Not otherwise:
-    // WebKit puts the keys on D's last element on the way from one frame to
-    // another (a frame's focus() of a window). A frame's element is D's to
-    // read.
+    this.stopped = false;
+    // A frame's element: the next read judges it. D's own focus() while it
+    // takes the keys back: read once that is done (reclaim).
     const onFocusIn = (e: Event) => {
-      const t = e.target;
-      if (t instanceof HTMLIFrameElement) {
-        this.schedule();
-        return;
-      }
-      if (
-        !this.reclaiming &&
-        t instanceof HTMLElement &&
-        t !== doc.body &&
-        this.now() - this.actedAt < GIVE_MS
-      ) {
-        this.lastD = t;
-        this.chosen = IN_D;
-      }
-      this.check();
-    };
-    const onMoved = () => {
-      this.movedAt = this.now();
+      if (e.target instanceof HTMLIFrameElement || this.reclaiming) this.schedule();
+      else this.check();
     };
     // Mid-move the body has the keys: the next read sees where they went
     // (a read now would blank the ring for a moment).
     const onFocusOut = () => this.schedule();
-    doc.addEventListener('pointerover', onOver, true);
-    doc.addEventListener('pointerout', onOut, true);
-    doc.addEventListener('pointerdown', onDown, true);
-    doc.addEventListener('keydown', onKey, true);
+    const keys = ['keydown', 'keypress', 'keyup'] as const;
     doc.addEventListener('focusin', onFocusIn, true);
     doc.addEventListener('focusout', onFocusOut, true);
     doc.addEventListener('visibilitychange', this.check);
+    for (const k of keys) win?.addEventListener(k, this.onKey, true);
     win?.addEventListener('blur', this.onBlur);
     win?.addEventListener('focus', this.check);
-    win?.addEventListener('resize', onMoved);
     this.check();
     return () => {
-      doc.removeEventListener('pointerover', onOver, true);
-      doc.removeEventListener('pointerout', onOut, true);
-      doc.removeEventListener('pointerdown', onDown, true);
-      doc.removeEventListener('keydown', onKey, true);
+      this.stopped = true;
       doc.removeEventListener('focusin', onFocusIn, true);
       doc.removeEventListener('focusout', onFocusOut, true);
       doc.removeEventListener('visibilitychange', this.check);
+      for (const k of keys) win?.removeEventListener(k, this.onKey, true);
       win?.removeEventListener('blur', this.onBlur);
       win?.removeEventListener('focus', this.check);
-      win?.removeEventListener('resize', onMoved);
-      if (this.timer !== null) clearInterval(this.timer);
-      this.timer = null;
+      this.stopTimer();
+      for (const t of this.pending) clearTimeout(t);
+      this.pending.clear();
+      for (const el of this.hidden) el.hidden = false;
+      this.hidden.clear();
     };
   }
 
@@ -260,63 +253,99 @@ export class FocusGuard {
    * the keys land in the frame while D's document names its own element
    * (Chromium, WebKit: measured). */
   private readonly onBlur = (): void => {
-    setTimeout(this.check, 0);
+    this.later(this.check, 0);
+  };
+
+  /** SWALLOW_MS: keys in D right after a strike go nowhere, and none held
+   * from then (its repeats, or a modifier held for it) until released: the
+   * first key pressed afresh after both is the user's. */
+  private readonly onKey = (e: KeyboardEvent): void => {
+    const s = this.swallow;
+    if (s === null) return;
+    const t = this.now();
+    const key = e.code !== '' ? e.code : e.key;
+    if (e.type === 'keydown') {
+      const fresh = !e.repeat && !heldModifier(e);
+      if (t >= s.until + SWALLOW_MAX_MS || (fresh && t >= s.until && s.held.size === 0)) {
+        this.swallow = null;
+        return;
+      }
+      s.held.add(key);
+    } else if (e.type === 'keyup') s.held.delete(key);
+    e.preventDefault();
+    e.stopImmediatePropagation();
   };
 
   /** Reads where the keys are and acts on it. */
   check = (): void => {
-    const f = this.frameWithKeys();
-    if (f === undefined) {
-      this.accepted = null;
-      this.setHolder(null);
+    if (this.stopped) return;
+    const a = this.doc.activeElement;
+    if (a instanceof HTMLIFrameElement) {
+      const f = this.frames.find((x) => x.el === a);
+      if (f === undefined) {
+        // A frame D does not hold (sign-out's own, say): the keys come back.
+        this.reclaim(a, null);
+      } else {
+        this.setHolder(f.id);
+        this.judge(f);
+      }
     } else {
-      this.setHolder(f.id);
-      if (this.accepted !== f.id || !f.shown) this.judge(f);
+      this.setHolder(null);
+      this.setGranted(null);
+      // The Workspace itself is nowhere to type: as the body.
+      if (a instanceof HTMLElement && a !== this.doc.body && a !== this.hooks.home()) {
+        this.lastD = typable(a) ? a : null;
+        this.lastEl = a;
+        this.seen = 'd';
+      } else {
+        this.lastD = null;
+        this.lastEl = null;
+        this.seen = 'none';
+      }
     }
     this.schedule();
   };
 
-  private frameWithKeys(): GuardFrame | undefined {
-    const a = this.doc.activeElement;
-    return a instanceof HTMLIFrameElement ? this.frames.find((x) => x.el === a) : undefined;
-  }
-
-  private idOf(el: HTMLIFrameElement): string | undefined {
-    return this.frames.find((f) => f.el === el)?.id;
-  }
-
-  private crossed(): void {
-    if (this.now() - this.movedAt >= SETTLE_MS) this.proven = true;
-  }
-
-  private wasGiven(el: HTMLIFrameElement): boolean {
-    const at = given.get(el);
-    return at !== undefined && this.now() - at < GIVE_MS;
-  }
-
-  /** The pointer may be over the frame: over it, or not known. */
-  private mayBeOver(id: string): boolean {
-    return !this.proven || this.over === null || this.over === id;
-  }
-
   private judge(f: GuardFrame): void {
-    if (!f.shown) {
-      if (this.chosen === f.id) {
-        // The pane the user typed in stopped being shown, by no act of
-        // theirs here (another device's layout, say): the keys come back
-        // to D, and nothing is struck. Not to D's last element, a button
-        // the next Enter typed for the terminal would press (ADR §6.3
-        // rule 3): to the Workspace itself, where a key does nothing.
-        this.reclaim(f);
-        this.chosen = IN_D;
-        return;
-      }
-      this.strike(f);
+    if (this.grantedId === f.id) {
+      if (f.shown) return;
+      // The pane it was given in stopped being shown by no act here (the
+      // user went to another page, another device's layout): the keys come
+      // back to D, and nothing is struck.
+      this.reclaim(f.el, null);
       return;
     }
-    if (this.chosen === f.id || this.chosen === IN_D || this.wasGiven(f.el) || this.mayBeOver(f.id)) {
-      this.chosen = f.id;
-      this.accepted = f.id;
+    if (f.shown && this.wasGiven(f.el)) {
+      this.answered = { el: f.el, at: given?.at ?? this.now() };
+      given = null;
+      this.lastD = null;
+      this.lastEl = null;
+      this.seen = 'frame';
+      this.setGranted(f.id);
+      return;
+    }
+    const late = this.answered;
+    if (late !== null && late.el === f.el && this.now() - late.at < GIVE_MS) {
+      // The frame doing what D asked of it, late: the keys go back where
+      // the user put them (a button too: the user chose it), no strike,
+      // note or swallow. Once: a second time is the frame's own.
+      this.answered = null;
+      this.reclaim(f.el, this.seen === 'd' ? this.lastEl : null, true);
+      return;
+    }
+    const hid = this.hiddenAt.get(f.el);
+    if (!f.shown && hid !== undefined && this.now() - hid < LAND_MS) {
+      // A frame D has just hidden (a tab switched away, the page left),
+      // found with the keys: Chromium's late landing (LAND_MS), no strike.
+      // The keys go back to the frame given them (D's own give again: the
+      // window alone left a terminal's grid without them, CI's SA-07),
+      // else where the user had them. Each time within
+      // LAND_MS: a landing can follow D's own taking back.
+      const to = this.frames.find((x) => x.id === this.grantedId && x.shown);
+      if (to !== undefined) {
+        this.hooks.give(to.id);
+        this.schedule();
+      } else this.reclaim(f.el, this.seen === 'd' ? this.lastEl : null, true);
       return;
     }
     this.strike(f);
@@ -324,32 +353,55 @@ export class FocusGuard {
 
   private strike(f: GuardFrame): void {
     const t = this.now();
-    const list = (this.strikes.get(f.id) ?? []).filter((x) => t - x < STRIKE_MS);
-    list.push(t);
-    this.strikes.set(f.id, list);
-    const chosen = this.frames.find((x) => x.id === this.chosen && x.id !== f.id && x.shown)?.id ?? null;
-    this.reclaim(f);
-    this.hooks.onStrike({ frame: f.id, count: list.length, chosen, closes: list.length >= STRIKES });
+    const had = this.grantedId !== null && this.grantedId !== f.id ? this.grantedId : null;
+    const from = this.seen;
+    let count = 0;
+    if (f.kind === 'app') {
+      const list = (this.strikes.get(f.id) ?? []).filter((x) => t - x < STRIKE_MS);
+      list.push(t);
+      this.strikes.set(f.id, list);
+      count = list.length;
+    }
+    this.swallow = { until: t + SWALLOW_MS, held: new Set() };
+    this.reclaim(f.el, from === 'd' ? this.lastD : null);
+    // Once the keys are back: hidden while it held them, on Firefox the app
+    // was struck again at the next reads and closed at its first grab
+    // (measured).
+    if (f.kind === 'app') this.hide(f.el);
+    // A terminal taking the keys from nowhere is its own focus() as it
+    // connects (Lem's code): taken back, no note.
+    if (f.kind === 'terminal' && from === 'none') return;
+    this.hooks.onStrike({ frame: f.id, kind: f.kind, count, had, last: count >= STRIKES });
   }
 
-  /** Takes the keys from f into D's own document: to the D element the
-   * user had them in if D was their choice, else to the Workspace (a
-   * button there would take the next Enter typed for a terminal, ADR §6.3
-   * rule 3), else D's body: off another page, the Workspace is not drawn,
-   * and WebKit leaves the keys in a frame whose element is blurred (CI's
-   * WebKit lanes: the tab was closed on its third read). */
-  private reclaim(f: GuardFrame): void {
+  /** Takes the keys from `el` into D's own document: to `back` (the field
+   * the user was typing in), else to the Workspace (where a key does
+   * nothing; never a button, which the next Enter typed for a terminal would
+   * press, ADR §6.3 rule 3), else D's body: off the Workspace's page it is
+   * not drawn, and WebKit leaves the keys in a frame whose element is
+   * blurred (measured, CI's WebKit lanes). */
+  private reclaim(el: HTMLIFrameElement, back: HTMLElement | null, any = false): void {
     this.reclaiming = true;
     try {
-      const to = this.chosen === IN_D ? this.homeElement() : this.hooks.home();
-      to?.focus({ preventScroll: true });
-      if (this.doc.activeElement === f.el) this.toBody();
-      if (to !== null) for (const ms of RETAKE_AT) setTimeout(() => this.retake(to), ms);
+      const field =
+        back !== null && back.isConnected && back.getClientRects().length > 0 && (any || typable(back))
+          ? back
+          : null;
+      const home = field === null ? this.hooks.home() : null;
+      (field ?? home)?.focus({ preventScroll: true });
+      if (this.doc.activeElement === el) this.toBody();
+      // Off and on again only on the Workspace: on a field it would cancel
+      // an input method's composition.
+      if (home !== null) for (const ms of RETAKE_AT) this.later(() => this.retake(home), ms);
     } finally {
       this.reclaiming = false;
     }
-    this.accepted = null;
-    this.setHolder(this.frameWithKeys()?.id ?? null);
+    this.setGranted(null);
+    const now = this.doc.activeElement;
+    // Where they went is read now; a frame still holding them (none known
+    // to) on the next read.
+    if (now instanceof HTMLIFrameElement) this.setHolder(this.frames.find((x) => x.el === now)?.id ?? null);
+    else this.check();
   }
 
   /** The keys to D's body: through an element of D's own, focused and
@@ -366,9 +418,19 @@ export class FocusGuard {
     sink.remove();
   }
 
+  /** HIDE_MS: the app's frame out of the page while D takes the keys back. */
+  private hide(el: HTMLIFrameElement): void {
+    el.hidden = true;
+    this.hidden.add(el);
+    this.later(() => {
+      el.hidden = false;
+      this.hidden.delete(el);
+    }, HIDE_MS);
+  }
+
   /** RETAKE_AT: off and on again, if `to` has the keys by D's account. */
   private retake(to: HTMLElement): void {
-    if (this.doc.activeElement !== to) return;
+    if (this.stopped || this.doc.activeElement !== to) return;
     this.reclaiming = true;
     try {
       to.blur();
@@ -378,35 +440,92 @@ export class FocusGuard {
     }
   }
 
-  private homeElement(): HTMLElement | null {
-    const d = this.lastD;
-    if (d !== null && d.isConnected && d.getClientRects().length > 0 && !d.matches(':disabled')) return d;
-    return this.hooks.home();
+  private later(fn: () => void, ms: number): void {
+    const t = setTimeout(() => {
+      this.pending.delete(t);
+      fn();
+    }, ms);
+    this.pending.add(t);
   }
 
-  /** Reads every POLL_MS while the document is shown, unless one of D's own
-   * elements has the keys in a focused window: a frame taking them from
-   * there blurs D's window, and that is read right after. (Firefox's blur comes
-   * before the frame is the active element: the body is no such element.) */
+  private wasGiven(el: HTMLIFrameElement): boolean {
+    return given !== null && given.el === el && this.now() - given.at < GIVE_MS;
+  }
+
+  /** Reads every POLL_MS while the document is shown and its window
+   * focused, unless one of D's own elements has the keys (a frame taking
+   * them from there blurs D's window, and that is read right after; Firefox's
+   * blur comes before the frame is the active element: the body is no such
+   * element). With the window unfocused: AWAY_POLL_MS while a frame has the
+   * keys, else nothing (D's own window gets the focus event). */
   private schedule(): void {
+    if (this.stopped) return;
     const a = this.doc.activeElement;
-    const inD = a instanceof HTMLElement && !(a instanceof HTMLIFrameElement) && a !== this.doc.body;
-    const want = this.doc.visibilityState === 'visible' && !(inD && this.doc.hasFocus());
-    if (want && this.timer === null) this.timer = setInterval(this.check, POLL_MS);
-    else if (!want && this.timer !== null) {
-      clearInterval(this.timer);
-      this.timer = null;
+    const frame = a instanceof HTMLIFrameElement;
+    const inD = !frame && a instanceof HTMLElement && a !== this.doc.body;
+    const focused = this.doc.hasFocus();
+    let ms = 0;
+    if (this.doc.visibilityState === 'visible') {
+      if (focused && !inD) ms = POLL_MS;
+      else if (!focused && frame) ms = AWAY_POLL_MS;
     }
+    if (ms === this.timerMs && (ms === 0) === (this.timer === null)) return;
+    this.stopTimer();
+    if (ms > 0) {
+      this.timer = setInterval(this.check, ms);
+      this.timerMs = ms;
+    }
+  }
+
+  private stopTimer(): void {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    this.timerMs = 0;
   }
 
   private setHolder(id: string | null): void {
     if (id === this.holderId) return;
     this.holderId = id;
+    this.notify();
+  }
+
+  private setGranted(id: string | null): void {
+    if (id === this.grantedId) return;
+    this.grantedId = id;
+    this.notify();
+  }
+
+  private notify(): void {
     for (const fn of this.listeners) fn();
   }
 }
 
-/** A pointer event's pointerType; '' for one without (jsdom's MouseEvent). */
-function pointerType(e: Event): string {
-  return 'pointerType' in e && typeof e.pointerType === 'string' ? e.pointerType : '';
+/** A modifier set on a key event that is not that modifier's own press:
+ * held from before (Ctrl held, then K). */
+function heldModifier(e: KeyboardEvent): boolean {
+  return (
+    (e.ctrlKey && e.key !== 'Control') ||
+    (e.metaKey && e.key !== 'Meta') ||
+    (e.altKey && e.key !== 'Alt') ||
+    (e.shiftKey && e.key !== 'Shift')
+  );
+}
+
+/** A D element the keys may go back to: one to type in, not a button. */
+function typable(el: HTMLElement): boolean {
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return !el.matches(':disabled');
+  if (!(el instanceof HTMLInputElement)) return false;
+  const notText = [
+    'button',
+    'submit',
+    'reset',
+    'checkbox',
+    'radio',
+    'file',
+    'image',
+    'range',
+    'color',
+    'hidden',
+  ];
+  return !notText.includes(el.type) && !el.disabled;
 }

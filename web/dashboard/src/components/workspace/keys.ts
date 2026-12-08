@@ -40,17 +40,28 @@ function pane(t: Named | undefined): { name: string; comma: string } {
   return { name: `your ${kind(t)} ${toastName(t.label)} on ${toastName(t.machineAlias)}`, comma: '' };
 }
 
-/** The first strike against a pane: where the keys went, and the pane the
- * user was typing in, to click back into (Lem gives a frame the keys only
- * by the user's act). */
-export function strikeText(t: Named | undefined, chosen: Named | undefined): string {
+/** An app found with the keys: where they went, and the pane the user was
+ * typing in, to click back into (Lem gives a frame the keys only by the
+ * user's act). */
+export function strikeText(t: Named | undefined, had: Named | undefined): string {
   const p = pane(t);
-  const after = chosen === undefined ? '' : ` Click ${toastName(chosen.label)} to type there again.`;
-  return `The keyboard went to ${p.name}${p.comma} without a click from you. Lem took it back.${after}`;
+  return `The keyboard went to ${p.name}${p.comma} without a click from you. Lem took it back.${back(had)}`;
 }
 
-/** The last strike: the pane's tab was closed. */
-export function closedText(t: Named | undefined): string {
+/** A terminal found with the keys: its code is Lem's, so it is not blamed,
+ * only the move told (another frame can push the keys into it). */
+export function movedText(t: Named | undefined, had: Named | undefined): string {
   const p = pane(t);
-  return `Lem closed ${p.name}: the keyboard kept going to it without a click from you.`;
+  return `The keyboard was moved to ${p.name}${p.comma} without a click from you. Lem took it back.${back(had)}`;
+}
+
+/** An app's last strike: its tab is closed. It says the app received the
+ * keys, not that it took them (another frame can push them into it). */
+export function closedText(t: Named | undefined, had: Named | undefined): string {
+  const p = pane(t);
+  return `Lem closed ${p.name}: it kept receiving the keyboard without a click from you.${back(had)}`;
+}
+
+function back(had: Named | undefined): string {
+  return had === undefined ? '' : ` Click ${toastName(had.label)} to type there again.`;
 }

@@ -627,25 +627,14 @@
       }
     ]
   },
-  "focus-d-act": {
-    "control": "ADR-0015 §6: a D element taking the keys chooses D only right after the user's press or key in D",
-    "file": "src/runtime/focus-guard.ts",
-    "tests": ["src/runtime/focus-guard.test.ts"],
-    "edits": [
-      {
-        "find": "this.now() - this.actedAt < GIVE_MS",
-        "replace": "true"
-      }
-    ]
-  },
   "focus-to-workspace": {
-    "control": "ADR-0015 §6.3 rule 3: keys taken from a frame go to the Workspace, not to a D button the user pressed before (the next Enter would press it)",
+    "control": "ADR-0015 §6.3 rule 3: keys taken back go to the field the user typed in, never a D button (the next Enter would press it)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "const to = this.chosen === IN_D ? this.homeElement() : this.hooks.home();",
-        "replace": "const to = this.homeElement();"
+        "find": "function typable(el: HTMLElement): boolean {",
+        "replace": "function typable(el: HTMLElement): boolean {\n  if (el.isConnected) return true;"
       }
     ]
   },
@@ -655,8 +644,8 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "to?.focus({ preventScroll: true });",
-        "replace": "(this.frames.find((x) => x.id === this.chosen && x.shown)?.el ?? to)?.focus({ preventScroll: true });"
+        "find": "(field ?? home)?.focus({ preventScroll: true });",
+        "replace": "(this.frames.find((x) => x.id === this.grantedId && x.el !== el)?.el ?? field ?? home)?.focus({ preventScroll: true });"
       }
     ]
   },
@@ -666,13 +655,13 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "setTimeout(this.check, 0);",
+        "find": "this.later(this.check, 0);",
         "replace": "this.check();"
       }
     ]
   },
   "focus-retake": {
-    "control": "ADR-0015 §6.2: after taking the keys back, D takes them off its element and on again while it still names it (Chromium: a frame's move can land after D's focus(), unseen)",
+    "control": "ADR-0015 §6.2: after taking the keys back, D takes them off the Workspace and on again while it still names it (Chromium: a frame's move can land after D's focus(), unseen)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -688,30 +677,19 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "if (this.doc.activeElement === f.el) this.toBody();",
-        "replace": "if (this.doc.activeElement === f.el) f.el.blur();"
+        "find": "if (this.doc.activeElement === el) this.toBody();",
+        "replace": "if (this.doc.activeElement === el) el.blur();"
       }
     ]
   },
   "focus-hidden": {
-    "control": "ADR-0015 §6 (M-4 contradiction 3): the keys found in a frame not shown are taken back, whatever the pointer",
+    "control": "ADR-0015 §6 (M-4 contradiction 3): a frame not shown never has the keys, even by D's call",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "if (!f.shown) {",
-        "replace": "if (!f.shown && false) {"
-      }
-    ]
-  },
-  "focus-pointer": {
-    "control": "ADR-0015 §6.1, §6.6: a shown frame other than the one chosen, the pointer not over it, loses the keys",
-    "file": "src/runtime/focus-guard.ts",
-    "tests": ["src/runtime/focus-guard.test.ts"],
-    "edits": [
-      {
-        "find": "|| this.mayBeOver(f.id)) {",
-        "replace": "|| true) {"
+        "find": "if (f.shown && this.wasGiven(f.el)) {",
+        "replace": "if (this.wasGiven(f.el)) {"
       }
     ]
   },
@@ -721,41 +699,30 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "if (want && this.timer === null) this.timer = setInterval(this.check, POLL_MS);",
-        "replace": "if (want && this.timer === null) this.timer = null;"
+        "find": "this.timer = setInterval(this.check, ms);",
+        "replace": "this.timer = setInterval(() => {}, ms);"
       }
     ]
   },
   "focus-strikes": {
-    "control": "ADR-0015 §6: a frame's third strike within STRIKE_MS closes its tab (no fight)",
+    "control": "ADR-0015 §6: an app's third strike within STRIKE_MS is its last (paused)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "closes: list.length >= STRIKES",
-        "replace": "closes: false"
-      }
-    ]
-  },
-  "focus-close-tab": {
-    "control": "ADR-0015 §6: the third strike closes that frame's tab",
-    "file": "src/components/WorkspaceView.tsx",
-    "tests": ["src/components/workspace/workspace.test.tsx"],
-    "edits": [
-      {
-        "find": "        if (s.closes) {\n          workspace.close(s.frame);\n",
-        "replace": "        if (s.closes) {\n"
+        "find": "last: count >= STRIKES",
+        "replace": "last: false"
       }
     ]
   },
   "focus-notice": {
-    "control": "ADR-0015 §6.2: the user is told, naming the pane and whose it is",
+    "control": "ADR-0015 §6.2: the user is told, naming the pane and whose it is, in a note that stays until dismissed",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "if (s.count !== 1) return;",
-        "replace": "return;"
+        "find": "          text: s.kind === 'app' ? strikeText(tab, had) : movedText(tab, had),\n          sticky: true,\n",
+        "replace": "          text: s.kind === 'app' ? strikeText(tab, had) : movedText(tab, had),\n"
       }
     ]
   },
@@ -778,6 +745,414 @@
       {
         "find": "el.tabIndex = -1;",
         "replace": ""
+      }
+    ]
+  },
+  "focus-grant": {
+    "control": "ADR-0015 §6: a frame has the keys only by D's own focus call (markGiven); any other arrival is a strike, wherever the pointer is",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (f.shown && this.wasGiven(f.el)) {",
+        "replace": "if (f.shown) {"
+      }
+    ]
+  },
+  "focus-grant-once": {
+    "control": "ADR-0015 §6: D's focus call gives the keys once: a frame leaving and taking them back is struck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      given = null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-grant-ends": {
+    "control": "ADR-0015 §6: the grant ends when the keys leave the frame (it is covered again)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      this.setHolder(null);\n      this.setGranted(null);",
+        "replace": "      this.setHolder(null);"
+      }
+    ]
+  },
+  "focus-give-one": {
+    "control": "ADR-0015 §6: one give at a time: one the frame never answered ends at the next",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "let given: { el: HTMLIFrameElement; at: number } | null = null;",
+        "replace": "const givens = new Map<HTMLIFrameElement, number>();\nlet given: { el: HTMLIFrameElement; at: number } | null = null;"
+      },
+      {
+        "find": "  given = { el, at };",
+        "replace": "  givens.set(el, at);\n  given = { el, at };"
+      },
+      {
+        "find": "    return given !== null && given.el === el && this.now() - given.at < GIVE_MS;",
+        "replace": "    const at = givens.get(el);\n    return at !== undefined && this.now() - at < GIVE_MS;"
+      }
+    ]
+  },
+  "focus-field-gone": {
+    "control": "S3-1: keys taken back go to the field only while it is there and drawn, else to the Workspace",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "back !== null && back.isConnected && back.getClientRects().length > 0 && (any || typable(back))",
+        "replace": "back !== null"
+      }
+    ]
+  },
+  "focus-hidden-granted": {
+    "control": "ADR-0015 §6: the frame given the keys, hidden by no act of the user's, loses them to the Workspace",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      if (f.shown) return;\n",
+        "replace": "      return;\n"
+      }
+    ]
+  },
+  "focus-unknown": {
+    "control": "S3-3: an iframe D does not hold, found with the keys, loses them",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "        this.reclaim(a, null);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-away-poll": {
+    "control": "S3-5: with the window unfocused and a frame holding the keys, D still reads (no event tells it of the window's focus then)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      else if (!focused && frame) ms = AWAY_POLL_MS;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-stop-timers": {
+    "control": "S3-2: no timer of the guard's runs after its stop",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "for (const t of this.pending) clearTimeout(t);",
+        "replace": ""
+      },
+      {
+        "find": "if (this.stopped || this.doc.activeElement !== to) return;",
+        "replace": "if (this.doc.activeElement !== to) return;"
+      }
+    ]
+  },
+  "focus-strike-window": {
+    "control": "S2-2: strikes count over 10 minutes, so paced grabs still add up",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "export const STRIKE_MS = 10 * 60_000;",
+        "replace": "export const STRIKE_MS = 10_000;"
+      }
+    ]
+  },
+  "focus-answer-once": {
+    "control": "ADR-0015 §6: a used give's late answer is taken back with no strike once only: removed, the frame grabs again and again unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      this.answered = null;\n      this.reclaim(f.el, this.seen === 'd' ? this.lastEl : null, true);",
+        "replace": "      this.reclaim(f.el, this.seen === 'd' ? this.lastEl : null, true);"
+      }
+    ]
+  },
+  "focus-answer-window": {
+    "control": "ADR-0015 §6: a late answer counts only within GIVE_MS of the call: removed, a grab any time after is unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "late.el === f.el && this.now() - late.at < GIVE_MS",
+        "replace": "late.el === f.el"
+      }
+    ]
+  },
+  "focus-answer-frame": {
+    "control": "ADR-0015 §6: a late answer is the called frame's only: removed, another frame's grab then is unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "late !== null && late.el === f.el && ",
+        "replace": "late !== null && "
+      }
+    ]
+  },
+  "focus-land-window": {
+    "control": "ADR-0015 §6: a frame D has just hidden goes unstruck only within LAND_MS of the hide: removed, its grabs while hidden go unstruck for good",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "hid !== undefined && this.now() - hid < LAND_MS",
+        "replace": "hid !== undefined"
+      }
+    ]
+  },
+  "focus-land-from-shown": {
+    "control": "ADR-0015 §6: only a frame D hid (shown, then not) is taken for a late landing: removed, a frame hidden all along grabs unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "else if (was.get(f.el) === true) this.hiddenAt.set(f.el, t);",
+        "replace": "else this.hiddenAt.set(f.el, t);"
+      }
+    ]
+  },
+  "focus-land-regive": {
+    "control": "ADR-0015 §6: after a late landing the keys go back to the tab the user was given: removed, they stay off the frame the user is typing in",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "        this.hooks.give(to.id);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-terminal": {
+    "control": "S2-1: a terminal (Lem's code) is never counted nor paused",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (f.kind === 'app') {",
+        "replace": "if (true) {"
+      }
+    ]
+  },
+  "focus-hide": {
+    "control": "ADR-0015 §6: an app found with the keys is out of the page while D takes them back (on Chromium its grab right after lands unseen)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "    if (f.kind === 'app') this.hide(f.el);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-hide-stop": {
+    "control": "ADR-0015 §6: the guard's stop draws a hidden app again",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      for (const el of this.hidden) el.hidden = false;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-swallow": {
+    "control": "S2-4: keys in D right after a strike are swallowed (no Tab, Enter or shortcut lands)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "this.swallow = { until: t + SWALLOW_MS, held: new Set() };",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-swallow-held": {
+    "control": "S2-4: a key held from the strike is swallowed until released",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "fresh && t >= s.until && s.held.size === 0",
+        "replace": "fresh && t >= s.until"
+      }
+    ]
+  },
+  "focus-swallow-modifier": {
+    "control": "S2-4: a modifier held from the strike (Ctrl, then K) is swallowed until released",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "const fresh = !e.repeat && !heldModifier(e);",
+        "replace": "const fresh = !e.repeat;"
+      }
+    ]
+  },
+  "focus-cover": {
+    "control": "ADR-0015 §6, §5.2: every frame without the keys by D's call is under D's cover",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "covered={t.id !== granted}",
+        "replace": "covered={false}"
+      }
+    ]
+  },
+  "focus-cover-pointer": {
+    "control": "ADR-0015 §5.2 (M-5): a covered frame takes no pointer (a cover alone does not stop one on Chromium)",
+    "file": "src/components/workspace/Panes.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "cover && 'pointer-events-none'",
+        "replace": "false && 'pointer-events-none'"
+      }
+    ]
+  },
+  "focus-cover-press": {
+    "control": "ADR-0015 §6: a press on a pane's cover gives its frame the keys",
+    "file": "src/components/workspace/Panes.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "        onPress();\n        onGive?.();\n        tab.host.focus();\n",
+        "replace": "        onPress();\n        onGive?.();\n"
+      }
+    ]
+  },
+  "focus-cover-held": {
+    "control": "ADR-0015 §6: the cover stays for the rest of the press (its mousedown would give the Workspace the keys back)",
+    "file": "src/components/workspace/Panes.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "const cover = covered || held;",
+        "replace": "const cover = covered;"
+      }
+    ]
+  },
+  "focus-cover-blur": {
+    "control": "ADR-0015 §6: the press ends at the window's blur, not at an element's (the frame taking the keys blurs the one that had them)",
+    "file": "src/components/workspace/Panes.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "if (e.type !== 'blur' || e.target === window) setHeld(false);",
+        "replace": "if (e.type !== 'x') setHeld(false);"
+      }
+    ]
+  },
+  "focus-give-message": {
+    "control": "ADR-0015 §6: D gives a frame the keys by asking it (focus), not by its own iframe.focus(), after which a sibling can take them unseen on Chromium and WebKit",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/frame-host.test.ts"],
+    "edits": [
+      {
+        "find": "    if (andMessage) this.post({ v: 1, t: 'focus' });\n",
+        "replace": "    if (andMessage) this.el.focus();\n"
+      }
+    ]
+  },
+  "focus-give-window": {
+    "control": "ADR-0015 §6: D focuses the frame's window in the user's act (on Chromium a frame's own focus late after the user's last press in its pane does nothing)",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/frame-host.test.ts"],
+    "edits": [
+      {
+        "find": "    this.el.contentWindow?.focus();\n    if (andMessage) this.post({ v: 1, t: 'focus' });\n",
+        "replace": "    if (andMessage) this.post({ v: 1, t: 'focus' });\n"
+      }
+    ]
+  },
+  "focus-give-wait-ends": {
+    "control": "ADR-0015 §6: a give waiting for its frame's init ends at any later give (the frame up late does not take the keys from the pane the user chose since)",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/frame-host.test.ts"],
+    "edits": [
+      {
+        "find": "    waiting = this.inited ? null : { host: this, at: performance.now() };\n",
+        "replace": "    if (!this.inited) waiting = { host: this, at: performance.now() };\n"
+      }
+    ]
+  },
+  "focus-type-in": {
+    "control": "ADR-0015 §6: a pane's Type in gives its frame the keys",
+    "file": "src/components/workspace/Panes.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "        onGive?.();\n        tab.host.focus();\n      }}\n    >\n      Type in",
+        "replace": "        onGive?.();\n      }}\n    >\n      Type in"
+      }
+    ]
+  },
+  "focus-open": {
+    "control": "ADR-0015 §6: the tab the user opens or picks on this device gets the keys",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "      workspace.gaveKeys();\n      t.host.focus();\n",
+        "replace": "      workspace.gaveKeys();\n"
+      }
+    ]
+  },
+  "focus-give-user": {
+    "control": "ADR-0015 §6: the user's own give ends the one an open was waiting to make",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "onGive={() => workspace.gaveKeys()}",
+        "replace": "onGive={() => {}}"
+      }
+    ]
+  },
+  "focus-notice-terminal": {
+    "control": "S2-1: a terminal is not blamed: the note says the keys were moved to it",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "text: s.kind === 'app' ? strikeText(tab, had) : movedText(tab, had),",
+        "replace": "text: strikeText(tab, had),"
+      }
+    ]
+  },
+  "focus-close": {
+    "control": "S2-1: an app's last strike closes its tab (inert does not stop a frame's focus on Chromium and WebKit: measured)",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "          workspace.close(s.frame);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-close-note": {
+    "control": "S2-1: the closing note takes the place of the pane's strike note (one note per pane)",
+    "file": "src/lib/toasts.ts",
+    "tests": ["src/lib/toasts.test.ts", "src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "      if (t.replace !== true) return same.id;\n",
+        "replace": "      return same.id;\n"
       }
     ]
   }

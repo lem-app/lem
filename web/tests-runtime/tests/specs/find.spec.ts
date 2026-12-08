@@ -22,7 +22,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { selected } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -34,6 +34,7 @@ async function terminal(page: Page): Promise<Frame> {
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   return f;
 }
@@ -102,6 +103,7 @@ test('[secure] find in a view: it opens, finds and selects, and sends nothing up
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.press('Control+Shift+F');
   await expect(bar(f)).toBeVisible();

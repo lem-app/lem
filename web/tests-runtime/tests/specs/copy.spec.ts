@@ -25,7 +25,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, go, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, go, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 
 interface Spy {
   writes: { text: string; ok: boolean | null }[];
@@ -81,6 +81,7 @@ async function shell(page: Page): Promise<Frame> {
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   return f;
 }
@@ -117,6 +118,7 @@ async function allowed(page: Page): Promise<Frame> {
   // can land before it takes focus).
   await expect
     .poll(async () => {
+      await activateFrame(page, f);
       await f.locator('.xterm').click();
       return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
     })
@@ -157,6 +159,7 @@ test('[secure] without the machine allowed a program writes nothing, and the das
   expect((await spied(f)).writes, `${SECURE} a program wrote without the machine allowed`).toEqual([]);
   await ask(page).getByRole('button', { name: 'Not now' }).click();
   await expect(ask(page)).toBeHidden();
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await run(page, f, 'copy', 'copy done');
   await page.waitForTimeout(500);
@@ -205,6 +208,7 @@ test('[secure] program copy Off: the terminal SYN declines copies, so the engine
   await expect(f.locator('.lem-test-rows')).toContainText('$');
   await expect.poll(async () => (await lastSyn(t0))?.copy, { message: `${SECURE} the SYN after Off did not decline copies` }).toBe(false);
   // An engine that ignored it (v0.1.4) and sent a copy anyway: no question, no write.
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await run(page, f, 'copy', 'copy done');
   await expect(ask(page), `${SECURE} Off still asked`).toBeHidden();
@@ -231,6 +235,7 @@ test('Allow for this machine writes the copy that asked; later copies write at o
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('copied by a program');
   }
   // Typed into the terminal: the program's next copies go at once.
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   const n = (await spied(f)).writes.length;
   // Past the 250 ms between writes, so the first goes at once and the second
@@ -423,6 +428,7 @@ test('[secure] the frame cannot allow itself: a copy message from anything but t
   // dashboard's own message shape.
   await f.evaluate(() => window.postMessage({ v: 1, t: 'copy', allow: true }, '*'));
   await page.waitForTimeout(300);
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await run(page, f, 'copy', 'copy done');
   await expect(ask(page), `${SECURE} the frame was not asking: it had allowed itself`).toBeVisible();
@@ -440,6 +446,7 @@ test('the machine page reviews and revokes: Ask first, and the next copy asks ag
   await setting.getByRole('button', { name: 'Ask first' }).click();
   await expect(setting).toContainText("Programs can copy to this device's clipboard: Ask");
   await go(page, '/workspace');
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await run(page, f, 'copy', 'copy done');
   await expect(ask(page)).toBeVisible();

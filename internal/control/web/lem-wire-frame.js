@@ -105,6 +105,12 @@ export const FRAME_CONTRACT = Object.freeze({
           "fields": {},
           "when": "a terminal's: the engine said in its SYN reply that it carries program copies (\"copy\":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing"
         },
+        "focus": {
+          "adr": "ADR-0015 §6",
+          "dir": "D→frame",
+          "fields": {},
+          "when": "D gives the frame the keys (ADR-0015 §6: a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself"
+        },
         "fp": {
           "adr": "ADR-0003 §5",
           "dir": "frame→D",

@@ -17,7 +17,7 @@
 // in their own frames, direct and relay-only, sign out.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
+import { D, RES, activateFrame, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 // Every frame's console, for diagnosing an engine.
 test.beforeEach(({ page }) => {
@@ -43,6 +43,7 @@ test('a terminal on each machine, in its own origin, over the direct path', asyn
     await expect(tab(page, r)).toHaveAttribute('data-path', 'direct');
     const f = await resourceFrame(page, r);
     await expect(f.locator('.lem-test-rows')).toContainText(`lem-rt shell ${r.id} on ${r.machine}`);
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     await page.keyboard.type('echo hello\r');
     await expect(f.locator('.lem-test-rows')).toContainText('echo hello');

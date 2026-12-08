@@ -36,7 +36,7 @@
 
 import { devices, type Frame, type Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, blankAfterPrompt, cellOf, grid, type Pt } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
 
@@ -152,11 +152,13 @@ async function shell(page: Page, browserName: string): Promise<{ f: Frame; finge
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   return { f, finger: await Finger.on(page, f, browserName) };
 }
 
 async function run(page: Page, f: Frame, cmd: string, expectText: string): Promise<void> {
+  await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   await page.keyboard.type(`${cmd}\r`);
   await expect(f.locator('.lem-test-rows')).toContainText(expectText);

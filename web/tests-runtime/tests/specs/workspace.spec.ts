@@ -19,7 +19,7 @@
 
 import type { Frame } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, cpState, hostLog, open, resourceFrame, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, contentFrame, cpState, hostLog, open, resourceFrame, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
 
 /** Marks a document: a reload or a new frame loses the mark. */
 const mark = (f: Frame) => f.evaluate(() => ((window as unknown as { __kept?: string }).__kept = 'kept'));
@@ -52,6 +52,7 @@ test('single, split, stack, single: no frame reloads, no connection is made agai
   // The terminal's own connection still carries keys.
   await tab(page, RES.termA).getByRole('button').first().click();
   const t0 = Date.now();
+  await activateFrame(page, frames.term);
   await frames.term.locator('.xterm').click();
   await page.keyboard.type('echo kept\r');
   await expect(frames.term.locator('.lem-test-rows')).toContainText('echo kept');
