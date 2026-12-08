@@ -27,11 +27,18 @@ package main
 // stops it and prints "flood stopped" and a prompt. Logged as "flood":
 // {event: start|stop, sent, max} (sent: the stream's bytes sent so far,
 // max: what the frame had granted).
+//
+// "glyphs" is the same, paced (a line every 20 ms) and made to fill the
+// WebGL renderer's glyph atlas: every cell a random CJK character in a
+// random truecolor foreground and background, so nearly every cell is a
+// glyph the atlas has not drawn before (the measurement of its growth).
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"sync"
+	"time"
 )
 
 type credit struct {
@@ -109,8 +116,20 @@ func (s *session) creditState(id uint32) (sent, max int) {
 	return cr.sent, cr.max
 }
 
-// startFlood starts the flood on a terminal stream (once).
-func (s *session) startFlood(id uint32) {
+// glyphLine is one line of "glyphs": 39 wide cells, each new.
+func glyphLine() string {
+	var b strings.Builder
+	for i := 0; i < 39; i++ {
+		fmt.Fprintf(&b, "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%c", rand.IntN(256), rand.IntN(256), rand.IntN(256),
+			rand.IntN(256), rand.IntN(256), rand.IntN(256), rune(0x4e00+rand.IntN(0x9fff-0x4e00)))
+	}
+	b.WriteString("\x1b[0m\r\n")
+	return b.String()
+}
+
+// startFlood starts the flood on a terminal stream (once); glyphs: the
+// paced glyph flood.
+func (s *session) startFlood(id uint32, glyphs bool) {
 	s.cred.mu.Lock()
 	if s.cred.flood == nil {
 		s.cred.flood = map[uint32]chan struct{}{}
@@ -128,7 +147,15 @@ func (s *session) startFlood(id uint32) {
 		n := 0
 		for {
 			var b strings.Builder
-			for b.Len() < 16000 {
+			if glyphs {
+				select {
+				case <-stop:
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
+				b.WriteString(glyphLine())
+			}
+			for !glyphs && b.Len() < 16000 {
 				n++
 				fmt.Fprintf(&b, "flood %08d %s\r\n", n, strings.Repeat("y", 64))
 			}

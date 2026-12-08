@@ -167,7 +167,8 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // later (other text in the same cells, as a full-screen program would),
 // on "appcursor" the application cursor mode (DECCKM) on, as a
 // full-screen program sets it ("normcursor" turns it off), on "flood"
-// output as fast as the frame's credit allows, until ^C (flood.go), and on
+// output as fast as the frame's credit allows, until ^C (flood.go; "glyphs"
+// a paced flood of new glyphs), and on
 // "reports" every query xterm might answer (reports.go).
 // Every input is logged, so a terminal that answered a title report would
 // show it; a mouse report is logged and not echoed. A scroll
@@ -371,9 +372,9 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.termWrite(id, echo+reportsOutput)
 			return
 		}
-		if cmd == "flood" {
+		if cmd == "flood" || cmd == "glyphs" {
 			s.termWrite(id, echo)
-			s.startFlood(id)
+			s.startFlood(id, cmd == "glyphs")
 			return
 		}
 		if cmd == "more" {

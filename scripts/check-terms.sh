@@ -66,11 +66,14 @@ web/dashboard/src/components/pages/SettingsPage.test.tsx	agent: 'Firefox on Linu
 web/tests-runtime/tests/specs/screens.spec.ts	agent: '(Chrome on Linux|Safari on iOS)'	session.list's member: the sign-in's browser
 web/dashboard/src/components/ui/kbd.tsx	userAgent	navigator.userAgent
 web/dashboard/src/lib/own-tab.ts	userAgent	navigator.userAgent: Safari's own-tab line is shown on WebKit only (ADR-0014 §13)
+internal/control/web/term.js	(userAgent|a user agent|the user agent)	navigator.userAgent: telling an Apple device by it where navigator.platform is empty (the software-GL rule)
+internal/control/web/test/term.test.mjs	(userAgent|user agent)	navigator.userAgent: the software-GL rule's tests
 web/dashboard/src/components/ui/dialog.tsx	the user agent	the browser, as CSS calls it
 deploy/nginx/nginx.conf	\$http_user_agent	nginx's User-Agent variable in the access log
 *	Origin-Agent-Cluster	an HTTP response header
 *	originAgentCluster	the DOM's window property for that header
-internal/control/web/vendor/*/lib/*.js	[Aa]g[Ee]nt	vendored xterm.js and its addons (third_party/vendored.sha256): userAgent, magenta, DragEnter; not Lem's text
+internal/control/web/vendor/xterm-6.0.0/lib/xterm.js	[Aa]g[Ee]nt	vendored xterm.js (third_party/vendored.sha256): userAgent, magenta, DragEnter; not Lem's text
+internal/control/web/vendor/addon-webgl-0.19.0/lib/addon-webgl.js	[Aa]g[Ee]nt	vendored xterm.js WebGL addon (third_party/vendored.sha256): userAgent, DragEnter; not Lem's text
 web/dashboard/pnpm-lock.yaml	agent-base|https-proxy-agent|http-proxy-agent	npm packages in the lockfile
 internal/engine/host/conn.go	ICE-controlling agent	ICE's term (RFC 8445)
 deploy/host/provision.sh	amazon-ssm-agent	the AWS console agent on the host

@@ -82,7 +82,8 @@ shapes. Each such place is listed here. Items marked **contract change** edit
 
 - **xterm 5.5.0 does not strip ESC from pasted text** in bracketed-paste mode (`lib/xterm.js`:
   `bracketTextForPaste` only wraps). App. B said it does. `term.js` takes the paste event first and
-  removes ESC and 8-bit CSI before `term.paste`.
+  removes ESC and every C1 control (U+0080 to U+009F; the 8-bit CSI until step 1a) before
+  `term.paste`.
 - **xterm 5.5.0 turns Ctrl+V into `^V` and cancels the keydown**, so on Linux and Windows the
   browser never pasted (Ctrl+Shift+V, Shift+Insert, Cmd+V and the context menu did). `term.js`
   leaves Ctrl+V to the browser off a Mac (`attachCustomKeyEventHandler`), and Ctrl+C while text is

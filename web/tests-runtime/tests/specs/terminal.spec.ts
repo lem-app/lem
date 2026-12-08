@@ -123,19 +123,36 @@ test('[secure] the terminal answers a program\'s queries only with fixed shapes,
   expect(left, `${SECURE} answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
 });
 
-test('pasted text loses its escapes, inside the bracket the shell asked for', async ({ page, browserName }) => {
+test('synchronized output (DEC 2026) is not honoured: a program cannot hold the screen\'s redraw, set alone or with other modes', async ({ page }) => {
+  const f = await hostile(page);
+  const sync = (data: string) =>
+    f.evaluate(async (d) => {
+      const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void; modes: { synchronizedOutputMode: boolean } } } }).__lemT.term;
+      await new Promise<void>((r) => term.write(d, r));
+      // The clearing write (term.js) goes after this one: one more turn.
+      await new Promise<void>((r) => term.write('', r));
+      return term.modes.synchronizedOutputMode;
+    }, data);
+  expect(await sync('\x1b[?2026h'), `${SECURE} held by CSI ? 2026 h`).toBe(false);
+  expect(await sync('\x1b[?25;2026h'), `${SECURE} held by CSI ? 25 ; 2026 h`).toBe(false);
+  expect(await sync('\x1b[?2026h\x1b[?2026h'), `${SECURE} held by a repeated CSI ? 2026 h`).toBe(false);
+});
+
+test('[secure] pasted text loses its escapes and C1 controls, inside the bracket the shell asked for', async ({ page, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox ignores clipboardData on a synthetic paste event');
   const f = await hostile(page);
   const t0 = Date.now();
   await f.evaluate(() => {
     const dt = new DataTransfer();
-    dt.setData('text/plain', 'safe\x1b[201~rm -rf ~\r');
+    // ESC, and C1 (DCS, the 8-bit CSI, OSC, ST, NEL) for a program that
+    // reads C1 from code points.
+    dt.setData('text/plain', 'safe\x1b[201~rm\x90q\x9b201~\x9d0;t\x9c\x85 -rf ~\r');
     const ta = document.querySelector('.xterm-helper-textarea');
     ta?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   });
   await page.waitForTimeout(1000);
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
-  expect(typed, `${SECURE} an escape survived the paste`).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
+  expect(typed, `${SECURE} an escape or C1 control survived the paste`).toBe('\x1b[200~safe[201~rmq201~0;t -rf ~\r\x1b[201~');
 });
 
 /** What the shell was sent on termA since t0. */

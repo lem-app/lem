@@ -22,7 +22,13 @@
 //   F-2 a flood (the fake host's "flood": output as fast as the frame's
 //       credit allows): how much xterm held unparsed at most, how fast it
 //       went, the processes' memory, and the time from Ctrl+C (the key's
-//       own timestamp) until "flood stopped" was parsed and drawn.
+//       own timestamp) until "flood stopped" was parsed and drawn;
+//   F-3 the WebGL glyph atlas (the security review's S3-3): the fake host's
+//       "glyphs" (a line every 20 ms of random CJK cells in random
+//       truecolor, nearly every cell a glyph not drawn before) for 90 s,
+//       the processes' memory every 10 s. Under WebGL (the software GL
+//       passed off as a GPU, termRenderer 'webgl') unless RT_TERM_RENDERER
+//       says otherwise (dom: the same flood without an atlas).
 // Renderer-agnostic: the terminal hook (lib/term-hook.ts) gives the
 // frame's xterm, so the echo is read from xterm's own render event and
 // buffer, not from the DOM renderer's rows. RT_TERM_RENDERER=dom takes
@@ -30,7 +36,7 @@
 
 import { test, type Frame, type Page } from '@playwright/test';
 import { hostLog, signIn, type Res } from '../lib/rt.ts';
-import { hookContext, termStats } from '../lib/term-hook.ts';
+import { RENDERER, hookContext, termStats } from '../lib/term-hook.ts';
 import { addTerminals, colsFor, focusTerm, openAll, stream, streamStopAll, termFrame, tile } from './live.ts';
 import { cpuBetween, hostInfo, percentile, procs, record, sleep, summary } from './lib.ts';
 
@@ -208,4 +214,32 @@ test('F-2 a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
     await sleep(3000);
   }
   record('F-2 flood and Ctrl+C', trials);
+});
+
+test('F-3 the glyph atlas: a flood of new glyphs, memory over time', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await hookContext(page.context(), RENDERER === 'auto' ? 'webgl' : RENDERER);
+  const terms = await addTerminals(1);
+  await signIn(page);
+  const t = terms[0];
+  if (t === undefined) throw new Error('no terminal');
+  await openAll(page, [t]);
+  await tile(page, [t], 1);
+  await sleep(3000);
+  const f = await termFrame(page, t);
+  await focusTerm(page, t);
+  const gpu = () => f.evaluate(() => document.getElementById('terminal')?.dataset['gpu'] ?? null);
+  const s0 = await termStats(f);
+  const samples: Record<string, unknown>[] = [{ s: 0, renderer: s0.renderer, gpu: await gpu(), parsedMiB: 0, mem: summary(procs()) }];
+  await page.keyboard.type('glyphs\r');
+  for (let i = 1; i <= 9; i++) {
+    await sleep(10_000);
+    const st = await termStats(f);
+    samples.push({ s: i * 10, renderer: st.renderer, gpu: await gpu(), parsedMiB: +((st.parsed - s0.parsed) / 2 ** 20).toFixed(1), mem: summary(procs()) });
+  }
+  await page.keyboard.press('Control+C');
+  await sleep(5000);
+  const st = await termStats(f);
+  samples.push({ s: 'after ^C', renderer: st.renderer, gpu: await gpu(), parsedMiB: +((st.parsed - s0.parsed) / 2 ** 20).toFixed(1), mem: summary(procs()) });
+  record('F-3 glyph atlas', samples);
 });

@@ -12,7 +12,8 @@ scripts/runtime-mutations.sh                             # each control removed:
 scripts/runtime-e2e.sh --project=chromium -g O-08
 RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g O-08   # must fail
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
-RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium   # WebGL taken away: xterm's DOM renderer throughout
+RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken away: xterm's DOM renderer throughout
+RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
 ```
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never
@@ -110,8 +111,14 @@ test-only init script that, in a terminal frame, mirrors xterm's screen as text
 (`.lem-test-rows`: the WebGL renderer, term.js's choice where the browser has WebGL, keeps no text
 in the DOM), counts what term.js hands xterm and xterm has parsed, and can hold xterm's parse
 callbacks back (a frame that stops granting credit). Specs read the mirror, click text by its cell
-(`clickText`), and ask xterm whether it has a selection (`selected`). `RT_TERM_RENDERER=dom` makes
-WebGL unavailable in the frame, so term.js falls back to the DOM renderer. The fake host keeps the
+(`clickText`), and ask xterm whether it has a selection (`selected`). By default the page is left
+as it is: the containers' GL is software, so term.js takes the DOM renderer on Chromium (by the
+GL's name), WebKit (its "Apple GPU" off an Apple device, a mask that tells nothing) and Firefox
+(no WebGL), as for a user with no GPU. `RT_TERM_RENDERER=dom` makes WebGL unavailable in the
+frame; `RT_TERM_RENDERER=webgl` passes the software GL off as a GPU (the performance-caveat option dropped, the renderer's name
+replaced), so term.js draws with WebGL; `specs/renderer.spec.ts` sets each per test
+(`termRenderer`). Only the init script does this: term.js takes no renderer from its URL, storage
+or messages. The fake host keeps the
 frame's SWSP credit as the engine does, and its `flood` command writes as fast as that credit
 allows until ^C (`fakehost/flood.go`, `specs/flow.spec.ts`); `reports` asks every query xterm might
 answer (`fakehost/reports.go`).

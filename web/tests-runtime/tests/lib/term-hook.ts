@@ -25,17 +25,28 @@
 // (window.__lemT: pending, the most pending at once, written, parsed),
 // for the backpressure specs, and can hold xterm's parse callbacks back
 // (stall), standing for a viewer whose frame has stopped granting credit.
-// With RT_TERM_RENDERER=dom (or renderer 'dom') it makes WebGL unavailable
-// in the frame, so term.js takes its fallback: the DOM renderer.
+// The renderer (RT_TERM_RENDERER, or renderer):
+//   - 'auto' (the default): the page as it is; term.js chooses. In these
+//     containers the GL is software (Chromium's SwiftShader, WebKit's
+//     software GL; Firefox has none), so it chooses the DOM, as it would
+//     for a user with no GPU.
+//   - 'dom': WebGL unavailable in the frame (getContext answers null).
+//   - 'webgl': the software GL passed off as a GPU (the performance-caveat
+//     option dropped, the renderer's name replaced), so term.js draws with
+//     WebGL here and its loss, release and slow paths can be tested.
+// Only this script, which Playwright adds and no page can, does any of it:
+// term.js itself takes no renderer from anything it is given.
 //
 // web/tests-runtime/tests/lib/term-hook.ts and e2e/tests/lib/term-hook.ts are
 // the same file.
 
 import type { BrowserContext, Frame } from '@playwright/test';
 
-export type Renderer = 'auto' | 'dom';
+export type Renderer = 'auto' | 'dom' | 'webgl';
 
-export const RENDERER: Renderer = process.env.RT_TERM_RENDERER === 'dom' || process.env.E2E_TERM_RENDERER === 'dom' ? 'dom' : 'auto';
+const asked = process.env.RT_TERM_RENDERER || process.env.E2E_TERM_RENDERER || 'auto';
+if (asked !== 'auto' && asked !== 'dom' && asked !== 'webgl') throw new Error(`RT_TERM_RENDERER: auto, dom or webgl, not ${asked}`);
+export const RENDERER: Renderer = asked;
 
 /** The init script (a string: it runs in every frame of the context, and acts only in a terminal frame). */
 export function termHook(renderer: Renderer = RENDERER): string {
@@ -46,6 +57,21 @@ export function termHook(renderer: Renderer = RENDERER): string {
     HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
       return type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl' ? null : get.call(this, type, ...rest);
     };
+  }
+  if (${JSON.stringify(renderer)} === 'webgl') {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, opts, ...rest) {
+      if ((type === 'webgl2' || type === 'webgl') && opts && opts.failIfMajorPerformanceCaveat) opts = { ...opts, failIfMajorPerformanceCaveat: false };
+      return get.call(this, type, opts, ...rest);
+    };
+    for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
+      if (!C) continue;
+      const param = C.prototype.getParameter;
+      C.prototype.getParameter = function (p) {
+        // UNMASKED_RENDERER_WEBGL, RENDERER: a name in no SOFTWARE_GL entry
+        return p === 0x9246 || p === 0x1f01 ? 'Lem test GPU (stand-in)' : param.call(this, p);
+      };
+    }
   }
   const T = { term: null, pending: 0, maxPending: 0, written: 0, parsed: 0, stall: false, held: [] };
   Object.defineProperty(window, '__lemT', { value: T });
@@ -132,6 +158,8 @@ export function termStats(f: Frame): Promise<TermStats> {
   return f.evaluate(() => {
     const T = (window as unknown as { __lemT?: { term: { cols: number; rows: number } | null; pending: number; maxPending: number; written: number; parsed: number; held: unknown[] } }).__lemT;
     if (T === undefined) throw new Error('no terminal hook in this frame');
+    // The hook wrapped the Terminal term.js made, or every read is empty.
+    if (T.term === null) throw new Error('the hook wrapped no Terminal: term.js made one some other way');
     // term.js says which renderer draws (#terminal's data-renderer); before
     // xterm 6 there was only the DOM's.
     const said = (document.getElementById('terminal') as HTMLElement | null)?.dataset['renderer'];

@@ -23,7 +23,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { stall, termStats } from '../lib/term-hook.ts';
 
 /** The stream's window (connection.js STREAM_WINDOW, the engine's too). */
@@ -51,7 +51,7 @@ test('a flood: xterm never holds more than the window unparsed, the flood keeps 
   // Credit is granted back as xterm parses: the flood went on.
   expect(s1.parsed - s0.parsed, 'the flood stalled: no credit came back').toBeGreaterThan(2 * WINDOW);
   // And only that: never more than a window waiting in the tab.
-  expect(s1.maxPending, `xterm held ${s1.maxPending} bytes unparsed: credit was granted as output arrived`).toBeLessThanOrEqual(WINDOW);
+  expect(s1.maxPending, `${SECURE} xterm held ${s1.maxPending} bytes unparsed: credit was granted as output arrived`).toBeLessThanOrEqual(WINDOW);
   const t1 = Date.now();
   await page.keyboard.press('Control+C');
   await expect(f.locator('.lem-test-rows'), '^C did not end the flood within 3 s').toContainText('flood stopped', { timeout: 3000 });

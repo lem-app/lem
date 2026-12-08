@@ -19,11 +19,14 @@
 // makes itself (browser.newContext) takes it with hookContext.
 
 import { test as base, expect } from '@playwright/test';
-import { hookContext } from './term-hook.ts';
+import { RENDERER, hookContext, type Renderer } from './term-hook.ts';
 
-export const test = base.extend({
-  context: async ({ context }, use) => {
-    await hookContext(context);
+// termRenderer: the hook's renderer for the test's context (RT_TERM_RENDERER
+// by default; a spec of one renderer's paths sets it with test.use).
+export const test = base.extend<{ termRenderer: Renderer }>({
+  termRenderer: [RENDERER, { option: true }],
+  context: async ({ context, termRenderer }, use) => {
+    await hookContext(context, termRenderer);
     await use(context);
   },
 });
