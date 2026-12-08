@@ -292,6 +292,30 @@ describe('a limit (§5.2)', () => {
   });
 });
 
+describe('still not available', () => {
+  it('offers Open again only once the shell says so', () => {
+    const open = vi.fn(async () => {});
+    let current: Screen = { s: 'failed', text: 'unavailable' };
+    const shell = {
+      subscribe: () => () => {},
+      getScreen: () => current,
+      open,
+      resourceKind: null,
+    } as unknown as TabShell;
+    const { rerender } = render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    expect(screen.queryByTestId('tab-open-again')).toBe(null);
+    current = { s: 'failed', text: 'still', openAgain: true };
+    rerender(
+      <TabApp
+        shell={{ ...shell, getScreen: () => current } as TabShell}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    fireEvent.click(screen.getByTestId('tab-open-again'));
+    expect(open).toHaveBeenCalled();
+  });
+});
+
 describe('the bar (§7.1)', () => {
   it('[secure] sets every name as text', () => {
     render(
@@ -529,7 +553,7 @@ describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
 });
 
 describe('a page the bfcache gives back (§8, S3-3)', () => {
-  it('[secure] covers the live page while it asks, and never starts its connection again', () => {
+  it('[secure] covers the live page while it asks, takes the focus from it, and never starts its connection again', async () => {
     let current: Screen = { s: 'live' };
     const fns = new Set<() => void>();
     const shell = {
@@ -547,11 +571,26 @@ describe('a page the bfcache gives back (§8, S3-3)', () => {
         for (const fn of fns) fn();
       });
     };
+    // Something under it has the focus (the terminal's frame, in a tab).
+    const had = screen.getByTestId('tab-workspace');
+    had.focus();
+    expect(document.activeElement).toBe(had);
     show({ s: 'live', checking: true });
     expect(screen.getByTestId('tab-checking')).toBeTruthy();
+    expect(
+      document.activeElement,
+      '[secure] the page under the cover kept the focus (keys typed reach it)',
+    ).toBe(screen.getByTestId('tab-checking'));
     expect(screen.getByTestId('tab-frame'), 'the frame stays mounted under the cover').toBeTruthy();
+    expect(
+      screen.getByTestId('tab-frame').closest('[inert]'),
+      '[secure] the page under the cover takes keys and clicks',
+    ).not.toBe(null);
     show({ s: 'live' });
     expect(screen.queryByTestId('tab-checking')).toBe(null);
+    expect(screen.getByTestId('tab-frame').closest('[inert]'), 'the page stayed inert').toBe(null);
+    await act(async () => {});
+    expect(document.activeElement, 'the focus went back where it was').toBe(had);
     expect(shell.conn?.start, '[secure] the connection was started again').toHaveBeenCalledTimes(1);
   });
 });

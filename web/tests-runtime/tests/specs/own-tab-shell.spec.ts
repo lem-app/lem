@@ -106,7 +106,8 @@ async function confirm(p: Page): Promise<void> {
   // Playwright waits while Open is aria-disabled (unarmed), then presses it.
   // The arming may still refuse that press (a focus or blur the engine
   // delivers as Playwright activates the page restarts the wait;
-  // lib/arming.ts): the page then stays, and Open is pressed again.
+  // lib/arming.ts): the page then stays, says "Not ready yet" for a moment,
+  // and Open is pressed again once it says Open.
   const open = card.getByRole('button', { name: 'Open', exact: true });
   for (let i = 0; i < 3; i++) {
     await open.click({ timeout: 15_000 });
@@ -114,7 +115,7 @@ async function confirm(p: Page): Promise<void> {
       await p.waitForURL((u) => !u.pathname.startsWith('/tab/'), { timeout: 5_000 });
       return;
     } catch {
-      if (!(await open.isVisible())) return;
+      if (!(await card.isVisible())) return;
     }
   }
   throw new Error('the confirm page did not leave /tab/ after three armed presses');
@@ -275,7 +276,9 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
   await expect(p.getByTestId('tab-path')).toHaveText('/whoami?ts03=1');
   // Pressed at once, and double-clicked: nothing (forced: Playwright would
   // otherwise wait for the armed button, aria-disabled until then).
-  const open = p.getByRole('button', { name: 'Open this page' });
+  // By its arm, not its label: a refused press relabels it "Not ready yet".
+  const open = p.locator('[data-arm="tab-open"]');
+  await expect(open).toHaveAccessibleName('Open this page');
   await open.click({ force: true });
   await p.waitForTimeout(200);
   await expect(gate, `${SECURE} the interstitial took a click before it was armed`).toBeVisible({ timeout: 1000 });

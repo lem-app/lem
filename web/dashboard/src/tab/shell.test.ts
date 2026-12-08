@@ -34,7 +34,7 @@ import type { TabConfig } from './config';
 import { FakeLocks, FakeTabCp } from './fake-cp';
 import { land, startOpen } from './open';
 import { LOCK_HOLD_MS, LockHeldTooLong, TabSession, locked, type Locks } from './session';
-import { FAILED_TEXT, TabShell, watchShown, type Screen } from './shell';
+import { FAILED_TEXT, TabShell, UNAVAILABLE_ROUNDS, watchShown, type Screen } from './shell';
 import { MemoryTabStore } from './store';
 
 const CP = 'https://app.lem.test';
@@ -135,6 +135,7 @@ function shellOf(
   const storage = new MemStorage();
   const clear = vi.fn(async () => true);
   const frameHost = vi.fn(() => fakeHost());
+  const go = vi.fn();
   const shell = new TabShell({
     cfg: w.cfg,
     landing,
@@ -142,13 +143,13 @@ function shellOf(
     api: w.cp,
     locks: w.locks,
     storage: storage as unknown as Storage,
-    go: vi.fn(),
+    go,
     clear,
     frameHost,
   });
   const screens: Screen[] = [];
   shell.subscribe(() => screens.push(shell.screen));
-  return { shell, storage, clear, frameHost, screens };
+  return { shell, storage, clear, frameHost, screens, go };
 }
 
 beforeEach(() => {
@@ -227,6 +228,48 @@ describe("a 404 that is not the token route's unknown_key ends nothing (§8, S2-
     expect(clear).not.toHaveBeenCalled();
   });
 
+  it('unavailable a few times in a row also offers Open again, and keeps trying', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const w = await world();
+    await opened(w);
+    // A key whose signature the CP no longer takes answers not_found for
+    // good; for the shell that is the same as own tabs off.
+    const off = vi.spyOn(w.cp, 'nonce').mockRejectedValue(notFound());
+    const { shell, clear } = shellOf(w);
+    await shell.run();
+    expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.unavailable });
+    for (let round = 2; round <= UNAVAILABLE_ROUNDS; round++) {
+      await vi.advanceTimersToNextTimerAsync();
+      await vi.waitFor(() => expect(shell.screen.s).toBe('failed'));
+    }
+    expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.stillUnavailable, openAgain: true });
+    expect(vi.getTimerCount(), 'it stopped trying').toBe(1);
+    expect(clear).not.toHaveBeenCalled();
+    // Back: live, and the count starts again.
+    off.mockRestore();
+    await vi.advanceTimersToNextTimerAsync();
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(shell.screen.s).toBe('live'));
+  });
+
+  it('Open again stops the retries: the leaving page asks nothing more (S3-B)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const w = await world();
+    await opened(w);
+    const off = vi.spyOn(w.cp, 'nonce').mockRejectedValue(notFound());
+    const { shell, go } = shellOf(w);
+    await shell.run();
+    expect(shell.screen.s).toBe('failed');
+    expect(vi.getTimerCount(), 'a retry is due').toBe(1);
+    const asked = off.mock.calls.length;
+    await shell.open();
+    expect(go).toHaveBeenCalled();
+    expect(vi.getTimerCount(), 'a retry outlived Open again').toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(off.mock.calls.length, 'the leaving page asked again').toBe(asked);
+    expect(shell.screen.s).toBe('busy');
+  });
+
   it("[secure] the token route's unknown_key alone ends as unknown, and clears", async () => {
     const w = await world();
     await opened(w);
@@ -267,6 +310,61 @@ describe('no unbounded wait under the lock (S3-2)', () => {
     expect(await after).toBe('ran');
     expect(locks.held).toEqual([]);
   });
+
+  it('[secure] an exchange let go at LOCK_HOLD_MS does not make its key current (N1)', async () => {
+    const w = await world();
+    await opened(w);
+    const before = await w.store.current();
+    // A second open of the same host, whose exchange answers only after
+    // the lock was let go (another window may have exchanged since).
+    const url = await startOpen(w.store, {
+      cpOrigin: CP,
+      label: w.cfg.label,
+      path: null,
+      w: null,
+      now: Date.now(),
+    });
+    const f = Object.fromEntries(
+      new URL(url).hash
+        .slice(1)
+        .split('&')
+        .map((p) => p.split('=')),
+    );
+    const real = w.cp.session.bind(w.cp);
+    let asked: () => void = () => {};
+    const askedP = new Promise<void>((r) => (asked = r));
+    let answer: () => void = () => {};
+    const late = new Promise<void>((r) => (answer = r));
+    vi.spyOn(w.cp, 'session').mockImplementation(async (req) => {
+      asked();
+      await late;
+      return real(req);
+    });
+    const session = new TabSession({ origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks });
+    // Fake time only once the key is signed: WebCrypto runs on real time.
+    const take = vi.spyOn(session, 'take');
+    let landed: Promise<unknown> | null = null;
+    const start = () => {
+      landed = land(
+        { origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
+        f.i ?? null,
+        w.cp.mint(f.b ?? ''),
+      ).catch((e: unknown) => e);
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    start();
+    await askedP;
+    await vi.advanceTimersByTimeAsync(LOCK_HOLD_MS);
+    expect(await landed).toBeInstanceOf(LockHeldTooLong);
+    vi.useRealTimers();
+    answer();
+    // The exchange's answer and whatever the let-go holder still does.
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await w.store.current())?.jkt, '[secure] a holder let go of the lock made its key current').toBe(
+      before?.jkt,
+    );
+    expect(take).not.toHaveBeenCalled();
+  });
 });
 
 describe('a page the bfcache gives back (§8, S3-3, S3-8)', () => {
@@ -289,6 +387,16 @@ describe('a page the bfcache gives back (§8, S3-3, S3-8)', () => {
     expect(shell.screen).toEqual({ s: 'live' });
     expect(shell.conn).toBe(conn);
     expect(frameHost).toHaveBeenCalledTimes(1);
+  });
+
+  it('two restores within one check leave the page uncovered (N2)', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.screen.s).toBe('live');
+    await Promise.all([shell.shown(), shell.shown()]);
+    expect(shell.screen, 'the cover stayed up with no check pending').toEqual({ s: 'live' });
   });
 
   it('[secure] a pageshow from the bfcache asks again; an ordinary load does not', () => {
@@ -332,6 +440,17 @@ describe("an end's clear needs the kind (§8, S3-7)", () => {
     const { shell, clear } = shellOf(w);
     await shell.run();
     await vi.waitFor(() => expect(clear).toHaveBeenCalled());
+  });
+
+  it('[secure] a kind that disagrees with the host is not stored (N4)', async () => {
+    const w = await world();
+    await opened(w);
+    // An app's host whose answer names a terminal: refused as a mismatch.
+    w.cp.meBody = { ...APP, kind: 'terminal' };
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.mismatch });
+    expect((await w.store.current())?.kind, '[secure] a mismatched answer stored its kind').toBe(undefined);
   });
 });
 

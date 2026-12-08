@@ -38,13 +38,33 @@
  * that gap would count on content shown for less than the wait (PR #252
  * review, S3-1).
  *
- * Mark each armed button with data-arm="<name>" and wrap its onClick in
- * guard(name, run).
+ * A press it does not take says so: the button's label reads NOT_READY for
+ * REFUSED_MS, so a person whose press was too early sees why nothing
+ * happened and presses again. The relabel moves nothing (PR #260 review,
+ * S2-A): say() stacks both labels in one grid cell, the unused one
+ * invisible and aria-hidden, so the button keeps its width in either and
+ * no button beside it slides under the pointer; and the refusal is part of
+ * what the page shows, so the relabel, and its end, start the wait again.
+ *
+ * Mark each armed button with data-arm="<name>", wrap its onClick in
+ * guard(name, run), and its label in say(name, label).
  */
 
-import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import {
+  createElement,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 
 export const ARM_MS = 800;
+/** How long a refused press's NOT_READY shows. */
+export const REFUSED_MS = 1500;
+export const NOT_READY = 'Not ready yet';
 
 /** The page is shown and has the focus: the wait can start. */
 const ready = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
@@ -55,8 +75,13 @@ const armOf = (el: Element | null): string | null =>
 export function useArming(shown = ''): {
   armed: boolean;
   guard: (name: string, run: () => void) => (e: MouseEvent) => void;
+  say: (name: string, label: ReactNode) => ReactNode;
 } {
   const [armed, setArmed] = useState(false);
+  /** The button whose last press was not taken, for REFUSED_MS. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const refusedTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(refusedTimer.current), []);
   // The same, for the listeners (no render between a press and its click).
   const armedNow = useRef(false);
   /** The armed button a pointer press began on, if armed as it began. */
@@ -64,8 +89,9 @@ export function useArming(shown = ''): {
   /** The armed button an Enter or Space went down on, if armed then. */
   const keyed = useRef<string | null>(null);
   useLayoutEffect(() => {
-    // What the page shows changed (or it first showed): a press begun
-    // before counts for nothing on what the page is now.
+    // What the page shows changed (or it first showed; a refusal's label,
+    // or its end, is a change too): a press begun before counts for nothing
+    // on what the page is now.
     pressed.current = null;
     keyed.current = null;
     let timer = 0;
@@ -105,7 +131,7 @@ export function useArming(shown = ''): {
       window.removeEventListener('blur', wait);
       window.removeEventListener('focus', wait);
     };
-  }, [shown]);
+  }, [shown, refused]);
   const guard = useCallback(
     (name: string, run: () => void) => (e: MouseEvent) => {
       // detail 0: a click no pointer made (a key's, or assistive
@@ -117,9 +143,40 @@ export function useArming(shown = ''): {
           : pressed.current === name;
       pressed.current = null;
       keyed.current = null;
-      if (ok) run();
+      window.clearTimeout(refusedTimer.current);
+      if (ok) {
+        setRefused(null);
+        run();
+        return;
+      }
+      setRefused(name);
+      refusedTimer.current = window.setTimeout(() => setRefused(null), REFUSED_MS);
     },
     [],
   );
-  return { armed, guard };
+  const say = useCallback(
+    (name: string, label: ReactNode): ReactNode => {
+      const no = refused === name;
+      // Both in one cell: the cell is as wide as the wider, whichever shows.
+      const cell = (hidden: boolean, text: ReactNode, key: string) =>
+        createElement(
+          'span',
+          {
+            key,
+            className: `col-start-1 row-start-1 justify-self-center${hidden ? ' invisible' : ''}`,
+            'aria-hidden': hidden || undefined,
+            'data-say': key,
+          },
+          text,
+        );
+      return createElement(
+        'span',
+        { className: 'inline-grid', 'data-said': no ? 'refused' : 'label' },
+        cell(no, label, 'label'),
+        cell(!no, NOT_READY, 'refused'),
+      );
+    },
+    [refused],
+  );
+  return { armed, guard, say };
 }

@@ -21,7 +21,7 @@
  */
 
 import { ArrowSquareOutIcon, UsersIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
@@ -146,20 +146,53 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
   // it shows stays mounted in its place (its frame, its connection),
   // covered and taking nothing until the answer (§8, S3-3).
   const checking = (screen.s === 'live' || screen.s === 'interstitial') && screen.checking === true;
+  // The page under the cover takes nothing: no focus, keys or clicks (a
+  // focused Open the cover hides, or keys typed into the terminal, N3).
+  // Always this one wrapper, so the cover's coming and going never
+  // remounts the page; `contents` gives it no box of its own.
   return (
     <>
-      <Page shell={shell} workspace={workspace} screen={screen} />
-      {checking && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background"
-          data-testid="tab-checking"
-        >
-          <p className="text-muted-foreground" role="status">
-            Opening…
-          </p>
-        </div>
-      )}
+      <div className="contents" inert={checking} data-testid="tab-page">
+        <Page shell={shell} workspace={workspace} screen={screen} />
+      </div>
+      {checking && <Cover />}
     </>
+  );
+}
+
+/**
+ * The cover over a page the bfcache gave back. It takes the focus as it
+ * shows: inert alone left a focused frame (the terminal) taking keys in
+ * Chromium (e2e OT-E01, N3), the frame keeping the focus its inert owner
+ * no longer could. Taken in a layout effect, in the commit that shows it.
+ * As it goes, the focus goes back where it was, if that is still there and
+ * no longer inert (after the commit, which drops the page's inert).
+ */
+function Cover() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const before = document.activeElement;
+    ref.current?.focus();
+    return () => {
+      queueMicrotask(() => {
+        if (!(before instanceof HTMLElement) || before === document.body || !before.isConnected) return;
+        if (before.closest('[inert]') !== null) return;
+        if (document.activeElement !== null && document.activeElement !== document.body) return;
+        before.focus();
+      });
+    };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background outline-none"
+      data-testid="tab-checking"
+    >
+      <p className="text-muted-foreground" role="status">
+        Opening…
+      </p>
+    </div>
   );
 }
 
@@ -185,6 +218,11 @@ function Page({ shell, workspace, screen }: { shell: TabShell; workspace: string
         <Centered>
           <p data-testid="tab-failed">{screen.text}</p>
           {screen.retryAt !== undefined && <TryAgain at={screen.retryAt} run={() => shell.retry()} />}
+          {screen.openAgain === true && (
+            <Button onClick={() => void shell.open()} data-testid="tab-open-again">
+              Open again
+            </Button>
+          )}
           <WorkspaceLink href={workspace} />
         </Centered>
       );
@@ -243,7 +281,7 @@ export function Interstitial({
   choose: (open: boolean) => void;
 }) {
   // What it shows is part of the wait: a change disarms it (lib/arming.ts).
-  const { armed, guard } = useArming(`${resourceName(me)}\n${path}`);
+  const { armed, guard, say } = useArming(`${resourceName(me)}\n${path}`);
   const [done, setDone] = useState(false);
   const once = (open: boolean) => () => {
     if (done) return;
@@ -289,10 +327,10 @@ export function Interstitial({
               data-arm="tab-front"
               onClick={guard('tab-front', once(false))}
             >
-              Go to the front page
+              {say('tab-front', 'Go to the front page')}
             </Button>
             <Button aria-disabled={!armed} data-arm="tab-open" onClick={guard('tab-open', once(true))}>
-              Open this page
+              {say('tab-open', 'Open this page')}
             </Button>
           </span>
         </div>
@@ -449,7 +487,7 @@ function Bar({
  * tab's presence names that person's share (`shares`).
  */
 export function StopSharing({ who, stop }: { who: string; stop: () => Promise<void> }) {
-  const { armed, guard } = useArming(who);
+  const { armed, guard, say } = useArming(who);
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
   return (
     <span className="flex items-center gap-1">
@@ -469,7 +507,7 @@ export function StopSharing({ who, stop }: { who: string; stop: () => Promise<vo
           );
         })}
       >
-        Stop sharing
+        {say('tab-stop-sharing', 'Stop sharing')}
       </Button>
       {state === 'failed' && <span className="text-red-700">Couldn&apos;t stop sharing.</span>}
     </span>

@@ -358,7 +358,9 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
         )}
       </DialogBody>
       {ready && !asking && (
-        <DialogFooter>
+        // Wraps: with own tabs on, five buttons are wider than the dialog,
+        // and its overflow clipped Delete app (found by e2e, build step 6).
+        <DialogFooter className="sm:flex-wrap">
           <Button
             ref={askButton}
             variant="destructive-outline"

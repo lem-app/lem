@@ -1127,11 +1127,14 @@ func TestZZEgress(t *testing.T) {
 		}
 	}
 	// Labels under the lane's suffix only (lemhost.test, or u.lem.test on the
-	// samesite lane).
-	allowed := regexp.MustCompile(`^(app\.lem\.test|[ar][a-z2-7]{20}\.` + regexp.QuoteMeta(top.Suffix) +
-		`|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
+	// samesite lane): a and r frames, and for the browsers and the probe
+	// also t, own tabs' hosts (ADR-0014), which no engine ever looks up.
+	allow := func(kinds string) *regexp.Regexp {
+		return regexp.MustCompile(`^(app\.lem\.test|[` + kinds + `][a-z2-7]{20}\.` + regexp.QuoteMeta(top.Suffix) +
+			`|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
+	}
 	query := regexp.MustCompile(`query\[[A-Z]+\] (\S+) from`)
-	for _, log := range []string{"dnsmasq.log", "dnsmasq-engine.log"} {
+	for log, allowed := range map[string]*regexp.Regexp{"dnsmasq.log": allow("art"), "dnsmasq-engine.log": allow("ar")} {
 		ms := query.FindAllStringSubmatch(top.Log(log), -1)
 		if len(ms) == 0 {
 			t.Fatalf("precondition: no query in %s (unreadable?)", log)

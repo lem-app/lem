@@ -60,8 +60,9 @@ M-4, WebKit M-1's `localStorage` separation, WebKit M-4).
   `chromiumSwitches.ts`), which Chrome ships enabled since 115; without it a
   cross-site frame's storage is not partitioned at all (measured: the
   Workspace frame read the tab's canaries). The measure config re-enables it.
-  The e2e and runtime harnesses do not, so their Chromium lanes run frames
-  with unpartitioned third-party storage, unlike Chrome (see "Elsewhere").
+  The e2e harness re-enables it too since build step 6; the runtime harness
+  does not, so its Chromium lanes run frames with unpartitioned third-party
+  storage, unlike Chrome (see "Elsewhere").
 - **Playwright's WebKit is not Safari.** It is WebKitGTK with libsoup's cookie
   store and no Intelligent Tracking Prevention: no 7-day cap on
   script-writable storage, no ITP classification, and cookie rules that are
@@ -271,13 +272,13 @@ the same questions without it.
 
 ## Elsewhere
 
-- **The other harnesses' Chromium is unpartitioned.** `e2e/` and
-  `web/tests-runtime/` launch Chromium with Playwright's defaults, so
-  third-party storage partitioning is off there: `e2e/README.md`'s "Cross-site,
-  every engine keys a framed origin's storage by the top-level site" does not
-  hold for their Chromium lanes, and ADR-0013's B-6 on Chromium was measured
-  without partitioning. Worth enabling there (`measure/playwright.config.ts`
-  shows how); not changed here.
+- **The runtime harness's Chromium is unpartitioned.** When these were
+  measured, `e2e/` and `web/tests-runtime/` both launched Chromium with
+  Playwright's defaults, third-party storage partitioning off, so ADR-0013's
+  B-6 on Chromium was measured without partitioning. Build step 6 enabled it
+  in `e2e/`, whose Chromium projects now partition as Chrome does.
+  `web/tests-runtime/` still runs Playwright's default; worth enabling there
+  (`measure/playwright.config.ts` shows how).
 
 ## Keeping the specs
 

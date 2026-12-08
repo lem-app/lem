@@ -337,7 +337,7 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
   const gone = guest && share === undefined && (looked || sharing === null);
   const { user } = session;
   const shown = [name, machine, share?.owner_name, share?.owner_email, share?.role].join('\n');
-  const { armed, guard } = useArming(shown);
+  const { armed, guard, say } = useArming(shown);
   return (
     <Card className="mx-auto max-w-md" data-testid="own-tab-confirm">
       <CardHeader className="gap-3 p-7 pb-2">
@@ -392,7 +392,7 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
           })}
         >
           <ArrowSquareOutIcon aria-hidden="true" />
-          Open
+          {say('open', 'Open')}
         </Button>
       </CardContent>
     </Card>

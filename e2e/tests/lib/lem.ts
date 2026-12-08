@@ -42,6 +42,11 @@ export function onSuffix(url: string): boolean {
 export const siteOf = (host: string): string => host.split('.').slice(-2).join('.');
 /** The frames are on another site than D (ADR-0013 §7.1). */
 export const CROSS_SITE = siteOf(new URL(D).hostname) !== siteOf(SUFFIX);
+/** Own tabs are on in this lane's control plane (ADR-0014): its switch on
+ * and the frames cross-site (scripts/e2e.sh sets LEM_E2E_OWN_TABS from the
+ * lane's control*.json; the samesite lane turns the switch on and the site
+ * check keeps them off). */
+export const OWN_TABS = process.env.LEM_E2E_OWN_TABS === '1';
 export const LOGS = '/logs';
 export const APP_PORT = 8080;
 /** c is behind a NAT, out of the browsers' reach (e2e/README.md, "Machine c"). */
@@ -78,10 +83,14 @@ export function log(name: string): string {
 /** userID's relay handle, as the CP mints it (internal/cp/turn Handle):
  * the first 16 characters of lower-case base32 of HMAC-SHA256(K, userID),
  * K = HMAC-SHA256(TURN secret, "lem relay handle v1"). */
-export function relayHandleOf(userId: string): string {
+export function relayHandleOf(userId: string, pool: 'own' | 'shared' = 'own'): string {
   const secret = process.env.LEM_E2E_TURN_SECRET ?? '';
   if (secret === '') throw new Error('LEM_E2E_TURN_SECRET is not set (e2e/compose.yaml)');
-  const k = createHmac('sha256', secret).update('lem relay handle v1').digest();
+  // The Shared pool (connections through a share) has its own handle, under
+  // its own key (internal/cp/turn SharedHandle).
+  const k = createHmac('sha256', secret)
+    .update(pool === 'shared' ? 'lem relay shared handle v1' : 'lem relay handle v1')
+    .digest();
   const mac = createHmac('sha256', k).update(userId).digest();
   const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
   let bits = 0;
