@@ -36,14 +36,15 @@
  *   - windowOptions all false, so CSI 21 t and friends report no title;
  *   - a title the shell sets (OSC 0/2) goes nowhere: the dashboard shows no
  *     frame-supplied title;
- *   - pasted text has ESC removed. xterm 5.5.0 wraps a paste in
+ *   - pasted text has ESC and the C1 controls (U+0080 to U+009F) removed.
+ *     xterm (6.0.0, as 5.5.0) wraps a paste in
  *     ESC[200~ ... ESC[201~ in bracketed-paste mode but does not strip ESC
  *     from the text (checked in the pinned lib/xterm.js), so a pasted
  *     ESC[201~ would end the bracket early; this file strips it.
  *
  * Paste and copy. Every paste is the browser's paste event, which this file
  * takes first (cleanPaste): there is no clipboard-read and no
- * navigator.clipboard here. xterm 5.5.0 turns Ctrl+V into ^V and cancels the
+ * navigator.clipboard here. xterm (6.0.0, as 5.5.0) turns Ctrl+V into ^V and cancels the
  * keydown, so the browser never pasted; off a Mac this file hands Ctrl+V to
  * the browser instead (as Windows Terminal does; vim's visual block is then
  * Ctrl+Q). Ctrl+Shift+V, Shift+Insert, Cmd+V on a Mac and the context menu
@@ -130,7 +131,7 @@
  * no bar (keyBarAllowed; setView updates it), and its gates drop a bar
  * key's bytes as they drop a typed key's.
  *
- * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm 5.5.0 sends
+ * Shift+Enter sends ESC CR, as Alt+Enter does (keyBytes). xterm (6.0.0, as 5.5.0) sends
  * a bare CR for it, so a program could not tell it from Enter. ESC CR is what
  * Claude Code's /terminal-setup binds Shift+Enter to in VS Code (also
  * xterm.js), and tmux passes it to the pane as M-Enter whatever its
@@ -139,7 +140,7 @@
  * asked for extended keys. Ctrl+Enter stays CR (xterm's), Ctrl+J is LF.
  *
  * Right-click. While the program tracks the mouse (herdr, tmux with mouse
- * on, vim with mouse=a), xterm 5.5.0 reports the right-button press and
+ * on, vim with mouse=a), xterm (6.0.0, as 5.5.0) reports the right-button press and
  * release to it but leaves the contextmenu event alone, so the browser's menu
  * opened over the program's own. Then this file cancels the contextmenu
  * event (menuToApp), as VS Code's and Windows Terminal's terminals do. With
@@ -173,7 +174,8 @@
  *     finger, so xterm encodes the wheel report (button 64 or 65) in the
  *     program's protocol at the cell under the finger. tmux, with its mouse
  *     option off, passes a pane program's tracking out and its reports in;
- *   - in the normal screen, the same WheelEvent: xterm's own scrollback;
+ *   - in the normal screen, xterm's own scrollback, a line a step
+ *     (term.scrollLines);
  *   - otherwise, in the alternate screen with no tracking: that is tmux's,
  *     and a wheel there would be cursor keys (shell history), so the step
  *     goes to the engine as a scroll (tag 5), and tmux scrolls the pane's own
@@ -248,6 +250,66 @@
  *     size applies only to the stream it came on.
  *   - an OSC 8 link asks before it opens, showing its target (offerLink).
  *
+ * Renderer. xterm 6 draws with its WebGL addon where it can, else with its
+ * DOM renderer; what it draws is the same either way, and so is everything
+ * above (selection, touch selection, the paste field, the history view,
+ * fonts and pinch, the key bar), which works on xterm's buffer and its
+ * screen element, not on its rows. WebGL (RendererChoice, pickRenderer):
+ *   - only while the frame is shown (the page visible, the frame with a
+ *     box in the page's viewport); one hidden longer than GPU.releaseAfter gives its context back
+ *     and draws with the DOM, and asks again when shown. A browser has room
+ *     for some 16 contexts a process, and a workspace may hold more panes;
+ *   - not where it cannot be had (no WebGL2: the addon throws), for good;
+ *   - not on a software GL (a VM, a remote desktop, a machine with no GPU
+ *     driver), for good: WebGL there draws on the CPU xterm parses with and
+ *     is slower than the DOM. Asked once (probeGpu): a context with
+ *     failIfMajorPerformanceCaveat refused, or a renderer name in
+ *     SOFTWARE_GL (the unmasked one, else RENDERER). The name is read and
+ *     matched here and goes nowhere (data-gpu is one of three words).
+ *     WebKit names every GL "Apple GPU": a GPU on an Apple device, a mask
+ *     that tells nothing elsewhere (WebKitGTK, WPE), taken as software;
+ *   - not once it has fallen behind (SlowGpu: output waiting and parsed
+ *     under a floor, or animation frames too far apart, for SLOW_GPU.windows
+ *     windows in a row), for the rest of the page's life, so never back and
+ *     forth;
+ *   - a lost context (the GPU reset, or the browser took it back for
+ *     another) falls back to the DOM at once, never a blank grid, and is not
+ *     asked for again until the frame has been hidden and shown; after
+ *     GPU.maxLosses losses, never;
+ *   - the same in a view, scaled or not: the canvas is scaled with the grid.
+ * #terminal's data-renderer says which draws, and data-gpu why the DOM does
+ * for good ('none', 'software', 'slow'). Nothing the page is given (its URL,
+ * storage, a message from the dashboard, the shell's output) chooses the
+ * renderer. The addon is classic script with no worker, blob, eval or
+ * WebAssembly, so the page's CSP is unchanged.
+ *
+ * Flow control. The engine's output takes the stream's SWSP v4 credit (a
+ * 1 MiB window); this frame grants it back as xterm parses the output
+ * (term.write's callback: outputCredit), not as it arrives, so output the
+ * terminal cannot keep up with (a `yes`, a big cat) stops at most a window
+ * ahead of the parser: the engine's pump waits, the tmux client for this
+ * attachment is blocked, and tmux redraws it when it catches up. Other
+ * attachments of the session (another viewer, the owner) are tmux clients
+ * of their own on streams of their own, so a hidden or slow frame stalls
+ * only itself. Input goes the other way on its own credit, so a key (^C)
+ * never waits behind output: it reaches the program while the flood is
+ * still on its way, and the flood ends within a window.
+ *
+ * Escape-sequence answers. xterm answers a program's queries by typing the
+ * answer (onData, then send, as a key would): device attributes (CSI c,
+ * CSI > c), status and the cursor's position (CSI 5 n, CSI 6 n, CSI ? 6 n),
+ * a mode's state (DECRQM), a setting (DECRQSS: SGR, the scroll margins, the
+ * cursor style, DECSCA and DECSCL; anything else answers P0$r) and a colour
+ * (OSC 4, 10, 11, 12 with ?). Each answer is fixed or numbers, never text
+ * the program chose. It answers nothing else: no title or window report
+ * (windowOptions), no OSC 52 query (this file's handler), and xterm 6, like
+ * 5.5.0, has no XTVERSION, XTGETTCAP or kitty keyboard query. xterm 6's one
+ * new sequence, synchronized output (DEC mode 2026), would hold the
+ * screen's redraw for up to a second each time a program sets it, and a
+ * program setting it again and again would hold a viewer's screen to a
+ * redraw a second; this file does not honour it (main: never set), so
+ * DECRQM answers it reset. A view answers nothing (above).
+ *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control"|"view",
  *         cols, rows[, copy:false]}: copy:false declines program copies
@@ -288,9 +350,13 @@ export function safeLink(uri) {
     }
 }
 
-/** Pasted text without ESC (or the 8-bit CSI), so it cannot end a bracket. */
+/**
+ * Pasted text without ESC or any C1 control (U+0080 to U+009F: the 8-bit
+ * CSI, DCS, OSC, ST among them), so it cannot end a bracket, nor start a
+ * sequence for a program that reads C1 from code points.
+ */
 export function cleanPaste(text) {
-    return String(text).replace(/[\x1b\x9b]/g, '');
+    return String(text).replace(/[\x1b\x80-\x9f]/g, '');
 }
 
 /**
@@ -656,16 +722,28 @@ export function selectRange(a, b, cols) {
 }
 
 /**
- * What a key sends that xterm 5.5.0 would not, or null for xterm's own.
+ * What a key sends that xterm would not, or null for xterm's own.
  * Shift+Enter is ESC CR, what Alt+Enter already sends: xterm sends a bare CR
  * for Enter, Shift+Enter and Ctrl+Enter alike (evaluateKeyboardEvent, case
- * 13: altKey ? ESC CR : CR), so no program could tell them apart. Not during
- * an IME composition, whose Enter commits the text.
+ * 13: altKey ? ESC CR : CR), so no program could tell them apart.
+ * Alt (Option) with an arrow moves by word, as it did under xterm 5.5.0,
+ * whose keyboard made Alt+Left and Alt+Right Ctrl's (ESC[1;5D, ESC[1;5C), on a
+ * Mac readline's ESC b and ESC f, and off a Mac Alt+Up and Alt+Down Ctrl's
+ * too; xterm 6 dropped that and sends Alt's own ESC[1;3D, which a shell's
+ * line editor does not bind. Alt alone only (with Ctrl, Shift or Cmd it is
+ * xterm's). Not during an IME composition, whose Enter commits the text.
  */
-export function keyBytes(e) {
-    if (e.isComposing || e.keyCode !== 13) return null;
-    if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) return '\x1b\r';
-    return null;
+export function keyBytes(e, mac = false) {
+    if (e.isComposing) return null;
+    if (e.keyCode === 13) return e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey ? '\x1b\r' : null;
+    if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return null;
+    switch (e.keyCode) {
+        case 37: return mac ? '\x1bb' : '\x1b[1;5D';
+        case 39: return mac ? '\x1bf' : '\x1b[1;5C';
+        case 38: return mac ? null : '\x1b[1;5A';
+        case 40: return mac ? null : '\x1b[1;5B';
+        default: return null;
+    }
 }
 
 /**
@@ -1069,9 +1147,162 @@ export function scrollPayload(lines) {
     return b;
 }
 
+/**
+ * The renderer (header comment, Renderer). releaseAfter: how long a frame
+ * may stay hidden before its WebGL context is given back; maxLosses: how
+ * many lost contexts the page takes before it keeps the DOM renderer.
+ */
+export const GPU = Object.freeze({ releaseAfter: 5000, maxLosses: 3 });
+
+/**
+ * Which of xterm's renderers draws: 'webgl' while the frame is shown, and
+ * for releaseAfter ms after it is hidden (a tab switched away and back
+ * keeps its context); 'dom' once hidden longer, for good once WebGL could
+ * not be had (no WebGL2) or was lost maxLosses times, and after a loss
+ * until the frame has been hidden and shown again (a context taken back
+ * because too many are open is not asked for again at once, which would
+ * take another frame's).
+ */
+export class RendererChoice {
+    constructor({ releaseAfter = GPU.releaseAfter, maxLosses = GPU.maxLosses } = {}) {
+        this.releaseAfter = releaseAfter;
+        this.maxLosses = maxLosses;
+        this.unsupported = false;
+        this.losses = 0;
+        this.lostThisShow = false;
+        this.visible = null;
+        this.hiddenAt = 0;
+    }
+
+    /** The frame is shown (on) or hidden, at now. */
+    shown(on, now) {
+        if (on === this.visible) return;
+        if (on && this.visible === false) this.lostThisShow = false;
+        if (!on) this.hiddenAt = now;
+        this.visible = on;
+    }
+
+    /** WebGL could not be had at all. */
+    failed() {
+        this.unsupported = true;
+    }
+
+    /** The WebGL context was lost. */
+    lost() {
+        this.losses++;
+        this.lostThisShow = true;
+    }
+
+    /** The renderer to draw with, given the current one. */
+    want(current, now) {
+        if (this.unsupported || this.losses >= this.maxLosses || this.lostThisShow) return 'dom';
+        if (this.visible) return 'webgl';
+        return current === 'webgl' && now - this.hiddenAt < this.releaseAfter ? 'webgl' : 'dom';
+    }
+
+    /** Ms until want changes by time alone (a hidden frame's release), or null. */
+    wait(current, now) {
+        if (this.visible || current !== 'webgl') return null;
+        return Math.max(0, this.hiddenAt + this.releaseAfter - now);
+    }
+}
+
+/**
+ * A software GL (header comment, Renderer): the renderer names, matched
+ * without case inside the browser's name for its GL, that draw on the CPU.
+ * There, WebGL takes the CPU xterm parses with and is slower than the DOM.
+ */
+export const SOFTWARE_GL = Object.freeze(['swiftshader', 'llvmpipe', 'softpipe', 'software', 'microsoft basic render']);
+
+/**
+ * Whether a GL renderer's name is a software one (SOFTWARE_GL), or tells
+ * nothing: WebKit names every GL "Apple GPU", true on an Apple device
+ * (apple) and a mask anywhere else (WebKitGTK, WPE), where a software GL
+ * is common and cannot be told apart, so taken as one.
+ */
+export function softwareGl(name, apple = true) {
+    if (typeof name !== 'string') return false;
+    const n = name.toLowerCase();
+    if (n.trim() === 'apple gpu' && !apple) return true;
+    return SOFTWARE_GL.some((s) => n.includes(s));
+}
+
+/**
+ * Whether this is an Apple device (macOS, iOS, iPadOS, which says
+ * MacIntel): by the platform where there is one (a user agent may be set
+ * to anything, as Safari's own on Linux), else by the user agent.
+ */
+export function appleDevice(platform, userAgent) {
+    if (platform) return /Mac|iPhone|iPad|iPod/.test(String(platform));
+    return /\b(Macintosh|iPhone|iPad|iPod)\b/.test(String(userAgent || ''));
+}
+
+/**
+ * WebGL that cannot keep up (header comment, Renderer), measured in windows
+ * of `window` ms while WebGL draws and the frame is shown: a window is slow
+ * when at least `backlog` bytes of output wait for xterm and it parsed less
+ * than `parseFloor` bytes a second, or when output came and the time
+ * between animation frames (the median) was over `frameBound` ms. `windows`
+ * slow windows in a row and the frame draws with the DOM for good. From the
+ * step 1a measurements (PR body): software WebGL parsed 0.5 to 1.8 MiB/s
+ * in a flood where the DOM parsed 4.5 (WebKit) to 15 (Chromium), and with
+ * 4 or 7 panes streaming its frames came 300 ms to 1.2 s apart.
+ */
+export const SLOW_GPU = Object.freeze({
+    window: 1000, windows: 3, backlog: 64 * 1024, parseFloor: 2 * 1024 * 1024, frameBound: 100,
+    // The WebGL renderer draws every new glyph (character, colours,
+    // attributes) into its atlas, which grows with the variety of the
+    // output (to 32 pages of up to 16384 px square): cleared every 8 MiB
+    // parsed while WebGL draws, so a flood of new glyphs cannot grow it
+    // without bound (the security review's S3-3). Plain output loses only
+    // its few glyphs, drawn again.
+    atlasEvery: 8 * 1024 * 1024,
+});
+
+export class SlowGpu {
+    constructor(o = SLOW_GPU) {
+        this.o = o;
+        this.run = 0;
+        this.slow = false;
+    }
+
+    /**
+     * One window: ms long, parsed bytes in it, pending (written, not yet
+     * parsed) at its end, arrived bytes in it, frame the median ms between
+     * animation frames in it (null: none asked for). True once WebGL is
+     * too slow here, and from then on.
+     */
+    window({ ms, parsed, pending, arrived, frame }) {
+        if (this.slow) return true;
+        const behind = pending >= this.o.backlog && parsed < (this.o.parseFloor * ms) / 1000;
+        const choppy = arrived > 0 && frame !== null && frame > this.o.frameBound;
+        this.run = behind || choppy ? this.run + 1 : 0;
+        if (this.run >= this.o.windows) this.slow = true;
+        return this.slow;
+    }
+
+    /** A gap (hidden, or the DOM drawing): the run starts again. */
+    reset() {
+        this.run = 0;
+    }
+}
+
+/**
+ * Output credit (header comment, Flow control): the bytes a stream frame
+ * returns to the engine's window, and when. Output (tags 1, 2) counts once
+ * xterm has parsed it (term.write's callback), so a terminal that cannot
+ * keep up stops the engine's pump instead of piling up here; every other
+ * frame counts as it is taken. The whole payload, tag included, as
+ * SwspChannel.onArrived counted it.
+ */
+export function outputCredit(payload) {
+    const b = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
+    return { bytes: b.byteLength, onParse: b.byteLength > 1 && (b[0] === TAG_STDOUT || b[0] === TAG_STDERR) };
+}
+
 function main() {
     if (location.pathname !== '/__bb/term') return;
-    /* global Terminal, FitAddon */
+    /* global Terminal, FitAddon, WebglAddon */
     // Font size (header comment): a pinch's, kept in this origin, else the
     // default for the pointer (refit).
     const FONT_KEY = 'lem.term.font.v1';
@@ -1123,6 +1354,215 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
+    // Synchronized output (DEC mode 2026, header comment) is not honoured:
+    // xterm holds the redraw for up to a second per CSI ? 2026 h, so a
+    // program repeating it would keep a viewer's screen at a redraw a
+    // second. Set alone it is dropped; set with other modes, cleared once
+    // that output is parsed. tmux in between passes it from no pane
+    // anyway (only tmux 3.2's passthrough does).
+    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => params.length > 0 && params.every((p) => p === 2026));
+    term.onWriteParsed(() => {
+        if (term.modes.synchronizedOutputMode) term.write('\x1b[?2026l');
+    });
+    // The renderer (header comment): WebGL while the frame is shown and the
+    // browser gives a context, else the DOM. #terminal's data-renderer says
+    // which draws.
+    const gpu = new RendererChoice();
+    const screenEl = term.element.querySelector('.xterm-screen');
+    let webgl = null;   // { addon, gl } while WebGL draws
+    el.dataset.renderer = 'dom';
+    const dropWebgl = () => {
+        if (webgl === null) return;
+        const { addon, gl } = webgl;
+        webgl = null;
+        el.dataset.renderer = 'dom';
+        try {
+            addon.dispose();   // xterm's DOM renderer again, redrawn
+        } catch (e) {
+            // Disposed already.
+        }
+        // The context back now, not at the next garbage collection: a page
+        // has only so many (about 16 in Chromium).
+        try {
+            gl?.getExtension('WEBGL_lose_context')?.loseContext();
+        } catch (e) {
+            // Lost already.
+        }
+    };
+    // The GL the browser would give (header comment, Renderer), asked once:
+    // 'ok', 'software' (it says so, or it fails with a major performance
+    // caveat), or 'none' (no WebGL2). data-gpu says why the DOM draws.
+    let gpuKind = null;
+    const probeGpu = () => {
+        const ask = (opts) => {
+            try {
+                return document.createElement('canvas').getContext('webgl2', opts);
+            } catch (e) {
+                return null;
+            }
+        };
+        const free = (gl) => {
+            try {
+                gl.getExtension('WEBGL_lose_context')?.loseContext();
+            } catch (e) {
+                // Lost already.
+            }
+        };
+        const gl = ask({ failIfMajorPerformanceCaveat: true });
+        if (gl === null) {
+            const any = ask(undefined);
+            if (any === null) return 'none';
+            free(any);
+            return 'software';
+        }
+        let name = '';
+        try {
+            // The unmasked name where the browser gives it, else RENDERER
+            // (Firefox no longer has the extension; its RENDERER is real).
+            const ext = gl.getExtension('WEBGL_debug_renderer_info');
+            name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+        } catch (e) {
+            // No name: the caveat test above stands.
+        }
+        free(gl);
+        return softwareGl(name, appleDevice(navigator.platform, navigator.userAgent)) ? 'software' : 'ok';
+    };
+    const useWebgl = () => {
+        if (typeof WebglAddon === 'undefined') {
+            gpu.failed();
+            return;
+        }
+        gpuKind = gpuKind ?? probeGpu();
+        if (gpuKind !== 'ok') {
+            gpu.failed();
+            el.dataset.gpu = gpuKind;
+            return;
+        }
+        const had = new Set(screenEl?.querySelectorAll('canvas') ?? []);
+        let addon = null;
+        try {
+            addon = new WebglAddon.WebglAddon();
+            term.loadAddon(addon);
+        } catch (e) {
+            // No WebGL2 here (or none left): the DOM renderer, for good.
+            try {
+                addon?.dispose();
+            } catch (e2) {
+                // Never activated.
+            }
+            gpu.failed();
+            el.dataset.gpu = 'none';
+            return;
+        }
+        let gl = null;
+        for (const c of screenEl?.querySelectorAll('canvas') ?? []) {
+            if (!had.has(c)) gl = gl ?? c.getContext('webgl2');
+        }
+        webgl = { addon, gl };
+        el.dataset.renderer = 'webgl';
+        addon.onContextLoss(() => lost());
+    };
+    // A lost context falls back at once (the addon would wait 3 s for it to
+    // come back, drawing nothing meanwhile). The event does not bubble: this
+    // listener has it on its way down to the canvas.
+    function lost() {
+        if (webgl === null) return;
+        gpu.lost();
+        dropWebgl();
+        pickRenderer();
+    }
+    screenEl?.addEventListener('webglcontextlost', lost, true);
+    let gpuTimer = 0;
+    // Shown: the page is, the frame has a box (a pane the dashboard hides is
+    // display: none, its frame 0 by 0 in Chromium), and the grid is in the
+    // page's viewport (WebKit keeps a hidden frame's own layout at its last
+    // size; an IntersectionObserver, against the top-level viewport, sees it
+    // go). Until the observer has said, shown.
+    let onScreen = null;
+    const shown = () => document.visibilityState === 'visible' && el.clientWidth > 0 && el.clientHeight > 0 && onScreen !== false;
+    function pickRenderer() {
+        clearTimeout(gpuTimer);
+        gpuTimer = 0;
+        const now = performance.now();
+        gpu.shown(shown(), now);
+        const want = gpu.want(webgl !== null ? 'webgl' : 'dom', now);
+        if (want === 'webgl' && webgl === null) useWebgl();
+        else if (want === 'dom' && webgl !== null) dropWebgl();
+        const wait = gpu.wait(webgl !== null ? 'webgl' : 'dom', now);
+        if (wait !== null) gpuTimer = setTimeout(pickRenderer, wait + 1);
+    }
+    document.addEventListener('visibilitychange', pickRenderer);
+    new IntersectionObserver((entries) => {
+        const e = entries[entries.length - 1];
+        if (e === undefined) return;
+        onScreen = e.isIntersecting;
+        pickRenderer();
+    }).observe(el);
+    // A frame hidden with display: none may get no rendering steps, so no
+    // ResizeObserver callback says so; its box, read, does.
+    setInterval(() => {
+        if (gpu.visible !== shown()) pickRenderer();
+    }, 1000);
+    // WebGL that cannot keep up (SlowGpu) gives way to the DOM for the rest
+    // of the page's life: no going back and forth. out counts the output
+    // handed to xterm and parsed (streamData); the animation frames are
+    // timed only while WebGL draws and output came within a window.
+    const slowGpu = new SlowGpu();
+    const out = { written: 0, parsed: 0, at: -Infinity };
+    let frameGaps = [];
+    let framesOn = false;
+    let frameLast = 0;
+    const frameTick = (t) => {
+        if (webgl === null || performance.now() - out.at > SLOW_GPU.window) {
+            framesOn = false;
+            return;
+        }
+        if (frameLast !== 0) frameGaps.push(t - frameLast);
+        frameLast = t;
+        requestAnimationFrame(frameTick);
+    };
+    const outputCame = (n) => {
+        out.written += n;
+        out.at = performance.now();
+        if (framesOn || webgl === null) return;
+        framesOn = true;
+        frameLast = 0;
+        requestAnimationFrame(frameTick);
+    };
+    let slowFrom = null;   // { at, written, parsed }: the window so far
+    let atlasFrom = 0;     // out.parsed at the atlas's last clearing
+    setInterval(() => {
+        const now = performance.now();
+        if (webgl === null || !shown()) {
+            slowGpu.reset();
+            slowFrom = null;
+            frameGaps = [];
+            return;
+        }
+        // The glyph atlas (header comment, Renderer) starts again every
+        // SLOW_GPU.atlasEvery bytes parsed, at most once a window.
+        if (out.parsed - atlasFrom >= SLOW_GPU.atlasEvery) {
+            atlasFrom = out.parsed;
+            term.clearTextureAtlas();
+        }
+        const from = slowFrom;
+        slowFrom = { at: now, written: out.written, parsed: out.parsed };
+        const gaps = frameGaps.sort((a, b) => a - b);
+        frameGaps = [];
+        if (from === null) return;
+        const ms = now - from.at;
+        // Frames asked for and none came in the window: one gap that long.
+        const frame = gaps.length > 0 ? gaps[gaps.length >> 1] : framesOn ? ms : null;
+        const slow = slowGpu.window({
+            ms, parsed: out.parsed - from.parsed, pending: out.written - out.parsed, arrived: out.written - from.written, frame,
+        });
+        if (slow) {
+            gpu.failed();
+            el.dataset.gpu = 'slow';
+            dropWebgl();
+            pickRenderer();
+        }
+    }, SLOW_GPU.window);
     // View mode (header comment): set per connection, before its stream
     // opens (setView). viewSize is the engine's size for the grid, null
     // until its SYN reply.
@@ -1200,7 +1640,7 @@ function main() {
         // A key the system keyboard sends while the bar's ctrl or alt is
         // on: the bar sends it again, modified, as xterm's own key.
         if (keybar.key(e)) return false;
-        const bytes = keyBytes(e);
+        const bytes = keyBytes(e, mac);
         if (bytes !== null) {
             // Sent once, on keydown, as typed input (onData below); the
             // cancelled keydown fires no keypress and puts no newline in
@@ -1553,11 +1993,19 @@ function main() {
             flushTmux();
             return;
         }
+        // xterm's own scrollback, a line a step. (xterm 6's viewport scrolls
+        // a wheel line by its own sensitivity, several rows, so a step is
+        // not a wheel event there.)
+        if (term.modes.mouseTrackingMode === 'none') {
+            term.scrollLines(-steps);
+            return;
+        }
         // xterm's wheel handling, at the finger: a report in the program's
-        // encoding at that cell, or xterm's own scrollback. One line each,
-        // so one report per row.
+        // encoding at that cell, one line each, so one report per row. At
+        // the screen, from which it reaches xterm's listener on its element.
+        const screen = term.element.querySelector('.xterm-screen') ?? term.element;
         for (let i = 0; i < Math.abs(steps); i++) {
-            term.element.dispatchEvent(new WheelEvent('wheel', {
+            screen.dispatchEvent(new WheelEvent('wheel', {
                 deltaY: steps > 0 ? -1 : 1, deltaMode: WheelEvent.DOM_DELTA_LINE,
                 clientX: x, clientY: y, bubbles: true, cancelable: true,
             }));
@@ -2510,7 +2958,11 @@ function main() {
     new ResizeObserver(() => {
         cancelAnimationFrame(pending);
         pending = requestAnimationFrame(refit);
+        // Hidden (0 by 0) or shown again: the renderer may change. Not in
+        // the animation frame, which a hidden frame may not get.
+        pickRenderer();
     }).observe(el);
+    pickRenderer();
     document.fonts?.ready.then(() => {
         autoWidth = -1;   // the cell may have changed: measure again
         refit();
@@ -2561,8 +3013,18 @@ function main() {
     // sizeHold, which may hold it behind a tag 7 for a while).
     const streamData = (f) => {
         const view = new Uint8Array(f.payload);
+        const credit = outputCredit(view);
+        const swsp = stream.swsp;
+        if (!credit.onParse) swsp.onConsumed(f.streamId, credit.bytes);
         if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
-            term.write(view.subarray(1));
+            // Granted back once parsed (a stream ended meanwhile has no
+            // credit left to grant: onConsumed ignores it).
+            const n = view.byteLength - 1;
+            outputCame(n);
+            term.write(view.subarray(1), () => {
+                out.parsed += n;
+                swsp.onConsumed(f.streamId, credit.bytes);
+            });
             if (scrollWait !== 0) scrollAnswered();
             if (hist !== null) newOutput();
         }
@@ -2696,7 +3158,9 @@ function main() {
             },
             onStreamFrame(f) {
                 if (stream === null || f.streamId !== stream.id) return;
-                stream.swsp.onArrived(f, true);
+                // Counted now, granted back as taken (outputCredit): output
+                // once xterm has parsed it (streamData), the rest at once.
+                stream.swsp.onArrived(f, false);
                 if (f.flags & FLAG_SYN) {
                     stream.opened = true;
                     canScroll = viewMode ? false : touchScroll(synScroll(f.payload), byVersion);

@@ -56,7 +56,8 @@ func serving(t *testing.T) *cptest.Harness {
 		"term.js":                         "// terminal",
 		"keybar.js":                       "// key bar",
 		"clear.js":                        "// clear",
-		"vendor/xterm-5.5.0/lib/xterm.js": "// xterm",
+		"vendor/xterm-6.0.0/lib/xterm.js": "// xterm",
+		"vendor/addon-webgl-0.19.0/lib/addon-webgl.js": "// webgl",
 		"connection.js":                   "// connection",
 		"lem-frame.js":                    "// frame",
 		"runtime-common.js":               "// common",
@@ -268,11 +269,12 @@ func TestLabelHostRules(t *testing.T) {
 	for _, f := range []string{"ws-shim.js", "device-shim.js", "runtime-common.js", "clear.js"} {
 		refused("app runtime on a terminal host: "+f, get(t, h, term, "/__bitbang__/"+f, nil))
 	}
-	refused("xterm on an app host", get(t, h, app, "/__bitbang__/vendor/xterm-5.5.0/lib/xterm.js", nil))
+	refused("xterm on an app host", get(t, h, app, "/__bitbang__/vendor/xterm-6.0.0/lib/xterm.js", nil))
+	refused("xterm's WebGL addon on an app host", get(t, h, app, "/__bitbang__/vendor/addon-webgl-0.19.0/lib/addon-webgl.js", nil))
 	refused("a runtime file on no role's list", get(t, h, app, "/__bitbang__/sw.js", nil))
 	refused("another runtime file as a worker", get(t, h, app, "/__bitbang__/connection.js", http.Header{"Service-Worker": {"script"}}))
 	for host, files := range map[string][]string{
-		term: {"term.js", "keybar.js", "connection.js", "lem-frame.js", "vendor/xterm-5.5.0/lib/xterm.js"},
+		term: {"term.js", "keybar.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js"},
 		app:  {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},
 	} {
 		for _, f := range files {

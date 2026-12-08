@@ -27,6 +27,7 @@ import {
     FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, insertAsPaste, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, touchScroll, wordAt,
+    GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -44,8 +45,13 @@ test('[secure] cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1, bid
     assert.equal(cleanCopy('héllo 中文 \u00a0 \u2060'), 'héllo 中文 \u00a0 \u2060');
 });
 
-test('cleanPaste removes ESC and the 8-bit CSI, and nothing else', () => {
+test('[secure] cleanPaste removes ESC and every C1 control, and nothing else', () => {
     assert.equal(cleanPaste('a\x1b[201~b\x9bc\r\n\x07'), 'a[201~bc\r\n\x07');
+    let c1 = '';
+    for (let c = 0x80; c <= 0x9f; c++) c1 += String.fromCharCode(c);
+    assert.equal(cleanPaste(`x${c1}y`), 'xy');
+    // The neighbours stay: DEL, NBSP, Latin-1, wide text.
+    assert.equal(cleanPaste('\x7f\xa0é中\t'), '\x7f\xa0é中\t');
 });
 
 test('Ctrl+V pastes off a Mac; on a Mac it stays ^V', () => {
@@ -164,6 +170,24 @@ test('Shift+Enter is ESC CR; every other Enter, and a composition, is left to xt
     assert.equal(keyBytes({ ...key(13, { shiftKey: true }), isComposing: true }), null);
     assert.equal(keyBytes(key(229, { shiftKey: true })), null);
     assert.equal(keyBytes(key(86, { shiftKey: true })), null);
+});
+
+test('Alt with an arrow moves by word, as under xterm 5.5.0; with another modifier, or composing, it is xterm\'s', () => {
+    // Off a Mac: Ctrl's encodings.
+    assert.equal(keyBytes(key(37, { altKey: true })), '\x1b[1;5D');
+    assert.equal(keyBytes(key(39, { altKey: true })), '\x1b[1;5C');
+    assert.equal(keyBytes(key(38, { altKey: true })), '\x1b[1;5A');
+    assert.equal(keyBytes(key(40, { altKey: true })), '\x1b[1;5B');
+    // On a Mac: readline's word moves; Option+Up and Down are xterm's.
+    assert.equal(keyBytes(key(37, { altKey: true }), true), '\x1bb');
+    assert.equal(keyBytes(key(39, { altKey: true }), true), '\x1bf');
+    assert.equal(keyBytes(key(38, { altKey: true }), true), null);
+    assert.equal(keyBytes(key(40, { altKey: true }), true), null);
+    for (const mods of [{}, { altKey: true, ctrlKey: true }, { altKey: true, shiftKey: true }, { altKey: true, metaKey: true }]) {
+        for (const code of [37, 38, 39, 40]) assert.equal(keyBytes(key(code, mods)), null, `${code} ${JSON.stringify(mods)}`);
+    }
+    assert.equal(keyBytes({ ...key(37, { altKey: true }), isComposing: true }), null);
+    assert.equal(keyBytes(key(66, { altKey: true })), null);
 });
 
 test('the context menu is the program\'s only while it tracks the mouse, and never with Shift', () => {
@@ -426,4 +450,145 @@ test('[secure] askAnswered: an allow answers the ask only within offerFor; later
     const ask = { allow: false, off: false };
     assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + PROGRAM_COPY.offerFor + 1)), ask);
     assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + 10)), { allow: true, off: false });
+});
+
+test('the renderer: WebGL while shown and a few seconds hidden, then the DOM until shown again', () => {
+    const c = new RendererChoice({ releaseAfter: 5000, maxLosses: 3 });
+    c.shown(true, 0);
+    assert.equal(c.want('dom', 0), 'webgl');
+    assert.equal(c.wait('webgl', 0), null);
+    // Hidden: kept for releaseAfter, then given back.
+    c.shown(false, 1000);
+    assert.equal(c.want('webgl', 3000), 'webgl');
+    assert.equal(c.wait('webgl', 3000), 3000);
+    assert.equal(c.want('webgl', 6000), 'dom');
+    assert.equal(c.wait('dom', 6000), null);
+    // A hidden frame never asks for a context.
+    assert.equal(c.want('dom', 1500), 'dom');
+    // Shown again: asked for again.
+    c.shown(true, 7000);
+    assert.equal(c.want('dom', 7000), 'webgl');
+    // A frame that starts hidden asks only once shown.
+    const h = new RendererChoice();
+    h.shown(false, 0);
+    assert.equal(h.want('dom', 0), 'dom');
+    h.shown(true, 10);
+    assert.equal(h.want('dom', 10), 'webgl');
+});
+
+test('the renderer: a lost context falls back to the DOM until hidden and shown, and for good after maxLosses', () => {
+    const c = new RendererChoice({ releaseAfter: 5000, maxLosses: 3 });
+    c.shown(true, 0);
+    c.lost();
+    assert.equal(c.want('dom', 1), 'dom', "asked again at once, it would take another frame's context");
+    c.shown(true, 2);
+    assert.equal(c.want('dom', 2), 'dom', 'still shown: still the DOM');
+    c.shown(false, 3);
+    c.shown(true, 4);
+    assert.equal(c.want('dom', 4), 'webgl');
+    c.lost();
+    c.shown(false, 5);
+    c.shown(true, 6);
+    assert.equal(c.want('dom', 6), 'webgl');
+    c.lost();
+    c.shown(false, 7);
+    c.shown(true, 8);
+    assert.equal(c.want('dom', 8), 'dom', 'three losses: the DOM for good');
+    // No WebGL2: the DOM for good.
+    const f = new RendererChoice();
+    f.shown(true, 0);
+    f.failed();
+    assert.equal(f.want('dom', 0), 'dom');
+    f.shown(false, 1);
+    f.shown(true, 2);
+    assert.equal(f.want('dom', 2), 'dom');
+    assert.ok(GPU.releaseAfter >= 1000 && GPU.maxLosses >= 1);
+});
+
+test('a software GL is known by its name: SwiftShader, llvmpipe, softpipe, "Software", Microsoft Basic Render; real GPUs are not', () => {
+    const software = [
+        'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
+        'Google SwiftShader',
+        'llvmpipe (LLVM 15.0.6, 256 bits)',
+        'Mesa/X.org, llvmpipe (LLVM 17.0.6, 256 bits)',
+        'softpipe',
+        'Software Rasterizer',
+        'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)',
+        'Microsoft Basic Render Driver',
+    ];
+    const hardware = [
+        'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)',
+        'Apple GPU',
+        'ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)',
+        'NVIDIA GeForce RTX 3080/PCIe/SSE2',
+        'AMD Radeon Pro 5500M OpenGL Engine',
+        'Adreno (TM) 650',
+        'Mali-G78',
+        'Mozilla',
+        '',
+    ];
+    for (const n of software) assert.equal(softwareGl(n), true, n);
+    for (const n of hardware) assert.equal(softwareGl(n), false, n);
+    assert.equal(softwareGl(null), false);
+    assert.equal(softwareGl(undefined), false);
+    // WebKit's "Apple GPU": a GPU on an Apple device, a mask elsewhere.
+    assert.equal(softwareGl('Apple GPU', true), false);
+    assert.equal(softwareGl('Apple GPU', false), true);
+    assert.equal(softwareGl('ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)', false), false);
+    assert.equal(appleDevice('MacIntel', ''), true);
+    assert.equal(appleDevice('iPhone', ''), true);
+    assert.equal(appleDevice('', 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15'), true);
+    assert.equal(appleDevice('Linux x86_64', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'), false);
+    assert.equal(appleDevice('Win32', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), false);
+    // Safari's user agent on Linux (WebKitGTK, a harness): the platform says.
+    assert.equal(appleDevice('Linux x86_64', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'), false);
+    // The list is the one place: lower case, matched inside the name.
+    for (const s of SOFTWARE_GL) assert.equal(s, s.toLowerCase());
+    assert.ok(Object.isFrozen(SOFTWARE_GL));
+});
+
+test('slow WebGL: output waiting and parsed under the floor, or frames too far apart, for some windows in a row; then for good', () => {
+    const w = (o) => ({ ms: 1000, parsed: 8 << 20, pending: 0, arrived: 8 << 20, frame: 16, ...o });
+    const behind = w({ parsed: 512 << 10, pending: 900 << 10 });
+    const choppy = w({ frame: 600 });
+    // Keeping up: never.
+    const ok = new SlowGpu();
+    for (let i = 0; i < 20; i++) assert.equal(ok.window(w({})), false);
+    // Slow output that xterm keeps up with (nothing waiting): not behind.
+    for (let i = 0; i < 20; i++) assert.equal(ok.window(w({ parsed: 1000, pending: 0, arrived: 1000 })), false);
+    // A quiet terminal whose frames are slow (nothing arriving): not choppy.
+    for (let i = 0; i < 20; i++) assert.equal(ok.window(w({ parsed: 0, arrived: 0, frame: 900 })), false);
+    // Behind for windows - 1 windows, then caught up: the run starts again.
+    const s = new SlowGpu();
+    for (let i = 0; i < SLOW_GPU.windows - 1; i++) assert.equal(s.window(behind), false);
+    assert.equal(s.window(w({})), false);
+    for (let i = 0; i < SLOW_GPU.windows - 1; i++) assert.equal(s.window(choppy), false);
+    // A gap (hidden) breaks the run too.
+    s.reset();
+    for (let i = 0; i < SLOW_GPU.windows - 1; i++) assert.equal(s.window(i % 2 ? behind : choppy), false);
+    assert.equal(s.window(behind), true);
+    // For good: fine windows, a reset, change nothing.
+    s.reset();
+    assert.equal(s.window(w({})), true);
+    // The floor scales with the window's length.
+    const t = new SlowGpu();
+    for (let i = 0; i < SLOW_GPU.windows; i++) t.window(w({ ms: 500, parsed: SLOW_GPU.parseFloor / 2 + 1, pending: 900 << 10 }));
+    assert.equal(t.slow, false);
+    // From the measurements: software WebGL fell to 0.5-1.8 MiB/s parsed
+    // and 300 ms+ frames; the DOM parsed 4.5 MiB/s or more.
+    assert.ok(SLOW_GPU.parseFloor >= 1.8 * 2 ** 20 && SLOW_GPU.parseFloor < 4.5 * 2 ** 20);
+    assert.ok(SLOW_GPU.frameBound >= 50 && SLOW_GPU.frameBound < 300);
+    assert.ok(SLOW_GPU.windows * SLOW_GPU.window >= 2000);
+    // The atlas: cleared often enough to bound it, seldom enough to cost nothing.
+    assert.ok(SLOW_GPU.atlasEvery >= 1 << 20 && SLOW_GPU.atlasEvery <= 64 << 20);
+});
+
+test('output credit: output is granted back as xterm parses it, the rest as it is taken, the tag counted', () => {
+    assert.deepEqual(outputCredit(Uint8Array.of(1, 0x61, 0x62)), { bytes: 3, onParse: true });
+    assert.deepEqual(outputCredit(Uint8Array.of(2, 0x61).buffer), { bytes: 2, onParse: true });
+    // A tag alone, a history answer, a size, an empty FIN: at once.
+    assert.deepEqual(outputCredit(Uint8Array.of(1)), { bytes: 1, onParse: false });
+    assert.deepEqual(outputCredit(Uint8Array.of(6, 0, 0)), { bytes: 3, onParse: false });
+    assert.deepEqual(outputCredit(Uint8Array.of(7, 80, 0, 24, 0)), { bytes: 5, onParse: false });
+    assert.deepEqual(outputCredit(new Uint8Array(0)), { bytes: 0, onParse: false });
 });

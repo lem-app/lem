@@ -92,31 +92,44 @@ export async function focusTerm(page: Page, r: Res): Promise<void> {
   await sleep(200);
 }
 
+// Read through the terminal hook (../lib/term-hook.ts, which the test adds
+// to the context before the frames load): xterm's WebGL renderer keeps no
+// rows in the DOM. `dom` is now xterm's render event that first shows one
+// more x on the screen (either renderer), `next` the animation frame after.
 const ECHO_PROBE = `(() => {
+  const T = window.__lemT;
+  if (!T || !T.term) return false;
   if (window.__echo) { window.__echo.dom.length = 0; window.__echo.next.length = 0; return true; }
-  const rows = document.querySelector('.xterm-rows');
-  if (!rows) return false;
-  const count = () => { const m = rows.textContent.match(/x/g); return m ? m.length : 0; };
+  const term = T.term;
+  const count = () => {
+    const b = term.buffer.active;
+    let n = 0;
+    for (let i = 0; i < term.rows; i++) {
+      const m = (b.getLine(b.viewportY + i)?.translateToString(true) ?? '').match(/x/g);
+      n += m ? m.length : 0;
+    }
+    return n;
+  };
   const E = window.__echo = { dom: [], next: [], pending: null };
   addEventListener('keydown', (e) => { if (e.key === 'x' && e.isTrusted) E.pending = { t0: e.timeStamp, before: count() }; }, true);
-  new MutationObserver(() => {
+  term.onRender(() => {
     const p = E.pending;
     if (p && count() > p.before) {
       E.pending = null;
       E.dom.push(performance.now() - p.t0);
       requestAnimationFrame(() => E.next.push(performance.now() - p.t0));
     }
-  }).observe(rows, { subtree: true, childList: true, characterData: true });
+  });
   return true;
 })()`;
 
 /** Keystroke-to-echo in a focused terminal: the key's own timestamp
- * (event.timeStamp, when the input event was made) to the echoed
- * character in xterm's DOM (`dom`), and to the start of the next frame
+ * (event.timeStamp, when the input event was made) to xterm's render that
+ * shows the echoed character (`dom`), and to the start of the next frame
  * after it, by which it has been painted (`next`). n keys, 40 to 90 ms
  * apart, Enter every 40. */
 export async function echo(page: Page, f: Frame, n: number): Promise<{ dom: number[]; next: number[]; missed: number }> {
-  if (!(await f.evaluate(ECHO_PROBE))) throw new Error('no xterm rows');
+  if (!(await f.evaluate(ECHO_PROBE))) throw new Error('no terminal hook: hookContext before the page loads');
   let missed = 0;
   for (let i = 0; i < n; i++) {
     await page.keyboard.press('x');

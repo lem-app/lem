@@ -27,6 +27,7 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { test as base, expect } from './fixtures.ts';
 import { me, signIn, type Person } from './lem.ts';
+import { hookContext } from './term-hook.ts';
 
 export interface People {
   owner: Page;
@@ -42,6 +43,7 @@ export const test = base.extend<{ people: People }>({
     const person = async (who: Person): Promise<{ page: Page; id: string }> => {
       const context = await browser.newContext();
       contexts.push(context);
+      await hookContext(context);
       const page = await context.newPage();
       await signIn(page, who);
       return { page, id: (await me(page)).user.id };

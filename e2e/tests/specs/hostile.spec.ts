@@ -444,7 +444,7 @@ test('[secure] program copy: a plain OSC 52 inside the real tmux reaches the cli
   // The query, raw so a reply is read as it comes; whatever came back within
   // 2 s, as base64, between the brackets.
   await typeIn(page, f, `stty raw -echo; printf '\\033]52;c;?\\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\\n'); stty sane; echo "q[$r]-$((1+1))"\r`, /q\[[A-Za-z0-9+/=]*\]-2/);
-  expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.xterm-rows').innerText())?.[1], `${SECURE} an OSC 52 query was answered`).toBe('');
+  expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.lem-test-rows').innerText())?.[1], `${SECURE} an OSC 52 query was answered`).toBe('');
   await expect(ask, `${SECURE} a query was taken for a copy`).toBeHidden();
   // A plain set: it reaches the frame (the dashboard asks), and nothing is
   // written while the machine is not allowed.

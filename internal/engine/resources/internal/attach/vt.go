@@ -21,8 +21,8 @@ package attach
 // into the output only there (Stream.Copy), so it never lands inside
 // something tmux wrote.
 //
-// It is a port of the frame's parser, xterm.js 5.5.0 (vendored at
-// internal/control/web/vendor/xterm-5.5.0): its UTF-8 decoder
+// It is a port of the frame's parser, xterm.js 6.0.0 (vendored at
+// internal/control/web/vendor/xterm-6.0.0): its UTF-8 decoder
 // (Utf8ToUtf32: a broken sequence is dropped and the byte that broke it
 // read afresh; overlong forms, surrogates, U+FEFF and code points past
 // U+10FFFF are dropped; stray continuation bytes and 0xf8-0xff too) and its

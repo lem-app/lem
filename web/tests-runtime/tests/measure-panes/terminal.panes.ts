@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The real terminal frame (term.js, xterm 5.5) with the fake host:
+// The real terminal frame (term.js, xterm 6) with the fake host:
 //   M-6  resize messages that reach the engine while a divider between two
 //        terminals is dragged and applied live, against applied once on
 //        release;

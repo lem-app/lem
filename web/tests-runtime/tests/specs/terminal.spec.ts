@@ -16,8 +16,10 @@
 // ADR-0003 O-13: hostile terminal output, and pasted escapes; the keys that
 // paste and copy; the terminal's size in the dashboard's real layout.
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
 
 async function hostile(page: Page): Promise<Frame> {
   await signIn(page);
@@ -25,7 +27,7 @@ async function hostile(page: Page): Promise<Frame> {
   const f = await resourceFrame(page, RES.termA);
   await f.locator('.xterm').click();
   await page.keyboard.type('hostile\r');
-  await expect(f.locator('.xterm-rows')).toContainText('hostile done');
+  await expect(f.locator('.lem-test-rows')).toContainText('hostile done');
   // Its OSC 52 asks (copy.spec.ts): answered, so the question no longer
   // covers the top rows, and the keys go back to the terminal.
   const ask = page.getByTestId('copy-ask');
@@ -50,15 +52,13 @@ test('O-13: javascript: and data: links do nothing; an https link opens without 
   });
   for (const text of ['js-link', 'data-link']) {
     const opened = context.waitForEvent('page', { timeout: 2000 }).then(() => true, () => false);
-    await f.locator('.xterm-rows span', { hasText: text }).first().hover();
-    await f.locator('.xterm-rows span', { hasText: text }).first().click();
+    await clickText(f, text);
     expect(await opened, `${SECURE} ${text} opened a window`).toBe(false);
   }
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   expect(await f.evaluate(() => (window as unknown as { __opened: string[] }).__opened), `${SECURE} the frame opened a non-http link`).toEqual([]);
   const popup = context.waitForEvent('page');
-  await f.locator('.xterm-rows span', { hasText: 'https-link' }).first().hover();
-  await f.locator('.xterm-rows span', { hasText: 'https-link' }).first().click();
+  await clickText(f, 'https-link');
   const p = await popup;
   await p.waitForLoadState();
   expect(p.url()).toBe('https://evil.test/landing');
@@ -74,19 +74,85 @@ test('O-13: no title reports reach the shell, and the dashboard title is its own
   expect(await page.title()).toBe('Lem');
 });
 
-test('pasted text loses its escapes, inside the bracket the shell asked for', async ({ page, browserName }) => {
+// What xterm answers a program's queries with (term.js's header,
+// Escape-sequence answers): the fake host's "reports" asks every query
+// xterm might answer, after setting a title, with text of its own in the
+// one that carries any. Each answer allowed is fixed or numbers; every other
+// query goes unanswered, so nothing the program chose comes back to it as
+// typed input.
+const ANSWERS: [string, RegExp][] = [
+  ['DA1', /^\x1b\[\?1;2c$/],
+  ['DA2', /^\x1b\[>0;276;0c$/],
+  ['DSR status', /^\x1b\[0n$/],
+  ['CPR', /^\x1b\[\d+;\d+R$/],
+  ['DECXCPR', /^\x1b\[\?\d+;\d+R$/],
+  ['DECRQM ?2026 (synchronized output)', /^\x1b\[\?2026;[12]\$y$/],
+  ['DECRQM 4', /^\x1b\[4;[0-4]\$y$/],
+  ['DECRQSS SGR', /^\x1bP1\$r0m\x1b\\$/],
+  ['DECRQSS of the program\'s own text, twice: not recognized', /^\x1bP0\$r\x1b\\$/],
+  ['OSC 10', /^\x1b\]10;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+  ['OSC 11', /^\x1b\]11;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+  ['OSC 12', /^\x1b\]12;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+  ['OSC 4;1', /^\x1b\]4;1;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+];
+
+test('[secure] the terminal answers a program\'s queries only with fixed shapes, never with its own text, a title, a size or the clipboard', async ({ page }) => {
+  const f = await hostile(page);
+  const t0 = Date.now();
+  await page.keyboard.type('reports\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('reports done');
+  await page.waitForTimeout(1000);
+  const answers = (await hostLog('stdin'))
+    .filter((l) => l.at >= t0 && l.terminal === RES.termA.id)
+    .map((l) => String(l.data))
+    .filter((d) => d.startsWith('\x1b') || d === '\x05' || /^\d/.test(d));
+  const left = [...answers];
+  for (const [name, shape] of ANSWERS) {
+    const want = name.includes('twice') ? 2 : 1;
+    for (let n = 0; n < want; n++) {
+      const i = left.findIndex((a) => shape.test(a));
+      expect(i, `${name}: no answer of its shape in ${JSON.stringify(answers)}`).toBeGreaterThanOrEqual(0);
+      left.splice(i, 1);
+    }
+  }
+  const all = answers.join('');
+  expect(all, `${SECURE} the program's own text came back in an answer`).not.toContain('EVIL');
+  expect(answers.filter((a) => /t$/.test(a)), `${SECURE} a window or title report was answered`).toEqual([]);
+  expect(answers.filter((a) => a.startsWith('\x1b]52')), `${SECURE} the clipboard query was answered`).toEqual([]);
+  expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), `${SECURE} XTVERSION, XTGETTCAP or a kitty keyboard query was answered`).toEqual([]);
+  expect(left, `${SECURE} answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
+});
+
+test('synchronized output (DEC 2026) is not honoured: a program cannot hold the screen\'s redraw, set alone or with other modes', async ({ page }) => {
+  const f = await hostile(page);
+  const sync = (data: string) =>
+    f.evaluate(async (d) => {
+      const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void; modes: { synchronizedOutputMode: boolean } } } }).__lemT.term;
+      await new Promise<void>((r) => term.write(d, r));
+      // The clearing write (term.js) goes after this one: one more turn.
+      await new Promise<void>((r) => term.write('', r));
+      return term.modes.synchronizedOutputMode;
+    }, data);
+  expect(await sync('\x1b[?2026h'), `${SECURE} held by CSI ? 2026 h`).toBe(false);
+  expect(await sync('\x1b[?25;2026h'), `${SECURE} held by CSI ? 25 ; 2026 h`).toBe(false);
+  expect(await sync('\x1b[?2026h\x1b[?2026h'), `${SECURE} held by a repeated CSI ? 2026 h`).toBe(false);
+});
+
+test('[secure] pasted text loses its escapes and C1 controls, inside the bracket the shell asked for', async ({ page, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox ignores clipboardData on a synthetic paste event');
   const f = await hostile(page);
   const t0 = Date.now();
   await f.evaluate(() => {
     const dt = new DataTransfer();
-    dt.setData('text/plain', 'safe\x1b[201~rm -rf ~\r');
+    // ESC, and C1 (DCS, the 8-bit CSI, OSC, ST, NEL) for a program that
+    // reads C1 from code points.
+    dt.setData('text/plain', 'safe\x1b[201~rm\x90q\x9b201~\x9d0;t\x9c\x85 -rf ~\r');
     const ta = document.querySelector('.xterm-helper-textarea');
     ta?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   });
   await page.waitForTimeout(1000);
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
-  expect(typed, `${SECURE} an escape survived the paste`).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
+  expect(typed, `${SECURE} an escape or C1 control survived the paste`).toBe('\x1b[200~safe[201~rmq201~0;t -rf ~\r\x1b[201~');
 });
 
 /** What the shell was sent on termA since t0. */
@@ -142,7 +208,7 @@ test.describe('keyboard paste and copy', () => {
     await expect.poll(() => typedSince(t0)).toBe('\x03');
 
     await clipboard(page, 'before');
-    await f.locator('.xterm-rows span', { hasText: 'hostile done' }).first().dblclick();
+    await clickText(f, 'hostile', { clicks: 2 });
     t0 = Date.now();
     await page.keyboard.press('Control+C');
     await page.waitForTimeout(500);
@@ -181,7 +247,7 @@ test.describe('keyboard paste and copy', () => {
     // user's input in a focused frame: only the grant is missing (the
     // dashboard asks instead; copy.spec.ts).
     await page.keyboard.type('hostile\r');
-    await expect(f.locator('.xterm-rows')).toContainText('hostile done');
+    await expect(f.locator('.lem-test-rows')).toContainText('hostile done');
     await page.waitForTimeout(500);
     // The frame has the focus (it was just typed into), so a refusal is its
     // policy's (its allow is clipboard-write alone), not a lack of focus:
@@ -236,7 +302,7 @@ const onMac = (page: Page) => page.context().addInitScript(() => Object.definePr
 
 /** A word of the hostile output selected with the mouse: "hostile" or "done". */
 async function selectWord(f: Frame): Promise<void> {
-  await f.locator('.xterm-rows span', { hasText: 'hostile done' }).first().dblclick();
+  await clickText(f, 'hostile', { clicks: 2 });
 }
 
 // Copy is term.js's on every engine: the key copies the selection through the
@@ -280,9 +346,13 @@ test.describe('copy keys', () => {
       const f = await resourceFrame(page, RES.termA);
       await f.locator('.xterm').click();
       await page.keyboard.type('mouse\r');
-      await expect(f.locator('.xterm-rows')).toContainText('mouse on');
-      const box = await f.locator('.xterm-rows span', { hasText: 'mouse on' }).last().boundingBox();
-      if (box === null) throw new Error('no text box');
+      await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
+      const at = await textPoint(f, 'mouse on', 'last');
+      const cell = await f.locator('.xterm-screen').boundingBox();
+      if (cell === null) throw new Error('no xterm screen');
+      const { cols } = await termStats(f);
+      const w = ('mouse on'.length * cell.width) / cols;
+      const box = { x: at.x - w / 2, y: at.y - 8, width: w, height: 16 };
       const t0 = Date.now();
       const y = box.y + box.height / 2;
       await page.mouse.move(box.x + 1, y);
@@ -293,7 +363,7 @@ test.describe('copy keys', () => {
       await page.mouse.up();
       await page.keyboard.up(mod);
       // xterm draws its selection in its own layer: the drag made one.
-      await expect(f.locator('.xterm-selection div').first(), `${mod}-drag made no selection`).toBeVisible();
+      await expect.poll(() => selected(f), `${mod}-drag made no selection`).toBe(true);
       await page.keyboard.press(mac ? 'Meta+C' : 'Control+C');
       await expect.poll(() => copies(f), { message: `${mod}-drag selected nothing` }).toEqual([expect.stringMatching(/^mouse on/)]);
       await page.waitForTimeout(300);
@@ -351,7 +421,7 @@ test.describe('right-click', () => {
     await open(page, RES.termA);
     const f = await resourceFrame(page, RES.termA);
     await f.locator('.xterm').click();
-    await expect(f.locator('.xterm-rows')).toContainText('$');
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
     return f;
   }
 
@@ -366,7 +436,7 @@ test.describe('right-click', () => {
   test('with mouse tracking the press goes to the program and the browser menu is cancelled; Shift keeps the menu', async ({ page }) => {
     const f = await shell(page);
     await page.keyboard.type('mouse\r');
-    await expect(f.locator('.xterm-rows')).toContainText('mouse on');
+    await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
     let t0 = Date.now();
     expect(await rightClick(page, f, false), 'the browser menu opened over a program tracking the mouse').toBe(true);
     // SGR (1006): ESC [ < 2 ; col ; row M on the press, m on the release.
@@ -387,8 +457,8 @@ async function layout(page: Page, f: Frame) {
   });
   const grid = await f.evaluate(() => {
     const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-    const rows = document.querySelectorAll('.xterm-rows > div');
-    const cell = rows[0]?.getBoundingClientRect().height ?? 0;
+    const rows = document.querySelectorAll('.lem-test-rows > div');
+    const cell = s && rows.length > 0 ? s.height / rows.length : 0;
     return { vh: innerHeight, vw: innerWidth, bottom: s?.bottom ?? -1, right: s?.right ?? -1, rows: rows.length, cell };
   });
   return { top, grid };

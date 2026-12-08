@@ -118,41 +118,30 @@ export class Finger {
   }
 }
 
-/** The grid as the frame lays it out: the screen's box, rows, and the font size. */
+/** The grid as the frame lays it out: the screen's box, rows, and the font size (xterm's, by the terminal hook: lib/term-hook.ts). */
 export async function grid(f: Frame) {
   return f.evaluate(() => {
     const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-    const rows = document.querySelectorAll('.xterm-rows > div').length;
-    const rowsEl = document.querySelector('.xterm-rows');
-    const font = rowsEl ? parseFloat(getComputedStyle(rowsEl).fontSize) : 0;
+    const term = (window as unknown as { __lemT?: { term: { rows: number; options: { fontSize?: number } } | null } }).__lemT?.term ?? null;
+    const rows = term?.rows ?? 0;
+    const font = term?.options.fontSize ?? 0;
     return { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0, rows, font, vw: innerWidth };
   });
 }
 
-/** The middle of the character `at` into the last row showing `text`, in frame coordinates. */
+/** The middle of the character `at` into the last row showing `text`, in frame coordinates: its cell, by xterm's buffer and the screen's box (either renderer). */
 export async function cellOf(f: Frame, text: string, at = 0): Promise<Pt> {
   const p = await f.evaluate(
     ({ t, at }) => {
-      const rows = [...document.querySelectorAll('.xterm-rows > div')];
-      for (let i = rows.length - 1; i >= 0; i--) {
-        const row = rows[i];
-        const c = (row?.textContent ?? '').indexOf(t);
-        if (row === undefined || c < 0) continue;
-        // The rendered character itself (a row's text stops at its last
-        // non-blank cell, so its length is not the width).
-        let n = c + at;
-        const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-        for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
-          const len = node.textContent?.length ?? 0;
-          if (n < len) {
-            const r = document.createRange();
-            r.setStart(node, n);
-            r.setEnd(node, n + 1);
-            const b = r.getBoundingClientRect();
-            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-          }
-          n -= len;
-        }
+      type Line = { translateToString(trim: boolean): string };
+      const term = (window as unknown as { __lemT?: { term: { cols: number; rows: number; buffer: { active: { viewportY: number; getLine(y: number): Line | undefined } } } | null } }).__lemT?.term ?? null;
+      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+      if (term === null || s === undefined) return null;
+      const b = term.buffer.active;
+      for (let i = term.rows - 1; i >= 0; i--) {
+        const c = (b.getLine(b.viewportY + i)?.translateToString(false) ?? '').indexOf(t);
+        if (c < 0) continue;
+        return { x: s.left + ((c + at + 0.5) * s.width) / term.cols, y: s.top + ((i + 0.5) * s.height) / term.rows };
       }
       return null;
     },

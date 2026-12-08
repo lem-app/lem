@@ -1577,5 +1577,108 @@
         "replace": "\"Someone\" : plain(e2.name);"
       }
     ]
+  },
+  "term-credit-on-parse": {
+    "control": "terminal stage 1a, flow control: output credit is granted back as xterm parses it (term.write's callback), so a flood holds at most a window in the tab: granted on arrival instead",
+    "spec": "a flood: xterm never holds more than the window unparsed",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "stream.swsp.onArrived(f, false);",
+        "replace": "stream.swsp.onArrived(f, true);"
+      }
+    ]
+  },
+  "term-reports-window": {
+    "control": "ADR-0003 §9.1, escape-sequence answers: windowOptions all false, so no window or title report is answered: a size report allowed",
+    "spec": "the terminal answers a program's queries only with fixed shapes",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "getWinSizeChars: false,",
+        "replace": "getWinSizeChars: true,"
+      }
+    ]
+  },
+  "term-webgl-loss-fallback": {
+    "control": "terminal stage 1a, renderer: a lost WebGL context falls back to the DOM at once (xterm's addon alone draws nothing for 3 s): the capture listener removed",
+    "spec": "a lost WebGL context falls back to the DOM at once",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "screenEl?.addEventListener('webglcontextlost', lost, true);",
+        "replace": ""
+      }
+    ]
+  },
+  "term-webgl-hidden-release": {
+    "control": "terminal stage 1a, renderer: a frame hidden past GPU.releaseAfter gives its WebGL context back: kept instead",
+    "spec": "a hidden terminal gives its WebGL context back",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "else if (want === 'dom' && webgl !== null) dropWebgl();",
+        "replace": "else if (want === 'dom' && webgl !== null && false) dropWebgl();"
+      }
+    ]
+  },
+  "term-software-gl": {
+    "control": "terminal stage 1a, renderer: a software GL (failIfMajorPerformanceCaveat refused, or a SOFTWARE_GL name) draws with the DOM: the probe's answer ignored",
+    "spec": "draws with the DOM, for good, as no GPU does",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "gpuKind = gpuKind ?? probeGpu();",
+        "replace": "gpuKind = 'ok';"
+      }
+    ]
+  },
+  "term-slow-gpu": {
+    "control": "terminal stage 1a, renderer: WebGL that falls behind (SlowGpu) gives way to the DOM for good: the verdict ignored",
+    "spec": "WebGL that falls behind a flood gives way to the DOM",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (slow) {\n            gpu.failed();",
+        "replace": "        if (slow && false) {\n            gpu.failed();"
+      }
+    ]
+  },
+  "term-paste-c1": {
+    "control": "terminal stage 1a (review S3-1): pasted text loses every C1 control (U+0080 to U+009F), not only the 8-bit CSI: the old rule back",
+    "spec": "pasted text loses its escapes and C1 controls",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return String(text).replace(/[\\x1b\\x80-\\x9f]/g, '');",
+        "replace": "return String(text).replace(/[\\x1b\\x9b]/g, '');"
+      }
+    ]
+  },
+  "term-sync-output": {
+    "control": "terminal stage 1a (review S3-2): synchronized output (DEC 2026) is not honoured, so a program cannot hold the redraw: honoured again",
+    "spec": "is not honoured: a program cannot hold",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "(params) => params.length > 0 && params.every((p) => p === 2026));",
+        "replace": "() => false);"
+      },
+      {
+        "find": "if (term.modes.synchronizedOutputMode) term.write('\\x1b[?2026l');",
+        "replace": "if (false) term.write('\\x1b[?2026l');"
+      }
+    ]
+  },
+  "term-atlas-clear": {
+    "control": "terminal stage 1a (review S3-3): the WebGL glyph atlas is cleared every SLOW_GPU.atlasEvery bytes parsed: never cleared",
+    "spec": "the WebGL glyph atlas starts again every so many MiB",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "            term.clearTextureAtlas();\n",
+        "replace": "            void 0;\n"
+      }
+    ]
   }
 }

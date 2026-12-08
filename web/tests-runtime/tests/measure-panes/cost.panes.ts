@@ -28,6 +28,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { test, type Frame, type Page } from '@playwright/test';
 import { cpState, RES, signIn, type Res } from '../lib/rt.ts';
+import { hookContext } from '../lib/term-hook.ts';
 import { addTerminals, alive, colsFor, echo, focusTerm, openAll, stream, streamStopAll, termFrame, tile } from './live.ts';
 import { cpuBetween, hostInfo, isContent, percentile, pidOf, procs, record, sleep, summary } from './lib.ts';
 
@@ -37,6 +38,8 @@ const stats = (xs: number[]) => ({ n: xs.length, p50: percentile(xs, 50), p95: p
 
 test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
+  // The terminal hook (live.ts echo reads through it), before any frame loads.
+  await hookContext(page.context());
   record('host', hostInfo());
   // Before sign-in, so the dashboard's first inventory read has them.
   const terms = await addTerminals(20);

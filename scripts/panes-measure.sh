@@ -79,5 +79,5 @@ docker network create --internal --label "$LEM_LABEL=runtime" \
 docker run --name "$CONTAINER" --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" --init --shm-size 1g --security-opt no-new-privileges \
   --cpus "${PANES_CPUS:-4}" --memory "${PANES_MEMORY:-8g}" \
-  -e PANES_HEADLESS="${PANES_HEADLESS:-}" -e PANES_LABEL_SUFFIX="${PANES_LABEL_SUFFIX:-}" \
+  -e PANES_HEADLESS="${PANES_HEADLESS:-}" -e PANES_LABEL_SUFFIX="${PANES_LABEL_SUFFIX:-}" -e RT_TERM_RENDERER="${RT_TERM_RENDERER:-}" \
   "$IMAGE_ID" sh /rt/tests/measure-panes/entry.sh "$@"

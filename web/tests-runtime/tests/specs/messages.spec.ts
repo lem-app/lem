@@ -15,7 +15,8 @@
 
 // ADR-0003 §5: forged and foreign-origin messages (O-02, O-04, O-05, O-06).
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, U1, contentFrame, cpState, hostLog, open, originOf, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
 
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';

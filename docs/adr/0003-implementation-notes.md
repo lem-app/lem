@@ -82,7 +82,8 @@ shapes. Each such place is listed here. Items marked **contract change** edit
 
 - **xterm 5.5.0 does not strip ESC from pasted text** in bracketed-paste mode (`lib/xterm.js`:
   `bracketTextForPaste` only wraps). App. B said it does. `term.js` takes the paste event first and
-  removes ESC and 8-bit CSI before `term.paste`.
+  removes ESC and every C1 control (U+0080 to U+009F; the 8-bit CSI until step 1a) before
+  `term.paste`.
 - **xterm 5.5.0 turns Ctrl+V into `^V` and cancels the keydown**, so on Linux and Windows the
   browser never pasted (Ctrl+Shift+V, Shift+Insert, Cmd+V and the context menu did). `term.js`
   leaves Ctrl+V to the browser off a Mac (`attachCustomKeyEventHandler`), and Ctrl+C while text is
@@ -634,8 +635,9 @@ script` gets a script only on an a-host, at exactly `/__bitbang__/label-sw.js`, 
   'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors <D>`,
   `Origin-Agent-Cluster: ?1`); `/__bitbang__/` + `term.js keybar.js term.css connection.js lem-frame.js
   lem-label.js lem-config.js lem-protocol.js lem-wire.js lem-wire-frame.js
-  vendor/xterm-5.5.0/lib/xterm.js vendor/xterm-5.5.0/css/xterm.css
-  vendor/addon-fit-0.10.0/lib/addon-fit.js`; nothing else.
+  vendor/xterm-6.0.0/lib/xterm.js vendor/xterm-6.0.0/css/xterm.css
+  vendor/addon-fit-0.11.0/lib/addon-fit.js vendor/addon-webgl-0.19.0/lib/addon-webgl.js` (terminal
+  stage 1a: xterm.js 5.5.0 and addon-fit 0.10.0 until then); nothing else.
 
 Entry pages carry `Origin-Agent-Cluster: ?1`, `nosniff`, `no-cache`, and the start page
 `Referrer-Policy: same-origin`. Runtime files are served spliced (A4). Relaying: by `cid` to the opening socket only,

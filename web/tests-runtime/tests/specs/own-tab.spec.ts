@@ -22,7 +22,8 @@
 // "no-ancestors" drops frame-ancestors from the label pages, so a test sees
 // the frame's own parent check alone.
 
-import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
+import type { BrowserContext, Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, U1, contentFrame, coreOf, hostLog, open, originOf, plant, probe, setGlobalHooks, signIn, storageOf, type Res } from '../lib/rt.ts';
 
 interface Seen {
@@ -305,7 +306,7 @@ async function terminalUnderTab(context: BrowserContext, suffix = '', extra: Rec
   await p.evaluate(({ target, init }) => window.__rt.connect({ target, init }), { target: to, init: initOf(RES.termA, extra) });
   const f = p.frames().find((x) => x.url().startsWith(`${to}/__bb/term`));
   if (!f) throw new Error('no terminal frame');
-  await expect(f.locator('.xterm-rows')).toContainText('$', { timeout: 15_000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('$', { timeout: 15_000 });
   await f.locator('.xterm').click();
   return { p, f };
 }
@@ -335,13 +336,13 @@ test('OT-09b: under the tab shell, copy only lowers or answers the frame\'s ask;
   await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
   await p.waitForTimeout(500);
   await p.keyboard.type('copy\r');
-  await expect(f.locator('.xterm-rows')).toContainText('copy done');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   // Still Ask first: the frame asks rather than writes.
   await expect.poll(() => types(p), { timeout: 5000, message: `${SECURE} an unasked raise from the tab shell let a program copy` }).toContain('copy_ask');
   // A query (a read) is never answered.
   const t1 = Date.now();
   await p.keyboard.type('copyquery\r');
-  await expect(f.locator('.xterm-rows')).toContainText('query done');
+  await expect(f.locator('.lem-test-rows')).toContainText('query done');
   await p.waitForTimeout(500);
   expect(await typedSince(t1), `${SECURE} the frame answered an OSC 52 query`).toBe('copyquery\r');
   expect(await typedSince(t0)).toContain('copy\r');
@@ -357,7 +358,7 @@ test('OT-09c: under the tab shell, an allow long after the frame asked is no ans
   const to = await originOf(RES.termA);
   const { p, f } = await terminalUnderTab(context);
   await p.keyboard.type('copy\r');
-  await expect(f.locator('.xterm-rows')).toContainText('copy done');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   await expect.poll(() => asks(p)).toBe(1);
   // Nobody answers; long after, the shell posts an allow.
   await p.waitForTimeout(OFFER_FOR + 1000);
@@ -374,7 +375,7 @@ test('OT-09d: under the tab shell, Off is never lifted, even as the answer to th
   const to = await originOf(RES.termA);
   const { p, f } = await terminalUnderTab(context, '', { copy_off: true });
   await p.keyboard.type('copy\r');
-  await expect(f.locator('.xterm-rows')).toContainText('copy done');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   await expect.poll(() => asks(p)).toBe(1);
   // The answer, in time, says allowed and not Off.
   await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, off: false }, o), to);
