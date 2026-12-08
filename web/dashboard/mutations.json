@@ -82,8 +82,8 @@
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
       {
-        "find": "      if (ok) run();",
-        "replace": "      run();"
+        "find": "      if (ok) {",
+        "replace": "      if (ok || true) {"
       }
     ]
   },
@@ -126,8 +126,30 @@
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
       {
-        "find": "  }, [shown]);",
-        "replace": "  }, []);"
+        "find": "  }, [shown, refused]);",
+        "replace": "  }, [refused]);"
+      }
+    ]
+  },
+  "arming-refusal-rewaits": {
+    "control": "PR #260 review S2-A: a refused press's relabel (and its end) disarms and restarts the wait",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/lib/arming.test.tsx"],
+    "edits": [
+      {
+        "find": "  }, [shown, refused]);",
+        "replace": "  }, [shown]);"
+      }
+    ]
+  },
+  "arming-said-stacked": {
+    "control": "PR #260 review S2-A: a refused press resizes no button (both labels stacked in one grid cell)",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/lib/arming.test.tsx"],
+    "edits": [
+      {
+        "find": "        cell(no, label, 'label'),\n        cell(!no, NOT_READY, 'refused'),",
+        "replace": "        no ? NOT_READY : label,"
       }
     ]
   },
@@ -552,8 +574,8 @@
     "tests": ["src/lib/arming.test.tsx"],
     "edits": [
       {
-        "find": "import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';",
-        "replace": "import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';"
+        "find": "  useEffect,\n  useLayoutEffect,\n",
+        "replace": "  useEffect,\n"
       },
       {
         "find": "  useLayoutEffect(() => {",
@@ -579,6 +601,17 @@
     "edits": [
       {
         "find": " inert={checking}",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-cover-takes-focus": {
+    "control": "PR #260 e2e N3: the bfcache cover takes the focus, so a focused terminal frame under it takes no keys (inert alone did not, in Chromium)",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "    ref.current?.focus();\n",
         "replace": ""
       }
     ]

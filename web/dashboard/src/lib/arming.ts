@@ -40,13 +40,18 @@
  *
  * A press it does not take says so: the button's label reads NOT_READY for
  * REFUSED_MS, so a person whose press was too early sees why nothing
- * happened and presses again.
+ * happened and presses again. The relabel moves nothing (PR #260 review,
+ * S2-A): say() stacks both labels in one grid cell, the unused one
+ * invisible and aria-hidden, so the button keeps its width in either and
+ * no button beside it slides under the pointer; and the refusal is part of
+ * what the page shows, so the relabel, and its end, start the wait again.
  *
  * Mark each armed button with data-arm="<name>", wrap its onClick in
  * guard(name, run), and its label in say(name, label).
  */
 
 import {
+  createElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -84,8 +89,9 @@ export function useArming(shown = ''): {
   /** The armed button an Enter or Space went down on, if armed then. */
   const keyed = useRef<string | null>(null);
   useLayoutEffect(() => {
-    // What the page shows changed (or it first showed): a press begun
-    // before counts for nothing on what the page is now.
+    // What the page shows changed (or it first showed; a refusal's label,
+    // or its end, is a change too): a press begun before counts for nothing
+    // on what the page is now.
     pressed.current = null;
     keyed.current = null;
     let timer = 0;
@@ -125,7 +131,7 @@ export function useArming(shown = ''): {
       window.removeEventListener('blur', wait);
       window.removeEventListener('focus', wait);
     };
-  }, [shown]);
+  }, [shown, refused]);
   const guard = useCallback(
     (name: string, run: () => void) => (e: MouseEvent) => {
       // detail 0: a click no pointer made (a key's, or assistive
@@ -149,7 +155,27 @@ export function useArming(shown = ''): {
     [],
   );
   const say = useCallback(
-    (name: string, label: ReactNode): ReactNode => (refused === name ? NOT_READY : label),
+    (name: string, label: ReactNode): ReactNode => {
+      const no = refused === name;
+      // Both in one cell: the cell is as wide as the wider, whichever shows.
+      const cell = (hidden: boolean, text: ReactNode, key: string) =>
+        createElement(
+          'span',
+          {
+            key,
+            className: `col-start-1 row-start-1 justify-self-center${hidden ? ' invisible' : ''}`,
+            'aria-hidden': hidden || undefined,
+            'data-say': key,
+          },
+          text,
+        );
+      return createElement(
+        'span',
+        { className: 'inline-grid', 'data-said': no ? 'refused' : 'label' },
+        cell(no, label, 'label'),
+        cell(!no, NOT_READY, 'refused'),
+      );
+    },
     [refused],
   );
   return { armed, guard, say };

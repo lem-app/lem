@@ -385,6 +385,9 @@ export class TabShell {
   /** A new open (§4.2 steps 1-3): the record, then the bounce. Also the
    * end screens' Sign in and Open again. */
   async open(path: string | null = null, w: string | null = null): Promise<void> {
+    // The page is leaving: no retry may ask again on it (PR #260 review, S3-B).
+    if (this.recoverTimer !== null) clearTimeout(this.recoverTimer);
+    this.recoverTimer = null;
     this.set({ s: 'busy' });
     const url = await startOpen(this.d.store, {
       cpOrigin: this.d.cfg.cpOrigin,

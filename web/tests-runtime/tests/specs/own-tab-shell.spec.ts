@@ -278,7 +278,7 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
   // otherwise wait for the armed button, aria-disabled until then).
   // By its arm, not its label: a refused press relabels it "Not ready yet".
   const open = p.locator('[data-arm="tab-open"]');
-  await expect(open).toHaveText('Open this page');
+  await expect(open).toHaveAccessibleName('Open this page');
   await open.click({ force: true });
   await p.waitForTimeout(200);
   await expect(gate, `${SECURE} the interstitial took a click before it was armed`).toBeVisible({ timeout: 1000 });

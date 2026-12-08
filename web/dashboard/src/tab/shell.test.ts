@@ -135,6 +135,7 @@ function shellOf(
   const storage = new MemStorage();
   const clear = vi.fn(async () => true);
   const frameHost = vi.fn(() => fakeHost());
+  const go = vi.fn();
   const shell = new TabShell({
     cfg: w.cfg,
     landing,
@@ -142,13 +143,13 @@ function shellOf(
     api: w.cp,
     locks: w.locks,
     storage: storage as unknown as Storage,
-    go: vi.fn(),
+    go,
     clear,
     frameHost,
   });
   const screens: Screen[] = [];
   shell.subscribe(() => screens.push(shell.screen));
-  return { shell, storage, clear, frameHost, screens };
+  return { shell, storage, clear, frameHost, screens, go };
 }
 
 beforeEach(() => {
@@ -249,6 +250,24 @@ describe("a 404 that is not the token route's unknown_key ends nothing (§8, S2-
     await vi.advanceTimersToNextTimerAsync();
     vi.useRealTimers();
     await vi.waitFor(() => expect(shell.screen.s).toBe('live'));
+  });
+
+  it('Open again stops the retries: the leaving page asks nothing more (S3-B)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const w = await world();
+    await opened(w);
+    const off = vi.spyOn(w.cp, 'nonce').mockRejectedValue(notFound());
+    const { shell, go } = shellOf(w);
+    await shell.run();
+    expect(shell.screen.s).toBe('failed');
+    expect(vi.getTimerCount(), 'a retry is due').toBe(1);
+    const asked = off.mock.calls.length;
+    await shell.open();
+    expect(go).toHaveBeenCalled();
+    expect(vi.getTimerCount(), 'a retry outlived Open again').toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(off.mock.calls.length, 'the leaving page asked again').toBe(asked);
+    expect(shell.screen.s).toBe('busy');
   });
 
   it("[secure] the token route's unknown_key alone ends as unknown, and clears", async () => {

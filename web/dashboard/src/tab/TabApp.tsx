@@ -21,7 +21,7 @@
  */
 
 import { ArrowSquareOutIcon, UsersIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
@@ -155,17 +155,44 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
       <div className="contents" inert={checking} data-testid="tab-page">
         <Page shell={shell} workspace={workspace} screen={screen} />
       </div>
-      {checking && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background"
-          data-testid="tab-checking"
-        >
-          <p className="text-muted-foreground" role="status">
-            Opening…
-          </p>
-        </div>
-      )}
+      {checking && <Cover />}
     </>
+  );
+}
+
+/**
+ * The cover over a page the bfcache gave back. It takes the focus as it
+ * shows: inert alone left a focused frame (the terminal) taking keys in
+ * Chromium (e2e OT-E01, N3), the frame keeping the focus its inert owner
+ * no longer could. Taken in a layout effect, in the commit that shows it.
+ * As it goes, the focus goes back where it was, if that is still there and
+ * no longer inert (after the commit, which drops the page's inert).
+ */
+function Cover() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const before = document.activeElement;
+    ref.current?.focus();
+    return () => {
+      queueMicrotask(() => {
+        if (!(before instanceof HTMLElement) || before === document.body || !before.isConnected) return;
+        if (before.closest('[inert]') !== null) return;
+        if (document.activeElement !== null && document.activeElement !== document.body) return;
+        before.focus();
+      });
+    };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background outline-none"
+      data-testid="tab-checking"
+    >
+      <p className="text-muted-foreground" role="status">
+        Opening…
+      </p>
+    </div>
   );
 }
 

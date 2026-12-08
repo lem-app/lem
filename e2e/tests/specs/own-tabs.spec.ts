@@ -107,7 +107,8 @@ async function termFrame(p: Page, page: Page, r: Res): Promise<Frame> {
   await expect.poll(() => p.frames().some((f) => f.url() === src), { timeout: 30_000 }).toBe(true);
   const f = p.frames().find((x) => x.url() === src);
   if (f === undefined) throw new Error('no terminal frame under the tab');
-  await expect(f.locator('.xterm-rows')).toBeVisible({ timeout: 30_000 });
+  await expect(f.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 });
+  await expect(f.locator('.lem-test-rows')).toBeAttached({ timeout: 30_000 });
   return f;
 }
 
@@ -212,7 +213,33 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await typeIn(p, f, `echo ${word}-$((6*7))\r`, `${word}-42`);
     // The same shell as the Workspace's: what the tab ran is in its pane.
     const mine = await resourceFrame(owner, r);
-    await expect(mine.locator('.xterm-rows')).toContainText(`${word}-42`, { timeout: 20_000 });
+    await expect(mine.locator('.lem-test-rows')).toContainText(`${word}-42`, { timeout: 20_000 });
+    // N3: while the cover of a bfcache restore's check is up, the page under
+    // it is inert, so keys typed then (the terminal had the focus) never
+    // reach the shell. The live tab holds a peer connection, which keeps it
+    // out of the bfcache, so the restore is the pageshow the shell listens
+    // for, and its check is held at the token route until the keys are in.
+    let release: () => void = () => {};
+    const held = new Promise<void>((res) => {
+      release = res;
+    });
+    const tokenRoute = `${new URL(p.url()).origin}/__lem/tab/token`;
+    await p.route(tokenRoute, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await expect(p.getByTestId('tab-checking')).toBeVisible({ timeout: 10_000 });
+    const under = uniq('inert');
+    await p.keyboard.type(`echo ${under}\r`);
+    await sleep(2000);
+    release();
+    await expect(p.getByTestId('tab-checking')).toBeHidden({ timeout: 20_000 });
+    await p.unroute(tokenRoute);
+    // A positive control on the same frame: keys typed now arrive.
+    const later = uniq('later');
+    await typeIn(p, f, `echo ${later}\r`, later);
+    expect(await f.locator('.lem-test-rows').innerText(), `${SECURE} keys typed under the cover reached the terminal (N3)`).not.toContain(under);
   });
 
   test('OT-E02: the owner opens an app in its own tab: it works, keeps its sign-in across a reload, and opens a deep path after the interstitial', async ({ people: { owner } }) => {
@@ -310,15 +337,15 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const mine = await resourceFrame(owner, r);
     const shown = uniq('shown');
     await typeIn(owner, mine, `echo ${shown}\r`, shown);
-    await expect(theirs.locator('.xterm-rows'), "the owner's output in the guest's tab").toContainText(shown, { timeout: 20_000 });
+    await expect(theirs.locator('.lem-test-rows'), "the owner's output in the guest's tab").toContainText(shown, { timeout: 20_000 });
     const typed = uniq('typed');
     await theirs.locator('.xterm').click();
     await p.keyboard.type(`echo ${typed}\r`);
     await sleep(3000);
     const after = uniq('after');
     await typeIn(owner, mine, `echo ${after}\r`, after);
-    await expect(theirs.locator('.xterm-rows')).toContainText(after, { timeout: 20_000 });
-    expect(await mine.locator('.xterm-rows').innerText(), `${SECURE} a viewer's keys from his own tab reached the owner's terminal`).not.toContain(typed);
+    await expect(theirs.locator('.lem-test-rows')).toContainText(after, { timeout: 20_000 });
+    expect(await mine.locator('.lem-test-rows').innerText(), `${SECURE} a viewer's keys from his own tab reached the owner's terminal`).not.toContain(typed);
   });
 
   test('OT-E05: signing out of the dashboard ends the tab (signed_out) and clears its app; the signed-out tab cannot be used (OT-17)', async ({ people: { owner } }) => {
@@ -430,7 +457,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const g = await ownTab(grantee, r);
     const word = uniq('guest');
     await typeIn(p, await termFrame(p, owner, r), `echo ${word}\r`, word);
-    await expect((await termFrame(g, grantee, r)).locator('.xterm-rows'), "the owner's output in the guest's relayed tab").toContainText(word, { timeout: 20_000 });
+    await expect((await termFrame(g, grantee, r)).locator('.lem-test-rows'), "the owner's output in the guest's relayed tab").toContainText(word, { timeout: 20_000 });
     await expect.poll(() => relayHeld(hisShared), { timeout: 20_000, message: "the guest's tab's allocation, on his shared handle" }).toBeGreaterThan(sharedBefore);
     expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
   });
