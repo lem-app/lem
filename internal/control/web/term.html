@@ -19,8 +19,9 @@
 <!--
     A terminal: https://r<core>.<suffix>/__bb/term, framed by the dashboard
     (ADR-0003 §4) or, where own tabs are on, by its tab shell (ADR-0014). Lem
-    code and the vendored xterm.js (with its fit and WebGL addons) only; no
-    worker, and in storage only a pinched font size. See term.js.
+    code and the vendored xterm.js (with its fit, WebGL, search, web links
+    and unicode graphemes addons) only; no worker, and in storage only a
+    pinched font size. See term.js.
 
     Served with: Content-Security-Policy: default-src 'none'; script-src
     'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src
@@ -40,6 +41,9 @@
     <script src="/__bitbang__/vendor/xterm-6.0.0/lib/xterm.js"></script>
     <script src="/__bitbang__/vendor/addon-fit-0.11.0/lib/addon-fit.js"></script>
     <script src="/__bitbang__/vendor/addon-webgl-0.19.0/lib/addon-webgl.js"></script>
+    <script src="/__bitbang__/vendor/addon-search-0.16.0/lib/addon-search.js"></script>
+    <script src="/__bitbang__/vendor/addon-web-links-0.12.0/lib/addon-web-links.js"></script>
+    <script src="/__bitbang__/vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js"></script>
     <script type="module" src="/__bitbang__/term.js"></script>
 </body>
 </html>

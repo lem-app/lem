@@ -85,6 +85,8 @@ test.describe('as it is', () => {
     // it "Apple GPU" on Linux (a mask): both refused as software.
     if (browserName === 'firefox') expect(why, 'Firefox here has no WebGL').toBe('none');
     else expect(why).toBe('software');
+    // Judged on the addon's own context, which is given back at once.
+    expect(await hasContext(f), 'the software GL\'s context was kept').toBe(false);
     // Hidden and shown again: still the DOM, no context asked for.
     await hideFrame(f, true);
     await page.waitForTimeout(1500);
@@ -169,32 +171,101 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     await expect(f.locator('.lem-test-rows')).toContainText('more-output-2');
   });
 
-  test('the WebGL glyph atlas starts again every so many MiB of output, so a flood of new glyphs cannot grow it without bound', async ({ page }) => {
-    const f = await terminal(page);
-    test.skip((await renderer(f)) !== 'webgl', 'no WebGL in this browser here');
-    // Counted on the instance term.js made (the hook's).
-    await f.evaluate(() => {
-      const w = window as unknown as { __lemT: { term: { clearTextureAtlas(): void } }; __cleared: number };
-      w.__cleared = 0;
-      const term = w.__lemT.term;
-      const clear = term.clearTextureAtlas.bind(term);
-      term.clearTextureAtlas = () => {
-        w.__cleared++;
-        clear();
-      };
+  test('the WebGL glyph atlas starts again from one page once its pages pass SLOW_GPU.atlasArea, so a flood of new glyphs cannot grow it without bound', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'no WebGL in Firefox here');
+    test.setTimeout(240_000);
+    // Every WebGL addon the frame makes, and the area of the pages each
+    // one's atlas adds past its first (the addon's own events), counted
+    // from the frame's start: the vendored script's global is wrapped as it
+    // is defined.
+    await page.context().addInitScript(() => {
+      if (location.pathname !== '/__bb/term') return;
+      type Canvas = { width: number; height: number };
+      type Addon = { onAddTextureAtlasCanvas(f: (c: Canvas) => void): unknown; onRemoveTextureAtlasCanvas(f: (c: Canvas) => void): unknown };
+      const w = window as unknown as { __areas: { now: number; most: number }[] };
+      w.__areas = [];
+      let mod: { WebglAddon: new (...a: unknown[]) => Addon } | undefined;
+      Object.defineProperty(window, 'WebglAddon', {
+        configurable: true,
+        get: () => mod,
+        set: (v: { WebglAddon: new (...a: unknown[]) => Addon }) => {
+          const Base = v.WebglAddon;
+          v.WebglAddon = class extends Base {
+            constructor(...a: unknown[]) {
+              super(...a);
+              const area = { now: 0, most: 0 };
+              w.__areas.push(area);
+              this.onAddTextureAtlasCanvas((c) => {
+                area.now += c.width * c.height;
+                area.most = Math.max(area.most, area.now);
+              });
+              this.onRemoveTextureAtlasCanvas((c) => void (area.now -= c.width * c.height));
+            }
+          };
+          mod = v;
+        },
+      });
     });
-    const t0 = (await termStats(f)).parsed;
-    await page.keyboard.type('flood\r');
-    await expect
-      .poll(async () => ((await termStats(f)).parsed - t0) / 2 ** 20, { message: 'the flood did not reach 20 MiB', timeout: 30_000, intervals: [500] })
-      .toBeGreaterThan(20);
-    await page.keyboard.press('Control+C');
-    const cleared = await f.evaluate(() => (window as unknown as { __cleared: number }).__cleared);
-    const r = await renderer(f);
-    // Fallen behind meanwhile (a software GL here): the atlas went with the
-    // addon, which is the bound too.
-    if (r === 'webgl') expect(cleared, `${SECURE} the atlas was never cleared in 20 MiB of output`).toBeGreaterThanOrEqual(1);
-    else expect(await gpuWhy(f)).toBe('slow');
+    const areas = () => f.evaluate(() => (window as unknown as { __areas: { now: number; most: number }[] }).__areas);
+    const gpu = () => f.evaluate(() => document.getElementById('terminal')?.dataset['gpu'] ?? null);
+    // term.js's SLOW_GPU.atlasArea.
+    const budget = 4 * 1024 * 1024;
+    // A small grid, and new glyphs only in short pulses with a quiet
+    // second after each: term.js's slow-WebGL net (three slow seconds
+    // running) cannot trip, however slow the software GL, so WebGL draws
+    // throughout and nothing here depends on its speed.
+    await page.setViewportSize({ width: 640, height: 400 });
+    const f = await terminal(page);
+    // On WebGL, or the test tests nothing: the harness forces it here.
+    expect(await renderer(f), 'the harness\'s forced WebGL did not draw').toBe('webgl');
+    expect((await areas()).length, 'the counting wrapper missed the first addon').toBe(1);
+    // New glyphs, 700 ms at a time, until a new addon came (or the first
+    // atlas has grown far past the budget without one).
+    for (let i = 0; i < 40; i++) {
+      const a = await areas();
+      if (a.length > 1 || (a[0]?.most ?? 0) > 3 * budget) break;
+      await page.keyboard.type('glyphs\r');
+      await page.waitForTimeout(700);
+      await page.keyboard.press('Control+C');
+      await expect(f.locator('.lem-test-rows')).toContainText('flood stopped', { timeout: 5000 });
+      await page.waitForTimeout(2200);
+    }
+    expect(await renderer(f), `WebGL gave way during the glyphs (data-gpu ${await gpu()}): the test measured nothing`).toBe('webgl');
+    const a = await areas();
+    test.info().annotations.push({ type: 'atlas', description: JSON.stringify(a) });
+    expect(a[0]?.most ?? 0, 'the glyphs did not grow the atlas past the budget').toBeGreaterThan(budget);
+    expect(a.length, `${SECURE} the atlas grew past SLOW_GPU.atlasArea and was kept: no new addon`).toBe(2);
+    // Not before the budget: the first addon went only once past it, and
+    // within about a second of drawing more.
+    expect(a[0]?.most ?? 0).toBeLessThan(3 * budget);
+    // The new addon starts from one page.
+    expect(a[1]?.now ?? -1, 'the new addon\'s atlas').toBeLessThan(budget);
+    await f.locator('.xterm').click();
+    await page.keyboard.type('more\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('more-output-2');
+  });
+
+  test('a terminal takes the one WebGL context it draws with, and none to ask about the GPU', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'no WebGL in Firefox here');
+    // Every WebGL context the terminal frame is given, counted from the start.
+    await page.context().addInitScript(() => {
+      if (location.pathname !== '/__bb/term') return;
+      const w = window as unknown as { __contexts: number };
+      w.__contexts = 0;
+      const seen = new WeakSet<object>();
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...a: unknown[]) {
+        const c = (get as (...x: unknown[]) => unknown).apply(this, a);
+        if (c !== null && typeof c === 'object' && (a[0] === 'webgl2' || a[0] === 'webgl') && !seen.has(c)) {
+          seen.add(c);
+          w.__contexts++;
+        }
+        return c;
+      } as unknown as typeof get;
+    });
+    const f = await terminal(page);
+    expect(await renderer(f)).toBe('webgl');
+    expect(await f.evaluate(() => (window as unknown as { __contexts: number }).__contexts), 'contexts made to draw one terminal').toBe(1);
   });
 
   test('WebGL that falls behind a flood gives way to the DOM, for the rest of the page\'s life', async ({ page }) => {

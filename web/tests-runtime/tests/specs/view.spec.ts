@@ -336,9 +336,9 @@ test('[secure] a link in a view shows its target and opens only when asked', asy
   const f = await viewer(page);
   await owner('do=link');
   await expect(f.locator('.lem-test-rows')).toContainText('link shown');
-  const link = { hover: () => clickText(f, 'docs.example.com', { clicks: 0 }), click: () => clickText(f, 'docs.example.com') };
+  const link = { hover: () => clickText(f, 'docs.example.com', { clicks: 0 }), click: () => clickText(f, 'docs.example.com', { mod: 'Control' }) };
   await link.hover();
-  await expect(f.locator('#terminal'), 'the target on hover').toHaveAttribute('title', 'https://evil.test/landing');
+  await expect(f.locator('#terminal'), 'the target on hover').toHaveAttribute('title', 'https://evil.test/landing\nCtrl+click to open');
   const opened = context.waitForEvent('page', { timeout: 1500 }).then(() => true, () => false);
   await link.click();
   expect(await opened, `${SECURE} a click on a link in a view opened it without asking`).toBe(false);
@@ -349,7 +349,7 @@ test('[secure] a link in a view shows its target and opens only when asked', asy
   // xterm finds the link under the pointer as it moves: over it again first.
   await f.locator('.xterm-screen').hover({ position: { x: 2, y: 2 } });
   await link.hover();
-  await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/landing');
+  await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/landing\nCtrl+click to open');
   await link.click();
   await expect(ask).toBeVisible();
   const popup = context.waitForEvent('page');

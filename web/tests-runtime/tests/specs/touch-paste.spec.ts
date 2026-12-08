@@ -447,7 +447,7 @@ for (const [name, device] of [
           .filter((e) => (e as HTMLElement).offsetWidth > 0)
           .map((e) => e.getAttribute('aria-label') ?? e.textContent),
       );
-      expect(items).toEqual(['Copy', 'Paste']);
+      expect(items).toEqual(['Copy', 'Find', 'Paste']);
       await expect(pasteField(f)).toBeFocused();
       // The keyboard was up: the field keeps it up.
       await expect(pasteField(f)).toHaveAttribute('inputmode', 'text');
@@ -472,6 +472,14 @@ for (const [name, device] of [
       expect(await focusIs(f)).toBe('xterm');
       await page.waitForTimeout(300);
       expect(await typedSince(t), 'selecting or copying typed into the shell').toBe('hello');
+
+      // Find, from the same bar: the find bar opens on the selection.
+      await finger.press(await cellOf(f, 'alpha-beta', 3));
+      await bar(f).getByRole('button', { name: 'Find' }).click();
+      await expect(f.getByRole('textbox', { name: 'Find in terminal' })).toHaveValue('alpha-beta');
+      await expect(f.locator('.lem-find-count')).toHaveText(/ of /);
+      await expect(bar(f)).toBeHidden();
+      expect(await typedSince(t), 'finding typed into the shell').toBe('hello');
     });
 
     test('the bar\'s Paste focused with the keyboard up, then a long press on a blank cell: the keyboard stays up, and the focus goes back to xterm after the paste', async ({ page, browserName }) => {

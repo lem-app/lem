@@ -23,18 +23,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    KEYBAR, KEYS, MOD_OFF, ctrlByte, keyboardState, modTap, modUsed, repeater, typedWithMods, withMods,
+    KEYBAR, KEYS, MOD_OFF, barKeys, ctrlByte, keyboardState, modTap, modUsed, repeater, typedWithMods, withMods,
 } from '../keybar.js';
 import { viewKeyBytes } from '../term.js';
 
 test('the keys, in order, each with a label for a screen reader', () => {
     assert.deepEqual(KEYS.map((k) => k.label), ['esc', 'tab', 'ctrl', 'alt', '←', '↓', '↑', '→',
-        '/', '|', '\\', '~', '-', '_', 'home', 'end', 'pgup', 'pgdn']);
+        '/', '|', '\\', '~', '-', '_', 'home', 'end', 'pgup', 'pgdn', 'find']);
     for (const k of KEYS) assert.ok(typeof k.aria === 'string' && k.aria.length > 1, k.id);
     // Only the arrows and the page keys repeat.
     assert.deepEqual(KEYS.filter((k) => k.repeat).map((k) => k.id), ['left', 'down', 'up', 'right', 'pgup', 'pgdn']);
     // xterm's keys carry what xterm reads.
     for (const k of KEYS.filter((x) => x.kind === 'key')) assert.ok(k.keyCode > 0 && k.key && k.code, k.id);
+    // Find is the one key that sends nothing.
+    assert.deepEqual(KEYS.filter((k) => k.kind !== 'key' && k.kind !== 'char' && k.kind !== 'mod').map((k) => k.id), ['find']);
     assert.ok(Object.isFrozen(KEYS));
 });
 
@@ -263,4 +265,12 @@ test('a held key repeats after the delay, at the rate, and stops when let go', (
     assert.equal(r.fired, 0);
     // A sane rate: at most 30 a second, a delay of a third of a second or more.
     assert.ok(KEYBAR.repeatEvery >= 33 && KEYBAR.repeatDelay >= 300);
+});
+
+test('without the search addon the bar has no find key; with it, find is the last key', () => {
+    assert.equal(barKeys({ find: true }), KEYS);
+    assert.equal(barKeys({ find: true }).at(-1).id, 'find');
+    const none = barKeys({ find: false });
+    assert.equal(none.some((k) => k.id === 'find' || k.kind === 'action'), false);
+    assert.equal(none.length, KEYS.length - 1);
 });

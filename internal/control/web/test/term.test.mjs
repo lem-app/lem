@@ -28,6 +28,7 @@ import {
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
+    BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -579,8 +580,9 @@ test('slow WebGL: output waiting and parsed under the floor, or frames too far a
     assert.ok(SLOW_GPU.parseFloor >= 1.8 * 2 ** 20 && SLOW_GPU.parseFloor < 4.5 * 2 ** 20);
     assert.ok(SLOW_GPU.frameBound >= 50 && SLOW_GPU.frameBound < 300);
     assert.ok(SLOW_GPU.windows * SLOW_GPU.window >= 2000);
-    // The atlas: cleared often enough to bound it, seldom enough to cost nothing.
-    assert.ok(SLOW_GPU.atlasEvery >= 1 << 20 && SLOW_GPU.atlasEvery <= 64 << 20);
+    // The atlas: renewed past an area ordinary output never fills (a page
+    // is 512 px square), well under what a frame can hold.
+    assert.ok(SLOW_GPU.atlasArea >= 8 * 512 * 512 && SLOW_GPU.atlasArea <= 16 << 20);
 });
 
 test('output credit: output is granted back as xterm parses it, the rest as it is taken, the tag counted', () => {
@@ -591,4 +593,130 @@ test('output credit: output is granted back as xterm parses it, the rest as it i
     assert.deepEqual(outputCredit(Uint8Array.of(6, 0, 0)), { bytes: 3, onParse: false });
     assert.deepEqual(outputCredit(Uint8Array.of(7, 80, 0, 24, 0)), { bytes: 5, onParse: false });
     assert.deepEqual(outputCredit(new Uint8Array(0)), { bytes: 0, onParse: false });
+});
+
+test('find opens on Ctrl+Shift+F, or Cmd+F on a Mac, a key no program gets; Ctrl+F stays the shell\'s', () => {
+    const k = (mods) => ({ type: 'keydown', key: 'f', keyCode: 70, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
+    assert.equal(findKey(k({ ctrlKey: true, shiftKey: true, key: 'F' }), false), true);
+    assert.equal(findKey(k({ metaKey: true }), true), true);
+    assert.equal(findKey(k({ metaKey: true, shiftKey: true }), true), true);
+    // ^F (readline's forward-char, an editor's page down) is the program's.
+    assert.equal(findKey(k({ ctrlKey: true }), false), false);
+    assert.equal(findKey(k({ ctrlKey: true }), true), false);
+    // Not with Alt, not on Cmd off a Mac, not Ctrl+Shift on a Mac (Cmd's).
+    assert.equal(findKey(k({ ctrlKey: true, shiftKey: true, altKey: true }), false), false);
+    assert.equal(findKey(k({ metaKey: true }), false), false);
+    assert.equal(findKey(k({ ctrlKey: true, metaKey: true }), true), false);
+    assert.equal(findKey(k({ ctrlKey: true, shiftKey: true, key: 'G', keyCode: 71 }), false), false);
+    // Once, on keydown.
+    assert.equal(findKey(k({ type: 'keyup', ctrlKey: true, shiftKey: true }), false), false);
+});
+
+test('find\'s count: the current match of how many, or none, or past the limit', () => {
+    assert.equal(findCountText(0, 0), 'No matches');
+    assert.equal(findCountText(0, 1), '1 of 1');
+    assert.equal(findCountText(2, 12), '3 of 12');
+    assert.equal(findCountText(-1, 1), '1 match');
+    assert.equal(findCountText(-1, 7), '7 matches');
+    assert.equal(findCountText(-1, FIND.highlightLimit), `${FIND.highlightLimit}+ matches`);
+    assert.equal(findCountText(3, FIND.highlightLimit), `${FIND.highlightLimit}+ matches`);
+    // The decorations' colours are #RRGGBB (the addon's format).
+    for (const [k, v] of Object.entries(FIND.decorations)) assert.match(v, /^#[0-9a-f]{6}$/, k);
+    assert.ok(Object.isFrozen(FIND) && Object.isFrozen(FIND.decorations));
+});
+
+test('[secure] the bell: at most one flash a BELL.every, none while hidden, so a program cannot strobe the pane', () => {
+    assert.ok(BELL.every >= 1000, 'more often than once a second');
+    assert.ok(BELL.flash > 0 && BELL.flash <= 250);
+    assert.equal(bellDue(-Infinity, 0, true), true);
+    assert.equal(bellDue(-Infinity, 0, false), false, 'a hidden frame flashed');
+    // A program ringing every 10 ms for 5 s: one flash a second.
+    let last = -Infinity;
+    let flashes = 0;
+    for (let t = 0; t < 5000; t += 10) {
+        if (bellDue(last, t, true)) {
+            last = t;
+            flashes++;
+        }
+    }
+    assert.equal(flashes, 5);
+    assert.equal(bellDue(1000, 1999, true), false);
+    assert.equal(bellDue(1000, 2000, true), true);
+});
+
+test('widths: the graphemes addon\'s Unicode 15 with clusters, the invisible format characters no cell, as tmux takes them', () => {
+    // The vendored addon's provider: the version and the field term.js reads.
+    const src = readFileSync(new URL('../vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js', import.meta.url), 'utf8');
+    assert.ok(src.includes(`"${UNICODE.base}"`));
+    assert.ok(src.includes('this._provider15Graphemes=new '));
+    // Measured: tmux 3.2a, 3.3a and 3.8 put each between a and b in no cell.
+    for (const cp of [0x200b, 0x200e, 0x200f, 0x202a, 0x202e, 0x2060, 0x2061, 0x2066, 0x2069, 0xfeff, 0x061c, 0x180e, 0xe0001]) {
+        assert.equal(zeroWidth(cp), true, cp.toString(16));
+    }
+    // ...and these in one (the soft hyphen), or the addon has them (ZWJ, ZWNJ, VS16, CGJ, tags).
+    for (const cp of [0x61, 0xad, 0x200c, 0x200d, 0xfe0f, 0x034f, 0xe0041, 0x4e2d, 0x1f600]) assert.equal(zeroWidth(cp), false, cp.toString(16));
+    // xterm's property value: kind << 3 | width << 1 | joins.
+    const base = {
+        version: UNICODE.base,
+        ambiguousCharsAreWide: false,
+        wcwidth: () => 1,
+        charProperties: (cp, preceding) => (7 << 3) | (1 << 1) | (preceding === 0 ? 0 : 0),
+    };
+    const p = tmuxWidths(base);
+    assert.equal(p.version, UNICODE.version);
+    assert.notEqual(UNICODE.version, UNICODE.base);
+    assert.equal(p.wcwidth(0x200b), 0);
+    assert.equal(p.wcwidth(0x61), 1);
+    // After a wide cell: joins it, the width the cell's (no column taken), kind 0.
+    const wide = (3 << 3) | (2 << 1);
+    assert.equal(p.charProperties(0x200b, wide), (2 << 1) | 1);
+    assert.equal(p.charProperties(0x2066, (1 << 1)), (1 << 1) | 1);
+    // Nothing before, or any other character: the addon's answer.
+    assert.equal(p.charProperties(0x200b, 0), base.charProperties(0x200b, 0));
+    assert.equal(p.charProperties(0x61, wide), base.charProperties(0x61, wide));
+});
+
+test('[secure] safeLink: no user name or password before the host (a name that is not where the link goes)', () => {
+    assert.equal(safeLink('https://accounts.example.com@evil.example/'), null);
+    assert.equal(safeLink('https://user:pass@evil.example/'), null);
+    assert.equal(safeLink('http://:x@evil.example/'), null);
+    assert.equal(safeLink('https://evil.example/a@b'), 'https://evil.example/a@b');
+    assert.equal(safeLink('https://docs.example.com/x?u=a@b.c'), 'https://docs.example.com/x?u=a@b.c');
+});
+
+test('[secure] links: with a mouse only Ctrl+click (Cmd+click on a Mac) acts; a tap, or a click in a view, asks first', () => {
+    const click = (m = {}) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...m });
+    assert.equal(linkAction(click(), { mac: false, touch: false, view: false }), null);
+    assert.equal(linkAction(click({ shiftKey: true }), { mac: false, touch: false, view: false }), null);
+    assert.equal(linkAction(click({ ctrlKey: true }), { mac: false, touch: false, view: false }), 'open');
+    assert.equal(linkAction(click({ metaKey: true }), { mac: false, touch: false, view: false }), null);
+    assert.equal(linkAction(click({ metaKey: true }), { mac: true, touch: false, view: false }), 'open');
+    assert.equal(linkAction(click({ ctrlKey: true }), { mac: true, touch: false, view: false }), null);
+    assert.equal(linkAction(click(), { mac: true, touch: false, view: false }), null);
+    // A view asks, on the same click.
+    assert.equal(linkAction(click({ ctrlKey: true }), { mac: false, touch: false, view: true }), 'ask');
+    assert.equal(linkAction(click(), { mac: false, touch: false, view: true }), null);
+    // A tap asks, in a view or not.
+    for (const view of [false, true]) assert.equal(linkAction(click(), { mac: false, touch: true, view }), 'ask');
+    assert.equal(linkTitle('https://a.example/', { mac: false, touch: false }), 'https://a.example/\nCtrl+click to open');
+    assert.equal(linkTitle('https://a.example/', { mac: true, touch: false }), 'https://a.example/\nCmd+click to open');
+    assert.equal(linkTitle('https://a.example/', { mac: false, touch: true }), 'https://a.example/');
+});
+
+test('an optional addon: its script missing, or the addon failing, leaves the terminal without it', () => {
+    const loaded = [];
+    const term = { loadAddon: (a) => loaded.push(a) };
+    const addon = { activate() {} };
+    assert.equal(optionalAddon(term, () => addon), addon);
+    assert.deepEqual(loaded, [addon]);
+    // The global never defined (its script did not load).
+    assert.equal(optionalAddon(term, () => new NoSuchAddon.NoSuchAddon()), null);
+    assert.equal(optionalAddon(term, () => { throw new Error('bad'); }), null);
+    const failing = { loadAddon: () => { throw new Error('activate failed'); } };
+    assert.equal(optionalAddon(failing, () => addon), null);
+    assert.equal(loaded.length, 1);
+    // Without the search addon the selection bar has no Find (nothing to
+    // open), only Copy.
+    assert.deepEqual(selectionButtons({ find: true }), { copy: true, find: true });
+    assert.deepEqual(selectionButtons({ find: false }), { copy: true, find: false });
 });

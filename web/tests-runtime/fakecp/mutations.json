@@ -125,8 +125,8 @@
         "replace": "return u.href;"
       },
       {
-        "find": "activate(event, uri) {",
-        "replace": "allowNonHttpProtocols: true, activate(event, uri) {"
+        "find": "linkHandler: { activate: (event, uri) => openLink(event, uri),",
+        "replace": "linkHandler: { allowNonHttpProtocols: true, activate: (event, uri) => openLink(event, uri),"
       }
     ]
   },
@@ -878,15 +878,15 @@
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n        closeHistory();\n",
+        "find": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n        closeHistory(false);\n",
         "replace": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n"
       },
       {
-        "find": "        data = keybar.typed(data);\n        closeHistory();\n",
+        "find": "        data = keybar.typed(data);\n        closeHistory(false);\n",
         "replace": "        data = keybar.typed(data);\n"
       },
       {
-        "find": "        if (swallowed(data)) return;\n        closeHistory();\n",
+        "find": "        if (swallowed(data)) return;\n        closeHistory(false);\n",
         "replace": "        if (swallowed(data)) return;\n"
       }
     ]
@@ -975,8 +975,8 @@
         "replace": "    const pasteIn = (e) => {\n        if (false) {"
       },
       {
-        "find": "    document.addEventListener('paste', (e) => {\n        if (viewMode) {",
-        "replace": "    document.addEventListener('paste', (e) => {\n        if (false) {"
+        "find": "        if (findBar.contains(e.target)) return;\n        if (viewMode) {\n            e.preventDefault();",
+        "replace": "        if (findBar.contains(e.target)) return;\n        if (false) {\n            e.preventDefault();"
       },
       {
         "find": "            term.textarea.readOnly = on;\n            if (on) term.textarea.setAttribute('inputmode', 'none');\n",
@@ -1141,13 +1141,13 @@
     ]
   },
   "term-view-link-ask": {
-    "control": "security review L3: a link in a view opens only after its target is shown and Open is clicked: removed, a click opens it",
+    "control": "security review L3: a link in a view opens only after its target is shown and Open is clicked: removed, a Ctrl+click opens it",
     "spec": "a link in a view shows its target",
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "if (viewMode) offerLink(href);",
-        "replace": "if (false) offerLink(href);"
+        "find": "    return view ? 'ask' : 'open';",
+        "replace": "    return 'open';"
       }
     ]
   },
@@ -1623,13 +1623,13 @@
     ]
   },
   "term-software-gl": {
-    "control": "terminal stage 1a, renderer: a software GL (failIfMajorPerformanceCaveat refused, or a SOFTWARE_GL name) draws with the DOM: the probe's answer ignored",
+    "control": "terminal stage 1a/1b, renderer: a software GL (failIfMajorPerformanceCaveat refused, or a SOFTWARE_GL name, judged on the addon's own context) draws with the DOM: the name's verdict ignored",
     "spec": "draws with the DOM, for good, as no GPU does",
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "gpuKind = gpuKind ?? probeGpu();",
-        "replace": "gpuKind = 'ok';"
+        "find": "            if (softwareGl(gl === null ? '' : glName(gl), ",
+        "replace": "            if (false && softwareGl(gl === null ? '' : glName(gl), "
       }
     ]
   },
@@ -1671,13 +1671,161 @@
     ]
   },
   "term-atlas-clear": {
-    "control": "terminal stage 1a (review S3-3): the WebGL glyph atlas is cleared every SLOW_GPU.atlasEvery bytes parsed: never cleared",
-    "spec": "the WebGL glyph atlas starts again every so many MiB",
+    "control": "terminal stage 1b (review S3-3, #262 S2-2): once the pages a WebGL glyph atlas added pass SLOW_GPU.atlasArea, the addon goes and a new one starts from one page (clearing kept every page): never renewed",
+    "spec": "the WebGL glyph atlas starts again from one page once its pages pass",
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "            term.clearTextureAtlas();\n",
-        "replace": "            void 0;\n"
+        "find": "        if (webgl.area > SLOW_GPU.atlasArea) {",
+        "replace": "        if (false) {"
+      }
+    ]
+  },
+  "term-weblink-handler": {
+    "control": "terminal stage 1b: a plain URL opens through Lem's openLink (http(s) only, noopener and noreferrer, a view's offer), never the web links addon's own handler: the addon's handler used",
+    "spec": "a plain URL in the output is a link that opens only through",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "optionalAddon(term, () => new WebLinksAddon.WebLinksAddon((event, uri) => openLink(event, uri), {",
+        "replace": "optionalAddon(term, () => new WebLinksAddon.WebLinksAddon(undefined, {"
+      }
+    ]
+  },
+  "term-weblink-scheme": {
+    "control": "terminal stage 1b: a plain \"link\" of another scheme (javascript:, data:, file:, ftp:) opens nothing: the addon matching any scheme and safeLink passing any",
+    "spec": "a plain URL in the output is a link that opens only through",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;",
+        "replace": "return u.href;"
+      },
+      {
+        "find": "(event, uri) => openLink(event, uri), { hover: (event, uri) => linkHover(uri),",
+        "replace": "(event, uri) => openLink(event, uri), { urlRegex: /[a-z]+:\\/\\/[^\\s]+/, hover: (event, uri) => linkHover(uri),"
+      }
+    ]
+  },
+  "term-bell-rate": {
+    "control": "terminal stage 1b: the bell flashes at most once every BELL.every ms, so a program cannot strobe the pane: every BEL flashes",
+    "spec": "the bell flashes the grid, at most once a second",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (!bellDue(lastBell, now, shown())) return;",
+        "replace": "        if (!shown()) return;"
+      }
+    ]
+  },
+  "term-bell-hidden": {
+    "control": "terminal stage 1b: the bell never flashes while the frame is hidden: flashes hidden too",
+    "spec": "the bell flashes the grid, at most once a second",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (!bellDue(lastBell, now, shown())) return;",
+        "replace": "        if (!bellDue(lastBell, now, true)) return;"
+      }
+    ]
+  },
+  "term-find-history-keys": {
+    "control": "#262 S2-1: find and the history view are never up together, and find's field keeps its keys and paste: both removed (find stays up over the view, whose listeners send the field's keys to the shell)",
+    "spec": "the history view opened under find",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "            if (!findBar.hidden) {\n                hist.find = true;\n                findShut(false);\n            }\n",
+        "replace": ""
+      },
+      {
+        "find": "        if (findBar.contains(e.target)) return;\n        if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;\n",
+        "replace": "        if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;\n"
+      },
+      {
+        "find": "        // Find's field takes its own paste, in a view too.\n        if (findBar.contains(e.target)) return;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "term-find-history-nobody": {
+    "control": "#262 S2-1: with the history view open, a key or a paste at nobody (find closed under it, the view not clicked) goes nowhere: sent to the shell",
+    "spec": "the history view opened under find",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;\n",
+        "replace": ""
+      },
+      {
+        "find": "        if (!hv.contains(e.target) && !histClicked) return;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "term-find-copy": {
+    "control": "#262 S3-1: a copy in find's field is the field's own: the terminal's selection (find's match) copied instead",
+    "spec": "find's field keeps its copy",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        // A copy in find's field is the field's own (the browser's).\n        if (findBar.contains(e.target)) return;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "term-find-reconnect": {
+    "control": "#262 S3-1: a reconnect leaves the focus in find's open field: xterm takes it (the next keys go to the shell)",
+    "spec": "find's field keeps its copy",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "                if (findBar.hidden) term.focus();\n                else findInput.focus();\n",
+        "replace": "                term.focus();\n"
+      }
+    ]
+  },
+  "term-find-keybar": {
+    "control": "#262 S2-1: while find's field has the focus the key bar's keys do nothing: they reach the shell",
+    "spec": "while its field has the focus the bar's keys send nothing",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        held: () => document.activeElement === findInput,\n",
+        "replace": "        held: () => false,\n"
+      }
+    ]
+  },
+  "term-link-userinfo": {
+    "control": "#262 S3-3: a link with a user name or password before its host opens nothing: opened",
+    "spec": "a link with a user name before its host",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (u.username !== '' || u.password !== '') return null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "term-link-modifier": {
+    "control": "#262 S3-4: with a mouse a link opens on Ctrl+click (Cmd+click on a Mac) only: a plain click opens it",
+    "spec": "a plain URL in the output is a link that opens only through",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    if (!(mac ? e.metaKey : e.ctrlKey)) return null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "term-link-touch-ask": {
+    "control": "#262 S3-4: on a touch screen a tap on a link asks first (offerLink, from tapLink): opened at once",
+    "spec": "a tap on a link asks first",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    if (touch) return 'ask';\n",
+        "replace": "    if (touch) return view ? 'ask' : 'open';\n"
       }
     ]
   }

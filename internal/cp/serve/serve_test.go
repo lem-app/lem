@@ -57,14 +57,17 @@ func serving(t *testing.T) *cptest.Harness {
 		"keybar.js":                       "// key bar",
 		"clear.js":                        "// clear",
 		"vendor/xterm-6.0.0/lib/xterm.js": "// xterm",
-		"vendor/addon-webgl-0.19.0/lib/addon-webgl.js": "// webgl",
-		"connection.js":                   "// connection",
-		"lem-frame.js":                    "// frame",
-		"runtime-common.js":               "// common",
-		"ws-shim.js":                      "// ws shim",
-		"device-shim.js":                  "// device shim",
-		"sw.js":                           "// a file on no list",
-		"test/lem-frame.test.mjs":         "// not served",
+		"vendor/addon-webgl-0.19.0/lib/addon-webgl.js":                        "// webgl",
+		"vendor/addon-search-0.16.0/lib/addon-search.js":                      "// search",
+		"vendor/addon-web-links-0.12.0/lib/addon-web-links.js":                "// web links",
+		"vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js": "// graphemes",
+		"connection.js":           "// connection",
+		"lem-frame.js":            "// frame",
+		"runtime-common.js":       "// common",
+		"ws-shim.js":              "// ws shim",
+		"device-shim.js":          "// device shim",
+		"sw.js":                   "// a file on no list",
+		"test/lem-frame.test.mjs": "// not served",
 	})
 	write(t, dash, map[string]string{"index.html": `<!doctype html><meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__">` +
 		`<meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__"><meta name="lem-build" content="__BB_BUILD__">` +
@@ -271,11 +274,17 @@ func TestLabelHostRules(t *testing.T) {
 	}
 	refused("xterm on an app host", get(t, h, app, "/__bitbang__/vendor/xterm-6.0.0/lib/xterm.js", nil))
 	refused("xterm's WebGL addon on an app host", get(t, h, app, "/__bitbang__/vendor/addon-webgl-0.19.0/lib/addon-webgl.js", nil))
+	for _, f := range []string{"addon-search-0.16.0/lib/addon-search.js", "addon-web-links-0.12.0/lib/addon-web-links.js",
+		"addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js"} {
+		refused("an xterm addon on an app host: "+f, get(t, h, app, "/__bitbang__/vendor/"+f, nil))
+	}
 	refused("a runtime file on no role's list", get(t, h, app, "/__bitbang__/sw.js", nil))
 	refused("another runtime file as a worker", get(t, h, app, "/__bitbang__/connection.js", http.Header{"Service-Worker": {"script"}}))
 	for host, files := range map[string][]string{
-		term: {"term.js", "keybar.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js"},
-		app:  {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},
+		term: {"term.js", "keybar.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js",
+			"vendor/addon-search-0.16.0/lib/addon-search.js", "vendor/addon-web-links-0.12.0/lib/addon-web-links.js",
+			"vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js"},
+		app: {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},
 	} {
 		for _, f := range files {
 			if r := get(t, h, host, "/__bitbang__/"+f, nil); r.status != http.StatusOK {

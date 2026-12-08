@@ -20,8 +20,10 @@
  * storage only the font size a pinch chose (below), a number checked on read.
  * It parses hostile bytes (anything the shell prints), so (ADR-0003 §9.1):
  *
- *   - links (OSC 8) open only http: and https: URLs, on click, with
- *     noopener,noreferrer; javascript:, data: and the rest do nothing;
+ *   - links (OSC 8, and plain URLs: Links below) open only http: and https:
+ *     URLs with no user name or password, on Ctrl+click (Cmd+click on a
+ *     Mac) or after asking on a touch screen, with noopener,noreferrer;
+ *     javascript:, data: and the rest do nothing;
  *   - OSC 52 (a program's copy: herdr's copy on select, neovim's "+y) is
  *     this file's, not a clipboard addon's, and writes only (programCopy):
  *     with the machine allowed by the user in the dashboard's own chrome
@@ -98,7 +100,7 @@
  * the finger lifts, so the press is the selection above, not the system's
  * menu. A tap goes through: the field cancels its mousedown, so it takes no
  * focus, and the mouse events bubble on to xterm (the field is in xterm's
- * screen): the keyboard comes up, a program gets its click, a link opens. A
+ * screen): the keyboard comes up, a program gets its click, a link asks. A
  * drag scrolls (below). A tap elsewhere, a drag or a pinch closes the
  * system's menu, as they close the bar.
  *
@@ -248,7 +250,8 @@
  *     stream's frames wait behind a tag 7 that comes within VIEW_SIZE_GAP
  *     of the last (at most VIEW_SIZE_HELD_MAX of them: SizeHold), and a
  *     size applies only to the stream it came on.
- *   - an OSC 8 link asks before it opens, showing its target (offerLink).
+ *   - a link (OSC 8 or a plain URL) asks before it opens, showing its
+ *     target (offerLink).
  *
  * Renderer. xterm 6 draws with its WebGL addon where it can, else with its
  * DOM renderer; what it draws is the same either way, and so is everything
@@ -262,10 +265,16 @@
  *   - not where it cannot be had (no WebGL2: the addon throws), for good;
  *   - not on a software GL (a VM, a remote desktop, a machine with no GPU
  *     driver), for good: WebGL there draws on the CPU xterm parses with and
- *     is slower than the DOM. Asked once (probeGpu): a context with
- *     failIfMajorPerformanceCaveat refused, or a renderer name in
- *     SOFTWARE_GL (the unmasked one, else RENDERER). The name is read and
- *     matched here and goes nowhere (data-gpu is one of three words).
+ *     is slower than the DOM. Judged once a page, on the addon's own
+ *     context as it is made (useWebgl), before it draws: the context asked
+ *     with failIfMajorPerformanceCaveat, which the browser refuses on a
+ *     software GL (the addon then throws), or a renderer name in
+ *     SOFTWARE_GL (the unmasked one, else RENDERER). No context is made
+ *     only to ask, so opening a pane takes at most the one context it
+ *     draws with (at the browser's limit, one other pane's oldest context
+ *     goes, not two). The cost lands on a software GL alone: there one
+ *     addon is made and given back at once, once a page. The name is read
+ *     and matched here and goes nowhere (data-gpu is one of three words).
  *     WebKit names every GL "Apple GPU": a GPU on an Apple device, a mask
  *     that tells nothing elsewhere (WebKitGTK, WPE), taken as software;
  *   - not once it has fallen behind (SlowGpu: output waiting and parsed
@@ -276,12 +285,78 @@
  *     another) falls back to the DOM at once, never a blank grid, and is not
  *     asked for again until the frame has been hidden and shown; after
  *     GPU.maxLosses losses, never;
- *   - the same in a view, scaled or not: the canvas is scaled with the grid.
+ *   - the same in a view, scaled or not: the canvas is scaled with the grid;
+ *   - the glyph atlas bounded by its area (SLOW_GPU.atlasArea): once the
+ *     pages it added pass 4 Mpx, a new addon, which starts from one page.
  * #terminal's data-renderer says which draws, and data-gpu why the DOM does
  * for good ('none', 'software', 'slow'). Nothing the page is given (its URL,
  * storage, a message from the dashboard, the shell's output) chooses the
  * renderer. The addon is classic script with no worker, blob, eval or
  * WebAssembly, so the page's CSP is unchanged.
+ *
+ * Find. Ctrl+Shift+F (Cmd+F on a Mac), the key bar's find, or Find in the
+ * touch bar (with the selection) opens a bar at the top right: a field,
+ * the count ("3 of 12"), previous and next (Enter, Shift+Enter), and
+ * close (Escape, which gives the keys back to the terminal). Matches are
+ * marked (up to FIND.highlightLimit) and the current one selected and
+ * scrolled to. In a view too: it reads, it sends nothing. It searches what
+ * xterm holds (the search addon): the screen and xterm's own scrollback.
+ * Under tmux, which shows its pane in the alternate screen, that is the
+ * screen alone, and the bar says so; the pane's history is tmux's, in the
+ * history view (History, above), which find does not search. The two are
+ * never up together: opening find closes the history view (which would
+ * hide the matches), and the history view opening (a wheel, a drag) closes
+ * find, once the view is really there: asked for and refused (a full-screen
+ * program, no answer), find stays as it was. While the view is up the keys
+ * go nowhere until the view or the grid is clicked, so what was being typed
+ * into find never reaches the shell; when the view closes (back down, Live)
+ * find comes back, its query and the focus in its field. Find's field
+ * keeps its keys, its paste and its copy; while it has the focus the key
+ * bar's keys do nothing. The key goes to no program (Ctrl+F stays ^F).
+ *
+ * Links. An OSC 8 link and a plain http(s) URL in the output (the web links
+ * addon finds them) open through openLink alone: safeLink's check (http or
+ * https, no user name or password), then linkAction: with a mouse only
+ * Ctrl+click (Cmd+click on a Mac) acts, so the click that focuses the grid
+ * opens nothing, and the pointer's title shows the target and that click;
+ * on a touch screen a tap asks first, showing the target (offerLink), as
+ * a click in a view does; the link is the one under the touch itself
+ * (tapLink), not under the mouse events the browser makes of it. Opened: a
+ * new window with noopener,noreferrer.
+ * The addon's own handler, which opens any match itself, is never used.
+ *
+ * The three addons of find, links and widths are optional (optionalAddon):
+ * a script that did not load, or an addon that fails, leaves the terminal
+ * working without that feature (no find bar or key, plain URLs as text,
+ * xterm's own widths).
+ *
+ * Widths. xterm takes each character's width from the graphemes addon's
+ * Unicode 15 with grapheme clusters (UNICODE.version), so an emoji
+ * sequence (ZWJ, a skin tone, VS16, a flag, a keycap) is one cell of two,
+ * as tmux 3.6 and later take it (utf8.c, utf8-combined.c; tmux 3.8
+ * measured). Older tmux takes some sequences otherwise: 3.3 to 3.5 join
+ * ZWJ sequences but take VS16 as nothing (a narrow heart) and a skin tone
+ * as its own two cells, and 3.2 joins nothing; tmux's single code points
+ * come from the system's wcwidth (glibc's, or utf8proc on macOS), which
+ * may lag Unicode 15 (Debian 12's takes U+1FAE8 as one cell). Where the
+ * two disagree, the row after such a sequence is drawn a cell or more off
+ * until tmux moves the cursor. Before this, xterm's own Unicode 6 widths
+ * took most emoji as one cell, disagreeing with every tmux. The history
+ * view keeps its own table (wideChar).
+ * One correction on top (tmuxWidths): the invisible format characters
+ * (zero-width space, the direction marks and bidi controls, word joiner,
+ * BOM) are one cell in the addon and none in every tmux measured (3.2a,
+ * 3.3a, 3.8: wcwidth 0, added to the cell before), so they join the cell
+ * before here too, as tmux draws them. Known differences left: tmux 3.8
+ * takes VS16 after a letter as making it wide, the addon does not; the
+ * soft hyphen is one cell in both.
+ *
+ * Bell. A BEL flashes the grid (BELL.flash ms), at most once every
+ * BELL.every ms and never while the frame is hidden (bellDue), so the bell
+ * itself cannot strobe, however often a program rings it. No sound. (A
+ * program can still flash the screen by painting it: reverse video,
+ * CSI ? 5 h and l, or full-screen colours, at the frame rate. That is
+ * not limited here.)
  *
  * Flow control. The engine's output takes the stream's SWSP v4 credit (a
  * 1 MiB window); this frame grants it back as xterm parses the output
@@ -308,7 +383,10 @@
  * screen's redraw for up to a second each time a program sets it, and a
  * program setting it again and again would hold a viewer's screen to a
  * redraw a second; this file does not honour it (main: never set), so
- * DECRQM answers it reset. A view answers nothing (above).
+ * DECRQM answers it reset; except that a DECRQM parsed in the same write
+ * as a set with other modes (CSI ? 25 ; 2026 h, then CSI ? 2026 $ p)
+ * answers it set, once, before the clearing write. A view answers nothing
+ * (above).
  *
  * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control"|"view",
@@ -340,14 +418,143 @@ const TAG_SCROLL = 5;
 const TAG_HISTORY = 6;
 const TAG_SIZE = 7;
 
-/** What the link handler opens: http and https only. */
+/**
+ * What the link handler opens: http and https only, and none with a user
+ * name or password before the host (https://bank.example@evil.example/
+ * reads as the bank and goes to evil.example).
+ */
 export function safeLink(uri) {
     try {
         const u = new URL(uri);
+        if (u.username !== '' || u.password !== '') return null;
         return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
     } catch (e) {
         return null;
     }
+}
+
+/**
+ * What a click on a link does (header comment, Links): 'open', 'ask'
+ * (offerLink: the target shown, Open to go) or null (nothing). On a touch
+ * screen a tap asks; with a mouse only Ctrl+click (Cmd+click on a Mac)
+ * acts, so the click that focuses the grid opens nothing; in a view
+ * (another user's terminal) it asks.
+ */
+export function linkAction(e, { mac, touch, view }) {
+    if (touch) return 'ask';
+    if (!(mac ? e.metaKey : e.ctrlKey)) return null;
+    return view ? 'ask' : 'open';
+}
+
+/** The pointer's hint for a link: its target, and with a mouse the click that opens it. */
+export function linkTitle(href, { mac, touch }) {
+    return touch ? href : `${href}\n${mac ? 'Cmd' : 'Ctrl'}+click to open`;
+}
+
+/**
+ * The touch selection bar's buttons over a selection: Copy, and Find only
+ * where there is find (the search addon loaded: optionalAddon).
+ */
+export function selectionButtons({ find }) {
+    return { copy: true, find };
+}
+
+/**
+ * An addon made (make) and loaded into term, or null when its script did
+ * not load (make throws a ReferenceError) or it fails: the terminal goes
+ * on without that feature.
+ */
+export function optionalAddon(term, make) {
+    try {
+        const addon = make();
+        term.loadAddon(addon);
+        return addon;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * The key that opens find (header comment, Find): Cmd+F on a Mac, else
+ * Ctrl+Shift+F (Ctrl+F stays ^F, the shell's and the editors'). Either way
+ * a key no program gets.
+ */
+export function findKey(e, mac) {
+    if (e.type !== 'keydown' || e.altKey || (e.key !== 'f' && e.key !== 'F' && e.keyCode !== 70)) return false;
+    return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.metaKey;
+}
+
+/**
+ * Find (header comment): the most matches marked (past it the count says
+ * so and only the current one is marked), and their colours.
+ */
+export const FIND = Object.freeze({
+    highlightLimit: 1000,
+    decorations: Object.freeze({
+        matchBackground: '#4d3f00', matchOverviewRuler: '#a07c00',
+        activeMatchBackground: '#a07c00', activeMatchBorder: '#ffd54d', activeMatchColorOverviewRuler: '#ffd54d',
+    }),
+});
+
+/** The find bar's count: index the current match (-1: past the limit), count the matches. */
+export function findCountText(index, count, limit = FIND.highlightLimit) {
+    if (count === 0) return 'No matches';
+    if (count >= limit) return `${limit}+ matches`;
+    if (index < 0) return count === 1 ? '1 match' : `${count} matches`;
+    return `${index + 1} of ${count}`;
+}
+
+/**
+ * The bell (header comment, Bell): a flash of `flash` ms, at most one every
+ * `every` ms, never while the frame is hidden, so a program ringing it
+ * nonstop cannot make the pane strobe.
+ */
+export const BELL = Object.freeze({ every: 1000, flash: 150 });
+
+/** Whether a bell rung at now flashes, the last flash at last (ms). */
+export function bellDue(last, now, shown, every = BELL.every) {
+    return shown && now - last >= every;
+}
+
+/**
+ * Character widths (header comment, Widths): xterm's provider, the
+ * graphemes addon's Unicode 15 with grapheme clusters, as tmux takes them.
+ */
+export const UNICODE = Object.freeze({ version: 'lem-15-graphemes', base: '15-graphemes' });
+
+/**
+ * The format characters tmux gives no cell (wcwidth 0) and the graphemes
+ * addon one: zero-width space, the direction marks, the bidi embeddings,
+ * overrides and isolates, word joiner and invisible operators, BOM, the
+ * Arabic letter mark, the Mongolian vowel separator, the language tag.
+ */
+export function zeroWidth(cp) {
+    return cp === 0x200b || cp === 0x200e || cp === 0x200f || (cp >= 0x202a && cp <= 0x202e)
+        || (cp >= 0x2060 && cp <= 0x206f) || cp === 0xfeff || cp === 0x061c || cp === 0x180e || cp === 0xe0001;
+}
+
+/**
+ * xterm's unicode property value (its UnicodeService.createPropertyValue):
+ * the character's kind, its width, whether it joins the cell before.
+ */
+const unicodeProps = (kind, width, join) => ((kind & 0xffffff) << 3) | ((width & 3) << 1) | (join ? 1 : 0);
+
+/**
+ * The graphemes addon's provider (base) with zeroWidth's characters joined
+ * to the cell before, taking no column, as tmux draws them; anything after
+ * one starts afresh (kind 0). At the start of the output (nothing before)
+ * the base's answer stands.
+ */
+export function tmuxWidths(base) {
+    return {
+        version: UNICODE.version,
+        get ambiguousCharsAreWide() {
+            return base.ambiguousCharsAreWide;
+        },
+        wcwidth: (cp) => (zeroWidth(cp) ? 0 : base.wcwidth(cp)),
+        charProperties: (cp, preceding) =>
+            zeroWidth(cp) && preceding !== 0 ? unicodeProps(0, (preceding >> 1) & 3, true) : base.charProperties(cp, preceding),
+    };
 }
 
 /**
@@ -1252,11 +1459,19 @@ export const SLOW_GPU = Object.freeze({
     window: 1000, windows: 3, backlog: 64 * 1024, parseFloor: 2 * 1024 * 1024, frameBound: 100,
     // The WebGL renderer draws every new glyph (character, colours,
     // attributes) into its atlas, which grows with the variety of the
-    // output (to 32 pages of up to 16384 px square): cleared every 8 MiB
-    // parsed while WebGL draws, so a flood of new glyphs cannot grow it
-    // without bound (the security review's S3-3). Plain output loses only
-    // its few glyphs, drawn again.
-    atlasEvery: 8 * 1024 * 1024,
+    // output (a page of 512 px square, then more, up to
+    // min(32, MAX_TEXTURE_IMAGE_UNITS) pages merged up to the GPU's largest
+    // texture: gigabytes) and never shrinks: xterm's clearTextureAtlas
+    // wipes the pages but keeps them. So the area of the pages the addon
+    // has added past its first (its add and remove events) is kept, and
+    // once a window it is over atlasArea (4 Mpx: 16 MiB of RGBA, held once
+    // in the page canvases and once as textures) the addon goes and a new
+    // one starts from one page (the security review's S3-3). Memory is
+    // bounded by that plus a second of drawing, however few bytes each new
+    // glyph costs. Ordinary output, coloured logs and editors included,
+    // fills a page or a few (a page holds some 450 narrow glyphs at 14 px
+    // and twice the pixels), far under it.
+    atlasArea: 4 * 1024 * 1024,
 });
 
 export class SlowGpu {
@@ -1302,7 +1517,7 @@ export function outputCredit(payload) {
 
 function main() {
     if (location.pathname !== '/__bb/term') return;
-    /* global Terminal, FitAddon, WebglAddon */
+    /* global Terminal, FitAddon, WebglAddon, SearchAddon, WebLinksAddon, UnicodeGraphemesAddon */
     // Font size (header comment): a pinch's, kept in this origin, else the
     // default for the pointer (refit).
     const FONT_KEY = 'lem.term.font.v1';
@@ -1330,30 +1545,87 @@ function main() {
             getWinSizeChars: false, getScreenSizeChars: false, getIconTitle: false,
             getWinTitle: false, pushTitle: false, popTitle: false, setWinLines: false,
         },
-        // OSC 8 links: http(s) only, opened with no opener and no referrer,
-        // by a click. The pointer shows where one goes; in a view (another
-        // user's terminal, whose text a program there chooses) a click asks
-        // first, showing the target (linkOffer).
-        linkHandler: {
-            activate(event, uri) {
-                const href = safeLink(uri);
-                if (href === null) return;
-                if (viewMode) offerLink(href);
-                else window.open(href, '_blank', 'noopener,noreferrer');
-            },
-            hover(event, uri) {
-                const href = safeLink(uri);
-                if (href !== null) el.title = href;
-            },
-            leave() {
-                el.removeAttribute('title');
-            },
-        },
+        // OSC 8 links (header comment, Links): openLink.
+        linkHandler: { activate: (event, uri) => openLink(event, uri), hover: (event, uri) => linkHover(uri), leave: () => linkLeave() },
+        // The decorations (find's matches) and the unicode handling (widths)
+        // are xterm's "proposed" API. Only Lem's code runs in this frame.
+        allowProposedApi: true,
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
+    // Links (header comment): an OSC 8 link and a plain URL in the output
+    // open through this one handler, http(s) only, with no opener and no
+    // referrer: with a mouse on Ctrl+click (Cmd+click on a Mac), on a touch
+    // screen by a tap that asks first, in a view (another user's terminal,
+    // whose text a program there chooses) by asking first (linkAction,
+    // linkOffer). The pointer shows where one goes.
+    function openLink(event, uri) {
+        // A touch's own mouse events: the tap has asked already (tapLink).
+        if (performance.now() - touchedAt < 1000) return;
+        const href = safeLink(uri);
+        if (href === null) return;
+        const act = linkAction(event, { mac, touch: coarse(), view: viewMode });
+        if (act === 'ask') offerLink(href);
+        else if (act === 'open') window.open(href, '_blank', 'noopener,noreferrer');
+    }
+    // A tap on a link asks (touchEnd calls tapLink with the touch's own
+    // point). Not through the mouse events a browser makes of the tap: they
+    // come all at once (Chromium), before xterm has found the link under
+    // them, and at a point the browser may have moved towards something it
+    // thinks clickable (Chromium's touch adjustment: another row). Instead
+    // xterm's link finder is shown a pointer moving onto the touch's cell,
+    // from the next row (a cell it last saw is not looked at again), and the
+    // hover it reports there asks (tapping). Dispatched on the screen alone,
+    // not bubbling: nothing else (no mouse report to the program) sees them.
+    let touchedAt = -Infinity;
+    let tapping = false;
+    function tapLink(x, y) {
+        if (screenEl === null) return;
+        const move = (cy) => screenEl.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: cy }));
+        const r = screenEl.getBoundingClientRect();
+        const h = r.height / term.rows;
+        screenEl.dispatchEvent(new MouseEvent('mouseleave'));
+        move(y + h < r.bottom ? y + h : y - h);
+        tapping = true;
+        try {
+            move(y);
+        } finally {
+            tapping = false;
+        }
+    }
+    function linkHover(uri) {
+        const href = safeLink(uri);
+        if (href === null) return;
+        el.title = linkTitle(href, { mac, touch: coarse() });
+        if (!tapping) return;
+        const act = linkAction(null, { mac, touch: true, view: viewMode });
+        if (act === 'ask') offerLink(href);
+        else if (act === 'open') window.open(href, '_blank', 'noopener,noreferrer');
+    }
+    function linkLeave() {
+        el.removeAttribute('title');
+    }
+    // Plain URLs (the web links addon finds them, http(s) only), opened by
+    // openLink, never by the addon's own handler.
+    // Each of the three addons is optional (optionalAddon): without its
+    // script, or if it fails, the terminal works without that feature.
+    optionalAddon(term, () => new WebLinksAddon.WebLinksAddon((event, uri) => openLink(event, uri), { hover: (event, uri) => linkHover(uri), leave: () => linkLeave() }));
+    // Widths (header comment): UNICODE.version's.
+    // The addon's own provider is not public: read from the pinned file's
+    // field (its node test checks the name). Without it, the addon's widths.
+    // Without the addon, xterm's own Unicode 6 widths.
+    const graphemes = optionalAddon(term, () => new UnicodeGraphemesAddon.UnicodeGraphemesAddon());
+    const base = graphemes?._provider15Graphemes;
+    if (base?.version === UNICODE.base) {
+        term.unicode.register(tmuxWidths(base));
+        term.unicode.activeVersion = UNICODE.version;
+    } else if (graphemes !== null) {
+        term.unicode.activeVersion = UNICODE.base;
+    }
+    // Find's search (header comment, Find); null: no find.
+    const searcher = optionalAddon(term, () => new SearchAddon.SearchAddon({ highlightLimit: FIND.highlightLimit }));
     // Synchronized output (DEC mode 2026, header comment) is not honoured:
     // xterm holds the redraw for up to a second per CSI ? 2026 h, so a
     // program repeating it would keep a viewer's screen at a redraw a
@@ -1389,77 +1661,79 @@ function main() {
             // Lost already.
         }
     };
-    // The GL the browser would give (header comment, Renderer), asked once:
-    // 'ok', 'software' (it says so, or it fails with a major performance
-    // caveat), or 'none' (no WebGL2). data-gpu says why the DOM draws.
+    // The GL the browser gives (header comment, Renderer), judged on the
+    // addon's own context, before it draws: no context of its own is made
+    // to ask. gpuKind: null until judged, then 'ok'; anything else is the
+    // DOM for good, and data-gpu says why ('none': no WebGL2 context without
+    // a major performance caveat; 'software': a name in SOFTWARE_GL).
     let gpuKind = null;
-    const probeGpu = () => {
-        const ask = (opts) => {
-            try {
-                return document.createElement('canvas').getContext('webgl2', opts);
-            } catch (e) {
-                return null;
-            }
-        };
-        const free = (gl) => {
-            try {
-                gl.getExtension('WEBGL_lose_context')?.loseContext();
-            } catch (e) {
-                // Lost already.
-            }
-        };
-        const gl = ask({ failIfMajorPerformanceCaveat: true });
-        if (gl === null) {
-            const any = ask(undefined);
-            if (any === null) return 'none';
-            free(any);
-            return 'software';
-        }
-        let name = '';
+    const glName = (gl) => {
         try {
             // The unmasked name where the browser gives it, else RENDERER
             // (Firefox no longer has the extension; its RENDERER is real).
             const ext = gl.getExtension('WEBGL_debug_renderer_info');
-            name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+            return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
         } catch (e) {
-            // No name: the caveat test above stands.
+            return '';   // No name: the caveat test stands.
         }
-        free(gl);
-        return softwareGl(name, appleDevice(navigator.platform, navigator.userAgent)) ? 'software' : 'ok';
+    };
+    const giveUp = (why) => {
+        gpuKind = why;
+        gpu.failed();
+        el.dataset.gpu = why;
     };
     const useWebgl = () => {
         if (typeof WebglAddon === 'undefined') {
             gpu.failed();
             return;
         }
-        gpuKind = gpuKind ?? probeGpu();
-        if (gpuKind !== 'ok') {
-            gpu.failed();
-            el.dataset.gpu = gpuKind;
-            return;
-        }
         const had = new Set(screenEl?.querySelectorAll('canvas') ?? []);
         let addon = null;
+        // The addon asks for its context inside loadAddon: asked here with
+        // failIfMajorPerformanceCaveat, which a browser on a software GL (or
+        // a GPU it blocks) refuses, so the addon throws. Only for that call.
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, opts, ...rest) {
+            return getContext.call(this, type, type === 'webgl2' ? { ...opts, failIfMajorPerformanceCaveat: true } : opts, ...rest);
+        };
         try {
             addon = new WebglAddon.WebglAddon();
             term.loadAddon(addon);
         } catch (e) {
-            // No WebGL2 here (or none left): the DOM renderer, for good.
+            // No WebGL2 here, none without the caveat, or none left: the DOM
+            // renderer, for good.
             try {
                 addon?.dispose();
             } catch (e2) {
                 // Never activated.
             }
-            gpu.failed();
-            el.dataset.gpu = 'none';
+            giveUp('none');
             return;
+        } finally {
+            HTMLCanvasElement.prototype.getContext = getContext;
         }
         let gl = null;
         for (const c of screenEl?.querySelectorAll('canvas') ?? []) {
             if (!had.has(c)) gl = gl ?? c.getContext('webgl2');
         }
-        webgl = { addon, gl };
+        webgl = { addon, gl, area: 0 };
         el.dataset.renderer = 'webgl';
+        // Judged once a page, on this context, before anything is drawn (the
+        // addon draws in an animation frame): a software GL's is given back
+        // at once. The name is read here and goes nowhere.
+        if (gpuKind === null) {
+            if (softwareGl(gl === null ? '' : glName(gl), appleDevice(navigator.platform, navigator.userAgent))) {
+                dropWebgl();
+                giveUp('software');
+                return;
+            }
+            gpuKind = 'ok';
+        }
+        // The area of the pages the atlas added (atlasArea); its first page
+        // came before these listeners and is not counted.
+        const w = webgl;
+        addon.onAddTextureAtlasCanvas((c) => { w.area += c.width * c.height; });
+        addon.onRemoveTextureAtlasCanvas((c) => { w.area -= c.width * c.height; });
         addon.onContextLoss(() => lost());
     };
     // A lost context falls back at once (the addon would wait 3 s for it to
@@ -1530,7 +1804,6 @@ function main() {
         requestAnimationFrame(frameTick);
     };
     let slowFrom = null;   // { at, written, parsed }: the window so far
-    let atlasFrom = 0;     // out.parsed at the atlas's last clearing
     setInterval(() => {
         const now = performance.now();
         if (webgl === null || !shown()) {
@@ -1539,11 +1812,13 @@ function main() {
             frameGaps = [];
             return;
         }
-        // The glyph atlas (header comment, Renderer) starts again every
-        // SLOW_GPU.atlasEvery bytes parsed, at most once a window.
-        if (out.parsed - atlasFrom >= SLOW_GPU.atlasEvery) {
-            atlasFrom = out.parsed;
-            term.clearTextureAtlas();
+        // The glyph atlas (header comment, Renderer): past
+        // SLOW_GPU.atlasArea, a new addon, which starts from one page
+        // (clearing it would keep every page it grew).
+        if (webgl.area > SLOW_GPU.atlasArea) {
+            dropWebgl();
+            useWebgl();
+            if (webgl === null) return;
         }
         const from = slowFrom;
         slowFrom = { at: now, written: out.written, parsed: out.parsed };
@@ -1563,6 +1838,18 @@ function main() {
             pickRenderer();
         }
     }, SLOW_GPU.window);
+    // The bell (header comment, Bell): a flash over the grid, at most one
+    // every BELL.every ms, and none while the frame is hidden.
+    let lastBell = -Infinity;
+    let bellTimer = 0;
+    term.onBell(() => {
+        const now = performance.now();
+        if (!bellDue(lastBell, now, shown())) return;
+        lastBell = now;
+        el.classList.add('lem-bell');
+        clearTimeout(bellTimer);
+        bellTimer = setTimeout(() => el.classList.remove('lem-bell'), BELL.flash);
+    });
     // View mode (header comment): set per connection, before its stream
     // opens (setView). viewSize is the engine's size for the grid, null
     // until its SYN reply.
@@ -1624,9 +1911,23 @@ function main() {
     // so it gets no bar (setView updates it). The bar's bytes take onData
     // and send() in any case, whose view gates drop them.
     const keyBarAllowed = () => !viewMode;
-    const keybar = mountKeyBar({ term, el, enabled: keyBarAllowed });
+    // While find's field has the focus the bar's keys do nothing: a key
+    // meant for the field never reaches the shell.
+    const keybar = mountKeyBar({
+        term, el, enabled: keyBarAllowed, onFind: () => findOpen(), find: searcher !== null,
+        held: () => document.activeElement === findInput,
+    });
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+    // Find (header comment), in a view too: its key opens the bar (or
+    // selects its field again), wherever the focus is in the frame, and
+    // reaches no program.
+    window.addEventListener('keydown', (e) => {
+        if (searcher === null || !findKey(e, mac)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        findOpen();
+    }, true);
     term.attachCustomKeyEventHandler((e) => {
         if (viewMode) {
             // A viewer's keys type nothing: a copy key copies the
@@ -1672,6 +1973,8 @@ function main() {
     let copying = null;
     let copied = false;
     document.addEventListener('copy', (e) => {
+        // A copy in find's field is the field's own (the browser's).
+        if (findBar.contains(e.target)) return;
         const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
@@ -1736,14 +2039,14 @@ function main() {
         if (swallowed(data)) return;
         // The bar's armed ctrl or alt on the next character typed.
         data = keybar.typed(data);
-        closeHistory();
+        closeHistory(false);
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
     });
     term.onBinary((data) => {
         if (viewMode) return;
         if (swallowed(data)) return;
-        closeHistory();
+        closeHistory(false);
         live();
         send(TAG_STDIN, Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
     });
@@ -1877,6 +2180,98 @@ function main() {
         if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
     });
     linkCancel.addEventListener('click', hideLink);
+
+    // Find (header comment): a bar over the grid's top right. It searches
+    // what xterm holds (searcher: the search addon), shows the matches and
+    // selects the current one; nothing goes upstream.
+    const findBar = document.createElement('div');
+    findBar.className = 'lem-find';
+    findBar.setAttribute('role', 'search');
+    findBar.hidden = true;
+    const findInput = document.createElement('input');
+    findInput.type = 'text';
+    findInput.placeholder = 'Find';
+    findInput.setAttribute('aria-label', 'Find in terminal');
+    for (const [k, v] of Object.entries({ autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search' })) {
+        findInput.setAttribute(k, v);
+    }
+    const findCount = document.createElement('span');
+    findCount.className = 'lem-find-count';
+    findCount.setAttribute('aria-live', 'polite');
+    const findButton = (label, aria) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.setAttribute('aria-label', aria);
+        // The focus stays in the field.
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        return b;
+    };
+    const findPrev = findButton('↑', 'Previous match');
+    const findNext = findButton('↓', 'Next match');
+    const findClose = findButton('×', 'Close find');
+    // What find covers, said where it matters: under tmux (the alternate
+    // screen) xterm holds the screen alone, and tmux the history.
+    const findHint = document.createElement('div');
+    findHint.className = 'lem-find-hint';
+    findHint.textContent = 'Searches what is on screen. Scrolling back to the history closes find.';
+    findBar.append(findInput, findCount, findPrev, findNext, findClose, findHint);
+    document.body.append(findBar);
+    const findOpts = { decorations: FIND.decorations };
+    const findShow = (r) => {
+        findCount.textContent = findInput.value === '' ? '' : findCountText(r.resultIndex, r.resultCount);
+    };
+    searcher?.onDidChangeResults(findShow);
+    const findGo = (back) => {
+        const q = findInput.value;
+        if (q === '') {
+            searcher?.clearDecorations();
+            findCount.textContent = '';
+            return;
+        }
+        if (back) searcher?.findPrevious(q, findOpts);
+        else searcher?.findNext(q, findOpts);
+    };
+    const findOpen = (text = '') => {
+        if (searcher === null) return;
+        // The history view would cover the matches: back to live first.
+        // (Opening the history view closes find: the two are never up
+        // together.)
+        closeHistory(false);
+        findBar.hidden = false;
+        findHint.hidden = term.buffer.active.type !== 'alternate';
+        if (text !== '') findInput.value = text;
+        findInput.focus();
+        findInput.select();
+        if (findInput.value !== '') findGo(false);
+    };
+    // focus: the keys back to the terminal (Escape, Close); false when the
+    // history view takes over (openHistory), whose keys then go nowhere
+    // until the view or the grid is clicked (the history key listener).
+    const findShut = (focus = true) => {
+        if (findBar.hidden) return;
+        if (document.activeElement === findInput) findInput.blur();
+        findBar.hidden = true;
+        searcher?.clearDecorations();
+        findCount.textContent = '';
+        if (focus) term.focus();
+    };
+    findInput.addEventListener('input', () => {
+        if (findInput.value === '') findGo(false);
+        else searcher?.findNext(findInput.value, { ...findOpts, incremental: true });
+    });
+    findInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            findGo(e.shiftKey);
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            findShut();
+        }
+    });
+    findPrev.addEventListener('click', () => findGo(true));
+    findNext.addEventListener('click', () => findGo(false));
+    findClose.addEventListener('click', findShut);
     offerButton.addEventListener('mousedown', (e) => e.preventDefault());
     offerButton.addEventListener('click', () => {
         const text = offered;
@@ -2080,6 +2475,11 @@ function main() {
     const copyButton = document.createElement('button');
     copyButton.type = 'button';
     copyButton.textContent = 'Copy';
+    // Find (header comment) with the selection's first line, where no key
+    // bar is (a view) as well as where one is.
+    const findSelButton = document.createElement('button');
+    findSelButton.type = 'button';
+    findSelButton.textContent = 'Find';
     // Paste (header comment): an editable field drawn as a button.
     const pasteField = document.createElement('textarea');
     pasteField.className = 'lem-paste';
@@ -2092,7 +2492,7 @@ function main() {
     for (const [k, v] of Object.entries(FIELD_ATTRS)) {
         pasteField.setAttribute(k, v);
     }
-    bar.append(copyButton, pasteField);
+    bar.append(copyButton, findSelButton, pasteField);
     const handles = [0, 1].map(() => {
         const h = document.createElement('div');
         h.className = 'lem-handle';
@@ -2150,6 +2550,7 @@ function main() {
     // is no room above).
     const placeBar = (x, y) => {
         copyButton.hidden = true;
+        findSelButton.hidden = true;
         barOn = true;
         bar.hidden = false;
         const bw = bar.offsetWidth;
@@ -2200,7 +2601,9 @@ function main() {
         };
         place(handles[0], r.left + s[0] * cw, s[1]);
         place(handles[1], r.left + (e[0] + 1) * cw, e[1]);
-        copyButton.hidden = false;
+        const shown = selectionButtons({ find: searcher !== null });
+        copyButton.hidden = !shown.copy;
+        findSelButton.hidden = !shown.find;
         barOn = withBar;
         bar.hidden = !withBar || (handles[0].hidden && handles[1].hidden);
         if (bar.hidden) return;
@@ -2231,6 +2634,11 @@ function main() {
         if (term.getSelection() !== selText) say('The text there changed: select it again');
         else if (copySelection()) say('Copied');
         closeMenu();
+    });
+    findSelButton.addEventListener('click', () => {
+        const text = term.getSelection().split('\n')[0].trim().slice(0, 200);
+        closeMenu();
+        findOpen(text);
     });
     // Paste's paste event: the sink (pasteIn; the field over the grid is in
     // el, whose listener takes it), and the menu closes. The close is on
@@ -2282,7 +2690,7 @@ function main() {
     const pasteText = (text) => {
         if (viewMode) return;
         if (swallowing() || (hist?.state === 'open' && stale())) {
-            closeHistory();
+            closeHistory(false);
             return;
         }
         term.paste(cleanPaste(text));
@@ -2393,6 +2801,9 @@ function main() {
     // go the old way (tag 5, xterm) without asking again.
     let canHistory = false;
     let hist = null;
+    // The view was clicked or tapped since it opened (it then has the
+    // keys: the frame's body has the focus).
+    let histClicked = false;
     let histSkipUntil = 0;
     const HIST_PAGE = 500;
     const hv = document.createElement('div');
@@ -2489,9 +2900,11 @@ function main() {
     // is never reset, so a late answer is never taken for a newer open's.
     let histOpens = 0;
     let histWait = 0;
+    hv.addEventListener('pointerdown', () => { histClicked = true; });
     const openHistory = (pending) => {
         if (menuOpen()) closeMenu();
-        const h = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false, newer: false };
+        histClicked = false;
+        const h = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false, newer: false, find: false };
         hist = h;
         histOpens++;
         histSend(HISTORY.open, 0, 0, Math.min(HISTORY.maxPage, Math.max(100, 3 * term.rows)));
@@ -2502,8 +2915,14 @@ function main() {
             if (hist === h && h.state === 'opening') historyFallback();
         }, HISTORY.openWait);
     };
-    function closeHistory() {
-        if (hist === null) return;
+    // findBack: find, if the view closed it as it opened, comes back (the
+    // view went: back down, Live, output at its bottom, the stream gone);
+    // false when the user goes on to the shell (a key, a paste, typing),
+    // whose input it would take. True if find came back.
+    function closeHistory(findBack = true) {
+        histClicked = false;
+        if (hist === null) return false;
+        const back = findBack && hist.find === true;
         if (hist.snap !== 0) histSend(HISTORY.close, hist.snap, 0, 0);
         hist = null;
         clearTimeout(histWait);
@@ -2514,6 +2933,10 @@ function main() {
         liveButton.classList.remove('lem-new');
         liveButton.removeAttribute('aria-label');
         hvLines.replaceChildren(hvEdge);
+        // Find, closed as the view opened: back, its query and the focus in
+        // its field.
+        if (back) findOpen();
+        return back;
     }
     // No history to show (a full-screen program, or none now): the travel so
     // far, and the drag's rest, go as before (tag 5).
@@ -2541,6 +2964,13 @@ function main() {
                 return;
             }
             Object.assign(hist, { state: 'open', snap: a.snap, total: a.total, from: a.count, cut: (a.flags & HISTORY.cut) !== 0 });
+            // Find and the history view are never up together (findOpen):
+            // find goes now the view is here (not when it is asked for:
+            // refused, find stays), and comes back as the view closes.
+            if (!findBar.hidden) {
+                hist.find = true;
+                findShut(false);
+            }
             hvLines.replaceChildren(hvEdge, renderLines(a.text));
             layoutHistory();
             hv.hidden = false;
@@ -2676,8 +3106,7 @@ function main() {
     }, { capture: true, passive: false });
     liveButton.addEventListener('mousedown', (e) => e.preventDefault());
     liveButton.addEventListener('click', () => {
-        closeHistory();
-        if (!coarse()) term.focus();
+        if (!closeHistory() && !coarse()) term.focus();
     });
     // The view's selection, when there is one: what a copy copies while it
     // is open (native selection: mouse, keyboard, a long press).
@@ -2690,6 +3119,11 @@ function main() {
     // a copy key copies its selection; anything typed goes live, to the shell.
     document.addEventListener('keydown', (e) => {
         if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        // Find's field keeps its keys; and a key at nobody (the frame's
+        // body, the view not clicked: find closed under it as the view
+        // opened) is nobody's.
+        if (findBar.contains(e.target)) return;
+        if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;
         const mine = e.target !== term.textarea;
         const sel = viewSelection();
         if (mine && clipboardKey(e, { mac, selection: sel !== null }) === 'copy') {
@@ -2705,14 +3139,14 @@ function main() {
         if (hist.state === 'open' && stale()) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            closeHistory();
+            closeHistory(false);
             term.focus();
             swallowUntil = performance.now() + 1000;
             return;
         }
         if (!mine) return;
         const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);
-        closeHistory();
+        closeHistory(false);
         term.focus();
         if (bytes === null) return;
         e.preventDefault();
@@ -2735,6 +3169,8 @@ function main() {
     // Otherwise a paste in the view (the browser's menu, or Cmd+V) is the
     // shell's, as xterm's own (the listener on el).
     document.addEventListener('paste', (e) => {
+        // Find's field takes its own paste, in a view too.
+        if (findBar.contains(e.target)) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -2744,14 +3180,16 @@ function main() {
         if (swallowing() || (hist?.state === 'open' && stale())) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            closeHistory();
+            closeHistory(false);
             term.focus();
             return;
         }
         if (el.contains(e.target) || e.target === pasteField) return;
+        // At nobody (as for keys, above): nobody's.
+        if (!hv.contains(e.target) && !histClicked) return;
         e.preventDefault();
         const text = e.clipboardData?.getData('text/plain');
-        closeHistory();
+        closeHistory(false);
         term.focus();
         if (typeof text === 'string') term.paste(cleanPaste(text));
     }, true);
@@ -2763,7 +3201,7 @@ function main() {
     function swallowed(data) {
         if (data.charCodeAt(0) === 0x1b) return false;
         if (!swallowing() && !(hist?.state === 'open' && stale())) return false;
-        closeHistory();
+        closeHistory(false);
         return true;
     }
     term.onResize(() => {
@@ -2886,6 +3324,7 @@ function main() {
         else travel(dy, t.clientX, t.clientY);
     });
     const touchEnd = once((e) => {
+        touchedAt = performance.now();
         if (e.touches.length === 0) pasteLayer.style.visibility = '';
         if (gesture === null) return;
         if (gesture.kind === 'pinch') {
@@ -2925,6 +3364,8 @@ function main() {
                 startGlide(v, t.clientX, t.clientY, gesture.history ? (dy, x, y) => histTravel(dy, false, x, y) : travel);
             }
         }
+        // A tap: a link under it asks.
+        if (gesture.kind === 'pending' && e.type === 'touchend') tapLink(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
         gesture = null;
     });
     // A long press the platform took may still end in a click (Chromium
@@ -2970,7 +3411,11 @@ function main() {
     el.addEventListener('click', () => term.focus());
     // The dashboard hands the keys back with iframe.focus() as a pane goes
     // full screen or comes back: they go to the grid, not to the body.
-    window.addEventListener('focus', () => term.focus());
+    // While find is open the keys go to its field.
+    window.addEventListener('focus', () => {
+        if (findBar.hidden) term.focus();
+        else if (document.activeElement !== findInput) findInput.focus();
+    });
 
     // view_size and stream_end, built by their own functions (numbers and
     // an enum), go to the dashboard only from a view.
@@ -3154,7 +3599,9 @@ function main() {
                     ...synCopyMember(copyAllowed, copyOff),
                 }));
                 term.reset();
-                term.focus();
+                // Not from find's field while it is open.
+                if (findBar.hidden) term.focus();
+                else findInput.focus();
             },
             onStreamFrame(f) {
                 if (stream === null || f.streamId !== stream.id) return;

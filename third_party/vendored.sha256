@@ -12,6 +12,12 @@ ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527  internal/contr
 e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  internal/control/web/vendor/addon-fit-0.11.0/LICENSE
 b85f8d4b3e9756bebb757e3fe47134d70f03ea3d6b187624426d2e2b65dec06c  internal/control/web/vendor/addon-webgl-0.19.0/lib/addon-webgl.js
 21b975c39532001d431dc3b2c29fbff691d83f370833a66b54698bda290fde0e  internal/control/web/vendor/addon-webgl-0.19.0/LICENSE
+7bc1b8c7b3549411f6f6f779524c4ded6ca621fd80d64b40a70ae7c78aefbf55  internal/control/web/vendor/addon-search-0.16.0/lib/addon-search.js
+689ceb10716bd7a87a804c14951d7c2b818cbd60aab83d540902470ce3b13444  internal/control/web/vendor/addon-search-0.16.0/LICENSE
+b74864125ef3889753b94e61eb4dabb99b2a27f920f0c9a7bd53cbe6d10f032a  internal/control/web/vendor/addon-web-links-0.12.0/lib/addon-web-links.js
+689ceb10716bd7a87a804c14951d7c2b818cbd60aab83d540902470ce3b13444  internal/control/web/vendor/addon-web-links-0.12.0/LICENSE
+8e7f926f4def5733a190b80cff5cbaa550404e143b0750962f7d756138203cb8  internal/control/web/vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js
+a26afeeba9ab0a19502a73df658d8fb09186d0906c81af6c04d334064971e81f  internal/control/web/vendor/addon-unicode-graphemes-0.4.0/LICENSE
 f28af62faa9eec1e5482cf6e2a3e06bc865fa2fa6937bd56c14d2be23c9b4c46  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-Regular.woff2
 65d25fc111c40fd6b481d9db860af365730752228dfd8a246e79648d8a01f02a  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-Medium.woff2
 04235f235483213906d69cafb7a87ee197adaffacb081c8a7f809d00f9b353cd  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-SemiBold.woff2

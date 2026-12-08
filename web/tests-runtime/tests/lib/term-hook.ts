@@ -182,12 +182,25 @@ export function selected(f: Frame): Promise<boolean> {
   return f.evaluate(() => (window as unknown as { __lemT: { term: { hasSelection(): boolean } | null } }).__lemT.term?.hasSelection() === true);
 }
 
-/** Moves the mouse onto `text` on the screen (textPoint), then clicks it `clicks` times (0: only moves there). */
-export async function clickText(f: Frame, text: string, { clicks = 1, which = 'first' as 'first' | 'last' } = {}): Promise<void> {
+/**
+ * Moves the mouse onto `text` on the screen (textPoint), then clicks it `clicks` times (0: only moves there),
+ * with `mod` held if given (a link opens on Ctrl+click: 'Control').
+ */
+export async function clickText(
+  f: Frame,
+  text: string,
+  { clicks = 1, which = 'first' as 'first' | 'last', mod = null as 'Control' | 'Meta' | null } = {},
+): Promise<void> {
   const p = await textPoint(f, text, which);
   const page = f.page();
   await page.mouse.move(p.x, p.y, { steps: 2 });
-  if (clicks > 0) await page.mouse.click(p.x, p.y, { clickCount: clicks });
+  if (clicks === 0) return;
+  if (mod !== null) await page.keyboard.down(mod);
+  try {
+    await page.mouse.click(p.x, p.y, { clickCount: clicks });
+  } finally {
+    if (mod !== null) await page.keyboard.up(mod);
+  }
 }
 
 /** Where `text` is on the screen (its first or last showing, by the buffer), in the page's coordinates: the middle of its cells. */

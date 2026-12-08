@@ -244,12 +244,15 @@ It had the same five 5.5.0 and 0.10.0 files, byte for byte, until terminal
 stage 1a moved it to xterm.js 6 and added the WebGL renderer: the latest
 stable releases (not betas) of the three packages, the addons the ones
 published for xterm 6.0.0 (`peerDependencies`: none; `dependencies`: none).
-The page loads the packages' UMD builds (`lib/*.js`) as classic scripts,
+Terminal stage 1b added three more addons published with xterm 6.0.0, the
+same way: search (the find bar), web links (plain URLs as links) and unicode
+graphemes (character widths; the registry's latest, 0.4.0, which its README
+calls experimental). The page loads the packages' UMD builds (`lib/*.js`) as classic scripts,
 as before; the `.mjs` builds and source maps are not vendored.
 
 Each tarball was fetched inside a `node:24-bookworm-slim` container (an
 image build on Lem's own builder, the only network access) on 2026-12-08
-and checked, before it was unpacked, against the version's published
+(stage 1a's three, then stage 1b's three) and checked, before it was unpacked, against the version's published
 `dist.integrity` (SHA-512) and `dist.shasum` (SHA-1) in the registry's
 metadata and against the same values pinned in the fetch script; all
 matched. The licence is each package's own `LICENSE` file (and its
@@ -261,6 +264,9 @@ hashes, and the licence-header gate holds the files to them.
 | @xterm/xterm | 6.0.0 | `https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz` (integrity `sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==`, shasum `93637b0f2ee3a70718b5746a27c9c506af16745b`) | `908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6` | MIT |
 | @xterm/addon-fit | 0.11.0 | `https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz` (integrity `sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==`, shasum `ba4778b69fcc9044a060c2176bbe077657d7b37e`) | `26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0` | MIT |
 | @xterm/addon-webgl | 0.19.0 | `https://registry.npmjs.org/@xterm/addon-webgl/-/addon-webgl-0.19.0.tgz` (integrity `sha512-b3fMOsyLVuCeNJWxolACEUED0vm7qC0cy4wRvf3oURSzDTYVQiGPhTnhWZwIHdvC48Y+oLhvYXnY4XDXPoJo6A==`, shasum `02533c3f7c0af3ac9a44bbb095cbd47d48e90c25`) | `b51c9ca08dfd1b35e1f1b833334497a9a8412110569b26e03cb6e1ab7341fb61` | MIT |
+| @xterm/addon-search | 0.16.0 | `https://registry.npmjs.org/@xterm/addon-search/-/addon-search-0.16.0.tgz` (integrity `sha512-9OeuBFu0/uZJPu+9AHKY6g/w0Czyb/Ut0A5t79I4ULoU4IfU5BEpPFVGQxP4zTTMdfZEYkVIRYbHBX1xWwjeSA==`, shasum `ddadcbc6e556e45fc4b153f8a0efdf2aa1456b82`) | `e9d0795c72f4de749ed996ad7868f0738b44f37cee1e483be81977cefd7f4f81` | MIT |
+| @xterm/addon-web-links | 0.12.0 | `https://registry.npmjs.org/@xterm/addon-web-links/-/addon-web-links-0.12.0.tgz` (integrity `sha512-4Smom3RPyVp7ZMYOYDoC/9eGJJJqYhnPLGGqJ6wOBfB8VxPViJNSKdgRYb8NpaM6YSelEKbA2SStD7lGyqaobw==`, shasum `bc34ae46f4c12012256d451ac2b9be791c0b6bfa`) | `bf463cfff1af4bb1903509830c62ed06bcd0589039f15ea5fba71d7bae5a86da` | MIT |
+| @xterm/addon-unicode-graphemes | 0.4.0 | `https://registry.npmjs.org/@xterm/addon-unicode-graphemes/-/addon-unicode-graphemes-0.4.0.tgz` (integrity `sha512-9+/CqwbKcnlkJU4d3wIgO+wjsL8f6vyz+UwUWLu6nADQz8Gr8ONqGCJfdDjIdI+yYZLABQqQy47FzEM6AWELjw==`, shasum `cbefa308c9177dac0a5044f52dfbba35e8303832`) | `293ff2ccc3f8fb0297606f2a135e7649fb20bc6d99806f8615d3a19fbcf16fc6` | MIT |
 
 | Vendored file (under `internal/control/web/vendor/`) | Package path | SHA-256 |
 |---|---|---|
@@ -271,6 +277,12 @@ hashes, and the licence-header gate holds the files to them.
 | `addon-fit-0.11.0/LICENSE` | `LICENSE` | `e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f` |
 | `addon-webgl-0.19.0/lib/addon-webgl.js` | `lib/addon-webgl.js` | `b85f8d4b3e9756bebb757e3fe47134d70f03ea3d6b187624426d2e2b65dec06c` |
 | `addon-webgl-0.19.0/LICENSE` | `LICENSE` | `21b975c39532001d431dc3b2c29fbff691d83f370833a66b54698bda290fde0e` |
+| `addon-search-0.16.0/lib/addon-search.js` | `lib/addon-search.js` | `7bc1b8c7b3549411f6f6f779524c4ded6ca621fd80d64b40a70ae7c78aefbf55` |
+| `addon-search-0.16.0/LICENSE` | `LICENSE` | `689ceb10716bd7a87a804c14951d7c2b818cbd60aab83d540902470ce3b13444` |
+| `addon-web-links-0.12.0/lib/addon-web-links.js` | `lib/addon-web-links.js` | `b74864125ef3889753b94e61eb4dabb99b2a27f920f0c9a7bd53cbe6d10f032a` |
+| `addon-web-links-0.12.0/LICENSE` | `LICENSE` | `689ceb10716bd7a87a804c14951d7c2b818cbd60aab83d540902470ce3b13444` |
+| `addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js` | `lib/addon-unicode-graphemes.js` | `8e7f926f4def5733a190b80cff5cbaa550404e143b0750962f7d756138203cb8` |
+| `addon-unicode-graphemes-0.4.0/LICENSE` | `LICENSE` | `a26afeeba9ab0a19502a73df658d8fb09186d0906c81af6c04d334064971e81f` |
 
 The `LICENSE` files are kept beside the code they cover (and served with
 it). Their texts (xterm 6.0.0's and addon-fit 0.11.0's are, byte for byte,
@@ -330,6 +342,78 @@ THE SOFTWARE.
 
 ```text
 Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+#### @xterm/addon-search 0.16.0 (`vendor/addon-search-0.16.0/LICENSE`)
+
+```text
+Copyright (c) 2017, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+#### @xterm/addon-web-links 0.12.0 (`vendor/addon-web-links-0.12.0/LICENSE`)
+
+```text
+Copyright (c) 2017, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+#### @xterm/addon-unicode-graphemes 0.4.0 (`vendor/addon-unicode-graphemes-0.4.0/LICENSE`)
+
+```text
+Copyright (c) 2023, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

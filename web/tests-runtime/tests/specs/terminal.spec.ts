@@ -52,13 +52,13 @@ test('O-13: javascript: and data: links do nothing; an https link opens without 
   });
   for (const text of ['js-link', 'data-link']) {
     const opened = context.waitForEvent('page', { timeout: 2000 }).then(() => true, () => false);
-    await clickText(f, text);
+    await clickText(f, text, { mod: 'Control' });
     expect(await opened, `${SECURE} ${text} opened a window`).toBe(false);
   }
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   expect(await f.evaluate(() => (window as unknown as { __opened: string[] }).__opened), `${SECURE} the frame opened a non-http link`).toEqual([]);
   const popup = context.waitForEvent('page');
-  await clickText(f, 'https-link');
+  await clickText(f, 'https-link', { mod: 'Control' });
   const p = await popup;
   await p.waitForLoadState();
   expect(p.url()).toBe('https://evil.test/landing');
@@ -510,3 +510,257 @@ for (const notices of [false, true]) {
     }
   });
 }
+
+// ---- terminal stage 1b: plain URLs as links, the bell, widths --------------
+
+async function shell(page: Page): Promise<Frame> {
+  await signIn(page);
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await f.locator('.xterm').click();
+  return f;
+}
+
+/** Output written straight to the frame's xterm, as if the shell printed it, once parsed. */
+const print = (f: Frame, data: string) =>
+  f.evaluate((d) => {
+    const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void } } }).__lemT.term;
+    return new Promise<void>((r) => term.write(d, r));
+  }, data);
+
+/** window.open recorded, not run: what the frame asks to open, and how. */
+const recordOpens = (f: Frame) =>
+  f.evaluate(() => {
+    const w = window as unknown as { __opened: unknown[][] };
+    w.__opened = [];
+    window.open = (...a: unknown[]) => {
+      w.__opened.push(a.map((x) => (x === undefined ? 'undefined' : String(x))));
+      return null;
+    };
+  });
+const opened = (f: Frame) => f.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened);
+
+/** Hovered first (xterm finds a line's links as the pointer comes), then clicked. */
+async function clickLink(page: Page, f: Frame, text: string, mod: 'Control' | null): Promise<void> {
+  await clickText(f, text, { clicks: 0 });
+  await page.waitForTimeout(150);
+  await clickText(f, text, { mod });
+}
+
+test('[secure] a plain URL in the output is a link that opens only through Lem\'s handler: Ctrl+click, http(s), no opener; javascript:, data:, file: and other schemes are no links', async ({ page }) => {
+  const f = await shell(page);
+  await recordOpens(f);
+  await print(f, '\r\nsee https://evil.test/plain-link now\r\njavascript://evil.test/%0Aalert(1)\r\ndata://evil.test/x\r\n'
+    + 'file:///etc/passwd\r\nftp://evil.test/f\r\nvbscript://evil.test/v\r\n$ ');
+  for (const text of ['javascript://evil.test', 'data://evil.test', 'file:///etc/passwd', 'ftp://evil.test', 'vbscript://evil.test']) {
+    await clickLink(page, f, text, 'Control');
+  }
+  await page.waitForTimeout(300);
+  expect(await opened(f), `${SECURE} a non-http(s) "link" was opened`).toEqual([]);
+  // The pointer shows where it goes, and the click that opens it.
+  await clickText(f, 'https://evil.test/plain-link', { clicks: 0 });
+  await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/plain-link\nCtrl+click to open');
+  // A plain click (the one that focuses the grid) opens nothing.
+  await clickLink(page, f, 'https://evil.test/plain-link', null);
+  await page.waitForTimeout(400);
+  expect(await opened(f), `${SECURE} a plain click on a printed URL opened it`).toEqual([]);
+  await clickLink(page, f, 'https://evil.test/plain-link', 'Control');
+  await expect
+    .poll(() => opened(f), { message: `${SECURE} the plain URL opened other than through Lem's handler (http(s) only, a new window, no opener, no referrer)` })
+    .toEqual([['https://evil.test/plain-link', '_blank', 'noopener,noreferrer']]);
+});
+
+test('[secure] a link with a user name before its host (bank.example@evil.test) opens nothing, plain or OSC 8', async ({ page }) => {
+  const f = await shell(page);
+  await recordOpens(f);
+  await print(f, '\r\nplain https://accounts.example.com@evil.test/u here\r\n'
+    + '\x1b]8;;https://bank.example:pw@evil.test/o\x1b\\osc-userinfo\x1b]8;;\x1b\\ there\r\n$ ');
+  await clickLink(page, f, 'https://accounts.example.com@evil.test/u', 'Control');
+  await clickLink(page, f, 'osc-userinfo', 'Control');
+  await page.waitForTimeout(400);
+  expect(await opened(f), `${SECURE} a link with a user name or password was opened`).toEqual([]);
+});
+
+test.describe('links on a touch screen', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
+  test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
+
+  test('[secure] a tap on a link asks first, showing the target; Open opens it, with no opener', async ({ page }) => {
+    await signIn(page);
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
+    await recordOpens(f);
+    await print(f, '\r\nhttps://evil.test/tapped\r\n$ ');
+    const p = await textPoint(f, 'https://evil.test/tapped');
+    await page.touchscreen.tap(p.x, p.y);
+    await page.waitForTimeout(500);
+    expect(await opened(f), `${SECURE} a tap opened a link without asking`).toEqual([]);
+    const ask = f.getByRole('dialog', { name: 'Open link' });
+    await expect(ask, 'a tap on a link did not ask').toBeVisible();
+    await expect(ask).toContainText('https://evil.test/tapped');
+    await ask.getByRole('button', { name: 'Open' }).click();
+    await expect.poll(() => opened(f)).toEqual([['https://evil.test/tapped', '_blank', 'noopener,noreferrer']]);
+    await expect(ask).toBeHidden();
+    // An OSC 8 link asks the same way, showing its real target.
+    await print(f, '\x1b]8;;https://evil.test/osc-tapped\x1b\\osc-tapped\x1b]8;;\x1b\\ there\r\n$ ');
+    const q = await textPoint(f, 'osc-tapped');
+    await page.touchscreen.tap(q.x, q.y);
+    await expect(ask, 'a tap on an OSC 8 link did not ask').toBeVisible();
+    await expect(ask).toContainText('https://evil.test/osc-tapped');
+    expect(await opened(f), `${SECURE} a tap opened an OSC 8 link without asking`).toHaveLength(1);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toBeHidden();
+    await page.waitForTimeout(300);
+    expect(await opened(f), 'Cancel opened nothing').toHaveLength(1);
+  });
+});
+
+/** How many times the bell has flashed in the frame since the count (re)started (countBells). */
+const bells = (f: Frame) => f.evaluate(() => (window as unknown as { __bells: number }).__bells);
+const countBells = (f: Frame) =>
+  f.evaluate(() => {
+    const w = window as unknown as { __bells: number; __bellsWatched?: true };
+    w.__bells = 0;
+    if (w.__bellsWatched) return;
+    w.__bellsWatched = true;
+    const el = document.getElementById('terminal');
+    if (el === null) throw new Error('no #terminal');
+    let on = el.classList.contains('lem-bell');
+    new MutationObserver(() => {
+      const now = el.classList.contains('lem-bell');
+      if (now && !on) w.__bells++;
+      on = now;
+    }).observe(el, { attributes: true, attributeFilter: ['class'] });
+  });
+/** Rings the bell every ms for total ms, from the output. */
+const ring = (f: Frame, every: number, total: number) =>
+  f.evaluate(async ([e, t]) => {
+    const term = (window as unknown as { __lemT: { term: { write(d: string): void } } }).__lemT.term;
+    for (let at = 0; at < t; at += e) {
+      term.write('\x07');
+      await new Promise((r) => setTimeout(r, e));
+    }
+  }, [every, total] as const);
+
+test('[secure] the bell flashes the grid, at most once a second, and never while the frame is hidden', async ({ page }) => {
+  const f = await shell(page);
+  await countBells(f);
+  await ring(f, 1, 1);
+  await expect.poll(() => bells(f), { message: 'a BEL flashed nothing' }).toBe(1);
+  // A program ringing five times a second for 2.5 s (each ring after the
+  // last flash is over): two or three flashes, not a strobe.
+  await page.waitForTimeout(1100);
+  await countBells(f);
+  await ring(f, 200, 2500);
+  const n = await bells(f);
+  expect(n, `${SECURE} the bell strobed: ${n} flashes in 2.5 s`).toBeLessThanOrEqual(3);
+  expect(n).toBeGreaterThanOrEqual(2);
+  // Hidden (the dashboard hides a pane): rung, nothing flashes.
+  const iframe = await f.frameElement();
+  await iframe.evaluate((el) => void ((el as HTMLElement).style.display = 'none'));
+  await page.waitForTimeout(1500);
+  await countBells(f);
+  await ring(f, 50, 1500);
+  expect(await bells(f), `${SECURE} a hidden frame flashed`).toBe(0);
+  await iframe.evaluate((el) => void ((el as HTMLElement).style.display = ''));
+});
+
+// What tmux 3.8 takes each as (its cursor after printing it, measured in
+// the go-test image with tmux 3.8: term.js's header, Widths), and xterm
+// with term.js's provider must agree, or the row after it is drawn off.
+const WIDTHS: [string, string, number][] = [
+  ['CJK', '\u4e2d', 2],
+  ['fullwidth A', '\uff21', 2],
+  ['Hangul', '\uac00', 2],
+  ['an emoji', '\u{1F600}', 2],
+  ['a heart (text)', '\u2764', 1],
+  ['a heart with VS16', '\u2764\ufe0f', 2],
+  ['the sun with VS16', '\u2600\ufe0f', 2],
+  ['a watch', '\u231a', 2],
+  ['a skin tone', '\u{1F44D}\u{1F3FD}', 2],
+  ['a ZWJ family', '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}', 2],
+  ['a flag', '\u{1F1E9}\u{1F1EA}', 2],
+  ['a keycap', '1\ufe0f\u20e3', 2],
+  ['the rainbow flag', '\u{1F3F3}\ufe0f\u200d\u{1F308}', 2],
+  ['e and a combining acute', 'e\u0301', 1],
+  ['a zero-width space between', 'a\u200bb', 2],
+  ['a zero-width space after CJK', '\u4e2d\u200bb', 3],
+  ['a direction mark between', 'a\u200eb', 2],
+  ['a bidi isolate around', 'a\u2066b\u2069c', 3],
+  ['a BOM between', 'a\ufeffb', 2],
+  ['a soft hyphen between', 'a\u00adb', 3],
+];
+
+test('wide characters and emoji sequences take the cells tmux 3.8 gives them', async ({ page }) => {
+  const f = await shell(page);
+  const got = await f.evaluate(async (cases) => {
+    const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void; buffer: { active: { cursorX: number } } } } }).__lemT.term;
+    const w = (d: string) => new Promise<void>((r) => term.write(d, r));
+    const out: Record<string, number> = {};
+    for (const [name, text] of cases) {
+      await w('\r\n');
+      await w(text);
+      out[name] = term.buffer.active.cursorX;
+    }
+    return out;
+  }, WIDTHS.map(([n, t]) => [n, t] as const));
+  expect(got).toEqual(Object.fromEntries(WIDTHS.map(([n, , w]) => [n, w])));
+});
+
+// The security review of #262 (S3-5): xterm sets no direction or
+// unicode-bidi, and its DOM renderer puts a row's cells in spans of text,
+// so a bidi control joined to a cell (zero width, as tmux has it) might
+// reorder what follows it on screen while the buffer, a copy and a link
+// keep the logical order. Settled here, on the DOM renderer.
+// What a program's bidi controls do to a row in the DOM renderer (#262
+// review, S3-5). Embeddings, isolates and marks leave letters in cell
+// order; an override (RLO) does not: the browser draws the rest of that row
+// (one block, so never past it) reversed, while xterm's buffer, and so a
+// copy, keeps cell order. Known and reported, not fixed
+// here; this spec says when that changes. (The WebGL renderer draws cell by
+// cell.)
+test("bidi controls in the output: the DOM renderer draws a row in cell order, except after an override (RLO), which it reverses to the row's end", async ({ page }) => {
+  const f = await shell(page);
+  expect((await termStats(f)).renderer).toBe('dom');
+  const cases: [string, string][] = [
+    ['RLO', 'ab\u202ecd'],
+    ['RLE', 'gh\u202bij'],
+    ['RLI', 'kl\u2067mn'],
+    ['RLM', 'op\u200fqr'],
+  ];
+  await print(f, '\r\n' + cases.map(([, t]) => t).join('\r\n') + '\r\n$ ');
+  // Drawn (the DOM renderer draws on the next frame).
+  await expect(f.locator('.xterm-rows')).toContainText('qr');
+  const order = await f.evaluate((pairs) => {
+    const out: Record<string, boolean | string> = {};
+    const rows = [...document.querySelectorAll('.xterm-rows > div')];
+    for (const [name, text] of pairs) {
+      const pre = text.slice(0, 2);
+      const row = rows.find((r) => (r.textContent ?? '').includes(pre));
+      if (!row) {
+        out[name] = 'no row';
+        continue;
+      }
+      // Where each of the last two letters is drawn.
+      const x = (ch: string) => {
+        const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n !== null; n = w.nextNode()) {
+          const i = (n.textContent ?? '').indexOf(ch);
+          if (i < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, i);
+          r.setEnd(n, i + 1);
+          return r.getBoundingClientRect().x;
+        }
+        return NaN;
+      };
+      const a = text.at(-2) ?? '';
+      const b = text.at(-1) ?? '';
+      out[name] = x(pre[1] ?? '') < x(a) && x(a) < x(b);
+    }
+    return out;
+  }, cases);
+  expect(order).toEqual({ RLO: false, RLE: true, RLI: true, RLM: true });
+});
