@@ -508,6 +508,8 @@ his phone) keep working with one armed click, and no URL reaches the app without
   indicator (§7.3); the connection's state and **Reconnect**; **Workspace**, a link that opens
   `app.lem.gg/workspace` in a new tab. On a narrow screen the names shorten first; the whose mark
   and the account do not.
+- *2026-12-08: ADR-0015 §9 changes this link to **Workspaces**, opening the workspace that holds
+  the resource's pane.*
 - Names come from the CP (`/__lem/tab/me`) and are set as text, never markup, never from a frame;
   the document title is "*grafana* · *nas*". This replaces the chrome `D` draws around a frame today
   (ADR-0003 §5).

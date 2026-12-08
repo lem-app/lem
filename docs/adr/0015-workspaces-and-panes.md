@@ -1,10 +1,11 @@
-# ADR-0015: Workspaces of panes
+# ADR-0015: Workspaces and panes
 
-- **Status:** **Proposed** 2026-12-07, revision 4. Nothing is built. The build is gated on step 0's
-  measurements (§12, §13). Revisions 2 and 3 answer the review `adr-0015-workspace-blocks-review.md`
-  and its verification of revision 2; revision 4 applies the owner's naming ruling (§3.5). Appendix A
-  has the disposition of every finding.
-- **Date:** 2026-12-07 · **Deciders:** project owner
+- **Status:** **Accepted** 2026-12-08 (revision 5): the design is accepted and the owner's rulings
+  are recorded (§16). The build is gated on step 0's measurements (§12, §13). Revisions 2 and 3
+  answer the review `adr-0015-workspace-blocks-review.md` and its verification of revision 2;
+  revision 4 applies the owner's naming ruling (§3.5); revision 5 records the rulings. Appendix A has
+  the disposition of every finding. Nothing is built.
+- **Date:** 2026-12-07, accepted 2026-12-08 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0014 resources in their own tab;
   0015 is the next free number.
 - **Scope:** today's single tabbed Workspace becomes several **workspaces**, each a free-tiling
@@ -104,8 +105,8 @@ roles, apps beside terminals, many machines in one layout. Designed for a public
 1. **Model (Q1).** A user has up to 20 **workspaces**; a workspace is a split tree of up to 8
    **panes**; a pane shows one terminal or app (any machine, own or shared), or is the workspace's
    one **empty** chooser. The view that lists and shows them is **Workspaces**, at `/workspaces`
-   (§3.5). A terminal is in at most one pane; the user's own apps may be duplicated,
-   shared apps not (§3).
+   (§3.5). Any number of terminals, each in its own pane; only the **same** terminal cannot show in
+   two panes at once. The user's own apps may be duplicated, shared apps not (§3.3).
 2. **Document (Q2).** Version 2 encodes each tree as a flat, ordered list of cells with parent
    references, so it stays within the wire's 4-level cap. Every edit and merge ends in one
    normalisation whose output always passes the CP's checks; migration from version 1 is a pure
@@ -128,9 +129,10 @@ roles, apps beside terminals, many machines in one layout. Designed for a public
    away in other workspaces 30 minutes are. Starts are paced under the CP's limits with a waiting card,
    never a refusal (§7).
 7. **Sharing (Q5).** Shared panes are synced; every header says whose and the role; shared app
-   frames lose `fullscreen` and `allow-modals`; **panes are islands** (§8). A hostile shared app
+   frames keep `fullscreen` (video) and `allow-modals`, with their residuals recorded; **panes are
+   islands** (§8). A hostile shared app
    harvesting the guest's relay credentials exists today; its fix (a second relay handle per guest
-   for everything shared with them) is put to the owner on its own track (§8.4).
+   for everything shared with them) is ruled, on its own track before app sharing is public (§8.4).
 8. **Own tabs (Q6)**, **status (Q7)**, **security (Q8)**, **build (Q9)**: §9-§13. Nothing in ADR-0003
    is loosened; the wire's depth cap is unchanged; the engine is unchanged in every step.
 
@@ -156,8 +158,10 @@ roles, apps beside terminals, many machines in one layout. Designed for a public
 
 **Why these words:** the owner's rulings (O-1). "Workspace", not "tab": browser tabs and "Open in
 its own tab" (ADR-0014) already use "tab", and today's `Tab` is one resource, which becomes a pane.
-"Pane", not "window" (the browser's, the system's and tmux's windows) nor "block". There is no
-"page" concept: "page" is left to its web meanings (a web page, an app's page state).
+"Pane", not "window" (the browser's and the system's) nor "block": it is the same concept as tmux's
+and Ghostty's panes, which Lem emulates and extends across machines, so the overlap with tmux's word
+is intended. There is no "page" concept: "page" is left to its web meanings (a web page, an app's
+page state).
 
 ### 3.2 What a pane is
 
@@ -170,9 +174,13 @@ its own tab" (ADR-0014) already use "tab", and today's `Tab` is one resource, wh
 
 ### 3.3 One resource, several panes
 
-| | Terminal | The user's own app | A shared app |
+**Any number of terminals, each in its own pane.** The rule below is only that the **same** terminal
+cannot show in two panes at once: two views of one tmux session fight over its size, and the second
+costs a second connection. Mirroring one terminal in two panes is LATER, if wanted.
+
+| | One terminal | The user's own app | A shared app |
 |---|---|---|---|
-| Panes across all workspaces | **One.** Opening it again shows its pane | **Several**, by **Duplicate** (today's `+` on an app) | **One** in the first build |
+| Panes showing it, across all workspaces | **One.** Opening it again shows its pane; a new terminal gets a new pane | **Several**, by **Duplicate** (today's `+` on an app) | **One** in the first build |
 | Why | A second costs an attachment (8 per terminal, a guest's 2) and `window-size latest` resizes the shared window to whichever pane typed last (ADR-0010 §7.3) | Like duplicating a browser tab: a second connection frame on the same origin (ADR-0003 §4, "Several tabs") | A duplicate spends both of the guest's 2 connections, and a synced duplicate on another device gets `limit_reached` |
 | Enforced by | The dashboard's normalisation and the CP's check (§4.3) | — | The same |
 
@@ -185,9 +193,7 @@ A frame renders in one place only: one pane is one frame. A pane's `+` on a term
 |---|---|---|
 | Terminal, app | **Yes** | What exists |
 | Empty | **Yes** | Needed to split before choosing |
-| Machine status | LATER | Everything it would show is on the machine's screen until there is data that screen lacks (load, disk), which needs engine work |
-| Files | LATER | Needs an engine file API and its own security design |
-| Note | LATER | Needs storage and, if shared, collaborative editing |
+| Machine status, notes, files | **Next after tiling** (§3.6) | Each needs its own short design |
 
 **Rule for every later kind:** content that comes from a machine or another user is a frame on its
 own origin; `D` renders only what the CP says, as text.
@@ -239,6 +245,22 @@ class or the word, all touched by step 2's model rewrite anyway; 14 runtime and 
 to `/workspace`, which keep working through the alias and move at step 3; vitest strings that
 assert "Workspace" change with the copy. ADR-0014's bar is not built yet, so its link costs only a
 line in that ADR (§9). The test IDs WB-01 to WB-19 keep their prefix, which the review cites.
+
+### 3.6 Next after tiling: status, notes, files
+
+The owner wants these three pane kinds. They are not in the first build; each comes after tiling
+(§13) with **its own short design** and review. Nothing below is designed beyond what it is.
+
+- **Machine status.** A pane showing one machine at a glance: online or not, its engine's version,
+  its resources and who is in them, later load and disk. Drawn by `D` from what the CP says, as
+  text; load and disk need the engine to report them first.
+- **Notes.** A pane of the user's own text beside their terminals: commands to remember, a checklist
+  for a job. Drawn by `D`; it needs storage (likely beside the synced document, with its own size
+  cap) and, if notes are ever shared, an answer for two people editing one.
+- **Files.** A file browser for one machine: list, upload, download, perhaps preview. It reaches the
+  machine's file system **through the engine**, so it is security-relevant: it needs an engine file
+  API, its own permit scope, roles for guests, and its own threat model, and its content is a frame
+  on the machine's origin like any other content from a machine.
 
 ## 4. Layout and document (Q2)
 
@@ -318,8 +340,9 @@ Beyond the schema, the CP refuses with 400, storing nothing, a version-2 state u
    10000; a child split's direction differs from its parent's.
 5. A workspace has at most 8 leaves and at most 1 empty leaf.
 6. Every pane is named by exactly one leaf; every leaf's pane exists.
-7. No two panes are the same terminal (`kind` terminal, equal `machine_id` and `ref`); no two
-   panes have the same `share_id`.
+7. No two panes show the same terminal (`kind` terminal, equal `machine_id` and `ref`); no two
+   panes have the same `share_id`. Different terminals, any number of them, are each in their own
+   pane.
 
 Version 1 keeps its existing checks.
 
@@ -652,7 +675,7 @@ run all panes in one process [to measure, M-1, M-11], separate from `D`'s.
 | TURN credentials: 90 per user per 10 min | Per user, all devices | §7.3 |
 | Reconnect cap, 3 per resource per 5 min | Automatic reconnects and clicks | A start or resume is a first connection, not a reconnect |
 | Guest, 2 connections per person per resource | Panes, devices, own tabs | One pane per shared resource (§3.3); a third is today's `limit_reached` card |
-| Terminal attachments, 8 | Panes, devices, other people | One pane per terminal across all workspaces |
+| Terminal attachments, 8 | Panes, devices, other people | The same terminal never shows in two panes; each terminal costs one attachment |
 
 ### 7.2 Policy
 
@@ -799,7 +822,8 @@ user-quota, so one user cannot deny the rest" [V `deploy/coturn/turnserver.conf:
 per share would break it: a guest of *k* shares holds 16 × (*k* + 1) allocations, and *k* is set by
 whoever creates shares, so ten sock-puppet shares give one person the hosted server's whole 160.
 
-**Smallest sound fix, on its own track (O-11): one second handle per guest.**
+**Smallest sound fix, ruled 2026-12-08 for its own track before app sharing is public (O-11): one
+second handle per guest.**
 
 - **Two buckets per person.** The CP mints credentials for connections to the user's own resources
   under today's handle, and for every connection through a share under a second one,
@@ -861,18 +885,19 @@ and the bell.
 
 - **ADR-0003 §5's table** gains `focus_out` and, if M-4 calls for it, `focus`; later `status` and
   `bell` (§6.7), all from or to terminal frames only, as implementation notes §G.3 required.
-- **ADR-0003 §4 / ADR-0013 §7.1, tightened:** a guest's app frame gets `allow="clipboard-write"`
-  without `fullscreen` (O-10): a hostile shared app can no longer cover the view with fake
-  headers. `D`'s own Full screen does not need the frame's permission (implementation notes §G.2).
-- **Also tightened (O-14):** a guest's app frame loses `allow-modals` [V `frame-host.ts:33`], so a
-  shared app's `prompt("Lem: re-enter your password")` cannot put a dialog over the whole view.
-  **What it breaks**, for guests only: `alert()` shows nothing, `confirm()` returns false, `prompt()`
-  returns null, `print()` does nothing. An app that guards an action with `confirm()` silently
-  cancels it for guests; that is a real cost, hence an owner question. Whether an engine already
-  suppresses dialogs from cross-origin frames is M-12. The user's own app frames keep it.
+- **Shared app frames keep `fullscreen`** (ruled, O-10): the owner's main sharing case is a media
+  server, whose video must go full screen. The residual is recorded in §11.2: in the browser's full
+  screen the pane header and the address bar are hidden, so a hostile shared app can draw fake
+  chrome; the browser's own "exit full screen" notice names the site. Lem's own Zoom (§5.3) and
+  `D`'s Full screen (implementation notes §G.2) are unaffected.
+- **Shared app frames keep `allow-modals`** [V `frame-host.ts:33`] (ruled, O-14), to be revisited
+  with M-12's result. The residual: in Firefox and WebKit a shared app's `prompt("Lem: re-enter your
+  password")` is a dialog over the whole view. Dropping it would make `alert()` show nothing,
+  `confirm()` return false and `prompt()` return null for guests, silently cancelling actions an app
+  guards with `confirm()`.
 - **The wire contract:** `workspace_state` version 2, 32 KiB for the workspace messages; **the
   4-level depth cap is unchanged** for every channel.
-- **Unchanged:** labels, origins, the sandbox except the tightening above; every listener rule; "`D` shows no frame-supplied title,
+- **Unchanged:** labels, origins, the sandbox and every frame's `allow`; every listener rule; "`D` shows no frame-supplied title,
   icon or location"; the reconnect cap; program copy; sign-out. **Nothing is loosened.**
 
 ### 11.2 Threats
@@ -884,10 +909,10 @@ and the bell.
 | A hostile pane | Move the keys into the user's terminal (`focus()` on a sibling) | The focus gate, if M-4 shows it works (§6.6; WB-03) | Into an app pane: not gated |
 | A hostile pane | Take the keys for itself while the user types elsewhere | The policy if an engine enforces it; the alarm when the pointer is not over it (§6.2, §6.6; WB-18) | Where an engine allows it: keystrokes typed before the user notices |
 | A hostile owner of a shared terminal | End the share mid-typing so Tab, Enter hand the keys to another pane | Enter and Space ignored 800 ms after an automatic move; the keys line (§6.3; WB-19) | — |
-| A hostile shared app | A dialog over the whole view asking for a password | No `allow-modals` for guest app frames (§11.1; WB-11) | Where the owner rules against O-14 |
+| A hostile shared app | A dialog over the whole view asking for a password | Lem never asks for credentials in a dialog; M-12 measures where engines already suppress it (§11.1) | Kept by ruling (O-14): where an engine shows it, a dialog over the view; revisited with M-12 |
 | A hostile pane | Clickjacking by layout: a click landing in a frame the user did not aim at | The cover; the settle on every rectangle change, remote ones included (§5.2; WB-06) | — |
 | Another device, the inventory, a share's end | Move the keys into a different pane, or switch the workspace | §6.3 (WB-19) | — |
-| A hostile pane | Look like another pane or like Lem's header; full screen over the whole view | Headers, borders, whose mark outside every frame at every size; no `fullscreen` for shared apps (§8.1, §11.1; WB-11) | Fake content inside its own rectangle; the user's own app in full screen |
+| A hostile pane | Look like another pane or like Lem's header; full screen over the whole view | Headers, borders, whose mark outside every frame at every size (§8.1; WB-11) | Fake content inside its own rectangle. **In full screen** (kept for shared apps by ruling, O-10): the pane header and the browser's address bar are hidden and the app can draw fake chrome; the browser's own "exit full screen" notice names the site |
 | A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another pane | Pane mode's hint names the target; unbound keys return; no `h j k l` after a frame's `focus_out` (§6.4; WB-05) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
 | A hostile program | Trigger the chord or pane mode | Only a trusted `keydown` in the frame (WB-04) | — |
 | A hostile program | Claim attention (`blocked`, bells) | Enums, rate-capped, display only, its own pane (§10; WB-14) | The user looks at that pane |
@@ -915,7 +940,7 @@ Each `[secure]` test plants the attack and fails with its control removed; every
 | WB-08 | CP checks: each rule of §4.3 broken, **cells on a workspace index at or past the number of workspaces (2 workspaces, cells on 5)**, an unknown member, a 9th leaf, a second empty leaf, a parent ahead of its child or in another workspace, a cycle, 9 children, nested same direction, weights off 10000 or under 1000, a terminal twice, a `share_id` twice, a `machine_id` not minted, over 32 KiB → refused; the schema-maximal document of §4.2 → accepted; version 1 still accepted; a forged `share_id` → stored, its connection `not_found` | §4.2, §4.3 | `internal/cp` unit; schema vectors |
 | WB-09 | Property: random sequences of edits, and merges of random edits of one base on two sides, always give a document `Check` accepts (so never the banner), and `normalise` reaches a fixed point in one pass and is idempotent; named cases: **A resizes workspace P while B moves pane X from P to Q and writes first → X in exactly one workspace, no banner**; stored 48 panes plus 3 opened here → 50, one counted; a workspace closed here and changed there → kept; migration golden cases (`single`, `split`, `stack`, empty panes, 0, 1, 20 and 50 tabs, a bad `machine_id`, a repeated terminal); two devices migrating one version-1 revision concurrently end with exactly one migration's document; one terminal opened on two devices before syncing → one pane | §4.4-§4.6 | vitest |
 | WB-10 | An older dashboard given version 2 writes nothing; its stale version-1 write gets 409 and it retries harmlessly; a write the CP refuses shows the banner, **Use the saved layout** adopts the stored one. **Deferred take:** another device's write arrives during a drag here, the drag drops, the next write → both edits survive (the other's opened pane present, its closed pane absent, this drop applied); fails if the base advances before the take | §4.5, §4.6 | vitest; `internal/cp` unit |
-| WB-11 | `[secure]` a share's pane shows its mark, owner, role and border at the minimum size, zoomed, narrow and in pane mode, also when named like one of the user's own; `<img src=x onerror=…>` names are text; a guest app frame has no `fullscreen` in `allow` and its `requestFullscreen()` is refused; it has no `allow-modals` and its `prompt()` shows no dialog (if O-14); the user's own app frame keeps both | §8.1, §11.1 | vitest; e2e |
+| WB-11 | `[secure]` a share's pane shows its mark, owner, role and border at the minimum size, zoomed, narrow and in pane mode, also when named like one of the user's own; `<img src=x onerror=…>` names are text; Zoom on a shared app's pane keeps its header, mark and border | §8.1 | vitest; e2e |
 | WB-12 | Caps: the 9th leaf, the 21st workspace, the 51st pane refused with a notice; past the soft cap the least recently shown away pane is suspended, one shown in the last 10 minutes only past the hard cap; terminals and shared apps away 30 minutes (fake clock, the dashboard tab in the background counts) suspended, own apps not; **a terminal and a shared app in the current workspace, the dashboard tab in the background for 2 hours → both still live**; **10 flips a minute for 10 minutes on a narrow screen through a workspace of 8 and between two workspaces → no pane shows a refusal**; a CP `rate_limited` → the waiting card, then connected; no start spends N-30's cap | §4.8, §7.2, §7.3 | vitest; probe |
 | WB-13 | `[secure]` sign-out with panes live, suspended, waiting and popped out: every frame gone, `lem-frames` released, app origins cleared (ADR-0003 §9.4), `lem.workspace.current` and `.out` keys removed | §7.2, §9 | e2e, three lanes |
 | WB-14 | `[secure]` (step 8) `status` with an unknown value, a text member, past 4 a second, or from an app frame → dropped; neither message moves the keys, switches the workspace or changes the layout | §6.7, §10 | vitest; `runtime-e2e` |
@@ -934,7 +959,7 @@ on Chromium, Firefox and WebKit; phones and Safari by hand.
 |---|---|---|
 | M-1 | Per live terminal and app pane, idle and streaming, with 1, 4, 8, 16 and 20 live: **keystroke-to-echo latency in the focused terminal with 0, 1, 4 and 7 others streaming**; the memory of `D`'s process **and of every frame process** of the dashboard tab; which frames share a process; the engine's memory and CPU per idle connection | Visible cap = the largest of 4, 6, 8 keeping echo p95 under 50 ms over a direct path on a mid-range laptop; soft cap = the largest of 8, 12, 16 keeping all the tab's processes under 1.5 GB. Under 4 visible: **stop**, to the owner |
 | M-2 | Peer connections per document and per process before failure | Hard cap at most half the lowest |
-| M-3 | Relay allocations per live pane in `auto` | If a relayed user cannot hold 4 live panes at `user-quota` 16, O-11 goes to the owner before step 6 |
+| M-3 | Relay allocations per live pane in `auto` | If a relayed user cannot hold 4 live panes at `user-quota` 16, `user-quota` goes to the owner before step 6 (O-11) |
 | M-4 | Per engine, with and without transient and sticky activation, shown and hidden: a frame's `top.frames[i].focus()`; a frame focusing its own element while the keys are in a sibling; `top.focus()` and `parent.focus()`; whether `D` gets any event on a frame-to-frame move; whether `pointerover`/`pointerleave` on the iframe element fire in `D`; Chromium's `focus-without-user-activation` on `D`'s frames | Sibling focus works anywhere: build the gate. Self-focus works: the residual stands, the alarm ships, the policy where enforced. No pointer events in `D`: the alarm falls back to every move `D` did not cause |
 | M-5 | With the cover, `pointer-events: none` and `touch-action: none`, no pointer event reaches any frame, mouse and touch (iPad), per engine | **Stop**: §5.2 needs it |
 | M-6 | Resize messages to the engine during a divider drag, on release versus live | Informational |
@@ -943,7 +968,7 @@ on Chromium, Firefox and WebKit; phones and Safari by hand.
 | M-9 | Battery: a phone with 0 and 8 hidden live terminal panes for 30 minutes, the dashboard tab hidden | Noticeable drain: lower the narrow caps |
 | M-10 | The schema-maximal version-2 document's size | Over 32 KiB: lower name length or the workspace cap |
 | M-11 | A frame allocating until its process dies: which panes die with it, per engine; what `D` shows; how many reconnects each pane spends to recover | Informational; §7.6's reload if `D` does not recover |
-| M-12 | Per engine, whether a cross-origin frame's `alert`, `confirm` and `prompt` show a dialog, with and without `allow-modals` | Informational for O-14 |
+| M-12 | Per engine, whether a cross-origin frame's `alert`, `confirm` and `prompt` show a dialog, with and without `allow-modals` | Revisit O-14's ruling with the result |
 
 ## 13. Build sequence
 
@@ -955,7 +980,7 @@ an engine release.
 | 0 | Measurements M-1 to M-12 | — | — |
 | 1 | **Wire and CP:** `workspace_state` version 2 (flat cells), §4.3's checks, 32 KiB, vectors including the schema-maximal document; the fake CP's machine IDs in the minted form | 0 | Yes, light: a parser and its limits |
 | 2 | **Model, no new controls:** the tree module and `normalise`, migration, the per-workspace merge, the deferred take, the refused-write banner, version-2 sync, the current workspace per device; the `Workspace` class becomes `Workspaces`; slots placed from the tree; today's layouts as trees; shared panes stored; the keys ring, the keys line and §6.3's rules with the 800 ms guard | 1 | **Yes**: frames never moved, the whose mark, where the keys go |
-| 3 | **Tiling:** the workspace strip with create, rename, close and switch (§3.5), the view renamed **Workspaces** at `/workspaces`, Split, the empty pane, Close, dividers, the cover and the settle, Zoom, the narrow switcher, the fit rule, accessibility; no `fullscreen` (and, if O-14, no `allow-modals`) for guest app frames | 2 | **Yes**: the cover, the settle, `allow`, sandbox |
+| 3 | **Tiling:** the workspace strip with create, rename, close and switch (§3.5), the view renamed **Workspaces** at `/workspaces`, Split, the empty pane, Close, dividers, the cover and the settle, Zoom, the narrow switcher, the fit rule, accessibility | 2 | **Yes**: the cover, the settle |
 | 4 | **Drag** of panes and rail items | 3 | **Yes**, with 3's reviewer |
 | 5 | **Keyboard:** the chord in `term.js` (before view mode), `focus_out` from terminal frames only, pane mode, the focus gate if M-4 calls for it, the frame schema and vectors | 2 | **Yes**: new messages, the kind check, input gating |
 | 6 | **Connections:** caps and hysteresis, suspend and resume, idle suspension, the pacing queue, first connects that wait, §7.6's reload if M-11 calls for it | 2 | **Yes**: connection lifecycle, sign-out |
@@ -964,8 +989,9 @@ an engine release.
 
 ## 14. Non-goals
 
-Layouts shared with other people and any shared canvas; floating panes; tabbed stacks; pane kinds
-beyond terminal, app and empty; duplicates of shared apps; one connection serving several panes;
+Layouts shared with other people and any shared canvas; floating panes; tabbed stacks; in the first
+build, pane kinds beyond terminal, app and empty (status, notes and files come next, §3.6); one
+terminal mirrored in two panes (LATER, if wanted); duplicates of shared apps; one connection serving several panes;
 program titles in `D`'s chrome; system notifications and sounds; a command palette (LATER); files
 dropped onto a terminal (the terminal work); dragging panes between browser windows; synced keys,
 zoom or current workspace; a key path from app frames; any engine change.
@@ -989,24 +1015,26 @@ zoom or current workspace; a key path from app frames; any engine change.
 | A relay handle per share (revision 2's O-11) | A guest of *k* shares would hold 16 × (*k* + 1) allocations, *k* set by others: one person could take the whole `total-quota` (§8.4) |
 | Capping relay mints to 2 distinct share handles per user per credential lifetime | Sound, but a CP-side rule with state per user and lifetime, for the same bound the second handle gives by construction |
 
-## 16. Open questions for the owner
+## 16. Decided (2026-12-08)
 
-| # | Question | Recommendation |
+The owner ruled on every question on 2026-12-08. The IDs are kept, since the text cites them.
+
+| # | Question | Ruling |
 |---|---|---|
-| O-1 | Names: "workspace" for one layout (the user has several; the view is **Workspaces** at `/workspaces`), "pane" for one rectangle, "pane mode"; the wire names `workspace_state` and `/v1/workspace` kept | **Decided by the owner**: "workspace" and "pane"; keeping the wire names recommended (§3.1, §3.5, §4.2) |
-| O-2 | The chord: Ctrl+Shift+Space, terminals only, configurable per browser, with Off? | **Yes**, subject to M-7 (ChromeOS) |
-| O-3 | Apps are left by keyboard only through the browser's Tab where the app allows it, else by a click on a header? | **Accept** (§6.5) |
-| O-4 | The current workspace, keys and zoom per device, not synced? | **Yes** (§4.6) |
-| O-5 | 8 panes a workspace, 20 workspaces, live caps 16/20 wide and 6/8 narrow, a pane shown in the last 10 minutes kept? | **Yes** as starting numbers; M-1, M-2, M-9 set them |
-| O-6 | Never suspend a pane in the current workspace for idleness, even with the dashboard tab in the background; suspend terminals and shared apps away in other workspaces (or zoomed away) 30 minutes; never the user's own apps for idleness? It ends an away shared app's page state | **Yes** (§7.2) |
-| O-7 | Opening a resource fills the selected empty pane if there is one, otherwise opens a new workspace; dragging from the list splits? | **Yes** (§4.7) |
-| O-8 | Store shared panes in the document, so they follow the user across devices? | **Yes** (§4.2) |
-| O-9 | A terminal in one pane; the user's own apps may be duplicated, shared apps not in the first build? | **Yes** (§3.3) |
-| O-10 | Drop `fullscreen` from shared app frames? | **Yes**; `D`'s Full screen still works (§11.1) |
-| O-11 | Relay (an existing weakness of app sharing, §8.4): one second relay handle per guest for everything shared with them, with its own quota and its own relay allowance, so a hostile share cannot starve the guest's own panes; each person at most 32 allocations, `total-quota` at least 96. Separately, `user-quota` 16 versus 24, or relay only after a direct attempt fails (ADR-0006) | **Second handle: yes, on its own track before app sharing is public**; quota after M-3 |
-| O-12 | Accept that a hostile shared app can crash every pane's frame process, recovered by the user removing it? | **Accept** pending M-11 |
-| O-13 | Machine status, files and note panes LATER? | **Yes** (§3.4) |
-| O-14 | Drop `allow-modals` from shared app frames? Guests then get no `alert`, `confirm` returns false, `prompt` null: an app that confirms deletions cancels them for guests | **Yes**: a shared app's dialog over the whole view is a phishing surface; owners whose apps need dialogs are rare and the guest still has the app's own UI (§11.1) |
+| O-1 | Names | **"Workspace"** for one layout (the user has several; the view is **Workspaces** at `/workspaces`) and **"pane"** for one rectangle, "pane mode"; "pane" because it is the same concept as tmux's and Ghostty's panes, which Lem emulates and extends across machines. The wire names `workspace_state` and `/v1/workspace` are kept (§3.1, §3.5, §4.2) |
+| O-2 | The chord | **As recommended:** Ctrl+Shift+Space, terminals only, configurable per browser, with Off; subject to M-7 (§6.4) |
+| O-3 | Leaving an app by keyboard | **As recommended:** the browser's Tab where the app allows it, else a click on a header (§6.5) |
+| O-4 | What is per device | **As recommended:** the current workspace, keys and zoom, not synced (§4.6) |
+| O-5 | Caps | **As recommended, as starting numbers:** 8 panes a workspace, 20 workspaces, live caps 16/20 wide and 6/8 narrow, a pane shown in the last 10 minutes kept; M-1, M-2, M-9 set them (§4.8, §7.2) |
+| O-6 | Suspension | **As recommended:** never a pane in the current workspace; away terminals and shared apps after 30 minutes; never the user's own apps for idleness (§7.2) |
+| O-7 | Opening a resource | **As recommended:** fills the selected empty pane, else a new workspace; dragging from the list splits (§4.7) |
+| O-8 | Shared panes synced | **As recommended:** stored in the synced document (§4.2) |
+| O-9 | One resource, several panes | **Kept, reworded:** any number of terminals, each in its own pane; only the same terminal cannot show in two panes at once; mirroring is LATER if wanted. The user's own apps may be duplicated, shared apps not in the first build (§3.3) |
+| O-10 | `fullscreen` for shared apps | **Changed from the draft: kept**, since the main sharing case is a media server whose video must go full screen; the residual is recorded (§11.1, §11.2) |
+| O-11 | Relay held by a hostile shared app | **As recommended:** a second relay handle and allowance per guest for everything shared with them, on its own track before app sharing is public; `user-quota` after M-3 (§8.4) |
+| O-12 | Shared-process crash | **Accepted** pending M-11 (§7.6) |
+| O-13 | Status, notes and files panes | **Wanted, next after tiling**, each with its own short design (§3.6) |
+| O-14 | `allow-modals` for shared apps | **Kept**, revisited with M-12's result (§11.1) |
 
 ## 17. Changes to earlier decisions (on acceptance)
 
@@ -1015,10 +1043,10 @@ Each gets a dated one-line pointer where it lives.
 | Where | Today | Becomes |
 |---|---|---|
 | ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus` (if M-4), later `status` and `bell`, terminal frames only (§6.7) |
-| ADR-0003 §4; ADR-0013 §7.1 | App frames `allow` `fullscreen`, sandbox `allow-modals` | Neither for a guest's app frame (§11.1; `allow-modals` if O-14) |
-| `deploy/coturn/turnserver.conf` sizing comment; ADR-0006 §3.6 | One handle per user, 16 per person | If O-11 is ruled: two handles, 32 per person, `total-quota` at least 96 (its own change) |
+| ADR-0013 §7 (residuals) | — | Records the full-screen and dialog residuals of shared app frames, both kept by ruling (§11.1) |
+| `deploy/coturn/turnserver.conf` sizing comment; ADR-0006 §3.6 | One handle per user, 16 per person | Ruled (O-11): two handles, 32 per person, `total-quota` at least 96, in its own change |
 | ADR-0003 implementation notes §G.3 | A terminal-only chord as a follow-up | Built as §6.4 |
-| ADR-0013 §8 | Guest relay metered to the guest's allowance | Records §8.4's harvest; O-11's fix if ruled |
+| ADR-0013 §8 | Guest relay metered to the guest's allowance | Records §8.4's harvest and O-11's ruled fix, on its own track |
 | `docs/design/dashboard-workspace.md` §4 | One Workspace: tabs, two panes, focus synced, refused writes stop | Workspaces of panes; the current workspace and keys per device; 50 panes, 20 workspaces; the refused-write banner; the view **Workspaces** at `/workspaces` |
 | Wire contract `workspace_state`; `workspace.go` `MaxBody` | Version 1; 16 KiB | Version 1 or 2 (flat cells, depth 4 unchanged); 32 KiB |
 | ADR-0014 §13 | "Open in its own tab" on a Workspace tab's menu | On a pane's menu; the pane becomes a placeholder (§9) |
@@ -1055,7 +1083,7 @@ against the tree; all were found correct.
 | S3-12 "hidden" | **Fixed** (§3.1): a background dashboard tab counts |
 | S3-13 pop-out state | **Fixed** (§9): `lem.workspace.out.v1.<user id>`, survives reload, cleared at sign-out |
 | S3-14 duplicating a shared app | **Fixed** (§3.3): not allowed; CP rule 7 |
-| S3-15 `fullscreen` on shared apps | **Fixed** (§11.1, O-10): dropped for guest app frames, recommended |
+| S3-15 `fullscreen` on shared apps | **Owner ruled otherwise** (2026-12-08, O-10): kept for video; the residual recorded in §11.1 and §11.2 |
 | S3-16 WB-01 gaps | **Fixed**: popup `opener`, `top.focus()` |
 | S3-17 evidence | **Fixed**: §1's isolation sentence cites ADR-0003 §4 and the sandbox lines for what they show; §8.3 names the sandboxed navigation flag; §4.5 says the stale dashboard retries harmlessly |
 
@@ -1077,6 +1105,6 @@ checked against the tree and found correct.
 | N-9 name length in bytes | **Fixed** (§4.2) |
 | Deleting a workspace | **Fixed** (§4.4, §4.6) |
 | Fixture machine IDs | **Fixed** (§4.2, §13 step 1) |
-| `allow-modals` on guest app frames | **Proposed, owner question** (§11.1, O-14, M-12, WB-11): what it breaks is stated (`alert`, `confirm`, `prompt`, `print` for guests) and is a real cost for apps that confirm actions; recommended |
+| `allow-modals` on guest app frames | **Owner ruled: kept** (2026-12-08, O-14), revisited with M-12; the residual recorded in §11.1 and §11.2 |
 | Naming (owner's rulings, revision 4) | "Page" became **workspace** (the user has up to 20; the view is **Workspaces** at `/workspaces`, §3.5) and "block" became **pane**, "block mode" **pane mode**, through prose, copy, the schema (`workspaces`, `panes`, cell `workspace` and `pane`), keys and tests; the wire names `workspace_state` and `/v1/workspace` and the test IDs WB-nn kept; version 1's `panes` field distinguished from version 2's (§4.2, §4.5) |
 | Product change (not from the review) | Panes in the current workspace are never suspended for idleness, even with the dashboard tab in the background; idle suspension applies to away panes only; the hard cap still counts all (§7.2, WB-12, O-6) |
