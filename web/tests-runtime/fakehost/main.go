@@ -566,6 +566,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			reply = []byte(`{"scroll":true,"history":true,"copy":true}`)
 		}
 		s.send(id, flagSYN, reply)
+		termOpened(s, id, res)
 		s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
 	}
 }

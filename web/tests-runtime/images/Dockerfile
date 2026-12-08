@@ -73,3 +73,18 @@ RUN pnpm exec tsc --noEmit -p .
 RUN sh meta/run.sh
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]
+
+# --- ADR-0015's step-0 measurements (scripts/panes-measure.sh): the fakes,
+# the dashboard and the runner in one container, with a resolver, Xvfb and
+# xdotool (real X input, beside Playwright's injected input); not part of
+# the harness's topology or the merge gate ---------------------------------
+FROM playwright AS panes-measure
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends dnsmasq-base xvfb xdotool >/dev/null \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=go-build /out/fakehost /usr/local/bin/fakehost
+COPY internal/control/web /srv/runtime
+COPY internal/protocol/wire/schema.json /srv/schema.json
+COPY --from=dash-build /src/web/dashboard/dist /srv/dashboard
+COPY web/tests-runtime/fakecp /srv/fakecp
+ENTRYPOINT []

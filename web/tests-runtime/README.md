@@ -75,6 +75,12 @@ measurements for the own-tab layout, against static fixture pages the test proce
 in this harness's Playwright image: `scripts/own-tab-measure.sh`. Results and what they cannot show:
 `docs/adr/0014-measurements.md`.
 
+ADR-0015's step-0 measurements for workspaces and panes (`tests/measure-panes/`, also outside the
+suite and the gate) run in one container with the fake CP and fake host beside the test process,
+frames on cross-site `lemhost.test` labels (`RT_LABEL_SUFFIX`): `scripts/panes-measure.sh`. The fake
+host's `/stream` and the fake CP's `POST /__rt/terminals` exist for them. Results:
+`docs/adr/0015-measurements.md`.
+
 ## Skips
 
 `RT_ALL_ENGINES=1 scripts/runtime-e2e.sh` on the alpha-slice integration tree: 126 tests, 121
