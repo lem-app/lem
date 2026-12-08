@@ -413,10 +413,16 @@ and publishing (not built yet). They come from the **`plans` block** of `control
   to its abuse mailbox: `lem-render` and `lem-up` refuse to go on otherwise, and `lem-control` refuses
   to start with sharing on and no `plans` block or no `abuse_contact`, each naming what to set.
 - **Own tabs are off by default** (ADR-0014: a terminal or app opened in a browser tab of its own,
-  under a `t` label host, outside the Workspace). `"own_tabs": {"enabled": true}` in `control.json`,
-  or `LEM_OWN_TABS=1`, turns them on, but only where the resource frames are on another site than
-  the dashboard (`origin_suffix` on another registrable domain, the check app sharing uses): on a
-  same-site deployment they stay off, and `lem-control` logs so at start. Off, `POST /v1/tabs` and
+  under a `t` label host, outside the Workspace). The bundle's `LEM_OWN_TABS=on` in `lem.env` turns
+  them on: `lem-render` writes `"own_tabs": {"enabled": true}` into `control.json`, and `lem-up`
+  installs it and restarts `lem-control`; `off` (the default) or unset writes nothing, and any other
+  value (`1`, `true`) is refused, naming the variable. By hand, `own_tabs.enabled` in
+  `control.json`, or `lem-control`'s own `LEM_OWN_TABS=1` (a boolean, read from `lem-control`'s
+  environment, which the bundle does not pass). They take effect only where the resource frames are
+  on another site than the dashboard (`origin_suffix` on another registrable domain, the check app
+  sharing uses): on a same-site deployment they stay off and `lem-control` logs so at start, and
+  `lem-render` (so `lem-up`) warns when `LEM_ORIGIN_SUFFIX` is the dashboard's parent domain or under
+  it, as sharing apps is only logged, not refused. Off, `POST /v1/tabs` and
   every `/__lem/tab/` route answer `not_found` and a `t` host gets the refusal page. No edge change:
   `t` hosts are label hosts, already under the wildcard certificate and DNS name, and the edge already
   strips `Cookie` there. A guest's tab needs sharing on too.

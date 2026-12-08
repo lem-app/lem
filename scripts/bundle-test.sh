@@ -430,6 +430,40 @@ r="$(sharing_render "" "" "")" || out+=" unset-refused"
 grep -q '"plans"\|"sharing"' <<<"$r" && out+=" unset-renders-a-block"
 if [ -z "$out" ]; then row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "pass"; else
   fail "LEM_SHARING:$out"; row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "FAIL"; fi
+# Own tabs (ADR-0014) are off unless LEM_OWN_TABS=on, which renders its own
+# line; any other value is refused, naming the variable and what it must
+# be. On with the frames on the dashboard's site still renders (lem-control
+# keeps them off and logs so), with a warning naming the frame domain.
+own_tabs_render() { # VALUE SUFFIX: lem-render control-json under LEM_OWN_TABS=VALUE ("": unset), LEM_ORIGIN_SUFFIX=SUFFIX
+  cp "$STAGE/cp.env" "$STAGE/own-tabs.env"
+  sed -i '/^LEM_OWN_TABS=/d' "$STAGE/own-tabs.env"
+  [ -z "$1" ] || echo "LEM_OWN_TABS=$1" >>"$STAGE/own-tabs.env"
+  setenv "$STAGE/own-tabs.env" LEM_ORIGIN_SUFFIX "$2"
+  cp_x env LEM_ENV="$STAGE/own-tabs.env" deploy/bin/lem-render control-json 2>"$STAGE/own-tabs.err"
+}
+out=""
+grep -q '"own_tabs"' "$STAGE/cp-etc/control/control.json" && out+=" default-renders-own-tabs"
+for v in "" off; do
+  r="$(own_tabs_render "$v" lemhost.test)" || out+=" ${v:-unset}-refused"
+  grep -q '"own_tabs"' <<<"$r" && out+=" ${v:-unset}-renders-own-tabs"
+  [ ! -s "$STAGE/own-tabs.err" ] || out+=" ${v:-unset}-warns"
+done
+r="$(own_tabs_render on lemhost.test)" || out+=" on-refused"
+grep -q '"own_tabs": {"enabled": true}' <<<"$r" || out+=" on-without-own-tabs"
+docker run --rm -i --network none "$(image_of tools)" jq -e '.own_tabs.enabled == true and .sharing == null' <<<"$r" >/dev/null ||
+  out+=" on-not-json-or-not-enabled"
+[ ! -s "$STAGE/own-tabs.err" ] || out+=" cross-site-warns"
+for v in 1 true yes ON enabled; do
+  if own_tabs_render "$v" lemhost.test >/dev/null; then out+=" $v-rendered"
+  elif ! grep -q 'LEM_OWN_TABS must be on or off' "$STAGE/own-tabs.err"; then out+=" $v-refusal-unnamed"; fi
+done
+r="$(own_tabs_render on u.lem.test)" || out+=" same-site-refused"
+grep -q '"own_tabs": {"enabled": true}' <<<"$r" || out+=" same-site-without-own-tabs"
+grep -q "warning: LEM_OWN_TABS=on.*dashboard's site.*frame-domain.md" "$STAGE/own-tabs.err" || out+=" same-site-silent"
+own_tabs_render off u.lem.test >/dev/null || out+=" same-site-off-refused"
+[ ! -s "$STAGE/own-tabs.err" ] || out+=" same-site-off-warns"
+if [ -z "$out" ]; then row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "pass"; else
+  fail "LEM_OWN_TABS:$out"; row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "FAIL"; fi
 seed_cp_config() { seed "$CP" control-etc "$STAGE/cp-etc/control" 0:0 0755 0644; }
 seed_cp_config
 seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644

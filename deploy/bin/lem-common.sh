@@ -177,6 +177,13 @@ lem_load() {
     if [ "$LEM_SHARING" = on ] && [ -z "$LEM_ABUSE_CONTACT" ]; then
       lem_die "$LEM_ENV: LEM_SHARING=on needs LEM_ABUSE_CONTACT: set it to the mailbox that answers abuse reports (abuse@example.org)"
     fi
+    # Resources in their own tab (ADR-0014): off unless on. Rendered into
+    # control.json only (lem-control's own LEM_OWN_TABS is a boolean, and
+    # never reaches it from here). They take effect only where the frames
+    # are cross-site with the dashboard; lem-render warns when they look
+    # same-site, and lem-control logs so at start.
+    LEM_OWN_TABS="${LEM_OWN_TABS:-off}"
+    lem_need LEM_OWN_TABS '^(on|off)$' "on or off"
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
       lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"
@@ -399,6 +406,17 @@ lem_cert_name() { if [ "$LEM_ROLE" = cp ]; then echo cp; else echo turn; fi; }
 # a DKIM selector, another _acme-challenge), the dashboard, the relay. Its
 # shape is fixed: <one label>.acme.<the zone, two labels or more>, e.g.
 # lemhost-app.acme.lem.gg.
+# lem_frames_same_site succeeds when the frames look same-site with the
+# dashboard: LEM_ORIGIN_SUFFIX is the dashboard's parent domain or under it
+# (app.example.org and u.example.org). lem-control decides by the public
+# suffix list (config.CrossSite) and logs at start; this is the common case,
+# for lem-render's warning only.
+lem_frames_same_site() {
+  local parent="${LEM_APP_HOST#*.}"
+  case "$parent" in *.*) ;; *) return 1 ;; esac
+  [ "$LEM_ORIGIN_SUFFIX" = "$parent" ] || [[ "$LEM_ORIGIN_SUFFIX" == *".$parent" ]]
+}
+
 lem_check_acme_cname() {
   local c="${LEM_ORIGIN_ACME_CNAME:-}"
   [ -n "$c" ] || return 0
