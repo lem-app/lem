@@ -144,7 +144,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   // The owner's output, live, in the grantee's view; the owner's window size beside View only.
   const live = uniq('live');
   await typeIn(owner, mine, `echo ${live}\r`, live);
-  await expect(theirsFrame.locator('.xterm-rows')).toContainText(live, { timeout: 20_000 });
+  await expect(theirsFrame.locator('.lem-test-rows')).toContainText(live, { timeout: 20_000 });
   await expect.poll(() => viewSize(grantee), { message: 'the size line' }).toMatch(/^\d+x\d+$/);
   const first = await viewSize(grantee);
 
@@ -155,8 +155,8 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await sleep(3000);
   const after = uniq('after');
   await typeIn(owner, mine, `echo ${after}\r`, after);
-  await expect(theirsFrame.locator('.xterm-rows')).toContainText(after, { timeout: 20_000 });
-  expect(await mine.locator('.xterm-rows').innerText(), `${SECURE} the viewer's keys reached the owner's terminal`).not.toContain(typed);
+  await expect(theirsFrame.locator('.lem-test-rows')).toContainText(after, { timeout: 20_000 });
+  expect(await mine.locator('.lem-test-rows').innerText(), `${SECURE} the viewer's keys reached the owner's terminal`).not.toContain(typed);
 
   // The owner's window gets smaller: the grantee's size line follows.
   await owner.setViewportSize({ width: 860, height: 520 });

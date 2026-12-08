@@ -16,7 +16,7 @@
 // A hostile app (ADR-0003 §7, §11.1): what its own script can and cannot do.
 // Evaluating in the content frame is acting as the app's script.
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, SECURE, contentFrame, hostLog, open, originOf, plant, probe, resourceFrame, signIn, storageOf } from '../lib/rt.ts';
 
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>

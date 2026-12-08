@@ -23,9 +23,11 @@
 //
 // How touch is driven, and what synthetic touches cannot show: lib/touch.ts.
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, SECURE, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, cellOf, grid } from '../lib/touch.ts';
+import { selected } from '../lib/term-hook.ts';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -57,7 +59,7 @@ async function phoneShell(page: Page, browserName: string): Promise<{ f: Frame; 
   await signIn(page);
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
   const finger = await Finger.on(page, f, browserName);
   return { f, finger, t0 };
 }
@@ -66,7 +68,7 @@ async function phoneShell(page: Page, browserName: string): Promise<{ f: Frame; 
 async function run(page: Page, f: Frame, cmd: string, expectText: string): Promise<void> {
   await f.locator('.xterm').tap();
   await page.keyboard.type(`${cmd}\r`);
-  await expect(f.locator('.xterm-rows')).toContainText(expectText);
+  await expect(f.locator('.lem-test-rows')).toContainText(expectText);
 }
 
 test('a phone gets 80 columns at a legible size, 14 px once it is wide enough; a tap focuses the terminal', async ({ page, browserName }) => {
@@ -186,10 +188,10 @@ test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback,
   const x = g.left + g.width / 2;
   const t = Date.now();
   await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + 2.5 * ch + 15.5 * ch }, { steps: 20 });
-  await expect(f.locator('.xterm-rows')).not.toContainText('line-200');
-  await expect(f.locator('.xterm-rows')).toContainText(`line-${200 - g.rows - 10}`);
+  await expect(f.locator('.lem-test-rows')).not.toContainText('line-200');
+  await expect(f.locator('.lem-test-rows')).toContainText(`line-${200 - g.rows - 10}`);
   await finger.drag({ x, y: g.top + 20.5 * ch }, { x, y: g.top + 2.5 * ch }, { steps: 20 });
-  await expect(f.locator('.xterm-rows')).toContainText('line-200');
+  await expect(f.locator('.lem-test-rows')).toContainText('line-200');
   expect(JSON.stringify(await typedSince(t)), 'scrolling typed into the shell').toBe('""');
   expect(termA(await hostLog('scroll'), t), 'the normal screen is xterm\'s, not the engine\'s').toEqual([]);
 });
@@ -202,12 +204,12 @@ test('a drag that starts on text, which the first redraw replaces, scrolls all t
   await run(page, f, 'lines', 'line-200');
   const g = await grid(f);
   const ch = g.height / g.rows;
-  const third = await f.evaluate(() => document.querySelectorAll('.xterm-rows > div')[2]?.textContent?.trim() ?? '');
+  const third = await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div')[2]?.textContent?.trim() ?? '');
   expect(third).toMatch(/^line-\d+$/);
   const from = await cellOf(f, third, 2);
   const t = Date.now();
   await finger.drag(from, { x: from.x, y: from.y + 15.5 * ch }, { steps: 20 });
-  await expect(f.locator('.xterm-rows'), 'the drag stopped at the first redraw').toContainText(`line-${200 - g.rows - 10}`);
+  await expect(f.locator('.lem-test-rows'), 'the drag stopped at the first redraw').toContainText(`line-${200 - g.rows - 10}`);
   expect(JSON.stringify(await typedSince(t)), 'scrolling typed into the shell').toBe('""');
 });
 
@@ -289,7 +291,7 @@ test.describe('touch selection', () => {
     const bar = f.locator('.lem-selbar');
     await expect(bar).toBeVisible();
     await expect(f.locator('.lem-handle').first()).toBeVisible();
-    await expect(f.locator('.xterm-selection div').first(), 'no selection drawn').toBeVisible();
+    await expect.poll(() => selected(f), 'no selection drawn').toBe(true);
     expect(await copies(f), '[secure] a long press copied without the Copy tap').toEqual([]);
     await bar.getByRole('button', { name: 'Copy' }).click();
     await expect(f.locator('.lem-note')).toHaveText('Copied');
@@ -326,7 +328,7 @@ test.describe('touch selection', () => {
     const bar = f.locator('.lem-selbar');
     await expect(bar).toBeVisible();
     // The program draws "SECRET-XY" into the selected cells.
-    await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma');
+    await expect(f.locator('.lem-test-rows')).toContainText('pick SECRET-XY gamma');
     await bar.getByRole('button', { name: 'Copy' }).click();
     await page.waitForTimeout(300);
     expect(await copies(f), `${SECURE} Copy wrote text the user did not select`).toEqual([]);
@@ -374,15 +376,15 @@ for (const c of [
     }
     await open(page, c.res);
     const f = await resourceFrame(page, c.res);
-    await expect(f.locator('.xterm-rows')).toContainText('$');
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
     const finger = await Finger.on(page, f, browserName);
     await f.locator('.xterm').tap();
     await page.keyboard.type('alt\r');
-    await expect(f.locator('.xterm-rows')).toContainText('alt screen');
+    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
     if (c.fullscreen === true) {
       // (m_alpha has the history view too: tag 5 is for a full-screen program.)
       await page.keyboard.type('fullscreen\r');
-      await expect(f.locator('.xterm-rows')).toContainText('full screen');
+      await expect(f.locator('.lem-test-rows')).toContainText('full screen');
     }
     const g = await grid(f);
     const ch = g.height / g.rows;

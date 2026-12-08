@@ -24,7 +24,8 @@
 // finds it out first. Then the tab strip's "Add to
 // workspace" picker, and a pane's "+" opening a second tab onto one app.
 
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import {
   D,
   RES,

@@ -25,7 +25,8 @@
 // without its share_id, and the answer says control), so the guest's tab
 // is a live one.
 
-import { expect, test, type Page, type Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, HOST_API, RES, U1, U2, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 

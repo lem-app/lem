@@ -19,7 +19,8 @@
 // the workspace goes fullscreen too, with Escape locked to the page where
 // the browser can (Chromium). Screenshots land in results/screens/.
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, contentFrame, go, hostLog, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 const SHOTS = './results/screens';
@@ -47,8 +48,8 @@ async function measure(page: Page, f: Frame | null) {
       ? null
       : await f.evaluate(() => {
           const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-          const rows = document.querySelectorAll('.xterm-rows > div');
-          const cell = rows[0]?.getBoundingClientRect().height ?? 0;
+          const rows = document.querySelectorAll('.lem-test-rows > div');
+          const cell = s && rows.length > 0 ? s.height / rows.length : 0;
           return { vh: innerHeight, bottom: s?.bottom ?? -1, rows: rows.length, cell };
         });
   return { top, grid };
@@ -85,7 +86,7 @@ async function openTerminal(page: Page): Promise<Frame> {
   await signIn(page);
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
   return f;
 }
 

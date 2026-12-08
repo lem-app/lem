@@ -25,7 +25,8 @@
 // fake host plants the history (fakehost/history.go); the phone's side is
 // mobile.spec.ts.
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, SECURE, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const mine = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -45,10 +46,10 @@ async function prompt(page: Page): Promise<{ f: Frame; t0: number }> {
   await signIn(page);
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
   await f.locator('.xterm').click();
   await page.keyboard.type('alt\r');
-  await expect(f.locator('.xterm-rows')).toContainText('alt screen');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
   return { f, t0: Date.now() };
 }
 
@@ -170,7 +171,7 @@ test('[secure] what the history holds is text: no clipboard write, title, link, 
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned), `${SECURE} a link in the history ran`).toBeUndefined();
   expect(await typedSince(t0), `${SECURE} a report reached the shell`).not.toContain('title');
   // The live screen under it is untouched: still tmux's (alternate) screen.
-  expect(await f.evaluate(() => document.querySelector('.xterm-rows')?.textContent), `${SECURE} the history drew on the live screen`).toContain('alt screen');
+  expect(await f.evaluate(() => document.querySelector('.lem-test-rows')?.textContent), `${SECURE} the history drew on the live screen`).toContain('alt screen');
 });
 
 test('mouse selection across a page boundary, then the copy key: the lines as shown; then a key goes live, to the shell', async ({ page }) => {
@@ -181,7 +182,7 @@ test('mouse selection across a page boundary, then the copy key: the lines as sh
   await expect(view(f)).toBeVisible();
   // The first page is the newest max(100, 3 rows) lines, the screen's rows among them.
   const open = mine(await hostLog('history'), t0).find((l) => l.op === 1);
-  const rows = await f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
+  const rows = await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
   const edge = 1500 - (Number(open?.lines) - rows); // the oldest history line of the first page
   await expect.poll(async () => mine(await hostLog('history'), t0).filter((l) => l.op === 2).length).toBeGreaterThan(0);
   const a = view(f).locator('.lem-hl', { hasText: new RegExp(`^history-${edge - 2}$`) });
@@ -213,7 +214,7 @@ test('mouse selection across a page boundary, then the copy key: the lines as sh
 test('Live goes back, and says when output came meanwhile, while the view stays where it was', async ({ page }) => {
   const { f, t0 } = await prompt(page);
   await page.keyboard.type('redraw\r');
-  await expect(f.locator('.xterm-rows')).toContainText('pick alpha-beta gamma');
+  await expect(f.locator('.lem-test-rows')).toContainText('pick alpha-beta gamma');
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);
   await page.mouse.wheel(0, -200);
@@ -232,14 +233,14 @@ test('Live goes back, and says when output came meanwhile, while the view stays 
   expect(await shown(), 'the view moved with the output').toBe(before);
   await live.click();
   await expect(view(f)).toBeHidden();
-  await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma');
+  await expect(f.locator('.lem-test-rows')).toContainText('pick SECRET-XY gamma');
   expect(JSON.stringify(await typedSince(t0)).includes('redraw')).toBe(true);
 });
 
 test('[secure] output while the view was open: at its bottom, the first key only goes live and is not sent', async ({ page }) => {
   const { f, t0 } = await prompt(page);
   await page.keyboard.type('redraw\r');
-  await expect(f.locator('.xterm-rows')).toContainText('pick alpha-beta gamma');
+  await expect(f.locator('.lem-test-rows')).toContainText('pick alpha-beta gamma');
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);
   await page.mouse.wheel(0, -200);
@@ -255,7 +256,7 @@ test('[secure] output while the view was open: at its bottom, the first key only
   // which only the keydown guard stops; the input sink lets ESC by).
   await page.keyboard.press('ArrowUp');
   await expect(view(f)).toBeHidden();
-  await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma');
+  await expect(f.locator('.lem-test-rows')).toContainText('pick SECRET-XY gamma');
   await page.waitForTimeout(300);
   expect(await typedSince(t0), `${SECURE} a key typed on a stale view reached the shell`).toBe('redraw\r');
   await page.keyboard.press('y');
@@ -334,7 +335,7 @@ test('an open answered out of order (unavailable first, the one queued before it
 test('[secure] at the view\'s bottom, new output goes live', async ({ page }) => {
   const { f } = await prompt(page);
   await page.keyboard.type('redraw\r');
-  await expect(f.locator('.xterm-rows')).toContainText('pick alpha-beta gamma');
+  await expect(f.locator('.lem-test-rows')).toContainText('pick alpha-beta gamma');
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);
   await page.mouse.wheel(0, -120);
@@ -342,7 +343,7 @@ test('[secure] at the view\'s bottom, new output goes live', async ({ page }) =>
   await f.evaluate(() => {
     (document.querySelector('.lem-history') as HTMLElement).scrollTop = 0;
   });
-  await expect(f.locator('.xterm-rows')).toContainText('pick SECRET-XY gamma', { timeout: 5000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('pick SECRET-XY gamma', { timeout: 5000 });
   await expect(view(f), `${SECURE} the view at its bottom stayed over new output`).toBeHidden();
 });
 
@@ -388,7 +389,7 @@ test('a paste in the view goes to the shell, cleaned, and goes live', async ({ p
 test('a program that tracks the mouse keeps the wheel: its reports, no view', async ({ page }) => {
   const { f } = await prompt(page);
   await page.keyboard.type('mouse\r');
-  await expect(f.locator('.xterm-rows')).toContainText('mouse on');
+  await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
   const m = await middle(f);
   const t1 = Date.now();
   await page.mouse.move(m.x, m.y);

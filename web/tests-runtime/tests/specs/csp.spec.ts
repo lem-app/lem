@@ -16,7 +16,8 @@
 // ADR-0003 O-14: the alpha flow makes no CSP violation and no request off the
 // topology; an injected inline script does not run in the dashboard.
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
 
 test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
@@ -37,7 +38,7 @@ test('O-14: no CSP violation, no external request; injected inline script does n
   await signIn(page);
   await open(page, RES.termA);
   const term = await resourceFrame(page, RES.termA);
-  await expect(term.locator('.xterm-rows')).toContainText('lem-rt shell');
+  await expect(term.locator('.lem-test-rows')).toContainText('lem-rt shell');
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
   await page.waitForTimeout(1500);

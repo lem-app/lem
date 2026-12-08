@@ -41,7 +41,8 @@
 // layout one). And the home indicator's inset (Chromium: CDP sets it) is
 // padding inside the sidebar and the page, not a strip under the shell.
 
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, go, signIn } from '../lib/rt.ts';
 
 // An iPad Air's page in portrait, Safari's bars taken off; a short one.

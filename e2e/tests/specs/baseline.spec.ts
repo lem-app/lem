@@ -41,7 +41,7 @@ test('signed out, then signed in: both machines listed online', async ({ page })
 async function sttySize(page: import('@playwright/test').Page, f: import('@playwright/test').Frame): Promise<string> {
   const mark = `sz${Date.now() % 100000}`;
   await typeIn(page, f, `echo ${mark} $(stty size) ${mark}\r`, new RegExp(`${mark} \\d+ \\d+ ${mark}`));
-  const text = await f.locator('.xterm-rows').innerText();
+  const text = await f.locator('.lem-test-rows').innerText();
   const all = [...text.matchAll(new RegExp(`${mark} (\\d+ \\d+) ${mark}`, 'g'))];
   return all.at(-1)?.[1] ?? '';
 }
@@ -125,7 +125,7 @@ test('the engine restarts: the terminal reattaches to the same shell', async ({ 
   const f = await resourceFrame(page, t);
   const mark = `r${Date.now() % 1000000}`;
   await typeIn(page, f, `export SURVIVOR=${mark}-$$; echo pid-$SURVIVOR\r`, `pid-${mark}-`);
-  const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await f.locator('.xterm-rows').innerText())?.[1];
+  const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await f.locator('.lem-test-rows').innerText())?.[1];
   await ask('restart a-engine');
   await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open', { timeout: 60_000 });
   await expect.poll(async () => { const r = await page.request.get(`${D}/v1/machines`, { headers: await asPage(page) }); return r.ok() && JSON.stringify(await r.json()).includes('"online":true'); }, { timeout: 60_000 }).toBe(true);

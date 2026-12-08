@@ -49,18 +49,17 @@ async function drag(page: Page, cdp: CDPSession, f: Frame, x: number, y0: number
 async function grid(f: Frame) {
   return f.evaluate(() => {
     const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-    return { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0, rows: document.querySelectorAll('.xterm-rows > div').length };
+    return { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0, rows: document.querySelectorAll('.lem-test-rows > div').length };
   });
 }
 
-/** The live screen's row under y (frame coordinates), as text. */
+/** The live screen's row under y (frame coordinates), as text: the row by the screen's box, its text from the terminal hook's mirror (lib/term-hook.ts). */
 const rowAt = (f: Frame, y: number) =>
   f.evaluate((y) => {
-    for (const r of document.querySelectorAll('.xterm-rows > div')) {
-      const b = r.getBoundingClientRect();
-      if (y >= b.top && y < b.bottom) return (r.textContent ?? '').trimEnd();
-    }
-    return '';
+    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const rows = [...document.querySelectorAll('.lem-test-rows > div')];
+    if (s === undefined || rows.length === 0 || y < s.top || y >= s.bottom) return '';
+    return (rows[Math.floor(((y - s.top) * rows.length) / s.height)]?.textContent ?? '').trimEnd();
   }, y);
 
 /** The history view's line under y (frame coordinates), as text. */
@@ -76,7 +75,7 @@ test('a phone: 80 columns, a drag at the prompt opens the history under the fing
 
   const mark = `sz${Date.now() % 100000}`;
   await typeIn(page, f, `echo ${mark} $(stty size) ${mark}\r`, new RegExp(`${mark} \\d+ \\d+ ${mark}`));
-  const size = new RegExp(`${mark} (\\d+) (\\d+) ${mark}`).exec(await f.locator('.xterm-rows').innerText());
+  const size = new RegExp(`${mark} (\\d+) (\\d+) ${mark}`).exec(await f.locator('.lem-test-rows').innerText());
   const cols = Number(size?.[2]);
   expect(cols, 'columns the shell has on a 390 px phone').toBeGreaterThanOrEqual(80);
 
@@ -96,24 +95,24 @@ test('a phone: 80 columns, a drag at the prompt opens the history under the fing
   const under = Number(/^n-(\d+)$/.exec(await viewLineAt(f, x, y1))?.[1]);
   expect(Math.abs(under - Number(held.slice(2))), `the line under the finger (${held} at the start)`).toBeLessThanOrEqual(1);
   await expect(f.locator('.lem-history .lem-hl', { hasText: /^n-1$/ })).toHaveCount(1);
-  await expect(f.locator('.xterm-rows')).not.toContainText(/\[\d+\/\d+\]/);
+  await expect(f.locator('.lem-test-rows')).not.toContainText(/\[\d+\/\d+\]/);
 
   // Typing: back to the live screen, and the keys reach the shell.
   await page.keyboard.type('echo live-$((40+2))\r');
   await expect(f.locator('.lem-history')).toBeHidden();
-  await expect(f.locator('.xterm-rows')).toContainText('live-42');
+  await expect(f.locator('.lem-test-rows')).toContainText('live-42');
 
   // A full-screen program (the pane's alternate screen): no history view;
   // the drag is Up keys for the program, as a wheel is (here sleep's
   // terminal echoes them), and no copy mode.
   await typeIn(page, f, 'printf "\\033[?1049hfull-%s\\n" $((3*7)); sleep 6; printf "\\033[?1049l"\r', 'full-21');
   await drag(page, cdp, f, x, y0, y0 + 4 * ch);
-  await expect(f.locator('.xterm-rows')).toContainText('^[[A');
-  await expect(f.locator('.xterm-rows')).not.toContainText(/\[\d+\/\d+\]/);
+  await expect(f.locator('.lem-test-rows')).toContainText('^[[A');
+  await expect(f.locator('.lem-test-rows')).not.toContainText(/\[\d+\/\d+\]/);
   await expect(f.locator('.lem-history')).toBeHidden();
   // The program ends by itself and its screen goes; the Ups it was sent
   // then reach the shell's line editor, which Ctrl+C clears.
-  await expect(f.locator('.xterm-rows')).not.toContainText('full-21', { timeout: 15_000 });
+  await expect(f.locator('.lem-test-rows')).not.toContainText('full-21', { timeout: 15_000 });
   await page.keyboard.press('Control+c');
 
   // A program in the pane that tracks the mouse (SGR): what it reads, shown
@@ -124,8 +123,8 @@ test('a phone: 80 columns, a drag at the prompt opens the history under the fing
   const cw = h.width / cols;
   const hch = h.height / h.rows;
   await drag(page, cdp, f, h.left + 9.5 * cw, h.top + 4.5 * hch, h.top + 7.9 * hch);
-  await expect(f.locator('.xterm-rows')).toContainText('end-25', { timeout: 15_000 });
-  const got = await f.locator('.xterm-rows').innerText();
+  await expect(f.locator('.lem-test-rows')).toContainText('end-25', { timeout: 15_000 });
+  const got = await f.locator('.lem-test-rows').innerText();
   const reports = [...got.matchAll(/\^\[\[<(\d+);(\d+);(\d+)M/g)];
   expect(reports.length, got).toBe(3);
   for (const [, b, col, row] of reports) {
@@ -233,7 +232,7 @@ test('the key bar over tmux: up recalls a command, ctrl then c interrupts a prog
   // Up: the shell's history, through tmux, as a hardware Up.
   await key('Up').tap();
   await page.keyboard.press('Enter');
-  await expect.poll(async () => ((await f.locator('.xterm-rows').innerText()).match(/^kb-21$/gm) ?? []).length).toBeGreaterThanOrEqual(2);
+  await expect.poll(async () => ((await f.locator('.lem-test-rows').innerText()).match(/^kb-21$/gm) ?? []).length).toBeGreaterThanOrEqual(2);
 
   // ctrl armed, then c from the system keyboard: SIGINT; the next command
   // runs at once (a sleep left running would hold it for a minute).
@@ -244,12 +243,12 @@ test('the key bar over tmux: up recalls a command, ctrl then c interrupts a prog
   await page.keyboard.insertText('c');
   await expect(key('Control')).toHaveAttribute('aria-pressed', 'false');
   await page.keyboard.type('echo after-$((2+3))\r');
-  await expect(f.locator('.xterm-rows')).toContainText('after-5', { timeout: 10_000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('after-5', { timeout: 10_000 });
 
   // Tab: the shell completes (echo /et<tab> -> /etc/).
   await page.keyboard.type('echo /et');
   await key('Tab').tap();
   await page.keyboard.type('X\r');
-  await expect(f.locator('.xterm-rows')).toContainText('/etc/X');
+  await expect(f.locator('.lem-test-rows')).toContainText('/etc/X');
   expect(await f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true)).toBe(true);
 });

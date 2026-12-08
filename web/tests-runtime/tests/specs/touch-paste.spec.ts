@@ -34,9 +34,11 @@
 // was), where a paste goes, what closes the menus, and that nothing reads the
 // clipboard. lib/touch.ts says how touches are driven.
 
-import { devices, expect, test, type Frame, type Page } from '@playwright/test';
+import { devices, type Frame, type Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, blankAfterPrompt, cellOf, grid, type Pt } from '../lib/touch.ts';
+import { selected } from '../lib/term-hook.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 const typedSince = async (t0: number) => termA(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
@@ -149,7 +151,7 @@ async function shell(page: Page, browserName: string): Promise<{ f: Frame; finge
   await signIn(page);
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
   await f.locator('.xterm').tap();
   return { f, finger: await Finger.on(page, f, browserName) };
 }
@@ -157,7 +159,7 @@ async function shell(page: Page, browserName: string): Promise<{ f: Frame; finge
 async function run(page: Page, f: Frame, cmd: string, expectText: string): Promise<void> {
   await f.locator('.xterm').tap();
   await page.keyboard.type(`${cmd}\r`);
-  await expect(f.locator('.xterm-rows')).toContainText(expectText);
+  await expect(f.locator('.lem-test-rows')).toContainText(expectText);
 }
 
 /** The keyboard down, as after the system's Done: nothing in the frame has the focus. */
@@ -171,14 +173,8 @@ const focusIs = (f: Frame) =>
         : a?.classList.contains('xterm-helper-textarea') ? 'xterm' : 'none';
   });
 
-/** Whether xterm draws a selection (its layer may hold empty boxes from earlier). */
-const selectionDrawn = (f: Frame) =>
-  f.evaluate(() =>
-    [...document.querySelectorAll('.xterm-selection div')].some((d) => {
-      const r = d.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    }),
-  );
+/** Whether xterm has a selection (by the terminal hook: either renderer draws it). */
+const selectionDrawn = (f: Frame) => selected(f);
 
 const bar = (f: Frame) => f.locator('.lem-selbar');
 const pasteField = (f: Frame) => bar(f).getByRole('textbox', { name: 'Paste' });
@@ -381,7 +377,7 @@ for (const [name, device] of [
       const x = g.left + g.width / 2;
       await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + 2.5 * ch + 15.5 * ch }, { steps: 20 });
       expect(await focusIs(f), 'a drag left the system\'s menu open').toBe('none');
-      await expect(f.locator('.xterm-rows')).not.toContainText('line-200');
+      await expect(f.locator('.lem-test-rows')).not.toContainText('line-200');
       await page.waitForTimeout(300);
       expect(JSON.stringify(await typedSince(t)), 'a tap, the menu or the drag typed something').toBe('""');
     });
@@ -561,7 +557,7 @@ for (const [name, device] of [
       const x = g.left + g.width / 2;
       await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + 2.5 * ch + 15.5 * ch }, { steps: 20 });
       await expect(bar(f)).toBeHidden();
-      await expect(f.locator('.xterm-rows')).not.toContainText('line-200');
+      await expect(f.locator('.lem-test-rows')).not.toContainText('line-200');
       expect(JSON.stringify(await typedSince(t)), 'the drag typed something').toBe('""');
     });
 
@@ -609,7 +605,7 @@ for (const [name, device] of [
       // now, the view being over the grid: the paste stands for one the
       // system's menu still had open, or a key's.)
       await page.keyboard.type('redraw\r');
-      await expect(f.locator('.xterm-rows')).toContainText('pick alpha-beta gamma');
+      await expect(f.locator('.lem-test-rows')).toContainText('pick alpha-beta gamma');
       const t = Date.now();
       await finger.drag({ x, y: g.top + 3 * ch }, { x, y: g.top + 9 * ch });
       await expect(f.locator('.lem-history')).toBeVisible();

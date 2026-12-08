@@ -16,7 +16,7 @@
 // ADR-0002 §9 browser half with a signaling-only attacker (the fake CP's
 // hooks), and ADR-0003 O-17.
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, cpState, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';
 
 test.beforeEach(async ({ context }) => {

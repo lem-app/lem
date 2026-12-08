@@ -22,7 +22,8 @@
 // height (Android's Chrome shrinks it so). RT_SCREENS=1 also takes the
 // screens (out/playwright/screens/guest-phone/).
 
-import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
+import type { Frame, Locator, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, resourceFrame, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -60,7 +61,7 @@ async function shot(page: Page, browserName: string, name: string): Promise<void
   await page.screenshot({ path: `${OUT}/${name}.png` });
 }
 
-const rowsOf = (f: Frame) => f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
+const rowsOf = (f: Frame) => f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
 const keyBar = (f: Frame) => f.getByRole('toolbar', { name: 'Terminal keys' });
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -144,7 +145,7 @@ test.describe('a guest on a phone', () => {
   test('[secure] a Can view guest, the keyboard up or in landscape: the mark and the owner on one line over the pane, the frame usable', async ({ page, browserName }) => {
     await openAsViewer(page);
     const f = await resourceFrame(page, T);
-    await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+    await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
     const line = workspace(page).getByTestId('shared-line');
     await expect(line.getByTestId('view-only')).toBeVisible();
     await expect(line.getByTestId('view-size')).toHaveText(/100×30$/);
@@ -160,7 +161,7 @@ test.describe('a guest on a phone', () => {
   test('[secure] a Can type guest, the keyboard up: the mark and the owner on one line over the pane, and the terminal keeps its rows; full screen keeps only that line', async ({ page, browserName }) => {
     await openAsViewer(page, { typist: true });
     const f = await resourceFrame(page, T);
-    await expect(f.locator('.xterm-rows')).toContainText('$');
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
     const ws = workspace(page);
     const line = ws.getByTestId('shared-line');
     await expect(line).toContainText('Can type');
@@ -217,7 +218,7 @@ test.describe('a guest on a phone', () => {
     await page.setViewportSize(NARROW);
     await openAsViewer(page);
     const f = await resourceFrame(page, T);
-    await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+    await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
     const bar = await fullScreen(page);
     await expect(bar.getByTestId('view-size')).toHaveText(/100×30$/);
     await expect(bar.getByTestId('presence-pill')).toHaveText('1');

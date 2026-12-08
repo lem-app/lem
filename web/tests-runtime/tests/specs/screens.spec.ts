@@ -26,7 +26,8 @@
 // notices, the sign-in list, relay usage, failures) are API answers replaced
 // in the page with page.route; the connections themselves are real.
 
-import { expect, test, type Page, type Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, go, open, openConnection, screenshotPage, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');

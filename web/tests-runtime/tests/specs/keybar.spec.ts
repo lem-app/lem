@@ -31,7 +31,8 @@
 // dictation, autocorrect) is in the PR's manual script.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
+import type { Frame, Locator, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
@@ -71,7 +72,7 @@ async function shell(page: Page): Promise<Frame> {
   await openButton(page, RES.termA).dispatchEvent('click');
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
   await f.locator('.xterm').tap();
   expect(await focusIs(f)).toBe('xterm');
   return f;
@@ -97,7 +98,7 @@ const keyboardDown = (page: Page, s: Size) => page.setViewportSize(s.viewport);
 async function command(page: Page, f: Frame, cmd: string, said: string): Promise<void> {
   await page.keyboard.press('Enter');
   await page.keyboard.type(`${cmd}\r`);
-  await expect(f.locator('.xterm-rows')).toContainText(said);
+  await expect(f.locator('.lem-test-rows')).toContainText(said);
 }
 
 /** What reaches the host from t0 on: exactly want, and nothing more after a while. */
@@ -150,7 +151,7 @@ test.describe('key bar, touch', () => {
   test('shows only with the keyboard up: above it, the terminal refitted above the bar, the first screenful esc to →; gone with the keyboard', async ({ page }) => {
     const f = await shell(page);
     await expect(toolbar(f)).toBeHidden();   // focused, no keyboard yet
-    const rowsBefore = await f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
+    const rowsBefore = await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
     // On a phone the dashboard's chrome over the pane steps aside once the
@@ -203,7 +204,7 @@ test.describe('key bar, touch', () => {
     expect(hideKey?.right ?? Infinity).toBeLessThanOrEqual(g.width + 0.5);
     // The grid lost rows to the keyboard and the bar, and said so to the host.
     // (Once the grid has settled: the chrome stepping aside refits it once more.)
-    const rowsNow = () => f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length);
+    const rowsNow = () => f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
     await expect.poll(async () => (termA(await hostLog('resize'), 0).at(-1)?.rows ?? -1) === (await rowsNow())).toBe(true);
     const rowsUp = await rowsNow();
     expect(rowsUp).toBeLessThan(rowsBefore);
@@ -217,7 +218,7 @@ test.describe('key bar, touch', () => {
     await expect(toolbar(f)).toBeHidden();
     await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
     await expect(page.getByRole('banner')).toBeVisible();
-    await expect.poll(() => f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length)).toBe(rowsBefore);
+    await expect.poll(() => f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length)).toBe(rowsBefore);
     // Without the focus, no keyboard: a shorter frame alone shows no bar.
     await f.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await keyboardUp(page, PHONE);
@@ -661,7 +662,7 @@ async function viewShell(page: Page): Promise<{ f: Frame; v: Viewer }> {
   const v = await openAsViewer(page);
   await expect.poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a view SYN' }).toContain('view');
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
   // Full screen: a guest's pane carries the share's header (whose terminal,
   // who is in it), which with a phone's keyboard up leaves the frame a row
   // or so, too little for any bar (KEYBAR.minTerminal); full screen, a bar
@@ -768,7 +769,7 @@ test.describe('key bar, a view', () => {
       .poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a control stream after the reconnect' })
       .toContain('control');
     expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
-    await expect(f.locator('.xterm-rows')).toContainText('$');
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
     await page.getByRole('button', { name: 'Full screen: shell' }).click();
     await f.locator('.xterm').tap();
     expect(await focusIs(f)).toBe('xterm');
@@ -780,7 +781,7 @@ test.describe('key bar, a view', () => {
         const p = document.getElementById('terminal')?.getBoundingClientRect();
         const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
         const x = document.querySelector<HTMLElement>('.xterm');
-        const rows = document.querySelectorAll('.xterm-rows > div').length;
+        const rows = document.querySelectorAll('.lem-test-rows > div').length;
         return {
           view: document.body.classList.contains('lem-view'),
           hatched: getComputedStyle(document.getElementById('terminal') as Element).backgroundImage.includes('gradient'),
@@ -846,7 +847,7 @@ test.describe('key bar, desktop', () => {
     await signIn(page);
     await open(page, RES.termA);
     const f = await resourceFrame(page, RES.termA);
-    await expect(f.locator('.xterm-rows')).toContainText('$');
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
     await f.locator('.xterm').click();
     expect(await focusIs(f)).toBe('xterm');
     await page.setViewportSize({ width: size.width, height: size.height - 400 });

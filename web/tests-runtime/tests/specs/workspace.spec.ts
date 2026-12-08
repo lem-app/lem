@@ -17,7 +17,8 @@
 // is only where each frame is placed in one grid, never a move in the DOM,
 // which would reload the frame and drop its connection.
 
-import { expect, test, type Frame } from '@playwright/test';
+import type { Frame } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, contentFrame, cpState, hostLog, open, resourceFrame, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
 
 /** Marks a document: a reload or a new frame loses the mark. */
@@ -53,7 +54,7 @@ test('single, split, stack, single: no frame reloads, no connection is made agai
   const t0 = Date.now();
   await frames.term.locator('.xterm').click();
   await page.keyboard.type('echo kept\r');
-  await expect(frames.term.locator('.xterm-rows')).toContainText('echo kept');
+  await expect(frames.term.locator('.lem-test-rows')).toContainText('echo kept');
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
   expect(typed).toContain('echo kept\r');
   expect(await made()).toBe(before);

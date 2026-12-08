@@ -281,6 +281,7 @@ type session struct {
 	hello   bool
 	closed  bool
 	estab   bool
+	cred    credits // the frame's credit on each stream (flood.go)
 }
 
 func (s *session) start() {
@@ -407,6 +408,7 @@ func frameBytes(id uint32, flags uint16, payload []byte) []byte {
 }
 
 func (s *session) send(id uint32, flags uint16, payload []byte) {
+	s.creditSent(id, flags, len(payload))
 	if s.dc != nil {
 		_ = s.dc.Send(frameBytes(id, flags, payload))
 	}
@@ -455,6 +457,12 @@ func (s *session) frame(b []byte) {
 		}
 		if str(msg, "type") == "connect" {
 			s.sendControl(map[string]any{"type": "ready", "negotiated_version": 4})
+		}
+		// The frame's credit (flood.go).
+		if str(msg, "type") == "window_update" {
+			sid, _ := msg["stream_id"].(float64)
+			max, _ := msg["max_bytes"].(float64)
+			s.windowUpdate(uint32(sid), int(max))
 		}
 		return
 	}

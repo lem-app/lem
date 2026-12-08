@@ -28,9 +28,11 @@
 // history requests (tag 6); the dashboard shows the size and the view's end,
 // and asks for nothing because of them.
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { HOST_API, RES, SECURE, hostLog, reconnect, resourceFrame, tab, workspace } from '../lib/rt.ts';
 import { Finger, blankAfterPrompt, grid, type Pt } from '../lib/touch.ts';
+import { clickText } from '../lib/term-hook.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const T = RES.termA;
@@ -49,7 +51,7 @@ async function viewerWith(page: Page, { output = true } = {}): Promise<{ f: Fram
   expect(s.map((l) => [l.mode, l.copy]), `${SECURE} the frame opened something other than a view stream, or took copies`)
     .toEqual(s.map(() => ['view', false]));
   const f = await resourceFrame(page, T);
-  if (output) await expect(f.locator('.xterm-rows')).toContainText('lem-rt view');
+  if (output) await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
   return { f, v };
 }
 
@@ -77,7 +79,7 @@ async function box(f: Frame) {
     const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
     const p = document.getElementById('terminal')?.getBoundingClientRect();
     return {
-      rows: document.querySelectorAll('.xterm-rows > div').length,
+      rows: document.querySelectorAll('.lem-test-rows > div').length,
       inside: s !== undefined && p !== undefined && s.width > 0 && s.left >= p.left - 0.5 && s.right <= p.right + 0.5 &&
         s.top >= p.top - 0.5 && s.bottom <= p.bottom + 0.5,
       centred: s !== undefined && p !== undefined && Math.abs((s.left - p.left) - (p.right - s.right)) <= 2 &&
@@ -130,7 +132,7 @@ test('[secure] a view frame sends no answers to a program: device attributes, cu
   const grid = f.locator('.xterm-screen');
   await grid.click();
   await owner('do=probe');
-  await expect(f.locator('.xterm-rows')).toContainText('probe done');
+  await expect(f.locator('.lem-test-rows')).toContainText('probe done');
   // Mouse tracking (SGR) and focus reports are on now: each of these is a
   // report an xterm makes, and the owner's terminal would take it as input.
   await grid.click();
@@ -149,7 +151,7 @@ test('[secure] a view frame sends no resize: the engine\'s size, whole and centr
   const f = await viewer(page);
   await expect.poll(() => box(f), { message: 'the view at 100x30' }).toEqual({ rows: 30, inside: true, centred: true, hatched: true });
   await owner('do=size&cols=120&rows=40');
-  await expect(f.locator('.xterm-rows')).toContainText('window 120x40');
+  await expect(f.locator('.lem-test-rows')).toContainText('window 120x40');
   await expect.poll(() => box(f), { message: 'the view at 120x40' }).toEqual({ rows: 40, inside: true, centred: true, hatched: true });
   // The pane shrinks, to a phone's: the window is drawn smaller, never cut.
   for (const size of [{ width: 1000, height: 600 }, { width: 390, height: 844 }, { width: 1280, height: 720 }]) {
@@ -158,7 +160,7 @@ test('[secure] a view frame sends no resize: the engine\'s size, whole and centr
   }
   // A burst of sizes: the last is what is shown.
   await owner('do=burst');
-  await expect(f.locator('.xterm-rows')).toContainText('window 90x28');
+  await expect(f.locator('.lem-test-rows')).toContainText('window 90x28');
   await expect.poll(() => box(f), { message: 'the view at 90x28' }).toEqual({ rows: 28, inside: true, centred: true, hatched: true });
   expect(await sentSince(t0), `${SECURE} the view frame sent a resize (or anything else)`).toEqual([]);
 });
@@ -179,7 +181,7 @@ test('[secure] a view frame opens a view stream, declines copies, and takes no p
   // what a terminal of their own would ask about.
   await f.locator('.xterm-screen').click();
   await owner('do=probe');
-  await expect(f.locator('.xterm-rows')).toContainText('probe done');
+  await expect(f.locator('.lem-test-rows')).toContainText('probe done');
   await page.waitForTimeout(800);
   await expect(page.getByTestId('copy-ask'), `${SECURE} a program's copy reached the viewer's dashboard`).toHaveCount(0);
   const posts = await page.evaluate(() => (window as unknown as { __posts: string[] }).__posts);
@@ -198,16 +200,16 @@ test('a view keeps its own selection and copy, and the history view', async ({ p
   });
   const t0 = Date.now();
   const f = await viewer(page);
-  await f.locator('.xterm-rows span', { hasText: 'lem-rt view' }).first().dblclick();
+  await clickText(f, 'lem-rt', { clicks: 2 });
   await page.keyboard.press('Control+C');
   const copied = await f.evaluate(() => (window as unknown as { __copies: string[] }).__copies);
   expect(copied).toHaveLength(1);
-  expect(await f.locator('.xterm-rows').innerText()).toContain(copied[0]);
+  expect(await f.locator('.lem-test-rows').innerText()).toContain(copied[0]);
   // tmux's screen (the alternate one), the pane's history behind it: the
   // wheel opens the history view, which reads it (tag 6) and sends nothing
   // else.
   await owner('do=alt');
-  await expect(f.locator('.xterm-rows')).toContainText('alt screen');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
   const s = await f.locator('.xterm-screen').boundingBox();
   if (s === null) throw new Error('no grid');
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
@@ -265,19 +267,19 @@ test('[secure] view_size and stream_end carry numbers and an enum only, whatever
   const f = await viewer(page);
   await expect.poll(async () => checkShapes(await posts()).sizes, { message: 'the SYN reply\'s size' }).toEqual([[100, 30]]);
   await owner('do=size&cols=120&rows=40');
-  await expect(f.locator('.xterm-rows')).toContainText('window 120x40');
+  await expect(f.locator('.lem-test-rows')).toContainText('window 120x40');
   // Tag 7s outside the rules: no view_size, and the grid stays.
   await owner('do=badsize');
-  await expect(f.locator('.xterm-rows')).toContainText('bad sizes sent');
+  await expect(f.locator('.lem-test-rows')).toContainText('bad sizes sent');
   await page.waitForTimeout(300); // past VIEW_SIZE_GAP: nothing waiting is replaced
   expect(checkShapes(await posts()).sizes, `${SECURE} a tag 7 outside the rules made a view_size`).toEqual([[100, 30], [120, 40]]);
   await owner('do=size&cols=90&rows=28');
-  await expect(f.locator('.xterm-rows')).toContainText('window 90x28');
+  await expect(f.locator('.lem-test-rows')).toContainText('window 90x28');
   await expect.poll(async () => checkShapes(await posts()).sizes, { message: `${SECURE} a tag 7 outside the rules made a view_size` })
     .toEqual([[100, 30], [120, 40], [90, 28]]);
   // The engine's words, then the end: stream_end says ended, and nothing more.
   await owner('do=end');
-  await expect(f.locator('.xterm-rows')).toContainText('[session ended]');
+  await expect(f.locator('.lem-test-rows')).toContainText('[session ended]');
   await expect.poll(async () => checkShapes(await posts()).ends, { message: 'stream_end' }).toEqual(['ended']);
   const all = await posts();
   const types = [...new Set(all.map((p) => String(p.data.t)))].sort();
@@ -290,7 +292,7 @@ test('[secure] a refused view says refused, and none of the engine\'s words', as
   const posts = await watchPosts(page);
   await owner('do=refuse-next');
   const f = await viewer(page, { output: false });
-  await expect(f.locator('.xterm-rows')).toContainText('[session ended]');
+  await expect(f.locator('.lem-test-rows')).toContainText('[session ended]');
   await expect.poll(async () => checkShapes(await posts()).ends, { message: 'stream_end' }).toEqual(['refused']);
   const all = await posts();
   expect(checkShapes(all).sizes, 'a refused view has no size').toEqual([]);
@@ -305,7 +307,7 @@ test('[secure] a flood of sizes costs a few resizes, not one each, and the view 
   // 3000 tag 7s, 1000 x 1000 and 2 x 2 in turn, then 90 x 28.
   const t0 = Date.now();
   await owner('do=storm');
-  await expect(f.locator('.xterm-rows'), `${SECURE} the view never drew the size after a flood`).toContainText('window 90x28', { timeout: 15_000 });
+  await expect(f.locator('.lem-test-rows'), `${SECURE} the view never drew the size after a flood`).toContainText('window 90x28', { timeout: 15_000 });
   await expect.poll(() => box(f), { message: 'the view at 90x28' }).toEqual({ rows: 28, inside: true, centred: true, hatched: true });
   const { sizes } = checkShapes(await posts());
   expect(sizes.at(-1), 'the last size wins').toEqual([90, 28]);
@@ -323,18 +325,18 @@ test('[secure] a size parsed after its stream ended is not applied', async ({ pa
   await expect.poll(async () => checkShapes(await posts()).sizes).toEqual([[100, 30]]);
   // A backlog, then a tag 7, then FIN: the size is reached after the end.
   await owner('do=lag-end');
-  await expect(f.locator('.xterm-rows')).toContainText('[session ended]', { timeout: 20_000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('[session ended]', { timeout: 20_000 });
   await expect.poll(async () => checkShapes(await posts()).ends).toEqual(['ended']);
   await page.waitForTimeout(500);
   expect(checkShapes(await posts()).sizes, `${SECURE} a size from an ended stream was applied`).toEqual([[100, 30]]);
-  expect(await f.evaluate(() => document.querySelectorAll('.xterm-rows > div').length), `${SECURE} the grid took an ended stream's size`).toBe(30);
+  expect(await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length), `${SECURE} the grid took an ended stream's size`).toBe(30);
 });
 
 test('[secure] a link in a view shows its target and opens only when asked', async ({ page, context }) => {
   const f = await viewer(page);
   await owner('do=link');
-  await expect(f.locator('.xterm-rows')).toContainText('link shown');
-  const link = f.locator('.xterm-rows span', { hasText: 'docs.example.com' }).first();
+  await expect(f.locator('.lem-test-rows')).toContainText('link shown');
+  const link = { hover: () => clickText(f, 'docs.example.com', { clicks: 0 }), click: () => clickText(f, 'docs.example.com') };
   await link.hover();
   await expect(f.locator('#terminal'), 'the target on hover').toHaveAttribute('title', 'https://evil.test/landing');
   const opened = context.waitForEvent('page', { timeout: 1500 }).then(() => true, () => false);
@@ -345,7 +347,7 @@ test('[secure] a link in a view shows its target and opens only when asked', asy
   await ask.getByRole('button', { name: 'Cancel' }).click();
   await expect(ask).toBeHidden();
   // xterm finds the link under the pointer as it moves: over it again first.
-  await f.locator('.xterm-rows').hover({ position: { x: 2, y: 2 } });
+  await f.locator('.xterm-screen').hover({ position: { x: 2, y: 2 } });
   await link.hover();
   await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/landing');
   await link.click();
@@ -452,7 +454,7 @@ test.describe('a view on a touch screen', () => {
     await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t1 && l.resource === T.id).map((l) => l.mode),
       { message: 'a control stream after the reconnect' }).toContain('control');
     expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
-    await expect(f.locator('.xterm-rows')).toContainText('$ ');
+    await expect(f.locator('.lem-test-rows')).toContainText('$ ');
     await expect.poll(async () => layerAt(f, await blankAfterPrompt(f)), { message: 'the paste field did not come back with control' })
       .toEqual({ shown: true, under: true, covers: true });
     expect(await f.evaluate(() => getComputedStyle(document.querySelector('.xterm') as Element).transform), 'the view\'s scale stayed').toBe('none');

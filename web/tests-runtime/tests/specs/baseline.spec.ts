@@ -16,7 +16,7 @@
 // The alpha flow on every engine: sign in, machines, a terminal and an app
 // in their own frames, direct and relay-only, sign out.
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 // Every frame's console, for diagnosing an engine.
@@ -42,10 +42,10 @@ test('a terminal on each machine, in its own origin, over the direct path', asyn
     await open(page, r);
     await expect(tab(page, r)).toHaveAttribute('data-path', 'direct');
     const f = await resourceFrame(page, r);
-    await expect(f.locator('.xterm-rows')).toContainText(`lem-rt shell ${r.id} on ${r.machine}`);
+    await expect(f.locator('.lem-test-rows')).toContainText(`lem-rt shell ${r.id} on ${r.machine}`);
     await f.locator('.xterm').click();
     await page.keyboard.type('echo hello\r');
-    await expect(f.locator('.xterm-rows')).toContainText('echo hello');
+    await expect(f.locator('.lem-test-rows')).toContainText('echo hello');
   }
   const stdin = await hostLog('stdin');
   const typed = stdin.filter((l) => l.terminal === RES.termB.id).map((l) => String(l.data)).join('');

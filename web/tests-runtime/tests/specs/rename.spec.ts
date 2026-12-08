@@ -18,7 +18,8 @@
 // place that names it follows without a reload, and nothing reconnects: a
 // frame's origin is its resource's ID, never its name.
 
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { RES, cpState, go, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
 
 /** The rail, shown. */
@@ -64,7 +65,7 @@ test('a terminal renamed from its pane: the tab, the pane, the rail and the fram
   expect(await made()).toBe(before);
   await frame.locator('.xterm').click();
   await page.keyboard.type('echo renamed\r');
-  await expect(frame.locator('.xterm-rows')).toContainText('echo renamed');
+  await expect(frame.locator('.lem-test-rows')).toContainText('echo renamed');
 });
 
 test("a name another app on the machine has is refused in the dialog, with one to try; the app's card renames it", async ({ page }) => {

@@ -23,7 +23,8 @@
 // may refuse it outside a gesture, and the frame then offers a Copy
 // button) is recorded, and the frame's own rules are checked in each.
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, SECURE, go, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 
 interface Spy {
@@ -79,14 +80,14 @@ async function typedSince(t0: number): Promise<string> {
 async function shell(page: Page): Promise<Frame> {
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
   await f.locator('.xterm').click();
   return f;
 }
 
 async function run(page: Page, f: Frame, cmd: string, done: string): Promise<void> {
   await page.keyboard.type(`${cmd}\r`);
-  await expect(f.locator('.xterm-rows')).toContainText(done);
+  await expect(f.locator('.lem-test-rows')).toContainText(done);
 }
 
 const ask = (page: Page) => page.getByTestId('copy-ask');
@@ -111,7 +112,7 @@ async function allowed(page: Page): Promise<Frame> {
   await setting.getByRole('button', { name: 'Allowed', exact: true }).click();
   await expect(setting).toContainText("Programs can copy to this device's clipboard: Allowed");
   await go(page, '/workspace');
-  await expect(f.locator('.xterm-rows')).toContainText('copy done');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   // The keys go to the terminal again (a click as the workspace comes back
   // can land before it takes focus).
   await expect
@@ -175,7 +176,7 @@ test("the machine page shows the program-copy setting once the machine's engine 
   await expect(page.getByRole('region', { name: 'Program copy' })).toContainText("Programs can copy to this device's clipboard: Ask first");
   // m_beta's engine says nothing of copies (as v0.1.4): no setting there.
   await open(page, RES.termB);
-  await expect((await resourceFrame(page, RES.termB)).locator('.xterm-rows')).toContainText('$');
+  await expect((await resourceFrame(page, RES.termB)).locator('.lem-test-rows')).toContainText('$');
   await go(page, `/machines/${RES.termB.machine}`);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Program copy' }), 'a setting for an engine without program copy').toHaveCount(0);
@@ -201,7 +202,7 @@ test('[secure] program copy Off: the terminal SYN declines copies, so the engine
   await page.reload();
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.xterm-rows')).toContainText('$');
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
   await expect.poll(async () => (await lastSyn(t0))?.copy, { message: `${SECURE} the SYN after Off did not decline copies` }).toBe(false);
   // An engine that ignored it (v0.1.4) and sent a copy anyway: no question, no write.
   await f.locator('.xterm').click();
@@ -213,7 +214,7 @@ test('[secure] program copy Off: the terminal SYN declines copies, so the engine
   t0 = Date.now();
   await page.reload();
   await open(page, RES.termA);
-  await expect((await resourceFrame(page, RES.termA)).locator('.xterm-rows')).toContainText('$');
+  await expect((await resourceFrame(page, RES.termA)).locator('.lem-test-rows')).toContainText('$');
   await expect.poll(async () => lastSyn(t0)).toBeDefined();
   expect(await lastSyn(t0), 'Ask first again still declined copies').not.toHaveProperty('copy');
 });
@@ -268,7 +269,7 @@ test('[secure] allowed, but long after the user\'s last input there: a later wri
       .catch(() => undefined);
   }, 200);
   try {
-    await expect(f.locator('.xterm-rows')).toContainText('later done', { timeout: 10_000 });
+    await expect(f.locator('.lem-test-rows')).toContainText('later done', { timeout: 10_000 });
   } finally {
     clearInterval(fake);
   }
@@ -282,7 +283,7 @@ test('[secure] allowed, but the frame no longer focused: dropped', async ({ page
   await page.keyboard.type('copysoon\r');
   // The keys go elsewhere (the dashboard) before the program's write comes.
   await page.locator('header').click({ position: { x: 600, y: 5 } });
-  await expect(f.locator('.xterm-rows')).toContainText('soon done', { timeout: 5000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('soon done', { timeout: 5000 });
   await page.waitForTimeout(300);
   expect(await f.evaluate(() => document.hasFocus())).toBe(false);
   expect((await spied(f)).writes, `${SECURE} a write reached the clipboard from an unfocused frame`).toEqual([]);
@@ -319,7 +320,7 @@ test('[secure] allowed, but the frame hidden (focused still): dropped', async ({
   // otherwise arrange): the check on its own.
   await f.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
   await run(page, f, 'copysoon', '$');
-  await expect(f.locator('.xterm-rows')).toContainText('soon done', { timeout: 5000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('soon done', { timeout: 5000 });
   await page.waitForTimeout(300);
   expect(await f.evaluate(() => document.hasFocus())).toBe(true);
   expect((await spied(f)).writes, `${SECURE} a write reached the clipboard from a hidden frame`).toEqual([]);
@@ -456,7 +457,7 @@ test('on a Mac, Option-drag over a program that tracks the mouse selects lines, 
   const f = await shell(page);
   await run(page, f, 'ruler', 'ruler done');
   await run(page, f, 'mouse', 'mouse on');
-  const rows = await f.evaluate(() => [...document.querySelectorAll('.xterm-rows > div')].map((r) => (r.textContent ?? '').trimEnd()));
+  const rows = await f.evaluate(() => [...document.querySelectorAll('.lem-test-rows > div')].map((r) => (r.textContent ?? '').trimEnd()));
   const a = rows.findIndex((r) => r.includes('an 80-column program'));
   expect(a).toBeGreaterThanOrEqual(0);
   const box = await f.locator('.xterm-screen').boundingBox();

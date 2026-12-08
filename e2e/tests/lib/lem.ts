@@ -558,7 +558,7 @@ export async function typeIn(page: Page, f: Frame, text: string, expectText: str
     )
     .toBe(true);
   await page.keyboard.type(text);
-  await expect(f.locator('.xterm-rows')).toContainText(expectText, { timeout: 20_000 });
+  await expect(f.locator('.lem-test-rows')).toContainText(expectText, { timeout: 20_000 });
 }
 
 // ---- what reached the app -------------------------------------------------------

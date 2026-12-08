@@ -165,8 +165,9 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // next open answered after the one that follows it, on "more" two
 // lines of output, on "redraw" a line that the program draws over 1.5 s
 // later (other text in the same cells, as a full-screen program would),
-// and on "appcursor" the application cursor mode (DECCKM) on, as a
-// full-screen program sets it ("normcursor" turns it off).
+// on "appcursor" the application cursor mode (DECCKM) on, as a
+// full-screen program sets it ("normcursor" turns it off), and on "flood"
+// output as fast as the frame's credit allows, until ^C (flood.go).
 // Every input is logged, so a terminal that answered a title report would
 // show it; a mouse report is logged and not echoed. A scroll
 // (tag 5, what the engine hands tmux) is logged as "scroll".
@@ -297,6 +298,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	}
 	in := payload[1:]
 	logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "data": string(in)})
+	// A ^C stops a flood (flood.go), as it stops yes.
+	if strings.Contains(string(in), "\x03") && s.stopFlood(id) {
+		st.body.Reset()
+		return
+	}
 	if strings.HasPrefix(string(in), "\x1b[<") || strings.HasPrefix(string(in), "\x1b[M") {
 		return
 	}
@@ -354,6 +360,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		if cmd == "fullscreen" {
 			historyFullscreen(st)
 			s.termWrite(id, echo+"full screen\r\n$ ")
+			return
+		}
+		if cmd == "flood" {
+			s.termWrite(id, echo)
+			s.startFlood(id)
 			return
 		}
 		if cmd == "more" {
