@@ -1,0 +1,102 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (c) 2025 Lem -->
+<!--
+  Harness fixture, NOT Lem's tab shell (ADR-0014 step 4 builds that): a
+  page at top level that plays the parent of a resource frame. The fake CP
+  serves it on any host of the label shape whose first letter is not a or r:
+  t<core> (a tab shell, the right one or another core's) and x<core> (a
+  label kind that does not exist), so a spec can put a frame under each.
+
+  Driven by the spec through window.__rt:
+    frame(src, kind)    frames src with D's sandbox for that kind
+    post(msg, target)   posts to the frame with that targetOrigin
+    seen                every message from the frame: { origin, data }
+    connect(o)          D's connection steps for the frame (init, prepare,
+                        a permit from the fake CP's harness route on this
+                        host, signaling, offer, answer, ICE), resolving on
+                        the frame's state open; the HP check is D's and is
+                        not played here
+-->
+<meta charset="utf-8">
+<title>tab shell fixture</title>
+<style>html, body { margin: 0; height: 100%; } iframe { border: 0; width: 100%; height: 100%; display: block; }</style>
+<script>
+  'use strict';
+  const SANDBOX = {
+    terminal: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
+    app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
+  };
+  const seen = [];
+  let el = null;
+  window.addEventListener('message', (e) => {
+    if (el !== null && e.source === el.contentWindow) seen.push({ origin: e.origin, data: e.data });
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ulid = () => {
+    const C = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    let s = '0';
+    for (const b of crypto.getRandomValues(new Uint8Array(25))) s += C[b % 32];
+    return s;
+  };
+  async function waitFor(pred, ms = 20000) {
+    for (let t = 0; t < ms; t += 50) {
+      const m = seen.find(pred);
+      if (m) return m;
+      await sleep(50);
+    }
+    throw new Error('the frame did not say it');
+  }
+  window.__rt = {
+    seen,
+    frame(src, kind) {
+      el = document.createElement('iframe');
+      el.setAttribute('sandbox', SANDBOX[kind]);
+      el.setAttribute('allow', 'clipboard-write; fullscreen');
+      el.src = src;
+      document.body.append(el);
+    },
+    post(msg, target) { el.contentWindow.postMessage(msg, target); },
+    async connect({ target, init, transport = 'auto' }) {
+      await waitFor((m) => m.data && m.data.t === 'ready');
+      const from = seen.length;
+      el.contentWindow.postMessage(init, target);
+      el.contentWindow.postMessage({ v: 1, t: 'prepare' }, target);
+      const fp = await waitFor((m) => seen.indexOf(m) >= from && m.data && m.data.t === 'fp');
+      const r = await fetch('/__rt-tab/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: init.user_id, machine_id: init.machine_id, resource: init.resource_id, fp_b: fp.data.fp_b, transport }),
+      });
+      if (r.status !== 201) throw new Error(`connection: ${r.status}`);
+      const conn = await r.json();
+      const ws = new WebSocket(`wss://${location.host}/__rt-tab/signaling`);
+      await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+      const send = (m) => ws.send(JSON.stringify({ v: 1, id: ulid(), ...m }));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.cid !== conn.cid) return;
+        if (m.type === 'connection.offer') {
+          el.contentWindow.postMessage({ v: 1, t: 'offer', cid: m.cid, sdp: m.sdp, ice_servers: conn.ice_servers, transport }, target);
+        } else if (m.type === 'connection.ice') {
+          el.contentWindow.postMessage({ v: 1, t: 'ice', cid: m.cid, candidate: m.candidate }, target);
+        }
+      };
+      let relayed = seen.length;
+      const relay = setInterval(() => {
+        for (; relayed < seen.length; relayed++) {
+          const d = seen[relayed].data;
+          if (!d || d.cid !== conn.cid) continue;
+          if (d.t === 'answer') send({ type: 'connection.answer', cid: d.cid, sdp: d.sdp });
+          else if (d.t === 'ice') send({ type: 'connection.ice', cid: d.cid, candidate: d.candidate });
+        }
+      }, 20);
+      window.__rt.ws = ws;
+      window.__rt.relay = relay;
+      send({ type: 'connection.open', cid: conn.cid });
+      await waitFor((m) => m.data && m.data.t === 'state' && m.data.cid === conn.cid && m.data.s === 'open', 30000);
+      return conn.cid;
+    },
+  };
+</script>
+<body></body>

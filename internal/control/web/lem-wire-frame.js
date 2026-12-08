@@ -19,7 +19,7 @@
 export const FRAME_CONTRACT = Object.freeze({
   "channels": {
     "frame": {
-      "adr": "ADR-0003 §5, §9.4",
+      "adr": "ADR-0003 §5, §9.4; ADR-0014 §3.2",
       "cap_note": "measured on the JSON text, where CR and LF take two bytes each: an SDP within its 64 KiB cap that is mostly line breaks can exceed the frame cap",
       "envelope": {
         "discriminator": "t",
@@ -273,7 +273,7 @@ export const FRAME_CONTRACT = Object.freeze({
         }
       },
       "title": "Dashboard (D) ↔ resource frame postMessage",
-      "transport": "window.postMessage with an exact targetOrigin; the receiver checks event.source and event.origin, and refuses unexpected ports"
+      "transport": "window.postMessage with an exact targetOrigin; the receiver checks event.source and event.origin, and refuses unexpected ports. A frame's parent is D or, where own tabs are on, its own tab shell: the frame's own label with its prefix swapped to t (t\u003cown core\u003e.\u003csuffix\u003e, on https, at the configured port), computed from its own host (ADR-0014 §3.2), and only the top window: before init the frame posts ready to each admitted origin with that exact targetOrigin; from the accepted init on it takes messages from, and posts only to, the origin init came from (the clear page: the origin its clear came from)"
     }
   },
   "max_depth": 4,

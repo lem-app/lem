@@ -40,10 +40,23 @@
  *           stream_end a view: its stream was refused or ended, display only
  *
  * Every message is admitted by acceptFrameEvent (lem-wire.js): source is
- * exactly window.parent, origin exactly the configured dashboard origin, no
- * ports, and the schema. Nothing here can ask for a permit, change a label or
- * open a URL: no such message exists. The frame never reconnects on its own
+ * exactly window.parent, origin exactly an admitted parent origin, no ports,
+ * and the schema. Nothing here can ask for a permit, change a label or open a
+ * URL: no such message exists. The frame never reconnects on its own
  * (reconnects are D's decision), and it never holds the permit or host key.
+ *
+ * Parents (ADR-0014 §3.2). D is the parent, as ever. Where the control plane
+ * serves resources in their own tab (config.ownTab "on"), the frame also
+ * admits its tab shell, https://t<own core>.<suffix>[:port]: its own host
+ * with the prefix swapped to t (lem-label.js tabOrigin), never a value from a
+ * message, and still only window.parent, only as the top window. Before init
+ * the frame says ready to each admitted origin, each with that exact
+ * targetOrigin, so a parent window of any other origin receives nothing.
+ * The accepted init fixes the parent's origin: every later message is taken
+ * only from it, and every post goes only to it. An app init's path (the
+ * content frame's first document, init.path) is taken only from the tab
+ * shell: D never sends one, and with own tabs off an init with a path is
+ * refused, as the schema refused it before.
  *
  * Stream 0, after the data channel opens (Lem's handshake, which the host
  * engine must speak; docs/adr/0003-implementation-notes.md):
@@ -55,7 +68,7 @@
 
 import { acceptFrameEvent, iceCandidateInit, WireError } from './lem-wire.js';
 import { bytesEqual, parseSdpFingerprint, x5tS256, ProtocolError } from './lem-protocol.js';
-import { originHost } from './lem-label.js';
+import { frameParents, originHost } from './lem-label.js';
 import { FLAG_SYN, SWSP_VERSION, SwspChannel } from './connection.js';
 
 export const MAX_ICE_PER_CID = 100;
@@ -73,7 +86,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy']);
  * protocol can be tested without one:
  *   win        the window (parent, top, location, addEventListener)
  *   rtc        { RTCPeerConnection }
- *   config     { cpOrigin, suffix, port, build } (lem-config.js)
+ *   config     { cpOrigin, suffix, port, build, ownTab } (lem-config.js)
  * hooks, all optional:
  *   onInit(init)            after a valid init (app: start the worker)
  *   onSession(session)      the data channel passed the handshake:
@@ -92,6 +105,8 @@ export class ResourceFrame {
         this.hooks = hooks;
         this.state = 'new';        // new | waiting | ready | inert
         this.init = null;          // the accepted init
+        this.parents = [];         // the admitted parent origins (start)
+        this.parentOrigin = null;  // the accepted init's origin: the only one after it
         this.cert = null;          // this connection's RTCCertificate
         this.fpB = null;           // its fingerprint, 32 bytes
         this.pc = null;
@@ -112,11 +127,13 @@ export class ResourceFrame {
     start() {
         const w = this.win;
         // A frame does nothing at top level, nor below anything but the
-        // dashboard tab itself (ADR-0003 §5).
+        // top-level page itself: the dashboard tab, or its own tab shell
+        // (ADR-0003 §5, ADR-0014 §3.2).
         if (w.parent === w || w.parent !== w.top) {
             this.state = 'inert';
             return false;
         }
+        this.parents = frameParents(w.location, this.config);
         this.state = 'waiting';
         w.addEventListener('message', (event) => this.onMessage(event));
         // A page going away closes its connection, so that both ends give
@@ -130,38 +147,54 @@ export class ResourceFrame {
             if (event && event.persisted) return;
             this.teardown('closed');
         });
-        this.post({ v: 1, t: 'ready', build: this.config.build });
+        // To each admitted parent origin, each exactly (ADR-0014 §3.2).
+        for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, o);
         return true;
     }
 
+    /** Whether the accepted init came from the tab shell (ADR-0014). */
+    get viaTab() {
+        return this.parentOrigin !== null && this.parents.length > 1 && this.parentOrigin === this.parents[1];
+    }
+
+    // Only to the origin the accepted init came from; nothing before it.
     post(msg) {
-        this.win.parent.postMessage(msg, this.config.cpOrigin);
+        if (this.parentOrigin === null) return;
+        this.win.parent.postMessage(msg, this.parentOrigin);
     }
 
     /** The message gate. Returns the accepted type, or null. */
     onMessage(event) {
         if (this.state === 'inert' || this.state === 'new') return null;
+        // After init, only its origin; before it, whichever admitted origin
+        // this is (one parent window has one origin), and else D's, which
+        // then fails the check.
+        const origin = this.parentOrigin ?? (this.parents.includes(event.origin) ? event.origin : this.config.cpOrigin);
         let t;
         try {
-            t = acceptFrameEvent(event, { source: this.win.parent, origin: this.config.cpOrigin });
+            t = acceptFrameEvent(event, { source: this.win.parent, origin });
         } catch (e) {
             if (e instanceof WireError) return null;
             throw e;
         }
         if (!D_TO_F.has(t)) return null;
         const msg = event.data;
+        // init.path only from the tab shell (ADR-0014 §3.2): from anyone
+        // else such an init fails here as the schema failed it before own
+        // tabs, and the frame waits on.
+        if (t === 'init' && msg.path !== undefined && !(this.parents.length > 1 && origin === this.parents[1])) return null;
         // In arrival order, behind init's own check: D sends prepare right
         // after init, and the host computation is asynchronous (WebCrypto),
         // so a prepare must wait for it rather than be dropped. Measured: on
         // Firefox and WebKit the digest is slower than the next message.
-        this.order = (this.order ?? Promise.resolve()).then(() => this.dispatch(t, msg))
+        this.order = (this.order ?? Promise.resolve()).then(() => this.dispatch(t, msg, origin))
             .catch((e) => console.error('[lem-frame]', t, 'failed:', e));
         return t;
     }
 
-    async dispatch(t, msg) {
-        if (t === 'init') return this.onInit(msg);
-        if (this.state !== 'ready') return undefined;
+    async dispatch(t, msg, origin) {
+        if (t === 'init') return this.onInit(msg, origin);
+        if (this.state !== 'ready' || origin !== this.parentOrigin) return undefined;
         if (t === 'prepare') void this.onPrepare().catch((e) => console.error('[lem-frame] prepare failed:', e));
         else if (t === 'offer') void this.onOffer(msg);
         else if (t === 'ice') this.onRemoteIce(msg);
@@ -173,8 +206,9 @@ export class ResourceFrame {
     // init: once. The frame recomputes its own host from the IDs and acts only
     // if it is exactly this document's host and port (ADR-0003 §5, App. B).
     // kind is checked against the resource_id prefix by the schema, and
-    // against this page's kind here.
-    async onInit(msg) {
+    // against this page's kind here. A path only from the tab shell
+    // (ADR-0014 §3.2). The origin it came from is then the only one.
+    async onInit(msg, origin) {
         if (this.init !== null || this.state !== 'waiting') return;
         this.init = msg;                // taken: a second init is ignored
         let expected;
@@ -194,6 +228,7 @@ export class ResourceFrame {
             this.state = 'inert';
             return;
         }
+        this.parentOrigin = origin;
         this.state = 'ready';
         if (this.hooks.onInit) await this.hooks.onInit(msg);
     }

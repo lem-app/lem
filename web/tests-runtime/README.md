@@ -23,7 +23,7 @@ lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what eac
 
 | Service | What |
 |---|---|
-| `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with ADR-0003's headers), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
+| `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with ADR-0003's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
 | `fakehost` (.20) | machines `m_alpha` and `m_beta`: pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
 | `playwright` (.30) | the specs (`tests/specs/`) |
 
@@ -50,6 +50,20 @@ planted non-secure one pass and be listed); `ci.yml` checks that e2e's copy is t
 attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a host close after
 every established connection. `engine:<machine>:<version>` gives that machine an `engine_version`
 in the session's machine list (none otherwise): the terminal's touch scroll goes by it.
+`POST /__rt/global-hooks {hooks:[…]}` is for the whole fake: `clear-refuse` refuses
+`/__bb/clear`; `own-tab` turns on the control plane's own-tab switch (ADR-0014: the runtime spliced
+with `__LEM_OWN_TAB__` "on", and each label page's frame-ancestors naming its own `t<core>`, as
+`serve.go` does); `no-ancestors` drops frame-ancestors from the label pages, so a spec sees a
+frame's own parent check alone. A spec that sets them sets `[]` after.
+
+**Own tabs.** Lem's tab shell is not built here (ADR-0014 step 4). `fakecp/tab/shell.html` plays
+it: the fake CP serves it on any label-shaped host whose first letter is not `a` or `r` (`t<core>`,
+the right shell or another core's, and `x<core>`, a kind that does not exist) and on
+`evil.test/tab-shell.html`. Driven through `window.__rt`, it frames a URL with the dashboard's
+sandbox, posts what a spec says with the targetOrigin it says, records what the frame posts, and can
+connect the frame as the dashboard does (`/__rt-tab/connections` and the `/__rt-tab/signaling`
+socket on its own host, harness only, riding u1's newest session; the HP check is the dashboard's
+and is not played). `specs/own-tab.spec.ts`.
 
 **View streams.** A terminal SYN with `mode: "view"` (ADR-0010 §7.2) is answered by the fake host
 as the engine answers one (`fakehost/view.go`): the window's size (100 x 30) and history, no

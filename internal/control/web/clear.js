@@ -18,13 +18,22 @@
  * (ADR-0003 §9.4). The dashboard frames this page hidden, after every tab has
  * torn its frames down, and posts `clear`. The page acts only when it is a
  * direct child of the top window, the message comes from that window, from
- * the dashboard origin, with no ports and in the schema. Opened top-level, or
- * framed by anything else (frame-ancestors lists only the dashboard), it does
- * nothing. The label worker reserves /__bb/*, so the app cannot answer here.
+ * an admitted parent origin, with no ports and in the schema. Opened
+ * top-level, or framed by anything else (frame-ancestors lists only the
+ * admitted parents), it does nothing. The label worker reserves /__bb/*, so
+ * the app cannot answer here.
+ *
+ * Parents (ADR-0014 §3.2, §8): the dashboard, and, where own tabs are on,
+ * this app's own tab shell (https://t<own core>…, computed from this host),
+ * which clears its tab's storage after a sign-out. The answer goes only to
+ * the origin the clear came from.
  */
 
 import { acceptFrameEvent, WireError } from './lem-wire.js';
-import { CP_ORIGIN } from './lem-config.js';
+import { CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
+import { frameParents } from './lem-label.js';
+
+const PARENTS = frameParents(location, { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, ownTab: OWN_TAB });
 
 const settle = (p, ms) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
 // Like settle, but says whether p finished in time.
@@ -88,9 +97,10 @@ async function wipe() {
 let done = false;
 window.addEventListener('message', async (event) => {
     if (done || window.parent === window || window.parent !== window.top) return;
+    const origin = PARENTS.includes(event.origin) ? event.origin : CP_ORIGIN;
     let t;
     try {
-        t = acceptFrameEvent(event, { source: window.parent, origin: CP_ORIGIN });
+        t = acceptFrameEvent(event, { source: window.parent, origin });
     } catch (e) {
         if (e instanceof WireError) return;
         throw e;
@@ -98,5 +108,5 @@ window.addEventListener('message', async (event) => {
     if (t !== 'clear') return;
     done = true;
     const ok = await wipe().catch(() => false);
-    window.parent.postMessage({ v: 1, t: ok ? 'cleared' : 'clear_failed' }, CP_ORIGIN);
+    window.parent.postMessage({ v: 1, t: ok ? 'cleared' : 'clear_failed' }, origin);
 });

@@ -21,11 +21,12 @@
 // web/tests-runtime/tests/specs/terminal.spec.ts.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
     FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, insertAsPaste, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
-    WATCH_WHEN_ASKING, storedFont, synCopy, synCopyMember, synScroll, touchScroll, wordAt,
+    WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, touchScroll, wordAt,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -370,4 +371,59 @@ test('[secure] program copy: strict base64 and UTF-8 only, ESC removed, at most 
 
 test('program copy: the window covers a release and a relayed round trip, not later output', () => {
     assert.ok(PROGRAM_COPY.window >= 1000 && PROGRAM_COPY.window <= 5000);
+});
+
+// ADR-0014 §9: under a tab shell, a copy message only lowers the mode, or
+// raises it to allowed as the answer to the frame's own question.
+test('[secure] tabCopy: from the tab shell, copy only lowers, or answers the frame\'s own question; Off is never lifted', () => {
+    const allowed = { allow: true, off: false };
+    const ask = { allow: false, off: false };
+    const off = { allow: false, off: true };
+    // Lower: Allowed to Ask first, to Off; Ask first to Off.
+    assert.deepEqual(tabCopy(allowed, { allow: false }, false), ask);
+    assert.deepEqual(tabCopy(allowed, { allow: false, off: true }, false), off);
+    assert.deepEqual(tabCopy(ask, { allow: false, off: true }, false), off);
+    assert.deepEqual(tabCopy(allowed, { allow: true }, false), allowed);
+    // Raise: only after this frame asked.
+    assert.deepEqual(tabCopy(ask, { allow: true }, false), ask);
+    assert.deepEqual(tabCopy(ask, { allow: true }, true), allowed);
+    // Off stays Off, asked or not, whatever the message says.
+    for (const asked of [false, true]) {
+        assert.deepEqual(tabCopy(off, { allow: true }, asked), off);
+        assert.deepEqual(tabCopy(off, { allow: true, off: false }, asked), off);
+    }
+    // Allowed with off in the same message is Off.
+    assert.deepEqual(tabCopy(allowed, { allow: true, off: true }, true), off);
+});
+
+// ADR-0014 §9 (and ADR-0003 §9.1): the clipboard stays write-only in the
+// frames a tab shell holds, as in the Workspace: no runtime file reads it.
+test('[secure] no resource-frame file reads the clipboard: no read or readText, no execCommand paste', () => {
+    const files = ['term.js', 'keybar.js', 'lem-frame.js', 'app-frame.js', 'connection.js', 'clear.js', 'ws-shim.js',
+        'device-shim.js', 'label-sw.js', 'runtime-common.js', 'lem-label.js', 'lem-wire.js', 'lem-protocol.js'];
+    for (const f of files) {
+        // Comments may name what is not done; the code may not do it.
+        const code = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')
+            .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+        assert.doesNotMatch(code, /clipboard\s*(\?\.|\.)\s*read(Text)?\b/, f);
+        assert.doesNotMatch(code, /\[\s*['"`]read(Text)?['"`]\s*\]/, f);
+        assert.doesNotMatch(code, /execCommand\s*\(\s*['"`]paste['"`]/i, f);
+        assert.doesNotMatch(code, /clipboard-read/, f);
+    }
+});
+
+// The question's answer window (ADR-0014 §9): a copy message from the tab
+// shell answers this frame's copy_ask only within PROGRAM_COPY.offerFor.
+test('[secure] askAnswered: an allow answers the ask only within offerFor; later it is no answer, and stays Ask first', () => {
+    const at = 1000;
+    assert.equal(askAnswered(null, at), false);
+    assert.equal(askAnswered(at, at), true);
+    assert.equal(askAnswered(at, at + PROGRAM_COPY.offerFor), true);
+    assert.equal(askAnswered(at, at + PROGRAM_COPY.offerFor + 1), false);
+    assert.equal(askAnswered(at, at + 3_600_000), false);
+    assert.equal(askAnswered(at, at - 1), false);
+    // Asked, then answered after offerFor: Ask first stays.
+    const ask = { allow: false, off: false };
+    assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + PROGRAM_COPY.offerFor + 1)), ask);
+    assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + 10)), { allow: true, off: false });
 });

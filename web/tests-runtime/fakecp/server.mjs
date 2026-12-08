@@ -25,6 +25,11 @@
  *   a<core>.u.lem.test   /__bb/start, /__bb/clear, the label worker and the
  *                    runtime files; the refusal page for anything else
  *   r<core>.u.lem.test   /__bb/term and its files; no worker
+ *   t<core>.u.lem.test, and x<core> (any label-shaped host whose first
+ *                    letter is neither a nor r)   a harness fixture that
+ *                    plays a tab shell (tab/shell.html; NOT Lem's shell,
+ *                    ADR-0014 step 4), with a harness-only connection route
+ *                    and signaling socket for it under /__rt-tab/
  *
  * Label hosts and the dashboard's headers mirror the real control plane's
  * internal/cp/serve/serve.go (branch feat/control-live): the same dest, host
@@ -37,6 +42,11 @@
  *
  * RT_MUTATE names entries of mutations.json to apply to what is served:
  * each removes one security control, so a spec can show it fails without it.
+ *
+ * Own tabs (ADR-0014) are the control plane's deployment switch, off by
+ * default as there: the global hook "own-tab" turns it on, which splices
+ * __LEM_OWN_TAB__ "on" into the runtime and names each label page's own tab
+ * shell in its frame-ancestors, as serve.go does with Options.OwnTab.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -102,6 +112,7 @@ const BUILD = createHash('sha256').update(runtimeFiles.map((f) => readFileSync(j
 
 function splice(text) {
     return text.replaceAll('__BB_BUILD__', BUILD).replaceAll('__LEM_PUBLIC_ORIGIN__', CP)
+        .replaceAll('__LEM_OWN_TAB__', ownTab() ? 'on' : '')
         .replaceAll('__LEM_ORIGIN_SUFFIX__', SUFFIX).replaceAll('__LEM_ORIGIN_PORT__', '')
         .replaceAll('__LEM_INSTALL__', 'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://app.lem.test')
         .replaceAll('__LEM_SITE__', '')
@@ -132,6 +143,9 @@ const CSP_SERVED = {
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
         + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     clear: `script-src 'self'; frame-ancestors ${CP}`,
+    // With own tabs on, one more ancestor on each label page above: the
+    // page's own tab shell, {core} being its host after the prefix.
+    tab: 'https://t{core}',
 };
 
 // Startup: every edit of every entry (not only the active ones) must match
@@ -207,6 +221,8 @@ const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
+// The own-tab deployment switch (ADR-0014): off unless the hook says on.
+const ownTab = () => globalHooks.has('own-tab');
 const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
 // GET and PUT /v1/workspace: one document per user, with its revision. The
 // specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
@@ -380,32 +396,7 @@ async function api(req, res, url) {
         if (p === '/v1/workspace' && (req.method === 'GET' || req.method === 'PUT')) return await workspace(req, res, s);
         if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
         const text = await readBody(req);
-        if (p === '/v1/connections') {
-            validateText(SCHEMA, 'http', 'connection.create.request', text);
-            const body = parseStrictJSON(text);
-            // A page built for another user than the session's (signed in
-            // as someone else in another tab): refused before the machine
-            // is looked up, nothing made.
-            if (body.user_id !== user.user_id) {
-                log.connection_refusals.push({ at: now(), user: s.user, named: body.user_id, machine: body.machine_id, resource: body.resource });
-                return problem(res, 403, 'user_mismatch', 'Not this user');
-            }
-            const m = ownMachine(s, body.machine_id);
-            const r = m?.resources.find((x) => x.ref.id === body.resource);
-            if (!m || !r) return problem(res, 404, 'not_found', 'Not found');
-            const cid = id16();
-            const jti = id16();
-            const t = Math.floor(now() / 1000);
-            const claims = { iss: CP, aud: `lem:machine:${body.machine_id}`, sub: user.user_id, ten: user.tenant_id, sid: s.sid, jti, cid,
-                iat: t, nbf: t, exp: t + 60, pev: 0, mkv: 1, trn: body.transport, res: body.resource,
-                act: r.ref.kind === 'app' ? 'app.open' : 'terminal.attach', cnf: { 'x5t#S256': body.fp_b }, pv: 1 };
-            const enc = (o) => encodeBase64Url(new TextEncoder().encode(JSON.stringify(o)));
-            const permit = `${enc({ alg: 'EdDSA', typ: 'lem-conn+jwt', kid: 'rt' })}.${enc(claims)}.${encodeBase64Url(new Uint8Array(64))}`;
-            const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
-            conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
-            log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport });
-            return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
-        }
+        if (p === '/v1/connections') return createConnection(res, s, text);
         if (p === '/v1/operations') {
             validateText(SCHEMA, 'http', 'operation.create.request', text);
             const body = parseStrictJSON(text);
@@ -455,6 +446,36 @@ async function api(req, res, url) {
         if (e instanceof WireError) return problem(res, 400, 'bad_request', 'Bad request');
         throw e;
     }
+}
+
+// POST /v1/connections, and the tab fixture's harness route: a permit for one
+// of the session's own resources.
+function createConnection(res, s, text, via = 'dashboard') {
+    const user = USERS[s.user];
+    validateText(SCHEMA, 'http', 'connection.create.request', text);
+    const body = parseStrictJSON(text);
+    // A page built for another user than the session's (signed in
+    // as someone else in another tab): refused before the machine
+    // is looked up, nothing made.
+    if (body.user_id !== user.user_id) {
+        log.connection_refusals.push({ at: now(), user: s.user, named: body.user_id, machine: body.machine_id, resource: body.resource });
+        return problem(res, 403, 'user_mismatch', 'Not this user');
+    }
+    const m = ownMachine(s, body.machine_id);
+    const r = m?.resources.find((x) => x.ref.id === body.resource);
+    if (!m || !r) return problem(res, 404, 'not_found', 'Not found');
+    const cid = id16();
+    const jti = id16();
+    const t = Math.floor(now() / 1000);
+    const claims = { iss: CP, aud: `lem:machine:${body.machine_id}`, sub: user.user_id, ten: user.tenant_id, sid: s.sid, jti, cid,
+        iat: t, nbf: t, exp: t + 60, pev: 0, mkv: 1, trn: body.transport, res: body.resource,
+        act: r.ref.kind === 'app' ? 'app.open' : 'terminal.attach', cnf: { 'x5t#S256': body.fp_b }, pv: 1 };
+    const enc = (o) => encodeBase64Url(new TextEncoder().encode(JSON.stringify(o)));
+    const permit = `${enc({ alg: 'EdDSA', typ: 'lem-conn+jwt', kid: 'rt' })}.${enc(claims)}.${encodeBase64Url(new Uint8Array(64))}`;
+    const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
+    conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
+    log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via });
+    return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
 }
 
 // The CP's rules beyond the schema (internal/cp/workspace): tab IDs once,
@@ -639,17 +660,23 @@ function serveLabel(req, res, url, host) {
         if (!allowed(kind, name) || (url.search !== '' && name === 'label-sw.js')) return refuse(res);
         let body;
         try { body = runtimeFile(name); } catch { return refuse(res); }
-        const etag = `"${BUILD}"`;
+        // The switch changes what is spliced: its own validator.
+        const etag = `"${BUILD}${ownTab() ? '-t' : ''}"`;
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
             'Cache-Control': 'no-cache', ETag: etag };
         if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';
         if (req.headers['if-none-match'] === etag) return send(res, 304, '', headers);
         return send(res, 200, body, headers);
     }
-    const page = (file, csp, start) => {
+    const page = (file, base, start) => {
         // An entry page only as a frame: a top-level load, or a worker's
         // re-fetch (Sec-Fetch-Dest: empty), gets the refusal page.
         if (req.headers['sec-fetch-dest'] !== 'iframe') return refuse(res);
+        // serve.go frameAncestors: with own tabs on, this host's own shell.
+        let csp = ownTab() ? `${base} ${CSP.tab.replace('{core}', host.slice(1))}` : base;
+        // Harness only: no frame-ancestors at all, as a browser that ignored
+        // it, so a spec sees the frame's own parent check alone.
+        if (globalHooks.has('no-ancestors')) csp = csp.replace(/; frame-ancestors [^;]*$/, '');
         return send(res, 200, runtimeFile(file), { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': csp,
             'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-cache', ...(start ? { 'Referrer-Policy': 'same-origin' } : {}) });
     };
@@ -660,9 +687,45 @@ function serveLabel(req, res, url, host) {
     return refuse(res);
 }
 
+// ---- the tab shell fixture (t<core>, x<core>) -------------------------------------------
+
+// Any host of the label shape whose first letter is not a or r: the fixture
+// that plays a tab shell. A real t host serves Lem's shell (ADR-0014 §3.2);
+// this one plays the parent the specs need, the right one or a wrong one.
+const SHELL_HOST = new RegExp(`^[b-qs-z][a-z2-7]{20}\\.${SUFFIX.replaceAll('.', '\\.')}$`);
+
+// The fixture's connections and socket ride the newest live session of u1,
+// standing for the tab session a real shell would hold. Harness only: the
+// exact Origin of this host, Sec-Fetch-Site same-origin.
+function fixtureSession(req, host) {
+    if (req.headers.origin !== `https://${host}`) return null;
+    const live = [...sessions.values()].filter((x) => !x.revoked && x.user === 'u1');
+    return live.at(-1) ?? null;
+}
+
+async function serveShellFixture(req, res, url, host) {
+    if (url.pathname === '/__rt-tab/connections' && req.method === 'POST') {
+        const s = fixtureSession(req, host);
+        if (s === null || req.headers['sec-fetch-site'] !== 'same-origin') return problem(res, 403, 'forbidden_origin', 'Forbidden origin');
+        try {
+            return createConnection(res, s, await readBody(req), 'tab-fixture');
+        } catch (e) {
+            if (e instanceof WireError) return problem(res, 400, 'bad_request', 'Bad request');
+            throw e;
+        }
+    }
+    if (req.method !== 'GET' || url.pathname.startsWith('/__rt-tab/')) return send(res, 404, 'not found');
+    return send(res, 200, readFileSync(new URL('./tab/shell.html', import.meta.url), 'utf8'),
+        { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+}
+
 // ---- evil.test --------------------------------------------------------------------------
 
 function serveEvil(req, res, url) {
+    // The tab shell fixture on another site: a parent no label admits.
+    if (url.pathname === '/tab-shell.html') {
+        return send(res, 200, readFileSync(new URL('./tab/shell.html', import.meta.url), 'utf8'), { 'Content-Type': TYPES['.html'], 'Referrer-Policy': 'no-referrer' });
+    }
     const dir = new URL('./evil/', import.meta.url);
     const name = url.pathname.replace(/^\/+/, '') || 'index.html';
     if (!/^[a-z0-9-]+\.html$/.test(name)) return send(res, 200, '<!doctype html><title>evil</title><p>evil landing</p>', { 'Content-Type': TYPES['.html'] });
@@ -726,6 +789,7 @@ async function handle(req, res) {
             return serveDashboard(req, res, url);
         }
         if (isOriginHost(host, SUFFIX)) return serveLabel(req, res, url, host);
+        if (SHELL_HOST.test(host)) return await serveShellFixture(req, res, url, host);
         // evil.u.lem.test stands for ADR-0003 O-04's "frame navigated to a
         // foreign origin": under the suffix (so D's frame-src admits it), but
         // not a label host. A real CP answers such hosts with 404.
@@ -743,6 +807,13 @@ const server = createHttps(tls, handle);
 server.on('upgrade', (req, socket) => {
     const host = (req.headers.host ?? '').toLowerCase();
     const url = new URL(req.url, `https://${host}`);
+    if (SHELL_HOST.test(host) && url.pathname === '/__rt-tab/signaling') {
+        const fs = fixtureSession(req, host);
+        const ws = fs === null ? null : accept(req, socket);
+        if (fs === null) socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        else if (ws) signalingSocket(fs, ws);
+        return;
+    }
     const s = session(req);
     if (host !== D_HOST || url.pathname !== '/v1/signaling' || s === null || !originOk(req)) {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');

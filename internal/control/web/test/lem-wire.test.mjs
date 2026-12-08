@@ -18,7 +18,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FRAME_CONTRACT, acceptFrameEvent, iceCandidateInit, parseStrictJSON, validate, validateFrameMessage, validateType, WireError,
+    FRAME_CONTRACT, acceptFrameEvent, appFirstPath, appPathError, iceCandidateInit, parseStrictJSON, validate, validateFrameMessage, validateType, WireError,
 } from '../lem-wire.js';
 import { CHANNELS, computeWire, loadSchema, loadWireVectors } from './wire-vectors.mjs';
 
@@ -160,3 +160,23 @@ test('validateType: app.discover\'s opened answer (app_discovery) as the Go side
     assert.throws(() => validateType(schema, 'no_such_type', {}), WireError);
 });
 
+
+// ADR-0014 §3.2, §6: the content frame's first document. The second check,
+// after the contract's pattern, is the URL parser's: a path it would rewrite is not opened.
+test('[secure] appFirstPath: a path the URL parser rewrites opens the front page, though the contract pattern takes it', () => {
+    const O = 'https://asm3vct53mexzblbhcgon.u.lem.test';
+    // These match the pattern; resolved, they are another path and query.
+    for (const p of ['/a?', '/a"b', '/a<b>', '/a{b}', '/a`b', '/a^b?x"y']) {
+        assert.equal(appPathError(p), null, p);
+        assert.equal(appFirstPath(p, O), '/', p);
+    }
+    // What the parser keeps as given is opened as given.
+    for (const p of ['/', '/media/item%20one?play=1&t=30', '/?q=/__bb/x', '/a/b/c.d', '/%E2%9C%93/__bb/..x']) {
+        assert.equal(appFirstPath(p, O), p, p);
+    }
+    // No path, or one the pattern refuses (a % that could spell a reserved
+    // prefix too): the front page.
+    for (const p of [undefined, '', '/__bb/start', '/%5F%5Fbb/start', '/__%62b/x', '/__bitbang__/x', '/x#y', '//evil.test/x', 'https://evil.test/', '/x/../__lem/x']) {
+        assert.equal(appFirstPath(p, O), '/', String(p));
+    }
+});

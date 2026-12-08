@@ -47,6 +47,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/lem-app/lem/internal/protocol"
 )
 
 // Reserved path prefixes on label hosts: always answered here, never by
@@ -67,6 +69,12 @@ type Options struct {
 	// Providers are the sign-in choices, in order, spliced into the
 	// dashboard's index.html (ADR-0007 §3.1: no endpoint serves them).
 	Providers []Provider
+	// OwnTab is the own-tab deployment switch (ADR-0014): when set, a
+	// resource frame also admits its own tab shell, t<own core>, as its
+	// parent (spliced as __LEM_OWN_TAB__ "on"), and frame-ancestors on
+	// /__bb/start, /__bb/clear and /__bb/term name it. Unset, what is served
+	// is what it was before own tabs. The server sets it from config.OwnTabs().
+	OwnTab bool
 }
 
 // Provider is one sign-in choice: its issuer slug and display name.
@@ -167,8 +175,12 @@ func (s *Server) replacer() *strings.Replacer {
 	if s.o.Port != 0 {
 		port = strconv.Itoa(s.o.Port)
 	}
+	ownTab := ""
+	if s.o.OwnTab {
+		ownTab = "on"
+	}
 	return strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
-		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port,
+		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port, "__LEM_OWN_TAB__", ownTab,
 		"__LEM_PROVIDERS__", providersAttr(s.o.Providers),
 		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)),
 		"__LEM_SITE__", Site(s.o.PublicOrigin))
@@ -254,6 +266,7 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 		return
 	}
 	p := r.URL.Path
+	ancestors := s.frameAncestors(r.Host)
 	// Only Lem's worker, at exactly its path with no query (ADR-0003 §6.5).
 	if r.Header.Get("Service-Worker") == "script" && (p != WorkerPath || r.URL.RawQuery != "" || prefix != "a") {
 		Refusal(w)
@@ -263,19 +276,44 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	case strings.HasPrefix(p, RuntimePrefix):
 		s.runtimeFile(w, r, prefix, strings.TrimPrefix(p, RuntimePrefix))
 	case prefix == "a" && p == PagePrefix+"clear":
-		s.page(w, r, "clear.html", "script-src 'self'; frame-ancestors "+s.frameD, false)
+		s.page(w, r, "clear.html", "script-src 'self'; frame-ancestors "+ancestors, false)
 	case prefix == "r" && p == PagePrefix+"term":
 		s.page(w, r, "term.html", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
-			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+s.frameD, false)
+			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
 	case prefix == "a" && !strings.HasPrefix(p, PagePrefix):
 		// /__bb/start, and any app path a frame reaches before the worker
 		// controls the origin: the connection frame's start page.
-		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+s.frameD, true)
+		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
 	case prefix == "a" && p == PagePrefix+"start":
-		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+s.frameD, true)
+		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
 	default:
 		Refusal(w)
 	}
+}
+
+// frameAncestors is what frame-ancestors names on a label host's entry
+// pages: the dashboard and, with own tabs on (ADR-0014 §3.2), exactly this
+// host's own tab shell, https://t<own core>.<suffix>[:port], its first
+// letter swapped to t. A host that is not an a or r label under the suffix
+// gets the dashboard alone.
+func (s *Server) frameAncestors(host string) string {
+	if !s.o.OwnTab {
+		return s.frameD
+	}
+	name := strings.ToLower(host)
+	if i := strings.LastIndexByte(name, ':'); i >= 0 {
+		name = name[:i]
+	}
+	// a or r only, said here too: a t host is never a frame origin, whatever
+	// the label grammar comes to accept (ADR-0014 §12).
+	if !protocol.IsOriginHost(name, s.o.Suffix) || (name[0] != 'a' && name[0] != 'r') {
+		return s.frameD
+	}
+	port := ""
+	if s.o.Port != 0 {
+		port = ":" + strconv.Itoa(s.o.Port)
+	}
+	return s.frameD + " https://t" + name[1:] + port
 }
 
 // page serves an entry document. A top-level navigation (or a request with
@@ -360,8 +398,14 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 		h.Set("Service-Worker-Allowed", "/")
 	}
 	h.Set("Cache-Control", "no-cache") // build-stamped content under fixed names
-	h.Set("ETag", `"`+s.build+`"`)
-	if r.Header.Get("If-None-Match") == `"`+s.build+`"` {
+	// The own-tab switch changes what is spliced (ADR-0014): its own
+	// validator, so a browser never keeps the other setting's files.
+	etag := `"` + s.build + `"`
+	if s.o.OwnTab {
+		etag = `"` + s.build + `-t"`
+	}
+	h.Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

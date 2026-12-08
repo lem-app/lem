@@ -18,12 +18,13 @@
 <!-- term __BB_BUILD__ -->
 <!--
     A terminal: https://r<core>.<suffix>/__bb/term, framed by the dashboard
-    (ADR-0003 §4). Lem code and the vendored xterm.js only; no worker, and
+    (ADR-0003 §4) or, where own tabs are on, by its tab shell (ADR-0014). Lem code and the vendored xterm.js only; no worker, and
     in storage only a pinched font size. See term.js.
 
     Served with: Content-Security-Policy: default-src 'none'; script-src
     'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src
-    'none'; worker-src 'none'; frame-ancestors <dashboard origin>;
+    'none'; worker-src 'none'; frame-ancestors <dashboard origin> [<own tab
+    shell, https://t<core>…, with own tabs on>];
     Origin-Agent-Cluster: ?1; Cache-Control: no-cache.
 -->
 <html>

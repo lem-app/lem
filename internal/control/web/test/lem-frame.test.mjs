@@ -74,7 +74,7 @@ class FakePC {
     close() { this.closed = true; }
 }
 
-function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false } = {}) {
+function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {} } = {}) {
     FakePC.instances = [];
     FakePC.answerFp = null;
     const posted = [];
@@ -82,7 +82,7 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
     const listeners = [];
     const others = {};
     const win = {
-        location: { hostname: host, port: '', protocol: 'https:' },
+        location: { hostname: host, port: '', protocol: 'https:', ...loc },
         addEventListener: (type, fn) => {
             if (type === 'message') listeners.push(fn);
             else (others[type] ??= []).push(fn);
@@ -92,7 +92,7 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
     win.top = win.parent;
     const sessions = [];
     const frame = new ResourceFrame({
-        kind, win, rtc: { RTCPeerConnection: FakePC }, config: CONFIG,
+        kind, win, rtc: { RTCPeerConnection: FakePC }, config,
         hooks: { onSession: (s) => sessions.push(s) },
     });
     const started = frame.start();
@@ -415,6 +415,139 @@ test('pagehide closes the connection; a bfcache hide (persisted) does not', asyn
     assert.ok(pc.closed, 'closed when the page goes away');
     assert.equal(s.frame.pc, null);
     assert.ok(s.posted.some((p) => p.msg.t === 'state' && p.msg.cid === CID && p.msg.s === 'closed'));
+});
+
+// ADR-0014 §3.2: the tab shell, t<own core>, as a second admitted parent
+// where own tabs are on; exact targetOrigins both ways (OT-20).
+const TAB_CONFIG = { ...CONFIG, ownTab: 'on' };
+const tabOf = (id) => `https://t${byId(id).host.slice(1)}`;
+
+test('[secure] own tabs off: ready goes to D alone, and an init from the tab shell is not taken', async () => {
+    for (const ownTab of [undefined, '', '__LEM_OWN_TAB__', 'ON', true]) {
+        const s = setup({ config: { ...CONFIG, ownTab } });
+        assert.deepEqual(s.posted, [{ msg: { v: 1, t: 'ready', build: '0123456789ab' }, origin: CP }], String(ownTab));
+        s.send(initFor('terminal'), { origin: tabOf('terminal') });
+        s.send({ v: 1, t: 'prepare' }, { origin: tabOf('terminal') });
+        await settle();
+        assert.equal(s.frame.state, 'waiting', String(ownTab));
+        assert.deepEqual(s.types(), ['ready']);
+    }
+});
+
+test('[secure] own tabs on: ready goes to D and to t<own core>, each with that exact targetOrigin', () => {
+    for (const id of ['terminal', 'base-app']) {
+        const s = setup({ kind: id === 'terminal' ? 'terminal' : 'app', host: byId(id).host, config: TAB_CONFIG });
+        const ready = { v: 1, t: 'ready', build: '0123456789ab' };
+        assert.deepEqual(s.posted, [{ msg: ready, origin: CP }, { msg: ready, origin: tabOf(id) }]);
+        assert.ok(s.posted.every((p) => p.origin !== '*'));
+    }
+});
+
+test('[secure] an init from t<own core> is taken; then everything goes to, and comes only from, that origin', async () => {
+    const s = setup({ config: TAB_CONFIG });
+    const tab = tabOf('terminal');
+    s.send(initFor('terminal'), { origin: tab });
+    await settle();
+    assert.equal(s.frame.state, 'ready');
+    assert.equal(s.frame.viaTab, true);
+    // D, its sibling admitted origin, is not heard any more.
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.ok(!s.types().includes('fp'), 'a prepare from D after a tab init');
+    s.send({ v: 1, t: 'prepare' }, { origin: tab });
+    await settle();
+    const after = s.posted.slice(2);
+    assert.deepEqual(after.map((p) => p.msg.t), ['fp']);
+    assert.ok(after.every((p) => p.origin === tab), JSON.stringify(after.map((p) => p.origin)));
+});
+
+test('[secure] an init from D with own tabs on: everything goes to D only, and the shell is not heard', async () => {
+    const s = setup({ config: TAB_CONFIG });
+    s.send(initFor('terminal'));
+    await settle();
+    assert.equal(s.frame.viaTab, false);
+    s.send({ v: 1, t: 'prepare' }, { origin: tabOf('terminal') });
+    await settle();
+    assert.ok(!s.types().includes('fp'));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.deepEqual(s.posted.slice(2).map((p) => [p.msg.t, p.origin]), [['fp', CP]]);
+});
+
+test('[secure] a parent on another core, another label kind, another site or a lookalike is not admitted', async () => {
+    const core = byId('terminal').host.slice(1);
+    for (const origin of [
+        tabOf('base-app'),                       // t of another resource's core
+        `https://a${core}`, `https://r${core}`, `https://x${core}`, // other kinds, own core
+        `http://t${core}`, `https://t${core}:8443`, `https://t${core}.evil.test`,
+        'https://evil.test', 'null',
+    ]) {
+        const s = setup({ config: TAB_CONFIG });
+        s.send(initFor('terminal'), { origin });
+        s.send({ v: 1, t: 'prepare' }, { origin });
+        await settle();
+        assert.equal(s.frame.state, 'waiting', origin);
+        assert.ok(s.posted.every((p) => p.origin === CP || p.origin === tabOf('terminal')), origin);
+        assert.deepEqual(s.types(), ['ready', 'ready'], origin);
+    }
+});
+
+test('[secure] the tab origin is computed from the frame\'s own host, at its own port, on https only', () => {
+    const at = (loc) => setup({ config: { ...TAB_CONFIG, port: loc.port ?? '' }, loc }).posted.map((p) => p.origin);
+    assert.deepEqual(at({ port: '8443' }), [CP, `${tabOf('terminal')}:8443`]);
+    // Not a label host, or not https: D alone.
+    assert.deepEqual(at({ hostname: `t${byId('terminal').host.slice(1)}` }), [CP]);
+    assert.deepEqual(at({ hostname: 'evil.test' }), [CP]);
+    assert.deepEqual(at({ protocol: 'http:' }), [CP]);
+});
+
+const appInit = (path) => ({ ...initFor('base-app', 'app'), ...(path === undefined ? {} : { path }) });
+
+test('[secure] init.path is taken only from the tab shell, never from D', async () => {
+    const tab = tabOf('base-app');
+    const fromTab = setup({ kind: 'app', host: byId('base-app').host, config: TAB_CONFIG });
+    fromTab.send(appInit('/media/1?t=30'), { origin: tab });
+    await settle();
+    assert.equal(fromTab.frame.state, 'ready');
+    assert.equal(fromTab.frame.init.path, '/media/1?t=30');
+    for (const config of [CONFIG, TAB_CONFIG]) {
+        // Refused at the gate, as the schema refused it before own tabs:
+        // the frame waits on, and D's next init (without one) is taken.
+        const fromD = setup({ kind: 'app', host: byId('base-app').host, config });
+        fromD.send(appInit('/media/1'));
+        fromD.send({ v: 1, t: 'prepare' });
+        await settle();
+        assert.equal(fromD.frame.state, 'waiting', `${config.ownTab}: a path from D`);
+        assert.ok(!fromD.types().includes('fp'));
+        fromD.send(appInit());
+        await settle();
+        assert.equal(fromD.frame.state, 'ready');
+        assert.equal(fromD.frame.init.path, undefined);
+    }
+    // Without a path, D's init is as ever.
+    const plain = setup({ kind: 'app', host: byId('base-app').host, config: TAB_CONFIG });
+    plain.send(appInit());
+    await settle();
+    assert.equal(plain.frame.state, 'ready');
+});
+
+test('[secure] OT-12: a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {
+    const tab = tabOf('base-app');
+    for (const path of ['/__bb/start', '/__bb', '/__BB/clear', '/__bitbang__/label-sw.js', '/__lem/tab/land', '/x/../__bb/start',
+        '/x/%2e%2E/__bb/start', '/x#y', '/#/admin', '//evil.test/x', '/\\evil.test', 'https://evil.test/', 'x', '', '/a b', '/a\nb',
+        `/${'a'.repeat(2048)}`]) {
+        const s = setup({ kind: 'app', host: byId('base-app').host, config: TAB_CONFIG });
+        s.send(appInit(path), { origin: tab });
+        s.send({ v: 1, t: 'prepare' }, { origin: tab });
+        await settle();
+        assert.equal(s.frame.state, 'waiting', JSON.stringify(path));
+        assert.ok(!s.types().includes('fp'), JSON.stringify(path));
+    }
+    // A terminal never takes a path, from anyone.
+    const t = setup({ config: TAB_CONFIG });
+    t.send({ ...initFor('terminal'), path: '/x' }, { origin: tabOf('terminal') });
+    await settle();
+    assert.equal(t.frame.state, 'waiting');
 });
 
 test('selectedPath: relay when either end is relay', async () => {

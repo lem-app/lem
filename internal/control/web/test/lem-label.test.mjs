@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isOriginHost, originCore, originHost, prefixFor, resourceOrigin } from '../lem-label.js';
+import { frameParents, isOriginHost, labelOrigin, originCore, originHost, prefixFor, resourceOrigin, tabOrigin } from '../lem-label.js';
 import { ProtocolError } from '../lem-protocol.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
@@ -101,4 +101,46 @@ test('prefix follows the resource kind', () => {
     assert.equal(prefixFor('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW'), 'r');
     assert.equal(prefixFor('app_01JDX5Q0Z8K3M4N5P6R7S8T9VW'), 'a');
     assert.throws(() => prefixFor('op_01JDX5Q0Z8K3M4N5P6R7S8T9VW'), ProtocolError);
+});
+
+// ADR-0014 §3.2: a frame's tab shell, t<own core>, from its own host only.
+test('[secure] tabOrigin: the own host with the prefix swapped to t, its port, https only; never for a t or foreign host', () => {
+    const loc = (hostname, port = '', protocol = 'https:') => ({ hostname, port, protocol });
+    const app = 'asm3vct53mexzblbhcgon.u.lem.test';
+    const term = `r${app.slice(1)}`;
+    assert.equal(tabOrigin(loc(app), 'u.lem.test', ''), `https://t${app.slice(1)}`);
+    assert.equal(tabOrigin(loc(term), 'u.lem.test', ''), `https://t${app.slice(1)}`);
+    assert.equal(tabOrigin(loc(app.toUpperCase()), 'u.lem.test', ''), `https://t${app.slice(1)}`);
+    assert.equal(tabOrigin(loc(app, '8443'), 'u.lem.test', '8443'), `https://t${app.slice(1)}:8443`);
+    for (const [l, suffix, port] of [
+        [loc(app, '8443'), 'u.lem.test', ''], [loc(app), 'u.lem.test', '8443'], [loc(app, '', 'http:'), 'u.lem.test', ''],
+        [loc(`t${app.slice(1)}`), 'u.lem.test', ''], [loc(`x${app.slice(1)}`), 'u.lem.test', ''], [loc('app.lem.test'), 'u.lem.test', ''],
+        [loc(`${app}.evil.test`), 'u.lem.test', ''], [loc(app), 'lem.test', ''], [loc(app), '', ''], [{}, 'u.lem.test', ''],
+    ]) {
+        assert.equal(tabOrigin(l, suffix, port), null, JSON.stringify([l, suffix, port]));
+    }
+});
+
+test('[secure] frameParents: D alone unless ownTab is exactly "on"', () => {
+    const l = { hostname: 'asm3vct53mexzblbhcgon.u.lem.test', port: '', protocol: 'https:' };
+    const c = { cpOrigin: 'https://app.lem.test', suffix: 'u.lem.test', port: '' };
+    for (const ownTab of [undefined, '', '__LEM_OWN_TAB__', 'On', 'true', true, 1]) {
+        assert.deepEqual(frameParents(l, { ...c, ownTab }), ['https://app.lem.test'], String(ownTab));
+    }
+    assert.deepEqual(frameParents(l, { ...c, ownTab: 'on' }), ['https://app.lem.test', 'https://tsm3vct53mexzblbhcgon.u.lem.test']);
+    assert.deepEqual(frameParents({ ...l, hostname: 'evil.test' }, { ...c, ownTab: 'on' }), ['https://app.lem.test']);
+});
+
+test('[secure] labelOrigin: the one builder of label origins; kind a, r or t only, a 20-character base32 core', async () => {
+    const core = 'sm3vct53mexzblbhcgon';
+    assert.equal(labelOrigin('a', core, 'u.lem.test', ''), `https://a${core}.u.lem.test`);
+    assert.equal(labelOrigin('r', core, 'u.lem.test', '8443'), `https://r${core}.u.lem.test:8443`);
+    assert.equal(labelOrigin('t', core, 'u.lem.test', ''), `https://t${core}.u.lem.test`);
+    for (const [kind, c] of [['x', core], ['', core], ['ta', core], ['A', core], ['a', core.slice(1)], ['a', `${core}a`],
+        ['a', core.toUpperCase()], ['a', 'evil.test/x0000000000'], ['a', undefined]]) {
+        assert.throws(() => labelOrigin(kind, c, 'u.lem.test', ''), ProtocolError, `${kind} ${c}`);
+    }
+    // resourceOrigin goes through it.
+    const v = vectors.labels.find((x) => x.id === 'base-app');
+    assert.equal(await resourceOrigin(ids(v), vectors.origin_suffix, ''), labelOrigin('a', v.core, vectors.origin_suffix, ''));
 });

@@ -22,13 +22,17 @@
  *   CP_ORIGIN      LEM_PUBLIC_ORIGIN, the dashboard origin (cp_origin)
  *   ORIGIN_SUFFIX  LEM_ORIGIN_SUFFIX, e.g. u.lem.gg
  *   ORIGIN_PORT    LEM_ORIGIN_PORT, or the empty string for the default port
+ *   OWN_TAB        "on" where the control plane serves resources in their own
+ *                  tab (ADR-0014, its deployment switch), else the empty
+ *                  string: a frame then admits its tab shell as a parent too
  *
  * Nothing is derived from location's first dot. A file served without the
  * splice keeps the placeholders, which fail validation, so the frame stays
- * inert rather than trusting a guess.
+ * inert rather than trusting a guess; OWN_TAB unspliced is not "on", so off.
  */
 
 export const BUILD = '__BB_BUILD__';
 export const CP_ORIGIN = '__LEM_PUBLIC_ORIGIN__';
 export const ORIGIN_SUFFIX = '__LEM_ORIGIN_SUFFIX__';
 export const ORIGIN_PORT = '__LEM_ORIGIN_PORT__';
+export const OWN_TAB = '__LEM_OWN_TAB__';
