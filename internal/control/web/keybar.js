@@ -294,14 +294,18 @@ function hideIcon(doc) {
  * The bar, in the frame's document. term: xterm's Terminal; el: the
  * terminal's element (its box ends above the bar). enabled(): whether the
  * bar may show at all (false in a view-only terminal). onFind(): the find
- * key's tap (term.js opens its find bar, whose field takes the focus).
+ * key's tap (term.js opens its find bar, whose field takes the focus);
+ * find: whether there is a find key (false: none, the search addon
+ * missing). held(): while true the bar's keys do nothing and it shows
+ * dimmed (term.js: while its find field has the focus, so a key meant for
+ * the field never reaches the shell).
  * Returns:
  *   key(e)      xterm's custom key handler asks first: true when the bar
  *               took the key (an armed modifier applied to it)
  *   typed(data) onData asks first: the data to send (typedWithMods)
  *   update()    the bar shown or hidden again (after enabled() changed)
  */
-export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {} }) {
+export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {}, find = true, held = () => false }) {
     const doc = el.ownerDocument;
     const win = doc.defaultView;
     const ta = term.textarea;
@@ -316,6 +320,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {} 
     row.className = 'lem-keys';
     const buttons = new Map();
     for (const k of KEYS) {
+        if (k.kind === 'action' && !find) continue;
         const b = doc.createElement('button');
         b.type = 'button';
         b.tabIndex = -1;
@@ -394,6 +399,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {} 
         }
     };
     const act = (k) => {
+        if (held()) return;
         if (k.kind === 'key') sendKey(k, on());
         else if (k.kind === 'char') sendChar(k.ch, on());
     };
@@ -453,7 +459,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {} 
             return;
         }
         const k = buttons.get(b);
-        if (k === undefined) return;
+        if (k === undefined || held()) return;
         if (k.kind === 'action') {
             // Find: its field takes the focus (the keyboard stays up).
             onFind();
@@ -528,6 +534,10 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {} 
         kb = keyboardState(kb, { width: win.innerWidth, height: vv ? vv.height : win.innerHeight, editing: editing() });
         const below = vv ? Math.max(0, Math.round(win.innerHeight - (vv.offsetTop + vv.height))) : 0;
         const want = enabled() && coarse.matches && kb.up;
+        const h0 = held();
+        bar.classList.toggle('lem-held', h0);
+        if (h0) bar.setAttribute('aria-disabled', 'true');
+        else bar.removeAttribute('aria-disabled');
         if (want) {
             bar.hidden = false;
             bar.style.bottom = `${below}px`;

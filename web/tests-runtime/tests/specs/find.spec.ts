@@ -85,7 +85,7 @@ test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepp
   expect(await typedSince(t0)).toBe('more\r');
 });
 
-test('find in tmux\'s screen (the alternate screen): it says it searches what is on screen, not the history', async ({ page }) => {
+test('find in tmux\'s screen (the alternate screen): it says it searches what is on screen, and that the history closes it', async ({ page }) => {
   const f = await terminal(page);
   await page.keyboard.type('alt\r');
   await expect.poll(() => f.evaluate(() => (window as unknown as { __lemT: { term: { buffer: { active: { type: string } } } } }).__lemT.term.buffer.active.type)).toBe('alternate');
@@ -93,6 +93,7 @@ test('find in tmux\'s screen (the alternate screen): it says it searches what is
   await expect(bar(f)).toBeVisible();
   await expect(f.locator('.lem-find-hint')).toBeVisible();
   await expect(f.locator('.lem-find-hint')).toContainText('on screen');
+  await expect(f.locator('.lem-find-hint')).toContainText('closes find');
   await page.keyboard.press('Escape');
 });
 
@@ -114,4 +115,87 @@ test('[secure] find in a view: it opens, finds and selects, and sends nothing up
   const sent = (await hostLog('view-in')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id && l.tag !== 6);
   expect(sent, `${SECURE} a view sent something other than history requests`).toEqual([]);
   expect(await typedSince(t0), `${SECURE} a view typed`).toBe('');
+});
+
+/** A paste of text at whatever has the frame's focus, as a menu's or Ctrl+V's would come. */
+const pasteHere = (f: Frame, text: string) =>
+  f.evaluate((t) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', t);
+    (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, text);
+
+test('[secure] the history view opened under find (a wheel at tmux\'s prompt) closes find, and what was being typed into it reaches nothing: keys, Enter, a paste', async ({ page }) => {
+  const f = await terminal(page);
+  await page.keyboard.type('alt\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  await page.keyboard.press('Control+Shift+F');
+  await expect(bar(f)).toBeVisible();
+  const t0 = Date.now();
+  await page.keyboard.type('hist');
+  const s = await f.locator('.xterm-screen').boundingBox();
+  if (s === null) throw new Error('no screen');
+  await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+  await page.mouse.wheel(0, -120);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  await expect(bar(f), `${SECURE} find stayed up over the history view (its field's keys would go to the view's listeners, and on to the shell)`).toBeHidden();
+  // The user goes on typing the search, ends it with Enter, pastes.
+  await page.keyboard.type('ory-12');
+  await page.keyboard.press('Enter');
+  await pasteHere(f, 'pasted-into-find');
+  await page.keyboard.press('Backspace');
+  await page.waitForTimeout(800);
+  expect(JSON.stringify(await typedSince(t0)), `${SECURE} keys meant for find reached the shell`).toBe('""');
+  // Clicked, the view has the keys again (typing goes live, as before).
+  await page.mouse.click(s.x + s.width / 2, s.y + s.height / 2);
+  await page.keyboard.press('z');
+  await expect.poll(() => typedSince(t0)).toBe('z');
+});
+
+test('[secure] find\'s field keeps its copy (the field\'s own text, not the terminal\'s selection), and a reconnect leaves the focus in it', async ({ page }) => {
+  await page.context().addInitScript(() => {
+    const w = window as unknown as { __copies: string[] };
+    w.__copies = [];
+    // Each peer connection the frame makes, to close it as a dropped network would.
+    const pcs: RTCPeerConnection[] = [];
+    (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs = pcs;
+    const P = window.RTCPeerConnection;
+    if (P !== undefined) {
+      window.RTCPeerConnection = class extends P {
+        constructor(...a: ConstructorParameters<typeof RTCPeerConnection>) {
+          super(...a);
+          pcs.push(this);
+        }
+      };
+    }
+    const set = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
+      w.__copies.push(data);
+      set.call(this, type, data);
+    };
+  });
+  const f = await terminal(page);
+  await page.keyboard.type('lines\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('line-200');
+  await page.keyboard.press('Control+Shift+F');
+  await page.keyboard.type('line-19');
+  await expect(count(f)).toHaveText(/ of /);
+  expect(await selected(f), 'find selected the match').toBe(true);
+  await field(f).selectText();
+  await page.keyboard.press('Control+C');
+  await page.waitForTimeout(300);
+  expect(await f.evaluate(() => (window as unknown as { __copies: string[] }).__copies), `${SECURE} a copy in find's field took the terminal's selection`).toEqual([]);
+  // A reconnect while find is open: the focus stays in its field.
+  // The host ends the connection (its peer connection closed, as a dropped
+  // network does) and the dashboard reconnects on its own: the keys stay in
+  // the frame, and in find's field.
+  const syns = (await hostLog('syn')).length;
+  await f.evaluate(() => {
+    for (const pc of (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs) pc.close();
+  });
+  await expect.poll(async () => (await hostLog('syn')).length, { message: 'the dashboard reconnected', timeout: 20000 }).toBeGreaterThan(syns);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await page.waitForTimeout(300);
+  await expect(bar(f)).toBeVisible();
+  expect(await focusIs(f), `${SECURE} a reconnect took the focus from find's field (the next keys would go to the shell)`).toBe('find');
 });

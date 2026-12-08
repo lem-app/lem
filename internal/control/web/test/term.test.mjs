@@ -28,7 +28,7 @@ import {
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
-    BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth,
+    BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -580,8 +580,9 @@ test('slow WebGL: output waiting and parsed under the floor, or frames too far a
     assert.ok(SLOW_GPU.parseFloor >= 1.8 * 2 ** 20 && SLOW_GPU.parseFloor < 4.5 * 2 ** 20);
     assert.ok(SLOW_GPU.frameBound >= 50 && SLOW_GPU.frameBound < 300);
     assert.ok(SLOW_GPU.windows * SLOW_GPU.window >= 2000);
-    // The atlas: renewed often enough to bound it, seldom enough to cost nothing.
-    assert.ok(SLOW_GPU.atlasEvery >= 1 << 20 && SLOW_GPU.atlasEvery <= 64 << 20);
+    // The atlas: renewed past an area ordinary output never fills (a page
+    // is 512 px square), well under what a frame can hold.
+    assert.ok(SLOW_GPU.atlasArea >= 8 * 512 * 512 && SLOW_GPU.atlasArea <= 16 << 20);
 });
 
 test('output credit: output is granted back as xterm parses it, the rest as it is taken, the tag counted', () => {
@@ -673,4 +674,45 @@ test('widths: the graphemes addon\'s Unicode 15 with clusters, the invisible for
     // Nothing before, or any other character: the addon's answer.
     assert.equal(p.charProperties(0x200b, 0), base.charProperties(0x200b, 0));
     assert.equal(p.charProperties(0x61, wide), base.charProperties(0x61, wide));
+});
+
+test('[secure] safeLink: no user name or password before the host (a name that is not where the link goes)', () => {
+    assert.equal(safeLink('https://accounts.example.com@evil.example/'), null);
+    assert.equal(safeLink('https://user:pass@evil.example/'), null);
+    assert.equal(safeLink('http://:x@evil.example/'), null);
+    assert.equal(safeLink('https://evil.example/a@b'), 'https://evil.example/a@b');
+    assert.equal(safeLink('https://docs.example.com/x?u=a@b.c'), 'https://docs.example.com/x?u=a@b.c');
+});
+
+test('[secure] links: with a mouse only Ctrl+click (Cmd+click on a Mac) acts; a tap, or a click in a view, asks first', () => {
+    const click = (m = {}) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...m });
+    assert.equal(linkAction(click(), { mac: false, touch: false, view: false }), null);
+    assert.equal(linkAction(click({ shiftKey: true }), { mac: false, touch: false, view: false }), null);
+    assert.equal(linkAction(click({ ctrlKey: true }), { mac: false, touch: false, view: false }), 'open');
+    assert.equal(linkAction(click({ metaKey: true }), { mac: false, touch: false, view: false }), null);
+    assert.equal(linkAction(click({ metaKey: true }), { mac: true, touch: false, view: false }), 'open');
+    assert.equal(linkAction(click({ ctrlKey: true }), { mac: true, touch: false, view: false }), null);
+    assert.equal(linkAction(click(), { mac: true, touch: false, view: false }), null);
+    // A view asks, on the same click.
+    assert.equal(linkAction(click({ ctrlKey: true }), { mac: false, touch: false, view: true }), 'ask');
+    assert.equal(linkAction(click(), { mac: false, touch: false, view: true }), null);
+    // A tap asks, in a view or not.
+    for (const view of [false, true]) assert.equal(linkAction(click(), { mac: false, touch: true, view }), 'ask');
+    assert.equal(linkTitle('https://a.example/', { mac: false, touch: false }), 'https://a.example/\nCtrl+click to open');
+    assert.equal(linkTitle('https://a.example/', { mac: true, touch: false }), 'https://a.example/\nCmd+click to open');
+    assert.equal(linkTitle('https://a.example/', { mac: false, touch: true }), 'https://a.example/');
+});
+
+test('an optional addon: its script missing, or the addon failing, leaves the terminal without it', () => {
+    const loaded = [];
+    const term = { loadAddon: (a) => loaded.push(a) };
+    const addon = { activate() {} };
+    assert.equal(optionalAddon(term, () => addon), addon);
+    assert.deepEqual(loaded, [addon]);
+    // The global never defined (its script did not load).
+    assert.equal(optionalAddon(term, () => new NoSuchAddon.NoSuchAddon()), null);
+    assert.equal(optionalAddon(term, () => { throw new Error('bad'); }), null);
+    const failing = { loadAddon: () => { throw new Error('activate failed'); } };
+    assert.equal(optionalAddon(failing, () => addon), null);
+    assert.equal(loaded.length, 1);
 });

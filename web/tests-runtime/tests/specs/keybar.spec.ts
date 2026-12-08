@@ -849,15 +849,26 @@ test.describe('key bar, find', () => {
     isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
   });
 
-  test("find on the bar opens the terminal's find bar, and sends nothing to the shell", async ({ page }) => {
+  test("[secure] find on the bar opens the terminal's find bar; while its field has the focus the bar's keys send nothing to the shell", async ({ page }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
     const t = Date.now();
     await key(f, 'Find').tap();
     await expect(f.getByRole('search')).toBeVisible();
-    await expect(f.getByRole('textbox', { name: 'Find in terminal' })).toBeFocused();
-    await sent(t, '', 'the find key typed');
+    const field = f.getByRole('textbox', { name: 'Find in terminal' });
+    await expect(field).toBeFocused();
+    // The bar is held: its keys go nowhere (forced: a held bar is
+    // aria-disabled, which a tap would wait out), and it says so (dimmed).
+    for (const name of ['Slash', 'Hyphen', 'Escape', 'Up', 'Tab', 'Page up']) await key(f, name).tap({ force: true });
+    await sent(t, '', `${SECURE} the bar's keys reached the shell while find's field had the focus`);
+    await expect(field, 'the field kept the focus').toBeFocused();
+    await expect(toolbar(f)).toHaveAttribute('aria-disabled', 'true');
+    // Find closed: the bar's keys are the terminal's again.
+    await f.getByRole('button', { name: 'Close find' }).click();
+    await expect(toolbar(f)).not.toHaveAttribute('aria-disabled', 'true');
+    await key(f, 'Slash').tap();
+    await sent(t, '/', 'the bar after find closed');
   });
 });
 

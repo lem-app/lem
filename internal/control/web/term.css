@@ -148,6 +148,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
 .lem-key.lem-down { color: #fff; background: linear-gradient(to bottom, transparent 8px, rgba(255, 255, 255, 0.08) 8px, rgba(255, 255, 255, 0.08) 40px, transparent 40px); }
 .lem-key[data-state="armed"] { color: #4c9aff; }
 .lem-key[data-state="locked"] { color: #4c9aff; text-decoration-color: #4c9aff; }
+/* Held (keybar.js): find's field has the focus, and the keys do nothing. */
+.lem-keybar.lem-held .lem-keys .lem-key { opacity: 0.35; }
 /* Hide keyboard: an icon at the right end, after a hairline. */
 .lem-key.lem-hide {
     display: flex; align-items: center; justify-content: center; min-width: 44px; padding: 4px 0 0;

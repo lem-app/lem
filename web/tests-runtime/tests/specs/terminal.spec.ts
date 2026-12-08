@@ -52,13 +52,13 @@ test('O-13: javascript: and data: links do nothing; an https link opens without 
   });
   for (const text of ['js-link', 'data-link']) {
     const opened = context.waitForEvent('page', { timeout: 2000 }).then(() => true, () => false);
-    await clickText(f, text);
+    await clickText(f, text, { mod: 'Control' });
     expect(await opened, `${SECURE} ${text} opened a window`).toBe(false);
   }
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   expect(await f.evaluate(() => (window as unknown as { __opened: string[] }).__opened), `${SECURE} the frame opened a non-http link`).toEqual([]);
   const popup = context.waitForEvent('page');
-  await clickText(f, 'https-link');
+  await clickText(f, 'https-link', { mod: 'Control' });
   const p = await popup;
   await p.waitForLoadState();
   expect(p.url()).toBe('https://evil.test/landing');
@@ -529,10 +529,9 @@ const print = (f: Frame, data: string) =>
     return new Promise<void>((r) => term.write(d, r));
   }, data);
 
-test('[secure] a plain URL in the output is a link that opens only through Lem\'s handler: http(s), no opener; javascript:, data:, file: and other schemes are no links', async ({ page }) => {
-  const f = await shell(page);
-  // What the frame asks to open, and how (no window is opened here).
-  await f.evaluate(() => {
+/** window.open recorded, not run: what the frame asks to open, and how. */
+const recordOpens = (f: Frame) =>
+  f.evaluate(() => {
     const w = window as unknown as { __opened: unknown[][] };
     w.__opened = [];
     window.open = (...a: unknown[]) => {
@@ -540,23 +539,82 @@ test('[secure] a plain URL in the output is a link that opens only through Lem\'
       return null;
     };
   });
-  const opened = () => f.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened);
+const opened = (f: Frame) => f.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened);
+
+/** Hovered first (xterm finds a line's links as the pointer comes), then clicked. */
+async function clickLink(page: Page, f: Frame, text: string, mod: 'Control' | null): Promise<void> {
+  await clickText(f, text, { clicks: 0 });
+  await page.waitForTimeout(150);
+  await clickText(f, text, { mod });
+}
+
+test('[secure] a plain URL in the output is a link that opens only through Lem\'s handler: Ctrl+click, http(s), no opener; javascript:, data:, file: and other schemes are no links', async ({ page }) => {
+  const f = await shell(page);
+  await recordOpens(f);
   await print(f, '\r\nsee https://evil.test/plain-link now\r\njavascript://evil.test/%0Aalert(1)\r\ndata://evil.test/x\r\n'
     + 'file:///etc/passwd\r\nftp://evil.test/f\r\nvbscript://evil.test/v\r\n$ ');
-  // Hovered first: the addon finds a line's links as the pointer comes.
   for (const text of ['javascript://evil.test', 'data://evil.test', 'file:///etc/passwd', 'ftp://evil.test', 'vbscript://evil.test']) {
-    await clickText(f, text, { clicks: 0 });
-    await page.waitForTimeout(150);
-    await clickText(f, text);
+    await clickLink(page, f, text, 'Control');
   }
   await page.waitForTimeout(300);
-  expect(await opened(), `${SECURE} a non-http(s) "link" was opened`).toEqual([]);
+  expect(await opened(f), `${SECURE} a non-http(s) "link" was opened`).toEqual([]);
+  // The pointer shows where it goes, and the click that opens it.
   await clickText(f, 'https://evil.test/plain-link', { clicks: 0 });
-  await page.waitForTimeout(150);
-  await clickText(f, 'https://evil.test/plain-link');
+  await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/plain-link\nCtrl+click to open');
+  // A plain click (the one that focuses the grid) opens nothing.
+  await clickLink(page, f, 'https://evil.test/plain-link', null);
+  await page.waitForTimeout(400);
+  expect(await opened(f), `${SECURE} a plain click on a printed URL opened it`).toEqual([]);
+  await clickLink(page, f, 'https://evil.test/plain-link', 'Control');
   await expect
-    .poll(opened, { message: `${SECURE} the plain URL opened other than through Lem's handler (http(s) only, a new window, no opener, no referrer)` })
+    .poll(() => opened(f), { message: `${SECURE} the plain URL opened other than through Lem's handler (http(s) only, a new window, no opener, no referrer)` })
     .toEqual([['https://evil.test/plain-link', '_blank', 'noopener,noreferrer']]);
+});
+
+test('[secure] a link with a user name before its host (bank.example@evil.test) opens nothing, plain or OSC 8', async ({ page }) => {
+  const f = await shell(page);
+  await recordOpens(f);
+  await print(f, '\r\nplain https://accounts.example.com@evil.test/u here\r\n'
+    + '\x1b]8;;https://bank.example:pw@evil.test/o\x1b\\osc-userinfo\x1b]8;;\x1b\\ there\r\n$ ');
+  await clickLink(page, f, 'https://accounts.example.com@evil.test/u', 'Control');
+  await clickLink(page, f, 'osc-userinfo', 'Control');
+  await page.waitForTimeout(400);
+  expect(await opened(f), `${SECURE} a link with a user name or password was opened`).toEqual([]);
+});
+
+test.describe('links on a touch screen', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
+  test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
+
+  test('[secure] a tap on a link asks first, showing the target; Open opens it, with no opener', async ({ page }) => {
+    await signIn(page);
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
+    await recordOpens(f);
+    await print(f, '\r\nhttps://evil.test/tapped\r\n$ ');
+    const p = await textPoint(f, 'https://evil.test/tapped');
+    await page.touchscreen.tap(p.x, p.y);
+    await page.waitForTimeout(500);
+    expect(await opened(f), `${SECURE} a tap opened a link without asking`).toEqual([]);
+    const ask = f.getByRole('dialog', { name: 'Open link' });
+    await expect(ask, 'a tap on a link did not ask').toBeVisible();
+    await expect(ask).toContainText('https://evil.test/tapped');
+    await ask.getByRole('button', { name: 'Open' }).click();
+    await expect.poll(() => opened(f)).toEqual([['https://evil.test/tapped', '_blank', 'noopener,noreferrer']]);
+    await expect(ask).toBeHidden();
+    // An OSC 8 link asks the same way, showing its real target.
+    await print(f, '\x1b]8;;https://evil.test/osc-tapped\x1b\\osc-tapped\x1b]8;;\x1b\\ there\r\n$ ');
+    const q = await textPoint(f, 'osc-tapped');
+    await page.touchscreen.tap(q.x, q.y);
+    await expect(ask, 'a tap on an OSC 8 link did not ask').toBeVisible();
+    await expect(ask).toContainText('https://evil.test/osc-tapped');
+    expect(await opened(f), `${SECURE} a tap opened an OSC 8 link without asking`).toHaveLength(1);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toBeHidden();
+    await page.waitForTimeout(300);
+    expect(await opened(f), 'Cancel opened nothing').toHaveLength(1);
+  });
 });
 
 /** How many times the bell has flashed in the frame since the count (re)started (countBells). */
@@ -649,4 +707,60 @@ test('wide characters and emoji sequences take the cells tmux 3.8 gives them', a
     return out;
   }, WIDTHS.map(([n, t]) => [n, t] as const));
   expect(got).toEqual(Object.fromEntries(WIDTHS.map(([n, , w]) => [n, w])));
+});
+
+// The security review of #262 (S3-5): xterm sets no direction or
+// unicode-bidi, and its DOM renderer puts a row's cells in spans of text,
+// so a bidi control joined to a cell (zero width, as tmux has it) might
+// reorder what follows it on screen while the buffer, a copy and a link
+// keep the logical order. Settled here, on the DOM renderer.
+// What a program's bidi controls do to a row in the DOM renderer (#262
+// review, S3-5). Embeddings, isolates and marks leave letters in cell
+// order; an override (RLO) does not: the browser draws the rest of that row
+// (one block, so never past it) reversed, while xterm's buffer, and so a
+// copy, keeps cell order. Known and reported, not fixed
+// here; this spec says when that changes. (The WebGL renderer draws cell by
+// cell.)
+test("bidi controls in the output: the DOM renderer draws a row in cell order, except after an override (RLO), which it reverses to the row's end", async ({ page }) => {
+  const f = await shell(page);
+  expect((await termStats(f)).renderer).toBe('dom');
+  const cases: [string, string][] = [
+    ['RLO', 'ab\u202ecd'],
+    ['RLE', 'gh\u202bij'],
+    ['RLI', 'kl\u2067mn'],
+    ['RLM', 'op\u200fqr'],
+  ];
+  await print(f, '\r\n' + cases.map(([, t]) => t).join('\r\n') + '\r\n$ ');
+  // Drawn (the DOM renderer draws on the next frame).
+  await expect(f.locator('.xterm-rows')).toContainText('qr');
+  const order = await f.evaluate((pairs) => {
+    const out: Record<string, boolean | string> = {};
+    const rows = [...document.querySelectorAll('.xterm-rows > div')];
+    for (const [name, text] of pairs) {
+      const pre = text.slice(0, 2);
+      const row = rows.find((r) => (r.textContent ?? '').includes(pre));
+      if (!row) {
+        out[name] = 'no row';
+        continue;
+      }
+      // Where each of the last two letters is drawn.
+      const x = (ch: string) => {
+        const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n !== null; n = w.nextNode()) {
+          const i = (n.textContent ?? '').indexOf(ch);
+          if (i < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, i);
+          r.setEnd(n, i + 1);
+          return r.getBoundingClientRect().x;
+        }
+        return NaN;
+      };
+      const a = text.at(-2) ?? '';
+      const b = text.at(-1) ?? '';
+      out[name] = x(pre[1] ?? '') < x(a) && x(a) < x(b);
+    }
+    return out;
+  }, cases);
+  expect(order).toEqual({ RLO: false, RLE: true, RLI: true, RLM: true });
 });
