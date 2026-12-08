@@ -16,6 +16,7 @@
     "ttl": "10m"
   },
   "sharing": {"enabled": false},
+  "own_tabs": {"enabled": false},
   "plans": {
     "free": {
       "invitations_per_day": 20,

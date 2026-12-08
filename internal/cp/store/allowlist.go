@@ -372,10 +372,15 @@ func (d *DB) RevokeAllSessions(ctx context.Context, now time.Time, e audit.Event
 		if err := rows.Close(); err != nil {
 			return err
 		}
+		tabs := map[string]string{}
 		for _, ev := range evs {
 			if err := insertAudit(ctx, tx, now, ev); err != nil {
 				return err
 			}
+			tabs[ev.SessionSID] = TabSignedOut
+		}
+		if err := endTabsOfSessions(ctx, tx, now, tabs); err != nil {
+			return err
 		}
 		n = len(evs)
 		return nil

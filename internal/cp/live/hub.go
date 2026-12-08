@@ -240,6 +240,10 @@ type Hub struct {
 	// where a revocation of the share could land.
 	guestMinted atomic.Pointer[func()]
 	serving     sync.WaitGroup // the handlers of live, and what they started
+	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
+	// t hosts' API (nil with own tabs off).
+	tabs   *tabs
+	tabMux *http.ServeMux
 }
 
 // conn is one connection's routing record (ADR-0002 §9). It outlives the
@@ -257,7 +261,11 @@ type conn struct {
 	engine *engineSession
 	// guestLimit is the owner's GuestConnections limit at mint (open
 	// checks it again).
-	guestLimit            int64
+	guestLimit int64
+	// A tab's connection (ADR-0014 §5.2): its tab session and the key that
+	// made it; "" for the dashboard's. Only that tab session's sockets
+	// under that key open it, and a re-key or the tab session's end ends it.
+	tabID, jkt            string
 	transport             string
 	ice                   []wire.ICEServer
 	browser               *browserSession // nil until connection.open
@@ -333,6 +341,7 @@ func New(o Options) *Hub {
 		ops:              map[string]*op{},
 		pending:          map[string][]revoked{},
 		live:             map[*peer]bool{},
+		tabs:             newTabs(),
 	}
 }
 
@@ -356,6 +365,11 @@ func (h *Hub) Mount(r Router) {
 	// answers as any unknown /v1/ path does (the uniform not_found).
 	if h.sharing() {
 		h.mountSharing(r)
+	}
+	// Own tabs (ADR-0014 §11): off, or on a deployment whose frames are
+	// same-site with the dashboard, none of their routes exists.
+	if h.ownTabs() {
+		h.mountTabs(r)
 	}
 }
 
@@ -493,6 +507,7 @@ func (h *Hub) sweep() {
 		}
 	}
 	h.mu.Unlock()
+	h.tabs.prune(h.now())
 	for _, c := range lapsed {
 		if c.established {
 			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "lease"})
@@ -561,6 +576,9 @@ func (h *Hub) stillAllowed(ctx context.Context, c *conn) bool {
 			return false
 		}
 		owner = c.ownerID
+	}
+	if !h.tabStillAllowed(ctx, c.tabID, c.jkt) {
+		return false
 	}
 	role, err := h.db.Role(ctx, m.TenantID, owner)
 	return err == nil && role == "owner"
@@ -678,6 +696,10 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 		}
 	}
 	h.mu.Unlock()
+	// The session's tab sessions ended in the same transaction (ADR-0014
+	// §5.3): their connections and sockets are among the session's own;
+	// their read tokens go too.
+	h.dropSessionTokens(s.SID)
 	h.revokeConns(ctx, cs, "revoked")
 	for m, ids := range opIDs {
 		h.revokePermits(m, ids)
@@ -711,6 +733,10 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 		if c.browser != nil {
 			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
 		}
+	}
+	if m.Status != "active" {
+		// A removed machine's tab sessions end, gone (ADR-0014 §5.3).
+		h.endTabs(h.db.EndTabsOfMachine(ctx, machineID, h.now()))
 	}
 	if a == nil {
 		return

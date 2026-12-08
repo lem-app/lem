@@ -597,7 +597,7 @@ no trailing LF, `lem-tab/1 <purpose>` LF `<the t origin, from the request's Host
 
 | Purpose | Fields |
 |---|---|
-| `session` | `base64url(SHA-256(code))` |
+| `session` | `base64url(SHA-256(the code's 32 bytes))`, the code decoded from base64url |
 | `token` | the nonce |
 | `connect` | the nonce, `fp_b`, `transport` |
 | `socket` | the nonce of the socket's `tab.challenge` |
@@ -622,16 +622,18 @@ the shell answers `tab.auth` within 5 s. Then the socket carries the signaling c
 connection messages and heartbeat for connections made under its tab session with its key only,
 and `tab.copy`; never `operation.result`. Its close codes are the signaling channel's: 4000 when a
 later open re-keyed the tab session (reconnect with the current key) or the CP restarts; 4001 when
-the tab session ended (ask `/__lem/tab/token` why); 4002 for no `tab.auth` in 5 s, a bad one, or a
-contract violation. Before the upgrade it answers 404 `not_found` for anything but a `t` host with
-own tabs on, 403 `forbidden_origin` for another `Origin` or `Sec-Fetch-Site`, and 429
-`rate_limited` past 8 sockets for one tab session.
+the tab session ended (ask `/__lem/tab/token` why); 4002 for no `tab.auth` in 5 s, a bad one, a
+ninth socket of one tab session (counted once `tab.auth` names it: the upgrade carries no
+credential), or a contract violation. Before the upgrade it answers 404 `not_found` for anything
+but a `t` host with own tabs on, 403 `forbidden_origin` for another `Origin` or `Sec-Fetch-Site`,
+and 429 `rate_limited` past the per-address cap.
 
 **Endings.** A tab session ends with its sign-in (`signed_out`, written in the transaction that
 revokes the sign-in; `expired` at its idle or absolute expiry), its share (`share_ended`), its
-machine or resource (`gone`) or a 65th tab session of the sign-in (`replaced`). Ending one revokes
-its read tokens and its connections (`policy.revoke`) and closes its sockets at once. Ended rows
-are kept 30 days, so a tab loaded later learns why.
+machine (`gone`) or a 65th tab session of the sign-in (`replaced`). A resource no longer in its
+machine's inventory, or an owner who lost the machine, answers `gone` without ending the row.
+Ending one revokes its read tokens and its connections (`policy.revoke`) and closes its sockets at
+once. Ended rows are kept 30 days, so a tab loaded later learns why.
 
 **Frames.** `init.path` is an app frame's first path and query in its own tab, under the pattern
 above; a terminal's `init` never has one.

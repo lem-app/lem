@@ -368,6 +368,88 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	_, _ = w.Write(b)
 }
 
+// TabDir is where the tab shell's build is in the dashboard's (ADR-0014
+// §3.3): its document, TabDocument, and the files it loads, served on t
+// hosts only, under the same path. The control plane serves nothing else
+// of the dashboard there, and D never serves these (/__lem/ is the API's
+// on the public host).
+const (
+	TabDir      = "__lem/tab"
+	TabDocument = "tab.html"
+)
+
+// TabShell serves the tab shell's document (ADR-0014 §3.3) to a top-level
+// navigation of a t host: origin is the host's own origin and frame the
+// one a or r origin it may frame ("" frames nothing, 'none'). The caller
+// checked Sec-Fetch-Dest document and Sec-Fetch-Mode navigate. It is
+// spliced as the dashboard's index.html is.
+func (s *Server) TabShell(w http.ResponseWriter, r *http.Request, origin, frame string) {
+	if s.o.DashboardDir == "" {
+		Refusal(w)
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(s.o.DashboardDir, filepath.FromSlash(TabDir), TabDocument))
+	if err != nil {
+		Refusal(w)
+		return
+	}
+	b = []byte(s.splice.Replace(string(b)))
+	if frame == "" {
+		frame = "'none'"
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "+
+		"connect-src 'self' wss://"+strings.TrimPrefix(origin, "https://")+"; frame-src "+frame+"; worker-src 'none'; "+
+		"base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Permissions-Policy", dashPermissions+", clipboard-read=()")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Origin-Agent-Cluster", "?1")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Robots-Tag", "noindex")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(b)
+}
+
+// TabFile serves one file of the tab shell's build (name below TabDir) to
+// a t host: never its document, which only TabShell serves, and nothing
+// outside TabDir. Anything else gets the refusal page.
+func (s *Server) TabFile(w http.ResponseWriter, r *http.Request, name string) {
+	clean := path.Clean("/" + name)
+	if s.o.DashboardDir == "" || clean == "/" || clean == "/"+TabDocument || strings.Contains(clean, "..") ||
+		path.Ext(clean) == "" {
+		Refusal(w)
+		return
+	}
+	file := filepath.Join(s.o.DashboardDir, filepath.FromSlash(TabDir), filepath.FromSlash(clean))
+	fi, err := os.Stat(file)
+	if err != nil || fi.IsDir() {
+		Refusal(w)
+		return
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		Refusal(w)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", contentType(clean))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-cache")
+	http.ServeContent(w, r, "", fi.ModTime(), bytes.NewReader(b))
+}
+
+// dashPermissions is D's Permissions-Policy (ADR-0003 §9.2); the tab shell
+// adds clipboard-read=() (ADR-0014 §3.3).
+const dashPermissions = "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()"
+
 // DashboardHeaders sets ADR-0003 §9.2's headers for D.
 func (s *Server) DashboardHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", s.dashCSP)
@@ -375,7 +457,7 @@ func (s *Server) DashboardHeaders(h http.Header) {
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
-	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()")
+	h.Set("Permissions-Policy", dashPermissions)
 }
 
 // Dashboard serves the dashboard build: hashed assets immutable, every

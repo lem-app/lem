@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package store_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/store"
+)
+
+type tabWorld struct {
+	db   *store.DB
+	now  time.Time
+	user string
+}
+
+func tabSetup(t *testing.T) *tabWorld {
+	t.Helper()
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	now := time.Unix(1_800_000_000, 0).UTC()
+	u, _, _, err := db.SignInUser(context.Background(), store.Identity{Issuer: "https://i.test", Subject: "s"},
+		store.Admission{Open: true}, "u_1", "t_1", "Personal", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tabWorld{db: db, now: now, user: u.ID}
+}
+
+func tokenHash(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
+
+func (w *tabWorld) session(t *testing.T, sid string) {
+	t.Helper()
+	if err := w.db.CreateSession(context.Background(), tokenHash(sid), store.Session{
+		SID: sid, UserID: w.user, LastAuthAt: w.now, CreatedAt: w.now, LastSeenAt: w.now,
+		IdleExpiresAt: w.now.Add(time.Hour), AbsoluteExpireAt: w.now.Add(24 * time.Hour),
+	}, audit.Event{Type: audit.SignInSucceeded, ActorID: w.user}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSession, bool, []store.TabSession, error) {
+	t.Helper()
+	return w.db.OpenTab(context.Background(), store.TabSession{
+		ID: id, ParentSID: sid, UserID: w.user, MachineID: "m_1", ResourceID: "term_1", Host: host,
+		JKT: jkt, PublicKey: []byte("pub-" + jkt), Copy: "allow",
+	}, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user, SessionSID: sid})
+}
+
+// ADR-0014 §5.1, §5.2: an open under the same parent re-keys the one live
+// row at the host; the earlier key stays known, as not current; a key any
+// row at the host held is refused.
+func TestTabOpenRekeys(t *testing.T) {
+	w := tabSetup(t)
+	w.session(t, "sid_1")
+	ctx := context.Background()
+	a, rk, _, err := w.open(t, "tab_1", "sid_1", "tx.h", "k1")
+	if err != nil || rk || a.ID != "tab_1" {
+		t.Fatalf("open %+v %v %v", a, rk, err)
+	}
+	b, rk, _, err := w.open(t, "tab_2", "sid_1", "tx.h", "k2")
+	if err != nil || !rk || b.ID != "tab_1" {
+		t.Fatalf("re-key %+v %v %v", b, rk, err)
+	}
+	st, pub, err := w.db.TabByKey(ctx, "tx.h", "k1")
+	if err != nil || st.Current || string(pub) != "pub-k1" || st.ID != "tab_1" {
+		t.Fatalf("old key %+v %q %v", st, pub, err)
+	}
+	st, pub, err = w.db.TabByKey(ctx, "tx.h", "k2")
+	if err != nil || !st.Current || string(pub) != "pub-k2" || st.ParentRevoked || !st.UserActive {
+		t.Fatalf("new key %+v %q %v", st, pub, err)
+	}
+	if _, _, err := w.db.TabByKey(ctx, "tx.h", "never"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown key %v", err)
+	}
+	if _, _, err := w.db.TabByKey(ctx, "ty.h", "k2"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("key at another host %v", err)
+	}
+	for _, k := range []string{"k1", "k2"} {
+		if _, _, _, err := w.open(t, "tab_3", "sid_1", "tx.h", k); !errors.Is(err, store.ErrTabKeyKnown) {
+			t.Fatalf("reused key %s: %v", k, err)
+		}
+	}
+	// Another parent at the same host is its own row, its key its own.
+	w.session(t, "sid_2")
+	c, rk, _, err := w.open(t, "tab_4", "sid_2", "tx.h", "k4")
+	if err != nil || rk || c.ID != "tab_4" {
+		t.Fatalf("second parent %+v %v %v", c, rk, err)
+	}
+}
+
+// §5.1: past 64 live rows per parent the oldest ends, replaced.
+func TestTabCapReplacesOldest(t *testing.T) {
+	w := tabSetup(t)
+	w.session(t, "sid_1")
+	for i := range store.TabsPerSession {
+		if _, _, rep, err := w.open(t, fmt.Sprintf("tab_%02d", i), "sid_1", fmt.Sprintf("t%02d.h", i), "k"); err != nil || len(rep) != 0 {
+			t.Fatalf("open %d: %v %v", i, rep, err)
+		}
+		w.now = w.now.Add(time.Second)
+	}
+	_, _, rep, err := w.open(t, "tab_new", "sid_1", "tnew.h", "k")
+	if err != nil || len(rep) != 1 || rep[0].ID != "tab_00" {
+		t.Fatalf("65th: %+v %v", rep, err)
+	}
+	st, err := w.db.TabByID(context.Background(), "tab_00")
+	if err != nil || st.EndReason != store.TabReplaced || st.EndedAt == nil {
+		t.Fatalf("replaced row %+v %v", st, err)
+	}
+}
+
+// §5.3: the end reason is written in the transaction that revokes the
+// parent: sign-out and revoke-all are signed_out, an expiry expired.
+func TestTabEndsWithParent(t *testing.T) {
+	w := tabSetup(t)
+	ctx := context.Background()
+	for i, sid := range []string{"sid_a", "sid_b", "sid_c"} {
+		w.session(t, sid)
+		if _, _, _, err := w.open(t, "tab_"+sid, sid, fmt.Sprintf("t%d.h", i), "k"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.db.RevokeSession(ctx, tokenHash("sid_a"), w.now, audit.Event{Type: audit.SessionRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_sid_a"); st.EndReason != store.TabSignedOut || !st.ParentRevoked {
+		t.Fatalf("sign-out: %+v", st)
+	}
+	w.now = w.now.Add(2 * time.Hour) // past the idle expiry
+	if _, err := w.db.EndStaleSessions(ctx, w.now); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"tab_sid_b", "tab_sid_c"} {
+		if st, _ := w.db.TabByID(ctx, id); st.EndReason != store.TabExpired {
+			t.Fatalf("expiry %s: %+v", id, st)
+		}
+	}
+	// Revoke-all and revoke-user end live rows signed_out.
+	w.session(t, "sid_d")
+	if _, _, _, err := w.open(t, "tab_d", "sid_d", "td.h", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.RevokeUserSessions(ctx, w.user, w.now, audit.Event{Type: audit.SessionRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_d"); st.EndReason != store.TabSignedOut {
+		t.Fatalf("revoke user: %+v", st)
+	}
+	w.session(t, "sid_e")
+	if _, _, _, err := w.open(t, "tab_e", "sid_e", "te.h", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.RevokeAllSessions(ctx, w.now, audit.Event{Type: audit.SessionRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_e"); st.EndReason != store.TabSignedOut {
+		t.Fatalf("revoke all: %+v", st)
+	}
+	// A revoked parent opens nothing.
+	if _, _, _, err := w.open(t, "tab_x", "sid_e", "tx2.h", "k9"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("open under revoked parent: %v", err)
+	}
+}
+
+// §9: copy only lowers; a guest's row is always off (the schema refuses
+// anything else); shares and machines end their rows.
+func TestTabCopyAndEndings(t *testing.T) {
+	w := tabSetup(t)
+	ctx := context.Background()
+	w.session(t, "sid_1")
+	if _, _, _, err := w.open(t, "tab_1", "sid_1", "t1.h", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := w.db.LowerTabCopy(ctx, "sid_1", "m_1", "ask", w.now); err != nil || len(ids) != 1 {
+		t.Fatalf("lower to ask %v %v", ids, err)
+	}
+	if ids, err := w.db.LowerTabCopy(ctx, "sid_1", "m_1", "ask", w.now); err != nil || len(ids) != 0 {
+		t.Fatalf("ask again %v %v", ids, err)
+	}
+	if _, err := w.db.LowerTabCopy(ctx, "sid_1", "m_1", "allow", w.now); err == nil {
+		t.Fatal("raised to allow")
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_1"); st.Copy != "ask" {
+		t.Fatalf("copy %q", st.Copy)
+	}
+	_, _, _, err := w.db.OpenTab(ctx, store.TabSession{ID: "tab_g", ParentSID: "sid_1", UserID: w.user, MachineID: "m_1",
+		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "ask"},
+		w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user})
+	if err == nil {
+		t.Fatal("SECURE: a guest's tab stored with copy on")
+	}
+	if _, _, _, err := w.db.OpenTab(ctx, store.TabSession{ID: "tab_g", ParentSID: "sid_1", UserID: w.user, MachineID: "m_1",
+		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "off"},
+		w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user}); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := w.db.EndTabsOfShares(ctx, []string{"sh_1"}, w.now)
+	if err != nil || len(ended) != 1 || ended[0].ID != "tab_g" {
+		t.Fatalf("share ended %+v %v", ended, err)
+	}
+	ended, err = w.db.EndTabsOfMachine(ctx, "m_1", w.now)
+	if err != nil || len(ended) != 1 || ended[0].ID != "tab_1" || ended[0].EndReason != store.TabGone {
+		t.Fatalf("machine gone %+v %v", ended, err)
+	}
+	// Ended rows are kept until the retention passes, then go with
+	// their keys.
+	if n, err := w.db.PruneTabs(ctx, w.now); err != nil || n != 0 {
+		t.Fatalf("prune early %d %v", n, err)
+	}
+	if n, err := w.db.PruneTabs(ctx, w.now.Add(time.Second)); err != nil || n != 2 {
+		t.Fatalf("prune %d %v", n, err)
+	}
+	if _, _, err := w.db.TabByKey(ctx, "t1.h", "k"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("key after prune %v", err)
+	}
+}

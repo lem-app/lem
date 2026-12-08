@@ -41,6 +41,7 @@ var shippedChecksums = map[int]string{
 	14: "0e6404cffe215e06410750a4d77292e92b954a47905cc1df04e691c91cbf7519", // ADR-0010 phase 1, shares: pinned from the PR that adds it
 	15: "5cf2c97c623ba9aa27fecaeff03cee9f62c2501c1d3cd8ffb573debd13f8bfec", // ADR-0010 §18, shares.invite_sid and owner_notice_at: pinned from the PR that adds it
 	16: "304bb956ebb71e8c9dd256cb0e1e2aa3041cca502bc9b3b2fafa50a8abd194fc", // ADR-0013 §10.3, shares rebuilt for apps and held: pinned from the PR that adds it
+	17: "cb305251e64fe626e714d1131d276d2c94c62361e026a298230bc0848e7e84ed", // ADR-0014 §5.1, tab sessions and their keys: pinned from the PR that adds it
 }
 
 // Every shipped migration still hashes to the checksum deployed databases

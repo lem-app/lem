@@ -33,6 +33,19 @@ func (h *Hub) LiveSockets() int {
 	return len(h.live)
 }
 
+// TabSockets is how many authenticated tab sockets the hub holds.
+func (h *Hub) TabSockets() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for b := range h.browsers {
+		if b.tab != nil {
+			n++
+		}
+	}
+	return n
+}
+
 // FailOpSends makes every later operation.request fail to queue, as when
 // the engine's socket is closing.
 func (h *Hub) FailOpSends() {

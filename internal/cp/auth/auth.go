@@ -803,6 +803,9 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		// another registrable domain than the dashboard (ADR-0013 §7.1).
 		// Absent on a same-site deployment, which shares terminals only.
 		AppSharing: s.cfg.AppSharing(),
+		// Whether resources open in their own tab (ADR-0014 §11): on, and
+		// the frames cross-site with the dashboard.
+		OwnTab: s.cfg.OwnTabs(),
 	})
 }
 

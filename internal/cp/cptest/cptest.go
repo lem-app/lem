@@ -289,6 +289,9 @@ type Request struct {
 	// Context, if set, is the request's: cancelling it abandons the
 	// request, and Do then returns a Response with Status 0.
 	Context context.Context
+	// Host, if set, is the Host header instead of the public host's (a
+	// label host's, say).
+	Host string
 }
 
 // Do sends r to the CP with Host set to the public host.
@@ -315,6 +318,9 @@ func (h *Harness) Do(r Request) *Response {
 		h.T.Fatal(err)
 	}
 	req.Host = Host
+	if r.Host != "" {
+		req.Host = r.Host
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
