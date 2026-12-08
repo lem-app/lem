@@ -43,6 +43,7 @@ import {
 import { useEffect, useRef, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
+import { SafariLine, useOwnTabItem } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
 import { FullPresence, GuestBar, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
 import { Dot } from '@/components/brand';
@@ -158,9 +159,14 @@ export function PaneHead({
   const tooOld = newerEngineNeeded(app ? 'appSharing' : 'sharing', engine) !== null;
   // Apps only where the deployment shares them (me.app_sharing).
   const shareable = app ? appsOn : sharing && tab.ref.kind === 'terminal';
+  // In its own tab, for the owner and a guest alike (ADR-0014 §13).
+  const ownTab = useOwnTabItem(tab.machineId, tab.ref);
   const more: MenuItem[] = guest
-    ? []
+    ? ownTab === null
+      ? []
+      : [ownTab]
     : [
+        ...(ownTab === null ? [] : [ownTab]),
         {
           label: 'Rename…',
           icon: <PencilSimpleIcon aria-hidden="true" />,
@@ -253,6 +259,7 @@ export function PaneHead({
         </span>
       </div>
       {sharing && <SharedLine tab={tab} shown={shown} />}
+      <SafariLine machineId={tab.machineId} resource={tab.ref} label={label} />
     </>
   );
 }

@@ -29,6 +29,9 @@ export type Route =
   | { name: 'shared' }
   /** An invitation's link (/i#<token>; the token never reaches a server). */
   | { name: 'invitation' }
+  /** A resource opened in its own tab: the shell's bounce (ADR-0014 §4.2
+   * step 4). The label is checked by the page, not here. */
+  | { name: 'tab'; label: string }
   | { name: 'not-found' };
 
 const PAGES: Readonly<Record<string, Route>> = {
@@ -48,6 +51,7 @@ const MACHINE_RE = /^\/machines\/([\x21-\x2e\x30-\x7e]{1,255})$/;
 export function parseRoute(path: string): Route {
   const page = PAGES[path];
   if (page !== undefined) return page;
+  if (path.startsWith('/tab/')) return { name: 'tab', label: path.slice('/tab/'.length) };
   const m = MACHINE_RE.exec(path);
   if (m?.[1] !== undefined) {
     try {

@@ -44,6 +44,8 @@ import type {
   MeResponse,
   SessionListResponse,
   RelayUsageResponse,
+  TabCreateRequest,
+  TabResolveResponse,
   WorkspaceResponse,
   WorkspaceState,
 } from './types';
@@ -125,6 +127,18 @@ export interface Api {
   /** POST /v1/reports: the report's ID. From the invitation page, the
    * link's token goes along once the contract takes it (reportTokenField). */
   report(req: ReportCreateRequest, from?: { invitationToken?: string }): Promise<string>;
+
+  // Own tabs (ADR-0014). With own tabs off every one of these is the
+  // uniform not_found an unknown path gets.
+
+  /** GET /v1/tabs/resolve/{label}: the resource a t label names for the
+   * signed-in user; null for the uniform not_found (not one of theirs). */
+  resolveTab(label: string): Promise<TabResolveResponse | null>;
+  /** POST /v1/tabs: mints a code; the land URL the control plane built. */
+  createTab(req: TabCreateRequest): Promise<string>;
+  /** POST /v1/tabs/copy: lowers program copy in this session's open tabs
+   * of the machine. Never raises: the contract takes only off and ask. */
+  lowerTabCopy(machineId: string, copy: 'off' | 'ask'): Promise<void>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -470,6 +484,36 @@ export class HttpApi implements Api {
         value,
       }),
     ).id;
+  }
+
+  async resolveTab(label: string): Promise<TabResolveResponse | null> {
+    try {
+      return await this.call(
+        'GET',
+        `/v1/tabs/resolve/${encodeURIComponent(label)}`,
+        'tab.resolve.response',
+        200,
+      );
+    } catch (e) {
+      if (e instanceof ProblemError && e.problem.code === 'not_found') return null;
+      throw e;
+    }
+  }
+
+  async createTab(req: TabCreateRequest): Promise<string> {
+    return must(
+      await this.call('POST', '/v1/tabs', 'tab.create.response', 201, {
+        name: 'tab.create.request',
+        value: req,
+      }),
+    ).url;
+  }
+
+  async lowerTabCopy(machineId: string, copy: 'off' | 'ask'): Promise<void> {
+    await this.call('POST', '/v1/tabs/copy', null, 204, {
+      name: 'tab.copy.request',
+      value: { machine_id: machineId, copy },
+    });
   }
 
   /** The relay allowance (ADR-0006 Appendix C); not_found means none is set. */

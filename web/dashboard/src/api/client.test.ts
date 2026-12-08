@@ -91,6 +91,16 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   machinePresence: (a) => a.machinePresence('m_1'),
   sharedPresence: (a) => a.sharedPresence(SHR),
   report: (a) => a.report({ share_id: SHR, reason: 'spam' }),
+  resolveTab: (a) => a.resolveTab(`t${'a'.repeat(20)}`),
+  createTab: (a) =>
+    a.createTab({
+      user_id: 'u_1',
+      machine_id: 'm_1',
+      resource: TRM,
+      binding: 'A'.repeat(43),
+      open_id: 'A'.repeat(22),
+    }),
+  lowerTabCopy: (a) => a.lowerTabCopy('m_1', 'off'),
 };
 
 const header = (init: RequestInit | undefined): string | undefined =>
@@ -327,5 +337,59 @@ describe('HttpApi: Continue sharing (repin)', () => {
         .catch((e: unknown) => e);
       expect((err as ProblemError).problem.code).toBe(code);
     }
+  });
+});
+
+describe('HttpApi: own tabs (ADR-0014)', () => {
+  const LABEL = `t${'a'.repeat(20)}`;
+  const B = 'B'.repeat(42) + 'A';
+  const I = 'C'.repeat(21) + 'A';
+  const REQ = { user_id: 'u_1', machine_id: 'm_1', resource: TRM, binding: B, open_id: I };
+
+  it('resolves a t label at its path; not_found is null', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const body = `{"machine_id":"m_1","resource":"${TRM}","share_id":"${SHR}"}`;
+    const r = await bound(fake(200, body, seen)).resolveTab(LABEL);
+    expect(seen[0]?.url).toBe(`/v1/tabs/resolve/${LABEL}`);
+    expect(r).toEqual({ machine_id: 'm_1', resource: TRM, share_id: SHR });
+    expect(await bound(fake(404, problem(404, 'not_found'))).resolveTab(LABEL)).toBeNull();
+    const extra = `{"machine_id":"m_1","resource":"${TRM}","url":"x"}`;
+    await expect(bound(fake(200, extra)).resolveTab(LABEL)).rejects.toThrow();
+  });
+
+  it('mints with tab.create.request and gives the URL back', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const url = `https://${LABEL}.u.lem.test/__lem/tab/land#i=${I}&c=${B}`;
+    expect(await bound(fake(201, JSON.stringify({ url }), seen)).createTab({ ...REQ, copy: 'ask' })).toBe(
+      url,
+    );
+    expect(seen[0]?.url).toBe('/v1/tabs');
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ ...REQ, copy: 'ask' });
+  });
+
+  it('[secure] refuses, before sending, a mint naming a URL or with a binding or open ID of another shape', async () => {
+    for (const bad of [
+      { ...REQ, url: 'https://evil.test' },
+      { ...REQ, binding: '<img src=x>' },
+      { ...REQ, open_id: B },
+      { ...REQ, binding: undefined },
+    ]) {
+      const seen: { url: string; init: RequestInit | undefined }[] = [];
+      await expect(bound(fake(201, '{}', seen)).createTab(bad as unknown as typeof REQ)).rejects.toThrow(
+        WireError,
+      );
+      expect(seen).toHaveLength(0);
+    }
+  });
+
+  it('[secure] the downgrade call never raises: allow is refused before it is sent', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    await bound(fake(204, '', seen)).lowerTabCopy('m_1', 'ask');
+    expect(seen[0]?.url).toBe('/v1/tabs/copy');
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ machine_id: 'm_1', copy: 'ask' });
+    const none: { url: string; init: RequestInit | undefined }[] = [];
+    const raise = bound(fake(204, '', none)).lowerTabCopy('m_1', 'allow' as unknown as 'ask');
+    await expect(raise).rejects.toThrow(WireError);
+    expect(none).toHaveLength(0);
   });
 });

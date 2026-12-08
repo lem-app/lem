@@ -61,6 +61,9 @@ export class ProgramCopy {
   private readonly listeners = new Set<(machineId: string | null) => void>();
   /** A decision (or a frame to be told it again): the connections. */
   private readonly deciders = new Set<(machineId: string | null) => void>();
+  /** A mode set in this page's chrome (set): open tabs of the machine are
+   * told of a lowered one (ADR-0014 §9). */
+  private readonly setters = new Set<(machineId: string, mode: CopyMode, was: CopyMode) => void>();
   /** Where the browser keeps no storage: this page's modes (a key: the
    * machine is known). */
   private readonly memo = new Map<string, CopyMode>();
@@ -162,10 +165,20 @@ export class ProgramCopy {
 
   /** The machine's page: Ask first, Allowed or Off. */
   set(machineId: string, mode: CopyMode): void {
+    const was = this.mode(machineId);
     this.mark(machineId, mode);
     if (mode === 'allow') this.dismissed.delete(machineId);
     this.drop(machineId);
     this.decided(machineId);
+    for (const fn of [...this.setters]) fn(machineId, mode, was);
+  }
+
+  /** Called with each mode set in this page (set, allow), and the mode it
+   * replaced; not with one another tab of this browser set: that tab tells
+   * its own. */
+  onSet(fn: (machineId: string, mode: CopyMode, was: CopyMode) => void): () => void {
+    this.setters.add(fn);
+    return () => this.setters.delete(fn);
   }
 
   /** A pane's connection ended: it asks no more. */
@@ -191,6 +204,7 @@ export class ProgramCopy {
     this.asks.clear();
     this.listeners.clear();
     this.deciders.clear();
+    this.setters.clear();
   }
 
   private mark(machineId: string, mode: CopyMode): void {

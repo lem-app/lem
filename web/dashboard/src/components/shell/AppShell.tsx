@@ -29,8 +29,10 @@ import { EnrollPage } from '@/components/EnrollPage';
 import { MachineList } from '@/components/MachineList';
 import { MachineNotices } from '@/components/MachineNotices';
 import { MachineView } from '@/components/MachineView';
+import { OwnTabCopySync } from '@/components/own-tab/OwnTab';
 import { AppsPage } from '@/components/pages/AppsPage';
 import { HomePage } from '@/components/pages/HomePage';
+import { TabOpenPage } from '@/components/pages/TabOpenPage';
 import { TerminalsPage } from '@/components/pages/TerminalsPage';
 import { SettingsPage } from '@/components/pages/SettingsPage';
 import { Button } from '@/components/ui/button';
@@ -89,6 +91,8 @@ function Page({ route }: { route: Route }) {
       return <SharedRoute />;
     case 'invitation':
       return <InvitationRoute />;
+    case 'tab':
+      return <TabRoute key={route.label} label={route.label} />;
     case 'not-found':
       return <NotFound />;
     case 'workspace':
@@ -107,6 +111,14 @@ function InvitationRoute() {
   const { state } = useSharing();
   if (state === 'off') return <NotFound />;
   return <InvitationPage />;
+}
+
+/** A resource's own tab (ADR-0014 §4.2), while own tabs are on; with them
+ * off, the page is not one of Lem's. */
+export function TabRoute({ label }: { label: string }) {
+  const { session } = useLem();
+  if (session.own_tab !== true) return <NotFound />;
+  return <TabOpenPage label={label} notFound={<NotFound />} />;
 }
 
 function Layout() {
@@ -267,6 +279,7 @@ export function AppShell({ lem }: { lem: Lem }) {
                 <SharingSignals />
                 <PresenceAnnouncer />
                 <GuestOriginTidy />
+                <OwnTabCopySync />
                 <Layout />
                 <Toasts />
               </DialogsProvider>

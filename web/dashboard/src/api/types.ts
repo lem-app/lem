@@ -112,6 +112,10 @@ export interface MeResponse {
    * registrable domain than the dashboard (ADR-0013 §7.1); absent
    * otherwise, and then nothing about sharing apps shows. */
   app_sharing?: boolean;
+  /** Resources can be opened in their own tab (ADR-0014): the deployment
+   * has own tabs on and its frames are cross-site with the dashboard;
+   * absent otherwise, and then nothing about own tabs shows. */
+  own_tab?: boolean;
 }
 
 /** The limits a sharing route's limit_reached names (sharing-api.md §8). */
@@ -188,6 +192,35 @@ export interface ConnectionCreateRequest {
   transport: Transport;
   /** Present exactly when connecting to a terminal or app another user
    * shares with this one (a guest connection, ADR-0010 §6.2, ADR-0013). */
+  share_id?: string;
+}
+
+/** POST /v1/tabs (ADR-0014 §4.2 step 5): mint a code for one resource's own
+ * tab, bound to the shell's pending open. */
+export interface TabCreateRequest {
+  user_id: string;
+  machine_id: string;
+  resource: string;
+  /** A resource shared with the user: the share it opens through. */
+  share_id?: string;
+  /** The owner's program-copy mode for the machine in this browser, for
+   * the owner's own terminal only; absent: off. */
+  copy?: 'off' | 'ask' | 'allow';
+  /** b = base64url(SHA-256(o ‖ jkt)), from the shell's fragment. */
+  binding: string;
+  /** The shell's open ID i, from its fragment. */
+  open_id: string;
+}
+
+export interface TabCreateResponse {
+  /** https://t<core>.<suffix>[:port]/__lem/tab/land#i=<i>&c=<code>, built by the CP. */
+  url: string;
+}
+
+/** GET /v1/tabs/resolve/{label}: the resource a t label names for the user. */
+export interface TabResolveResponse {
+  machine_id: string;
+  resource: string;
   share_id?: string;
 }
 
@@ -491,6 +524,8 @@ export interface HttpBodies {
   'shared.list.response': SharedListResponse;
   'presence.response': PresenceResponse;
   'report.create.response': ReportCreateResponse;
+  'tab.create.response': TabCreateResponse;
+  'tab.resolve.response': TabResolveResponse;
   problem: Problem;
 }
 

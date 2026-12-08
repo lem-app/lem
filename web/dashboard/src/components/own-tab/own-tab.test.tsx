@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Api } from '@/api/client';
+import type { MeResponse, ResourceRef } from '@/api/types';
+import { PaneHead } from '@/components/workspace/Panes';
+import { INTENT_PREFIX, tabNav, takeIntent } from '@/lib/own-tab';
+import type { IdleTab } from '@/runtime/workspace';
+import { list, machine, renderSignedIn } from '@/test-utils';
+import { OwnTabCopySync, SafariLine } from './OwnTab';
+
+vi.mock('@lem/runtime/lem-label.js', () => ({
+  resourceOrigin: async () => 'https://rabcdefghijklmnopqrst.u.lem.test',
+  originCore: async () => 'abcdefghijklmnopqrst',
+}));
+
+const LABEL = 'tabcdefghijklmnopqrst';
+const CFG = {
+  cpOrigin: 'https://app.lem.test',
+  originSuffix: 'u.lem.test',
+  originPort: '',
+  installCommand: null,
+};
+const ALPHA = machine('m_a', 'alpha');
+const SESSION = (ownTab: boolean): MeResponse => ({
+  user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada' },
+  tenant: { id: 't_1', name: 'Ada' },
+  step_up_fresh: false,
+  cp_origin: CFG.cpOrigin,
+  ...(ownTab ? { own_tab: true } : {}),
+});
+const SAFARI =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+const CHROME =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+
+function tab(ref: ResourceRef, guest = false): IdleTab {
+  return {
+    id: 'tab_1',
+    seq: 0,
+    machineId: ALPHA.machine_id,
+    machineAlias: ALPHA.alias,
+    ref,
+    label: ref.kind === 'app' ? 'grafana' : 'shell',
+    idle: 'ready',
+    item: null,
+    since: 0,
+    conn: null,
+    host: null,
+    ...(guest
+      ? {
+          guest: {
+            shareId: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW',
+            role: 'app.user',
+            ownerName: 'Bob',
+            ownerId: 'u_2',
+          },
+        }
+      : {}),
+  };
+}
+const TRM: ResourceRef = { kind: 'terminal', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW' };
+const APP: ResourceRef = { kind: 'app', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW' };
+
+function head(t: IdleTab, ownTab: boolean) {
+  return renderSignedIn(
+    <PaneHead
+      tab={t}
+      onFull={() => {}}
+      beside={{ label: 'More', title: '', disabled: false, run: () => {} }}
+    />,
+    {
+      api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
+      lem: { cfg: CFG as never, session: SESSION(ownTab) },
+    },
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('Open in its own tab, in the Workspace tab’s menu', () => {
+  it('the owner’s terminal: writes the intent and opens the shell’s start page, in the click', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    head(tab(TRM), true);
+    fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
+    const item = await waitFor(() => {
+      const el = screen.getByRole('menuitem', { name: /Open in its own tab/ });
+      expect(el.getAttribute('aria-disabled')).toBeNull();
+      return el;
+    });
+    expect(item.textContent).toBe('Open in its own tabOpens without the Workspace.');
+    fireEvent.click(item);
+    expect(open).toHaveBeenCalledTimes(1);
+    const url = open.mock.calls[0]?.[0] ?? '';
+    const m = /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=([A-Za-z0-9_-]{22})$/.exec(
+      url,
+    );
+    expect(m).not.toBeNull();
+    expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1')).toBe(true);
+  });
+
+  it('a guest’s app: the one item of the menu, saying the app is signed in to again', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    head(tab(APP, true), true);
+    fireEvent.click(screen.getByRole('button', { name: 'More: grafana' }));
+    const items = await waitFor(() => {
+      const els = screen.getAllByRole('menuitem');
+      expect(els[0]?.getAttribute('aria-disabled')).toBeNull();
+      return els;
+    });
+    expect(items.map((e) => e.textContent)).toEqual([
+      'Open in its own tabOpens without the Workspace. You sign in to the app once more there.',
+    ]);
+    fireEvent.click(items[0] as HTMLElement);
+    expect(open.mock.calls[0]?.[0]).toMatch(
+      /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=/,
+    );
+  });
+
+  it('[secure] with own tabs off: no item, for the owner or a guest, and nothing written', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    head(tab(TRM), false);
+    fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
+    await act(async () => {});
+    expect(screen.queryByRole('menuitem', { name: /own tab/ })).toBeNull();
+    cleanup();
+    head(tab(APP, true), false);
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
+  });
+});
+
+describe('Safari’s line over an app’s pane', () => {
+  const line = (ref: ResourceRef, ua: string, ownTab = true) =>
+    renderSignedIn(<SafariLine machineId={ALPHA.machine_id} resource={ref} label="grafana" browser={ua} />, {
+      api: {},
+      lem: { cfg: CFG as never, session: SESSION(ownTab) },
+    });
+
+  it('shows on WebKit for an app, opens it, and once dismissed stays dismissed for that app', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    line(APP, SAFARI);
+    expect(screen.getByTestId('own-tab-safari').textContent).toContain(
+      'Safari forgets sign-ins inside the Workspace. Open grafana in its own tab to stay signed in.',
+    );
+    const btn = screen.getByRole('button', { name: 'Open in its own tab' });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(btn);
+    expect(open).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('own-tab-safari')).toBeNull();
+    cleanup();
+    line(APP, SAFARI);
+    expect(screen.queryByTestId('own-tab-safari')).toBeNull();
+  });
+
+  it('not on other engines, not for a terminal, not with own tabs off', () => {
+    line(APP, CHROME);
+    expect(screen.queryByTestId('own-tab-safari')).toBeNull();
+    cleanup();
+    line(TRM, SAFARI);
+    expect(screen.queryByTestId('own-tab-safari')).toBeNull();
+    cleanup();
+    line(APP, SAFARI, false);
+    expect(screen.queryByTestId('own-tab-safari')).toBeNull();
+  });
+});
+
+describe('lowering program copy reaches open tabs (ADR-0014 §9)', () => {
+  function sync(ownTab: boolean) {
+    const lowerTabCopy = vi.fn<Api['lowerTabCopy']>(async () => {});
+    const r = renderSignedIn(<OwnTabCopySync />, {
+      api: { lowerTabCopy },
+      lem: { cfg: CFG as never, session: SESSION(ownTab) },
+    });
+    return { lowerTabCopy, copy: r.workspace.copy };
+  }
+
+  it('[secure] lowering sends the lower mode; Allowed is never sent', () => {
+    const { lowerTabCopy, copy } = sync(true);
+    copy.set('m_a', 'allow');
+    copy.set('m_a', 'allow');
+    expect(lowerTabCopy).not.toHaveBeenCalled();
+    copy.set('m_a', 'ask');
+    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'ask');
+    copy.set('m_a', 'off');
+    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
+    copy.allow('m_a');
+    copy.notNow('m_a');
+    expect(lowerTabCopy).toHaveBeenCalledTimes(2);
+  });
+
+  it('[secure] only a lowering is sent: a raise (Off to Ask first) or the same mode sends nothing', () => {
+    const { lowerTabCopy, copy } = sync(true);
+    // Ask first is the default: setting it again is no lowering.
+    copy.set('m_a', 'ask');
+    expect(lowerTabCopy).not.toHaveBeenCalled();
+    copy.set('m_a', 'off');
+    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
+    copy.set('m_a', 'off');
+    copy.set('m_a', 'ask');
+    expect(lowerTabCopy).toHaveBeenCalledTimes(1);
+    // Allowed to Off: a lowering past Ask first.
+    copy.set('m_a', 'allow');
+    copy.set('m_a', 'off');
+    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
+    expect(lowerTabCopy).toHaveBeenCalledTimes(2);
+  });
+
+  it('with own tabs off, nothing is sent', () => {
+    const { lowerTabCopy, copy } = sync(false);
+    copy.set('m_a', 'off');
+    expect(lowerTabCopy).not.toHaveBeenCalled();
+  });
+});

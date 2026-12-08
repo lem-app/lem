@@ -54,6 +54,7 @@ import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName } from '@/lib/sharing';
+import { OwnTabButton } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
 import { useDialogs, type DialogProps } from './controller';
 import { useOperate } from './operate';
@@ -391,6 +392,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
               Share…
             </Button>
           )}
+          <OwnTabButton machineId={machine.machine_id} resource={item.ref} onOpened={close} />
           <Button
             disabled={!canOpen(machine, item)}
             data-autofocus

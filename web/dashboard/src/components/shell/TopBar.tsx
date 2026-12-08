@@ -61,6 +61,7 @@ const TITLES: Record<Route['name'], string> = {
   settings: 'Settings & security',
   shared: 'Shared with me',
   invitation: 'Invitation',
+  tab: 'Open in its own tab',
   'not-found': 'Not found',
 };
 

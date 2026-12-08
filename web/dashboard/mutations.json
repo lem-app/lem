@@ -1,0 +1,332 @@
+{
+  "fragment-extra-members": {
+    "control": "ADR-0014 §4.2: the fragment holds only i, b and w, each once",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (re === undefined || eq < 0 || Object.hasOwn(seen, k) || !re.test(v)) {",
+        "replace": "if (re !== undefined && (eq < 0 || Object.hasOwn(seen, k) || !re.test(v))) {"
+      }
+    ]
+  },
+  "fragment-value-format": {
+    "control": "ADR-0014 §4.2: each fragment member in its exact base64url form",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "|| !re.test(v)) {",
+        "replace": ") {"
+      }
+    ]
+  },
+  "intent-label": {
+    "control": "ADR-0014 §4.2: an intent counts only for its own label",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "it.label === label && ",
+        "replace": ""
+      }
+    ]
+  },
+  "intent-user": {
+    "control": "ADR-0014 §4.2: an intent counts only for the user who wrote it",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "it.user === userId && ",
+        "replace": ""
+      }
+    ]
+  },
+  "intent-fresh": {
+    "control": "ADR-0014 §4.2: an intent counts only within 60 s",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "&& fresh(it.at, now);",
+        "replace": ";"
+      }
+    ]
+  },
+  "intent-single-use": {
+    "control": "ADR-0014 §4.2: an intent is removed when read: single use",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "    store.removeItem(key);\n    return it !== null",
+        "replace": "    return it !== null"
+      }
+    ]
+  },
+  "land-url-check": {
+    "control": "ADR-0014 §4.2 step 6: only this label's land page, with this i, is navigated to",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (!landUrlOk(url, label, lem.cfg, frag.i))",
+        "replace": "if (false)"
+      }
+    ]
+  },
+  "arming-guard": {
+    "control": "ADR-0003 §7 / ADR-0014 §6: Open takes no click unless armed",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "      if (ok) run();",
+        "replace": "      run();"
+      }
+    ]
+  },
+  "arming-press-on-button": {
+    "control": "ADR-0003 §7: a click counts only when its press began on the button while armed",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": ": pressed.current === name;",
+        "replace": ": armedNow.current;"
+      }
+    ]
+  },
+  "arming-press-resets": {
+    "control": "ADR-0003 §7: every press disarms and restarts the wait",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "      keyed.current = null;\n      wait();\n    };\n    const onKey",
+        "replace": "      keyed.current = null;\n    };\n    const onKey"
+      }
+    ]
+  },
+  "arming-focus": {
+    "control": "ADR-0003 §7: the wait starts only while the page is visible and focused",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (!ready()) return;",
+        "replace": ""
+      }
+    ]
+  },
+  "arming-content-reset": {
+    "control": "ADR-0014 §6: what the page shows changing disarms Open and restarts the wait",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "  }, [shown]);",
+        "replace": "  }, []);"
+      }
+    ]
+  },
+  "resolve-first": {
+    "control": "ADR-0014 §4.2 step 3: a label the control plane does not resolve is Not found",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (found === null) return show({ s: 'not-found' });",
+        "replace": "if (found === null) found = { machine_id: 'm_a', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW' };"
+      }
+    ]
+  },
+  "label-recheck": {
+    "control": "ADR-0014 §4.2 step 3: the dashboard recomputes the label from the resolved resource",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (mine !== label) return show({ s: 'not-found' });",
+        "replace": ""
+      }
+    ]
+  },
+  "label-syntax": {
+    "control": "ADR-0014 §4.2: only a t label is asked about",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (!TAB_LABEL_RE.test(label)) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  "bad-fragment": {
+    "control": "ADR-0014 §4.2 step 4: a fragment that is not exactly the shell's is refused",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (r.frag.kind === 'bad') return show({ s: 'bad-link' });",
+        "replace": ""
+      }
+    ]
+  },
+  "guest-no-copy": {
+    "control": "ADR-0014 §9: a copy mode goes only with the owner's own terminal",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "target.shareId === undefined && target.resource.startsWith('trm_')",
+        "replace": "true"
+      }
+    ]
+  },
+  "guest-role-shown": {
+    "control": "ADR-0014 §7.1 / OT-16: a guest's confirm page shows the role",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "{share !== undefined && <RoleBadge role={share.role} />}",
+        "replace": ""
+      }
+    ]
+  },
+  "owner-name-wraps": {
+    "control": "ADR-0014 §7.1: the owner's name on the confirm page is never cut to a prefix",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "<Text wrap value={share.owner_name} />",
+        "replace": "<Text value={share.owner_name} />"
+      }
+    ]
+  },
+  "names-wrap": {
+    "control": "ADR-0014 §7.1: the resource's name on the confirm page is never cut to a prefix",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "<Text wrap value={name ?? (app ? 'this app' : 'this terminal')} />",
+        "replace": "<Text value={name ?? (app ? 'this app' : 'this terminal')} />"
+      }
+    ]
+  },
+  "guest-share-ready": {
+    "control": "ADR-0014 §7.1: a guest's Open waits for the share (its role) to be known",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "            if (ready) onOpen();",
+        "replace": "            onOpen();"
+      }
+    ]
+  },
+  "account-shown": {
+    "control": "PR #249 review: the confirm page names the Lem account signed in",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "Signed in as <Text wrap value={user.name}",
+        "replace": "Signed in as <Text wrap value={''}"
+      }
+    ]
+  },
+  "own-tab-off-route": {
+    "control": "ADR-0014 §17: own_tab false: /tab/<label> is the ordinary Not found",
+    "file": "src/components/shell/AppShell.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (session.own_tab !== true) return <NotFound />;",
+        "replace": ""
+      }
+    ]
+  },
+  "own-tab-off-item": {
+    "control": "ADR-0014 §17: own_tab false: no menu item",
+    "file": "src/components/own-tab/OwnTab.tsx",
+    "tests": ["src/components/own-tab/own-tab.test.tsx"],
+    "edits": [
+      {
+        "find": "  if (session.own_tab !== true) return null;\n  return {",
+        "replace": "  return {"
+      }
+    ]
+  },
+  "downgrade-only-lower": {
+    "control": "ADR-0014 §9: the downgrade call is sent only for a lower mode",
+    "file": "src/components/own-tab/OwnTab.tsx",
+    "tests": ["src/components/own-tab/own-tab.test.tsx"],
+    "edits": [
+      {
+        "find": "if (mode === 'allow' || COPY_RANK[mode] >= COPY_RANK[was]) return;",
+        "replace": "if (mode === 'allow') return;"
+      }
+    ]
+  },
+  "downgrade-never-allow": {
+    "control": "ADR-0014 §9: the downgrade call never sends Allowed",
+    "file": "src/components/own-tab/OwnTab.tsx",
+    "tests": ["src/components/own-tab/own-tab.test.tsx"],
+    "edits": [
+      {
+        "find": "if (mode === 'allow' || COPY_RANK[mode] >= COPY_RANK[was]) return;",
+        "replace": "if (COPY_RANK[mode] > COPY_RANK[was]) return;"
+      }
+    ]
+  },
+  "signin-return": {
+    "control": "ADR-0014 §4.2: sign-in returns only to exactly /tab/<label>, else home",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts", "src/SignedOut.test.tsx"],
+    "edits": [
+      {
+        "find": "return tabPathLabel(pathname) === null ? '/' : pathname;",
+        "replace": "return pathname;"
+      }
+    ]
+  },
+  "capture-strips": {
+    "control": "ADR-0014 §4.2: the fragment is removed from the address before anything runs",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts"],
+    "edits": [
+      {
+        "find": "if (loc.hash !== '' || loc.search !== '') hist.replaceState(null, '', loc.pathname);",
+        "replace": ""
+      }
+    ]
+  },
+  "noopener": {
+    "control": "ADR-0014 §4.2: the start page opens with noopener",
+    "file": "src/lib/own-tab.ts",
+    "tests": ["src/lib/own-tab.test.ts"],
+    "edits": [
+      {
+        "find": "'noopener,noreferrer'",
+        "replace": "''"
+      }
+    ]
+  },
+  "restart-loop": {
+    "control": "ADR-0014 §4.2 step 4: a shell bouncing back with no fragment is not restarted again",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "if (!mayRestart(tabStorage(), label)) return show({ s: 'loop' });",
+        "replace": ""
+      }
+    ]
+  }
+}
