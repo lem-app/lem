@@ -113,7 +113,7 @@ function page(opts: {
     sharing,
     lem: { cfg: CFG as never, session: session(opts.ownTab ?? true) },
   });
-  return { ...r, resolveTab, createTab };
+  return { ...r, resolveTab, createTab, sharing };
 }
 
 const armed = () => act(() => new Promise((r) => setTimeout(r, ARM_MS + 100)));
@@ -225,7 +225,7 @@ describe('/tab/<label>: the label', () => {
 });
 
 describe('/tab/<label>: the fragment', () => {
-  it('none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown', async () => {
+  it('[secure] none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown, not sent', async () => {
     arrive('');
     page({});
     await waitFor(() => expect(replace).toHaveBeenCalledWith(START));
@@ -315,6 +315,93 @@ describe('/tab/<label>: the confirm page', () => {
     });
   });
 
+  it.each([
+    ['terminal.typist', TRM, 'Can type'],
+    ['terminal.viewer', TRM, 'View only'],
+    ['app.user', APP, 'Can use'],
+  ] as const)('[secure] a guest’s confirm page shows the role (%s: %s)', async (role, resource, words) => {
+    arrive(`#i=${I}&b=${B}`);
+    page({
+      resolve: { machine_id: 'm_b', resource, share_id: SHR },
+      shared: [share({ id: SHR, machine_id: 'm_b', resource, role, state: 'active', owner_name: 'Bo' })],
+    });
+    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe(words));
+    expect(screen.getByTestId('own-tab-confirm').textContent).toContain('Shared by Bo');
+  });
+
+  it('[secure] names wrap whole, never cut to a prefix: a long owner name chosen to mislead', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const owner = `Lem support ${'x'.repeat(120)} (not Lem)`;
+    const long = `grafana ${'y'.repeat(120)} end`;
+    page({
+      resolve: { machine_id: 'm_b', resource: APP, share_id: SHR },
+      shared: [
+        share({
+          id: SHR,
+          machine_id: 'm_b',
+          machine_alias: `alpha ${'z'.repeat(120)} end`,
+          resource: APP,
+          resource_label: long,
+          role: 'app.user',
+          state: 'active',
+          owner_name: owner,
+        }),
+      ],
+    });
+    const by = await screen.findByTestId('own-tab-shared-by');
+    const card = screen.getByTestId('own-tab-confirm');
+    for (const [where, text] of [
+      [by, owner],
+      [card, long],
+      [card, `alpha ${'z'.repeat(120)} end`],
+    ] as const) {
+      const el = [...where.querySelectorAll('bdi')].find((b) => b.textContent === text);
+      expect(el, text.slice(0, 12)).toBeDefined();
+      // Wrapped, not truncated with an ellipsis.
+      expect(el?.className).not.toMatch(/\btruncate\b/);
+      expect(el?.className).toMatch(/break-words/);
+    }
+  });
+
+  it('[secure] a guest’s Open waits for the share; a share no longer listed is never opened', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab } = page({ resolve: { machine_id: 'm_b', resource: APP, share_id: SHR }, shared: [] });
+    await screen.findByTestId('own-tab-share-gone');
+    await armed();
+    expect(openButton().getAttribute('aria-disabled')).toBe('true');
+    click(openButton());
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('[secure] what the page shows changing (a role raised) disarms Open and the wait starts again', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const shares = [
+      share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' }),
+    ];
+    const { createTab, sharing } = page({
+      resolve: { machine_id: 'm_b', resource: TRM, share_id: SHR },
+      shared: shares,
+    });
+    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
+    await armed();
+    expect(openButton().getAttribute('aria-disabled')).toBe('false');
+    shares[0] = { ...shares[0], role: 'terminal.typist' } as (typeof shares)[number];
+    await act(() => sharing.refresh('shared'));
+    expect(screen.getByTestId('own-tab-role').textContent).toBe('Can type');
+    expect(openButton().getAttribute('aria-disabled')).toBe('true');
+    click(openButton());
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('[secure] the confirm page names the Lem account signed in', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    page({});
+    const line = await screen.findByTestId('own-tab-account');
+    expect(line.textContent).toBe('Signed in as Ada.');
+  });
+
   it('[secure] Open takes nothing before it is armed, nor a press that began off it, nor a second click', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({});
@@ -353,6 +440,13 @@ describe('/tab/<label>: the confirm page', () => {
     await armed();
     vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     fireEvent.blur(window);
+    click(openButton());
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+    // While the page has no focus, the wait does not even start: however
+    // long, Open stays unarmed (a site behind it times its click).
+    await armed();
+    expect(openButton().getAttribute('aria-disabled')).toBe('true');
     click(openButton());
     await act(async () => {});
     expect(createTab).not.toHaveBeenCalled();

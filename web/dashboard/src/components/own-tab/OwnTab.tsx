@@ -175,19 +175,23 @@ export function SafariLine({
   );
 }
 
+/** Program copy's modes, lowest first: Off, Ask first, Allowed. */
+const COPY_RANK = { off: 0, ask: 1, allow: 2 } as const;
+
 /**
- * Lowering a machine's program copy in this page (to Ask first or Off)
- * lowers it in this session's open tabs of that machine too (ADR-0014 §9,
- * §20 D6). Never Allowed: a raise reaches only tabs opened after it, and
- * the contract takes no allow.
+ * Lowering a machine's program copy in this page (Allowed to Ask first or
+ * Off, Ask first to Off) lowers it in this session's open tabs of that
+ * machine too (ADR-0014 §9, §20 D6). Only a lowering is sent: a raise (Off
+ * to Ask first included) reaches only tabs opened after it, and the contract
+ * takes no allow.
  */
 export function OwnTabCopySync() {
   const { workspace, api, session } = useLem();
   const on = session.own_tab === true;
   useEffect(() => {
     if (!on) return;
-    return workspace.copy.onSet((machineId, mode) => {
-      if (mode === 'allow') return;
+    return workspace.copy.onSet((machineId, mode, was) => {
+      if (mode === 'allow' || COPY_RANK[mode] >= COPY_RANK[was]) return;
       void api.lowerTabCopy(machineId, mode).catch(() => {});
     });
   }, [on, workspace, api]);

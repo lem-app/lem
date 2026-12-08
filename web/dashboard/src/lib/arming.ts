@@ -23,6 +23,18 @@
  * site that opens the page under a double-click, or under keys pressed
  * again and again, lands nothing on it.
  *
+ * Stated deviation from ADR-0003 §7: a click with no press at all (detail
+ * 0, and no Enter or Space went down: assistive technology's activation,
+ * which presses nothing) is taken once the button is armed. Such a click
+ * cannot come from another site: the dashboard is never framed
+ * (frame-ancestors 'none', COOP same-origin), and a key pressed before the
+ * button armed disarms it and is not the press that counts.
+ *
+ * What the page shows is part of the wait: when `shown` changes (names or a
+ * role arriving after the page appeared), the button disarms and the wait
+ * starts again, so a click aimed at the page before cannot land on what it
+ * became.
+ *
  * Mark each armed button with data-arm="<name>" and wrap its onClick in
  * guard(name, run).
  */
@@ -37,7 +49,7 @@ const ready = (): boolean => document.visibilityState === 'visible' && document.
 const armOf = (el: Element | null): string | null =>
   el?.closest('[data-arm]')?.getAttribute('data-arm') ?? null;
 
-export function useArming(): {
+export function useArming(shown = ''): {
   armed: boolean;
   guard: (name: string, run: () => void) => (e: MouseEvent) => void;
 } {
@@ -86,11 +98,12 @@ export function useArming(): {
       window.removeEventListener('blur', wait);
       window.removeEventListener('focus', wait);
     };
-  }, []);
+  }, [shown]);
   const guard = useCallback(
     (name: string, run: () => void) => (e: MouseEvent) => {
       // detail 0: a click no pointer made (a key's, or assistive
-      // technology's, which presses nothing): the key's press, else armed.
+      // technology's, which presses nothing): the key's press, else armed
+      // (the stated deviation above).
       const ok =
         e.detail === 0
           ? keyed.current === name || (keyed.current === null && armedNow.current)

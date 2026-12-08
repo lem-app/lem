@@ -201,6 +201,7 @@ describe('lowering program copy reaches open tabs (ADR-0014 §9)', () => {
   it('[secure] lowering sends the lower mode; Allowed is never sent', () => {
     const { lowerTabCopy, copy } = sync(true);
     copy.set('m_a', 'allow');
+    copy.set('m_a', 'allow');
     expect(lowerTabCopy).not.toHaveBeenCalled();
     copy.set('m_a', 'ask');
     expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'ask');
@@ -208,6 +209,23 @@ describe('lowering program copy reaches open tabs (ADR-0014 §9)', () => {
     expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
     copy.allow('m_a');
     copy.notNow('m_a');
+    expect(lowerTabCopy).toHaveBeenCalledTimes(2);
+  });
+
+  it('[secure] only a lowering is sent: a raise (Off to Ask first) or the same mode sends nothing', () => {
+    const { lowerTabCopy, copy } = sync(true);
+    // Ask first is the default: setting it again is no lowering.
+    copy.set('m_a', 'ask');
+    expect(lowerTabCopy).not.toHaveBeenCalled();
+    copy.set('m_a', 'off');
+    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
+    copy.set('m_a', 'off');
+    copy.set('m_a', 'ask');
+    expect(lowerTabCopy).toHaveBeenCalledTimes(1);
+    // Allowed to Off: a lowering past Ask first.
+    copy.set('m_a', 'allow');
+    copy.set('m_a', 'off');
+    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
     expect(lowerTabCopy).toHaveBeenCalledTimes(2);
   });
 

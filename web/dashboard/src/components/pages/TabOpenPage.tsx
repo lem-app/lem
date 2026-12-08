@@ -34,16 +34,23 @@
  *      checked to be exactly this label's land page for this i.
  */
 
-import { ArrowLeftIcon, ArrowSquareOutIcon, CircleNotchIcon } from '@phosphor-icons/react';
+import {
+  ArrowLeftIcon,
+  ArrowSquareOutIcon,
+  CircleNotchIcon,
+  CursorClickIcon,
+  EyeIcon,
+  KeyboardIcon,
+} from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProblemError } from '@/api/client';
-import type { TabResolveResponse } from '@/api/types';
+import type { ShareItem, ShareRole, TabResolveResponse } from '@/api/types';
 import { useLem, type Lem } from '@/app-context';
 import { ownTabDetail, YoursMarker } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
 import { GuestMarker } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import {
@@ -284,22 +291,33 @@ function Notice({ title, children, action }: { title: string; children: ReactNod
 
 /**
  * The confirm page: what, on which machine, whose (the bar's mark: Yours,
- * or Someone else's and who shared it). Names come from the dashboard's own
- * lists, as text. Open is armed; Cancel goes home.
+ * or Someone else's, who shared it and the guest's role), and the Lem
+ * account signed in. Names come from the dashboard's own lists, as text,
+ * and wrap whole: never cut to a prefix (a tooltip is no help on touch).
+ * Open is armed, and waits for a guest's share to be known; Cancel goes
+ * home.
  */
 function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
+  const { session } = useLem();
   const inv = useInventory();
   const { shared } = useSharing();
   const sharing = useSharingStore();
-  const { armed, guard } = useArming();
   const guest = target.shareId !== undefined;
   const app = target.resource.startsWith('app_');
+  // A guest's share, as the control plane lists it now (its role included):
+  // Open waits for it.
+  const [looked, setLooked] = useState(false);
   useEffect(() => {
-    if (guest && sharing !== null) void sharing.refresh('shared');
+    if (!guest || sharing === null) return;
+    let live = true;
+    void sharing.refresh('shared').finally(() => live && setLooked(true));
+    return () => {
+      live = false;
+    };
   }, [guest, sharing]);
   let name: string | undefined;
   let machine: string | undefined;
-  let owner: string | undefined;
+  let share: ShareItem | undefined;
   if (!guest) {
     machine = inv.machine(target.machineId)?.alias;
     const list = inv.resources[target.machineId];
@@ -308,35 +326,97 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
         ? list.value.resources.find((r) => r.ref.id === target.resource)?.label
         : undefined;
   } else {
-    const share = shared.state === 'ok' ? shared.value.find((s) => s.id === target.shareId) : undefined;
+    share = shared.state === 'ok' ? shared.value.find((s) => s.id === target.shareId) : undefined;
     name = share?.resource_label;
     machine = share?.machine_alias;
-    owner = share?.owner_name;
   }
+  const ready = !guest || share !== undefined;
+  const gone = guest && share === undefined && (looked || sharing === null);
+  const { user } = session;
+  const shown = [name, machine, share?.owner_name, share?.owner_email, share?.role].join('\n');
+  const { armed, guard } = useArming(shown);
   return (
     <Card className="mx-auto max-w-md" data-testid="own-tab-confirm">
       <CardHeader className="gap-3 p-7 pb-2">
-        {guest ? <GuestMarker app={app} className="self-start" /> : <YoursMarker className="self-start" />}
+        <span className="flex flex-wrap items-center gap-2">
+          {guest ? <GuestMarker app={app} /> : <YoursMarker />}
+          {share !== undefined && <RoleBadge role={share.role} />}
+        </span>
         <CardTitle className="text-xl">
-          Open <Text value={name ?? (app ? 'this app' : 'this terminal')} /> on{' '}
-          <Text value={machine ?? 'its machine'} /> in its own tab?
+          Open <Text wrap value={name ?? (app ? 'this app' : 'this terminal')} /> on{' '}
+          <Text wrap value={machine ?? 'its machine'} /> in its own tab?
         </CardTitle>
-        {guest && (
+        {share !== undefined && (
           <CardDescription data-testid="own-tab-shared-by">
-            Shared by <Text value={owner ?? 'someone else'} />.
+            Shared by <Text wrap value={share.owner_name} />
+            {share.owner_email !== undefined && (
+              <>
+                {' ('}
+                <Text wrap value={share.owner_email} />)
+              </>
+            )}
+            .
+          </CardDescription>
+        )}
+        {gone && (
+          <CardDescription data-testid="own-tab-share-gone">
+            Lem could not find this share. It may have ended.
           </CardDescription>
         )}
         <CardDescription>{ownTabDetail(app ? 'app' : 'terminal')}</CardDescription>
+        <CardDescription data-testid="own-tab-account">
+          Signed in as <Text wrap value={user.name} className="font-medium text-foreground" />
+          {user.email !== undefined && (
+            <>
+              {' ('}
+              <Text wrap value={user.email} />)
+            </>
+          )}
+          .
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex justify-end gap-2 p-7 pt-4">
         <Button variant="outline" onClick={() => navigate('/')}>
           Cancel
         </Button>
-        <Button data-arm="open" aria-disabled={!armed} onClick={guard('open', onOpen)}>
+        <Button
+          data-arm="open"
+          aria-disabled={!armed || !ready}
+          onClick={guard('open', () => {
+            if (ready) onOpen();
+          })}
+        >
           <ArrowSquareOutIcon aria-hidden="true" />
           Open
         </Button>
       </CardContent>
     </Card>
   );
+}
+
+/** A guest's role, in the words the guest's bar uses (ADR-0014 §7.1). */
+function RoleBadge({ role }: { role: ShareRole }) {
+  switch (role) {
+    case 'app.user':
+      return (
+        <Badge variant="outline" data-testid="own-tab-role">
+          <CursorClickIcon className="size-3" aria-hidden="true" />
+          Can use
+        </Badge>
+      );
+    case 'terminal.viewer':
+      return (
+        <Badge variant="warning" data-testid="own-tab-role">
+          <EyeIcon className="size-3" aria-hidden="true" />
+          View only
+        </Badge>
+      );
+    case 'terminal.typist':
+      return (
+        <Badge variant="outline" data-testid="own-tab-role">
+          <KeyboardIcon className="size-3" aria-hidden="true" />
+          Can type
+        </Badge>
+      );
+  }
 }
