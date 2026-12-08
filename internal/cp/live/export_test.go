@@ -55,6 +55,10 @@ func (h *Hub) OwnerMinted(f func()) { h.ownerMinted.Store(&f) }
 // was checked and before the socket is registered.
 func (h *Hub) BeforeTabRegister(f func()) { h.beforeTabRegister.Store(&f) }
 
+// LeaseChecked runs f in extendLeases between each connection's lease
+// check and its extension's send.
+func (h *Hub) LeaseChecked(f func()) { h.leaseChecked.Store(&f) }
+
 // TabSpent is how many nonces the spent set holds.
 func (h *Hub) TabSpent() int {
 	h.tabs.mu.Lock()
@@ -222,7 +226,7 @@ func (h *Hub) SendGrantSkippingChecks(ctx context.Context, p auth.Principal, s s
 // what a lease extension asks.
 func (h *Hub) GuestStillAllowed(ctx context.Context, shareID, user, owner, machineID, resource string, lastAuth time.Time) bool {
 	c := &conn{shareID: shareID, userID: user, ownerID: owner, machineID: machineID, resource: resource}
-	return h.guestStillAllowed(ctx, c, store.Session{LastAuthAt: lastAuth}, h.now())
+	return h.guestStillAllowed(ctx, c, store.Session{LastAuthAt: lastAuth}, h.now(), h.engine(machineID))
 }
 
 // EncodeGrantAt is the share.grant the control plane builds for a share of

@@ -271,11 +271,11 @@ func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 
 // guestStillAllowed is a guest connection's half of stillAllowed: the
 // share active and unexpired for this grantee, owner and machine, the
-// owner active, sharing on, the engine (when connected) at sharing's
-// version, for "Can type" the grantee's session authenticated within
+// owner active, sharing on, a (the engine session the caller acts on, when
+// there is one) at sharing's version, for "Can type" the grantee's session authenticated within
 // GuestTypeReauth, as at mint (S-11), and for an app the deployment's app
-// sharing and the engine at sharing apps' version.
-func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session, now time.Time) bool {
+// sharing and a at sharing apps' version.
+func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session, now time.Time, a *engineSession) bool {
 	if !h.sharing() {
 		return false
 	}
@@ -291,7 +291,7 @@ func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session
 	if err != nil || !o.Active() {
 		return false
 	}
-	if a := h.engine(c.machineID); a != nil && !a.sharing() {
+	if a != nil && !a.sharing() {
 		return false
 	}
 	if s.ResourceKind == store.KindApp {
@@ -301,7 +301,7 @@ func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session
 		if !h.appSharing() {
 			return false
 		}
-		if a := h.engine(c.machineID); a != nil && !a.appSharing() {
+		if a != nil && !a.appSharing() {
 			return false
 		}
 	}

@@ -246,8 +246,11 @@ type Hub struct {
 	// at each of TabFrameHost's database lookups.
 	ownerMinted       atomic.Pointer[func()]
 	beforeTabRegister atomic.Pointer[func()]
-	frameQueried      atomic.Pointer[func()]
-	serving           sync.WaitGroup // the handlers of live, and what they started
+	// leaseChecked, if set (tests), runs in extendLeases between a
+	// connection's lease check and its extension's send.
+	leaseChecked atomic.Pointer[func()]
+	frameQueried atomic.Pointer[func()]
+	serving      sync.WaitGroup // the handlers of live, and what they started
 	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).
 	tabs   *tabs
@@ -547,11 +550,20 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 			h.forget(c.cid)
 			continue
 		}
-		if !h.stillAllowed(ctx, c) {
+		// One engine session, looked up once: the lease condition is checked
+		// against it and the extension is sent to it, so that a session
+		// that attaches meanwhile (one at a version the check would refuse)
+		// is never sent an extension it was not checked for. No session, no
+		// extension.
+		a := h.engine(c.machineID)
+		if !h.stillAllowed(ctx, c, a) {
 			h.revokeConns(ctx, []*conn{c}, "revoked")
 			continue
 		}
-		if a := h.engine(c.machineID); a != nil && a.p.send(&wire.LeaseExtend{Envelope: env(), CID: c.cid}) {
+		if f := h.leaseChecked.Load(); f != nil {
+			(*f)()
+		}
+		if a != nil && a.p.send(&wire.LeaseExtend{Envelope: env(), CID: c.cid}) {
 			h.mu.Lock()
 			c.extended = time.Now()
 			h.mu.Unlock()
@@ -563,8 +575,9 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 // session is live, its user active, its machine active and owned. For a
 // guest connection (ADR-0010 §6.4) the machine's owner is the share's,
 // and the share must still be active and unexpired, the owner active,
-// sharing on, and the machine's engine session (if any) at version 2.
-func (h *Hub) stillAllowed(ctx context.Context, c *conn) bool {
+// sharing on, and a, the machine's engine session the extension would go
+// to (if any), at version 2.
+func (h *Hub) stillAllowed(ctx context.Context, c *conn, a *engineSession) bool {
 	now := h.now()
 	sess, err := h.db.LiveSessionBySID(ctx, c.sid, now)
 	if err != nil || sess.UserID != c.userID {
@@ -580,7 +593,7 @@ func (h *Hub) stillAllowed(ctx context.Context, c *conn) bool {
 	}
 	owner := c.userID
 	if c.shareID != "" {
-		if !h.guestStillAllowed(ctx, c, sess, now) {
+		if !h.guestStillAllowed(ctx, c, sess, now, a) {
 			return false
 		}
 		owner = c.ownerID
