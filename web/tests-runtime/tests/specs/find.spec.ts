@@ -152,6 +152,66 @@ test('[secure] the history view opened under find (a wheel at tmux\'s prompt) cl
   await expect.poll(() => typedSince(t0)).toBe('z');
 });
 
+test('[secure] a wheel under find that opens no history view (a full-screen program: the engine says alt) leaves find as it was: its query, the keys in its field, nothing sent', async ({ page }) => {
+  const f = await terminal(page);
+  await page.keyboard.type('alt\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  await page.keyboard.type('fullscreen\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('full screen');
+  await page.keyboard.press('Control+Shift+F');
+  await expect(bar(f)).toBeVisible();
+  const t0 = Date.now();
+  await page.keyboard.type('hist');
+  const s = await f.locator('.xterm-screen').boundingBox();
+  if (s === null) throw new Error('no screen');
+  await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+  await page.mouse.wheel(0, -120);
+  // Asked for, and refused.
+  await expect.poll(async () => (await hostLog('history')).filter((l) => l.at >= t0 && l.op === 1).length, { message: 'the wheel asked for the history' }).toBe(1);
+  await page.waitForTimeout(500);
+  await expect(f.locator('.lem-history')).toBeHidden();
+  await expect(bar(f), 'find went, with no history view to show').toBeVisible();
+  await expect(field(f)).toHaveValue('hist');
+  expect(await focusIs(f), 'the keys left find').toBe('find');
+  await page.keyboard.type('ory');
+  await page.keyboard.press('Enter');
+  await pasteHere(f, '-pasted');
+  await expect(field(f)).toHaveValue('history');
+  await page.waitForTimeout(500);
+  expect(JSON.stringify(await typedSince(t0)), `${SECURE} keys meant for find reached the shell`).toBe('""');
+});
+
+test('[secure] the history view opened under find, then wheeled back down: find comes back with its query and the keys, and nothing typed reaches the shell', async ({ page }) => {
+  const f = await terminal(page);
+  await page.keyboard.type('alt\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  await page.keyboard.press('Control+Shift+F');
+  await expect(bar(f)).toBeVisible();
+  const t0 = Date.now();
+  await page.keyboard.type('hist');
+  const s = await f.locator('.xterm-screen').boundingBox();
+  if (s === null) throw new Error('no screen');
+  await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+  await page.mouse.wheel(0, -120);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  await expect(bar(f), `${SECURE} find stayed up over the history view`).toBeHidden();
+  // Back down past the bottom: live again, and find with it.
+  await f.evaluate(() => {
+    const hv = document.querySelector('.lem-history') as HTMLElement;
+    hv.scrollTop = 0;
+  });
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 120);
+  await expect(f.locator('.lem-history')).toBeHidden();
+  await expect(bar(f), 'find came back as the view closed').toBeVisible();
+  await expect(field(f)).toHaveValue('hist');
+  expect(await focusIs(f), "the keys are find's again").toBe("find");
+  await page.keyboard.type('X');
+  await page.keyboard.press('Enter');
+  await expect(field(f)).toHaveValue('X');
+  await page.waitForTimeout(500);
+  expect(JSON.stringify(await typedSince(t0)), `${SECURE} keys meant for find reached the shell`).toBe('""');
+});
+
 test('[secure] find\'s field keeps its copy (the field\'s own text, not the terminal\'s selection), and a reconnect leaves the focus in it', async ({ page }) => {
   await page.context().addInitScript(() => {
     const w = window as unknown as { __copies: string[] };

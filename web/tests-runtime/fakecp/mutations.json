@@ -878,15 +878,15 @@
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n        closeHistory();\n",
+        "find": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n        closeHistory(false);\n",
         "replace": "        const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);\n"
       },
       {
-        "find": "        data = keybar.typed(data);\n        closeHistory();\n",
+        "find": "        data = keybar.typed(data);\n        closeHistory(false);\n",
         "replace": "        data = keybar.typed(data);\n"
       },
       {
-        "find": "        if (swallowed(data)) return;\n        closeHistory();\n",
+        "find": "        if (swallowed(data)) return;\n        closeHistory(false);\n",
         "replace": "        if (swallowed(data)) return;\n"
       }
     ]
@@ -1735,8 +1735,8 @@
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "        findShut(false);\n        histClicked = false;\n",
-        "replace": "        histClicked = false;\n"
+        "find": "            if (!findBar.hidden) {\n                hist.find = true;\n                findShut(false);\n            }\n",
+        "replace": ""
       },
       {
         "find": "        if (findBar.contains(e.target)) return;\n        if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;\n",

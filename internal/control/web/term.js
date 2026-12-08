@@ -305,9 +305,12 @@
  * screen alone, and the bar says so; the pane's history is tmux's, in the
  * history view (History, above), which find does not search. The two are
  * never up together: opening find closes the history view (which would
- * hide the matches), and opening the history view (a wheel, a drag) closes
- * find; the keys then go nowhere until the view or the grid is clicked, so
- * what was being typed into find never reaches the shell. Find's field
+ * hide the matches), and the history view opening (a wheel, a drag) closes
+ * find, once the view is really there: asked for and refused (a full-screen
+ * program, no answer), find stays as it was. While the view is up the keys
+ * go nowhere until the view or the grid is clicked, so what was being typed
+ * into find never reaches the shell; when the view closes (back down, Live)
+ * find comes back, its query and the focus in its field. Find's field
  * keeps its keys, its paste and its copy; while it has the focus the key
  * bar's keys do nothing. The key goes to no program (Ctrl+F stays ^F).
  *
@@ -446,6 +449,14 @@ export function linkAction(e, { mac, touch, view }) {
 /** The pointer's hint for a link: its target, and with a mouse the click that opens it. */
 export function linkTitle(href, { mac, touch }) {
     return touch ? href : `${href}\n${mac ? 'Cmd' : 'Ctrl'}+click to open`;
+}
+
+/**
+ * The touch selection bar's buttons over a selection: Copy, and Find only
+ * where there is find (the search addon loaded: optionalAddon).
+ */
+export function selectionButtons({ find }) {
+    return { copy: true, find };
 }
 
 /**
@@ -2028,14 +2039,14 @@ function main() {
         if (swallowed(data)) return;
         // The bar's armed ctrl or alt on the next character typed.
         data = keybar.typed(data);
-        closeHistory();
+        closeHistory(false);
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
     });
     term.onBinary((data) => {
         if (viewMode) return;
         if (swallowed(data)) return;
-        closeHistory();
+        closeHistory(false);
         live();
         send(TAG_STDIN, Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
     });
@@ -2226,7 +2237,7 @@ function main() {
         // The history view would cover the matches: back to live first.
         // (Opening the history view closes find: the two are never up
         // together.)
-        closeHistory();
+        closeHistory(false);
         findBar.hidden = false;
         findHint.hidden = term.buffer.active.type !== 'alternate';
         if (text !== '') findInput.value = text;
@@ -2590,8 +2601,9 @@ function main() {
         };
         place(handles[0], r.left + s[0] * cw, s[1]);
         place(handles[1], r.left + (e[0] + 1) * cw, e[1]);
-        copyButton.hidden = false;
-        findSelButton.hidden = false;
+        const shown = selectionButtons({ find: searcher !== null });
+        copyButton.hidden = !shown.copy;
+        findSelButton.hidden = !shown.find;
         barOn = withBar;
         bar.hidden = !withBar || (handles[0].hidden && handles[1].hidden);
         if (bar.hidden) return;
@@ -2678,7 +2690,7 @@ function main() {
     const pasteText = (text) => {
         if (viewMode) return;
         if (swallowing() || (hist?.state === 'open' && stale())) {
-            closeHistory();
+            closeHistory(false);
             return;
         }
         term.paste(cleanPaste(text));
@@ -2891,10 +2903,8 @@ function main() {
     hv.addEventListener('pointerdown', () => { histClicked = true; });
     const openHistory = (pending) => {
         if (menuOpen()) closeMenu();
-        // Find and the history view are never up together (findOpen).
-        findShut(false);
         histClicked = false;
-        const h = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false, newer: false };
+        const h = { state: 'opening', snap: 0, total: 0, from: 0, asked: true, pending, over: 0, cut: false, gone: false, newer: false, find: false };
         hist = h;
         histOpens++;
         histSend(HISTORY.open, 0, 0, Math.min(HISTORY.maxPage, Math.max(100, 3 * term.rows)));
@@ -2905,9 +2915,14 @@ function main() {
             if (hist === h && h.state === 'opening') historyFallback();
         }, HISTORY.openWait);
     };
-    function closeHistory() {
+    // findBack: find, if the view closed it as it opened, comes back (the
+    // view went: back down, Live, output at its bottom, the stream gone);
+    // false when the user goes on to the shell (a key, a paste, typing),
+    // whose input it would take. True if find came back.
+    function closeHistory(findBack = true) {
         histClicked = false;
-        if (hist === null) return;
+        if (hist === null) return false;
+        const back = findBack && hist.find === true;
         if (hist.snap !== 0) histSend(HISTORY.close, hist.snap, 0, 0);
         hist = null;
         clearTimeout(histWait);
@@ -2918,6 +2933,10 @@ function main() {
         liveButton.classList.remove('lem-new');
         liveButton.removeAttribute('aria-label');
         hvLines.replaceChildren(hvEdge);
+        // Find, closed as the view opened: back, its query and the focus in
+        // its field.
+        if (back) findOpen();
+        return back;
     }
     // No history to show (a full-screen program, or none now): the travel so
     // far, and the drag's rest, go as before (tag 5).
@@ -2945,6 +2964,13 @@ function main() {
                 return;
             }
             Object.assign(hist, { state: 'open', snap: a.snap, total: a.total, from: a.count, cut: (a.flags & HISTORY.cut) !== 0 });
+            // Find and the history view are never up together (findOpen):
+            // find goes now the view is here (not when it is asked for:
+            // refused, find stays), and comes back as the view closes.
+            if (!findBar.hidden) {
+                hist.find = true;
+                findShut(false);
+            }
             hvLines.replaceChildren(hvEdge, renderLines(a.text));
             layoutHistory();
             hv.hidden = false;
@@ -3080,8 +3106,7 @@ function main() {
     }, { capture: true, passive: false });
     liveButton.addEventListener('mousedown', (e) => e.preventDefault());
     liveButton.addEventListener('click', () => {
-        closeHistory();
-        if (!coarse()) term.focus();
+        if (!closeHistory() && !coarse()) term.focus();
     });
     // The view's selection, when there is one: what a copy copies while it
     // is open (native selection: mouse, keyboard, a long press).
@@ -3114,14 +3139,14 @@ function main() {
         if (hist.state === 'open' && stale()) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            closeHistory();
+            closeHistory(false);
             term.focus();
             swallowUntil = performance.now() + 1000;
             return;
         }
         if (!mine) return;
         const bytes = viewKeyBytes(e, term.modes.applicationCursorKeysMode, mac);
-        closeHistory();
+        closeHistory(false);
         term.focus();
         if (bytes === null) return;
         e.preventDefault();
@@ -3155,7 +3180,7 @@ function main() {
         if (swallowing() || (hist?.state === 'open' && stale())) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            closeHistory();
+            closeHistory(false);
             term.focus();
             return;
         }
@@ -3164,7 +3189,7 @@ function main() {
         if (!hv.contains(e.target) && !histClicked) return;
         e.preventDefault();
         const text = e.clipboardData?.getData('text/plain');
-        closeHistory();
+        closeHistory(false);
         term.focus();
         if (typeof text === 'string') term.paste(cleanPaste(text));
     }, true);
@@ -3176,7 +3201,7 @@ function main() {
     function swallowed(data) {
         if (data.charCodeAt(0) === 0x1b) return false;
         if (!swallowing() && !(hist?.state === 'open' && stale())) return false;
-        closeHistory();
+        closeHistory(false);
         return true;
     }
     term.onResize(() => {

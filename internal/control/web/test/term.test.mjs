@@ -28,7 +28,7 @@ import {
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
-    BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon,
+    BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -715,4 +715,8 @@ test('an optional addon: its script missing, or the addon failing, leaves the te
     const failing = { loadAddon: () => { throw new Error('activate failed'); } };
     assert.equal(optionalAddon(failing, () => addon), null);
     assert.equal(loaded.length, 1);
+    // Without the search addon the selection bar has no Find (nothing to
+    // open), only Copy.
+    assert.deepEqual(selectionButtons({ find: true }), { copy: true, find: true });
+    assert.deepEqual(selectionButtons({ find: false }), { copy: true, find: false });
 });

@@ -142,6 +142,11 @@ export const KEYS = Object.freeze([
     { id: 'find', label: 'find', aria: 'Find', kind: 'action', group: true },
 ]);
 
+/** The bar's keys: KEYS, without find where there is none (mountKeyBar). */
+export function barKeys({ find }) {
+    return find ? KEYS : KEYS.filter((k) => k.kind !== 'action');
+}
+
 /**
  * The keys the system keyboard sends as keys that an armed modifier
  * applies to (key()): Backspace, Tab, Enter, Escape, and a hardware
@@ -319,8 +324,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
     const row = doc.createElement('div');
     row.className = 'lem-keys';
     const buttons = new Map();
-    for (const k of KEYS) {
-        if (k.kind === 'action' && !find) continue;
+    for (const k of barKeys({ find })) {
         const b = doc.createElement('button');
         b.type = 'button';
         b.tabIndex = -1;
