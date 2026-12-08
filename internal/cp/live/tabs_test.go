@@ -1327,6 +1327,73 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 	}
 }
 
+// OT-24 (§7.3): the owner's own tab gets the active shares of its one
+// resource (what Stop sharing names, tied to presence by grantee_id), as
+// the Workspace's owner view lists them; a guest's tab gets none, and no
+// tab another resource's. tab.me names the owner in both, as the
+// Workspace's guest view knows it.
+func TestTabOwnerSharesAndMark(t *testing.T) {
+	w := tabWorld(t)
+	s1 := w.give(w.bob, trm, "terminal.viewer")
+	s2 := w.give(w.bob, trm2, "terminal.typist")
+	w.attached = []wire.Attachment{{Resource: trm, Sub: w.bobID, Mode: "view"}, {Resource: trm, Sub: w.aliceID, Mode: "control"}}
+	w.snap(item(s1), item(s2))
+	list := cptest.Body[wire.ShareListResponse](t, w.alice.Do(http.MethodGet, "/v1/shares", nil), "share.list.response")
+	var shown wire.ShareView
+	for _, x := range list.Shares {
+		if x.ID == s1.ID {
+			shown = x
+		}
+	}
+	owner := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	pr := cptest.Body[wire.PresenceResponse](t, owner.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
+	if len(pr.Shares) != 1 {
+		t.Fatalf("SECURE: OT-24: the owner's tab's shares %+v (want %s only)", pr.Shares, s1.ID)
+	}
+	if x := pr.Shares[0]; x.ID != s1.ID || x.GranteeID != w.bobID || x.GranteeName != shown.GranteeName ||
+		x.GranteeName == "" || x.Role != "terminal.viewer" || x.State != "active" {
+		t.Fatalf("the owner's tab's share %+v (the Workspace shows %+v)", x, shown)
+	}
+	tied := false
+	for _, e := range pr.AttachedBy {
+		tied = tied || e.UserID == pr.Shares[0].GranteeID
+	}
+	if !tied {
+		t.Fatalf("no presence entry ties to the share: %+v", pr.AttachedBy)
+	}
+	om := cptest.Body[wire.TabMeResponse](t, owner.do(http.MethodGet, "/__lem/tab/me", nil, nil), "tab.me.response")
+	if om.OwnerID != w.aliceID || om.UserID != w.aliceID {
+		t.Fatalf("the owner's tab.me owner %q user %q", om.OwnerID, om.UserID)
+	}
+
+	guest := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm, s1.ID, ""))
+	gr := guest.do(http.MethodGet, "/__lem/tab/presence", nil, nil)
+	if strings.Contains(string(gr.Body), `"shares"`) {
+		t.Fatalf("SECURE: OT-24: a guest's tab got a share list: %s", gr.Body)
+	}
+	gp := cptest.Body[wire.PresenceResponse](t, gr, "presence.response")
+	gm := cptest.Body[wire.TabMeResponse](t, guest.do(http.MethodGet, "/__lem/tab/me", nil, nil), "tab.me.response")
+	if gm.OwnerID != w.aliceID || gm.UserID != w.bobID {
+		t.Fatalf("SECURE: the guest's tab.me owner %q user %q (want owner %s)", gm.OwnerID, gm.UserID, w.aliceID)
+	}
+	marked := 0
+	for _, e := range gp.AttachedBy {
+		if e.UserID == gm.OwnerID {
+			marked++
+		}
+	}
+	if marked != 1 {
+		t.Fatalf("the guest's panel marks %d entries as the owner: %+v", marked, gp.AttachedBy)
+	}
+
+	// Another resource's tab of the owner lists that resource's share only.
+	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
+	op := cptest.Body[wire.PresenceResponse](t, other.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
+	if len(op.Shares) != 1 || op.Shares[0].ID != s2.ID || op.Shares[0].Role != "terminal.typist" {
+		t.Fatalf("SECURE: OT-24: another resource's tab's shares %+v", op.Shares)
+	}
+}
+
 // ---- the resolution API -----------------------------------------------------
 
 // §4.2 step 4: GET /v1/tabs/resolve/{label} names a resource of the

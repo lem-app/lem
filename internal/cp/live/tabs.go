@@ -1162,8 +1162,8 @@ func (h *Hub) tabMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vs := h.views(r.Context())
-	out := wire.TabMeResponse{UserID: st.UserID, MachineID: st.MachineID, Resource: st.ResourceID, Kind: "terminal",
-		Copy: st.Copy, ShareID: st.ShareID}
+	out := wire.TabMeResponse{UserID: st.UserID, OwnerID: st.UserID, MachineID: st.MachineID, Resource: st.ResourceID,
+		Kind: "terminal", Copy: st.Copy, ShareID: st.ShareID}
 	if appID(st.ResourceID) {
 		out.Kind = "app"
 	}
@@ -1190,6 +1190,7 @@ func (h *Hub) tabMe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.Role = string(s.Role)
+		out.OwnerID = s.OwnerUserID
 		out.OwnerName, _, _, _ = vs.person(s.OwnerUserID)
 		if s.ResourceKind == store.KindApp && s.Held == store.HeldListenerChanged {
 			out.Held = wire.HeldListenerChanged
@@ -1201,8 +1202,9 @@ func (h *Hub) tabMe(w http.ResponseWriter, r *http.Request) {
 
 // tabPresence is GET /__lem/tab/presence: presence.response for the tab
 // session's one resource, filtered here (ADR-0014 §7.3): the owner's rows
-// of the machine's presence for this resource only; a guest's as GET
-// /v1/shared/{share_id}/presence.
+// of the machine's presence for this resource only, with the resource's
+// active shares (what the owner's Stop sharing names); a guest's as GET
+// /v1/shared/{share_id}/presence, and never a share.
 func (h *Hub) tabPresence(w http.ResponseWriter, r *http.Request) {
 	st, ok := h.tabByToken(w, r)
 	if !ok {
@@ -1222,7 +1224,35 @@ func (h *Hub) tabPresence(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
+	if st.ShareID == "" {
+		if out.Shares, err = h.tabShares(r.Context(), st); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	}
 	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
+}
+
+// tabShares is the owner's tab's list of the active shares of its one
+// resource, as the Workspace's owner view filters the sharing list:
+// state active, this machine, this resource, the owner's own.
+func (h *Hub) tabShares(ctx context.Context, st store.TabState) ([]wire.TabShare, error) {
+	active, err := h.db.ActiveSharesForMachine(ctx, st.MachineID)
+	if err != nil {
+		return nil, err
+	}
+	vs := h.views(ctx)
+	var out []wire.TabShare
+	for _, s := range active {
+		if s.ResourceID != st.ResourceID || s.OwnerUserID != st.UserID || s.State != store.ShareActive ||
+			s.GranteeUserID == "" {
+			continue
+		}
+		x := wire.TabShare{ID: s.ID, GranteeID: s.GranteeUserID, Role: string(s.Role), State: string(s.State)}
+		x.GranteeName, _, _, _ = vs.person(s.GranteeUserID)
+		out = append(out, x)
+	}
+	return out, nil
 }
 
 // tabPower is what every route that creates access requires after its
