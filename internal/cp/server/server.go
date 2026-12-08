@@ -168,7 +168,10 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		providers = append(providers, serve.Provider{Slug: iss.Slug, Name: iss.DisplayName})
 	}
 	srv, err := serve.New(serve.Options{PublicOrigin: cfg.PublicOrigin, Suffix: cfg.OriginSuffix, Port: cfg.OriginPort,
-		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir, Providers: providers})
+		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir, Providers: providers,
+		// The runtime's switch is the CP's one switch (ADR-0014 §11): off
+		// unless turned on and the frames are cross-site with D.
+		OwnTab: cfg.OwnTabs()})
 	if err != nil {
 		db.Close()
 		return nil, err

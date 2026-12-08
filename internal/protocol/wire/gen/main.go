@@ -892,6 +892,8 @@ func examples() map[string][]example {
 			ex("app", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}}),
 			ex("app-path", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/d/abc/grafana?orgId=1&from=now-6h"}),
 			ex("app-path-encoded", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/%E2%9C%93/__bb/..x/.y/_z/__lex?a=/../__bb"}),
+			ex("app-path-root-query", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/?q=/__bb/x"}),
+			ex("app-path-dots-in-name", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/.well-known/x/...a/b..?x=../y"}),
 		},
 		"frame/prepare": {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
 		"frame/offer": {ex("ok", wire.FrameOffer{FrameEnvelope: fenv(), CID: cid, SDP: sdp, ICEServers: ice, Transport: "relay"}),

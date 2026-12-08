@@ -465,6 +465,19 @@ Reason: a guest of a shared app must never take the owner's whole app or engine 
 
 No other imported file changes.
 
+### `Own tabs: runtime frame admission (off by default)`
+
+Reason: ADR-0014 §3.2. Where the control plane's own-tab switch is on, an app's tab shell,
+`https://t<own core>.<suffix>[:port]`, frames the app's connection frame, so the documents the
+label worker builds must let it be their ancestor too, besides the dashboard. Off (the default),
+they are byte for byte as before.
+
+| Files | Change |
+|---|---|
+| `internal/control/web/label-sw.js` | New constants after `CP_ORIGIN`: `OWN_TAB` and `ORIGIN_SUFFIX` (placeholders the control plane splices, `__LEM_OWN_TAB__` and `__LEM_ORIGIN_SUFFIX__`), `TAB_ORIGIN` (the worker's own host with its `a` swapped for `t`, only for an `a<core>` host under the suffix on https with `OWN_TAB` exactly `on`; else null) and `FRAME_ANCESTORS` (`frame-ancestors 'self' <dashboard>`, plus `TAB_ORIGIN` when set). `reframe` returns `[FRAME_ANCESTORS]` and `newTabPage`'s CSP is `default-src 'none'; ${FRAME_ANCESTORS}`, where both had the same text with the dashboard alone; one comment line in `reframe`'s doc. Tests: `label-sw.test.mjs` (own tabs off and on), `web/tests-runtime` OT-21b and OT-21d, mutations `sw-tab-ancestor-own` and `sw-tab-switch`. |
+
+No other imported file changes.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

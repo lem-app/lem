@@ -75,10 +75,25 @@ export async function originHost(ids, suffix) {
     return `${prefixFor(ids.resourceId)}${await originCore(ids)}.${suffix}`;
 }
 
+const LABEL_KINDS = new Set(['a', 'r', 't']);
+const CORE_RE = new RegExp(`^[a-z2-7]{${CORE_LENGTH}}$`);
+
+/**
+ * Every label origin is built here: kind ‖ core ‖ "." ‖ suffix, on https,
+ * with the configured port if there is one. kind is a (an app), r (a
+ * terminal) or t (an app's or terminal's own tab shell, ADR-0014 §3.2);
+ * anything else, or a core that is not 20 base32 characters, throws
+ * ProtocolError.
+ */
+export function labelOrigin(kind, core, suffix, port) {
+    if (!LABEL_KINDS.has(kind)) throw new ProtocolError('label kind: not a, r or t');
+    if (typeof core !== 'string' || !CORE_RE.test(core)) throw new ProtocolError('label core: not 20 base32 characters');
+    return `https://${kind}${core}.${suffix}${port ? `:${port}` : ''}`;
+}
+
 /** The resource's origin, with the configured port if there is one. */
 export async function resourceOrigin(ids, suffix, port) {
-    const host = await originHost(ids, suffix);
-    return `https://${host}${port ? `:${port}` : ''}`;
+    return labelOrigin(prefixFor(ids.resourceId), await originCore(ids), suffix, port);
 }
 
 const escapeRE = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -92,4 +107,28 @@ export function isOriginHost(host, suffix) {
     if (typeof host !== 'string' || typeof suffix !== 'string' || suffix === '') return false;
     const name = host.toLowerCase().replace(/:[0-9]+$/, '');
     return new RegExp(`^[ar][a-z2-7]{${CORE_LENGTH}}\\.${escapeRE(suffix.toLowerCase())}$`).test(name);
+}
+
+/**
+ * ADR-0014 §3.2: the tab shell's origin for the resource frame at loc,
+ * https://t<own core>.<suffix>[:port]: its own host with the prefix swapped
+ * to t, computed from that host, never from a message. null unless loc is an
+ * a or r label host under suffix, on https, at the configured port. A t host
+ * serves only Lem's shell, so it is never a frame origin itself: the label
+ * grammar here stays [ar].
+ */
+export function tabOrigin(loc, suffix, port) {
+    const host = typeof loc?.hostname === 'string' ? loc.hostname.toLowerCase() : '';
+    if (!isOriginHost(host, suffix) || loc.protocol !== 'https:' || loc.port !== port) return null;
+    return labelOrigin('t', host.slice(1, 1 + CORE_LENGTH), suffix.toLowerCase(), port);
+}
+
+/**
+ * The origins a resource frame at loc admits as its parent (ADR-0014 §3.2):
+ * the dashboard's, and, only where own tabs are on (config.ownTab "on", the
+ * control plane's deployment switch), its own tab shell's. Each is exact.
+ */
+export function frameParents(loc, { cpOrigin, suffix, port, ownTab }) {
+    const tab = ownTab === 'on' ? tabOrigin(loc, suffix, port) : null;
+    return tab === null ? [cpOrigin] : [cpOrigin, tab];
 }

@@ -263,7 +263,7 @@
     "target": "runtime:lem-frame.js",
     "edits": [
       {
-        "find": "t = acceptFrameEvent(event, { source: this.win.parent, origin: this.config.cpOrigin });",
+        "find": "t = acceptFrameEvent(event, { source: this.win.parent, origin });",
         "replace": "t = acceptFrameEvent(event, { source: event.source, origin: event.origin });"
       }
     ]
@@ -388,7 +388,7 @@
     "target": "runtime:clear.js",
     "edits": [
       {
-        "find": "t = acceptFrameEvent(event, { source: window.parent, origin: CP_ORIGIN });",
+        "find": "t = acceptFrameEvent(event, { source: window.parent, origin });",
         "replace": "t = acceptFrameEvent(event, { source: event.source, origin: event.origin });"
       }
     ]
@@ -544,8 +544,8 @@
     "target": "runtime:clear.js",
     "edits": [
       {
-        "find": "window.parent.postMessage({ v: 1, t: ok ? 'cleared' : 'clear_failed' }, CP_ORIGIN);",
-        "replace": "window.parent.postMessage({ v: 1, t: 'cleared' }, CP_ORIGIN);"
+        "find": "window.parent.postMessage({ v: 1, t: ok ? 'cleared' : 'clear_failed' }, origin);",
+        "replace": "window.parent.postMessage({ v: 1, t: 'cleared' }, origin);"
       }
     ]
   },
@@ -1138,6 +1138,175 @@
       {
         "find": "if (viewMode) offerLink(href);",
         "replace": "if (false) offerLink(href);"
+      }
+    ]
+  },
+  "tab-switch": {
+    "control": "ADR-0014 §3.2: with own tabs off, a frame admits the dashboard alone",
+    "spec": "OT-20b",
+    "target": "runtime:lem-label.js",
+    "edits": [
+      {
+        "find": "const tab = ownTab === 'on' ? tabOrigin(loc, suffix, port) : null;",
+        "replace": "const tab = tabOrigin(loc, suffix, port);"
+      }
+    ]
+  },
+  "tab-own-core": {
+    "control": "ADR-0014 §3.2: the tab shell a frame admits is t<its own core>, not another core's, another kind's or another site's",
+    "spec": "OT-20c",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "const origin = this.parentOrigin ?? (this.parents.includes(event.origin) ? event.origin : this.config.cpOrigin);",
+        "replace": "const origin = this.parentOrigin ?? event.origin;"
+      }
+    ]
+  },
+  "tab-ready-target": {
+    "control": "ADR-0014 §3.2: ready goes to each admitted parent origin exactly, never '*'",
+    "spec": "OT-20c",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, o);",
+        "replace": "for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, '*');"
+      }
+    ]
+  },
+  "tab-frame-ancestors": {
+    "control": "ADR-0014 §3.2: with own tabs on, start, term and clear add exactly t<own core> to frame-ancestors (serve.go frameAncestors)",
+    "spec": "OT-21a",
+    "target": "csp:tab",
+    "edits": [
+      {
+        "find": "https://t{core}",
+        "replace": "https://*.u.lem.test"
+      }
+    ]
+  },
+  "sw-tab-ancestor-own": {
+    "control": "ADR-0014 §3.2: the documents the worker builds add exactly t<own core> to frame-ancestors",
+    "spec": "OT-21b",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "return `https://t${self.location.host.toLowerCase().slice(1)}`;",
+        "replace": "return 'https://*.u.lem.test';"
+      }
+    ]
+  },
+  "sw-tab-switch": {
+    "control": "ADR-0014 §3.2: with own tabs off, the documents the worker builds name the dashboard alone",
+    "spec": "OT-21d",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (OWN_TAB !== 'on' || self.location.protocol !== 'https:') return null;",
+        "replace": "if (self.location.protocol !== 'https:') return null;"
+      }
+    ]
+  },
+  "clear-reply-origin": {
+    "control": "ADR-0014 §3.2: the clear page takes a clear only from an admitted parent, and answers only the origin it came from",
+    "spec": "OT-21c",
+    "target": "runtime:clear.js",
+    "edits": [
+      {
+        "find": "const origin = PARENTS.includes(event.origin) ? event.origin : CP_ORIGIN;",
+        "replace": "const origin = event.origin;"
+      }
+    ]
+  },
+  "app-path-pattern": {
+    "control": "ADR-0014 §3.2: init.path holds to the frame contract's pattern at the gate (no fragment, backslash, //, dot segment or reserved prefix, plain or percent-encoded)",
+    "spec": "OT-12a",
+    "target": "runtime:lem-wire.js",
+    "edits": [
+      {
+        "find": "if (spec.pattern && !re(spec.pattern).test(v)) fail(path, `does not match ${spec.pattern}`);",
+        "replace": ""
+      }
+    ]
+  },
+  "app-path-only-tab": {
+    "control": "ADR-0014 §3.2: init.path is taken only from the tab shell, never from the dashboard",
+    "spec": "OT-12b",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "if (t === 'init' && msg.path !== undefined && !(this.parents.length > 1 && origin === this.parents[1])) return null;",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-toplevel-network": {
+    "control": "ADR-0003 §6.1 / O-08 with own tabs on: top-level document navigations go to the network",
+    "spec": "OT-08",
+    "target": "runtime:label-sw.js",
+    "edits": [
+      {
+        "find": "if (req.mode === 'navigate' && req.destination === 'document') return;",
+        "replace": ""
+      },
+      {
+        "find": "if (req.mode === 'navigate' && FRAME_DESTINATIONS.has(req.destination)) {",
+        "replace": "if (req.mode === 'navigate' && (FRAME_DESTINATIONS.has(req.destination) || req.destination === 'document')) {"
+      }
+    ]
+  },
+  "tab-term-url-input": {
+    "control": "ADR-0014 §9: nothing in a terminal's URL becomes input (planted: the URL typed once the stream opens)",
+    "spec": "OT-09a",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "                    stream.opened = true;\n",
+        "replace": "                    stream.opened = true;\n                    send(TAG_STDIN, new TextEncoder().encode(decodeURIComponent(location.search.slice(1) + location.hash.slice(1))));\n"
+      }
+    ]
+  },
+  "tab-copy-raise": {
+    "control": "ADR-0014 §9: from the tab shell, copy only lowers, or raises as the answer to the frame's own copy_ask",
+    "spec": "OT-09b",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "const allow = !off && m.allow === true && (held.allow === true || asked === true);",
+        "replace": "const allow = !off && m.allow === true;"
+      }
+    ]
+  },
+  "tab-copy-query": {
+    "control": "ADR-0014 §9 / ADR-0003 §7: under the tab shell, an OSC 52 query is never answered",
+    "spec": "OT-09b",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (r.kind === 'query' || r.kind === 'invalid') return true;",
+        "replace": "        if (r.kind === 'query') { navigator.clipboard.readText().then((t) => term.input('\\x1b]52;c;' + btoa(t) + '\\x07'), () => term.input('\\x1b]52;c;\\x07')); return true; }\n        if (r.kind === 'invalid') return true;"
+      }
+    ]
+  },
+  "tab-copy-ask-window": {
+    "control": "ADR-0014 §9: from the tab shell, a raise answers the frame's copy_ask only within PROGRAM_COPY.offerFor of it",
+    "spec": "OT-09c",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return askAt !== null && now >= askAt && now - askAt <= PROGRAM_COPY.offerFor;",
+        "replace": "return askAt !== null;"
+      }
+    ]
+  },
+  "tab-copy-off-lift": {
+    "control": "ADR-0014 §9: Off is never lifted from a tab, not even as the answer to the frame's own copy_ask",
+    "spec": "OT-09d",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "const off = held.off === true || m.off === true;",
+        "replace": "const off = m.off === true;"
       }
     ]
   }

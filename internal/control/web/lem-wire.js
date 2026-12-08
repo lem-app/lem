@@ -205,6 +205,40 @@ function forbiddenText(cp) {
         (cp >= 0xfdd0 && cp <= 0xfdef) || (cp & 0xfffe) === 0xfffe;
 }
 
+// init.path's rule (ADR-0014 §3.2, §6) is the frame contract's own: the app
+// variant's pattern and length, which Go's validator holds to as well.
+const APP_PATH = FRAME_CONTRACT.channels.frame.messages.init.variants
+    .find((x) => x.fields.kind.const === 'app').fields.path;
+
+/**
+ * Why s is not an app path (init.path, the frame contract's pattern), or
+ * null.
+ */
+export function appPathError(s) {
+    if (typeof s !== 'string') return 'app path: not a string';
+    if (s.length > APP_PATH.max_len) return `app path: over ${APP_PATH.max_len} bytes`;
+    if (!re(APP_PATH.pattern).test(s)) return 'app path: does not match the contract';
+    return null;
+}
+
+/**
+ * The content frame's first document (ADR-0014 §3.2, §6): init's path, which
+ * only the tab shell sends (lem-frame.js) and the contract's pattern already
+ * held (appPathError), checked once more as a browser will resolve it against origin
+ * (the frame's own): that origin, no fragment, exactly the path and query
+ * given (a path the URL parser rewrites, as an empty query or a character it
+ * encodes, is not opened), none of Lem's. Anything else, and no path at all,
+ * is the front page, '/'.
+ */
+export function appFirstPath(path, origin) {
+    if (path === undefined || appPathError(path) !== null) return '/';
+    let u;
+    try { u = new URL(path, origin); } catch { return '/'; }
+    if (u.origin !== origin || u.hash !== '' || u.pathname + u.search !== path) return '/';
+    if (/^\/(__bb|__bitbang__|__lem)/i.test(u.pathname)) return '/';
+    return path;
+}
+
 function checkFormat(format, s, path) {
     const guard = (fn) => {
         try {

@@ -41,7 +41,7 @@ class UnrefChannel extends MessageChannel {
 }
 after(() => { for (const c of channels) { c.port1.close(); c.port2.close(); } });
 
-function load({ scope = `${ORIGIN}/` } = {}) {
+function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN } = {}) {
     const listeners = {};
     const store = new Map();
     const key = (k) => (typeof k === 'string' ? k : k.url);
@@ -58,7 +58,7 @@ function load({ scope = `${ORIGIN}/` } = {}) {
     const calls = { unregister: 0, claim: 0 };
     const self = {
         addEventListener: (t, fn) => { listeners[t] = fn; },
-        location: new URL(`${ORIGIN}/__bitbang__/label-sw.js`),
+        location: new URL(`${origin}/__bitbang__/label-sw.js`),
         registration: { scope, unregister: async () => { calls.unregister++; return true; } },
         clients: {
             get: async (id) => windows.find((w) => w.id === id),
@@ -74,7 +74,7 @@ function load({ scope = `${ORIGIN}/` } = {}) {
         fetch: async () => new Response('from the network'),
     });
     vm.runInContext('const UPLOAD_CREDIT = 1 << 20;', ctx);
-    vm.runInContext(SRC, ctx);
+    vm.runInContext(ownTab === null ? SRC : SRC.replaceAll('__LEM_OWN_TAB__', ownTab).replaceAll('__LEM_ORIGIN_SUFFIX__', 'u.lem.test'), ctx);
     return { listeners, windows, calls, store, get: (expr) => vm.runInContext(expr, ctx) };
 }
 
@@ -257,4 +257,33 @@ test('a streamed body handed over as one large chunk goes out in credit-sized pi
     for (const p of pieces) { got.set(p, off); off += p.byteLength; }
     assert.equal(off, size);
     assert.deepEqual(got, body);
+});
+
+// ADR-0014 §3.2: the documents the worker builds (app documents, through
+// reframe, and the "open in a new tab" page) name the tab shell, its own
+// t<core>, as one more ancestor where own tabs are on; off, as before.
+const TAB = 'https://tsm3vct53mexzblbhcgon.u.lem.test';
+const builtCsp = (w) => [
+    w.get(`reframe({ 'Content-Security-Policy': "frame-ancestors 'none'; script-src 'self'" }, null)[0]`),
+    w.get(`newTabPage('https://evil.test/').headers.get('Content-Security-Policy')`),
+];
+
+test("[secure] own tabs off: the worker's documents name the dashboard alone, as before", () => {
+    for (const w of [load(), load({ ownTab: '' })]) {
+        assert.deepEqual(builtCsp(w), ["frame-ancestors 'self' https://app.lem.test", "default-src 'none'; frame-ancestors 'self' https://app.lem.test"]);
+    }
+});
+
+test("[secure] own tabs on: the worker's documents add exactly t<own core>", () => {
+    assert.deepEqual(builtCsp(load({ ownTab: 'on' })), [`frame-ancestors 'self' https://app.lem.test ${TAB}`,
+        `default-src 'none'; frame-ancestors 'self' https://app.lem.test ${TAB}`]);
+    // With a port, the shell's is the worker's own.
+    assert.equal(load({ ownTab: 'on', origin: `${ORIGIN}:8443` }).get('TAB_ORIGIN'), `${TAB}:8443`);
+    // Only an a host under the suffix has a shell.
+    for (const origin of ['https://rsm3vct53mexzblbhcgon.u.lem.test', 'https://tsm3vct53mexzblbhcgon.u.lem.test',
+        'https://asm3vct53mexzblbhcgon.u.lem.test.evil.test', 'https://asm3vct53mexzblbhcgon.x.lem.test', 'https://evil.test']) {
+        const w = load({ ownTab: 'on', origin });
+        assert.equal(w.get('TAB_ORIGIN'), null, origin);
+        assert.equal(w.get('FRAME_ANCESTORS'), "frame-ancestors 'self' https://app.lem.test", origin);
+    }
 });

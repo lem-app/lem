@@ -142,7 +142,7 @@ No envelope: the endpoint names the body.
 
 ## frame
 
-Dashboard (D) ↔ resource frame postMessage. window.postMessage with an exact targetOrigin; the receiver checks event.source and event.origin, and refuses unexpected ports. Defined by ADR-0003 §5, §9.4. Cap: 80 KiB per message, measured on the JSON text, where CR and LF take two bytes each: an SDP within its 64 KiB cap that is mostly line breaks can exceed the frame cap.
+Dashboard (D) ↔ resource frame postMessage. window.postMessage with an exact targetOrigin; the receiver checks event.source and event.origin, and refuses unexpected ports. A frame's parent is D or, where own tabs are on, its own tab shell: the frame's own label with its prefix swapped to t (t<own core>.<suffix>, on https, at the configured port), computed from its own host (ADR-0014 §3.2), and only the top window: before init the frame posts ready to each admitted origin with that exact targetOrigin; from the accepted init on it takes messages from, and posts only to, the origin init came from (the clear page: the origin its clear came from). Defined by ADR-0003 §5, §9.4; ADR-0014 §3.2. Cap: 80 KiB per message, measured on the JSON text, where CR and LF take two bytes each: an SDP within its 64 KiB cap that is mostly line breaks can exceed the frame cap.
 
 Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 

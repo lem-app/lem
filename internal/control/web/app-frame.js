@@ -15,7 +15,8 @@
 
 /**
  * An app's connection frame: https://a<core>.<suffix>/__bb/start, framed by
- * the dashboard (ADR-0003 §4). It holds this connection's certificate and
+ * the dashboard (ADR-0003 §4) or, where own tabs are on, by its tab shell,
+ * which alone may name the content frame's first path (ADR-0014 §3.2). It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
  * documents (the content frame) in this same origin.
@@ -41,7 +42,8 @@
  */
 
 import { ResourceFrame } from './lem-frame.js';
-import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX } from './lem-config.js';
+import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
+import { appFirstPath } from './lem-wire.js';
 import { ContentFrame, ProxyRequests, SocketBridge, startLabelWorker, waitForController } from './connection.js';
 
 const START_PATH = '/__bb/start';
@@ -84,7 +86,7 @@ function main() {
         kind: 'app',
         win: window,
         rtc: { RTCPeerConnection },
-        config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD },
+        config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD, ownTab: OWN_TAB },
         hooks: {
             async onInit() {
                 requests = new ProxyRequests(frame.swsp, hooks, false);
@@ -123,7 +125,7 @@ function main() {
                 if (content.el) return;
                 // The content frame's first fetch must reach the worker: on
                 // the network, an a-host answers every path with this page.
-                if (await waitForController()) content.create('/');
+                if (await waitForController()) content.create(appFirstPath(frame.init?.path, location.origin));
             },
             onStreamFrame(f) {
                 if (sockets.has(f.streamId)) sockets.onFrame(f);

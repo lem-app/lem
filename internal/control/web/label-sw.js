@@ -46,6 +46,23 @@ importScripts('/__bitbang__/runtime-common.js');
 // anything here, with this one between. Never derived from the first dot.
 const CP_ORIGIN = '__LEM_PUBLIC_ORIGIN__';
 
+// Lem (ADR-0014 §3.2): where the control plane serves resources in their own
+// tab (OWN_TAB "on", spliced as the rest), this app's own tab shell,
+// https://t<own core>.<suffix>[:port], may frame it too: this worker's host
+// with the prefix swapped to t, and only for an a<core> host under the
+// configured suffix. Never from a message; null otherwise.
+const OWN_TAB = '__LEM_OWN_TAB__';
+const ORIGIN_SUFFIX = '__LEM_ORIGIN_SUFFIX__';
+const TAB_ORIGIN = (() => {
+    const host = self.location.hostname.toLowerCase();
+    if (OWN_TAB !== 'on' || self.location.protocol !== 'https:') return null;
+    if (!/^a[a-z2-7]{20}$/.test(host.slice(0, 21)) || host.slice(21) !== '.' + ORIGIN_SUFFIX.toLowerCase()) return null;
+    return `https://t${self.location.host.toLowerCase().slice(1)}`;
+})();
+// The ancestors of every document this worker builds: 'self', the dashboard,
+// and the tab shell where own tabs are on.
+const FRAME_ANCESTORS = `frame-ancestors 'self' ${CP_ORIGIN}${TAB_ORIGIN ? ` ${TAB_ORIGIN}` : ''}`;
+
 self.addEventListener('install', () => self.skipWaiting());
 // §6.5: a worker registered at any scope but the origin's root (an app
 // registering /__bitbang__/label-sw.js at /x/) removes itself.
@@ -790,7 +807,7 @@ function askState(client) {
 // 'self'). Here the page is framed by the connection frame and the
 // dashboard, so they would blank it. They are replaced by this origin's own
 // rule, listing each ancestor (ADR-0003 §9.2): the connection frame ('self')
-// and the dashboard. The rest of the app's CSP stands, so its own XSS
+// and the dashboard (Lem: or the tab shell, ADR-0014: FRAME_ANCESTORS). The rest of the app's CSP stands, so its own XSS
 // defences do (stripping it is a rejected alternative, §13); the shim is
 // admitted into it by admitShim.
 function reframe(headers, admit) {
@@ -807,7 +824,7 @@ function reframe(headers, admit) {
             else delete headers[k];
         }
     }
-    return [`frame-ancestors 'self' ${CP_ORIGIN}`];
+    return [FRAME_ANCESTORS];
 }
 
 // The shim's way into an app's CSP (ADR-0003 §9.2: through the app's nonce,
@@ -892,7 +909,7 @@ function newTabPage(target) {
         status: 200,
         headers: {
             'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': `default-src 'none'; frame-ancestors 'self' ${CP_ORIGIN}`,
+            'Content-Security-Policy': `default-src 'none'; ${FRAME_ANCESTORS}`,
             'Referrer-Policy': 'no-referrer',
             'Origin-Agent-Cluster': '?1',
         },

@@ -266,7 +266,7 @@
  */
 
 import { ResourceFrame } from './lem-frame.js';
-import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX } from './lem-config.js';
+import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 
@@ -423,6 +423,33 @@ export function synCopy(payload) {
  * only way to turn it on).
  */
 export const WATCH_WHEN_ASKING = true;
+
+/**
+ * ADR-0014 §9: what a copy message from the tab shell leaves this frame
+ * with. A tab's program-copy mode comes from the dashboard's own chrome
+ * through the control plane (init); afterwards the shell only lowers it (a
+ * downgrade the control plane pushed, or Off for this tab), and raises it to
+ * allowed only as the answer to this frame's own question (copy_ask, the
+ * bar's armed Allow under Ask first). Off is never lifted from a tab: a raise
+ * reaches tabs opened after it. held: { allow, off } now; asked: this frame
+ * asked, no copy message came since, and the question is still open
+ * (askAnswered). Messages from D are taken as they are.
+ */
+export function tabCopy(held, m, asked) {
+    const off = held.off === true || m.off === true;
+    const allow = !off && m.allow === true && (held.allow === true || asked === true);
+    return { allow, off };
+}
+
+/**
+ * Whether a copy message at now can be the answer to this frame's question
+ * asked at askAt (null: none open): only within PROGRAM_COPY.offerFor of
+ * it, the time a write it held is kept. Later, a raise from the tab shell
+ * is no answer, so it does not raise (ADR-0014 §9).
+ */
+export function askAnswered(askAt, now) {
+    return askAt !== null && now >= askAt && now - askAt <= PROGRAM_COPY.offerFor;
+}
 
 /**
  * The terminal SYN's copy member: {copy:false} when this frame takes no
@@ -1325,6 +1352,10 @@ function main() {
     // Allow never writes a text other than the one that asked.
     let copyPending = null;
     let lastAsk = -Infinity;
+    // When this frame asked (copy_ask), while no copy message came since:
+    // under a tab shell, only within PROGRAM_COPY.offerFor of it may a copy
+    // message raise the mode (askAnswered, tabCopy). null: no question open.
+    let askAt = null;
     const COPIED = 'Copied by a program in this terminal';
     // Every write says so; while the line already says it, a write only
     // keeps it up, so a noisy program cannot make it flicker or be read out
@@ -1470,6 +1501,7 @@ function main() {
             else copyPending.stale = true;
             if (now - lastAsk >= PROGRAM_COPY.askEvery) {
                 lastAsk = now;
+                askAt = now;
                 frame.post({ v: 1, t: 'copy_ask' });
             }
             return true;
@@ -2571,6 +2603,7 @@ function main() {
         copyAllowed = on ? false : dCopyAllowed;
         copyOff = on ? true : dCopyOff;
         copyPending = null;
+        askAt = null;
         term.options.disableStdin = on;
         term.options.cursorBlink = !on;
         if (term.textarea) {
@@ -2600,7 +2633,7 @@ function main() {
         kind: 'terminal',
         win: window,
         rtc: { RTCPeerConnection },
-        config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD },
+        config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD, ownTab: OWN_TAB },
         hooks: {
             // From the dashboard, whose word it is: a wrong one only chooses
             // between sending scrolls the engine may drop and showing a note.
@@ -2616,13 +2649,18 @@ function main() {
             // write that asked goes on, if it is recent and no other write
             // came after it; Not now and Ask drop it.
             onCopy(m) {
-                dCopyAllowed = m.allow === true;
-                dCopyOff = m.off === true;
+                // From the tab shell, only lower, or answer this frame's own
+                // question (ADR-0014 §9, tabCopy).
+                const d = frame.viaTab ? tabCopy({ allow: dCopyAllowed, off: dCopyOff }, m, askAnswered(askAt, performance.now()))
+                    : { allow: m.allow === true, off: m.off === true };
+                askAt = null;
+                dCopyAllowed = d.allow;
+                dCopyOff = d.off;
                 if (viewMode) return;
-                copyAllowed = m.allow === true;
+                copyAllowed = d.allow;
                 // Off takes effect at the next attachment (a reconnect):
                 // the engine reads the SYN once.
-                copyOff = m.off === true;
+                copyOff = d.off;
                 const p = copyPending;
                 copyPending = null;
                 if (copyAllowed && p !== null && !p.stale && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {
@@ -2693,6 +2731,7 @@ function main() {
             onSessionEnd() {
                 dropSize();
                 closeHistory();
+                askAt = null;
                 if (stream !== null) term.write('\r\n[disconnected]\r\n');
                 stream = null;
             },
