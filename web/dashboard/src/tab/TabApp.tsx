@@ -146,9 +146,15 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
   // it shows stays mounted in its place (its frame, its connection),
   // covered and taking nothing until the answer (§8, S3-3).
   const checking = (screen.s === 'live' || screen.s === 'interstitial') && screen.checking === true;
+  // The page under the cover takes nothing: no focus, keys or clicks (a
+  // focused Open the cover hides, or keys typed into the terminal, N3).
+  // Always this one wrapper, so the cover's coming and going never
+  // remounts the page; `contents` gives it no box of its own.
   return (
     <>
-      <Page shell={shell} workspace={workspace} screen={screen} />
+      <div className="contents" inert={checking} data-testid="tab-page">
+        <Page shell={shell} workspace={workspace} screen={screen} />
+      </div>
       {checking && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-background"
@@ -185,6 +191,11 @@ function Page({ shell, workspace, screen }: { shell: TabShell; workspace: string
         <Centered>
           <p data-testid="tab-failed">{screen.text}</p>
           {screen.retryAt !== undefined && <TryAgain at={screen.retryAt} run={() => shell.retry()} />}
+          {screen.openAgain === true && (
+            <Button onClick={() => void shell.open()} data-testid="tab-open-again">
+              Open again
+            </Button>
+          )}
           <WorkspaceLink href={workspace} />
         </Centered>
       );
@@ -243,7 +254,7 @@ export function Interstitial({
   choose: (open: boolean) => void;
 }) {
   // What it shows is part of the wait: a change disarms it (lib/arming.ts).
-  const { armed, guard } = useArming(`${resourceName(me)}\n${path}`);
+  const { armed, guard, say } = useArming(`${resourceName(me)}\n${path}`);
   const [done, setDone] = useState(false);
   const once = (open: boolean) => () => {
     if (done) return;
@@ -289,10 +300,10 @@ export function Interstitial({
               data-arm="tab-front"
               onClick={guard('tab-front', once(false))}
             >
-              Go to the front page
+              {say('tab-front', 'Go to the front page')}
             </Button>
             <Button aria-disabled={!armed} data-arm="tab-open" onClick={guard('tab-open', once(true))}>
-              Open this page
+              {say('tab-open', 'Open this page')}
             </Button>
           </span>
         </div>
@@ -449,7 +460,7 @@ function Bar({
  * tab's presence names that person's share (`shares`).
  */
 export function StopSharing({ who, stop }: { who: string; stop: () => Promise<void> }) {
-  const { armed, guard } = useArming(who);
+  const { armed, guard, say } = useArming(who);
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
   return (
     <span className="flex items-center gap-1">
@@ -469,7 +480,7 @@ export function StopSharing({ who, stop }: { who: string; stop: () => Promise<vo
           );
         })}
       >
-        Stop sharing
+        {say('tab-stop-sharing', 'Stop sharing')}
       </Button>
       {state === 'failed' && <span className="text-red-700">Couldn&apos;t stop sharing.</span>}
     </span>

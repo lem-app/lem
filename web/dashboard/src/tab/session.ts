@@ -90,14 +90,22 @@ export class LockHeldTooLong extends Error {
 
 /** fn while holding lem-tab-exchange in mode, at most LOCK_HOLD_MS; its
  * result (the lock manager resolves with the callback's, and lets the lock
- * go when that settles). */
-export function locked<T>(locks: Locks, mode: LockMode, fn: () => Promise<T>): Promise<T> {
+ * go when that settles). fn is not stopped when the bound lets go, so it
+ * asks held() before any write only the lock's holder may make (N1). */
+export function locked<T>(locks: Locks, mode: LockMode, fn: (held: () => boolean) => Promise<T>): Promise<T> {
   return locks.request(EXCHANGE_LOCK, { mode }, () => {
+    let holding = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new LockHeldTooLong()), LOCK_HOLD_MS);
+      timer = setTimeout(() => {
+        holding = false;
+        reject(new LockHeldTooLong());
+      }, LOCK_HOLD_MS);
     });
-    return Promise.race([fn(), bound]).finally(() => clearTimeout(timer));
+    return Promise.race([fn(() => holding), bound]).finally(() => {
+      holding = false;
+      clearTimeout(timer);
+    });
   }) as Promise<T>;
 }
 

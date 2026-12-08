@@ -16,7 +16,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useLayoutEffect, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ARM_MS, useArming } from './arming';
+import { ARM_MS, NOT_READY, REFUSED_MS, useArming } from './arming';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -72,4 +72,30 @@ describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
     fireEvent.click(screen.getByRole('button'), { detail: 1 });
     expect(run).toHaveBeenCalledTimes(1);
   });
+
+  it('a press it does not take says so, briefly, and the next one counts', () => {
+    const run = vi.fn();
+    render(<Said run={run} />);
+    const b = () => screen.getByRole('button');
+    // Pressed before the wait is over: not taken, and the label says why.
+    fireEvent.pointerDown(b());
+    fireEvent.click(b(), { detail: 1 });
+    expect(run).not.toHaveBeenCalled();
+    expect(b().textContent, 'a refused press said nothing').toBe(NOT_READY);
+    act(() => vi.advanceTimersByTime(REFUSED_MS));
+    expect(b().textContent).toBe('Open');
+    fireEvent.pointerDown(b());
+    fireEvent.click(b(), { detail: 1 });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(b().textContent).toBe('Open');
+  });
 });
+
+function Said({ run }: { run: () => void }) {
+  const { armed, guard, say } = useArming();
+  return (
+    <button type="button" aria-disabled={!armed} data-arm="go" onClick={guard('go', run)}>
+      {say('go', 'Open')}
+    </button>
+  );
+}

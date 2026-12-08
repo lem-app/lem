@@ -126,6 +126,19 @@ if [ -z "${E2E_NET:-}" ]; then E2E_NET="$(pick_subnet)" || exit 1; fi
 # Machine c's network behind its router (compose.yaml, nat): another /24.
 if [ -z "${E2E_LAN:-}" ]; then E2E_LAN="$(pick_subnet "$E2E_NET")" || exit 1; fi
 export E2E_NET E2E_LAN
+# Own tabs (ADR-0014) are on where the control plane's configuration turns
+# them on and its frames are on another site than the dashboard's
+# (app.lem.test): control.json. The samesite lane turns the switch on with
+# frames same-site, the allowance lane leaves it off: both off. The suites
+# (TestOwnTabs, own-tabs.spec.ts) expect what this says. Computed by each
+# lane's own run, from its own configuration and suffix.
+own_tabs_of() {
+  local cfg="$REPO_ROOT/e2e/config/${E2E_CONTROL_CONFIG:-control.json}" site
+  site="$(awk -F. '{ print $(NF-1) "." $NF }' <<<"${E2E_SUFFIX:-lemhost.test}")"
+  if grep -q '"own_tabs": {"enabled": true}' "$cfg" && [ "$site" != lem.test ]; then echo 1; else echo 0; fi
+}
+E2E_OWN_TABS="$(own_tabs_of)"
+export E2E_OWN_TABS
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
 # A watcher outside this script's process group and process tree: if the
@@ -297,7 +310,9 @@ run_lanes() {
     # dashboard (the self-host minimum); every other lane's are under
     # lemhost.test, another registrable domain (ADR-0013 §7.1).
     local cfg="${E2E_CONTROL_CONFIG:-}" run="" suffix="${E2E_SUFFIX:-}"
-    if [ "$l" = allowance ]; then cfg=control-allowance.json run='^TestRelayAllowance'; fi
+    # Its control plane leaves own tabs off on a cross-site layout: TestOwnTabs
+    # checks the switch there (the samesite lane checks the site gate).
+    if [ "$l" = allowance ]; then cfg=control-allowance.json run='^(TestRelayAllowance.*|TestOwnTabs)$'; fi
     if [ "$l" = samesite ]; then cfg=control-samesite.json suffix=u.lem.test; fi
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")

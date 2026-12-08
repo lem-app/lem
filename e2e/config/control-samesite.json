@@ -12,6 +12,7 @@
   "dashboard_dir": "/usr/share/lem-control/dashboard",
   "admin": {"socket": "/run/lem-admin/admin.sock", "ui_dir": "/usr/share/lem-control/admin", "relay_budget": "1800GB"},
   "sharing": {"enabled": true},
+  "own_tabs": {"enabled": true},
   "plans": {
     "free": {
       "invitations_per_day": 20, "invitations_pending": 20, "shares": 25,

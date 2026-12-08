@@ -277,7 +277,9 @@ the same questions without it.
   every engine keys a framed origin's storage by the top-level site" does not
   hold for their Chromium lanes, and ADR-0013's B-6 on Chromium was measured
   without partitioning. Worth enabling there (`measure/playwright.config.ts`
-  shows how); not changed here.
+  shows how); not changed here. (Build step 6 enabled it in `e2e/`, whose
+  Chromium projects now partition as Chrome does; `web/tests-runtime/` still
+  runs Playwright's default.)
 
 ## Keeping the specs
 

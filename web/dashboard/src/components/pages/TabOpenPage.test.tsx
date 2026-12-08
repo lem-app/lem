@@ -121,7 +121,12 @@ function page(opts: {
 }
 
 const armed = () => act(() => new Promise((r) => setTimeout(r, ARM_MS + 100)));
-const openButton = () => screen.getByRole('button', { name: 'Open' });
+/** By its arm, not its label: a refused press says "Not ready yet" a moment. */
+const openButton = (): HTMLElement => {
+  const b = document.querySelector<HTMLElement>('[data-arm="open"]');
+  if (b === null) throw new Error('no Open button');
+  return b;
+};
 /** A real click: the press begins on the button. */
 const click = (el: HTMLElement) => {
   fireEvent.pointerDown(el);

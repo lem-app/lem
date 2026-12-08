@@ -33,7 +33,7 @@ import { ProblemError } from '@/api/client';
 import { binding, codeHash, newKey, publicJwk, randomB64, sign, thumbprint } from './keys';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { TabApiLike } from './api';
-import { locked, type Locks, type TabSession } from './session';
+import { LockHeldTooLong, locked, type Locks, type TabSession } from './session';
 import type { TabStore } from './store';
 
 /** A t host's first label: t and the 20-character core. */
@@ -82,10 +82,13 @@ export async function land(
   }
   if (code === null) return { state: 'refused' };
   try {
-    return await locked(d.locks, 'exclusive', async () => {
+    return await locked(d.locks, 'exclusive', async (held) => {
       const sig = await sign(rec.key, 'session', d.origin, [await codeHash(code)]);
       const r = await d.api.session({ code, o: rec.o, jwk: rec.jwk, sig });
       if (r.state !== 'live') return { state: 'refused' } as const;
+      // Let go at LOCK_HOLD_MS: another window's later exchange may have
+      // made its key current since, which this one must not overwrite (N1).
+      if (!held()) throw new LockHeldTooLong();
       // The exchange succeeded: this open's key is the origin's current one.
       await d.store.setCurrent({ key: rec.key, jkt: rec.jkt, since: d.now });
       d.session.take(r);

@@ -379,8 +379,8 @@
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
       {
-        "find": "reject(new LockHeldTooLong()), LOCK_HOLD_MS);",
-        "replace": "reject(new LockHeldTooLong()), LOCK_HOLD_MS * 1000);"
+        "find": "}, LOCK_HOLD_MS);",
+        "replace": "}, LOCK_HOLD_MS * 1000);"
       }
     ]
   },
@@ -558,6 +558,39 @@
       {
         "find": "  useLayoutEffect(() => {",
         "replace": "  useEffect(() => {"
+      }
+    ]
+  },
+  "tab-lock-held-checked": {
+    "control": "PR #252 verification N1: a land let go of the lock at LOCK_HOLD_MS does not make its key current",
+    "file": "src/tab/open.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "if (!held()) throw new LockHeldTooLong();",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-cover-inert": {
+    "control": "PR #252 verification N3: the page under the bfcache cover is inert (no keys, clicks or focus)",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": " inert={checking}",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-kind-after-origin": {
+    "control": "PR #252 verification N4: the kind is stored only after frameOriginFor's check passes",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "    const origin = await frameOriginFor(this.d.cfg, me);\n    if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });\n",
+        "replace": "    { const c = await this.d.store.current(); if (c !== null) await this.d.store.setKind(c.jkt, me.kind); }\n    const origin = await frameOriginFor(this.d.cfg, me);\n    if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });\n"
       }
     ]
   }

@@ -74,7 +74,8 @@ export type Screen =
   | { s: 'interstitial'; path: string; checking?: true }
   | { s: 'live'; checking?: true }
   | { s: 'ended'; end: End }
-  | { s: 'failed'; text: string; retryAt?: number };
+  /** openAgain: unavailable UNAVAILABLE_ROUNDS times in a row. */
+  | { s: 'failed'; text: string; retryAt?: number; openAgain?: true };
 
 export interface ShellDeps {
   cfg: TabConfig;
@@ -103,12 +104,17 @@ export const FAILED_TEXT = {
   limitedNetwork: 'Your network is sending Lem too many requests. Others on it may be using Lem too.',
   mismatch: "This tab doesn't match what it was opened for. Open it again from Workspaces.",
   unavailable: "This tab isn't available right now. It tries again by itself.",
+  stillUnavailable: "This tab still isn't available. It keeps trying, or you can open it again.",
 } as const;
 
 /** The first wait before an unavailable tab asks again, doubling to at most
  * RECOVER_MAX_MS (±20 %). */
 export const RECOVER_MS = 5_000;
 export const RECOVER_MAX_MS = 60_000;
+/** Unavailable this many times in a row, the tab also offers Open again: a
+ * key whose signature the CP no longer takes (its origin line changed)
+ * never comes back by itself, and a new open's key does. */
+export const UNAVAILABLE_ROUNDS = 3;
 
 /** A not_found other than the token route's unknown_key: own tabs switched
  * off, or a signature the CP no longer takes. Never an end (§8). */
@@ -295,15 +301,29 @@ export class TabShell {
 
   private set(s: Screen): void {
     this.screen = s;
+    if (s.s === 'live' || s.s === 'interstitial') {
+      this.recoverWait = RECOVER_MS;
+      this.unavailableRounds = 0;
+    }
     for (const fn of [...this.listeners]) fn();
   }
 
   private recoverWait = RECOVER_MS;
   private recoverTimer: ReturnType<typeof setTimeout> | null = null;
+  private unavailableRounds = 0;
 
   private fail(e: unknown): void {
-    this.set({ s: 'failed', ...failedText(e, this.now()) });
-    if (!unavailable(e) || this.recoverTimer !== null) return;
+    if (!unavailable(e)) {
+      this.set({ s: 'failed', ...failedText(e, this.now()) });
+      return;
+    }
+    this.unavailableRounds++;
+    this.set(
+      this.unavailableRounds >= UNAVAILABLE_ROUNDS
+        ? { s: 'failed', text: FAILED_TEXT.stillUnavailable, openAgain: true }
+        : { s: 'failed', ...failedText(e, this.now()) },
+    );
+    if (this.recoverTimer !== null) return;
     // Not available (own tabs off): asked again by itself, backing off;
     // nothing was ended, cleared or forgotten.
     const wait = this.recoverWait * (0.8 + 0.4 * Math.random());
@@ -387,11 +407,13 @@ export class TabShell {
   /** The tab session is live: its resource, then its frame. */
   private async live(): Promise<void> {
     const me = await this.session.me();
+    const origin = await frameOriginFor(this.d.cfg, me);
+    if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
+    // The kind only once this host is me's: a kind that disagrees with the
+    // host would be carried to every later key (N4).
     const cur = await this.d.store.current();
     if (cur !== null) await this.d.store.setKind(cur.jkt, me.kind);
     this.kind = me.kind;
-    const origin = await frameOriginFor(this.d.cfg, me);
-    if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
     this.me = me;
     document.title = `${resourceName(me)} · ${machineName(me)}`;
     // §6: an app's path only after the interstitial's click; a terminal
@@ -472,8 +494,11 @@ export class TabShell {
   /** The bfcache gave the page back (pageshow persisted): it asks again
    * whether its session lives before showing anything (§8). */
   async shown(): Promise<void> {
-    const before = this.screen;
-    if (before.s !== 'live' && before.s !== 'interstitial') return;
+    const now = this.screen;
+    if (now.s !== 'live' && now.s !== 'interstitial') return;
+    // What a good answer puts back is the page uncovered, even when a
+    // second restore lands during the first one's check (N2).
+    const before: Screen = now.s === 'live' ? { s: 'live' } : { s: 'interstitial', path: now.path };
     // Covered, not unmounted: the frame, its connection and an app's path
     // stay as they were (a remount would start a second connection and
     // post init with the path again, unclicked: S3-3).

@@ -94,7 +94,7 @@ function AskBar({
   words: CopyWords;
   className?: string;
 }) {
-  const { armed, guard } = useArming();
+  const { armed, guard, say } = useArming();
   return (
     <div
       role="group"
@@ -116,7 +116,7 @@ function AskBar({
           data-arm="copy-not-now"
           onClick={guard('copy-not-now', () => copy.notNow(machineId))}
         >
-          Not now
+          {say('copy-not-now', 'Not now')}
         </Button>
         <Button
           size="sm"
@@ -127,7 +127,7 @@ function AskBar({
             copy.allow(machineId);
           })}
         >
-          {words.allow}
+          {say('copy-allow', words.allow)}
         </Button>
       </span>
     </div>

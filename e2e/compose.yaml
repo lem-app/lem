@@ -350,6 +350,9 @@ services:
       # control*.json): lemhost.test, cross-site with app.lem.test, unless the
       # lane runs the same-site layout (scripts/e2e.sh, the samesite lane).
       LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
+      # 1 where the control plane has own tabs on (scripts/e2e.sh: its
+      # configuration's switch, and frames cross-site), else 0.
+      LEM_E2E_OWN_TABS: ${E2E_OWN_TABS:-0}
     # Read-write: the enrolment FIFO and the harness requests are there.
     # admin-sock: the admin dashboard's socket (admin.spec.ts), read-only
     # (connecting to a socket needs no write to its directory).
@@ -385,6 +388,7 @@ services:
       SSL_CERT_FILE: /certs/ca.crt
       # As the playwright service's.
       LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
+      LEM_E2E_OWN_TABS: ${E2E_OWN_TABS:-0}
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on:
       a-engine: { condition: service_started }
