@@ -1037,10 +1037,16 @@ func (h *Hub) tabEnd(ctx context.Context, st store.TabState) (string, error) {
 
 // signedKey is the start of every signed route after its body decoded:
 // the address's rate, the nonce spent (409 conflict when it is not good),
-// the key found at this host (404 for a key no row has held) and the
-// signature over msg checked under it (404). It returns the row read
-// with the key.
-func (h *Hub) signedKey(w http.ResponseWriter, r *http.Request, nonce, jkt, sig string,
+// the key found at this host (the problem unknown for a key no row has
+// held) and the signature over msg checked under it (404). It returns the
+// row read with the key.
+//
+// unknown is unknown_key on the token route alone (ADR-0014 §8): the
+// shell clears its partition for that code only, so a 404 for anything
+// else (own tabs switched off, a signature that does not verify after the
+// origin line changed) never clears. Elsewhere it is the uniform
+// not_found.
+func (h *Hub) signedKey(w http.ResponseWriter, r *http.Request, unknown, nonce, jkt, sig string,
 	msg func(origin string) string) (store.TabState, bool) {
 	host := tabHost(r)
 	if !h.tabs.spendNonce(host, nonce, h.tabNetwork(r), h.now()) {
@@ -1049,7 +1055,7 @@ func (h *Hub) signedKey(w http.ResponseWriter, r *http.Request, nonce, jkt, sig 
 	}
 	st, pub, err := h.db.TabByKey(r.Context(), host, jkt)
 	if errors.Is(err, store.ErrNotFound) {
-		httpx.NotFound(w)
+		httpx.Problem(w, unknown)
 		return st, false
 	}
 	if err != nil {
@@ -1074,7 +1080,7 @@ func (h *Hub) tabToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := v.(*wire.TabTokenRequest)
-	st, ok := h.signedKey(w, r, req.Nonce, req.JKT, req.Sig, func(o string) string {
+	st, ok := h.signedKey(w, r, "unknown_key", req.Nonce, req.JKT, req.Sig, func(o string) string {
 		return tabSigned("token", o, req.Nonce)
 	})
 	if !ok {
@@ -1303,7 +1309,7 @@ func (h *Hub) tabConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := v.(*wire.TabConnectionCreateRequest)
-	st, ok := h.signedKey(w, r, req.Nonce, req.JKT, req.Sig, func(o string) string {
+	st, ok := h.signedKey(w, r, "not_found", req.Nonce, req.JKT, req.Sig, func(o string) string {
 		return tabSigned("connect", o, req.Nonce, req.FPB, req.Transport)
 	})
 	if !ok {
@@ -1337,7 +1343,7 @@ func (h *Hub) tabRevokeShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := v.(*wire.TabRevokeRequest)
-	st, ok := h.signedKey(w, r, req.Nonce, req.JKT, req.Sig, func(o string) string {
+	st, ok := h.signedKey(w, r, "not_found", req.Nonce, req.JKT, req.Sig, func(o string) string {
 		return tabSigned("revoke", o, req.Nonce, shareID)
 	})
 	if !ok {

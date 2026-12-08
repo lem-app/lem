@@ -550,7 +550,7 @@ describe('The guest: an app shared with the user', () => {
       ...over,
     }) as unknown as Tab;
 
-  it("[secure] the tab says Someone else's app, whose, and Can use; it offers nothing of the owner's", async () => {
+  it("[secure] the tab says Shared with you, whose, and Can use; it offers nothing of the owner's", async () => {
     await render(
       <PaneHead
         tab={guestTab()}
@@ -560,7 +560,7 @@ describe('The guest: an app shared with the user', () => {
       fakeApi({ mine: [active] }),
     );
     const line = await screen.findByTestId('shared-line');
-    expect(within(line).getByTestId('guest-marker').textContent).toBe("Someone else's app");
+    expect(within(line).getByTestId('guest-marker').textContent).toBe('Shared with you');
     expect(line.textContent).toContain('Shared by Alice');
     expect(within(line).getByTestId('can-use').textContent).toBe('Can use');
     expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
@@ -580,7 +580,7 @@ describe('The guest: an app shared with the user', () => {
   it('full screen keeps the guest line', async () => {
     await render(<ExitFull tab={guestTab()} onExit={() => {}} />, fakeApi({ mine: [active] }));
     const bar = await screen.findByTestId('guest-bar');
-    expect(within(bar).getByTestId('guest-marker').textContent).toBe("Someone else's app");
+    expect(within(bar).getByTestId('guest-marker').textContent).toBe('Shared with you');
   });
 
   const closedConn = (detail: string) => {

@@ -581,7 +581,7 @@ Vocabulary: "app", "Workspace", "Lem Engine". `lemhost.app` is never shown.
   Access: Can use: you use this app as Alice can. Alice and her app can see what you do in it.
   It runs in your browser like any website Alice runs; Lem never asks you to sign in inside it."
 - **Guest's Shared with me and Workspace.** Listed with "Can use". The tab reads
-  `grafana · Alice's nas` with the "Someone else's app" mark, "Shared by Alice · Can use" and who
+  `grafana · Alice's nas` with the "Shared with you" mark, "Shared by Alice · Can use" and who
   else is here. Paused: "This app changed on Alice's machine. It's paused until Alice lets it
   continue." Ended: "Alice stopped sharing *grafana*." or "Your access to *grafana* expired.",
   **Close tab**. Shared apps never appear in the guest's own Apps list (ADR-0010 design §3.6).

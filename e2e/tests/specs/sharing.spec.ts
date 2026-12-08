@@ -135,7 +135,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(grantee).toHaveURL(`${D}/workspace`);
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   const ws = workspace(grantee);
-  await expect(ws.getByTestId('guest-marker')).toHaveText("Someone else's terminal");
+  await expect(ws.getByTestId('guest-marker')).toHaveText('Shared with you');
   await expect(ws.getByTestId('view-only')).toHaveText('View only');
   const theirsFrame = await resourceFrame(grantee, r);
   // The owner sees who is watching.

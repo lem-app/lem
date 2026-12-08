@@ -231,7 +231,7 @@ Grantee's tab:
   `view_size` sends nothing. `stream_end` ends the attempt locally: one `close` to the frame, the
   connection's signaling subscription dropped; nothing goes to the engine or the control plane, and
   nothing reconnects by itself. The size's tooltip names no one. The tab keeps the
-  "Someone else's terminal" mark and Full screen; it has no `+`, More, Paste (the frame's, hidden in
+  "Shared with you" mark and Full screen; it has no `+`, More, Paste (the frame's, hidden in
   view mode) or program-copy question.
 - *Built 2026-12-06:* where there is little room (a phone, a viewport under 500 px high, iOS's
   keyboard up) the guest's line is one line: the mark, "by" and the owner's name, View only or Can

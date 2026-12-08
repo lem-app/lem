@@ -1039,7 +1039,7 @@ describe('Typing on a phone', () => {
     await waitFor(() => expect(chrome()).toEqual({ away: true, strip: false, status: false }));
     const line = within(region()).getByTestId('shared-line');
     expect(line.getAttribute('data-compact')).toBe('true');
-    expect(within(line).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+    expect(within(line).getByTestId('guest-marker').textContent).toBe('Shared with you');
     expect(within(line).getByTestId('share-owner').textContent).toBe('Shared by Alice');
     expect(within(line).getByTestId('can-type')).toBeTruthy();
     // Nothing over the line is hidden: no hidden ancestor up to the region.

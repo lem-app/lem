@@ -2109,6 +2109,12 @@
       "ok": true
     },
     {
+      "id": "problem-unknown-key",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Unknown key\",\"status\":404,\"code\":\"unknown_key\"}",
+      "ok": true
+    },
+    {
       "id": "tab-copy-allow",
       "name": "tab.copy.request",
       "json": "{\"machine_id\":\"m\",\"copy\":\"allow\"}",

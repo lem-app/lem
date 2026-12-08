@@ -104,8 +104,8 @@ At top level the same storage is first-party and persists.
 3. **Navigations into a tab (Q3).** The tab's own address is always `/`. Any other path, query or
    fragment is removed at once and shown on Lem's "Open this page?" interstitial; nothing reaches the
    app until an armed click, with two named exceptions (§6). `POST` never.
-4. **The Lem bar (Q4).** Always says whose resource it is (**Yours** or **Someone else's**) and which
-   Lem account is signed in. It is drawn on an origin no frame shares (§7).
+4. **The Lem bar (Q4).** Always says whose resource it is (no mark on the user's own, as in the
+   Workspace; **Shared with you** and the owner's name on a share) and which Lem account is signed in. It is drawn on an origin no frame shares (§7).
 5. **Presence and consent kept.** The bar shows who is connected to a shared resource and gives the
    owner **Stop sharing** (§7.3).
 6. **Storage and sign-out (Q5).** Tab and Workspace are separately signed in to the app. A tab that
@@ -261,7 +261,7 @@ first-party storage), unless a new design is reviewed (§20 D2).
    - `w` names a fresh intent for this label in `D`'s `localStorage`: consumed, and on to step 5;
      any `w` found is removed whatever the outcome;
    - otherwise Lem's confirm page: "Open *grafana* on *nas* in its own tab?" with the same whose
-     mark as the bar (**Yours**, or **Someone else's app** and "shared by *Alice*"), **Open** and
+     mark as the bar (none on the user's own, or **Shared with you** and "shared by *Alice*"), **Open** and
      **Cancel**, armed as §6 says. Like every dashboard page it shows the machine-notices banner
      (ADR-0007 §3.4).
 5. **Mint.** `D` sends `POST /v1/tabs {user_id, machine_id, resource, share_id?, copy?, binding}`,
@@ -526,10 +526,11 @@ his phone) keep working with one armed click, and no URL reaches the app without
 
 ### 7.1 The bar
 
-- One line, 32 px, above the frame, drawn by the shell: Lem's mark; the fixed **whose** mark, always:
-  **Yours** on the user's own resource, **Someone else's app** / **Someone else's terminal** on a
-  share, as the Workspace's [V `web/dashboard/src/components/sharing/Presence.tsx:593-609`]; the
-  resource's name; the machine ("nas", or "Alice's nas" for a share) and, for a share, the role
+- One line, 32 px, above the frame, drawn by the shell: Lem's mark; the fixed **whose** mark: none on
+  the user's own resource (its absence says it is theirs, as in the Workspace), **Shared with you** on
+  a share, as the Workspace's [V `web/dashboard/src/components/sharing/Presence.tsx:593-608`], then
+  "by *Alice*" outside it where the owner's name is known; the resource's name; the machine and, for
+  a share, the role
   (**Can use**, **Can type**, **View only**); **the signed-in Lem account's name**; the presence
   indicator (§7.3); the connection's state and **Reconnect**; **Workspace**, a link that opens
   `app.lem.gg/workspace` in a new tab. On a narrow screen the names shorten first; the whose mark
@@ -619,7 +620,11 @@ the bar in full screen; read the shell's memory through a side channel where pro
     app sign-in. A superseded key is never unknown while its row exists. With no current record at
     all (never opened, or the database gone with its key, §4.1) there is nothing to ask about and
     nothing is cleared: the tab simply opens. So both kinds of expiry keep
-    data for 30 days and clear after.
+    data for 30 days and clear after. The token route says so with its own problem code,
+    `unknown_key` (404), and the shell clears for that code only: any other 404 (own tabs switched
+    off, which answers `not_found` to every `/__lem/tab/*` route; a signature that no longer
+    verifies after the origin line changed) clears nothing and shows "not available right now",
+    which recovers by itself when the route answers again (PR #252 review, S2-2).
 - **No top-level hop at sign-out** through every tab's origin: it is one navigation per origin,
   fails half-way on a closed lid, and reaches only the tabs this sign-in opened (§20 D4).
 - **What `clear` cannot reach:** native cookies an app set with `Domain=lemhost.app` (`clear.js`
@@ -796,14 +801,14 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 | OT-06 | `[secure]` **power needs the key**: a valid read token used from another client (probe) on `connections`, `revoke` and the socket's `tab.auth` → refused, no permit; a signature for one purpose (`token`) presented for another (`connect`, `socket`, `revoke`), with another `fp_b` or `share_id`, at another host, with a reused or 61 s old nonce, a nonce whose MAC or host is wrong, a nonce whose first attempt failed its signature → refused; a socket answering with a nonce issued by the nonce route or on another socket → closed; `fp_b`, `share_id` or `transport` malformed or containing LF → refused before any signature check; a `jkt` with no row → `not_found`, a superseded one → `rekeyed` and no power; `me` and `presence` without a token, with an expired one, with another tab session's or host's → 401; socket without `tab.auth` in 5 s → closed 4002, nothing sent; a socket whose tab session ends → closed, its connections revoked; API headers present | §5.2 | `internal/cp` unit; probe |
 | OT-07 | `[secure]` after `start` and `land`: no fragment in `location`; the upstream's requests, `document.referrer` in the content frame and every request but the exchange carry no code, `o`, `b`, `i`, `w` | §4.4 | `own-tab.spec.ts`, three lanes |
 | OT-08 | `[secure]` hostile app in its own tab: `top.document`, IndexedDB of `t<core>`, the tab API and socket with and without credentials, `top.location`, `history.back()`, `window.open('')` then `opener.top.location`, forged `init`/`copy` posted to the shell → each fails; the bar's text and box unchanged | §7.2 | `hostile.spec.ts` in a tab, three lanes |
-| OT-09 | `[secure]` planted script in the terminal frame of an owner's and of a guest's terminal tab: the same list as OT-08 → each fails; the guest's bar still says **Someone else's terminal** | §7.2, §9 | runtime-e2e, three lanes |
+| OT-09 | `[secure]` planted script in the terminal frame of an owner's and of a guest's terminal tab: the same list as OT-08 → each fails; the guest's bar still says **Shared with you** | §7.2, §9 | runtime-e2e, three lanes |
 | OT-10 | `[secure]` `evil.test` link, `window.open` and a typed address to `t<core>/x?y`, `/?y`, `/#/admin` → URL becomes `/` before any request; interstitial shows the whole path; the upstream records nothing until **Open this page**; then a reload, `history.back()`/`forward()` and a browser restart → `/` or the interstitial, never `/x`; `/__lem/x`, `/__bb/x` → front page; **Go to the front page** → `/`; cross-site `POST` → refused | §6 | `own-tab.spec.ts` |
 | OT-11 | `[secure]` interstitial, confirm page and Stop sharing: a click within 800 ms of showing or focus, and a press that began off the button, do nothing | §6 | `own-tab.spec.ts`; vitest |
 | OT-12 | `init.path` vectors: query kept, fragment refused, `/__bb/x`, `/__bitbang__/x`, `/__lem/x`, `//h`, CR/LF → refused; terminal `init` with `path` → refused | §3.2 | `lem-wire` vectors; `node --test` |
 | OT-13 | `[secure]` terminal tab opened with `?c=ls%0a`, `#ls%0a`, path `/ls%0a` → the engine's terminal receives no byte until a key | §9 | runtime-e2e |
 | OT-14 | `[secure]` the shell's `Permissions-Policy` has `clipboard-read=()`; the shell bundle contains no `clipboard.read`, `readText`, `execCommand('paste')`; per engine: Chromium rejects a planted `readText()`, Firefox and WebKit return no text without the user's own Paste confirmation; an OSC 52 query is not answered | §9 | runtime-e2e, three lanes; dashboard check |
 | OT-15 | `[secure]` owner: mode Off → no copy, no question; Ask → question in the bar, Allow holds for the page only; `?copy=allow`, a fragment, a `copy_ask` storm → nothing granted; guest tab with `copy: "allow"` in the body → stored `off`, SYN declines, no question; lowering the machine to Off in `D` with a tab open → the tab's next copy refused within 5 s; `POST /v1/tabs/copy` with `allow`, or `ask` over `off` → no change, nothing pushed | §9 | runtime-e2e `copy.spec.ts` in a tab; `internal/cp` unit |
-| OT-16 | `[secure]` a resource or owner named `<img src=x onerror=…>` → text in the bar, title and confirm page; an owner's tab shows **Yours** and the account in the bar; a guest's shows **Someone else's**, the owner and the role, in the bar and on the confirm page, also when the share is named like one of the guest's own resources | §4.2, §7.1 | `own-tab.spec.ts`; vitest |
+| OT-16 | `[secure]` a resource or owner named `<img src=x onerror=…>` → text in the bar, title and confirm page; an owner's tab shows no whose mark and the account in the bar; a guest's shows **Shared with you**, the owner and the role, in the bar and on the confirm page, also when the share is named like one of the guest's own resources | §4.2, §7.1 | `own-tab.spec.ts`; vitest |
 | OT-17 | Sign out with a tab open → its connection closed ≤ 5 s, `signed_out`, app canaries cleared; idle and absolute expiry (clock), each before and after the sweep → `expired`, canaries kept; a load 31 days after either → cleared; a token request racing sign-out never answers `expired` for a signed-out parent; stop sharing with a guest's tab open → closed ≤ 5 s, cleared; user disabled → closed, cleared; a bfcache restore after sign-out shows signed out | §5.3, §8 | probe; `own-tab.spec.ts`; `internal/cp` unit |
 | OT-18 | `[secure]` canaries (storage, IndexedDB, Cache; not `SameSite=None` cookies) in the tab are not visible in the Workspace frame and back; a restart keeps the tab's on every engine; sign out with the tab closed, then load it → cleared before the app frame loads; the current record pointing at a key no row has held → cleared; at a superseded key (`rekeyed`) → never cleared, a new open; `lem-tab` deleted entirely → a new open through the dashboard, canaries kept | §4.1, §8, M-1 | `frame-site.spec.ts`, own-tab profile |
 | OT-19 | Samesite lane: no `own_tab` in `me`; `POST /v1/tabs` and `/__lem/tab/*` → `not_found`; `t` host top level → refusal page | §11 | probe (samesite); `internal/cp` unit |

@@ -834,7 +834,7 @@ as PR #250.
 
 `D` draws one line above every pane (28 px; 32 px on coarse pointers): the kind's icon; the
 resource's name; the machine ("on *nas*"; for a share "on *<owner>*'s *nas*"); for a share the
-fixed mark **Someone else's terminal** / **Someone else's app** [V
+fixed mark **Shared with you** [V
 `web/dashboard/src/components/sharing/Presence.tsx:593-608`] and the role (**Can type**, **View
 only**, **Can use**); presence for the owner's shared resource; the connection chip; the status chip
 (§10); the menu (Split right, Split down, Zoom, Duplicate (own apps), Move to workspace…, Move left,

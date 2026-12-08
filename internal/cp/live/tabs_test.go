@@ -1092,6 +1092,47 @@ func TestTabEndsWithExpiry(t *testing.T) {
 	}
 }
 
+// §8, the PR #252 review's S2-2: the token route answers unknown_key, the
+// one answer the shell clears its partition for, only for a key no tab
+// session at this host holds. A signature that does not verify under a
+// held key (the origin line changed, say) is the uniform not_found, and
+// so is every other signed route's unknown key; with the switch off every
+// route is not_found (TestTabsOffIsNotFound).
+func TestTabUnknownKey(t *testing.T) {
+	w := tabWorld(t)
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
+	k := newTabKey(t)
+	n := c.nonce()
+	r := c.do(http.MethodPost, "/__lem/tab/token", map[string]string{"nonce": n, "jkt": k.jkt,
+		"sig": k.sign(t, signed("token", c.origin(), n))}, nil)
+	if r.Status != http.StatusNotFound || r.Error() != "unknown_key" {
+		t.Fatalf("a never-known key: %d %s", r.Status, r.Body)
+	}
+	// other's key, held at another host only, is unknown at c's.
+	n = c.nonce()
+	r = c.do(http.MethodPost, "/__lem/tab/token", map[string]string{"nonce": n, "jkt": other.key.jkt,
+		"sig": other.key.sign(t, signed("token", c.origin(), n))}, nil)
+	if r.Error() != "unknown_key" {
+		t.Fatalf("another host's key: %d %s", r.Status, r.Body)
+	}
+	n = c.nonce()
+	r = c.do(http.MethodPost, "/__lem/tab/token", map[string]string{"nonce": n, "jkt": c.key.jkt,
+		"sig": c.key.sign(t, signed("token", other.origin(), n))}, nil)
+	if r.Error() != "not_found" {
+		t.Fatalf("SECURE: §8: a held key's signature over another origin line: %d %s, want not_found", r.Status, r.Body)
+	}
+	n = c.nonce()
+	r = c.do(http.MethodPost, "/__lem/tab/connections", map[string]string{"fp_b": protocol.EncodeBase64URL(token.Random(32)),
+		"transport": "auto", "nonce": n, "jkt": k.jkt, "sig": k.sign(t, signed("connect", c.origin(), n))}, nil)
+	if r.Error() != "not_found" {
+		t.Fatalf("connections, a never-known key: %d %s", r.Status, r.Body)
+	}
+	if st := c.state(); st != wire.TabLive {
+		t.Fatalf("the held key %q", st)
+	}
+}
+
 // OT-28, OT-06 (§4.1, §5.1): a later open under the same parent re-keys
 // the one tab session: the earlier key gets rekeyed and no power, and
 // what it opened (socket, connection, token) ends at once; nothing is

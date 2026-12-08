@@ -467,7 +467,7 @@ test("the guest's tab: someone else's terminal, View only and the owner's window
   await page.setViewportSize({ width: 1440, height: 900 });
   await viewer(page);
   const ws = workspace(page);
-  await expect(ws.getByTestId('guest-marker')).toHaveText("Someone else's terminal");
+  await expect(ws.getByTestId('guest-marker')).toHaveText('Shared with you');
   await expect(ws.getByTestId('view-only')).toHaveText('View only');
   const size = ws.getByTestId('view-size');
   await expect(size).toHaveText(/100×30$/);

@@ -1,0 +1,76 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (c) 2025 Lem
+ *
+ * This file is part of Lem.
+ *
+ * Lem is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Lem is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+ * Public License for more details.
+ */
+
+@import 'tailwindcss';
+
+/*
+ * The tokens and base styles. The tab shell (tab.html) takes this file
+ * alone: its CSP has no font-src, so it draws in the system face (the
+ * fallbacks of --font-sans). The dashboard's index.css adds the bundled face.
+ */
+
+/*
+ * Brand tokens, from lem.gg: warm cream, near-black, beige borders, orange
+ * accent (focus, active, step marks: never small text on cream, too little
+ * contrast), yellow for attention.
+ */
+@theme {
+  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --color-background: #fcfbf7;
+  --color-foreground: #0c0c0c;
+  --color-surface: #ffffff;
+  --color-subtle: #f6f4ee;
+  --color-muted: #eae8e2;
+  --color-muted-foreground: #606060;
+  --color-secondary-foreground: #474543;
+  --color-border: #e4dfd4;
+  --color-input: #cac4b7;
+  --color-primary: #0c0c0c;
+  --color-primary-hover: #2a2826;
+  --color-primary-foreground: #fcfbf7;
+  --color-brand: #ff4900;
+  --color-highlight: #fab82b;
+  --color-ring: #ff4900;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+  }
+
+  html,
+  body {
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    /* The dashboard's pages are fixed to the viewport and scroll inside it
+       (AppShell, App): the document never bounces past its ends. That it
+       never scrolls at all is index.html's (overflow hidden on the root);
+       the admin pages, which share this file, scroll as a document. */
+    overscroll-behavior: none;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-highlight) 45%, transparent);
+  }
+}

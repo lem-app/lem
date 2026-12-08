@@ -603,6 +603,11 @@ func init() {
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
+		// Own tabs (ADR-0014 §8): a t host's token route, for a key no tab
+		// session at that host holds, distinct from the uniform not_found
+		// (own tabs switched off, a signature that does not verify), so the
+		// shell clears its partition only for a key truly unknown.
+		{"unknown_key", "Unknown key", 404},
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}
 	}

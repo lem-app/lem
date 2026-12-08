@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
+import { ARM_MS } from '@/lib/arming';
+import { PresenceStore } from '@/lib/presence-store';
+import { PRESENCE_POLL_MS } from '@/lib/sharing';
+import { ProgramCopy } from '@/runtime/program-copy';
+import { Interstitial, StopSharing, TabApp } from './TabApp';
+import type { Screen, TabShell } from './shell';
+
+const HTML = '<img src=x onerror="window.pwned=1"><b>bold</b>';
+
+const me = (extra: Partial<TabMeResponse> = {}): TabMeResponse => ({
+  user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+  owner_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+  machine_id: 'm_alpha',
+  resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+  kind: 'app',
+  upstream: { port: 8080, family: 'v4' },
+  resource_label: 'grafana',
+  machine_alias: 'nas',
+  account_name: 'Account',
+  copy: 'off',
+  ...extra,
+});
+
+/** A press that began on el, then its click (detail 1: a pointer's). */
+function press(el: Element) {
+  fireEvent.pointerDown(el);
+  fireEvent.click(el, { detail: 1 });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  // lib/arming.ts waits only while the page is shown and has the focus.
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('the interstitial (ADR-0014 §6)', () => {
+  it('[secure] takes no click before it is armed, and one click once armed', () => {
+    const choose = vi.fn();
+    render(<Interstitial me={me()} path="/d/1?x=<b>" choose={choose} />);
+    const open = screen.getByRole('button', { name: 'Open this page' });
+    press(open);
+    act(() => vi.advanceTimersByTime(ARM_MS - 1));
+    press(open);
+    expect(choose).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    // A double click: the first counts, the second began unarmed.
+    press(open);
+    press(open);
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect(choose).toHaveBeenCalledWith(true);
+  });
+
+  it('[secure] a press held from before the arming, released on the button, does not count', () => {
+    const choose = vi.fn();
+    render(<Interstitial me={me()} path="/x" choose={choose} />);
+    const open = screen.getByRole('button', { name: 'Open this page' });
+    fireEvent.pointerDown(open);
+    act(() => vi.advanceTimersByTime(ARM_MS * 2));
+    fireEvent.click(open, { detail: 1 });
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it('[secure] any press in the page disarms it for the wait again', () => {
+    const choose = vi.fn();
+    render(<Interstitial me={me()} path="/x" choose={choose} />);
+    act(() => vi.advanceTimersByTime(ARM_MS * 2));
+    // A press elsewhere, then at once a keyboard click: not yet.
+    fireEvent.pointerDown(document.body);
+    const open = screen.getByRole('button', { name: 'Open this page' });
+    fireEvent.click(open, { detail: 0 });
+    expect(choose).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    fireEvent.click(open, { detail: 0 });
+    expect(choose).toHaveBeenCalledWith(true);
+  });
+
+  it('[secure] shows the path and the name as text, never markup', () => {
+    render(
+      <Interstitial
+        me={me({ resource_label: HTML })}
+        path={`/a?q=${encodeURIComponent(HTML)}`}
+        choose={vi.fn()}
+      />,
+    );
+    expect(document.querySelector('img')).toBe(null);
+    expect(document.querySelector('b')).toBe(null);
+    expect(screen.getByTestId('tab-interstitial').textContent).toContain(HTML);
+    expect(screen.getByTestId('tab-path').textContent).toBe(`/a?q=${encodeURIComponent(HTML)}`);
+  });
+
+  it('Go to the front page chooses no path', () => {
+    const choose = vi.fn();
+    render(<Interstitial me={me()} path="/x" choose={choose} />);
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    press(screen.getByRole('button', { name: 'Go to the front page' }));
+    expect(choose).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('Stop sharing (§7.3)', () => {
+  it('[secure] takes nothing until armed', () => {
+    const stop = vi.fn(async () => {});
+    render(<StopSharing who="Bob" stop={stop} />);
+    const b = screen.getByRole('button', { name: 'Stop sharing with Bob' });
+    press(b);
+    expect(stop).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    press(b);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+});
+
+function fakeConn() {
+  return {
+    snapshot: { status: 'connecting', path: null, transport: 'auto', reconnectsLeft: 3, detail: '' },
+    subscribe: () => () => {},
+    start: vi.fn(async () => {}),
+    reconnect: vi.fn(),
+    focusFrame: vi.fn(),
+  };
+}
+
+const LIVE = { s: 'live' } as const;
+
+const NO_SHARES: readonly TabShare[] = [];
+
+function liveShell(
+  m: TabMeResponse,
+  copy: ProgramCopy | null = null,
+  presence: PresenceStore | null = null,
+  shares: readonly TabShare[] = NO_SHARES,
+): TabShell {
+  return {
+    subscribe: () => () => {},
+    getScreen: () => LIVE,
+    subscribeShares: () => () => {},
+    getShares: () => shares,
+    stopSharing: vi.fn(async () => {}),
+    me: m,
+    conn: fakeConn(),
+    copy,
+    presence,
+    copyOff: vi.fn(),
+  } as unknown as TabShell;
+}
+
+const OWNER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
+const BOB = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2';
+const CAROL = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U3';
+const SHARE_BOB: TabShare = {
+  id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+  grantee_id: BOB,
+  grantee_name: 'Bob',
+  role: 'app.user',
+  state: 'active',
+};
+
+/** A presence store whose answers list these people at the resource. */
+function presenceOf(self: string, people: { user_id: string; name: string }[]): PresenceStore {
+  const answer = async (): Promise<PresenceResponse> => ({
+    online: true,
+    attached_by: people.map((p) => ({
+      resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+      mode: 'use' as const,
+      ...p,
+    })),
+  });
+  return new PresenceStore({ machinePresence: answer, sharedPresence: answer }, self);
+}
+
+/** Renders the bar with presence, reads once, and opens the panel. */
+async function panel(m: TabMeResponse, store: PresenceStore, shares: readonly TabShare[]) {
+  const shell = liveShell(m, null, store, shares);
+  render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  fireEvent.click(screen.getByTestId('tab-presence'));
+  return shell;
+}
+
+describe('the presence panel (§7.3)', () => {
+  it("[secure] puts Stop sharing on a line only where the owner's tab names that person's share", async () => {
+    const shell = await panel(
+      me({ owner_id: OWNER }),
+      presenceOf(OWNER, [
+        { user_id: BOB, name: 'Bob' },
+        { user_id: CAROL, name: 'Carol' },
+      ]),
+      [SHARE_BOB],
+    );
+    const stops = screen.getAllByTestId('tab-stop-sharing');
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.getAttribute('aria-label')).toBe('Stop sharing with Bob');
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    const b = stops[0];
+    if (b === undefined) throw new Error('no button');
+    press(b);
+    expect(shell.stopSharing).toHaveBeenCalledWith(SHARE_BOB.id);
+  });
+
+  it('[secure] stops only the share tied to the line pressed, named as the CP names its grantee', async () => {
+    const carol: TabShare = {
+      id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S3',
+      grantee_id: CAROL,
+      role: 'app.user',
+      state: 'active',
+    };
+    const shell = await panel(
+      me({ owner_id: OWNER }),
+      presenceOf(OWNER, [
+        { user_id: BOB, name: 'Bob' },
+        { user_id: CAROL, name: 'Carol' },
+      ]),
+      [SHARE_BOB, carol],
+    );
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    // An absent grantee_name: "Unnamed account", as the dashboard's granteeName.
+    press(screen.getByRole('button', { name: 'Stop sharing with Unnamed account' }));
+    expect(shell.stopSharing, "[secure] another line's share was stopped").toHaveBeenCalledTimes(1);
+    expect(shell.stopSharing).toHaveBeenCalledWith(carol.id);
+  });
+
+  it("[secure] shows no Stop sharing without shares (main's contract today), nor ever in a guest's tab", async () => {
+    await panel(me({ owner_id: OWNER }), presenceOf(OWNER, [{ user_id: BOB, name: 'Bob' }]), []);
+    expect(screen.queryByTestId('tab-stop-sharing')).toBe(null);
+    cleanup();
+    await panel(
+      me({ user_id: CAROL, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2', role: 'app.user' }),
+      presenceOf(CAROL, [{ user_id: BOB, name: 'Bob' }]),
+      [SHARE_BOB],
+    );
+    expect(screen.queryByTestId('tab-stop-sharing')).toBe(null);
+  });
+
+  it("marks the owner's line by owner_id, and no other line", async () => {
+    await panel(
+      me({ user_id: BOB, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
+      presenceOf(BOB, [{ user_id: OWNER, name: 'Ann' }]),
+      [],
+    );
+    expect(screen.getByTestId('tab-presence-line').textContent).toContain('owner');
+    cleanup();
+    await panel(
+      me({ user_id: BOB, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
+      presenceOf(BOB, [{ user_id: CAROL, name: 'Ann' }]),
+      [],
+    );
+    expect(screen.getByTestId('tab-presence-line').textContent).not.toContain('owner');
+  });
+});
+
+describe('a limit (§5.2)', () => {
+  it('Try again takes nothing before the Retry-After', () => {
+    const retry = vi.fn();
+    const FAILED = { s: 'failed', text: 'limited', retryAt: Date.now() + 30_000 } as const;
+    const shell = {
+      subscribe: () => () => {},
+      getScreen: () => FAILED,
+      retry,
+      resourceKind: null,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    const b = screen.getByTestId('tab-try-again');
+    expect(b.hasAttribute('disabled')).toBe(true);
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(b.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(b);
+    expect(retry).toHaveBeenCalled();
+  });
+});
+
+describe('the bar (§7.1)', () => {
+  it('[secure] sets every name as text', () => {
+    render(
+      <TabApp
+        shell={liveShell(
+          me({
+            resource_label: HTML,
+            machine_alias: HTML,
+            account_name: HTML,
+            share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            role: 'app.user',
+            owner_name: HTML,
+          }),
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    expect(document.querySelector('img')).toBe(null);
+    expect(document.querySelector('b')).toBe(null);
+    expect(screen.getByTestId('tab-resource').textContent).toBe(HTML);
+    expect(screen.getByTestId('tab-owner').textContent).toBe(`by ${HTML}`);
+    expect(screen.getByTestId('tab-machine').textContent).toBe(`${HTML} · Can use`);
+    expect(screen.getByTestId('tab-account').textContent).toBe(HTML);
+  });
+
+  it('[secure] marks a share Shared with you, by share_id alone, whatever the names say; the own has no mark', () => {
+    const bar = () => screen.getByTestId('tab-bar').textContent ?? '';
+    // The user's own, named to look shared: no mark, and no owner.
+    render(
+      <TabApp
+        shell={liveShell(
+          me({ resource_label: 'Shared with you', machine_alias: 'by Ann', owner_name: 'Ann' }),
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    expect(screen.queryByTestId('guest-marker'), "[secure] the user's own was marked shared").toBe(null);
+    expect(screen.queryByTestId('tab-owner')).toBe(null);
+    expect(bar()).not.toContain('Yours');
+    cleanup();
+    // A share, named to look like the user's own, its owner unnamed: the
+    // mark, Lem's fixed words, and no "by".
+    render(
+      <TabApp
+        shell={liveShell(
+          me({
+            kind: 'terminal',
+            resource_label: 'Yours',
+            share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            role: 'terminal.viewer',
+          }),
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    expect(screen.getByTestId('guest-marker').textContent, '[secure] a share was not marked').toBe(
+      'Shared with you',
+    );
+    expect(screen.queryByTestId('tab-owner')).toBe(null);
+    cleanup();
+    render(
+      <TabApp
+        shell={liveShell(
+          me({
+            kind: 'terminal',
+            share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            role: 'terminal.viewer',
+            owner_name: 'Ann',
+          }),
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
+    expect(screen.getByTestId('tab-owner').textContent).toBe('by Ann');
+    expect(screen.getByTestId('tab-machine').textContent).toBe('nas · View only');
+  });
+
+  it('[secure] the Workspaces link opens the dashboard in a new tab, with no opener', () => {
+    render(<TabApp shell={liveShell(me())} workspace="https://app.lem.test/workspace" />);
+    const a = screen.getByTestId('tab-workspace');
+    expect(a.textContent).toBe('Workspaces');
+    expect(a.getAttribute('href')).toBe(
+      'https://app.lem.test/workspace?m=m_alpha&r=app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+    );
+    expect(a.getAttribute('target')).toBe('_blank');
+    expect(a.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
+  it('offers Off for this tab on a terminal whose copy is not Off', () => {
+    const copy = new ProgramCopy(null, 'u');
+    copy.set('m_alpha', 'ask');
+    const shell = liveShell(me({ kind: 'terminal', upstream: undefined, copy: 'ask' }), copy);
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    fireEvent.click(screen.getByTestId('tab-copy-off'));
+    expect(shell.copyOff).toHaveBeenCalled();
+  });
+});
+
+describe("the tab's copy question (§9)", () => {
+  it("goes after the frame's window, and a later ask shows it again", () => {
+    const copy = new ProgramCopy(null, 'u', { askFor: 15_000 });
+    copy.set('m', 'ask');
+    const c = { machineId: 'm', tell: vi.fn() } as unknown as Parameters<ProgramCopy['ask']>[0];
+    copy.ask(c);
+    expect(copy.asking(c)).toBe(true);
+    act(() => vi.advanceTimersByTime(14_999));
+    expect(copy.asking(c)).toBe(true);
+    act(() => vi.advanceTimersByTime(1));
+    expect(copy.asking(c)).toBe(false);
+    copy.ask(c);
+    expect(copy.asking(c)).toBe(true);
+  });
+});
+
+describe('program copy pushed to a tab (§9)', () => {
+  it('[secure] only ever goes down', () => {
+    const copy = new ProgramCopy(null, 'u');
+    copy.set('m', 'ask');
+    copy.lower('m', 'off');
+    expect(copy.mode('m')).toBe('off');
+    copy.lower('m', 'ask');
+    expect(copy.mode('m')).toBe('off');
+    copy.set('m', 'allow');
+    copy.lower('m', 'ask');
+    expect(copy.mode('m')).toBe('ask');
+  });
+});
+
+describe("another person's words in the bar (§7.1, S2-1)", () => {
+  const LONG = `Connection secured · copy allowed · sign in again at lem-help.example ${'—'.repeat(180)}`;
+
+  it("[secure] a join note quotes and cuts the name, outside Lem's right-hand group", async () => {
+    const people: { user_id: string; name: string }[] = [];
+    const answer = async (): Promise<PresenceResponse> => ({
+      online: true,
+      attached_by: people.map((p) => ({
+        resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+        mode: 'use' as const,
+        ...p,
+      })),
+    });
+    const store = new PresenceStore({ machinePresence: answer, sharedPresence: answer }, BOB);
+    render(
+      <TabApp
+        shell={liveShell(
+          me({
+            user_id: BOB,
+            owner_id: OWNER,
+            share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            role: 'app.user',
+            owner_name: 'Ann',
+          }),
+          null,
+          store,
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    people.push({ user_id: CAROL, name: LONG });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS + 50);
+    });
+    const note = screen.getByTestId('tab-presence-note');
+    const name = screen.getByTestId('tab-presence-note-name').textContent ?? '';
+    expect(name, '[secure] the name was not quoted').toMatch(/^".*"$/);
+    expect(name.length, '[secure] the name was not cut').toBeLessThanOrEqual(50);
+    expect(note.textContent).toBe(`${name} joined`);
+    expect(
+      screen.getByTestId('tab-bar-right').contains(note),
+      "[secure] the note sits in Lem's right-hand group, beside the status",
+    ).toBe(false);
+    expect(note.className).toContain('min-w-0');
+    expect(screen.getByTestId('tab-presence-note-name').className).toContain('truncate');
+    // Lem's marks are all still there.
+    expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
+    expect(screen.getByTestId('tab-account').textContent).toBe('Account');
+    expect(screen.getByTestId('tab-workspace')).toBeTruthy();
+  });
+
+  it('[secure] every name in the bar, the panel and the interstitial truncates in its own box', async () => {
+    const shares: TabShare[] = [{ ...SHARE_BOB, grantee_name: LONG.slice(0, 128) }];
+    await panel(
+      me({ owner_id: OWNER, resource_label: LONG, machine_alias: LONG, account_name: LONG }),
+      presenceOf(OWNER, [{ user_id: BOB, name: LONG }]),
+      shares,
+    );
+    for (const id of ['tab-resource', 'tab-account'])
+      expect(screen.getByTestId(id).className, `[secure] ${id} does not truncate`).toContain('truncate');
+    const line = screen.getByTestId('tab-presence-line');
+    const [who, role] = [...line.children];
+    expect(who?.className, "[secure] a person's name in the panel does not truncate").toContain('truncate');
+    expect(role?.className, "[secure] Lem's role word in the panel can be pushed aside").toContain(
+      'shrink-0',
+    );
+    cleanup();
+    render(<Interstitial me={me({ resource_label: LONG })} path="/x" choose={vi.fn()} />);
+    expect(screen.getByTestId('tab-interstitial-name').className).toContain('truncate');
+  });
+});
+
+describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
+  it("[secure] a guest's: Lem's logo, Shared with you, by its owner, and the account", () => {
+    render(
+      <Interstitial
+        me={me({
+          share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+          role: 'app.user',
+          owner_name: 'Ann',
+          account_name: 'Bo',
+        })}
+        path="/x"
+        choose={vi.fn()}
+      />,
+    );
+    const bar = screen.getByTestId('tab-interstitial-bar');
+    expect(bar.querySelector('svg, img'), 'the logo').not.toBe(null);
+    expect(
+      screen.getByTestId('guest-marker').textContent,
+      "[secure] a share's interstitial was not marked",
+    ).toBe('Shared with you');
+    expect(screen.getByTestId('tab-owner').textContent).toBe('by Ann');
+    expect(
+      screen.getByTestId('tab-account').textContent,
+      '[secure] the interstitial does not name the account',
+    ).toBe('Bo');
+    cleanup();
+    render(<Interstitial me={me()} path="/x" choose={vi.fn()} />);
+    expect(screen.queryByTestId('guest-marker')).toBe(null);
+    expect(screen.getByTestId('tab-account').textContent).toBe('Account');
+  });
+});
+
+describe('a page the bfcache gives back (§8, S3-3)', () => {
+  it('[secure] covers the live page while it asks, and never starts its connection again', () => {
+    let current: Screen = { s: 'live' };
+    const fns = new Set<() => void>();
+    const shell = {
+      ...liveShell(me()),
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      getScreen: () => current,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    const show = (s: Screen) => {
+      current = s;
+      act(() => {
+        for (const fn of fns) fn();
+      });
+    };
+    show({ s: 'live', checking: true });
+    expect(screen.getByTestId('tab-checking')).toBeTruthy();
+    expect(screen.getByTestId('tab-frame'), 'the frame stays mounted under the cover').toBeTruthy();
+    show({ s: 'live' });
+    expect(screen.queryByTestId('tab-checking')).toBe(null);
+    expect(shell.conn?.start, '[secure] the connection was started again').toHaveBeenCalledTimes(1);
+  });
+});

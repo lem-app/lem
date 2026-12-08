@@ -54,6 +54,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
 import { extname, join } from 'node:path';
+import { ownTabs } from './tabs.mjs';
 import { accept } from './ws.mjs';
 
 // me.response's session_id as the real CP derives it (auth.SessionDiscriminator).
@@ -64,7 +65,7 @@ const RUNTIME = process.env.RUNTIME_DIR ?? '/srv/runtime';
 const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
 const { validate, validateText, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
-const { isOriginHost, originHost } = await import(`${RUNTIME}/lem-label.js`);
+const { isOriginHost, originHost, originCore } = await import(`${RUNTIME}/lem-label.js`);
 const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protocol.js`);
 
 const CP = 'https://app.lem.test';
@@ -212,6 +213,13 @@ const MACHINES = {
         app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', 'app three')] },
     m_gamma: { owner: 'u2', alias: 'gamma', resources: [app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A4', 'bob app')] },
 };
+// Shares, for own tabs only (tabs.mjs): u1's terminal shell on alpha with
+// u2, who can type, and u1's app one with u2. The dashboard's sharing
+// routes are not faked here.
+const SHARES = [
+    { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner: 'u1', grantee: 'u2', machine: 'm_alpha', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', role: 'terminal.typist' },
+    { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2', owner: 'u1', grantee: 'u2', machine: 'm_alpha', resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', role: 'app.user' },
+];
 // The names as they start: /__rt/names/reset puts them back after a spec
 // that renames.
 const START_NAMES = JSON.stringify(Object.fromEntries(Object.entries(MACHINES).map(([id, m]) =>
@@ -376,7 +384,9 @@ async function api(req, res, url) {
             const u = { id: user.user_id, issuer: 'https://id.lem.test', name: user.display_name };
             if (user.email) u.email = user.email;
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
-                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid) });
+                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
+                // config.OwnTabs: the deployment's switch (the global hook).
+                ...(ownTab() ? { own_tab: true } : {}) });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
             // A session's hook engine:<machine>:<version> gives that machine
@@ -397,6 +407,11 @@ async function api(req, res, url) {
             return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [] });
         }
         if (p === '/v1/workspace' && (req.method === 'GET' || req.method === 'PUT')) return await workspace(req, res, s);
+        // Own tabs' dashboard routes (tabs.mjs), where the switch is on.
+        if (ownTab() && p.startsWith('/v1/tabs')) {
+            const done = await tabs.dashboardRoute(req, res, url, s, req.method === 'POST' ? await readBody(req) : '');
+            return done === null ? problem(res, 404, 'not_found', 'Not found') : done;
+        }
         if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
         const text = await readBody(req);
         if (p === '/v1/connections') return createConnection(res, s, text);
@@ -566,6 +581,8 @@ function runOperation(s, machineId, m, doc) {
 
 function revoke(s) {
     s.revoked = true;
+    // Its tab sessions end signed_out, in the same step (ADR-0014 §5.3).
+    tabs.signedOut(s);
     const ids = [...conns.values()].filter((c) => c.session === s).map((c) => c.jti);
     for (const [machine, h] of Object.entries(hosts)) {
         h.send(JSON.stringify({ v: 1, type: 'policy.revoke', id: ulid(), epoch: 0, permit_ids: ids.filter((j) => [...conns.values()].some((c) => c.jti === j && c.machine === machine)) }));
@@ -742,6 +759,10 @@ function serveEvil(req, res, url) {
 // ---- test API (app.lem.test/__rt/) -------------------------------------------------------
 
 async function testApi(req, res, url) {
+    if (url.pathname.startsWith('/__rt/tab/')) {
+        const done = await tabs.testApi(req, res, url);
+        return done === null ? send(res, 404, 'not found') : done;
+    }
     if (url.pathname === '/__rt/state') {
         return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), mutations: ACTIVE.map((m) => m.name) }), { 'Content-Type': 'application/json' });
     }
@@ -796,6 +817,15 @@ async function testApi(req, res, url) {
     return send(res, 404, 'not found');
 }
 
+// ---- own tabs (tabs.mjs) -----------------------------------------------------------------
+
+// Lem's real tab shell on t hosts, and the dashboard's /tab/<label> fixture,
+// while the global hooks "own-tab" and "lem-shell" are both on.
+const lemShell = () => ownTab() && globalHooks.has('lem-shell');
+const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
+    send, problem, json, readBody, refuse, splice, mutate, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
+    originCore, encodeBase64Url, decodeBase64Url, mutateCsp: (k, v) => v, on: lemShell });
+
 // ---- servers -----------------------------------------------------------------------------
 
 async function handle(req, res) {
@@ -807,6 +837,7 @@ async function handle(req, res) {
             return serveDashboard(req, res, url);
         }
         if (isOriginHost(host, SUFFIX)) return serveLabel(req, res, url, host);
+        if (lemShell() && tabs.isTabHost(host)) return await tabs.serveTabHost(req, res, url, host);
         if (SHELL_HOST.test(host)) return await serveShellFixture(req, res, url, host);
         // evil.u.lem.test stands for ADR-0003 O-04's "frame navigated to a
         // foreign origin": under the suffix (so D's frame-src admits it), but
@@ -825,6 +856,10 @@ const server = createHttps(tls, handle);
 server.on('upgrade', (req, socket) => {
     const host = (req.headers.host ?? '').toLowerCase();
     const url = new URL(req.url, `https://${host}`);
+    if (lemShell() && tabs.isTabHost(host) && url.pathname === '/__lem/tab/signaling') {
+        tabs.upgrade(req, socket, accept);
+        return;
+    }
     if (SHELL_HOST.test(host) && url.pathname === '/__rt-tab/signaling') {
         const fs = fixtureSession(req, host);
         const ws = fs === null ? null : accept(req, socket);

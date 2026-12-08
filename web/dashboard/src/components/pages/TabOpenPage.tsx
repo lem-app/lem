@@ -46,7 +46,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProblemError } from '@/api/client';
 import type { ShareItem, ShareRole, TabResolveResponse } from '@/api/types';
 import { useLem, type Lem } from '@/app-context';
-import { ownTabDetail, YoursMarker } from '@/components/own-tab/OwnTab';
+import { ownTabDetail } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
 import { GuestMarker } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
@@ -290,8 +290,9 @@ function Notice({ title, children, action }: { title: string; children: ReactNod
 }
 
 /**
- * The confirm page: what, on which machine, whose (the bar's mark: Yours,
- * or Someone else's, who shared it and the guest's role), and the Lem
+ * The confirm page: what, on which machine, whose (the bar's mark: none on
+ * the user's own, as in the Workspace; Shared with you, who shared it and
+ * the guest's role), and the Lem
  * account signed in. Names come from the dashboard's own lists, as text,
  * and wrap whole: never cut to a prefix (a tooltip is no help on touch).
  * Open is armed, and waits for a guest's share to be known; Cancel goes
@@ -340,10 +341,12 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
   return (
     <Card className="mx-auto max-w-md" data-testid="own-tab-confirm">
       <CardHeader className="gap-3 p-7 pb-2">
-        <span className="flex flex-wrap items-center gap-2">
-          {guest ? <GuestMarker app={app} /> : <YoursMarker />}
-          {share !== undefined && <RoleBadge role={share.role} />}
-        </span>
+        {guest && (
+          <span className="flex flex-wrap items-center gap-2">
+            <GuestMarker />
+            {share !== undefined && <RoleBadge role={share.role} />}
+          </span>
+        )}
         <CardTitle className="text-xl">
           Open <Text wrap value={name ?? (app ? 'this app' : 'this terminal')} /> on{' '}
           <Text wrap value={machine ?? 'its machine'} /> in its own tab?

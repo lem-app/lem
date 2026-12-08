@@ -1,0 +1,56 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+
+  This file is part of Lem.
+
+  Lem is free software: you can redistribute it and/or modify it under
+  the terms of the GNU Affero General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Lem is distributed in the hope that it will be useful, but WITHOUT
+  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+  or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+  Public License for more details.
+-->
+<!--
+  The tab shell's document (ADR-0014 §3.3): the control plane serves it from
+  the dashboard's build (dist/__lem/tab/tab.html, vite.tab.config.ts) to a
+  top-level navigation of a t host only, with the files beside it under
+  /__lem/tab/. It holds one terminal or app in a frame under the Lem bar
+  (src/tab/). No web app manifest: a standalone web app would have storage
+  of its own on iOS (§13).
+-->
+<html lang="en" class="h-full overflow-hidden overscroll-none">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      As the dashboard's index.html: viewport-fit=cover with the safe-area
+      insets, and interactive-widget=resizes-content so a soft keyboard
+      shrinks the layout on Chrome for Android (Safari: lib/viewport.ts).
+    -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <!--
+      Spliced by the control plane as it serves this page: the dashboard's
+      public origin, the origin suffix, its port (empty for the default) and
+      the runtime build the frame must report. Each placeholder appears once.
+    -->
+    <meta name="lem-cp-origin" content="__LEM_PUBLIC_ORIGIN__" />
+    <meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__" />
+    <meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__" />
+    <meta name="lem-build" content="__BB_BUILD__" />
+    <meta name="theme-color" content="#fcfbf7" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/src/assets/brand/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/src/assets/brand/favicon-16x16.png" />
+    <title>Lem</title>
+  </head>
+  <body class="h-full overflow-hidden overscroll-none">
+    <div id="root"></div>
+    <script type="module" src="/src/tab/main.tsx"></script>
+  </body>
+</html>

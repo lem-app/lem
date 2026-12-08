@@ -54,10 +54,30 @@ in the session's machine list (none otherwise): the terminal's touch scroll goes
 `/__bb/clear`; `own-tab` turns on the control plane's own-tab switch (ADR-0014: the runtime spliced
 with `__LEM_OWN_TAB__` "on", and each label page's frame-ancestors naming its own `t<core>`, as
 `serve.go` does); `no-ancestors` drops frame-ancestors from the label pages, so a spec sees a
-frame's own parent check alone. A spec that sets them sets `[]` after.
+frame's own parent check alone; `lem-shell` (with `own-tab`) serves Lem's own tab shell on `t<core>`
+hosts in place of the stand-in below. A spec that sets them sets `[]` after.
 
-**Own tabs.** Lem's tab shell is not built here (ADR-0014 step 4). `fakecp/tab/shell.html` plays
-it: the fake CP serves it on any label-shaped host whose first letter is not `a` or `r` (`t<core>`,
+**Lem's tab shell.** Under `lem-shell` the fake CP (`fakecp/tabs.mjs`) serves the dashboard build's
+`dist/__lem/tab` on `t<core>` hosts, with the TabShell headers and frame-src `serve.go` sends, and
+plays the control plane's tab routes as ADR-0014 §4-§5 specify: `/v1/tabs/resolve/{label}` and
+`POST /v1/tabs` on D, and on the t host the nonce, session (exchange and burn), token, me,
+presence, connections and revoke routes and the `/__lem/tab/signaling` socket (challenge, auth,
+then this tab session's connections only). The dashboard's `/tab/<label>` is its own page
+(TabOpenPage), served as the SPA: with no Workspace intent it shows its confirm, and a spec presses
+its armed Open. The fake does not serve the sharing routes: a spec opening as a guest routes
+`/v1/shared` itself. `/__rt/tab/state` shows the exchanges, requests, auths, pushes and every
+secret the fake issued or was sent; `/__rt/tab/{end,forget,mint,copy,presence,end-share,me-lie,
+off,reset}` play the CP's side (`me-lie` makes `me` name another resource; `presence` sets who is
+attached, and `leak_shares` plants the shares given in a guest's answer, which the real CP never
+does; `off` answers not_found to every tab API route, as own tabs switched off do, the document
+left served). `me` carries `owner_id`, the owner's presence its active `shares`, the token route
+`unknown_key` for a key no row holds (a forgotten one), and the state the shares revoked. Mutations of the shell's
+code target `dashboard` (the fake CP serves `/__lem/tab/` files through the same rewrite).
+`specs/own-tab-shell.spec.ts`; CI runs it on all three engines.
+
+**Own tabs, the stand-in.** Without `lem-shell`, `fakecp/tab/shell.html` plays the shell (the frame
+contract's specs predate Lem's shell, and keep testing the runtime against any parent):
+the fake CP serves it on any label-shaped host whose first letter is not `a` or `r` (`t<core>`,
 the right shell or another core's, and `x<core>`, a kind that does not exist) and on
 `evil.test/tab-shell.html`. Driven through `window.__rt`, it frames a URL with the dashboard's
 sandbox, posts what a spec says with the targetOrigin it says, records what the frame posts, and can
