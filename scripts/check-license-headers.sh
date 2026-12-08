@@ -157,6 +157,8 @@ load_imported() {
 # mismatch fails the gate. An edited vendored file, or a new file beside
 # them, therefore gets no exemption until a reviewed manifest change says so.
 readonly VENDORED_MANIFEST='third_party/vendored.sha256'
+# Trees holding only vendored files: every file in them must be listed.
+readonly VENDORED_TREES=('internal/control/web/vendor')
 declare -A VENDORED=()
 vendored_drift=()
 load_vendored() {
@@ -186,6 +188,21 @@ main() {
       annotate_error "$file"
     done
     printf '\n%s\n' "Re-vendor the pinned version, or record the change there and in THIRD_PARTY_NOTICES.md."
+    return 1
+  fi
+
+  # Every file in a vendored tree is listed (and so pinned): nothing rides
+  # along unpinned beside the vendored files (a source map, a worker).
+  local -a unlisted=()
+  while IFS= read -r -d '' file; do
+    [[ -n "${VENDORED[$file]:-}" ]] || unlisted+=("$file")
+  done < <(find "${VENDORED_TREES[@]}" -type f -print0 2>/dev/null | sort -z)
+  if [[ ${#unlisted[@]} -gt 0 ]]; then
+    printf '\n%s\n' "File(s) in a vendored tree not listed in $VENDORED_MANIFEST:"
+    for file in "${unlisted[@]}"; do
+      printf '  %s\n' "$file"
+      annotate_error "$file"
+    done
     return 1
   fi
 

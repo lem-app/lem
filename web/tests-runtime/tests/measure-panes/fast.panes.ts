@@ -160,15 +160,18 @@ test('F-2 a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
     // xterm's buffer (parsed) and until the render after that (drawn).
     await f.evaluate(() => {
       const T = (window as unknown as { __lemT: { term: { rows: number; buffer: { active: { viewportY: number; length: number; getLine(y: number): { translateToString(t: boolean): string } | undefined } }; onWriteParsed(f: () => void): { dispose(): void }; onRender(f: () => void): { dispose(): void } } } }).__lemT;
-      const w = window as unknown as { __cc: { t0: number | null; parsed: number | null; drawn: number | null } };
-      const C = (w.__cc = { t0: null, parsed: null, drawn: null });
+      type CC = { t0: number | null; parsed: number | null; drawn: number | null };
+      const w = window as unknown as { __cc: CC };
+      const C: CC = { t0: null, parsed: null, drawn: null };
+      w.__cc = C;
       const term = T.term;
       const seen = () => {
         const b = term.buffer.active;
         for (let y = Math.max(0, b.length - term.rows - 2); y < b.length; y++) if (b.getLine(y)?.translateToString(true).includes('flood stopped')) return true;
         return false;
       };
-      addEventListener('keydown', (e) => { if (e.key === 'c' && e.ctrlKey && e.isTrusted && C.t0 === null) C.t0 = e.timeStamp; }, true);
+      // Playwright's Control+C sends key "C" (its own case), a user's "c".
+      addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'c' && e.ctrlKey && e.isTrusted && C.t0 === null) C.t0 = e.timeStamp; }, true);
       const a = term.onWriteParsed(() => {
         if (C.t0 !== null && C.parsed === null && seen()) {
           C.parsed = performance.now() - C.t0;

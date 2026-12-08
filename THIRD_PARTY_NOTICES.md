@@ -235,17 +235,48 @@ licence-header gate holds the files to them.
 | `addon-fit-0.10.0/lib/addon-fit.js` | `lib/addon-fit.js` | `bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089` |
 | `addon-fit-0.10.0/LICENSE` | `LICENSE` | `e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f` |
 
-The same five files, byte for byte (the same hashes), are also vendored at
-`internal/control/web/vendor/<package>-<version>/` for the resource-origin
-terminal page (`internal/control/web/term.html`, ADR-0003 §9.1), which the
-control plane serves on each terminal origin. Both copies are listed in
-`third_party/vendored.sha256`; the engine's copy goes with `shellweb` when that
-is pruned.
+### The terminal page's copy (`internal/control/web/vendor/`)
+
+The resource-origin terminal page (`internal/control/web/term.html`,
+ADR-0003 §9.1), which the control plane serves on each terminal origin,
+loads its own copy from `internal/control/web/vendor/<package>-<version>/`.
+It had the same five 5.5.0 and 0.10.0 files, byte for byte, until terminal
+stage 1a moved it to xterm.js 6 and added the WebGL renderer: the latest
+stable releases (not betas) of the three packages, the addons the ones
+published for xterm 6.0.0 (`peerDependencies`: none; `dependencies`: none).
+The page loads the packages' UMD builds (`lib/*.js`) as classic scripts,
+as before; the `.mjs` builds and source maps are not vendored.
+
+Each tarball was fetched inside a `node:24-bookworm-slim` container (an
+image build on Lem's own builder, the only network access) on 2026-12-08
+and checked, before it was unpacked, against the version's published
+`dist.integrity` (SHA-512) and `dist.shasum` (SHA-1) in the registry's
+metadata and against the same values pinned in the fetch script; all
+matched. The licence is each package's own `LICENSE` file (and its
+`package.json` says `MIT`). `third_party/vendored.sha256` lists the file
+hashes, and the licence-header gate holds the files to them.
+
+| Package | Version | Source | Tarball SHA-256 | Licence |
+|---|---|---|---|---|
+| @xterm/xterm | 6.0.0 | `https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz` (integrity `sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==`, shasum `93637b0f2ee3a70718b5746a27c9c506af16745b`) | `908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6` | MIT |
+| @xterm/addon-fit | 0.11.0 | `https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz` (integrity `sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==`, shasum `ba4778b69fcc9044a060c2176bbe077657d7b37e`) | `26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0` | MIT |
+| @xterm/addon-webgl | 0.19.0 | `https://registry.npmjs.org/@xterm/addon-webgl/-/addon-webgl-0.19.0.tgz` (integrity `sha512-b3fMOsyLVuCeNJWxolACEUED0vm7qC0cy4wRvf3oURSzDTYVQiGPhTnhWZwIHdvC48Y+oLhvYXnY4XDXPoJo6A==`, shasum `02533c3f7c0af3ac9a44bbb095cbd47d48e90c25`) | `b51c9ca08dfd1b35e1f1b833334497a9a8412110569b26e03cb6e1ab7341fb61` | MIT |
+
+| Vendored file (under `internal/control/web/vendor/`) | Package path | SHA-256 |
+|---|---|---|
+| `xterm-6.0.0/lib/xterm.js` | `lib/xterm.js` | `14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972` |
+| `xterm-6.0.0/css/xterm.css` | `css/xterm.css` | `854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6` |
+| `xterm-6.0.0/LICENSE` | `LICENSE` | `b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd` |
+| `addon-fit-0.11.0/lib/addon-fit.js` | `lib/addon-fit.js` | `ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527` |
+| `addon-fit-0.11.0/LICENSE` | `LICENSE` | `e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f` |
+| `addon-webgl-0.19.0/lib/addon-webgl.js` | `lib/addon-webgl.js` | `b85f8d4b3e9756bebb757e3fe47134d70f03ea3d6b187624426d2e2b65dec06c` |
+| `addon-webgl-0.19.0/LICENSE` | `LICENSE` | `21b975c39532001d431dc3b2c29fbff691d83f370833a66b54698bda290fde0e` |
 
 The `LICENSE` files are kept beside the code they cover (and served with
-it). Their texts:
+it). Their texts (xterm 6.0.0's and addon-fit 0.11.0's are, byte for byte,
+those of 5.5.0 and 0.10.0, whose hashes are in the table above):
 
-#### @xterm/xterm 5.5.0 (`vendor/xterm-5.5.0/LICENSE`)
+#### @xterm/xterm 6.0.0 (`vendor/xterm-6.0.0/LICENSE`)
 
 ```text
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -271,10 +302,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-#### @xterm/addon-fit 0.10.0 (`vendor/addon-fit-0.10.0/LICENSE`)
+#### @xterm/addon-fit 0.11.0 (`vendor/addon-fit-0.11.0/LICENSE`)
 
 ```text
 Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+#### @xterm/addon-webgl 0.19.0 (`vendor/addon-webgl-0.19.0/LICENSE`)
+
+```text
+Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -93,7 +93,8 @@ tabbed view; "a workspace" is one of the new layouts (§3.1, §3.5).
 - **Presence** is read once per machine or share, not per tab [V
   `web/dashboard/src/lib/presence-store.ts:16-28`].
 - **The terminal renderer** is xterm.js 5.5.0's DOM renderer; no GPU addon is vendored [V
-  `internal/control/web/vendor/`].
+  `internal/control/web/vendor/`]. (Since terminal stage 1a: xterm.js 6.0.0 with its WebGL
+  addon, the DOM renderer the fallback; term.js's header, Renderer.)
 
 **What the owner wants.** Panes with free tiling that are cross-machine in the browser: several
 machines, terminals, apps and more in one place, with Ghostty's splits, Rex's

@@ -74,6 +74,55 @@ test('O-13: no title reports reach the shell, and the dashboard title is its own
   expect(await page.title()).toBe('Lem');
 });
 
+// What xterm answers a program's queries with (term.js's header,
+// Escape-sequence answers): the fake host's "reports" asks every query
+// xterm might answer, after setting a title, with text of its own in the
+// one that carries any. Each answer allowed is fixed or numbers; every other
+// query goes unanswered, so nothing the program chose comes back to it as
+// typed input.
+const ANSWERS: [string, RegExp][] = [
+  ['DA1', /^\x1b\[\?1;2c$/],
+  ['DA2', /^\x1b\[>0;276;0c$/],
+  ['DSR status', /^\x1b\[0n$/],
+  ['CPR', /^\x1b\[\d+;\d+R$/],
+  ['DECXCPR', /^\x1b\[\?\d+;\d+R$/],
+  ['DECRQM ?2026 (synchronized output)', /^\x1b\[\?2026;[12]\$y$/],
+  ['DECRQM 4', /^\x1b\[4;[0-4]\$y$/],
+  ['DECRQSS SGR', /^\x1bP1\$r0m\x1b\\$/],
+  ['DECRQSS of the program\'s own text, twice: not recognized', /^\x1bP0\$r\x1b\\$/],
+  ['OSC 10', /^\x1b\]10;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+  ['OSC 11', /^\x1b\]11;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+  ['OSC 12', /^\x1b\]12;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+  ['OSC 4;1', /^\x1b\]4;1;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+];
+
+test('[secure] the terminal answers a program\'s queries only with fixed shapes, never with its own text, a title, a size or the clipboard', async ({ page }) => {
+  const f = await hostile(page);
+  const t0 = Date.now();
+  await page.keyboard.type('reports\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('reports done');
+  await page.waitForTimeout(1000);
+  const answers = (await hostLog('stdin'))
+    .filter((l) => l.at >= t0 && l.terminal === RES.termA.id)
+    .map((l) => String(l.data))
+    .filter((d) => d.startsWith('\x1b') || d === '\x05' || /^\d/.test(d));
+  const left = [...answers];
+  for (const [name, shape] of ANSWERS) {
+    const want = name.includes('twice') ? 2 : 1;
+    for (let n = 0; n < want; n++) {
+      const i = left.findIndex((a) => shape.test(a));
+      expect(i, `${name}: no answer of its shape in ${JSON.stringify(answers)}`).toBeGreaterThanOrEqual(0);
+      left.splice(i, 1);
+    }
+  }
+  const all = answers.join('');
+  expect(all, `${SECURE} the program's own text came back in an answer`).not.toContain('EVIL');
+  expect(answers.filter((a) => /t$/.test(a)), `${SECURE} a window or title report was answered`).toEqual([]);
+  expect(answers.filter((a) => a.startsWith('\x1b]52')), `${SECURE} the clipboard query was answered`).toEqual([]);
+  expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), `${SECURE} XTVERSION, XTGETTCAP or a kitty keyboard query was answered`).toEqual([]);
+  expect(left, `${SECURE} answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
+});
+
 test('pasted text loses its escapes, inside the bracket the shell asked for', async ({ page, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox ignores clipboardData on a synthetic paste event');
   const f = await hostile(page);

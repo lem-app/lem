@@ -70,7 +70,7 @@ web/dashboard/src/components/ui/dialog.tsx	the user agent	the browser, as CSS ca
 deploy/nginx/nginx.conf	\$http_user_agent	nginx's User-Agent variable in the access log
 *	Origin-Agent-Cluster	an HTTP response header
 *	originAgentCluster	the DOM's window property for that header
-internal/control/web/vendor/xterm-*/lib/xterm.js	[Aa]gent	vendored xterm.js (third_party/vendored.sha256): not Lem's text
+internal/control/web/vendor/*/lib/*.js	[Aa]g[Ee]nt	vendored xterm.js and its addons (third_party/vendored.sha256): userAgent, magenta, DragEnter; not Lem's text
 web/dashboard/pnpm-lock.yaml	agent-base|https-proxy-agent|http-proxy-agent	npm packages in the lockfile
 internal/engine/host/conn.go	ICE-controlling agent	ICE's term (RFC 8445)
 deploy/host/provision.sh	amazon-ssm-agent	the AWS console agent on the host

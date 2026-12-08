@@ -1577,5 +1577,49 @@
         "replace": "\"Someone\" : plain(e2.name);"
       }
     ]
+  },
+  "term-credit-on-parse": {
+    "control": "terminal stage 1a, flow control: output credit is granted back as xterm parses it (term.write's callback), so a flood holds at most a window in the tab: granted on arrival instead",
+    "spec": "a flood: xterm never holds more than the window unparsed",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "stream.swsp.onArrived(f, false);",
+        "replace": "stream.swsp.onArrived(f, true);"
+      }
+    ]
+  },
+  "term-reports-window": {
+    "control": "ADR-0003 §9.1, escape-sequence answers: windowOptions all false, so no window or title report is answered: a size report allowed",
+    "spec": "the terminal answers a program's queries only with fixed shapes",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "getWinSizeChars: false,",
+        "replace": "getWinSizeChars: true,"
+      }
+    ]
+  },
+  "term-webgl-loss-fallback": {
+    "control": "terminal stage 1a, renderer: a lost WebGL context falls back to the DOM at once (xterm's addon alone draws nothing for 3 s): the capture listener removed",
+    "spec": "a lost WebGL context falls back to the DOM at once",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "screenEl?.addEventListener('webglcontextlost', lost, true);",
+        "replace": ""
+      }
+    ]
+  },
+  "term-webgl-hidden-release": {
+    "control": "terminal stage 1a, renderer: a frame hidden past GPU.releaseAfter gives its WebGL context back: kept instead",
+    "spec": "a hidden terminal gives its WebGL context back",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "else if (want === 'dom' && webgl !== null) dropWebgl();",
+        "replace": "else if (want === 'dom' && webgl !== null && false) dropWebgl();"
+      }
+    ]
   }
 }

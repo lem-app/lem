@@ -27,6 +27,7 @@ import {
     FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, insertAsPaste, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, touchScroll, wordAt,
+    GPU, RendererChoice, outputCredit,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -164,6 +165,24 @@ test('Shift+Enter is ESC CR; every other Enter, and a composition, is left to xt
     assert.equal(keyBytes({ ...key(13, { shiftKey: true }), isComposing: true }), null);
     assert.equal(keyBytes(key(229, { shiftKey: true })), null);
     assert.equal(keyBytes(key(86, { shiftKey: true })), null);
+});
+
+test('Alt with an arrow moves by word, as under xterm 5.5.0; with another modifier, or composing, it is xterm\'s', () => {
+    // Off a Mac: Ctrl's encodings.
+    assert.equal(keyBytes(key(37, { altKey: true })), '\x1b[1;5D');
+    assert.equal(keyBytes(key(39, { altKey: true })), '\x1b[1;5C');
+    assert.equal(keyBytes(key(38, { altKey: true })), '\x1b[1;5A');
+    assert.equal(keyBytes(key(40, { altKey: true })), '\x1b[1;5B');
+    // On a Mac: readline's word moves; Option+Up and Down are xterm's.
+    assert.equal(keyBytes(key(37, { altKey: true }), true), '\x1bb');
+    assert.equal(keyBytes(key(39, { altKey: true }), true), '\x1bf');
+    assert.equal(keyBytes(key(38, { altKey: true }), true), null);
+    assert.equal(keyBytes(key(40, { altKey: true }), true), null);
+    for (const mods of [{}, { altKey: true, ctrlKey: true }, { altKey: true, shiftKey: true }, { altKey: true, metaKey: true }]) {
+        for (const code of [37, 38, 39, 40]) assert.equal(keyBytes(key(code, mods)), null, `${code} ${JSON.stringify(mods)}`);
+    }
+    assert.equal(keyBytes({ ...key(37, { altKey: true }), isComposing: true }), null);
+    assert.equal(keyBytes(key(66, { altKey: true })), null);
 });
 
 test('the context menu is the program\'s only while it tracks the mouse, and never with Shift', () => {
@@ -426,4 +445,67 @@ test('[secure] askAnswered: an allow answers the ask only within offerFor; later
     const ask = { allow: false, off: false };
     assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + PROGRAM_COPY.offerFor + 1)), ask);
     assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + 10)), { allow: true, off: false });
+});
+
+test('the renderer: WebGL while shown and a few seconds hidden, then the DOM until shown again', () => {
+    const c = new RendererChoice({ releaseAfter: 5000, maxLosses: 3 });
+    c.shown(true, 0);
+    assert.equal(c.want('dom', 0), 'webgl');
+    assert.equal(c.wait('webgl', 0), null);
+    // Hidden: kept for releaseAfter, then given back.
+    c.shown(false, 1000);
+    assert.equal(c.want('webgl', 3000), 'webgl');
+    assert.equal(c.wait('webgl', 3000), 3000);
+    assert.equal(c.want('webgl', 6000), 'dom');
+    assert.equal(c.wait('dom', 6000), null);
+    // A hidden frame never asks for a context.
+    assert.equal(c.want('dom', 1500), 'dom');
+    // Shown again: asked for again.
+    c.shown(true, 7000);
+    assert.equal(c.want('dom', 7000), 'webgl');
+    // A frame that starts hidden asks only once shown.
+    const h = new RendererChoice();
+    h.shown(false, 0);
+    assert.equal(h.want('dom', 0), 'dom');
+    h.shown(true, 10);
+    assert.equal(h.want('dom', 10), 'webgl');
+});
+
+test('the renderer: a lost context falls back to the DOM until hidden and shown, and for good after maxLosses', () => {
+    const c = new RendererChoice({ releaseAfter: 5000, maxLosses: 3 });
+    c.shown(true, 0);
+    c.lost();
+    assert.equal(c.want('dom', 1), 'dom', "asked again at once, it would take another frame's context");
+    c.shown(true, 2);
+    assert.equal(c.want('dom', 2), 'dom', 'still shown: still the DOM');
+    c.shown(false, 3);
+    c.shown(true, 4);
+    assert.equal(c.want('dom', 4), 'webgl');
+    c.lost();
+    c.shown(false, 5);
+    c.shown(true, 6);
+    assert.equal(c.want('dom', 6), 'webgl');
+    c.lost();
+    c.shown(false, 7);
+    c.shown(true, 8);
+    assert.equal(c.want('dom', 8), 'dom', 'three losses: the DOM for good');
+    // No WebGL2: the DOM for good.
+    const f = new RendererChoice();
+    f.shown(true, 0);
+    f.failed();
+    assert.equal(f.want('dom', 0), 'dom');
+    f.shown(false, 1);
+    f.shown(true, 2);
+    assert.equal(f.want('dom', 2), 'dom');
+    assert.ok(GPU.releaseAfter >= 1000 && GPU.maxLosses >= 1);
+});
+
+test('output credit: output is granted back as xterm parses it, the rest as it is taken, the tag counted', () => {
+    assert.deepEqual(outputCredit(Uint8Array.of(1, 0x61, 0x62)), { bytes: 3, onParse: true });
+    assert.deepEqual(outputCredit(Uint8Array.of(2, 0x61).buffer), { bytes: 2, onParse: true });
+    // A tag alone, a history answer, a size, an empty FIN: at once.
+    assert.deepEqual(outputCredit(Uint8Array.of(1)), { bytes: 1, onParse: false });
+    assert.deepEqual(outputCredit(Uint8Array.of(6, 0, 0)), { bytes: 3, onParse: false });
+    assert.deepEqual(outputCredit(Uint8Array.of(7, 80, 0, 24, 0)), { bytes: 5, onParse: false });
+    assert.deepEqual(outputCredit(new Uint8Array(0)), { bytes: 0, onParse: false });
 });

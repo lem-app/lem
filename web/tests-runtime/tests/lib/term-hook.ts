@@ -127,13 +127,15 @@ export interface TermStats {
   rows: number;
 }
 
-/** The hook's counts, and which renderer draws: a WebGL canvas in xterm's screen, or xterm's DOM rows. */
+/** The hook's counts, and which renderer draws (term.js's word for it). */
 export function termStats(f: Frame): Promise<TermStats> {
   return f.evaluate(() => {
     const T = (window as unknown as { __lemT?: { term: { cols: number; rows: number } | null; pending: number; maxPending: number; written: number; parsed: number; held: unknown[] } }).__lemT;
     if (T === undefined) throw new Error('no terminal hook in this frame');
-    const screen = document.querySelector('.xterm-screen');
-    const renderer = screen?.querySelector('canvas') ? 'webgl' : document.querySelector('.lem-test-rows') ? 'dom' : 'none';
+    // term.js says which renderer draws (#terminal's data-renderer); before
+    // xterm 6 there was only the DOM's.
+    const said = (document.getElementById('terminal') as HTMLElement | null)?.dataset['renderer'];
+    const renderer = said === 'webgl' ? 'webgl' : said === 'dom' || document.querySelector('.xterm-rows') ? 'dom' : 'none';
     return { pending: T.pending, maxPending: T.maxPending, written: T.written, parsed: T.parsed, held: T.held.length, renderer, cols: T.term?.cols ?? 0, rows: T.term?.rows ?? 0 } as const;
   });
 }

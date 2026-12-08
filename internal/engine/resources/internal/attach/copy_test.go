@@ -90,7 +90,7 @@ func TestVTGround(t *testing.T) {
 // vendored xterm.js the frame runs and replayed here, state by state, so a
 // copy goes in only where the frame's own parser is in its ground state.
 func TestVTMatchesXterm(t *testing.T) {
-	src, err := os.ReadFile("../../../../control/web/vendor/xterm-5.5.0/lib/xterm.js")
+	src, err := os.ReadFile("../../../../control/web/vendor/xterm-6.0.0/lib/xterm.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +108,14 @@ func TestVTMatchesXterm(t *testing.T) {
 	if !strings.Contains(body, "s=i(32,127),r=i(0,24);r.push(25),r.push.apply(r,i(28,32));const n=i(0,14)") {
 		t.Fatalf("the table's sets changed: %.300s", body)
 	}
+	// NON_ASCII_PRINTABLE (0xa0, for every code past 0x9f) is a constant
+	// whose minified name changes between builds (h in 5.5.0, l in 6.0.0):
+	// read it from its GROUND transition, the table's first use of it.
+	nm := regexp.MustCompile(`e\.add\(([a-z]),0,2,0\)`).FindStringSubmatch(body)
+	if nm == nil || nm[1] == "s" || nm[1] == "r" || nm[1] == "i" || nm[1] == "o" || nm[1] == "e" {
+		t.Fatalf("no NON_ASCII_PRINTABLE transition in the table: %.300s", body)
+	}
+	nonASCII := nm[1]
 	set := func(a string) []int {
 		var out []int
 		span := func(lo, hi int) {
@@ -122,7 +130,7 @@ func TestVTMatchesXterm(t *testing.T) {
 			span(0, 24)
 			out = append(out, 25)
 			span(28, 32)
-		case a == "h":
+		case a == nonASCII:
 			out = []int{vtNonASCII}
 		case strings.HasPrefix(a, "i("):
 			var lo, hi int
@@ -148,7 +156,7 @@ func TestVTMatchesXterm(t *testing.T) {
 		return out
 	}
 	var want [vtStates][vtNonASCII + 1]uint8 // setDefault(ERROR, GROUND)
-	calls := regexp.MustCompile(`e\.(add|addMany)\((s|r|h|i\(\d+,\d+\)|\[[\d,]+\]|\d+),(o|\d+),(\d+),(\d+)\)`).FindAllStringSubmatch(body, -1)
+	calls := regexp.MustCompile(`e\.(add|addMany)\((s|r|`+nonASCII+`|i\(\d+,\d+\)|\[[\d,]+\]|\d+),(o|\d+),(\d+),(\d+)\)`).FindAllStringSubmatch(body, -1)
 	if len(calls) < 80 {
 		t.Fatalf("read %d calls only", len(calls))
 	}

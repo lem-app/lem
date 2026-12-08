@@ -166,8 +166,9 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // lines of output, on "redraw" a line that the program draws over 1.5 s
 // later (other text in the same cells, as a full-screen program would),
 // on "appcursor" the application cursor mode (DECCKM) on, as a
-// full-screen program sets it ("normcursor" turns it off), and on "flood"
-// output as fast as the frame's credit allows, until ^C (flood.go).
+// full-screen program sets it ("normcursor" turns it off), on "flood"
+// output as fast as the frame's credit allows, until ^C (flood.go), and on
+// "reports" every query xterm might answer (reports.go).
 // Every input is logged, so a terminal that answered a title report would
 // show it; a mouse report is logged and not echoed. A scroll
 // (tag 5, what the engine hands tmux) is logged as "scroll".
@@ -306,6 +307,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if strings.HasPrefix(string(in), "\x1b[<") || strings.HasPrefix(string(in), "\x1b[M") {
 		return
 	}
+	// The terminal's answer to a query (reports.go): logged, not typed.
+	if isReply(string(in)) {
+		return
+	}
 	st.body.Write(in)
 	line := st.body.String()
 	echo := strings.ReplaceAll(string(in), "\r", "\r\n")
@@ -360,6 +365,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		if cmd == "fullscreen" {
 			historyFullscreen(st)
 			s.termWrite(id, echo+"full screen\r\n$ ")
+			return
+		}
+		if cmd == "reports" {
+			s.termWrite(id, echo+reportsOutput)
 			return
 		}
 		if cmd == "flood" {

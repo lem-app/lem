@@ -12,6 +12,7 @@ scripts/runtime-mutations.sh                             # each control removed:
 scripts/runtime-e2e.sh --project=chromium -g O-08
 RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g O-08   # must fail
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
+RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium   # WebGL taken away: xterm's DOM renderer throughout
 ```
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never
@@ -104,6 +105,17 @@ the guest's permit request, which names the share, passed to the fake CP without
 `mode: "view"`. The dashboard puts `mode: "view"` on the frame's `offer` itself (mutation
 `dash-view-offer` takes it out), and its tab shows the frame's `view_size` and `stream_end`.
 
+**The terminal hook** (`tests/lib/term-hook.ts`, the same file as e2e's): every context gets a
+test-only init script that, in a terminal frame, mirrors xterm's screen as text
+(`.lem-test-rows`: the WebGL renderer, term.js's choice where the browser has WebGL, keeps no text
+in the DOM), counts what term.js hands xterm and xterm has parsed, and can hold xterm's parse
+callbacks back (a frame that stops granting credit). Specs read the mirror, click text by its cell
+(`clickText`), and ask xterm whether it has a selection (`selected`). `RT_TERM_RENDERER=dom` makes
+WebGL unavailable in the frame, so term.js falls back to the DOM renderer. The fake host keeps the
+frame's SWSP credit as the engine does, and its `flood` command writes as fast as that credit
+allows until ^C (`fakehost/flood.go`, `specs/flow.spec.ts`); `reports` asks every query xterm might
+answer (`fakehost/reports.go`).
+
 **Measurements** (`tests/measure/`, not part of the suite or the gate): ADR-0014's step-0 browser
 measurements for the own-tab layout, against static fixture pages the test process serves itself,
 in this harness's Playwright image: `scripts/own-tab-measure.sh`. Results and what they cannot show:
@@ -113,7 +125,8 @@ ADR-0015's step-0 measurements for workspaces and panes (`tests/measure-panes/`,
 suite and the gate) run in one container with the fake CP and fake host beside the test process,
 frames on cross-site `lemhost.test` labels (`RT_LABEL_SUFFIX`): `scripts/panes-measure.sh`. The fake
 host's `/stream` and the fake CP's `POST /__rt/terminals` exist for them. Results:
-`docs/adr/0015-measurements.md`.
+`docs/adr/0015-measurements.md`. `fast.panes.ts` (terminal stage 1a) measures keystroke-to-echo with
+others streaming and ^C during a flood with either renderer, reading xterm through the hook.
 
 ## Skips
 
