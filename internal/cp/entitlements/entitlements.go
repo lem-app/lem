@@ -167,7 +167,7 @@ var Keys = []Key{
 	{Name: "api_access", Kind: Switch, Doc: "API and webhook access",
 		get: func(e *Entitlements) int64 { return boolInt(e.APIAccess) },
 		set: func(e *Entitlements, v int64) { e.APIAccess = v == 1 }},
-	key("relay", Bytes, "own relay per UTC month", func(e *Entitlements) *int64 { return &e.RelayBytes }),
+	key("relay", Bytes, "relay to their own machines per UTC month (to cut a user, set relay_shared too)", func(e *Entitlements) *int64 { return &e.RelayBytes }),
 	key("relay_shared", Bytes, "relay for what is shared with them per UTC month",
 		func(e *Entitlements) *int64 { return &e.SharedRelayBytes }),
 }

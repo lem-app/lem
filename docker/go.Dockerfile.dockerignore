@@ -4,8 +4,10 @@
 # public file, which internal/release compares with the binary's set) and
 # README.md (which must show the same key), and scripts/release/package.sh
 # (whose DARWIN_IN_RELEASE a test ties to lem-release's DarwinReleased),
-# and deploy/bin/lem-render (whose plans blocks internal/cp/entitlements's
-# TestBundlePlans ties to lem-control's figures).
+# deploy/bin/lem-render (whose plans blocks internal/cp/entitlements's
+# TestBundlePlans ties to lem-control's figures), and
+# deploy/turn/coturn-entrypoint.sh (whose total-quota guard internal/cp/turn's
+# TestEntrypointTotalQuota runs).
 # Everything else in the repository (node_modules, Python venvs, .env files)
 # stays out.
 *
@@ -20,3 +22,4 @@
 !README.md
 !scripts/release/package.sh
 !deploy/bin/lem-render
+!deploy/turn/coturn-entrypoint.sh

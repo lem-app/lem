@@ -238,8 +238,7 @@ func (r *Reader) Overview(ctx context.Context, now, since time.Time, month strin
 			return o, err
 		}
 	}
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), coalesce(sum(allow >= 0 AND bytes >= allow),0),
-		coalesce(sum(allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow),0) FROM `+relayAllowed,
+	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), `+relayOverNear+` FROM `+relayAllowed,
 		allowance.Own, month, allowance.Shared).Scan(&o.RelayMonth, &o.RelayOver, &o.RelayNear); err != nil {
 		return o, err
 	}
@@ -749,6 +748,13 @@ const relayAllowed = `(SELECT ru.user_id, ru.pool, ru.bytes,
 			AND o.key = CASE ru.pool WHEN 'shared' THEN 'relay_shared' ELSE 'relay' END) AS overridden
 	FROM relay_usage ru WHERE ru.month = ?2)`
 
+// relayOverNear counts, over relayAllowed's rows, the users with a pool
+// at or over its allowance, and the users with a pool over 80% of its
+// allowance but not at it: each user once per count, whichever pool (PR
+// #250 review S3-7).
+const relayOverNear = `count(DISTINCT CASE WHEN allow >= 0 AND bytes >= allow THEN user_id END),
+		count(DISTINCT CASE WHEN allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow THEN user_id END)`
+
 // Relay reads the Relay page for month: the months with usage, totals by
 // month (12), the month's users' pools by bytes (the top 100), and the
 // meter's report streams.
@@ -776,8 +782,7 @@ func (r *Reader) Relay(ctx context.Context, month string, allowance adminview.Al
 		return rel, err
 	}
 	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), coalesce(sum(CASE pool WHEN 'shared' THEN bytes END),0),
-		count(DISTINCT user_id), coalesce(sum(allow >= 0 AND bytes >= allow),0),
-		coalesce(sum(allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow),0) FROM `+relayAllowed,
+		count(DISTINCT user_id), `+relayOverNear+` FROM `+relayAllowed,
 		allowance.Own, month, allowance.Shared).Scan(&rel.MonthBytes, &rel.MonthSharedBytes, &rel.ActiveUsers, &rel.Over, &rel.Near); err != nil {
 		return rel, err
 	}

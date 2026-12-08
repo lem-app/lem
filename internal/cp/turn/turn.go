@@ -66,7 +66,7 @@ import (
 
 // Limits on mints (this implementation's numbers; the ADRs give none).
 const (
-	MintsPerUser    = 90 // per MintWindow; creating a resource opens it, so each creation costs one
+	MintsPerUser    = 90 // per pool, per MintWindow; creating a resource opens it, so each creation costs one
 	MintsPerMachine = 120
 	MintWindow      = 10 * time.Minute
 )
@@ -137,8 +137,10 @@ func (m *Minter) RelayAvailable() bool {
 
 // ICEServers returns the servers for one of userID's connections: STUN
 // entries as they are, TURN entries with a credential for the user's relay
-// handle of pool that expires after the TTL. The mint limits are per user,
-// whatever the pool.
+// handle of pool that expires after the TTL. The per-user mint limit is
+// per user and pool (PR #250 review S3-2): a shared resource that makes its
+// guest's runtime mint on cue spends the guest's shared mints, never those
+// of their own machines; the per-machine limit is the machine's.
 func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServer, error) {
 	if !pool.Valid() {
 		return nil, fmt.Errorf("turn: no pool %q", pool)
@@ -159,7 +161,7 @@ func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServ
 		return out, nil
 	}
 	now := m.now()
-	if !m.perUser.Allow(userID, now) || !m.perMachine.Allow(machineID, now) {
+	if !m.perUser.Allow(userID+"/"+string(pool), now) || !m.perMachine.Allow(machineID, now) {
 		return nil, ErrLimited
 	}
 	user := fmt.Sprintf("%d:%s", now.Add(m.cfg.TTL).Unix(), PoolHandle(m.cfg.Secret, userID, pool))

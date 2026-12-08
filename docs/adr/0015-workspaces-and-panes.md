@@ -909,7 +909,10 @@ second handle per guest.**
 
 - **Two buckets per person.** The CP mints credentials for connections to the user's own resources
   under today's handle, and for every connection through a share under a second one,
-  HMAC(secret, "shared" ‖ user ID). coturn's `user-quota` then counts each bucket on its own: no
+  HMAC(secret, "shared" ‖ user ID). (Erratum, as built in PR #250: the shared handle is the own
+  handle's construction under its own derived key, base32 of HMAC-SHA256(K_s, user ID) cut to 16
+  characters, with K_s = HMAC-SHA256(secret, "lem relay shared handle v1"); domain-separated from
+  the own handle's "lem relay handle v1" and the meter's key, and the same shape.) coturn's `user-quota` then counts each bucket on its own: no
   share can starve the guest's own panes; shares can still starve each other (recorded).
 - **Allowance, the same split.** When the meter maps handles back (stage 2, ADR-0006 Appendix C), it
   writes the shared handle to the guest's **shared** relay allowance, a new entitlement row beside

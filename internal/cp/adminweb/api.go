@@ -637,7 +637,7 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 		add("warning", "relay_over_budget", "This month's relay is projected past its budget", 1, "/admin/relay")
 	}
 	if o.RelayOver > 0 {
-		add("warning", "users_over_allowance", plural(o.RelayOver, "relay allowance", "relay allowances")+" used up this month", o.RelayOver, "/admin/relay")
+		add("warning", "users_over_allowance", plural(o.RelayOver, "user has", "users have")+" used a whole relay allowance (own machines or shared with them) this month", o.RelayOver, "/admin/relay")
 	}
 	if n := o.EventCounts[string(audit.SigningKeyWithdrawn)]; n > 0 {
 		add("warning", "signing_key_withdrawn", plural(n, "permit-signing key was", "permit-signing keys were")+" withdrawn "+words, n, "/admin/system")
@@ -657,7 +657,7 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 		add(level, "machine_auth_failed", plural(n, "machine sign-in", "machine sign-ins")+" failed "+words, n, "/admin/audit?type=machine.auth_failed")
 	}
 	if o.RelayNear > 0 {
-		add("info", "users_near_allowance", plural(o.RelayNear, "relay allowance", "relay allowances")+" over 80% used this month", o.RelayNear, "/admin/relay")
+		add("info", "users_near_allowance", plural(o.RelayNear, "user has", "users have")+" used over 80% of a relay allowance this month", o.RelayNear, "/admin/relay")
 	}
 	if n := o.EventCounts[string(audit.SignInFailed)]; n > 0 {
 		add("info", "sign_in_failed", plural(n, "sign-in", "sign-ins")+" failed "+words, n, "/admin/audit?type=session.sign_in_failed")

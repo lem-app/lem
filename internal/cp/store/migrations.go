@@ -597,6 +597,14 @@ CREATE TABLE relay_usage_pooled (
 INSERT INTO relay_usage_pooled (user_id, pool, month, bytes) SELECT user_id, 'own', month, bytes FROM relay_usage;
 DROP TABLE relay_usage;
 ALTER TABLE relay_usage_pooled RENAME TO relay_usage;
+-- An operator's relay override, set when a user had one pool, applies to
+-- the new shared pool too (relay_shared, the shared pool's key): a user cut
+-- to relay=0 must not relay through shares at the plan's allowance, and a
+-- user given more keeps it there as well. Same value and time, the note
+-- saying where it came from; no relay_shared row exists before this step.
+INSERT INTO entitlement_overrides (user_id, key, value, set_at, note)
+	SELECT user_id, 'relay_shared', value, set_at, 'migration 18, from relay: ' || note
+	FROM entitlement_overrides WHERE key = 'relay';
 `},
 }
 

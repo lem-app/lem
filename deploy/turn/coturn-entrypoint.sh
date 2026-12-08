@@ -76,6 +76,14 @@ case "$total" in
   *[!0-9]* | "") fail "LEM_TURN_TOTAL_QUOTA is not a number: $total" ;;
 esac
 [ "$total" -ge 48 ] && [ "$total" -le 840 ] || fail "LEM_TURN_TOTAL_QUOTA must be 48-840 (3 x user-quota, the relay port range): $total"
+# A person has two relay handles (their own machines', and what is shared
+# with them: ADR-0015 §8.4), so holds up to 2 x user-quota = 32: below 96
+# one person can take a third of the relay or more. A configuration from
+# before still starts (refusing it would take relay away on an update);
+# it says so at every start.
+if [ "$total" -lt 96 ]; then
+  echo "coturn-entrypoint: warning: LEM_TURN_TOTAL_QUOTA $total is below 96: one person holds up to 32 allocations (2 relay handles x user-quota 16), so set it to 96 or more (docs/operations/coturn.md)" >&2
+fi
 
 secret_file=/run/secrets/turn-secret
 [ -r "$secret_file" ] || fail "$secret_file is missing or unreadable (0600, uid 64534)"

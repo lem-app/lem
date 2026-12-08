@@ -27,7 +27,8 @@ import (
 // override of relay_shared for the shared pool, never relay's), the
 // month's shared part, and users counted once; the Users list sorts by
 // both pools together; the User page splits each month by pool; the
-// Overview counts each pool over its own allowance.
+// Overview counts users with a pool over its own allowance, each once
+// (PR #250 review S3-7: u0, over in both pools, is one user over).
 func TestReaderRelayPools(t *testing.T) {
 	ctx := context.Background()
 	db, r, seed, now := openReader(t)
@@ -43,7 +44,7 @@ func TestReaderRelayPools(t *testing.T) {
 	plan := adminview.Allowances{Own: 7_000_000_000, Shared: 5_000_000_000}
 	rel, err := r.Relay(ctx, seed.Month, plan)
 	if err != nil || len(rel.Users) != 4 || rel.ActiveUsers != 3 || rel.MonthBytes != 20_000_000_000 ||
-		rel.MonthSharedBytes != 2_000_000_000 || rel.Over != 3 {
+		rel.MonthSharedBytes != 2_000_000_000 || rel.Over != 2 {
 		t.Fatalf("relay %+v %v", rel, err)
 	}
 	var own, shared *adminview.RelayUser
@@ -65,7 +66,7 @@ func TestReaderRelayPools(t *testing.T) {
 		t.Fatalf("totals %+v", rel.Totals)
 	}
 	o, err := r.Overview(ctx, now, now.AddDate(0, 0, -1), seed.Month, plan)
-	if err != nil || o.RelayOver != 3 || o.RelayMonth != 20_000_000_000 {
+	if err != nil || o.RelayOver != 2 || o.RelayMonth != 20_000_000_000 {
 		t.Fatalf("overview over %d month %d %v", o.RelayOver, o.RelayMonth, err)
 	}
 	users, _, err := r.Users(ctx, adminview.UserQuery{Limit: 10, Now: now, Month: seed.Month, Sort: "relay"})

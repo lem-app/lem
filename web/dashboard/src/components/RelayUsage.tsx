@@ -40,11 +40,25 @@ export const POOL_LABEL: Record<RelayPool, string> = {
   shared: 'Shared with you',
 };
 
-/** The pools the response holds, own first. */
+/** A pool with its two numbers. The decoder already refuses anything
+ * else; this keeps "NaN of NaN GB" off the screen whatever arrives. */
+function isPool(p: unknown): p is RelayPoolUsage {
+  if (typeof p !== 'object' || p === null) return false;
+  const { used, allowance } = p as { used?: unknown; allowance?: unknown };
+  return (
+    typeof used === 'number' &&
+    Number.isFinite(used) &&
+    typeof allowance === 'number' &&
+    Number.isFinite(allowance)
+  );
+}
+
+/** The pools the response holds, own first; none for any other shape
+ * (another release's, across a deploy: nothing shows until a reload). */
 export function relayPools(u: RelayUsageResponse): [RelayPool, RelayPoolUsage][] {
   const out: [RelayPool, RelayPoolUsage][] = [];
-  if (u.own !== undefined) out.push(['own', u.own]);
-  if (u.shared !== undefined) out.push(['shared', u.shared]);
+  if (isPool(u.own)) out.push(['own', u.own]);
+  if (isPool(u.shared)) out.push(['shared', u.shared]);
   return out;
 }
 
@@ -67,11 +81,13 @@ export function relayUsageText(
 }
 
 /** This month's relay usage, or null when the deployment sets no
- * allowance, or while it loads, or when it cannot be read. */
+ * allowance, or while it loads, or when it cannot be read: also when it
+ * holds no pool (a control plane of another release, refused by the
+ * decoder or not), so nothing shows rather than a wrong figure. */
 export function useRelayUsage(): RelayUsageResponse | null {
   const { api } = useLem();
   const [u] = useLoad(() => api.relayUsage(), 'relay-usage');
-  return u.state === 'ok' ? u.value : null;
+  return u.state === 'ok' && u.value !== null && relayPools(u.value).length > 0 ? u.value : null;
 }
 
 /** The used part of a pool's allowance as a bar, read out as "3.2 of 20 GB". */

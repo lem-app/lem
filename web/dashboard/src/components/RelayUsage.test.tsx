@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
 import type { RelayUsageResponse } from '@/api/types';
+import { decodeHttp, SCHEMA } from '@/api/wire';
+import { validateText, type WireContract } from '@lem/runtime/lem-wire.js';
 import { RelayUsage, relayPools, relayUsageText, useRelayUsage } from './RelayUsage';
 
 const DEC1 = Date.UTC(2026, 11, 1);
@@ -97,6 +99,60 @@ describe('the relay allowance lines (ADR-0006 Appendix C, ADR-0015 §8.4)', () =
     });
     await waitFor(() => expect(asked).toBe(true));
     expect(container.innerHTML).toBe('');
+  });
+
+  it('version skew: either side of a deploy shows nothing until reload, never NaN', async () => {
+    const DEPLOYED = {
+      own: { used: 1_000_000_000, allowance: 20_000_000_000 },
+      shared: { used: 0, allowance: 20_000_000_000 },
+      resets_at: DEC1,
+    };
+    const OLD = { used: 1_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 };
+    // A tab opened before the deploy holds the old contract, where the
+    // answer was {used, allowance, resets_at}: the new answer is refused by
+    // its strict decoder, so the hook gets an error and shows nothing.
+    const old = structuredClone(SCHEMA) as unknown as {
+      channels: { http: { messages: Record<string, { fields: object; optional?: string[] }> } };
+    };
+    old.channels.http.messages['relay.usage.response'] = {
+      fields: { used: 'u53', allowance: 'u53', resets_at: 'unix_ms' },
+    };
+    expect(() =>
+      validateText(old as unknown as WireContract, 'http', 'relay.usage.response', JSON.stringify(DEPLOYED)),
+    ).toThrow();
+    // This dashboard against a control plane not yet updated: refused too.
+    expect(() => decodeHttp('relay.usage.response', JSON.stringify(OLD))).toThrow();
+    const api = new HttpApi(async () => new Response(JSON.stringify(OLD), { status: 200 })).forUser(
+      'u_1',
+      () => {},
+    );
+    await expect(api.relayUsage()).rejects.toThrow();
+    let asked = false;
+    const { container } = renderWith(async () => {
+      asked = true;
+      throw new Error('relay.usage.response: refused');
+    });
+    await waitFor(() => expect(asked).toBe(true));
+    expect(container.innerHTML).toBe('');
+    cleanup();
+    // And a shape that got past the decoder anyway (no pool, or a pool
+    // without its numbers): nothing, never "NaN of NaN GB".
+    expect(relayPools(OLD as unknown as RelayUsageResponse)).toEqual([]);
+    expect(relayPools({ own: { allowance: 5 }, resets_at: DEC1 } as unknown as RelayUsageResponse)).toEqual(
+      [],
+    );
+    for (const odd of [OLD, { resets_at: DEC1 }]) {
+      let seen = false;
+      const r = renderWith(async () => {
+        seen = true;
+        return odd as unknown as RelayUsageResponse;
+      });
+      await waitFor(() => expect(seen).toBe(true));
+      await new Promise((res) => setTimeout(res, 0));
+      expect(r.container.innerHTML).toBe('');
+      expect(r.container.textContent).not.toContain('NaN');
+      cleanup();
+    }
   });
 
   it('the client reads not_found as no allowance', async () => {

@@ -391,7 +391,7 @@ type Relay struct {
 	Users            []RelayUser
 	UsersMore        bool
 	Streams          []MeterStream
-	Over, Near       int
+	Over, Near       int // users with a pool over (near) its allowance, each once
 	ActiveUsers      int
 	MonthQueried     string
 }

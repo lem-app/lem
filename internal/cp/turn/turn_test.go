@@ -222,3 +222,29 @@ func TestSharedHandle(t *testing.T) {
 		}
 	}
 }
+
+// SECURE (PR #250 review S3-2): the per-user mint limit is per pool. A
+// shared app that makes its guest's runtime mint on cue (a frame that
+// reports failed, so auto falls back to relay) spends the guest's shared
+// mints only: with them all spent, the guest's own connections still get
+// credentials, and the reverse. Each pool is still bounded.
+func TestMintLimitPerPool(t *testing.T) {
+	for _, c := range []struct{ spent, other turn.Pool }{{turn.Shared, turn.Own}, {turn.Own, turn.Shared}} {
+		m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute}, nil)
+		for i := 0; i < turn.MintsPerUser; i++ {
+			// Across machines, so only the per-user limit is reached.
+			if _, err := m.ICEServers(alice, "m_"+strconv.Itoa(i%3), c.spent); err != nil {
+				t.Fatalf("%s mint %d: %v", c.spent, i, err)
+			}
+		}
+		if _, err := m.ICEServers(alice, "m_9", c.spent); err != turn.ErrLimited {
+			t.Fatalf("SECURE: over the %s pool's mint limit: %v", c.spent, err)
+		}
+		if _, err := m.ICEServers(alice, "m_9", c.other); err != nil {
+			t.Fatalf("SECURE: with alice's %s mints spent, her %s pool's mint: %v", c.spent, c.other, err)
+		}
+		if _, err := m.ICEServers(bob, "m_9", c.spent); err != nil {
+			t.Fatalf("another user: %v", err)
+		}
+	}
+}
