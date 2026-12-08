@@ -67,11 +67,21 @@ type Socket struct {
 }
 
 func (h *Harness) dial(path string, hdr http.Header, channel string, read bool) (*Socket, *http.Response, error) {
+	return h.dialHost(Host, path, hdr, channel, read)
+}
+
+// DialHost dials a signaling-channel WebSocket at path with Host host (a
+// label host's, say) and exactly the headers hdr: no cookie, no user.
+func (h *Harness) DialHost(host, path string, hdr http.Header) (*Socket, *http.Response, error) {
+	return h.dialHost(host, path, hdr, wire.ChanSignaling, true)
+}
+
+func (h *Harness) dialHost(host, path string, hdr http.Header, channel string, read bool) (*Socket, *http.Response, error) {
 	u := "ws" + strings.TrimPrefix(h.CP.URL, "http") + path
 	if hdr == nil {
 		hdr = http.Header{}
 	}
-	hdr.Set("Host", Host)
+	hdr.Set("Host", host)
 	ws, resp, err := websocket.DefaultDialer.Dial(u, hdr)
 	if err != nil {
 		return nil, resp, err

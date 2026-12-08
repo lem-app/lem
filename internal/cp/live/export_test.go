@@ -33,6 +33,36 @@ func (h *Hub) LiveSockets() int {
 	return len(h.live)
 }
 
+// TabSockets is how many authenticated tab sockets the hub holds.
+func (h *Hub) TabSockets() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for b := range h.browsers {
+		if b.tab != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// OwnerMinted is GuestMinted for an owner's connection.
+func (h *Hub) OwnerMinted(f func()) { h.ownerMinted.Store(&f) }
+
+// BeforeTabRegister runs f in each tab socket's handler after its tab.auth
+// was checked and before the socket is registered.
+func (h *Hub) BeforeTabRegister(f func()) { h.beforeTabRegister.Store(&f) }
+
+// TabSpent is how many nonces the spent set holds.
+func (h *Hub) TabSpent() int {
+	h.tabs.mu.Lock()
+	defer h.tabs.mu.Unlock()
+	return len(h.tabs.spent)
+}
+
+// TabHandshakes is how many tab sockets wait for their tab.auth.
+func (h *Hub) TabHandshakes() int64 { return h.tabs.handshakes.Load() }
+
 // FailOpSends makes every later operation.request fail to queue, as when
 // the engine's socket is closing.
 func (h *Hub) FailOpSends() {

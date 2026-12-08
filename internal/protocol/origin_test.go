@@ -44,6 +44,12 @@ type originVectors struct {
 		Host string `json:"host"`
 		OK   bool   `json:"ok"`
 	} `json:"hosts"`
+	// TabHosts are ADR-0014's t hosts: CP is what the control plane's
+	// regex (IsOriginHost) must say.
+	TabHosts []struct {
+		Host string `json:"host"`
+		CP   bool   `json:"cp"`
+	} `json:"tab_hosts"`
 }
 
 // TestOriginVectors: ADR-0003 O-01, the Go side (lem-label.test.mjs is the
@@ -90,6 +96,14 @@ func TestOriginVectors(t *testing.T) {
 	for _, h := range v.Hosts {
 		if got := IsOriginHost(h.Host, v.Suffix); got != h.OK {
 			t.Errorf("IsOriginHost(%q) = %v, want %v", h.Host, got, h.OK)
+		}
+	}
+	if len(v.TabHosts) < 5 {
+		t.Fatalf("%d tab hosts", len(v.TabHosts))
+	}
+	for _, h := range v.TabHosts {
+		if got := IsOriginHost(h.Host, v.Suffix); got != h.CP {
+			t.Errorf("IsOriginHost(%q) = %v, want %v (ADR-0014 OT-22)", h.Host, got, h.CP)
 		}
 	}
 	if IsOriginHost(v.Labels[0].Host, "") {

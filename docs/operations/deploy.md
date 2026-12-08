@@ -381,6 +381,14 @@ and publishing (not built yet). They come from the **`plans` block** of `control
   `LEM_SHARING_ENABLED` by hand) must set `LEM_PLANS` to `free` or `unlimited` and `LEM_ABUSE_CONTACT`
   to its abuse mailbox: `lem-render` and `lem-up` refuse to go on otherwise, and `lem-control` refuses
   to start with sharing on and no `plans` block or no `abuse_contact`, each naming what to set.
+- **Own tabs are off by default** (ADR-0014: a terminal or app opened in a browser tab of its own,
+  under a `t` label host, outside the Workspace). `"own_tabs": {"enabled": true}` in `control.json`,
+  or `LEM_OWN_TABS=1`, turns them on, but only where the resource frames are on another site than
+  the dashboard (`origin_suffix` on another registrable domain, the check app sharing uses): on a
+  same-site deployment they stay off, and `lem-control` logs so at start. Off, `POST /v1/tabs` and
+  every `/__lem/tab/` route answer `not_found` and a `t` host gets the refusal page. No edge change:
+  `t` hosts are label hosts, already under the wildcard certificate and DNS name, and the edge already
+  strips `Cookie` there. A guest's tab needs sharing on too.
 
 **Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
 `lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.

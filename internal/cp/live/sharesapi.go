@@ -1065,7 +1065,7 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 // (ADR-0013, Can use) is connected to as a terminal is, with app.open and
 // no mode, only where apps can be shared and only to an engine at sharing
 // apps' version; its connections count under the same limits, per app.
-func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p auth.Principal, req *wire.ConnectionCreateRequest) {
+func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p auth.Principal, req *wire.ConnectionCreateRequest, tab *tabRef) {
 	if !h.sharing() {
 		httpx.NotFound(w)
 		return
@@ -1180,7 +1180,8 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	}
 	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
-		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections, engine: a}
+		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections, engine: a,
+		tabID: tab.tabID(), jkt: tab.key()}
 	h.mu.Lock()
 	h.conns[issued.CID] = c
 	h.mu.Unlock()
@@ -1193,7 +1194,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	// The share is read again now that the connection is recorded: a
 	// revocation that landed after the decision above found no connection
 	// to close (sharesEnded), so this read is the one that sees it.
-	if !h.guestStillAllowed(ctx, c, p.Session, h.now()) {
+	if !h.guestStillAllowed(ctx, c, p.Session, h.now()) || !h.tabStillAllowed(ctx, c.tabID, c.jkt) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.NotFound(w)

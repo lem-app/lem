@@ -433,6 +433,41 @@ func TestSharing(t *testing.T) {
 	}
 }
 
+// Own tabs (ADR-0014) are off unless own_tabs.enabled or LEM_OWN_TABS
+// turns them on; the two must agree, as every setting's.
+func TestOwnTabsSwitch(t *testing.T) {
+	c, err := withFile(nil, goodFile)
+	if err != nil || c.OwnTabsEnabled {
+		t.Fatalf("SECURE: own tabs on by default: %+v %v", c, err)
+	}
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		file string
+		on   bool
+		want string
+	}{
+		"file on":              {file: strings.Replace(goodFile, `"signup"`, `"own_tabs": {"enabled": true}, "signup"`, 1), on: true},
+		"file off":             {file: strings.Replace(goodFile, `"signup"`, `"own_tabs": {"enabled": false}, "signup"`, 1)},
+		"env on":               {env: map[string]string{config.EnvOwnTabs: "1"}, file: goodFile, on: true},
+		"env not a boolean":    {env: map[string]string{config.EnvOwnTabs: "maybe"}, file: goodFile, want: "not a boolean"},
+		"unknown key":          {file: strings.Replace(goodFile, `"signup"`, `"own_tabs": {"enabled": true, "x": 1}, "signup"`, 1), want: "unknown field"},
+		"env contradicts file": {env: map[string]string{config.EnvOwnTabs: "false"}, file: strings.Replace(goodFile, `"signup"`, `"own_tabs": {"enabled": true}, "signup"`, 1), want: "disagree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := withFile(tc.env, tc.file)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want an error containing %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || c.OwnTabsEnabled != tc.on {
+				t.Fatalf("%+v %v", c, err)
+			}
+		})
+	}
+}
+
 // TrustedEmail: lower-cased, and only from an issuer marked
 // email_verified_trusted that verified it.
 func TestTrustedEmail(t *testing.T) {

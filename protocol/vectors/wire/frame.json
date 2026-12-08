@@ -90,6 +90,18 @@
       "ok": true
     },
     {
+      "id": "init-app-path",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":5173,\"family\":\"v4\"},\"path\":\"/d/abc/grafana?orgId=1\\u0026from=now-6h\"}",
+      "ok": true
+    },
+    {
+      "id": "init-app-path-encoded",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":5173,\"family\":\"v4\"},\"path\":\"/%E2%9C%93/__bb/..x/.y/_z/__lex?a=/../__bb\"}",
+      "ok": true
+    },
+    {
       "id": "prepare-ok",
       "name": "prepare",
       "json": "{\"v\":1,\"t\":\"prepare\"}",
@@ -874,6 +886,209 @@
       "json": "{\"v\":2,\"t\":\"clear_failed\"}",
       "ok": false,
       "note": "one version per channel"
+    },
+    {
+      "id": "init-path-fragment",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a#b\"}",
+      "ok": false,
+      "note": "no fragment (OT-12)"
+    },
+    {
+      "id": "init-path-bb",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__bb/x\"}",
+      "ok": false,
+      "note": "never under /__bb (OT-12)"
+    },
+    {
+      "id": "init-path-bb-bare",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__bb\"}",
+      "ok": false,
+      "note": "never under /__bb (OT-12)"
+    },
+    {
+      "id": "init-path-bb-upper",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__BB/x\"}",
+      "ok": false,
+      "note": "never under /__bb in any case"
+    },
+    {
+      "id": "init-path-bb-escaped",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/%5f_bb/x\"}",
+      "ok": false,
+      "note": "no % that could spell /__bb"
+    },
+    {
+      "id": "init-path-bb-escaped-b",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__%62b/x\"}",
+      "ok": false,
+      "note": "no % that could spell /__bb"
+    },
+    {
+      "id": "init-path-bitbang",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__bitbang__/x\"}",
+      "ok": false,
+      "note": "never under /__bitbang__/ (OT-12)"
+    },
+    {
+      "id": "init-path-lem",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__lem/x\"}",
+      "ok": false,
+      "note": "never under /__lem/ (OT-12)"
+    },
+    {
+      "id": "init-path-lem-case",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__LeM/tab\"}",
+      "ok": false,
+      "note": "never under /__lem/ in any case"
+    },
+    {
+      "id": "init-path-authority",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"//h\"}",
+      "ok": false,
+      "note": "not // (OT-12)"
+    },
+    {
+      "id": "init-path-relative",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"a\"}",
+      "ok": false,
+      "note": "starts with /"
+    },
+    {
+      "id": "init-path-empty",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"\"}",
+      "ok": false,
+      "note": "absent is /, never empty"
+    },
+    {
+      "id": "init-path-cr",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a\\rb\"}",
+      "ok": false,
+      "note": "no CR (OT-12)"
+    },
+    {
+      "id": "init-path-lf",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a\\nb\"}",
+      "ok": false,
+      "note": "no LF (OT-12)"
+    },
+    {
+      "id": "init-path-space",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a b\"}",
+      "ok": false,
+      "note": "no whitespace"
+    },
+    {
+      "id": "init-path-tab",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a\\tb\"}",
+      "ok": false,
+      "note": "no whitespace"
+    },
+    {
+      "id": "init-path-backslash",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a\\\\b\"}",
+      "ok": false,
+      "note": "no backslash, which a browser reads as /"
+    },
+    {
+      "id": "init-path-dot-segment",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a/./b\"}",
+      "ok": false,
+      "note": "no . segment"
+    },
+    {
+      "id": "init-path-dotdot",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a/../__bb/x\"}",
+      "ok": false,
+      "note": "no .. segment"
+    },
+    {
+      "id": "init-path-dotdot-end",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a/..\"}",
+      "ok": false,
+      "note": "no .. segment"
+    },
+    {
+      "id": "init-path-dot-escaped",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a/%2e%2E/b\"}",
+      "ok": false,
+      "note": "no %2e, which a browser reads as a dot"
+    },
+    {
+      "id": "init-path-slash-escaped",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a/..%2f__bb\"}",
+      "ok": false,
+      "note": "no %2f"
+    },
+    {
+      "id": "init-path-backslash-escaped",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a%5Cb\"}",
+      "ok": false,
+      "note": "no %5c"
+    },
+    {
+      "id": "init-path-bad-escape",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a%zz\"}",
+      "ok": false,
+      "note": "a % is always %XX"
+    },
+    {
+      "id": "init-path-short-escape",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a%4\"}",
+      "ok": false,
+      "note": "a % is always %XX"
+    },
+    {
+      "id": "init-path-non-ascii",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/é\"}",
+      "ok": false,
+      "note": "printable ASCII only"
+    },
+    {
+      "id": "init-path-2049",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "ok": false,
+      "note": "at most 2048 bytes"
+    },
+    {
+      "id": "init-path-number",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":1}",
+      "ok": false,
+      "note": "a string"
+    },
+    {
+      "id": "init-terminal-path",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"path\":\"/\"}",
+      "ok": false,
+      "note": "a terminal's init has no path (OT-12)"
     },
     {
       "id": "unknown-t",

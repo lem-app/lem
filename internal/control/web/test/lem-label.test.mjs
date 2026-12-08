@@ -90,6 +90,13 @@ test('host regex', () => {
     assert.equal(isOriginHost('asm3vct53mexzblbhcgon.u.lem.test', ''), false);
 });
 
+test('t hosts are not frame origins (ADR-0014 §12)', () => {
+    assert.ok(vectors.tab_hosts.length >= 5);
+    for (const h of vectors.tab_hosts) {
+        assert.equal(isOriginHost(h.host, vectors.origin_suffix), h.frame, h.host);
+    }
+});
+
 test('prefix follows the resource kind', () => {
     assert.equal(prefixFor('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW'), 'r');
     assert.equal(prefixFor('app_01JDX5Q0Z8K3M4N5P6R7S8T9VW'), 'a');

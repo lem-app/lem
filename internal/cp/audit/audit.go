@@ -132,6 +132,14 @@ const (
 	// the count in the window so far, "not_found=1",
 	// "invitation_mismatch=10".
 	ShareInvitationRefused Type = "share.invitation_refused"
+	// A resource opened in its own tab (ADR-0014 §14): one per successful
+	// exchange, with the user as actor, the parent session, machine,
+	// resource, the share (GrantID) for a guest, and the network.
+	TabOpened Type = "tab.opened"
+	// A refused exchange: Reason spent, expired, binding, signature,
+	// access or no_record; actor and session are the code's. No path,
+	// code, secret, binding, key or token is ever recorded.
+	TabExchangeRefused Type = "tab.exchange_refused"
 )
 
 // MaxSignUpRefusals is how many signup.refused events the store keeps: any
@@ -151,7 +159,7 @@ var known = map[Type]bool{
 	EntitlementSet: true, ReportReceived: true, ReportHeld: true, AdminViewed: true,
 	ShareInvited: true, ShareAccepted: true, ShareDeclined: true, ShareCancelled: true, ShareGranted: true,
 	ShareRevoked: true, ShareLeft: true, ShareExpired: true, ShareEnded: true, ShareConnected: true,
-	ShareInvitationRefused: true, ShareUpdated: true,
+	ShareInvitationRefused: true, ShareUpdated: true, TabOpened: true, TabExchangeRefused: true,
 }
 
 // Known reports whether t is one of the closed set of types.

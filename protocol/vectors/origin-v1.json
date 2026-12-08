@@ -4,6 +4,7 @@
   "domain": "lem-origin-v1",
   "origin_suffix": "u.lem.test",
   "host_regex": "^[ar][a-z2-7]{20}\\.<origin_suffix escaped>$ (lowercased, port stripped)",
+  "cp_host_regex": "^[art][a-z2-7]{20}\\.<origin_suffix escaped>$ (lowercased, port stripped): the control plane's, with t hosts (ADR-0014 §12); tab_hosts are checked against both",
   "labels": [
     {
       "id": "base-app",
@@ -350,6 +351,50 @@
       "host": "rsm3vct53mexzblbhcgon.lem.test",
       "ok": false,
       "note": "the parent of the suffix"
+    }
+  ],
+  "tab_hosts": [
+    {
+      "host": "tsm3vct53mexzblbhcgon.u.lem.test",
+      "cp": true,
+      "frame": false,
+      "note": "a resource's own tab"
+    },
+    {
+      "host": "TSM3VCT53MEXZBLBHCGON.U.LEM.TEST:8443",
+      "cp": true,
+      "frame": false,
+      "note": "lowercased, port stripped"
+    },
+    {
+      "host": "tsm3vct53mexzblbhcgon.u.lem.test:",
+      "cp": false,
+      "frame": false,
+      "note": "an empty port is not a port"
+    },
+    {
+      "host": "tsm3vct53mexzblbhcgo.u.lem.test",
+      "cp": false,
+      "frame": false,
+      "note": "19 characters"
+    },
+    {
+      "host": "tsm3vct53mexzblbhcgon.u.lem.test.evil.test",
+      "cp": false,
+      "frame": false,
+      "note": "the suffix must end the host"
+    },
+    {
+      "host": "x.tsm3vct53mexzblbhcgon.u.lem.test",
+      "cp": false,
+      "frame": false,
+      "note": "labels are single-level"
+    },
+    {
+      "host": "ssm3vct53mexzblbhcgon.u.lem.test",
+      "cp": false,
+      "frame": false,
+      "note": "only a, r and t"
     }
   ],
   "origins": [

@@ -261,6 +261,12 @@ func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 	}
 	h.mu.Unlock()
 	h.revokeConns(ctx, cs, "revoked")
+	// Their tab sessions end, share_ended (ADR-0014 §5.3).
+	ids := make([]string, 0, len(ended))
+	for id := range ended {
+		ids = append(ids, id)
+	}
+	h.endTabs(h.db.EndTabsOfShares(ctx, ids, h.now()))
 }
 
 // guestStillAllowed is a guest connection's half of stillAllowed: the

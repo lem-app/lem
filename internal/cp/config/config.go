@@ -104,6 +104,7 @@ const (
 	EnvRuntimeDir        = "LEM_RUNTIME_DIR"
 	EnvTURNSecret        = "LEM_TURN_SECRET"
 	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
+	EnvOwnTabs           = "LEM_OWN_TABS"
 )
 
 // scalarEnv lists the variables that, when any is set, switch the control
@@ -111,7 +112,7 @@ const (
 var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvOriginSuffixOwned, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
-	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled,
+	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled, EnvOwnTabs,
 }
 
 // Config is everything ADR-0002 and ADR-0003 make configurable.
@@ -181,6 +182,10 @@ type Config struct {
 	// so it never sends a share message, and every sharing route is
 	// not_found; shares it already holds stay in the database.
 	Sharing Sharing
+	// OwnTabsEnabled is the deployment's switch for resources in their own
+	// tab (ADR-0014; control.json's "own_tabs" block, LEM_OWN_TABS): off by
+	// default. OwnTabs says whether they are on.
+	OwnTabsEnabled bool
 	// AbuseContact is the deployment's abuse mailbox (ADR-0011 §12.3), an
 	// email address: every refused report names it, so a reporter whose
 	// report a limit turned away can still reach the operator. "" names
@@ -392,6 +397,17 @@ func (c *Config) AppSharing() bool {
 	return c != nil && c.Sharing.Enabled && c.FramesCrossSite()
 }
 
+// OwnTabs reports whether resources can be opened in their own tab
+// (ADR-0014, me.response's own_tab): the deployment turned them on, and its
+// frames are cross-site with the dashboard (§11, the check app sharing
+// uses). Off, POST /v1/tabs and every t host API route are the uniform
+// not_found and a t host document gets the refusal page. A guest's tab
+// needs sharing on besides, as a guest's connection does. False for a nil
+// config.
+func (c *Config) OwnTabs() bool {
+	return c != nil && c.OwnTabsEnabled && c.FramesCrossSite()
+}
+
 // sampleLabel is a label's first DNS label (ADR-0003 §3: a or r, then 20
 // of [a-z2-7]). The site of a frame is a label host's, not the suffix's: a
 // suffix that is itself on the list (an operator's own listing) puts every
@@ -529,6 +545,9 @@ type fileConfig struct {
 	Sharing           *struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"sharing"`
+	OwnTabs *struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"own_tabs"`
 	Session *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
@@ -645,6 +664,17 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: sharing enabled %q is not a boolean", s))
 		}
 		c.Sharing.Enabled = b
+	}
+	var ownTabsFile *bool
+	if f.OwnTabs != nil {
+		ownTabsFile = f.OwnTabs.Enabled
+	}
+	if s := pick(EnvOwnTabs, boolPtrString(ownTabsFile)); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: own tabs enabled %q is not a boolean", s))
+		}
+		c.OwnTabsEnabled = b
 	}
 	var idleFile, absFile *string
 	if f.Session != nil {
@@ -996,9 +1026,10 @@ var (
 	printable = regexp.MustCompile(`^[\x20-\x7e]{1,64}$`)
 )
 
-// LabelHostPattern returns ADR-0003 §3's Host regex for suffix.
+// LabelHostPattern returns ADR-0003 §3's Host regex for suffix, with
+// ADR-0014's t hosts (a resource's own tab).
 func LabelHostPattern(suffix string) *regexp.Regexp {
-	return regexp.MustCompile(`^[ar][a-z2-7]{20}\.` + regexp.QuoteMeta(suffix) + `$`)
+	return regexp.MustCompile(`^[art][a-z2-7]{20}\.` + regexp.QuoteMeta(suffix) + `$`)
 }
 
 // Validate checks every field, including the cross-field rules.

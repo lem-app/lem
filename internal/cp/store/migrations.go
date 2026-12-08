@@ -534,6 +534,48 @@ CREATE INDEX shares_active_due ON shares (not_after) WHERE state = 'active';
 CREATE INDEX shares_revoke_pending ON shares (machine_id) WHERE revoke_pending = 1;
 CREATE INDEX shares_ended_email ON shares (ended_at) WHERE invite_email IS NOT NULL;
 `},
+	{17, "tab sessions: resources in their own tab", `
+-- ADR-0014 §5.1: a resource open in its own tab. One live row per parent
+-- session and t host; a later open under the same parent re-keys it. The
+-- row holds no secret: the current key's thumbprint (jkt) and public key
+-- (0x04 || X || Y). Ended rows are kept 30 days so a tab loaded later
+-- learns why; share_id is a guest's, whose copy is always off.
+CREATE TABLE tab_sessions (
+	id           TEXT PRIMARY KEY,
+	parent_sid   TEXT NOT NULL REFERENCES sessions (sid),
+	user_id      TEXT NOT NULL REFERENCES users (id),
+	machine_id   TEXT NOT NULL,
+	resource_id  TEXT NOT NULL,
+	share_id     TEXT,
+	host         TEXT NOT NULL,
+	jkt          TEXT NOT NULL,
+	public_key   BLOB NOT NULL,
+	copy         TEXT NOT NULL CHECK (copy IN ('off', 'ask', 'allow')),
+	created_at   INTEGER NOT NULL,
+	last_used_at INTEGER NOT NULL,
+	ended_at     INTEGER,
+	end_reason   TEXT CHECK (end_reason IN ('signed_out', 'expired', 'share_ended', 'gone', 'replaced')),
+	CHECK ((ended_at IS NULL) = (end_reason IS NULL)),
+	CHECK (share_id IS NULL OR copy = 'off')
+) STRICT;
+CREATE UNIQUE INDEX tab_sessions_live ON tab_sessions (parent_sid, host) WHERE ended_at IS NULL;
+CREATE INDEX tab_sessions_share ON tab_sessions (share_id) WHERE ended_at IS NULL AND share_id IS NOT NULL;
+CREATE INDEX tab_sessions_machine ON tab_sessions (machine_id) WHERE ended_at IS NULL;
+CREATE INDEX tab_sessions_host ON tab_sessions (host);
+CREATE INDEX tab_sessions_ended ON tab_sessions (ended_at) WHERE ended_at IS NOT NULL;
+CREATE INDEX tab_sessions_parent_ended ON tab_sessions (parent_sid) WHERE end_reason IN ('replaced', 'gone');
+-- Every key a row has held, the current one included, kept as long as the
+-- row: a superseded key is answered rekeyed, never unknown (§5.2, §8).
+CREATE TABLE tab_session_keys (
+	host           TEXT NOT NULL,
+	jkt            TEXT NOT NULL,
+	tab_session_id TEXT NOT NULL REFERENCES tab_sessions (id) ON DELETE CASCADE,
+	public_key     BLOB NOT NULL,
+	added_at       INTEGER NOT NULL,
+	PRIMARY KEY (host, jkt)
+) STRICT;
+CREATE INDEX tab_session_keys_tab ON tab_session_keys (tab_session_id);
+`},
 }
 
 func checksum(m migration) []byte {

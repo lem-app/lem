@@ -149,6 +149,7 @@ func init() {
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
 		{"operation.result", BrowserOperationResult{}}, {"heartbeat", Heartbeat{}},
+		{"tab.challenge", TabChallenge{}}, {"tab.auth", TabAuth{}}, {"tab.copy", TabCopy{}},
 	} {
 		reg(ChanSignaling, r.name, r.v)
 	}
@@ -178,6 +179,12 @@ func init() {
 		{"share.dismiss.request", ShareDismissRequest{}}, {"share.repin.request", ShareRepinRequest{}},
 		{"invitation.request", InvitationRequest{}}, {"presence.response", PresenceResponse{}},
 		{"report.create.request", ReportCreateRequest{}}, {"report.create.response", ReportCreateResponse{}},
+		{"tab.create.request", TabCreateRequest{}}, {"tab.create.response", TabCreateResponse{}},
+		{"tab.copy.request", TabCopyRequest{}}, {"tab.resolve.response", TabResolveResponse{}},
+		{"tab.nonce.request", TabNonceRequest{}}, {"tab.nonce.response", TabNonceResponse{}},
+		{"tab.session.request", TabSessionRequest{}}, {"tab.token.request", TabTokenRequest{}},
+		{"tab.token.response", TabTokenResponse{}}, {"tab.me.response", TabMeResponse{}},
+		{"tab.connection.create.request", TabConnectionCreateRequest{}}, {"tab.revoke.request", TabRevokeRequest{}},
 	} {
 		reg(ChanHTTP, r.name, r.v)
 	}
@@ -425,6 +432,18 @@ func (*InvitationRequest) UnmarshalJSON([]byte) error          { return ErrUseDe
 func (*PresenceResponse) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*ReportCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ReportCreateResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*TabCreateRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*TabCreateResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*TabCopyRequest) UnmarshalJSON([]byte) error             { return ErrUseDecode }
+func (*TabResolveResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
+func (*TabNonceRequest) UnmarshalJSON([]byte) error            { return ErrUseDecode }
+func (*TabNonceResponse) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*TabSessionRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*TabTokenRequest) UnmarshalJSON([]byte) error            { return ErrUseDecode }
+func (*TabTokenResponse) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*TabMeResponse) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*TabConnectionCreateRequest) UnmarshalJSON([]byte) error { return ErrUseDecode }
+func (*TabRevokeRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*TerminalCreate) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*TerminalStop) UnmarshalJSON([]byte) error               { return ErrUseDecode }
 func (*AppCreate) UnmarshalJSON([]byte) error                  { return ErrUseDecode }

@@ -609,18 +609,20 @@ func (d *DB) EndStaleSessions(ctx context.Context, now time.Time) ([]Session, er
 		if err := rows.Close(); err != nil {
 			return err
 		}
+		tabs := map[string]string{}
 		for _, s := range out {
-			reason := "expired"
+			reason, tab := "expired", TabExpired
 			if s.IdleExpiresAt.After(now) && s.AbsoluteExpireAt.After(now) {
-				reason = "user_disabled"
+				reason, tab = "user_disabled", TabSignedOut
 			}
+			tabs[s.SID] = tab
 			if err := insertAudit(ctx, tx, now, audit.Event{
 				Type: audit.SessionRevoked, ActorID: s.UserID, SessionSID: s.SID, Reason: reason,
 			}); err != nil {
 				return err
 			}
 		}
-		return nil
+		return endTabsOfSessions(ctx, tx, now, tabs)
 	})
 	return out, err
 }
@@ -637,6 +639,9 @@ func (d *DB) RevokeSession(ctx context.Context, tokenHash []byte, now time.Time,
 			return err
 		}
 		e.SessionSID, e.ActorID = s.SID, s.UserID
+		if err := endTabsOfSessions(ctx, tx, now, map[string]string{s.SID: TabSignedOut}); err != nil {
+			return err
+		}
 		return insertAudit(ctx, tx, now, e)
 	})
 	return s, err
@@ -685,14 +690,16 @@ func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Tim
 		if err := rows.Close(); err != nil {
 			return err
 		}
+		tabs := map[string]string{}
 		for _, s := range out {
 			ev := e
 			ev.SessionSID, ev.ActorID = s.SID, s.UserID
 			if err := insertAudit(ctx, tx, now, ev); err != nil {
 				return err
 			}
+			tabs[s.SID] = TabSignedOut
 		}
-		return nil
+		return endTabsOfSessions(ctx, tx, now, tabs)
 	})
 	return out, err
 }

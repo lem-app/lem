@@ -41,6 +41,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -90,6 +91,9 @@ type Core struct {
 
 	now func() time.Time
 	mux *http.ServeMux
+	// labelRequest, if set (tests), sees each label host's request as it
+	// is handed on.
+	labelRequest atomic.Pointer[func(*http.Request)]
 }
 
 // Options are Open's optional inputs.
@@ -185,6 +189,12 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		// ADR-0013 §7.1: a shared app would run same-site with the guest's
 		// dashboard, so this deployment shares terminals only.
 		slog.Info("cp: sharing apps is off: the resource frames are on the dashboard's site (put origin_suffix on another registrable domain to turn it on)",
+			"public_origin", cfg.PublicOrigin, "origin_suffix", cfg.OriginSuffix)
+	}
+	if cfg.OwnTabsEnabled && !cfg.OwnTabs() {
+		// ADR-0014 §11: a tab shell would sit same-site with the dashboard's
+		// session, and gain nothing there.
+		slog.Info("cp: own tabs are off: the resource frames are on the dashboard's site (put origin_suffix on another registrable domain to turn them on)",
 			"public_origin", cfg.PublicOrigin, "origin_suffix", cfg.OriginSuffix)
 	}
 	ledger, err := relay.New(ctx, relay.Options{Metered: cfg.TURN.Allowance > 0, Entitlements: ents,
@@ -314,6 +324,11 @@ func (c *Core) Run(ctx context.Context) {
 					slog.Info("cp: reports past their retention deleted", "count", n)
 				}
 			}
+			// Ended tab sessions are kept 30 days, so a tab loaded later
+			// learns why (ADR-0014 §5.1).
+			if _, err := c.DB.PruneTabs(ctx, now.Add(-store.TabRetention)); err != nil && ctx.Err() == nil {
+				slog.Error("cp: tab session prune", "err", err)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -427,17 +442,68 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.EqualFold(r.Host, c.Config.PublicHost()):
 		if apiPath(r.URL.Path) {
-			h := w.Header()
-			h.Set("Cache-Control", "no-store")
-			h.Set("X-Content-Type-Options", "nosniff")
-			h.Set("Cross-Origin-Resource-Policy", "same-origin")
-			h.Set("Referrer-Policy", "no-referrer")
+			apiHeaders(w.Header())
 			c.mux.ServeHTTP(w, r)
 			return
 		}
 		c.Serve.Dashboard(w, r)
 	case c.labelHost(r.Host):
-		c.Serve.Label(w, r, strings.ToLower(r.Host[:1]))
+		// No label host has a Lem cookie (ADR-0003 §8.3; ADR-0014 §4.3):
+		// none is read there, whatever an edge passes.
+		r.Header.Del("Cookie")
+		if f := c.labelRequest.Load(); f != nil {
+			(*f)(r)
+		}
+		if prefix := strings.ToLower(r.Host[:1]); prefix == protocol.TabPrefix {
+			c.serveTab(w, r)
+		} else {
+			c.Serve.Label(w, r, prefix)
+		}
+	default:
+		serve.Refusal(w)
+	}
+}
+
+// apiHeaders are every API answer's headers, on the public host and the
+// t hosts' tab API.
+func apiHeaders(h http.Header) {
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Referrer-Policy", "no-referrer")
+}
+
+// serveTab serves a t host (ADR-0014 §3.2): the tab shell's document to a
+// top-level navigation on any path, the tab API and the shell's own files
+// under /__lem/tab/, and the refusal page for anything else (another
+// method, a frame, a worker, /__bb/, the runtime). With own tabs off, or
+// frames same-site with the dashboard (§11), a t host is as any unknown
+// host: the API paths are not_found and everything else the refusal page.
+func (c *Core) serveTab(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	if !c.Config.OwnTabs() {
+		if strings.HasPrefix(p, live.TabPathPrefix) && r.Header.Get("Sec-Fetch-Dest") != "document" {
+			apiHeaders(w.Header())
+			httpx.NotFound(w)
+			return
+		}
+		serve.Refusal(w)
+		return
+	}
+	get := r.Method == http.MethodGet || r.Method == http.MethodHead
+	switch {
+	case get && r.Header.Get("Sec-Fetch-Dest") == "document" && r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
+		r.Header.Get("Service-Worker") == "":
+		host := strings.ToLower(r.Host)
+		if i := strings.LastIndexByte(host, ':'); i >= 0 {
+			host = host[:i]
+		}
+		c.Serve.TabShell(w, r, c.Hub.TabOrigin(host), c.Hub.TabFrameHost(r.Context(), host))
+	case live.IsTabAPI(p):
+		apiHeaders(w.Header())
+		c.Hub.ServeTab(w, r)
+	case get && strings.HasPrefix(p, live.TabPathPrefix) && r.Header.Get("Service-Worker") == "":
+		c.Serve.TabFile(w, r, strings.TrimPrefix(p, live.TabPathPrefix))
 	default:
 		serve.Refusal(w)
 	}
@@ -529,7 +595,7 @@ var unboundRoutes = map[string]struct{}{"GET /v1/me": {}}
 // (an HTTP status before the upgrade it cannot): 4002 and 4003.
 func (c *Core) pageUserIs(w http.ResponseWriter, r *http.Request, user string) bool {
 	vs := r.Header.Values(UserHeader)
-	if isUpgrade(r) {
+	if httpx.IsUpgrade(r) {
 		vs = r.URL.Query()["user"]
 	}
 	named := len(vs) == 1 && vs[0] != ""
@@ -537,9 +603,9 @@ func (c *Core) pageUserIs(w http.ResponseWriter, r *http.Request, user string) b
 		return true
 	}
 	switch {
-	case isUpgrade(r) && named:
+	case httpx.IsUpgrade(r) && named:
 		c.closeUpgrade(w, r, wire.SignalingUserMismatch, "not this user")
-	case isUpgrade(r):
+	case httpx.IsUpgrade(r):
 		c.closeUpgrade(w, r, wire.SignalingProtocol, "no user")
 	case named:
 		httpx.Problem(w, "user_mismatch")
@@ -577,30 +643,11 @@ func (c *Core) browserChecks(w http.ResponseWriter, r *http.Request) bool {
 	// ADR-0002 §4: every cookie-authenticated non-GET request and every
 	// WebSocket upgrade carries the exact Origin. An upgrade is a GET, and
 	// a missing Sec-Fetch-Site must not be what lets one through (R4).
-	if (isUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)) && !c.OriginAllowed(r) {
+	if (httpx.IsUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)) && !c.OriginAllowed(r) {
 		httpx.Problem(w, "forbidden_origin")
 		return false
 	}
 	return true
-}
-
-// isUpgrade reports a WebSocket handshake (or an attempt at one).
-func isUpgrade(r *http.Request) bool {
-	for _, v := range r.Header.Values("Upgrade") {
-		for _, tok := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(tok), "websocket") {
-				return true
-			}
-		}
-	}
-	for _, v := range r.Header.Values("Connection") {
-		for _, tok := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // ownNavigation lets a sign-in or step-up start only from a navigation the

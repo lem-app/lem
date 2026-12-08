@@ -51,7 +51,14 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if !ok {
 		return
 	}
-	req := v.(*wire.ConnectionCreateRequest)
+	h.connect(w, r, p, v.(*wire.ConnectionCreateRequest), nil)
+}
+
+// connect is createConnection's work after the body, for the dashboard's
+// connections (tab nil) and a tab's (ADR-0014 §5.2: POST
+// /__lem/tab/connections, by the same code and checks), which is recorded
+// with its tab session and key and checked against them once recorded.
+func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, req *wire.ConnectionCreateRequest, tab *tabRef) {
 	if req.UserID != p.User.ID {
 		httpx.Problem(w, "user_mismatch")
 		return
@@ -59,7 +66,7 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if req.ShareID != "" {
 		// A guest's connection (ADR-0010 §6.4): only under the share it
 		// names, never the owner's decision.
-		h.createGuestConnection(w, r, p, req)
+		h.createGuestConnection(w, r, p, req, tab)
 		return
 	}
 	ctx, now := r.Context(), time.Now()
@@ -118,14 +125,26 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if !ok {
 		return
 	}
+	if f := h.ownerMinted.Load(); f != nil {
+		(*f)()
+	}
 	h.mu.Lock()
 	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
-		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now}
+		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now,
+		tabID: tab.tabID(), jkt: tab.key()}
 	h.mu.Unlock()
 	if !h.sessionLive(ctx, p) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.Problem(w, "unauthenticated")
+		return
+	}
+	// As sessionLive, for a tab's: an end or a re-key that scanned before
+	// the record was stored is seen here.
+	if !h.tabStillAllowed(ctx, tab.tabID(), tab.key()) {
+		h.forget(issued.CID)
+		h.revokePermits(req.MachineID, []string{issued.PermitID})
+		httpx.NotFound(w)
 		return
 	}
 	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{
@@ -428,7 +447,8 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 	var socks []*browserSession
 	if o != nil {
 		for b := range h.browsers {
-			if b.p0.Session.SID == o.sid {
+			// A tab's socket carries no operation.result (ADR-0014 §5.2).
+			if b.tab == nil && b.p0.Session.SID == o.sid {
 				socks = append(socks, b)
 			}
 		}

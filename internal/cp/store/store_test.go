@@ -133,7 +133,7 @@ func TestMigrationsFreshDatabase(t *testing.T) {
 	}
 	want := []string{"allowlist", "audit_events", "enrollments", "entitlement_overrides", "inventories", "login_attempts",
 		"machine_keys", "machines", "memberships", "relay_handles", "relay_meter", "relay_usage", "reports", "schema_migrations",
-		"sessions", "shares", "signing_keys", "tenants", "users", "workspaces"}
+		"sessions", "shares", "signing_keys", "tab_session_keys", "tab_sessions", "tenants", "users", "workspaces"}
 	if got := tables(t, db); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tables %v", got)
 	}

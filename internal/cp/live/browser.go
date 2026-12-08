@@ -34,8 +34,20 @@ import (
 // browserSession is one dashboard tab's signaling socket.
 type browserSession struct {
 	p    *peer
-	p0   auth.Principal // the session that opened it
+	p0   auth.Principal // the session that opened it (a tab's: its parent)
 	msgs *ratelimit.Window
+	// tab is a tab's socket's tab session and key (ADR-0014 §5.2); nil on
+	// the dashboard's.
+	tab *tabSocket
+}
+
+// tabOf is the tab session and key a socket belongs to, "" for the
+// dashboard's.
+func (b *browserSession) tabOf() (id, jkt string) {
+	if b.tab == nil {
+		return "", ""
+	}
+	return b.tab.id, b.tab.jkt
 }
 
 // signaling is GET /v1/signaling, registered through HandleCookie, so the
@@ -121,7 +133,7 @@ func (h *Hub) addBrowser(b *browserSession) browserEntry {
 	defer h.mu.Unlock()
 	n := 0
 	for x := range h.browsers {
-		if x.p0.Session.SID == b.p0.Session.SID {
+		if x.tab == nil && x.p0.Session.SID == b.p0.Session.SID {
 			n++
 		}
 	}
@@ -206,7 +218,12 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
-	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID
+	// A tab's connection opens only on a socket of its tab session under
+	// the key that made it, and the dashboard's only on the dashboard's
+	// (ADR-0014 §5.2).
+	tabID, jkt := b.tabOf()
+	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID &&
+		c.tabID == tabID && c.jkt == jkt
 	limited := ok && (h.guestOpenRefused(c) || !h.guestRoutable(c))
 	if limited {
 		ok = false
