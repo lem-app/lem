@@ -1194,7 +1194,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	// The share is read again now that the connection is recorded: a
 	// revocation that landed after the decision above found no connection
 	// to close (sharesEnded), so this read is the one that sees it.
-	if !h.guestStillAllowed(ctx, c, p.Session, h.now()) || !h.tabStillAllowed(ctx, c.tabID, c.jkt) {
+	if !h.guestStillAllowed(ctx, c, p.Session, h.now(), h.engine(c.machineID)) || !h.tabStillAllowed(ctx, c.tabID, c.jkt) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.NotFound(w)
