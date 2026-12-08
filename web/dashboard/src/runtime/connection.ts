@@ -190,6 +190,12 @@ export function offerMode(
 const isCells = (n: unknown): n is number =>
   Number.isInteger(n) && (n as number) >= 2 && (n as number) <= 1000;
 
+/** What a connection asks of the control plane: a permit (3), and, while
+ * signaling is lost (9), the machine list or a guest's share presence. The
+ * dashboard's API on cp_origin; in a tab shell, its tab session's
+ * (tab/session.ts, ADR-0014 §5.2). */
+export type ConnectionApi = Pick<Api, 'createConnection' | 'machines' | 'sharedPresence'>;
+
 export interface ConnectionDeps {
   cpOrigin: string;
   build: string;
@@ -200,7 +206,7 @@ export interface ConnectionDeps {
    * undefined when not known. */
   engineVersion?: string;
   resource: InventoryItem;
-  api: Api;
+  api: ConnectionApi;
   signaling: Signaling;
   host: FrameHostLike;
   limiter: ReconnectLimiter;
@@ -214,6 +220,10 @@ export interface ConnectionDeps {
    * whether to wait. An app's init names this page's user, as every frame
    * does: the guest's own label (ADR-0013 §7.1). */
   guest?: { shareId: string };
+  /** An app's first path and query, which only a tab shell gives, after
+   * its interstitial's click (init.path, ADR-0014 §3.2, §6): the first
+   * connection's init only. Absent: the front page. */
+  path?: string;
 }
 
 /** What a view says when its stream ends (stream_end): fixed words, never
@@ -434,6 +444,7 @@ export class ResourceConnection {
         machine_id: this.d.machineId,
         resource_id: r.ref.id,
         upstream: { port: r.upstream.port, family: r.upstream.family },
+        ...(this.d.path === undefined ? {} : { path: this.d.path }),
       };
     }
     const scroll = touchScrollByVersion(this.d.engineVersion);
@@ -1088,7 +1099,7 @@ export function touchScrollByVersion(engineVersion: string | undefined): boolean
 /** A guest's stand-in for the machine list (9): the share's presence says
  * whether the machine is online; not_found, that the share is gone. */
 async function guestCheck(
-  api: Api,
+  api: ConnectionApi,
   shareId: string,
 ): Promise<Pick<MachineSummary, 'status' | 'online'> | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1112,8 +1123,8 @@ const WAIT_AGAIN = new Set(['rate_limited', 'unavailable']);
 /** The machine list, read at most once per SHARE_MS for all of a page's
  * connections, and failed after CHECK_TIMEOUT_MS: a request that hangs (a
  * half-open TCP connection after a blip) must not stop the checks. */
-const lists = new WeakMap<Api, { at: number; list: Promise<MachineListResponse> }>();
-function machineList(api: Api): Promise<MachineListResponse> {
+const lists = new WeakMap<ConnectionApi, { at: number; list: Promise<MachineListResponse> }>();
+function machineList(api: ConnectionApi): Promise<MachineListResponse> {
   const now = Date.now();
   const got = lists.get(api);
   if (got !== undefined && now - got.at < SHARE_MS) return got.list;

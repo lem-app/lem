@@ -51,6 +51,16 @@ export interface Signaling {
 }
 
 export const SIGNALING_PATH = '/v1/signaling';
+
+/** A tab shell's socket (ADR-0014 §5.2), on its own t host. */
+export interface TabSocketOptions {
+  /** wss://<the t host>/__lem/tab/signaling */
+  url: string;
+  /** Signs the socket's challenge with the tab session's current key. */
+  auth: (nonce: string) => Promise<{ jkt: string; sig: string }>;
+  /** The owner lowered program copy (tab.copy); the shell only lowers. */
+  onCopy: (copy: 'off' | 'ask') => void;
+}
 const HEARTBEAT_MS = 25_000;
 /** The first reopen waits about this long (±20 %), each next one twice as
  * long, at most REOPEN_MAX_MS. The wait starts over only once a socket has
@@ -84,14 +94,27 @@ export class SignalingSocket implements Signaling {
   private readonly url: string;
   private readonly onUserMismatch: () => void;
 
+  private readonly tab: TabSocketOptions | null;
+
   /** origin: the control plane's. user: the user this page was built for,
    * named in ?user= on every upgrade (a browser cannot set a WebSocket's
    * headers); the control plane closes one naming another user than the
    * session's with USER_MISMATCH, which ends the page (onForeign) and is
-   * never reopened. */
-  constructor(origin: string, user: string, onForeign: () => void) {
-    if (user === '') throw new Error('no user');
-    this.url = `${origin.replace(/^https:/, 'wss:')}${SIGNALING_PATH}?user=${encodeURIComponent(user)}`;
+   * never reopened. Or a tab shell's socket (ADR-0014 §5.2): no cookie and
+   * no user; a socket is its tab session's only once it answered the
+   * control plane's tab.challenge with tab.auth, and nothing is sent or
+   * taken before. */
+  constructor(origin: string, user: string, onForeign: () => void);
+  constructor(tab: TabSocketOptions);
+  constructor(a: string | TabSocketOptions, user = '', onForeign: () => void = () => {}) {
+    if (typeof a === 'string') {
+      if (user === '') throw new Error('no user');
+      this.url = `${a.replace(/^https:/, 'wss:')}${SIGNALING_PATH}?user=${encodeURIComponent(user)}`;
+      this.tab = null;
+    } else {
+      this.url = a.url;
+      this.tab = a;
+    }
     this.onUserMismatch = onForeign;
   }
 
@@ -111,14 +134,7 @@ export class SignalingSocket implements Signaling {
       const settled = () => {
         if (this.opening === mine) this.opening = null;
       };
-      ws.onopen = () => {
-        if (this.shut) {
-          // Closed while this one was opening: it is never used.
-          settled();
-          reject(new Error('signaling closed'));
-          ws.close();
-          return;
-        }
+      const opened = () => {
         this.ws = ws;
         settled();
         openedAt = Date.now();
@@ -127,6 +143,19 @@ export class SignalingSocket implements Signaling {
         }, HEARTBEAT_MS);
         resolve(ws);
         for (const fn of [...this.opens]) fn();
+      };
+      // A tab's socket is open only once it answered its challenge.
+      let authed = this.tab === null;
+      let challenged = false;
+      ws.onopen = () => {
+        if (this.shut) {
+          // Closed while this one was opening: it is never used.
+          settled();
+          reject(new Error('signaling closed'));
+          ws.close();
+          return;
+        }
+        if (authed) opened();
       };
       ws.onerror = () => {
         settled();
@@ -156,13 +185,38 @@ export class SignalingSocket implements Signaling {
         this.reopen(e.code);
       };
       ws.onmessage = (e: MessageEvent) => {
-        this.reopenMs = REOPEN_MS;
         if (typeof e.data !== 'string') return;
         let m: SignalingIn;
         try {
           m = decodeSignaling(e.data);
         } catch {
           return; // refused by the contract: dropped
+        }
+        const tab = this.tab;
+        if (tab !== null && !authed) {
+          // The challenge first, once; anything else first ends the socket.
+          if (m.type !== 'tab.challenge' || challenged) {
+            ws.close();
+            return;
+          }
+          challenged = true;
+          tab.auth(m.nonce).then(
+            ({ jkt, sig }) => {
+              if (ws.readyState !== WebSocket.OPEN || this.shut) return;
+              ws.send(encodeSignaling({ type: 'tab.auth', jkt, sig }, ulid()));
+              authed = true;
+              opened();
+            },
+            () => ws.close(),
+          );
+          return;
+        }
+        this.reopenMs = REOPEN_MS;
+        if (m.type === 'tab.challenge') return;
+        if (m.type === 'tab.copy') {
+          // A tab's socket only; the dashboard's takes none.
+          tab?.onCopy(m.copy);
+          return;
         }
         if (m.type === 'operation.result') this.byKey.get(m.key)?.(m);
         else if (m.type !== 'heartbeat') this.byCid.get(m.cid)?.(m);

@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * The tab shell's page (ADR-0014 §6, §7, §8, §13): the Lem bar over the one
+ * frame, the interstitial, the end screens and the refusals. Every name is
+ * the control plane's (tab.me), set as text, never markup and never a
+ * frame's.
+ */
+
+import { ArrowSquareOutIcon, UsersIcon } from '@phosphor-icons/react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { PresenceEntry, ShareRole, TabMeResponse } from '@/api/types';
+import { Dot, LemLogo } from '@/components/brand';
+import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
+import { Button } from '@/components/ui/button';
+import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
+import { connecting, statusLabel, tone } from '@/components/workspace/conn';
+import { useArming } from '@/lib/arming';
+import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
+import { cn } from '@/lib/utils';
+import { useKeyboardViewport } from '@/lib/viewport';
+import type { ResourceConnection } from '@/runtime/connection';
+import type { ProgramCopy } from '@/runtime/program-copy';
+import type { End } from './session';
+import { accountName, machineName, resourceName, type Screen, type TabShell } from './shell';
+
+/** The bar's role words (§7.1). */
+export const ROLE_WORD: Record<ShareRole, string> = {
+  'terminal.viewer': 'View only',
+  'terminal.typist': 'Can type',
+  'app.user': 'Can use',
+};
+
+export const TAB_COPY_WORDS: CopyWords = {
+  question: 'A program in this terminal wants to copy to your clipboard.',
+  note: 'Allow holds for this tab only.',
+  allow: 'Allow in this tab',
+};
+
+export const REFUSED_TEXT = {
+  browser:
+    "This browser can't open Lem in its own tab. Use the Workspace, or a current Chrome, Edge, Firefox or Safari.",
+  config: "This address isn't set up for Lem.",
+} as const;
+
+/** What each end says (§8; ADR-0013 §11's words where it has them). */
+export function endWords(
+  e: End,
+  kind: 'terminal' | 'app' | null,
+): { title: string; body: string; action: 'sign_in' | 'open' | 'workspace' } {
+  const noun = kind ?? 'resource';
+  switch (e.state) {
+    case 'signed_out':
+      return { title: 'Signed out of Lem', body: `Sign in to open this ${noun} again.`, action: 'sign_in' };
+    case 'expired':
+      return {
+        title: 'Your Lem session ended',
+        body: `Sign in again to go on with this ${noun}.`,
+        action: 'sign_in',
+      };
+    case 'share_ended':
+      return {
+        title: `This ${noun} is no longer shared with you`,
+        body: 'Its owner stopped sharing it, or the access ended.',
+        action: 'workspace',
+      };
+    case 'gone':
+      return {
+        title: `This ${noun} is gone`,
+        body: 'It was removed, or its machine was.',
+        action: 'workspace',
+      };
+    case 'replaced':
+      return {
+        title: 'This tab was closed by Lem',
+        body: 'Too many tabs were open for this sign-in. Open it again to go on.',
+        action: 'open',
+      };
+    case 'rekeyed':
+      return {
+        title: 'This tab was opened again elsewhere',
+        body: 'Open it again here to go on.',
+        action: 'open',
+      };
+    case 'unknown':
+    case 'none':
+      return { title: 'This tab is not signed in', body: 'Open it again to go on.', action: 'open' };
+  }
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <main className="flex h-dvh flex-col items-center justify-center gap-4 overflow-auto p-6 text-center">
+      <LemLogo className="h-6" />
+      <div className="flex max-w-md flex-col items-center gap-3">{children}</div>
+    </main>
+  );
+}
+
+/** The page where the shell cannot run at all (§1: Web Locks, WebCrypto,
+ * IndexedDB), or is not on a tab host. */
+export function Refusal({ text, workspace }: { text: string; workspace: string | null }) {
+  return (
+    <Centered>
+      <p data-testid="tab-refused">{text}</p>
+      {workspace !== null && <WorkspaceLink href={workspace} />}
+    </Centered>
+  );
+}
+
+function WorkspaceLink({ href, className }: { href: string; className?: string }) {
+  return (
+    <Button asChild size="xs" variant="ghost" className={className}>
+      <a href={href} target="_blank" rel="noopener noreferrer" data-testid="tab-workspace">
+        Workspace
+        <ArrowSquareOutIcon aria-hidden="true" />
+      </a>
+    </Button>
+  );
+}
+
+export function TabApp({ shell, workspace }: { shell: TabShell; workspace: string }) {
+  const screen: Screen = useSyncExternalStore(shell.subscribe, shell.getScreen);
+  switch (screen.s) {
+    case 'busy':
+      return (
+        <Centered>
+          <p className="text-muted-foreground" role="status" data-testid="tab-busy">
+            Opening…
+          </p>
+        </Centered>
+      );
+    case 'used':
+      return (
+        <Centered>
+          <p data-testid="tab-used">This link was already used or has expired.</p>
+          <Button onClick={() => void shell.open()}>Open again</Button>
+        </Centered>
+      );
+    case 'failed':
+      return (
+        <Centered>
+          <p data-testid="tab-failed">{screen.text}</p>
+          <WorkspaceLink href={workspace} />
+        </Centered>
+      );
+    case 'ended': {
+      const w = endWords(screen.end, shell.resourceKind);
+      return (
+        <Centered>
+          <h1 className="text-lg font-semibold" data-testid="tab-ended" data-end={screen.end.state}>
+            {w.title}
+          </h1>
+          <p className="text-muted-foreground">{w.body}</p>
+          {w.action === 'workspace' ? (
+            <WorkspaceLink href={workspace} />
+          ) : (
+            <Button onClick={() => void shell.open()}>
+              {w.action === 'sign_in' ? 'Sign in' : 'Open again'}
+            </Button>
+          )}
+        </Centered>
+      );
+    }
+    case 'interstitial':
+      return shell.me === null ? null : (
+        <Interstitial me={shell.me} path={screen.path} choose={(o) => shell.choose(o)} />
+      );
+    case 'live':
+      return shell.me === null || shell.conn === null ? null : (
+        <Live shell={shell} me={shell.me} conn={shell.conn} workspace={workspace} />
+      );
+  }
+}
+
+/** §6: an app path from a link, before anything connects. */
+export function Interstitial({
+  me,
+  path,
+  choose,
+}: {
+  me: TabMeResponse;
+  path: string;
+  choose: (open: boolean) => void;
+}) {
+  const group = useRef<HTMLDivElement>(null);
+  const arming = useArming(group);
+  const [done, setDone] = useState(false);
+  const once = (open: boolean) => () => {
+    if (done) return;
+    setDone(true);
+    choose(open);
+  };
+  return (
+    <Centered>
+      <div
+        ref={group}
+        role="group"
+        aria-label="Open a page"
+        className="flex flex-col items-center gap-3"
+        data-testid="tab-interstitial"
+      >
+        <p>
+          A link wants to open this page of <span className="font-semibold">{resourceName(me)}</span>:
+        </p>
+        <code
+          className="block max-w-full break-all rounded-md bg-subtle px-3 py-2 text-left font-mono text-sm"
+          data-testid="tab-path"
+        >
+          {path}
+        </code>
+        <span className="flex flex-wrap justify-center gap-2">
+          <Button variant="outline" {...arming.button('front', once(false))}>
+            Go to the front page
+          </Button>
+          <Button {...arming.button('open', once(true))}>Open this page</Button>
+        </span>
+      </div>
+    </Centered>
+  );
+}
+
+function Live({
+  shell,
+  me,
+  conn,
+  workspace,
+}: {
+  shell: TabShell;
+  me: TabMeResponse;
+  conn: ResourceConnection;
+  workspace: string;
+}) {
+  const area = useRef<HTMLDivElement>(null);
+  const kb = useKeyboardViewport();
+  useEffect(() => {
+    if (area.current !== null) void conn.start(area.current);
+  }, [conn]);
+  return (
+    <PresenceContext.Provider value={shell.presence}>
+      <div
+        className={cn(
+          'fixed inset-x-0 top-0 flex h-dvh flex-col',
+          kb === null && 'pb-[env(safe-area-inset-bottom)]',
+        )}
+        style={kb !== null ? { top: kb.top, height: kb.height } : undefined}
+      >
+        <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
+        <div ref={area} className="relative min-h-0 flex-1" data-testid="tab-frame">
+          {shell.copy !== null && (
+            <CopyQuestion
+              copy={shell.copy}
+              conn={conn}
+              machineId={me.machine_id}
+              label={resourceName(me)}
+              words={TAB_COPY_WORDS}
+            />
+          )}
+        </div>
+      </div>
+    </PresenceContext.Provider>
+  );
+}
+
+function Bar({
+  shell,
+  me,
+  conn,
+  workspace,
+}: {
+  shell: TabShell;
+  me: TabMeResponse;
+  conn: ResourceConnection;
+  workspace: string;
+}) {
+  const snap = useSyncExternalStore(
+    (fn) => conn.subscribe(fn),
+    () => conn.snapshot,
+  );
+  const guest = me.share_id !== undefined;
+  const down = snap.status !== 'open' && !connecting(snap);
+  return (
+    <header
+      className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs"
+      data-testid="tab-bar"
+    >
+      <LemLogo className="h-3.5 shrink-0" />
+      {guest ? (
+        <GuestMarker app={me.kind === 'app'} />
+      ) : (
+        <span
+          className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 font-medium"
+          data-testid="tab-yours"
+        >
+          Yours
+        </span>
+      )}
+      <span className="min-w-0 truncate font-medium" data-testid="tab-resource">
+        {resourceName(me)}
+      </span>
+      <span className="hidden min-w-0 truncate text-muted-foreground sm:inline" data-testid="tab-machine">
+        {machineName(me)}
+        {me.role !== undefined && ` · ${ROLE_WORD[me.role]}`}
+      </span>
+      <span className="ml-auto flex shrink-0 items-center gap-2">
+        <PresenceIndicator me={me} />
+        <span className="flex items-center gap-1" data-testid="tab-status" data-status={snap.status}>
+          <Dot tone={tone(snap)} pulse={connecting(snap)} />
+          <span className="hidden sm:inline">{statusLabel(snap)}</span>
+        </span>
+        {down && (
+          <Button size="xs" variant="outline" onClick={() => void conn.reconnect()}>
+            Reconnect
+          </Button>
+        )}
+        {shell.copy !== null && me.kind === 'terminal' && (
+          <CopyOff copy={shell.copy} machineId={me.machine_id} off={() => shell.copyOff()} />
+        )}
+        <span className="max-w-32 truncate" data-testid="tab-account">
+          {accountName(me)}
+        </span>
+        <WorkspaceLink href={workspace} />
+      </span>
+    </header>
+  );
+}
+
+/**
+ * The owner's Stop sharing on a person's line (§7.3), armed as §6 says,
+ * through the tab API's signed revoke. Not on any line yet: presence names
+ * no share, and the tab API gives the owner no list of them, so the panel
+ * cannot tell which share a person came in by.
+ */
+export function StopSharing({ who, stop }: { who: string; stop: () => Promise<void> }) {
+  const group = useRef<HTMLSpanElement>(null);
+  const arming = useArming(group);
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  return (
+    <span ref={group} className="flex items-center gap-1">
+      <Button
+        size="xs"
+        variant="destructive-outline"
+        aria-label={`Stop sharing with ${who}`}
+        data-testid="tab-stop-sharing"
+        {...arming.button('stop', () => {
+          if (state === 'busy') return;
+          setState('busy');
+          stop().then(
+            () => setState('idle'),
+            () => setState('failed'),
+          );
+        })}
+      >
+        Stop sharing
+      </Button>
+      {state === 'failed' && <span className="text-red-700">Couldn&apos;t stop sharing.</span>}
+    </span>
+  );
+}
+
+/** Off for this tab (§9), while program copy is not Off already. */
+function CopyOff({ copy, machineId, off }: { copy: ProgramCopy; machineId: string; off: () => void }) {
+  const isOff = useSyncExternalStore(copy.subscribe, () => copy.off(machineId));
+  if (isOff) return null;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      onClick={off}
+      data-testid="tab-copy-off"
+      title="Programs in this terminal can't copy to your clipboard from this tab"
+    >
+      Copy: off for this tab
+    </Button>
+  );
+}
+
+/** §7.3: the people besides the user, a dot while anyone is in, and the
+ * panel with each by name and mode. A join or a leave shows a short note. */
+function PresenceIndicator({ me }: { me: TabMeResponse }) {
+  const source =
+    me.share_id !== undefined
+      ? { kind: 'share' as const, shareId: me.share_id }
+      : { kind: 'machine' as const, machineId: me.machine_id };
+  const p = usePresenceOf(source, me.resource, true);
+  const [open, setOpen] = useState(false);
+  const note = useJoinNote(p?.people ?? null);
+  const people = p?.people ?? [];
+  if (people.length === 0 && note === null) return null;
+  return (
+    <span className="relative flex items-center gap-1">
+      {note !== null && (
+        <span
+          className="hidden text-muted-foreground sm:inline"
+          role="status"
+          data-testid="tab-presence-note"
+        >
+          {note}
+        </span>
+      )}
+      {people.length > 0 && (
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          data-testid="tab-presence"
+          aria-label={`${people.length} other ${people.length === 1 ? 'person' : 'people'} here`}
+        >
+          <Dot tone="green" />
+          <UsersIcon aria-hidden="true" />
+          {people.length}
+        </Button>
+      )}
+      {open && people.length > 0 && (
+        <ul
+          className="absolute right-0 top-7 z-20 min-w-48 rounded-lg border border-border bg-surface p-2 shadow-sm"
+          data-testid="tab-presence-panel"
+        >
+          {people.map((e, i) => (
+            <li key={`${e.user_id ?? '?'}:${e.mode}:${i}`} className="flex justify-between gap-3 py-0.5">
+              <span className="truncate">{personName(e)}</span>
+              <span className="text-muted-foreground">{roleWord(e, undefined)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
+}
+
+/** "Bob joined" / "Bob left" for a few seconds after the list changes. */
+function useJoinNote(people: PresenceEntry[] | null): string | null {
+  const before = useRef<PresenceEntry[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const key = (e: PresenceEntry) => `${e.user_id ?? '?'}:${e.mode}`;
+  // The list's identity, so the note's timer outlives re-renders.
+  const ids = people === null ? null : people.map(key).sort().join(',');
+  useEffect(() => {
+    const prev = before.current;
+    before.current = people;
+    if (prev === null || people === null) return;
+    const was = new Set(prev.map(key));
+    const now = new Set(people.map(key));
+    const joined = people.find((e) => !was.has(key(e)));
+    const left = prev.find((e) => !now.has(key(e)));
+    const text =
+      joined !== undefined
+        ? `${personName(joined)} joined`
+        : left !== undefined
+          ? `${personName(left)} left`
+          : null;
+    if (text === null) return;
+    setNote(text);
+    const t = setTimeout(() => setNote(null), 4000);
+    return () => clearTimeout(t);
+    // The list is its ids.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids]);
+  return note;
+}

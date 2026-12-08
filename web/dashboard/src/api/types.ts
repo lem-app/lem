@@ -515,7 +515,72 @@ export interface WorkspaceConflict {
 }
 
 /** The http messages api/client.ts decodes, by schema name. */
+// ---- own tabs (ADR-0014): the t host's tab API, which only the tab shell calls ----
+
+export interface TabNonceResponse {
+  nonce: string;
+}
+
+/** The key's public JWK, as WebCrypto exports it. */
+export interface TabJwk {
+  kty: string;
+  crv: string;
+  x: string;
+  y: string;
+  ext?: boolean;
+  key_ops?: string[];
+}
+
+/** The exchange (code, o, jwk, sig), or the burn of a code with no record
+ * of its open in this browser (code alone). */
+export type TabSessionRequest = { code: string } | { code: string; o: string; jwk: TabJwk; sig: string };
+
+export interface TabTokenRequest {
+  nonce: string;
+  jkt: string;
+  sig: string;
+}
+
+/** Why a tab session ended, or rekeyed for a key it held before. */
+export type TabEnd = 'signed_out' | 'expired' | 'share_ended' | 'gone' | 'replaced' | 'rekeyed';
+
+export type TabTokenResponse = { state: 'live'; token: string; expires_in: number } | { state: TabEnd };
+
+export interface TabMeResponse {
+  user_id: string;
+  machine_id: string;
+  resource: string;
+  kind: 'terminal' | 'app';
+  upstream?: { port: number; family: Family };
+  engine_version?: string;
+  resource_label?: string;
+  machine_alias?: string;
+  account_name: string;
+  share_id?: string;
+  role?: ShareRole;
+  owner_name?: string;
+  held?: 'listener_changed';
+  copy: 'off' | 'ask' | 'allow';
+}
+
+export interface TabConnectionCreateRequest {
+  fp_b: string;
+  transport: Transport;
+  nonce: string;
+  jkt: string;
+  sig: string;
+}
+
+export interface TabRevokeRequest {
+  nonce: string;
+  jkt: string;
+  sig: string;
+}
+
 export interface HttpBodies {
+  'tab.nonce.response': TabNonceResponse;
+  'tab.token.response': TabTokenResponse;
+  'tab.me.response': TabMeResponse;
   'me.response': MeResponse;
   'machine.list.response': MachineListResponse;
   'resource.list.response': ResourceListResponse;
@@ -564,9 +629,16 @@ export type SignalingIn = Envelope &
         sealed?: string;
       }
     | { type: 'heartbeat'; ts: number }
+    /** A tab's socket only (ADR-0014 §5.2): its first frame, a nonce for
+     * this socket. */
+    | { type: 'tab.challenge'; nonce: string }
+    /** A tab's socket only: the owner lowered program copy (ADR-0014 §9). */
+    | { type: 'tab.copy'; copy: 'off' | 'ask' }
   );
 
 export type SignalingOut =
+  /** A tab's socket only: the answer to tab.challenge. */
+  | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.answer'; cid: string; sdp: string }
   | { type: 'connection.ice'; cid: string; candidate: string }
@@ -622,6 +694,9 @@ export type FrameInit =
       machine_id: string;
       resource_id: string;
       upstream: { port: number; family: Family };
+      /** The content frame's first path and query, which only the tab
+       * shell sends, after its interstitial's click (ADR-0014 §3.2, §6). */
+      path?: string;
     };
 
 export type FrameOut =

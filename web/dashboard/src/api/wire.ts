@@ -57,7 +57,12 @@ export function encodeHttp(name: string, body: object): string {
 /** A signaling message from the control plane. Throws WireError. */
 export function decodeSignaling(text: string): SignalingIn {
   const t = validateText(SCHEMA, 'signaling', null, text);
-  if (t === 'connection.open' || t === 'connection.answer' || t === 'connection.client_error') {
+  if (
+    t === 'connection.open' ||
+    t === 'connection.answer' ||
+    t === 'connection.client_error' ||
+    t === 'tab.auth'
+  ) {
     throw new Error(`signaling: ${t} is browser to control plane`);
   }
   return parseStrictJSON(text, SCHEMA.max_depth) as SignalingIn;

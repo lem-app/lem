@@ -6,7 +6,8 @@
     "edits": [
       {
         "find": "acceptFrameEvent(e2, { source: w, origin: this.origin });",
-        "replace": "acceptFrameEvent(e2, { source: e2.source, origin: this.origin });"
+        "replace": "acceptFrameEvent(e2, { source: e2.source, origin: this.origin });",
+        "count": 2
       }
     ]
   },
@@ -17,7 +18,8 @@
     "edits": [
       {
         "find": "acceptFrameEvent(e2, { source: w, origin: this.origin });",
-        "replace": "acceptFrameEvent(e2, { source: w, origin: e2.origin });"
+        "replace": "acceptFrameEvent(e2, { source: w, origin: e2.origin });",
+        "count": 2
       }
     ]
   },
@@ -135,7 +137,8 @@
     "edits": [
       {
         "find": "terminal: \"clipboard-write\",",
-        "replace": "terminal: \"clipboard-read; clipboard-write\","
+        "replace": "terminal: \"clipboard-read; clipboard-write\",",
+        "count": 2
       }
     ]
   },
@@ -172,7 +175,8 @@
     "edits": [
       {
         "find": "this.d.copy?.ask(this);",
-        "replace": "this.d.copy?.allow(this.d.machineId);"
+        "replace": "this.d.copy?.allow(this.d.machineId);",
+        "count": 2
       }
     ]
   },
@@ -297,7 +301,8 @@
     "edits": [
       {
         "find": "if (isReconnect && !retry && !this.d.limiter.take(id)) {",
-        "replace": "if (isReconnect && !retry && !this.d.limiter.take(id) && false) {"
+        "replace": "if (isReconnect && !retry && !this.d.limiter.take(id) && false) {",
+        "count": 2
       }
     ]
   },
@@ -308,7 +313,8 @@
     "edits": [
       {
         "find": "await verifyOffer({",
-        "replace": "void ({"
+        "replace": "void ({",
+        "count": 2
       }
     ]
   },
@@ -657,7 +663,8 @@
     "edits": [
       {
         "find": "this.onUserMismatch();",
-        "replace": "void 0;"
+        "replace": "void 0;",
+        "count": 2
       }
     ]
   },
@@ -760,7 +767,8 @@
     "edits": [
       {
         "find": ".detail === 0 ? armedNow.current : pressed.current === which;",
-        "replace": ".detail === 0 ? true : true;"
+        "replace": ".detail === 0 ? true : true;",
+        "count": 2
       }
     ]
   },
@@ -771,7 +779,8 @@
     "edits": [
       {
         "find": "document.addEventListener(\"pointerdown\", wait, true);",
-        "replace": "void 0;"
+        "replace": "void 0;",
+        "count": 2
       }
     ]
   },
@@ -1074,7 +1083,8 @@
     "edits": [
       {
         "find": "if (mode === \"view\") return { mode: \"view\" };",
-        "replace": "if (mode === \"view\") return {};"
+        "replace": "if (mode === \"view\") return {};",
+        "count": 2
       }
     ]
   },
@@ -1307,6 +1317,168 @@
       {
         "find": "const off = held.off === true || m.off === true;",
         "replace": "const off = m.off === true;"
+      }
+    ]
+  },
+  "shell-address": {
+    "control": "ADR-0014 §6: the tab shell's first act is to make its address /, whatever it was loaded at",
+    "spec": "TS-01",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (loc.pathname !== \"/\" || loc.search !== \"\" || loc.hash !== \"\") hist.replaceState(null, \"\", \"/\");",
+        "replace": "void hist;"
+      }
+    ]
+  },
+  "shell-burn": {
+    "control": "ADR-0014 §4.2 step 7: a code that lands where no open started is burnt at once",
+    "spec": "TS-04",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (code !== null) await d.api.session({ code }).catch(() => {",
+        "replace": "if (false) await d.api.session({ code }).catch(() => {"
+      }
+    ]
+  },
+  "shell-interstitial": {
+    "control": "ADR-0014 §6: an app path from a link reaches the app only after the interstitial's click",
+    "spec": "TS-03",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (me.kind === \"app\" && this.path !== null && pathFits(me, this.path)) {",
+        "replace": "if (false) {"
+      },
+      {
+        "find": "    this.path = null;\n    if (this.session.ended !== null) return;\n    this.mount(me, origin, path);",
+        "replace": "    path = this.path ?? void 0;\n    this.path = null;\n    if (this.session.ended !== null) return;\n    this.mount(me, origin, path);"
+      }
+    ]
+  },
+  "shell-interstitial-armed": {
+    "control": "ADR-0014 §6 / ADR-0003 §7: the interstitial's buttons take nothing until armed, and only a press begun on them while armed counts",
+    "spec": "TS-03",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".detail === 0 ? armedNow.current : pressed.current === which;",
+        "replace": ".detail === 0 ? true : true;",
+        "count": 2
+      }
+    ]
+  },
+  "shell-source-check": {
+    "control": "ADR-0014 §3.2 / ADR-0003 §5: the tab shell accepts a frame message only from the window it frames",
+    "spec": "TS-06",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "acceptFrameEvent(e2, { source: w, origin: this.origin });",
+        "replace": "acceptFrameEvent(e2, { source: e2.source, origin: this.origin });",
+        "count": 2
+      }
+    ]
+  },
+  "shell-signed-out-clears": {
+    "control": "ADR-0014 §8: signed_out, share_ended and an unknown key clear the app's tab storage",
+    "spec": "TS-08",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return e2.state === \"signed_out\" || e2.state === \"share_ended\" || e2.state === \"unknown\";",
+        "replace": "return false;"
+      }
+    ]
+  },
+  "shell-unknown-clears": {
+    "control": "ADR-0014 §8: a key no tab session held clears the app's tab storage",
+    "spec": "TS-09",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return e2.state === \"signed_out\" || e2.state === \"share_ended\" || e2.state === \"unknown\";",
+        "replace": "return e2.state === \"signed_out\" || e2.state === \"share_ended\";"
+      }
+    ]
+  },
+  "shell-expired-keeps": {
+    "control": "ADR-0014 §8: expired keeps the app's data",
+    "spec": "TS-08",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return e2.state === \"signed_out\" || e2.state === \"share_ended\" || e2.state === \"unknown\";",
+        "replace": "return e2.state !== \"gone\";"
+      }
+    ]
+  },
+  "shell-rekeyed-keeps": {
+    "control": "ADR-0014 §8: rekeyed never clears",
+    "spec": "TS-07",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return e2.state === \"signed_out\" || e2.state === \"share_ended\" || e2.state === \"unknown\";",
+        "replace": "return e2.state === \"signed_out\" || e2.state === \"share_ended\" || e2.state === \"unknown\" || e2.state === \"rekeyed\";"
+      }
+    ]
+  },
+  "shell-copy-lower-only": {
+    "control": "ADR-0014 §9: a copy push only ever lowers a tab's program copy",
+    "spec": "TS-10",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (RANK[to] < RANK[this.mode(machineId)]) this.set(machineId, to);",
+        "replace": "this.set(machineId, to);",
+        "count": 2
+      }
+    ]
+  },
+  "shell-guest-no-copy": {
+    "control": "ADR-0014 §9: a guest's tab has no program copy: no question, no setting",
+    "spec": "TS-11",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    if (!guest) {\n      this.copy = new ProgramCopy(null, me.user_id);",
+        "replace": "    if (true) {\n      this.copy = new ProgramCopy(null, me.user_id);"
+      }
+    ]
+  },
+  "shell-needs-locks": {
+    "control": "ADR-0014 §4.1: without Web Locks (or WebCrypto, IndexedDB) the shell refuses, with no fallback",
+    "spec": "TS-12",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "typeof navigator.locks !== \"undefined\";",
+        "replace": "true;"
+      }
+    ]
+  },
+  "shell-no-clipboard-read": {
+    "control": "ADR-0014 §9: the tab's frame may write the clipboard only",
+    "spec": "TS-13",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "terminal: \"clipboard-write\",",
+        "replace": "terminal: \"clipboard-read; clipboard-write\",",
+        "count": 2
+      }
+    ]
+  },
+  "shell-workspace-noopener": {
+    "control": "ADR-0014 §7.1: the bar's Workspace link opens the dashboard in a new tab without an opener",
+    "spec": "TS-01",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "rel: \"noopener noreferrer\", \"data-testid\": \"tab-workspace\"",
+        "replace": "rel: \"opener\", \"data-testid\": \"tab-workspace\""
       }
     ]
   }

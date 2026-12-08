@@ -28,8 +28,8 @@ const here = (p: string): string => fileURLToPath(new URL(p, import.meta.url));
 
 export default mergeConfig(base, {
   base: '/admin/',
-  // public/ holds the user dashboard's own files (the tab shell's
-  // document): none belongs in the admin bundle.
+  // public/, if any, holds the user dashboard's own files: none belongs in
+  // the admin bundle.
   publicDir: false,
   build: {
     outDir: 'dist-admin',

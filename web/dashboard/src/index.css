@@ -15,12 +15,12 @@
  * Public License for more details.
  */
 
-@import 'tailwindcss';
+@import './theme.css';
 
 /*
  * The UI face: Instrument Sans (SIL OFL 1.1, the licence beside the files;
  * provenance in THIRD_PARTY_NOTICES.md). Bundled, never fetched from another
- * origin, and named once: --font-sans below. Monospace is the system's.
+ * origin, and named once: --font-sans (theme.css). Monospace is the system's.
  */
 @font-face {
   font-family: 'Instrument Sans';
@@ -44,56 +44,4 @@
   font-weight: 600;
   font-style: normal;
   font-display: swap;
-}
-
-/*
- * Brand tokens, from lem.gg: warm cream, near-black, beige borders, orange
- * accent (focus, active, step marks: never small text on cream, too little
- * contrast), yellow for attention.
- */
-@theme {
-  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  --color-background: #fcfbf7;
-  --color-foreground: #0c0c0c;
-  --color-surface: #ffffff;
-  --color-subtle: #f6f4ee;
-  --color-muted: #eae8e2;
-  --color-muted-foreground: #606060;
-  --color-secondary-foreground: #474543;
-  --color-border: #e4dfd4;
-  --color-input: #cac4b7;
-  --color-primary: #0c0c0c;
-  --color-primary-hover: #2a2826;
-  --color-primary-foreground: #fcfbf7;
-  --color-brand: #ff4900;
-  --color-highlight: #fab82b;
-  --color-ring: #ff4900;
-}
-
-@layer base {
-  *,
-  ::before,
-  ::after {
-    border-color: var(--color-border);
-  }
-
-  html,
-  body {
-    background: var(--color-background);
-    color: var(--color-foreground);
-    font-family: var(--font-sans);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    /* The dashboard's pages are fixed to the viewport and scroll inside it
-       (AppShell, App): the document never bounces past its ends. That it
-       never scrolls at all is index.html's (overflow hidden on the root);
-       the admin pages, which share this file, scroll as a document. */
-    overscroll-behavior: none;
-  }
-
-  ::selection {
-    background: color-mix(in srgb, var(--color-highlight) 45%, transparent);
-  }
 }

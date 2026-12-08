@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (c) 2025 Lem -->
+<!--
+  Harness fixture, NOT the dashboard's /tab/<label> page (ADR-0014 step 5
+  builds that): the fake CP serves it at app.lem.test/tab/<label> while the
+  global hook "lem-shell" is on, so Lem's real tab shell (step 4) can be
+  driven through a whole open. d-tab.js reads and removes the fragment,
+  resolves the label, mints a code with POST /v1/tabs and goes to the URL
+  the CP answers, as ADR-0014 §4.2 steps 4-5 say (no confirm page: the
+  specs stand for a user who confirmed).
+-->
+<meta charset="utf-8">
+<title>Lem tab fixture</title>
+<p id="out">Opening…</p>
+<script type="module" src="/__rt-dtab/d-tab.js"></script>

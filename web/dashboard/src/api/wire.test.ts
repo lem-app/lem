@@ -59,7 +59,8 @@ describe('the client decodes exactly what the contract accepts', () => {
   it('signaling golden vectors, inbound', () => {
     let n = 0;
     for (const c of vectors('signaling')) {
-      if (['connection.open', 'connection.answer', 'connection.client_error'].includes(c.name)) continue;
+      if (['connection.open', 'connection.answer', 'connection.client_error', 'tab.auth'].includes(c.name))
+        continue;
       const run = () => decodeSignaling(c.json);
       if (c.ok) expect(run, c.id).not.toThrow();
       else expect(run, c.id).toThrow();

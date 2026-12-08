@@ -39,11 +39,36 @@ function phosphorWeights(keep: readonly string[]): Plugin {
   };
 }
 
+/**
+ * The tab shell (ADR-0014 §3.3) is a second build of this source, its own
+ * entry (tab.html) with base /__lem/tab/ into dist/__lem/tab: the control
+ * plane serves a t host that directory and nothing else of the dashboard.
+ * The dashboard's own build (base /) runs it once it is written, so every
+ * `vite build` of the dashboard (CI, the images, the harnesses) makes both;
+ * the admin build (base /admin/) and the shell's own do not
+ * (vite.tab.config.ts).
+ */
+function tabShell(): Plugin {
+  let base = '/';
+  return {
+    name: 'lem-tab-shell',
+    apply: 'build',
+    configResolved(c) {
+      base = c.base;
+    },
+    async closeBundle() {
+      if (base !== '/') return;
+      const { build } = await import('vite');
+      await build({ configFile: here('./vite.tab.config.ts') });
+    },
+  };
+}
+
 // The dashboard imports the browser protocol modules and the wire schema
 // from the repository as they are (internal/control/web, internal/protocol/
 // wire): nothing is re-implemented here.
 export default defineConfig({
-  plugins: [react(), tailwindcss(), phosphorWeights(ICON_WEIGHTS)],
+  plugins: [react(), tailwindcss(), phosphorWeights(ICON_WEIGHTS), tabShell()],
   resolve: {
     alias: {
       '@lem/runtime': here('../../internal/control/web'),

@@ -42,6 +42,9 @@ export type CopyMode = 'ask' | 'allow' | 'off';
 
 const stored: Record<CopyMode, string> = { ask: 'asked', allow: 'allow', off: 'off' };
 
+/** Modes from the most closed. */
+const RANK: Record<CopyMode, number> = { off: 0, ask: 1, allow: 2 };
+
 const modeOf = (v: string | null | undefined): CopyMode =>
   v === 'allow' ? 'allow' : v === 'off' ? 'off' : 'ask';
 
@@ -177,6 +180,13 @@ export class ProgramCopy {
   onSet(fn: (machineId: string, mode: CopyMode) => void): () => void {
     this.setters.add(fn);
     return () => this.setters.delete(fn);
+  }
+
+  /** A tab shell's push (tab.copy, ADR-0014 §9): the mode only ever goes
+   * down (Allowed, Ask first, Off); a push that would raise it changes
+   * nothing. */
+  lower(machineId: string, to: 'ask' | 'off'): void {
+    if (RANK[to] < RANK[this.mode(machineId)]) this.set(machineId, to);
   }
 
   /** A pane's connection ended: it asks no more. */
