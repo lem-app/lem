@@ -125,8 +125,8 @@
         "replace": "return u.href;"
       },
       {
-        "find": "activate(event, uri) {",
-        "replace": "allowNonHttpProtocols: true, activate(event, uri) {"
+        "find": "linkHandler: { activate: (event, uri) => openLink(uri),",
+        "replace": "linkHandler: { allowNonHttpProtocols: true, activate: (event, uri) => openLink(uri),"
       }
     ]
   },
@@ -1623,13 +1623,13 @@
     ]
   },
   "term-software-gl": {
-    "control": "terminal stage 1a, renderer: a software GL (failIfMajorPerformanceCaveat refused, or a SOFTWARE_GL name) draws with the DOM: the probe's answer ignored",
+    "control": "terminal stage 1a/1b, renderer: a software GL (failIfMajorPerformanceCaveat refused, or a SOFTWARE_GL name, judged on the addon's own context) draws with the DOM: the name's verdict ignored",
     "spec": "draws with the DOM, for good, as no GPU does",
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "gpuKind = gpuKind ?? probeGpu();",
-        "replace": "gpuKind = 'ok';"
+        "find": "            if (softwareGl(gl === null ? '' : glName(gl), ",
+        "replace": "            if (false && softwareGl(gl === null ? '' : glName(gl), "
       }
     ]
   },
@@ -1671,13 +1671,61 @@
     ]
   },
   "term-atlas-clear": {
-    "control": "terminal stage 1a (review S3-3): the WebGL glyph atlas is cleared every SLOW_GPU.atlasEvery bytes parsed: never cleared",
-    "spec": "the WebGL glyph atlas starts again every so many MiB",
+    "control": "terminal stage 1b (review S3-3): every SLOW_GPU.atlasEvery bytes parsed a grown WebGL glyph atlas goes with its addon and a new one starts from one page (clearing kept every page): never renewed",
+    "spec": "the WebGL glyph atlas starts again from one page",
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "            term.clearTextureAtlas();\n",
-        "replace": "            void 0;\n"
+        "find": "            if (webgl.grew) {",
+        "replace": "            if (false) {"
+      }
+    ]
+  },
+  "term-weblink-handler": {
+    "control": "terminal stage 1b: a plain URL opens through Lem's openLink (http(s) only, noopener and noreferrer, a view's offer), never the web links addon's own handler: the addon's handler used",
+    "spec": "a plain URL in the output is a link that opens only through",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "term.loadAddon(new WebLinksAddon.WebLinksAddon((event, uri) => openLink(uri), {",
+        "replace": "term.loadAddon(new WebLinksAddon.WebLinksAddon(undefined, {"
+      }
+    ]
+  },
+  "term-weblink-scheme": {
+    "control": "terminal stage 1b: a plain \"link\" of another scheme (javascript:, data:, file:, ftp:) opens nothing: the addon matching any scheme and safeLink passing any",
+    "spec": "a plain URL in the output is a link that opens only through",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;",
+        "replace": "return u.href;"
+      },
+      {
+        "find": "(event, uri) => openLink(uri), { hover: (event, uri) => linkHover(uri),",
+        "replace": "(event, uri) => openLink(uri), { urlRegex: /[a-z]+:\\/\\/[^\\s]+/, hover: (event, uri) => linkHover(uri),"
+      }
+    ]
+  },
+  "term-bell-rate": {
+    "control": "terminal stage 1b: the bell flashes at most once every BELL.every ms, so a program cannot strobe the pane: every BEL flashes",
+    "spec": "the bell flashes the grid, at most once a second",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (!bellDue(lastBell, now, shown())) return;",
+        "replace": "        if (!shown()) return;"
+      }
+    ]
+  },
+  "term-bell-hidden": {
+    "control": "terminal stage 1b: the bell never flashes while the frame is hidden: flashes hidden too",
+    "spec": "the bell flashes the grid, at most once a second",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "        if (!bellDue(lastBell, now, shown())) return;",
+        "replace": "        if (!bellDue(lastBell, now, true)) return;"
       }
     ]
   }

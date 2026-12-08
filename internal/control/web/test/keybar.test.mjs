@@ -29,12 +29,14 @@ import { viewKeyBytes } from '../term.js';
 
 test('the keys, in order, each with a label for a screen reader', () => {
     assert.deepEqual(KEYS.map((k) => k.label), ['esc', 'tab', 'ctrl', 'alt', '←', '↓', '↑', '→',
-        '/', '|', '\\', '~', '-', '_', 'home', 'end', 'pgup', 'pgdn']);
+        '/', '|', '\\', '~', '-', '_', 'home', 'end', 'pgup', 'pgdn', 'find']);
     for (const k of KEYS) assert.ok(typeof k.aria === 'string' && k.aria.length > 1, k.id);
     // Only the arrows and the page keys repeat.
     assert.deepEqual(KEYS.filter((k) => k.repeat).map((k) => k.id), ['left', 'down', 'up', 'right', 'pgup', 'pgdn']);
     // xterm's keys carry what xterm reads.
     for (const k of KEYS.filter((x) => x.kind === 'key')) assert.ok(k.keyCode > 0 && k.key && k.code, k.id);
+    // Find is the one key that sends nothing.
+    assert.deepEqual(KEYS.filter((k) => k.kind !== 'key' && k.kind !== 'char' && k.kind !== 'mod').map((k) => k.id), ['find']);
     assert.ok(Object.isFrozen(KEYS));
 });
 

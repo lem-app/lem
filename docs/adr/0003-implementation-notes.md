@@ -636,8 +636,10 @@ script` gets a script only on an a-host, at exactly `/__bitbang__/label-sw.js`, 
   `Origin-Agent-Cluster: ?1`); `/__bitbang__/` + `term.js keybar.js term.css connection.js lem-frame.js
   lem-label.js lem-config.js lem-protocol.js lem-wire.js lem-wire-frame.js
   vendor/xterm-6.0.0/lib/xterm.js vendor/xterm-6.0.0/css/xterm.css
-  vendor/addon-fit-0.11.0/lib/addon-fit.js vendor/addon-webgl-0.19.0/lib/addon-webgl.js` (terminal
-  stage 1a: xterm.js 5.5.0 and addon-fit 0.10.0 until then); nothing else.
+  vendor/addon-fit-0.11.0/lib/addon-fit.js vendor/addon-webgl-0.19.0/lib/addon-webgl.js
+  vendor/addon-search-0.16.0/lib/addon-search.js vendor/addon-web-links-0.12.0/lib/addon-web-links.js
+  vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js` (terminal stage 1a: xterm.js
+  5.5.0 and addon-fit 0.10.0 until then; stage 1b added the last three); nothing else.
 
 Entry pages carry `Origin-Agent-Cluster: ?1`, `nosniff`, `no-cache`, and the start page
 `Referrer-Policy: same-origin`. Runtime files are served spliced (A4). Relaying: by `cid` to the opening socket only,

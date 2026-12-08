@@ -32,6 +32,12 @@ package main
 // WebGL renderer's glyph atlas: every cell a random CJK character in a
 // random truecolor foreground and background, so nearly every cell is a
 // glyph the atlas has not drawn before (the measurement of its growth).
+// "bursts" is the plain flood's lines in bursts: 512 KiB as fast as the
+// credit allows, then nothing for 2.5 s, again and again. A burst ends
+// within a second and a whole second without output follows it, so
+// term.js's slow-WebGL net (three slow seconds running) never trips on a
+// software GL, whatever its speed, while megabytes go by (the atlas's
+// renewal is counted in bytes).
 
 import (
 	"fmt"
@@ -116,6 +122,12 @@ func (s *session) creditState(id uint32) (sent, max int) {
 	return cr.sent, cr.max
 }
 
+// A "bursts" burst, and the quiet after it.
+const (
+	burstBytes = 512 << 10
+	burstGap   = 2500 * time.Millisecond
+)
+
 // glyphLine is one line of "glyphs": 39 wide cells, each new.
 func glyphLine() string {
 	var b strings.Builder
@@ -127,9 +139,10 @@ func glyphLine() string {
 	return b.String()
 }
 
-// startFlood starts the flood on a terminal stream (once); glyphs: the
-// paced glyph flood.
-func (s *session) startFlood(id uint32, glyphs bool) {
+// startFlood starts a flood on a terminal stream (once): kind "flood",
+// "glyphs" or "bursts".
+func (s *session) startFlood(id uint32, kind string) {
+	glyphs := kind == "glyphs"
 	s.cred.mu.Lock()
 	if s.cred.flood == nil {
 		s.cred.flood = map[uint32]chan struct{}{}
@@ -145,14 +158,25 @@ func (s *session) startFlood(id uint32, glyphs bool) {
 	logbook.add("flood", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "event": "start", "sent": sent, "max": max})
 	go func() {
 		n := 0
+		burst := 0
 		for {
 			var b strings.Builder
+			wait := time.Duration(0)
 			if glyphs {
+				wait = 20 * time.Millisecond
+			}
+			if kind == "bursts" && burst >= burstBytes {
+				wait = burstGap
+				burst = 0
+			}
+			if wait > 0 {
 				select {
 				case <-stop:
 					return
-				case <-time.After(20 * time.Millisecond):
+				case <-time.After(wait):
 				}
+			}
+			if glyphs {
 				b.WriteString(glyphLine())
 			}
 			for !glyphs && b.Len() < 16000 {
@@ -178,6 +202,7 @@ func (s *session) startFlood(id uint32, glyphs bool) {
 			}
 			s.termWrite(id, chunk)
 			s.cred.wmu.Unlock()
+			burst += len(chunk)
 		}
 	}()
 }

@@ -120,7 +120,8 @@ replaced), so term.js draws with WebGL; `specs/renderer.spec.ts` sets each per t
 (`termRenderer`). Only the init script does this: term.js takes no renderer from its URL, storage
 or messages. The fake host keeps the
 frame's SWSP credit as the engine does, and its `flood` command writes as fast as that credit
-allows until ^C (`fakehost/flood.go`, `specs/flow.spec.ts`); `reports` asks every query xterm might
+allows until ^C (`fakehost/flood.go`, `specs/flow.spec.ts`), `glyphs` a line of new CJK glyphs
+every 20 ms and `bursts` 512 KiB bursts 2.5 s apart (the WebGL atlas, `specs/renderer.spec.ts`); `reports` asks every query xterm might
 answer (`fakehost/reports.go`).
 
 **Measurements** (`tests/measure/`, not part of the suite or the gate): ADR-0014's step-0 browser

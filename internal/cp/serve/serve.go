@@ -355,7 +355,8 @@ var (
 	}
 	// rVendor is the terminal's third-party code, served under vendor/ to r
 	// hosts only.
-	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/"}
+	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/",
+		"vendor/addon-search-0.16.0/", "vendor/addon-web-links-0.12.0/", "vendor/addon-unicode-graphemes-0.4.0/"}
 )
 
 func fileSet(names []string) map[string]bool {

@@ -74,6 +74,7 @@ deploy/nginx/nginx.conf	\$http_user_agent	nginx's User-Agent variable in the acc
 *	originAgentCluster	the DOM's window property for that header
 internal/control/web/vendor/xterm-6.0.0/lib/xterm.js	[Aa]g[Ee]nt	vendored xterm.js (third_party/vendored.sha256): userAgent, magenta, DragEnter; not Lem's text
 internal/control/web/vendor/addon-webgl-0.19.0/lib/addon-webgl.js	[Aa]g[Ee]nt	vendored xterm.js WebGL addon (third_party/vendored.sha256): userAgent, DragEnter; not Lem's text
+internal/control/web/vendor/addon-search-0.16.0/lib/addon-search.js	[Aa]g[Ee]nt	vendored xterm.js search addon (third_party/vendored.sha256): userAgent; not Lem's text
 web/dashboard/pnpm-lock.yaml	agent-base|https-proxy-agent|http-proxy-agent	npm packages in the lockfile
 internal/engine/host/conn.go	ICE-controlling agent	ICE's term (RFC 8445)
 deploy/host/provision.sh	amazon-ssm-agent	the AWS console agent on the host

@@ -840,6 +840,27 @@ test.describe('key bar, tablet', () => {
   });
 });
 
+test.describe('key bar, find', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
+  test.use({
+    viewport: PHONE.viewport,
+    deviceScaleFactor: 3,
+    hasTouch: true,
+    isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+  });
+
+  test("find on the bar opens the terminal's find bar, and sends nothing to the shell", async ({ page }) => {
+    const f = await shell(page);
+    await keyboardUp(page, PHONE);
+    await expect(toolbar(f)).toBeVisible();
+    const t = Date.now();
+    await key(f, 'Find').tap();
+    await expect(f.getByRole('search')).toBeVisible();
+    await expect(f.getByRole('textbox', { name: 'Find in terminal' })).toBeFocused();
+    await sent(t, '', 'the find key typed');
+  });
+});
+
 test.describe('key bar, desktop', () => {
   test('a mouse and a hardware keyboard (fine pointer): no bar, whatever the frame\'s height', async ({ page }) => {
     const size = { width: 1280, height: 800 };

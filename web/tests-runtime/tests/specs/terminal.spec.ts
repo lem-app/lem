@@ -510,3 +510,143 @@ for (const notices of [false, true]) {
     }
   });
 }
+
+// ---- terminal stage 1b: plain URLs as links, the bell, widths --------------
+
+async function shell(page: Page): Promise<Frame> {
+  await signIn(page);
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await f.locator('.xterm').click();
+  return f;
+}
+
+/** Output written straight to the frame's xterm, as if the shell printed it, once parsed. */
+const print = (f: Frame, data: string) =>
+  f.evaluate((d) => {
+    const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void } } }).__lemT.term;
+    return new Promise<void>((r) => term.write(d, r));
+  }, data);
+
+test('[secure] a plain URL in the output is a link that opens only through Lem\'s handler: http(s), no opener; javascript:, data:, file: and other schemes are no links', async ({ page }) => {
+  const f = await shell(page);
+  // What the frame asks to open, and how (no window is opened here).
+  await f.evaluate(() => {
+    const w = window as unknown as { __opened: unknown[][] };
+    w.__opened = [];
+    window.open = (...a: unknown[]) => {
+      w.__opened.push(a.map((x) => (x === undefined ? 'undefined' : String(x))));
+      return null;
+    };
+  });
+  const opened = () => f.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened);
+  await print(f, '\r\nsee https://evil.test/plain-link now\r\njavascript://evil.test/%0Aalert(1)\r\ndata://evil.test/x\r\n'
+    + 'file:///etc/passwd\r\nftp://evil.test/f\r\nvbscript://evil.test/v\r\n$ ');
+  // Hovered first: the addon finds a line's links as the pointer comes.
+  for (const text of ['javascript://evil.test', 'data://evil.test', 'file:///etc/passwd', 'ftp://evil.test', 'vbscript://evil.test']) {
+    await clickText(f, text, { clicks: 0 });
+    await page.waitForTimeout(150);
+    await clickText(f, text);
+  }
+  await page.waitForTimeout(300);
+  expect(await opened(), `${SECURE} a non-http(s) "link" was opened`).toEqual([]);
+  await clickText(f, 'https://evil.test/plain-link', { clicks: 0 });
+  await page.waitForTimeout(150);
+  await clickText(f, 'https://evil.test/plain-link');
+  await expect
+    .poll(opened, { message: `${SECURE} the plain URL opened other than through Lem's handler (http(s) only, a new window, no opener, no referrer)` })
+    .toEqual([['https://evil.test/plain-link', '_blank', 'noopener,noreferrer']]);
+});
+
+/** How many times the bell has flashed in the frame since the count (re)started (countBells). */
+const bells = (f: Frame) => f.evaluate(() => (window as unknown as { __bells: number }).__bells);
+const countBells = (f: Frame) =>
+  f.evaluate(() => {
+    const w = window as unknown as { __bells: number; __bellsWatched?: true };
+    w.__bells = 0;
+    if (w.__bellsWatched) return;
+    w.__bellsWatched = true;
+    const el = document.getElementById('terminal');
+    if (el === null) throw new Error('no #terminal');
+    let on = el.classList.contains('lem-bell');
+    new MutationObserver(() => {
+      const now = el.classList.contains('lem-bell');
+      if (now && !on) w.__bells++;
+      on = now;
+    }).observe(el, { attributes: true, attributeFilter: ['class'] });
+  });
+/** Rings the bell every ms for total ms, from the output. */
+const ring = (f: Frame, every: number, total: number) =>
+  f.evaluate(async ([e, t]) => {
+    const term = (window as unknown as { __lemT: { term: { write(d: string): void } } }).__lemT.term;
+    for (let at = 0; at < t; at += e) {
+      term.write('\x07');
+      await new Promise((r) => setTimeout(r, e));
+    }
+  }, [every, total] as const);
+
+test('[secure] the bell flashes the grid, at most once a second, and never while the frame is hidden', async ({ page }) => {
+  const f = await shell(page);
+  await countBells(f);
+  await ring(f, 1, 1);
+  await expect.poll(() => bells(f), { message: 'a BEL flashed nothing' }).toBe(1);
+  // A program ringing five times a second for 2.5 s (each ring after the
+  // last flash is over): two or three flashes, not a strobe.
+  await page.waitForTimeout(1100);
+  await countBells(f);
+  await ring(f, 200, 2500);
+  const n = await bells(f);
+  expect(n, `${SECURE} the bell strobed: ${n} flashes in 2.5 s`).toBeLessThanOrEqual(3);
+  expect(n).toBeGreaterThanOrEqual(2);
+  // Hidden (the dashboard hides a pane): rung, nothing flashes.
+  const iframe = await f.frameElement();
+  await iframe.evaluate((el) => void ((el as HTMLElement).style.display = 'none'));
+  await page.waitForTimeout(1500);
+  await countBells(f);
+  await ring(f, 50, 1500);
+  expect(await bells(f), `${SECURE} a hidden frame flashed`).toBe(0);
+  await iframe.evaluate((el) => void ((el as HTMLElement).style.display = ''));
+});
+
+// What tmux 3.8 takes each as (its cursor after printing it, measured in
+// the go-test image with tmux 3.8: term.js's header, Widths), and xterm
+// with term.js's provider must agree, or the row after it is drawn off.
+const WIDTHS: [string, string, number][] = [
+  ['CJK', '\u4e2d', 2],
+  ['fullwidth A', '\uff21', 2],
+  ['Hangul', '\uac00', 2],
+  ['an emoji', '\u{1F600}', 2],
+  ['a heart (text)', '\u2764', 1],
+  ['a heart with VS16', '\u2764\ufe0f', 2],
+  ['the sun with VS16', '\u2600\ufe0f', 2],
+  ['a watch', '\u231a', 2],
+  ['a skin tone', '\u{1F44D}\u{1F3FD}', 2],
+  ['a ZWJ family', '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}', 2],
+  ['a flag', '\u{1F1E9}\u{1F1EA}', 2],
+  ['a keycap', '1\ufe0f\u20e3', 2],
+  ['the rainbow flag', '\u{1F3F3}\ufe0f\u200d\u{1F308}', 2],
+  ['e and a combining acute', 'e\u0301', 1],
+  ['a zero-width space between', 'a\u200bb', 2],
+  ['a zero-width space after CJK', '\u4e2d\u200bb', 3],
+  ['a direction mark between', 'a\u200eb', 2],
+  ['a bidi isolate around', 'a\u2066b\u2069c', 3],
+  ['a BOM between', 'a\ufeffb', 2],
+  ['a soft hyphen between', 'a\u00adb', 3],
+];
+
+test('wide characters and emoji sequences take the cells tmux 3.8 gives them', async ({ page }) => {
+  const f = await shell(page);
+  const got = await f.evaluate(async (cases) => {
+    const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void; buffer: { active: { cursorX: number } } } } }).__lemT.term;
+    const w = (d: string) => new Promise<void>((r) => term.write(d, r));
+    const out: Record<string, number> = {};
+    for (const [name, text] of cases) {
+      await w('\r\n');
+      await w(text);
+      out[name] = term.buffer.active.cursorX;
+    }
+    return out;
+  }, WIDTHS.map(([n, t]) => [n, t] as const));
+  expect(got).toEqual(Object.fromEntries(WIDTHS.map(([n, , w]) => [n, w])));
+});

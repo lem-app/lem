@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// Find in the terminal (term.js, Find): Ctrl+Shift+F opens a bar in the
+// frame that searches what xterm holds, steps through the matches with a
+// count, and gives the keys back to the terminal on Escape. Nothing typed
+// in it reaches the shell, and in a view it works and sends nothing. (In
+// the harness's browsers navigator.platform is Linux, so the key is
+// Ctrl+Shift+F on each; Cmd+F is the node test's.)
+
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
+import { RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { selected } from '../lib/term-hook.ts';
+import { openAsViewer } from '../lib/viewer.ts';
+
+const typedSince = async (t0: number) =>
+  (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
+
+async function terminal(page: Page): Promise<Frame> {
+  await signIn(page);
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await f.locator('.xterm').click();
+  return f;
+}
+
+const bar = (f: Frame) => f.getByRole('search');
+const field = (f: Frame) => f.getByRole('textbox', { name: 'Find in terminal' });
+const count = (f: Frame) => f.locator('.lem-find-count');
+const selection = (f: Frame) =>
+  f.evaluate(() => (window as unknown as { __lemT: { term: { getSelection(): string } } }).__lemT.term.getSelection());
+const focusIs = (f: Frame) =>
+  f.evaluate(() => {
+    const a = document.activeElement;
+    return a?.classList.contains('xterm-helper-textarea') ? 'xterm' : a instanceof HTMLInputElement ? 'find' : a?.tagName ?? 'none';
+  });
+
+test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepped through and selected; Escape gives the keys back', async ({ page }) => {
+  const f = await terminal(page);
+  await page.keyboard.type('lines\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('line-200');
+  const t0 = Date.now();
+  await page.keyboard.press('Control+Shift+F');
+  await expect(bar(f)).toBeVisible();
+  expect(await focusIs(f)).toBe('find');
+  // The plain screen (no tmux here): xterm holds the scrollback, so no hint.
+  await expect(f.locator('.lem-find-hint')).toBeHidden();
+  // line-19 and line-190 to line-199, 200 lines up the scrollback.
+  await page.keyboard.type('line-19');
+  await expect(count(f)).toHaveText(/^\d+ of 11$/);
+  expect(await selection(f)).toBe('line-19');
+  const first = await count(f).textContent();
+  await page.keyboard.press('Enter');
+  await expect(count(f)).not.toHaveText(first ?? '');
+  await page.keyboard.press('Shift+Enter');
+  await expect(count(f)).toHaveText(first ?? '');
+  await f.getByRole('button', { name: 'Next match' }).click();
+  await expect(count(f)).not.toHaveText(first ?? '');
+  // No match.
+  await field(f).fill('nowhere-at-all');
+  await expect(count(f)).toHaveText('No matches');
+  // What was typed in the bar went nowhere: not to the shell, and the key
+  // that opened it was no ^F.
+  await page.waitForTimeout(500);
+  expect(JSON.stringify(await typedSince(t0)), `${SECURE} the find field's keys reached the shell`).toBe('""');
+  await page.keyboard.press('Escape');
+  await expect(bar(f)).toBeHidden();
+  expect(await focusIs(f), 'Escape gave the keys back to the terminal').toBe('xterm');
+  await page.keyboard.type('more\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('more-output-2');
+  expect(await typedSince(t0)).toBe('more\r');
+});
+
+test('find in tmux\'s screen (the alternate screen): it says it searches what is on screen, not the history', async ({ page }) => {
+  const f = await terminal(page);
+  await page.keyboard.type('alt\r');
+  await expect.poll(() => f.evaluate(() => (window as unknown as { __lemT: { term: { buffer: { active: { type: string } } } } }).__lemT.term.buffer.active.type)).toBe('alternate');
+  await page.keyboard.press('Control+Shift+F');
+  await expect(bar(f)).toBeVisible();
+  await expect(f.locator('.lem-find-hint')).toBeVisible();
+  await expect(f.locator('.lem-find-hint')).toContainText('on screen');
+  await page.keyboard.press('Escape');
+});
+
+test('[secure] find in a view: it opens, finds and selects, and sends nothing upstream', async ({ page }) => {
+  const t0 = Date.now();
+  await openAsViewer(page);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
+  await f.locator('.xterm').click();
+  await page.keyboard.press('Control+Shift+F');
+  await expect(bar(f)).toBeVisible();
+  await page.keyboard.type('view');
+  await expect(count(f)).toHaveText(/ of |matches/);
+  expect(await selected(f)).toBe(true);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(bar(f)).toBeHidden();
+  await page.waitForTimeout(800);
+  const sent = (await hostLog('view-in')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id && l.tag !== 6);
+  expect(sent, `${SECURE} a view sent something other than history requests`).toEqual([]);
+  expect(await typedSince(t0), `${SECURE} a view typed`).toBe('');
+});

@@ -17,8 +17,9 @@
  * The key bar: a row of the keys a phone's keyboard lacks, shown just above
  * the on-screen keyboard in the terminal frame (term.js mounts it). One
  * row, scrolled sideways: esc, tab, ctrl, alt, the arrows, / | \ ~ - _,
- * home, end, pgup, pgdn; and, fixed at its end, a button that hides the
- * keyboard (the terminal's input loses the focus).
+ * home, end, pgup, pgdn, find (term.js's find bar: the one key that sends
+ * nothing); and, fixed at its end, a button that hides the keyboard (the
+ * terminal's input loses the focus).
  *
  * What a key sends. Every byte goes through the frame's one input path
  * (xterm's onData, then term.js's send), so whatever gates that path (the
@@ -114,7 +115,8 @@ export const KEYBAR = Object.freeze({
 
 /**
  * The keys, in order. kind: 'key' (xterm's own key: key, code, keyCode),
- * 'char' (a character), 'mod' (ctrl, alt). repeat: repeats while held.
+ * 'char' (a character), 'mod' (ctrl, alt), 'action' (find: onFind, no
+ * bytes). repeat: repeats while held.
  * narrow: a narrower key (the arrows). group: starts a group (a little
  * more space before it).
  */
@@ -137,6 +139,7 @@ export const KEYS = Object.freeze([
     { id: 'end', label: 'end', aria: 'End', kind: 'key', key: 'End', code: 'End', keyCode: 35 },
     { id: 'pgup', label: 'pgup', aria: 'Page up', kind: 'key', key: 'PageUp', code: 'PageUp', keyCode: 33, repeat: true },
     { id: 'pgdn', label: 'pgdn', aria: 'Page down', kind: 'key', key: 'PageDown', code: 'PageDown', keyCode: 34, repeat: true },
+    { id: 'find', label: 'find', aria: 'Find', kind: 'action', group: true },
 ]);
 
 /**
@@ -290,13 +293,15 @@ function hideIcon(doc) {
 /**
  * The bar, in the frame's document. term: xterm's Terminal; el: the
  * terminal's element (its box ends above the bar). enabled(): whether the
- * bar may show at all (false in a view-only terminal). Returns:
+ * bar may show at all (false in a view-only terminal). onFind(): the find
+ * key's tap (term.js opens its find bar, whose field takes the focus).
+ * Returns:
  *   key(e)      xterm's custom key handler asks first: true when the bar
  *               took the key (an armed modifier applied to it)
  *   typed(data) onData asks first: the data to send (typedWithMods)
  *   update()    the bar shown or hidden again (after enabled() changed)
  */
-export function mountKeyBar({ term, el, enabled = () => true }) {
+export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {} }) {
     const doc = el.ownerDocument;
     const win = doc.defaultView;
     const ta = term.textarea;
@@ -449,6 +454,11 @@ export function mountKeyBar({ term, el, enabled = () => true }) {
         }
         const k = buttons.get(b);
         if (k === undefined) return;
+        if (k.kind === 'action') {
+            // Find: its field takes the focus (the keyboard stays up).
+            onFind();
+            return;
+        }
         if (k.kind === 'mod') {
             mods[k.id] = modTap(mods[k.id], performance.now());
             paint();
