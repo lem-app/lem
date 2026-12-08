@@ -2084,6 +2084,12 @@
       "ok": true
     },
     {
+      "id": "problem-rate-limited-network",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Too many requests\",\"status\":429,\"code\":\"rate_limited\",\"scope\":\"network\"}",
+      "ok": true
+    },
+    {
       "id": "tab-copy-allow",
       "name": "tab.copy.request",
       "json": "{\"machine_id\":\"m\",\"copy\":\"allow\"}",
@@ -2681,6 +2687,13 @@
       "name": "enrollment.lookup.request",
       "json": "{\"user_code\":\"BCDFGHJA\"}",
       "ok": false
+    },
+    {
+      "id": "problem-scope-unknown",
+      "name": "problem",
+      "json": "{\"type\":\"about:blank\",\"title\":\"Too many requests\",\"status\":429,\"code\":\"rate_limited\",\"scope\":\"address\"}",
+      "ok": false,
+      "note": "network is the one scope"
     },
     {
       "id": "problem-limit-unknown",

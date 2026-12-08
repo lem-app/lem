@@ -138,7 +138,7 @@ No envelope: the endpoint names the body.
 | `tab.me.response` | cp→browser | `GET /__lem/tab/me → 200 (401 unauthenticated without a live read token of this host)`. what the shell needs for its frame's init and its bar, from the tab session: user_id, machine_id and resource (kind its kind), upstream for an app, engine_version (the owner's only, as machine.list.response gives it, from which the shell computes a terminal's scroll as the dashboard does), the resource's label and the machine's alias (absent when the engine has not reported them), the signed-in account's name, for a share its share_id, role, the owner's name and held, and copy, the tab session's program-copy mode (always off for a share) | `user_id` `str16`; `machine_id` `str16`; `resource` `resource_id`; `kind` `"terminal"` \| `"app"`; `upstream?` {port: `port`, family: `family`}; `engine_version?` `printable64`; `resource_label?` `label`; `machine_alias?` `label`; `account_name` string text 1..128 B; `share_id?` `share_id`; `role?` `share_role`; `owner_name?` string text 1..128 B; `held?` `"listener_changed"`; `copy` `"off"` \| `"ask"` \| `"allow"` | — | ADR-0014 §5.2, §7.1, §9 |
 | `tab.connection.create.request` | browser→cp | `POST /__lem/tab/connections → 201 connection.create.response (404 not_found; 409 conflict: the nonce)`. a t host's tab API (ADR-0014 §5.2): Sec-Fetch-Site exactly same-origin, and on a POST Origin exactly the request's own t origin; no cookie is read; connection.create for the tab session's one resource, by the same code and checks as POST /v1/connections (limits, direct only, relay metering, a guest's caps and the app-sharing gate); user, machine, resource and share come from the tab session. sig is the current key's signature over "lem-tab/1 connect" LF <the t origin> LF <nonce> LF <fp_b> LF <transport>. The connection is extended only while its tab session, the parent session and the tab socket that opens it last, and is revoked when the key that made it is superseded | `fp_b` `b64_32`; `transport` `transport`; `nonce` `tab_nonce`; `jkt` `b64_32`; `sig` `tab_sig` | 4 KiB | ADR-0014 §5.2 |
 | `tab.revoke.request` | browser→cp | `POST /__lem/tab/shares/{share_id}/revoke (answers 204; 404 not_found; 409 conflict: the nonce)`. a t host's tab API (ADR-0014 §5.2): Sec-Fetch-Site exactly same-origin, and on a POST Origin exactly the request's own t origin; no cookie is read; the owner's Stop sharing from a tab (ADR-0014 §7.3), as share.revoke.request: only from the owner's tab session for the share's resource; a guest's tab session, another resource's share or anything else is the uniform not_found. sig is the current key's signature over "lem-tab/1 revoke" LF <the t origin> LF <nonce> LF <share_id> | `nonce` `tab_nonce`; `jkt` `b64_32`; `sig` `tab_sig` | 4 KiB | ADR-0014 §5.2, §7.3 |
-| `problem` | cp→any | `4xx/5xx, application/problem+json`. every error; an unknown and an unauthorised resource get the identical not_found body. contact is present only on an abuse report a limit turned away (POST /v1/reports, rate_limited): the deployment's abuse mailbox, to write to instead (ADR-0011 §12.3); absent when the deployment names none. limit is present only on limit_reached from the sharing routes: which limit was hit, as the entitlements name it (invitations_per_day, invitations_pending, shares, people_per_resource, guest_connections), or guest_connections_per_person (a grantee's own connections to one shared terminal or app, at most 2) | `type` `"about:blank"`; `title` string text 1..64 B; `status` integer 400..599; `code` `"bad_request"` \| `"unauthenticated"` \| `"reauth_required"` \| `"forbidden_origin"` \| `"not_found"` \| `"conflict"` \| `"too_large"` \| `"rate_limited"` \| `"unavailable"` \| `"not_reported"` \| `"relay_exhausted"` \| `"internal"` \| `"authorization_pending"` \| `"slow_down"` \| `"expired_token"` \| `"access_denied"` \| `"user_mismatch"` \| `"alias_taken"` \| `"invitation_mismatch"` \| `"limit_reached"` \| `"engine_outdated"`; `contact?` string text 3..254 B; `limit?` `"invitations_per_day"` \| `"invitations_pending"` \| `"shares"` \| `"people_per_resource"` \| `"guest_connections"` \| `"guest_connections_per_person"` | — | ADR-0002 §4; RFC 9457; ADR-0011 §10.1 |
+| `problem` | cp→any | `4xx/5xx, application/problem+json`. every error; an unknown and an unauthorised resource get the identical not_found body. contact is present only on an abuse report a limit turned away (POST /v1/reports, rate_limited): the deployment's abuse mailbox, to write to instead (ADR-0011 §12.3); absent when the deployment names none. limit is present only on limit_reached from the sharing routes: which limit was hit, as the entitlements name it (invitations_per_day, invitations_pending, shares, people_per_resource, guest_connections), or guest_connections_per_person (a grantee's own connections to one shared terminal or app, at most 2). scope is present only on rate_limited from a t host's API: network when the limit hit is the client's wider network's (IPv4 /24, IPv6 /48), which other clients there share, so the shell can say so; absent when it is the client's own | `type` `"about:blank"`; `title` string text 1..64 B; `status` integer 400..599; `code` `"bad_request"` \| `"unauthenticated"` \| `"reauth_required"` \| `"forbidden_origin"` \| `"not_found"` \| `"conflict"` \| `"too_large"` \| `"rate_limited"` \| `"unavailable"` \| `"not_reported"` \| `"relay_exhausted"` \| `"internal"` \| `"authorization_pending"` \| `"slow_down"` \| `"expired_token"` \| `"access_denied"` \| `"user_mismatch"` \| `"alias_taken"` \| `"invitation_mismatch"` \| `"limit_reached"` \| `"engine_outdated"`; `contact?` string text 3..254 B; `limit?` `"invitations_per_day"` \| `"invitations_pending"` \| `"shares"` \| `"people_per_resource"` \| `"guest_connections"` \| `"guest_connections_per_person"`; `scope?` `"network"` | — | ADR-0002 §4; RFC 9457; ADR-0011 §10.1; ADR-0014 §5.2 |
 
 ## frame
 
@@ -574,8 +574,9 @@ label for the signed-in user.
 **The `t` host.** No cookie is read or set there. A top-level document request
 (`Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`) on any path gets the shell; the shell's
 own files are under `/__lem/tab/`; nothing else is served. The API is under `/__lem/tab/`: every
-route requires `Sec-Fetch-Site: same-origin` exactly, and on `POST` and the upgrade an `Origin`
-equal to the request's own `t` origin; it sends no CORS header, and answers with the API headers
+route requires `Sec-Fetch-Site: same-origin` exactly (the socket's upgrade alone may omit the
+header, never send another value), and on `POST` and the upgrade an `Origin` equal to the
+request's own `t` origin; it sends no CORS header, and answers with the API headers
 (`Cache-Control: no-store`, `nosniff`, `Cross-Origin-Resource-Policy: same-origin`,
 `Referrer-Policy: no-referrer`).
 
@@ -612,13 +613,23 @@ secret bytes and `jkt` the thumbprint's 32 bytes.
 **Answers.** A key no tab session at the host has held, or a signature that does not verify, is the
 uniform `not_found`; a nonce that is spent, expired, forged or another host's is 409 `conflict`
 (ask for a new one); a missing or expired read token is 401 `unauthenticated`; past the caps, 429
-`rate_limited`. A key the tab session held before a later open re-keyed it gets `tab.token.response`
-`rekeyed` and no power. The caps: 120 requests a minute per client address (per /64 for IPv6), and
-600 per wider network (IPv4 /24, IPv6 /48), over the nonce route and every signed route, counting
-only requests that passed the `Sec-Fetch-Site` and `Origin` checks; 60 reads (`me`, `presence`) a
-minute per tab session; 20 codes per user remembered at once (spent and expired ones too, for a
-minute after their expiry); 4 live read tokens per tab session (a fifth ends the oldest); 64 live
-tab sessions per sign-in (a 65th ends the least recently used, `replaced`).
+`rate_limited`, with `scope` `network` when the cap is the wider network's (the shell says "too many
+requests from your network"). A key the tab session held before a later open re-keyed it gets
+`tab.token.response` `rekeyed` and no power. The caps:
+
+- 600 requests a minute per wider network (IPv4 /24, IPv6 /48), charged first, and within it 120
+  per client address (per /64 for IPv6), over the nonce route and every signed route. Counted are
+  only requests that passed the `Sec-Fetch-Site` and `Origin` checks, and exchanges naming a code
+  that exists. Each table holds 100,000 keys: with the address table full the network's cap alone
+  decides; with the network table full, the networks it does not hold share 6,000 a minute.
+- 600 nonces per wider network presented and not yet expired; past it that network's nonces are
+  409 `conflict` until its own expire.
+- 60 reads (`me`, `presence`) a minute per read token. The shell asks each window its own token, polls
+  `presence` every 2 s while shown (30 a minute) and reads `me` at load and after a refresh.
+- 20 codes per user remembered at once (spent and expired ones too, for a minute after their
+  expiry); a code's exchange refusals are audited twice at most (its first, and `spent` once).
+- 4 live read tokens per tab session (a fifth ends the oldest); 64 live tab sessions per sign-in
+  (a 65th ends the least recently used, `replaced`).
 
 **The tab's signaling socket** (`GET /__lem/tab/signaling`). The CP sends `tab.challenge` first;
 the shell answers `tab.auth` within 5 s. Then the socket carries the signaling channel's
@@ -629,8 +640,9 @@ the tab session ended (ask `/__lem/tab/token` why); 4002 for no `tab.auth` in 5 
 ninth socket of one tab session (counted once `tab.auth` names it: the upgrade carries no
 credential), a socket past 64 of one sign-in's tab sessions together, or a contract violation.
 Before the upgrade it answers 404 `not_found` for anything but a `t` host with own tabs on, 403
-`forbidden_origin` for another `Origin` or `Sec-Fetch-Site`, 429 `rate_limited` past the caps, and
-503 `unavailable` while 256 tab sockets in all wait for their `tab.auth`.
+`forbidden_origin` for another `Origin` or `Sec-Fetch-Site`, 429 `rate_limited` past the caps or
+while 4 sockets of the client address (16 of its wider network: `scope` `network`) wait for their
+`tab.auth`, and 503 `unavailable` while 4,096 tab sockets in all do.
 
 **Endings.** A tab session ends with its sign-in (`signed_out`, written in the transaction that
 revokes the sign-in; `expired` at its idle or absolute expiry), its share (`share_ended`), its

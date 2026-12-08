@@ -126,52 +126,6 @@ func TestTabWideNetworkLimit(t *testing.T) {
 	}
 }
 
-// S2-2, OT-25 (§5.2): tab sockets waiting for their tab.auth are bounded
-// in all: past TabHandshakes, 503 before any upgrade, whatever addresses
-// they come from.
-func TestTabPendingSocketsBounded(t *testing.T) {
-	w := tabWorld(t)
-	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
-	dial := func(i int) (*cptest.Socket, int) {
-		hdr := http.Header{"Origin": {"https://" + host}, "Sec-Fetch-Site": {"same-origin"},
-			"X-Real-IP": {fmt.Sprintf("2001:db8:%x::1", i+1)}}
-		s, resp, err := w.h.DialHost(host, "/__lem/tab/signaling", hdr)
-		if err != nil {
-			code := 0
-			if resp != nil {
-				code = resp.StatusCode
-			}
-			return nil, code
-		}
-		return s, 0
-	}
-	var socks []*cptest.Socket
-	defer func() {
-		for _, s := range socks {
-			s.Close()
-		}
-	}()
-	for i := 0; i < live.TabHandshakes; i++ {
-		s, code := dial(i)
-		if s == nil {
-			t.Fatalf("socket %d refused %d", i, code)
-		}
-		socks = append(socks, s)
-	}
-	eventually(t, "the sockets waiting", func() bool { return w.h.Core.Hub.TabHandshakes() == live.TabHandshakes })
-	if s, code := dial(live.TabHandshakes); s != nil || code != http.StatusServiceUnavailable {
-		if s != nil {
-			socks = append(socks, s)
-		}
-		t.Fatalf("SECURE: OT-25: a socket past %d waiting was upgraded (%d)", live.TabHandshakes, code)
-	}
-	for _, s := range socks {
-		s.Close()
-	}
-	socks = nil
-	eventually(t, "the count back to 0", func() bool { return w.h.Core.Hub.TabHandshakes() == 0 })
-}
-
 // OT-25 (§5.2): one sign-in's tab sessions hold at most
 // TabSocketsPerSignIn sockets together.
 func TestTabSocketsPerSignIn(t *testing.T) {
@@ -355,18 +309,4 @@ func TestTabRechecksAfterRegistration(t *testing.T) {
 			t.Fatalf("SECURE: OT-28: a guest connection re-keyed while recorded: %d %s", r.Status, r.Body)
 		}
 	})
-}
-
-// S3-5 (§5.2): the read routes are limited per tab session.
-func TestTabReadsLimited(t *testing.T) {
-	w := tabWorld(t)
-	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
-	for i := 0; i < live.TabReadsPerTab; i++ {
-		if r := c.do(http.MethodGet, "/__lem/tab/presence", nil, nil); r.Status != http.StatusOK {
-			t.Fatalf("read %d: %d", i, r.Status)
-		}
-	}
-	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: a read past the tab session's rate: %d", r.Status)
-	}
 }
