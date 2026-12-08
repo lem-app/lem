@@ -682,6 +682,17 @@
       }
     ]
   },
+  "focus-to-body": {
+    "control": "ADR-0015 §6.2: with no Workspace drawn, the keys go to D's body through an element of D's own (a frame element's blur() leaves them in the frame on WebKit)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (this.doc.activeElement === f.el) this.toBody();",
+        "replace": "if (this.doc.activeElement === f.el) f.el.blur();"
+      }
+    ]
+  },
   "focus-hidden": {
     "control": "ADR-0015 §6 (M-4 contradiction 3): the keys found in a frame not shown are taken back, whatever the pointer",
     "file": "src/runtime/focus-guard.ts",

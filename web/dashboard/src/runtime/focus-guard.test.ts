@@ -172,6 +172,24 @@ describe('a frame that is not shown', () => {
     expect(document.activeElement).not.toBe(w.hiddenApp);
   });
 
+  it('[secure] with no Workspace drawn (another page) and a frame element whose blur() leaves it the keys (WebKit): D’s body has them, no strike', () => {
+    const w = setup();
+    settle();
+    clickInto(w.term);
+    w.guard.hooks = { ...w.guard.hooks, home: () => null };
+    vi.spyOn(w.term, 'blur').mockImplementation(() => {});
+    w.guard.setFrames(
+      [
+        { id: 'term', el: w.term, shown: false },
+        { id: 'app', el: w.app, shown: false },
+      ],
+      'away',
+    );
+    expect(document.activeElement, '[secure] the hidden terminal kept the keys').toBe(document.body);
+    vi.advanceTimersByTime(POLL_MS * 5);
+    expect(w.strikes, 'the user’s own leaving is no strike').toEqual([]);
+  });
+
   it('[secure] the pane the user typed in, hidden by no act of theirs: the keys go to the Workspace, never a button; no strike', () => {
     const w = setup();
     settle();

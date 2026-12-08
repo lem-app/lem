@@ -70,7 +70,12 @@ Not the user's act:
   Workspace region itself (`tabIndex=-1`, where a key does nothing; never a button, which the next
   Enter typed for a terminal would press: ADR §6.3 rule 3), else blurs the frame. ADR §6.3 names
   the workspace strip entry; today's Workspace has no workspace strip, and the region stands in for
-  it. The user clicks back into their pane, as the note says. Returning the keys into the chosen
+  it. On another page the Workspace is not drawn, and the keys go to `D`'s `body`, through an
+  element of `D`'s own focused and removed: a frame element's `blur()` alone leaves them in the
+  frame on WebKit, which then read every key typed on that page, and the guard closed the tab
+  that held them on its third read (CI's WebKit lanes; the spec "leaving the Workspace while
+  typing in a terminal" fails without it). The user clicks back into their pane, as the note
+  says. Returning the keys into the chosen
   frame was tried first and dropped: on Chromium and WebKit a frame's `focus()` is carried out in
   steps, and the last can land after `D`'s `focus()` of the other frame; the keys are then in the
   thief while `D`'s `activeElement` names the terminal, and no read can see it (measured:

@@ -1851,6 +1851,18 @@
       }
     ]
   },
+  "focus-to-body": {
+    "control": "ADR-0015 §6.2: with no Workspace drawn, the keys go to D's body through an element of D's own (a frame element's blur() leaves them in the frame on WebKit): removed, the hidden terminal reads what is typed on another page, or its tab is closed",
+    "spec": "leaving the Workspace while typing in a terminal",
+    "target": "dashboard",
+    "project": "webkit",
+    "edits": [
+      {
+        "find": "if (this.doc.activeElement === f.el) this.toBody();",
+        "replace": "if (this.doc.activeElement === f.el) f.el.blur();"
+      }
+    ]
+  },
   "focus-hidden": {
     "control": "ADR-0015 §6 (M-4 contradiction 3): the keys found in a frame not shown are taken back at once: removed, with the keys on a dashboard button an app pushes them into a hidden app, which reads them",
     "spec": "the keys on a dashboard button",

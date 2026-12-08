@@ -335,19 +335,35 @@ export class FocusGuard {
   /** Takes the keys from f into D's own document: to the D element the
    * user had them in if D was their choice, else to the Workspace (a
    * button there would take the next Enter typed for a terminal, ADR §6.3
-   * rule 3), else nowhere (the frame blurred). */
+   * rule 3), else D's body: off another page, the Workspace is not drawn,
+   * and WebKit leaves the keys in a frame whose element is blurred (CI's
+   * WebKit lanes: the tab was closed on its third read). */
   private reclaim(f: GuardFrame): void {
     this.reclaiming = true;
     try {
       const to = this.chosen === IN_D ? this.homeElement() : this.hooks.home();
       to?.focus({ preventScroll: true });
-      if (this.doc.activeElement === f.el) f.el.blur();
+      if (this.doc.activeElement === f.el) this.toBody();
       if (to !== null) for (const ms of RETAKE_AT) setTimeout(() => this.retake(to), ms);
     } finally {
       this.reclaiming = false;
     }
     this.accepted = null;
     this.setHolder(this.frameWithKeys()?.id ?? null);
+  }
+
+  /** The keys to D's body: through an element of D's own, focused and
+   * removed (a frame element's blur() alone leaves them in the frame on
+   * WebKit). */
+  private toBody(): void {
+    const sink = this.doc.createElement('span');
+    sink.tabIndex = -1;
+    sink.style.position = 'fixed';
+    sink.style.top = '0';
+    sink.style.left = '0';
+    this.doc.body.append(sink);
+    sink.focus({ preventScroll: true });
+    sink.remove();
   }
 
   /** RETAKE_AT: off and on again, if `to` has the keys by D's account. */

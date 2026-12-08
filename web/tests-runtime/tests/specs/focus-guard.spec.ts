@@ -31,7 +31,7 @@
 // would (cross()).
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, SECURE, contentFrame, hostLog, open, resourceFrame, setLayout, signIn, tab, workspace, type Res } from '../lib/rt.ts';
+import { RES, SECURE, contentFrame, go, hostLog, open, resourceFrame, setLayout, signIn, tab, workspace, type Res } from '../lib/rt.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Typed per key: a fast typist's pace. */
@@ -286,6 +286,22 @@ test.describe('the keyboard stays where the user put it', () => {
 });
 
 test.describe('what the user does still works', () => {
+  test('[secure] leaving the Workspace while typing in a terminal: the tab stays, and typing on the other page reaches no frame', async ({ page }) => {
+    const w = await setup(page);
+    expect((await type(w, 'ls')).termA).toBe('ls');
+    // In-app navigation with no press in the dashboard (the browser's Back,
+    // a link followed by the keyboard): the terminal had the keys.
+    await go(page, `/machines/${RES.termA.machine}`);
+    const keys = await type(w, TEXT);
+    report('left-workspace', keys);
+    expect(keys.termA + keys.termB + keys.a1 + keys.a2, `${SECURE} a hidden frame read keys typed on another page`).toBe('');
+    await go(page, '/workspace');
+    await expect(tab(page, RES.termA), 'the terminal the user typed in was closed').toHaveCount(1);
+    await expect(notes(page)).toHaveCount(0);
+    await clickIn(page, RES.termA, w.term.locator('.xterm'));
+    expect((await type(w, 'pwd')).termA).toBe('pwd');
+  });
+
   test('clicks into a terminal and an app, a tab switch, Type in: no note, the ring follows', async ({ page }) => {
     const w = await setup(page);
     await expect(page.getByTestId(`slot-${RES.termA.id}`)).toHaveAttribute('data-keys', 'true');
