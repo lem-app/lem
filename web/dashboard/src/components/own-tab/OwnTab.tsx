@@ -24,14 +24,13 @@
  * (POST /v1/tabs/copy, ADR-0014 §9), and the Yours mark.
  */
 
-import { ArrowSquareOutIcon, UserIcon, XIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, XIcon } from '@phosphor-icons/react';
 import { useEffect, useReducer, useState } from 'react';
 import type { ResourceRef } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import type { MenuItem } from '@/components/ui/menu';
 import { dismissHint, hintDismissed, isWebKit, openOwnTab, tabLabelFor } from '@/lib/own-tab';
-import { cn } from '@/lib/utils';
 import { pageStorage } from '@/runtime/persist';
 
 export const OWN_TAB = 'Open in its own tab';
@@ -198,20 +197,4 @@ export function OwnTabCopySync() {
     });
   }, [on, workspace, api]);
   return null;
-}
-
-/** Lem's mark of the user's own terminal or app: fixed words. */
-export function YoursMarker({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-950',
-        className,
-      )}
-      data-testid="yours-marker"
-    >
-      <UserIcon className="size-3" aria-hidden="true" />
-      Yours
-    </span>
-  );
 }

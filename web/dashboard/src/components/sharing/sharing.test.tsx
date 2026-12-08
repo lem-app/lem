@@ -1817,11 +1817,11 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     host: null,
   } as unknown as Tab;
 
-  it("[secure] the pane head says Someone else's terminal, whose, with provider and email", async () => {
+  it('[secure] the pane head says Shared with you, whose, with provider and email', async () => {
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(<SharedLine tab={guestTab} shown />, api);
     const marker = await screen.findByTestId('guest-marker');
-    expect(marker.textContent).toBe("Someone else's terminal");
+    expect(marker.textContent).toBe('Shared with you');
     const line = screen.getByTestId('shared-line');
     expect(line.textContent).toContain('Shared by Lem (GitHub)');
     expect(line.textContent).toContain('alice@example.com');
@@ -1830,7 +1830,7 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
   it('[secure] full screen keeps the marker, with no one else connected', async () => {
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
-    expect((await screen.findByTestId('guest-marker')).textContent).toBe("Someone else's terminal");
+    expect((await screen.findByTestId('guest-marker')).textContent).toBe('Shared with you');
   });
 
   /** A phone (or a short viewport): the compact media query matches. */
@@ -1860,7 +1860,7 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
       await render(<SharedLine tab={guestTab} shown />, api);
       const line = await screen.findByTestId('shared-line');
       expect(line.getAttribute('data-compact')).toBe('true');
-      expect(within(line).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+      expect(within(line).getByTestId('guest-marker').textContent).toBe('Shared with you');
       // The name, as text, whole in its title; "Shared by" still read out.
       expect(within(line).getByTestId('share-owner').textContent).toBe('Shared by Lem');
       expect(within(line).getByTitle('Lem')).toBeTruthy();
@@ -1882,7 +1882,7 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
       await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
       const bar = await screen.findByTestId('guest-bar');
       expect(bar.className).not.toMatch(/\babsolute\b/);
-      expect(within(bar).getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
+      expect(within(bar).getByTestId('guest-marker').textContent).toBe('Shared with you');
       expect(within(bar).getByTestId('share-owner').textContent).toBe('Shared by Lem');
       expect(within(bar).getByTestId('exit-full')).toBeTruthy();
     } finally {
@@ -1901,7 +1901,7 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
       await render(<SharedLine tab={hostile} shown />, api);
       const line = await screen.findByTestId('shared-line');
       // Lem's mark first, then "by" (shown, not only read out), then the name as text.
-      expect(line.textContent?.startsWith("Someone else's terminalShared by Your own terminal")).toBe(true);
+      expect(line.textContent?.startsWith('Shared with youShared by Your own terminal')).toBe(true);
       const by = within(line).getByText('by');
       expect(by.className).not.toContain('sr-only');
       const owner = within(line).getByTestId('share-owner');
@@ -1970,7 +1970,7 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     expect(g.getAttribute('data-guest')).toBe('true');
     expect(g.className).toContain('sky');
     expect(within(g).getByTestId('guest-tab-mark')).toBeTruthy();
-    expect(g.textContent).toContain("Someone else's terminal");
+    expect(g.textContent).toContain('Shared with you');
     const m = screen.getByTestId('tab-trm_2');
     expect(m.getAttribute('data-guest')).toBeNull();
     expect(within(m).queryByTestId('guest-tab-mark')).toBeNull();

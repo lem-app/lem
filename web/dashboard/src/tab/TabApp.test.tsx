@@ -26,6 +26,7 @@ const HTML = '<img src=x onerror="window.pwned=1"><b>bold</b>';
 
 const me = (extra: Partial<TabMeResponse> = {}): TabMeResponse => ({
   user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+  owner_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
   machine_id: 'm_alpha',
   resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
   kind: 'app',
@@ -219,6 +220,28 @@ describe('the presence panel (§7.3)', () => {
     expect(shell.stopSharing).toHaveBeenCalledWith(SHARE_BOB.id);
   });
 
+  it('[secure] stops only the share tied to the line pressed, named as the CP names its grantee', async () => {
+    const carol: TabShare = {
+      id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S3',
+      grantee_id: CAROL,
+      role: 'app.user',
+      state: 'active',
+    };
+    const shell = await panel(
+      me({ owner_id: OWNER }),
+      presenceOf(OWNER, [
+        { user_id: BOB, name: 'Bob' },
+        { user_id: CAROL, name: 'Carol' },
+      ]),
+      [SHARE_BOB, carol],
+    );
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    // An absent grantee_name: "Unnamed account", as the dashboard's granteeName.
+    press(screen.getByRole('button', { name: 'Stop sharing with Unnamed account' }));
+    expect(shell.stopSharing, "[secure] another line's share was stopped").toHaveBeenCalledTimes(1);
+    expect(shell.stopSharing).toHaveBeenCalledWith(carol.id);
+  });
+
   it("[secure] shows no Stop sharing without shares (main's contract today), nor ever in a guest's tab", async () => {
     await panel(me({ owner_id: OWNER }), presenceOf(OWNER, [{ user_id: BOB, name: 'Bob' }]), []);
     expect(screen.queryByTestId('tab-stop-sharing')).toBe(null);
@@ -231,7 +254,7 @@ describe('the presence panel (§7.3)', () => {
     expect(screen.queryByTestId('tab-stop-sharing')).toBe(null);
   });
 
-  it("marks the owner's line by owner_id, and none without it", async () => {
+  it("marks the owner's line by owner_id, and no other line", async () => {
     await panel(
       me({ user_id: BOB, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
       presenceOf(BOB, [{ user_id: OWNER, name: 'Ann' }]),
@@ -240,8 +263,8 @@ describe('the presence panel (§7.3)', () => {
     expect(screen.getByTestId('tab-presence-line').textContent).toContain('owner');
     cleanup();
     await panel(
-      me({ user_id: BOB, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
-      presenceOf(BOB, [{ user_id: OWNER, name: 'Ann' }]),
+      me({ user_id: BOB, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
+      presenceOf(BOB, [{ user_id: CAROL, name: 'Ann' }]),
       [],
     );
     expect(screen.getByTestId('tab-presence-line').textContent).not.toContain('owner');
@@ -288,14 +311,45 @@ describe('the bar (§7.1)', () => {
     expect(document.querySelector('img')).toBe(null);
     expect(document.querySelector('b')).toBe(null);
     expect(screen.getByTestId('tab-resource').textContent).toBe(HTML);
-    expect(screen.getByTestId('tab-machine').textContent).toBe(`${HTML}'s ${HTML} · Can use`);
+    expect(screen.getByTestId('tab-owner').textContent).toBe(`by ${HTML}`);
+    expect(screen.getByTestId('tab-machine').textContent).toBe(`${HTML} · Can use`);
     expect(screen.getByTestId('tab-account').textContent).toBe(HTML);
   });
 
-  it("marks the owner's own Yours and a share Someone else's", () => {
-    render(<TabApp shell={liveShell(me())} workspace="https://app.lem.test/workspace" />);
-    expect(screen.getByTestId('tab-yours').textContent).toBe('Yours');
-    expect(screen.queryByTestId('guest-marker')).toBe(null);
+  it('[secure] marks a share Shared with you, by share_id alone, whatever the names say; the own has no mark', () => {
+    const bar = () => screen.getByTestId('tab-bar').textContent ?? '';
+    // The user's own, named to look shared: no mark, and no owner.
+    render(
+      <TabApp
+        shell={liveShell(
+          me({ resource_label: 'Shared with you', machine_alias: 'by Ann', owner_name: 'Ann' }),
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    expect(screen.queryByTestId('guest-marker'), "[secure] the user's own was marked shared").toBe(null);
+    expect(screen.queryByTestId('tab-owner')).toBe(null);
+    expect(bar()).not.toContain('Yours');
+    cleanup();
+    // A share, named to look like the user's own, its owner unnamed: the
+    // mark, Lem's fixed words, and no "by".
+    render(
+      <TabApp
+        shell={liveShell(
+          me({
+            kind: 'terminal',
+            resource_label: 'Yours',
+            share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            role: 'terminal.viewer',
+          }),
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    expect(screen.getByTestId('guest-marker').textContent, '[secure] a share was not marked').toBe(
+      'Shared with you',
+    );
+    expect(screen.queryByTestId('tab-owner')).toBe(null);
     cleanup();
     render(
       <TabApp
@@ -310,8 +364,9 @@ describe('the bar (§7.1)', () => {
         workspace="https://app.lem.test/workspace"
       />,
     );
-    expect(screen.getByTestId('guest-marker').textContent).toBe("Someone else's terminal");
-    expect(screen.getByTestId('tab-machine').textContent).toBe("Ann's nas · View only");
+    expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
+    expect(screen.getByTestId('tab-owner').textContent).toBe('by Ann');
+    expect(screen.getByTestId('tab-machine').textContent).toBe('nas · View only');
   });
 
   it('[secure] the Workspaces link opens the dashboard in a new tab, with no opener', () => {

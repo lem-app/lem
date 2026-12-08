@@ -265,15 +265,15 @@ describe('/tab/<label>: the fragment', () => {
 });
 
 describe('/tab/<label>: the confirm page', () => {
-  it('the owner’s: Yours, the names as text, the copy mode of this browser', async () => {
+  it('the owner’s: no mark (as in the Workspace), the names as text, the copy mode of this browser', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab, workspace } = page({ items: [terminal(TRM, HOSTILE.markup)] });
     workspace.copy.set(ALPHA.machine_id, 'off');
     const card = await screen.findByTestId('own-tab-confirm');
     await waitFor(() => expect(card.textContent).toContain(HOSTILE.markup));
     expect(card.textContent).toContain(`Open ${HOSTILE.markup} on alpha in its own tab?`);
-    expect(screen.getByTestId('yours-marker').textContent).toBe('Yours');
     expect(screen.queryByTestId('guest-marker')).toBeNull();
+    expect(card.textContent).not.toContain('Shared with you');
     expect(card.querySelector('img')).toBeNull();
     await armed();
     click(openButton());
@@ -281,7 +281,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(sent(createTab)?.copy).toBe('off');
   });
 
-  it('[secure] a guest’s: Someone else’s and who shared it, also when named like the guest’s own; no copy mode is carried', async () => {
+  it('[secure] a guest’s: Shared with you and who shared it, also when named like the guest’s own; no copy mode is carried', async () => {
     arrive(`#i=${I}&b=${B}`);
     const s = share({
       id: SHR,
@@ -302,8 +302,7 @@ describe('/tab/<label>: the confirm page', () => {
     await waitFor(() =>
       expect(screen.getByTestId('own-tab-shared-by').textContent).toContain(HOSTILE.markup),
     );
-    expect(screen.getByTestId('guest-marker').textContent).toBe("Someone else's app");
-    expect(screen.queryByTestId('yours-marker')).toBeNull();
+    expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
     expect(card.textContent).toContain('Open grafana on alpha in its own tab?');
     expect(card.querySelector('img')).toBeNull();
     await armed();

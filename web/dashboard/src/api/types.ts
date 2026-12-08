@@ -458,14 +458,12 @@ export interface PresenceResponse {
   online: boolean;
   attached_by: PresenceEntry[];
   /** GET /__lem/tab/presence in the owner's own tab only: the resource's
-   * active shares (ADR-0014 §7.3). Added by the CP's PR #255; until its
-   * schema is on main, the wire contract refuses it and it never comes. */
+   * active shares (ADR-0014 §7.3). */
   shares?: TabShare[];
 }
 
-/** One active share of the owner's tab's resource (PR #255's TabShare):
- * what Stop sharing names, and grantee_id, which a presence entry's
- * user_id ties to it. */
+/** One active share of the owner's tab's resource: what Stop sharing
+ * names, and grantee_id, which a presence entry's user_id ties to it. */
 export interface TabShare {
   id: string;
   grantee_id: string;
@@ -567,9 +565,8 @@ export type TabTokenResponse = { state: 'live'; token: string; expires_in: numbe
 export interface TabMeResponse {
   user_id: string;
   /** The resource's owner, in a guest's tab too: a presence line whose
-   * user_id equals it is the owner. PR #255 adds it (required there);
-   * optional here until that schema is on main. */
-  owner_id?: string;
+   * user_id equals it is the owner. */
+  owner_id: string;
   machine_id: string;
   resource: string;
   kind: 'terminal' | 'app';

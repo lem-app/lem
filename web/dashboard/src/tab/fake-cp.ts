@@ -55,6 +55,7 @@ export class FakeTabCp implements TabApiLike {
   tokens = new Set<string>();
   meBody: TabMeResponse = {
     user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+    owner_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
     machine_id: 'm_alpha',
     resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA',
     kind: 'terminal',

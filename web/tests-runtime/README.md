@@ -67,7 +67,10 @@ then this tab session's connections only). The dashboard's `/tab/<label>` is its
 its armed Open. The fake does not serve the sharing routes: a spec opening as a guest routes
 `/v1/shared` itself. `/__rt/tab/state` shows the exchanges, requests, auths, pushes and every
 secret the fake issued or was sent; `/__rt/tab/{end,forget,mint,copy,presence,end-share,me-lie,
-reset}` play the CP's side (`me-lie` makes `me` name another resource). Mutations of the shell's
+reset}` play the CP's side (`me-lie` makes `me` name another resource; `presence` sets who is
+attached, and `leak_shares` plants the shares given in a guest's answer, which the real CP never
+does). `me` carries `owner_id`, the owner's presence its active `shares`, and the state the shares
+revoked. Mutations of the shell's
 code target `dashboard` (the fake CP serves `/__lem/tab/` files through the same rewrite).
 `specs/own-tab-shell.spec.ts`; CI runs it on all three engines.
 

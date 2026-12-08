@@ -18,7 +18,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
-import type { TabSessionRequest } from '@/api/types';
+import type { TabSessionRequest, TabShare } from '@/api/types';
 import { originCore } from '@lem/runtime/lem-label.js';
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { Landing } from './address';
@@ -36,6 +36,7 @@ import {
   failedText,
   frameOriginFor,
   pathFits,
+  sharesFor,
   waitWords,
 } from './shell';
 import { keepPending, MemoryTabStore, PENDING_MS, type PendingOpen } from './store';
@@ -534,6 +535,7 @@ describe("the frame's origin (§3.2)", () => {
   it('[secure] holds a path to the init contract before the interstitial shows it', () => {
     const m = {
       ...base,
+      owner_id: base.user_id,
       upstream: { port: 8080, family: 'v4' as const },
       account_name: 'a',
       copy: 'off' as const,
@@ -549,5 +551,50 @@ describe("the frame's origin (§3.2)", () => {
   it("keeps the tab's question exactly as long as the frame takes an answer", () => {
     const term = readFileSync(new URL('../../../../internal/control/web/term.js', import.meta.url), 'utf8');
     expect(/offerFor: (\d+)/.exec(term)?.[1]).toBe(String(TAB_COPY_ASK_MS));
+  });
+});
+
+describe("Stop sharing in the owner's tab (§7.3)", () => {
+  const BOB: TabShare = {
+    id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+    grantee_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2',
+    grantee_name: 'Bob',
+    role: 'terminal.typist',
+    state: 'active',
+  };
+  const CAROL: TabShare = {
+    ...BOB,
+    id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2',
+    grantee_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U3',
+  };
+
+  it("[secure] takes shares in the owner's own tab only, never in a guest's, whatever the answer holds", () => {
+    expect(sharesFor({}, { shares: [BOB, CAROL] })).toEqual([BOB, CAROL]);
+    expect(sharesFor({}, {})).toEqual([]);
+    expect(sharesFor({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' }, { shares: [BOB] })).toEqual([]);
+  });
+
+  it('[secure] revokes the one share it is given, signed, and refuses one its presence did not name', async () => {
+    const w = world();
+    await opened(w);
+    const shell = new TabShell({
+      cfg,
+      landing: { kind: 'front' },
+      store: w.store,
+      api: w.cp,
+      locks: w.locks,
+      storage: null,
+      go: vi.fn(),
+    });
+    (shell as unknown as { setShares(l: readonly TabShare[]): void }).setShares([BOB, CAROL]);
+    await expect(shell.stopSharing('shr_01JDX5Q0Z8K3M4N5P6R7S8T9S9')).rejects.toThrow();
+    expect(
+      w.cp.calls.filter((c) => c.route === 'revoke'),
+      '[secure] a share the tab was not given was revoked',
+    ).toEqual([]);
+    await shell.stopSharing(CAROL.id);
+    expect(w.cp.calls.filter((c) => c.route === 'revoke')).toEqual([
+      { route: 'revoke', body: expect.objectContaining({ shareId: CAROL.id }) },
+    ]);
   });
 });

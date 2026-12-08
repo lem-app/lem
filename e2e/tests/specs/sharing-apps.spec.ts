@@ -121,7 +121,7 @@ async function openSharedTab(grantee: Page, r: Res, clicked?: () => Promise<void
   if (clicked) await clicked();
   await expect(grantee).toHaveURL(`${D}/workspace`);
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-  await expect(workspace(grantee).getByTestId('guest-marker')).toHaveText("Someone else's app");
+  await expect(workspace(grantee).getByTestId('guest-marker')).toHaveText('Shared with you');
 }
 
 /** The share of r as a person's list has it (GET /v1/shares or /v1/shared). */

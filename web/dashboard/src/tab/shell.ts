@@ -39,7 +39,7 @@
 
 import { ProblemError } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
-import type { InventoryItem, TabMeResponse, TabShare } from '@/api/types';
+import type { InventoryItem, PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
 import { PresenceStore } from '@/lib/presence-store';
 import { plain } from '@/lib/sharing';
@@ -171,6 +171,19 @@ export async function frameOriginFor(
   return labelOrigin(prefix, core, cfg.suffix, cfg.port);
 }
 
+/**
+ * The shares whose Stop sharing this tab may show (§7.3): those its
+ * presence names, in the owner's own tab only. A guest's tab takes none,
+ * whatever an answer holds.
+ */
+export function sharesFor(
+  me: Pick<TabMeResponse, 'share_id'>,
+  p: Pick<PresenceResponse, 'shares'>,
+): readonly TabShare[] {
+  if (me.share_id !== undefined) return [];
+  return p.shares ?? [];
+}
+
 /** Whether path may go to an app's init (the wire contract's init.path),
  * held to the schema here as the frame will. */
 export function pathFits(me: TabMeResponse, path: string): boolean {
@@ -201,10 +214,7 @@ export class TabShell {
   presence: PresenceStore | null = null;
   /**
    * The owner's tab's active shares, from its presence reads (§7.3): what
-   * each person's Stop sharing names. Off until the CP sends them (PR #255
-   * adds `shares` to the tab's presence answer; main's contract has none,
-   * so this stays empty and no Stop sharing shows). A guest's tab never
-   * takes any.
+   * each person's Stop sharing names. A guest's tab never takes any.
    */
   shares: readonly TabShare[] = [];
   readonly session: TabSession;
@@ -382,7 +392,7 @@ export class TabShell {
     }
     const read = async () => {
       const p = await this.session.presence();
-      if (!guest) this.setShares(p.shares ?? []);
+      this.setShares(sharesFor(me, p));
       return p;
     };
     this.presence = new PresenceStore({ machinePresence: read, sharedPresence: read }, me.user_id);
@@ -475,9 +485,15 @@ export function resourceName(me: TabMeResponse): string {
   return plain(me.resource_label ?? '') || (me.kind === 'app' ? 'App' : 'Terminal');
 }
 
-/** The machine as the bar names it: "nas", or "Alice's nas" for a share. */
+/** The machine's alias, as the bar shows it after the resource. */
+export function machineAlias(me: TabMeResponse): string {
+  return plain(me.machine_alias ?? '') || 'a machine';
+}
+
+/** The machine as the page's title names it: "nas", or "Alice's nas" for a
+ * share (the title has no mark to say whose). */
 export function machineName(me: TabMeResponse): string {
-  const alias = plain(me.machine_alias ?? '') || 'a machine';
+  const alias = machineAlias(me);
   if (me.share_id === undefined) return alias;
   return `${plain(me.owner_name ?? '') || 'Someone'}'s ${alias}`;
 }

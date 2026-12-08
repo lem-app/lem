@@ -22,7 +22,7 @@
 
 import { ArrowSquareOutIcon, UsersIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { PresenceEntry, ShareRole, TabMeResponse } from '@/api/types';
+import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
@@ -30,12 +30,13 @@ import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import { connecting, statusLabel, tone } from '@/components/workspace/conn';
 import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
+import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
 import type { ResourceConnection } from '@/runtime/connection';
 import type { ProgramCopy } from '@/runtime/program-copy';
 import type { End } from './session';
-import { accountName, machineName, resourceName, type Screen, type TabShell } from './shell';
+import { accountName, machineAlias, resourceName, type Screen, type TabShell } from './shell';
 
 /** The bar's role words (§7.1). */
 export const ROLE_WORD: Record<ShareRole, string> = {
@@ -320,6 +321,7 @@ function Bar({
     () => conn.snapshot,
   );
   const guest = me.share_id !== undefined;
+  const owner = plain(me.owner_name ?? '');
   const down = snap.status !== 'open' && !connecting(snap);
   return (
     <header
@@ -327,21 +329,19 @@ function Bar({
       data-testid="tab-bar"
     >
       <LemLogo className="h-3.5 shrink-0" />
-      {guest ? (
-        <GuestMarker app={me.kind === 'app'} />
-      ) : (
-        <span
-          className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 font-medium"
-          data-testid="tab-yours"
-        >
-          Yours
+      {/* The user's own: no mark, as in the Workspace. A share: Lem's own
+          fixed words, then the owner's name outside them. */}
+      {guest && <GuestMarker />}
+      {guest && owner !== '' && (
+        <span className="min-w-0 max-w-40 shrink truncate text-muted-foreground" data-testid="tab-owner">
+          by {owner}
         </span>
       )}
       <span className="min-w-0 truncate font-medium" data-testid="tab-resource">
         {resourceName(me)}
       </span>
       <span className="hidden min-w-0 truncate text-muted-foreground sm:inline" data-testid="tab-machine">
-        {machineName(me)}
+        {machineAlias(me)}
         {me.role !== undefined && ` · ${ROLE_WORD[me.role]}`}
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-2">
@@ -370,8 +370,7 @@ function Bar({
 /**
  * The owner's Stop sharing on a person's line (§7.3), armed as §6 says,
  * through the tab API's signed revoke. On a line only where the owner's
- * tab's presence names that person's share (`shares`, PR #255): with
- * main's contract it names none, so no line has it yet.
+ * tab's presence names that person's share (`shares`).
  */
 export function StopSharing({ who, stop }: { who: string; stop: () => Promise<void> }) {
   const { armed, guard } = useArming(who);
@@ -420,6 +419,12 @@ function CopyOff({ copy, machineId, off }: { copy: ProgramCopy; machineId: strin
 
 /** §7.3: the people besides the user, a dot while anyone is in, and the
  * panel with each by name and mode. A join or a leave shows a short note. */
+/** A share's grantee as the CP names them; unnamed, as the dashboard's
+ * granteeName says of an empty name. */
+export function shareName(s: Pick<TabShare, 'grantee_name'>): string {
+  return (s.grantee_name !== undefined && plain(s.grantee_name)) || 'Unnamed account';
+}
+
 function PresenceIndicator({
   me,
   shell,
@@ -483,7 +488,7 @@ function PresenceIndicator({
                 <span className="truncate">{personName(e)}</span>
                 <span className="text-muted-foreground">{roleWord(e, me.owner_id)}</span>
                 {share !== undefined && (
-                  <StopSharing who={personName(e)} stop={() => shell.stopSharing(share.id)} />
+                  <StopSharing who={shareName(share)} stop={() => shell.stopSharing(share.id)} />
                 )}
               </li>
             );

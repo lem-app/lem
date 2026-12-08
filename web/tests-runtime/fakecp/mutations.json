@@ -1474,6 +1474,54 @@
       }
     ]
   },
+  "shell-guest-mark": {
+    "control": "ADR-0014 §7.1: a guest's tab is marked Shared with you, by share_id alone",
+    "spec": "TS-11",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "  const guest = me.share_id !== void 0;\n  const owner = plain(",
+        "replace": "  const guest = false;\n  const owner = plain("
+      }
+    ]
+  },
+  "shell-guest-no-stop-sharing": {
+    "control": "ADR-0014 §7.3: a guest's tab never offers Stop sharing, even when an answer lists shares",
+    "spec": "TS-16",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (me.share_id !== void 0) return [];",
+        "replace": ""
+      },
+      {
+        "find": "const share = me.share_id === void 0 && e2.user_id !== void 0 ? shares.find(",
+        "replace": "const share = e2.user_id !== void 0 ? shares.find("
+      }
+    ]
+  },
+  "shell-stop-sharing-tied": {
+    "control": "ADR-0014 §7.3: Stop sharing is on a line only for that person's own share",
+    "spec": "TS-15",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "shares.find((s) => s.grantee_id === e2.user_id)",
+        "replace": "shares.find(() => true)"
+      }
+    ]
+  },
+  "shell-stop-sharing-armed": {
+    "control": "ADR-0014 §7.3 / §6: the tab's Stop sharing takes nothing until armed",
+    "spec": "TS-15",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "onClick: guard(\"tab-stop-sharing\", () => {",
+        "replace": "onClick: ((_n, f) => f)(\"tab-stop-sharing\", () => {"
+      }
+    ]
+  },
   "shell-needs-locks": {
     "control": "ADR-0014 §4.1: without Web Locks (or WebCrypto, IndexedDB) the shell refuses, with no fallback",
     "spec": "TS-12",

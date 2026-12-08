@@ -56,10 +56,11 @@ export function ownTabs(x) {
     const rows = [];              // tab sessions
     const tokens = new Map();     // token -> { row, exp }
     // What the specs read back (/__rt/tab/state).
-    const tlog = { exchanges: [], requests: [], auths: [], frames: [], pushes: [], secrets: [] };
+    const tlog = { exchanges: [], requests: [], auths: [], frames: [], pushes: [], secrets: [], revokes: [] };
     // Who the presence route lists (/__rt/tab/presence), besides nobody.
     let attachedBy = [];
     let meLie = null;
+    let leakShares = [];
 
     const hostOf = (req) => (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const isTabHost = (host) => new RegExp(`^t[a-z2-7]{20}\\.${SUFFIX.replaceAll('.', '\\.')}$`).test(host);
@@ -161,7 +162,9 @@ export function ownTabs(x) {
         const m = MACHINES[t.machine];
         const r = m.resources.find((y) => y.ref.id === t.resource);
         const user = USERS[t.user];
-        const body = { user_id: user.user_id, machine_id: t.machine, resource: t.resource, kind: t.kind, account_name: user.display_name, copy: row.copy };
+        // owner_id: the resource's owner, in a guest's tab too (PR #255).
+        const body = { user_id: user.user_id, owner_id: USERS[m.owner].user_id, machine_id: t.machine, resource: t.resource, kind: t.kind,
+            account_name: user.display_name, copy: row.copy };
         if (t.kind === 'app') body.upstream = { port: r.upstream.port, family: r.upstream.family };
         if (r) body.resource_label = r.label;
         if (t.share) {
@@ -245,7 +248,16 @@ export function ownTabs(x) {
                 if (!row) return problem(res, 401, 'unauthenticated', 'Sign in');
                 if (p === '/me') return json(res, 200, 'tab.me.response', meOf(row));
                 const online = x.hosts[row.target.machine] !== undefined;
-                return json(res, 200, 'presence.response', { online, attached_by: attachedBy.map((e) => ({ resource: row.target.resource, ...e })) });
+                const body = { online, attached_by: attachedBy.map((e) => ({ resource: row.target.resource, ...e })) };
+                // The owner's own tab: this resource's active shares (live/tabs.go
+                // tabShares). A guest's never, unless a spec plants some
+                // (/__rt/tab/presence leak_shares) to see the shell refuse them.
+                if (!row.target.share) {
+                    const shares = SHARES.filter((sh) => !sh.ended && sh.machine === row.target.machine && sh.resource === row.target.resource)
+                        .map((sh) => ({ id: sh.share_id, grantee_id: USERS[sh.grantee].user_id, grantee_name: USERS[sh.grantee].display_name, role: sh.role, state: 'active' }));
+                    if (shares.length > 0) body.shares = shares;
+                } else if (leakShares.length > 0) body.shares = leakShares;
+                return json(res, 200, 'presence.response', body);
             }
             if (p === '/connections' && req.method === 'POST') {
                 validateText(x.SCHEMA, 'http', 'tab.connection.create.request', text);
@@ -265,9 +277,10 @@ export function ownTabs(x) {
                 if (!spendNonce(host, body.nonce)) return problem(res, 409, 'conflict', 'Conflict');
                 const row = rowByKey(host, body.jkt);
                 const sh = SHARES.find((y) => y.share_id === decodeURIComponent(rv[1]));
-                if (!row || row.state !== 'live' || row.current !== body.jkt || row.target.share || !sh || sh.resource !== row.target.resource
+                if (!row || row.state !== 'live' || row.current !== body.jkt || row.target.share || !sh || sh.ended || sh.owner !== row.target.user || sh.resource !== row.target.resource
                     || !(await verify(row.keys.get(body.jkt), 'revoke', origin, [body.nonce, sh.share_id], body.sig)))
                     return problem(res, 404, 'not_found', 'Not found');
+                tlog.revokes.push(sh.share_id);
                 endShare(sh);
                 return send(res, 204, '');
             }
@@ -445,6 +458,7 @@ export function ownTabs(x) {
         }
         if (p === '/__rt/tab/presence') {
             attachedBy = body.attached_by ?? [];
+            leakShares = Array.isArray(body.leak_shares) ? body.leak_shares : [];
             return send(res, 204, '');
         }
         if (p === '/__rt/tab/me-lie') {
@@ -458,7 +472,7 @@ export function ownTabs(x) {
             return send(res, 204, '');
         }
         if (p === '/__rt/tab/reset') {
-            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null;
+            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null; leakShares = [];
             for (const r of rows) for (const ws of [...r.sockets]) ws.close(4001, 'reset');
             rows.length = 0;
             for (const k of Object.keys(tlog)) tlog[k] = [];

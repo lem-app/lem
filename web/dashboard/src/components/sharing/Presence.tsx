@@ -225,8 +225,8 @@ function OwnerDetails({
   return (
     <Dialog open={open} onOpenChange={onOpenChange} size="sm" data-testid="owner-details">
       <DialogHeader>
-        <DialogTitle>{app ? "Someone else's app" : "Someone else's terminal"}</DialogTitle>
-        <DialogDescription>Shared with you by this account.</DialogDescription>
+        <DialogTitle>Shared with you</DialogTitle>
+        <DialogDescription>This account shared it with you.</DialogDescription>
       </DialogHeader>
       <DialogBody className="pb-5">
         <dl className="flex flex-col gap-2 text-sm">
@@ -280,7 +280,7 @@ function GuestParts({ tab, compact }: { tab: Tab; compact: boolean }) {
   const small = compact ? 'px-1.5 text-[11px]' : '';
   return (
     <>
-      <GuestMarker className={small} app={app} />
+      <GuestMarker className={small} />
       {compact ? (
         <>
           <button
@@ -592,7 +592,7 @@ export function FullPresence({ tab }: { tab: Tab | null }) {
 
 /** Lem's own mark of a terminal or app shared with the user: fixed words,
  * never the owner's (their name or the resource's can say anything). */
-export function GuestMarker({ className, app = false }: { className?: string; app?: boolean }) {
+export function GuestMarker({ className }: { className?: string }) {
   return (
     <span
       className={cn(
@@ -602,7 +602,7 @@ export function GuestMarker({ className, app = false }: { className?: string; ap
       data-testid="guest-marker"
     >
       <UsersThreeIcon className="size-3" aria-hidden="true" />
-      {app ? "Someone else's app" : "Someone else's terminal"}
+      Shared with you
     </span>
   );
 }

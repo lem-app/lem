@@ -86,7 +86,7 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   const badge = line.getByTestId(/^(view-only|can-type)$/);
   await expect(line).toHaveAttribute('data-compact', 'true');
   await expect(marker, `${SECURE} ${what}: no mark of someone else's terminal`).toBeVisible();
-  await expect(marker).toHaveText("Someone else's terminal");
+  await expect(marker).toHaveText('Shared with you');
   await expect(owner, `${SECURE} ${what}: the owner's name is not shown`).toBeVisible();
   await expect(owner).toHaveText('Shared by Alice Martin');
   await expect(owner.getByText('by', { exact: true }), `${SECURE} ${what}: the name is not introduced`).toBeVisible();

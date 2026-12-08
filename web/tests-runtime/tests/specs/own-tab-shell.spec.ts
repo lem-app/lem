@@ -23,6 +23,7 @@ import { expect, test, type BrowserContext, type Frame, type Page, type Request 
 import { D, RES, SECURE, U1, U2, coreOf, cpState, hostLog, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
 
 interface TabState {
+  revokes: string[];
   exchanges: { host: string; proof: boolean; ok: boolean; why: string }[];
   requests: { host: string; route: string; method: string; auth: boolean; site: string | null; cookie: boolean }[];
   auths: { host: string; ok: boolean }[];
@@ -83,6 +84,14 @@ async function watchFrames(context: BrowserContext): Promise<ToFrame[]> {
   return seen;
 }
 
+/** A request's headers as sent, all of them where the engine gives them
+ * (WebKit's allHeaders never settles for some requests a service worker
+ * or a frame made: then the headers the page set). */
+async function headersOf(r: Request): Promise<Record<string, string>> {
+  const late = new Promise<Record<string, string>>((resolve) => setTimeout(() => resolve(r.headers()), 3000));
+  return Promise.race([r.allHeaders(), late]);
+}
+
 /** Every request of the context, kept. */
 function watchRequests(context: BrowserContext): Request[] {
   const all: Request[] = [];
@@ -122,6 +131,44 @@ async function appContent(p: Page, r: Res): Promise<Frame> {
   return f;
 }
 
+/** Sharing on, and u1's terminal share as the dashboard lists it to its
+ * grantee (the fake does not serve the sharing routes): the confirm page
+ * waits for its own look at it. */
+async function guestOf(context: BrowserContext): Promise<void> {
+  await context.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...((await res.json()) as object), sharing: true } });
+  });
+  await context.route(`${D}/v1/shares`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"shares":[]}' }));
+  await context.route(`${D}/v1/shared`, (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        shares: [
+          {
+            id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            machine_id: RES.termA.machine,
+            machine_alias: 'alpha',
+            resource: RES.termA.id,
+            resource_label: RES.termA.label,
+            role: 'terminal.typist',
+            state: 'active',
+            lifetime: 86_400,
+            created_at: Date.now() - 3_600_000,
+            invite_expires_at: Date.now() + 86_400_000,
+            not_after: Date.now() + 3_600_000,
+            owner_id: U1,
+            owner_name: 'Ada',
+            owner_provider: 'Google',
+          },
+        ],
+        invitations_total: 0,
+      }),
+    }),
+  );
+}
+
 const canaries = (f: Frame) => f.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('canary-')));
 const clearsOf = (all: Request[]) => all.filter((r) => new URL(r.url()).pathname === '/__bb/clear');
 const labelRequests = (all: Request[]) => all.filter((r) => /^[ar][a-z2-7]{20}\./.test(new URL(r.url()).host));
@@ -143,7 +190,8 @@ test('TS-01: an owner opens an app in its own tab: one way in, the bar, the fram
   const p = await shellAt(context, RES.a1);
   await live(p);
   expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, `${SECURE} the tab's address is not /`).toBe('/');
-  await expect(p.getByTestId('tab-yours')).toHaveText('Yours');
+  // The user's own: no mark at all, as in the Workspace.
+  await expect(p.getByTestId('guest-marker'), `${SECURE} the user's own app was marked shared`).toHaveCount(0);
   await expect(p.getByTestId('tab-resource')).toHaveText('app one');
   await expect(p.getByTestId('tab-machine')).toHaveText('alpha');
   await expect(p.getByTestId('tab-account')).toHaveText('Ada');
@@ -165,16 +213,18 @@ test('TS-01: an owner opens an app in its own tab: one way in, the bar, the fram
   // OT-07: no secret leaves the t origin's own API, and no cookie or
   // referrer goes to it.
   const t = await hostOf(RES.a1);
-  for (const r of reqs) {
+  const sent = await Promise.all(reqs.map(async (r) => ({ r, h: await headersOf(r) })));
+  for (const { r, h } of sent) {
     const u = new URL(r.url());
     u.hash = '';
-    if (u.host === t && u.pathname.startsWith('/__lem/tab/')) continue;
-    const seen = `${u.href} ${JSON.stringify(await r.allHeaders())} ${r.postData() ?? ''}`;
+    if (u.host === t && u.pathname.startsWith('/__lem/tab/')) {
+      if (r.resourceType() === 'fetch') expect(h.referer, `${SECURE} the tab API was sent a referrer`).toBeUndefined();
+      continue;
+    }
+    const seen = `${u.href} ${JSON.stringify(h)} ${r.postData() ?? ''}`;
     for (const s of st.secrets) expect(seen.includes(s), `${SECURE} a tab secret went to ${u.host}${u.pathname}`).toBe(false);
   }
   for (const r of st.requests) expect(r.cookie, `${SECURE} a cookie reached the tab API`).toBe(false);
-  for (const r of reqs.filter((x) => new URL(x.url()).host === t && new URL(x.url()).pathname.startsWith('/__lem/tab/') && x.resourceType() === 'fetch'))
-    expect((await r.allHeaders()).referer, `${SECURE} the tab API was sent a referrer`).toBeUndefined();
   // Nothing posted to the frame carries a token, key, signature, nonce, code or secret.
   expect(toFrame.length).toBeGreaterThan(0);
   await noSecretPosted(toFrame, 'app');
@@ -410,44 +460,14 @@ test('TS-10: program copy pushed to a terminal tab only ever goes down', async (
 
 test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {
   const toFrame = await watchFrames(context);
-  // Sharing on, and the share as the dashboard lists it to its grantee (the
-  // fake does not serve the sharing routes): the confirm page waits for it.
-  await context.route(`${D}/v1/me`, async (r) => {
-    const res = await r.fetch();
-    await r.fulfill({ response: res, json: { ...((await res.json()) as object), sharing: true } });
-  });
-  await context.route(`${D}/v1/shares`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"shares":[]}' }));
-  await context.route(`${D}/v1/shared`, (r) =>
-    r.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        shares: [
-          {
-            id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
-            machine_id: RES.termA.machine,
-            machine_alias: 'alpha',
-            resource: RES.termA.id,
-            resource_label: RES.termA.label,
-            role: 'terminal.typist',
-            state: 'active',
-            lifetime: 86_400,
-            created_at: Date.now() - 3_600_000,
-            not_after: Date.now() + 3_600_000,
-            owner_id: U1,
-            owner_name: 'Ada',
-            owner_provider: 'Google',
-          },
-        ],
-        invitations_total: 0,
-      }),
-    }),
-  );
+  await guestOf(context);
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
-  await expect(p.getByTestId('guest-marker')).toHaveText("Someone else's terminal");
-  await expect(p.getByTestId('tab-machine')).toHaveText("Ada's alpha · Can type");
+  await expect(p.getByTestId('guest-marker'), `${SECURE} a guest's tab is not marked shared`).toHaveText('Shared with you');
+  await expect(p.getByTestId('tab-owner')).toHaveText('by Ada');
+  await expect(p.getByTestId('tab-resource')).toHaveText('shell');
+  await expect(p.getByTestId('tab-machine')).toHaveText('alpha · Can type');
   await expect(p.getByTestId('tab-account')).toHaveText('Bob');
   await expect(p.getByTestId('tab-copy-off'), `${SECURE} a guest's tab offers program copy`).toHaveCount(0);
   await expect.poll(() => toFrame.find((m) => m.data.t === 'init')?.data !== undefined).toBe(true);
@@ -495,4 +515,62 @@ test("TS-14: a tab session that names another resource is refused: the frame is 
   await p.waitForTimeout(1000);
   expect(labelRequests(reqs), `${SECURE} a frame was loaded for another resource`).toEqual([]);
   await expect(p.locator('iframe')).toHaveCount(0);
+});
+
+const SHARE_TERM = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1';
+const CAROL = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U3';
+const AT_TERM = [
+  { user_id: U1, mode: 'control', name: 'Ada' },
+  { user_id: U2, mode: 'control', name: 'Bob' },
+  { user_id: CAROL, mode: 'view', name: 'Carol' },
+];
+
+/** The presence panel, opened (the user's own line is never in it): its
+ * lines by name. */
+async function panelOf(p: Page, first: string) {
+  await p.getByTestId('tab-presence').click({ timeout: 30_000 });
+  const line = (name: string) => p.getByTestId('tab-presence-line').filter({ hasText: name });
+  await expect(line(first)).toBeVisible();
+  return line;
+}
+
+test("TS-15: the owner's tab stops only the share of the line pressed, once armed", async ({ page, context }) => {
+  await rt('presence', { attached_by: AT_TERM });
+  await signIn(page);
+  const p = await shellAt(context, RES.termA);
+  await live(p);
+  const line = await panelOf(p, 'Bob');
+  await expect(line('Bob')).not.toContainText('owner');
+  // Only the line whose user is a share's grantee; never someone with no
+  // share of this resource.
+  await expect(line('Carol').getByTestId('tab-stop-sharing'), `${SECURE} a line with no share offers Stop sharing`).toHaveCount(0);
+  const stop = line('Bob').getByRole('button', { name: 'Stop sharing with Bob' });
+  // The panel just opened: pressed at once, nothing (forced past aria-disabled).
+  await stop.click({ force: true });
+  await p.waitForTimeout(300);
+  expect((await tabState()).revokes, `${SECURE} Stop sharing took a click before it was armed`).toEqual([]);
+  await p.waitForTimeout(1000);
+  await stop.click();
+  await expect.poll(async () => (await tabState()).revokes).toEqual([SHARE_TERM]);
+  await p.waitForTimeout(500);
+  expect((await tabState()).revokes, `${SECURE} another share than the line's was stopped`).toEqual([SHARE_TERM]);
+});
+
+test("TS-16: a guest's tab marks the owner, and never offers Stop sharing, even when an answer lists shares", async ({ page, context }) => {
+  await guestOf(context);
+  // A CP that wrongly lists a share to a guest, tied to a line the guest
+  // sees (Carol's; the user's own line is never in the panel).
+  await rt('presence', {
+    attached_by: AT_TERM,
+    leak_shares: [{ id: SHARE_TERM, grantee_id: CAROL, grantee_name: 'Carol', role: 'terminal.viewer', state: 'active' }],
+  });
+  await signIn(page, 'u2');
+  const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
+  await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
+  const line = await panelOf(p, 'Ada');
+  await expect(line('Ada')).toContainText('owner');
+  await expect(line('Carol')).not.toContainText('owner');
+  await p.waitForTimeout(1500);
+  await expect(p.getByTestId('tab-stop-sharing'), `${SECURE} a guest's tab offers Stop sharing`).toHaveCount(0);
+  expect((await tabState()).revokes).toEqual([]);
 });
