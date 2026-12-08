@@ -42,7 +42,7 @@ import (
 // Source is what the admin pages read: queries only. store.Reader, a
 // read-only handle, implements it (ADR-0012 §3).
 type Source interface {
-	Overview(ctx context.Context, now, since time.Time, month string, allowance int64) (adminview.Overview, error)
+	Overview(ctx context.Context, now, since time.Time, month string, allowance adminview.Allowances) (adminview.Overview, error)
 	Versions(ctx context.Context) ([]adminview.VersionCount, error)
 	Users(ctx context.Context, q adminview.UserQuery) ([]adminview.UserRow, int, error)
 	User(ctx context.Context, id string, now time.Time) (adminview.UserDetail, error)
@@ -51,7 +51,7 @@ type Source interface {
 	Enrollments(ctx context.Context, q adminview.EnrollmentQuery) ([]adminview.EnrollmentRow, int, error)
 	Signups(ctx context.Context, now time.Time) (adminview.Signups, error)
 	EntryEmail(ctx context.Context, id string) (string, error)
-	Relay(ctx context.Context, month string, allowance int64) (adminview.Relay, error)
+	Relay(ctx context.Context, month string, allowance adminview.Allowances) (adminview.Relay, error)
 	Audit(ctx context.Context, q adminview.AuditQuery) ([]adminview.AuditEvent, error)
 	Database(ctx context.Context) (adminview.Database, error)
 	SigningKeys(ctx context.Context) ([]adminview.SigningKey, error)
@@ -121,11 +121,12 @@ type LiveCounts struct {
 
 // RelayState is the relay ledger's state as last evaluated.
 type RelayState struct {
-	Enabled    bool
-	Allowance  int64
-	FailClosed string
-	Alert      string
-	LastReport time.Time
+	Enabled         bool
+	Allowance       int64 // the plan's own (users' own machines)
+	SharedAllowance int64 // the plan's shared (what is shared with them)
+	FailClosed      string
+	Alert           string
+	LastReport      time.Time
 }
 
 // Live is what the pages read of the running server: counts only.
@@ -332,7 +333,7 @@ var (
 	monthRE = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
 	// searchRE refuses a control or format character in a search.
 	searchRE = regexp.MustCompile(`^[^\p{Cc}\p{Cf}]+$`)
-	verRE     = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
+	verRE    = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
 )
 
 // maxSearch bounds a list's search text, in bytes: an address's longest.
@@ -636,7 +637,7 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 		add("warning", "relay_over_budget", "This month's relay is projected past its budget", 1, "/admin/relay")
 	}
 	if o.RelayOver > 0 {
-		add("warning", "users_over_allowance", plural(o.RelayOver, "user has", "users have")+" used their whole relay allowance this month", o.RelayOver, "/admin/relay")
+		add("warning", "users_over_allowance", plural(o.RelayOver, "relay allowance", "relay allowances")+" used up this month", o.RelayOver, "/admin/relay")
 	}
 	if n := o.EventCounts[string(audit.SigningKeyWithdrawn)]; n > 0 {
 		add("warning", "signing_key_withdrawn", plural(n, "permit-signing key was", "permit-signing keys were")+" withdrawn "+words, n, "/admin/system")
@@ -656,7 +657,7 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 		add(level, "machine_auth_failed", plural(n, "machine sign-in", "machine sign-ins")+" failed "+words, n, "/admin/audit?type=machine.auth_failed")
 	}
 	if o.RelayNear > 0 {
-		add("info", "users_near_allowance", plural(o.RelayNear, "user has", "users have")+" used over 80% of their relay allowance this month", o.RelayNear, "/admin/relay")
+		add("info", "users_near_allowance", plural(o.RelayNear, "relay allowance", "relay allowances")+" over 80% used this month", o.RelayNear, "/admin/relay")
 	}
 	if n := o.EventCounts[string(audit.SignInFailed)]; n > 0 {
 		add("info", "sign_in_failed", plural(n, "sign-in", "sign-ins")+" failed "+words, n, "/admin/audit?type=session.sign_in_failed")
@@ -683,15 +684,16 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 	}
 	onlineActive := len(online)
 	type relayOut struct {
-		Enabled        bool   `json:"enabled"`
-		AllowanceBytes int64  `json:"allowance_bytes"`
-		BudgetBytes    *int64 `json:"budget_bytes"`
-		Month          string `json:"month"`
-		MonthBytes     int64  `json:"month_bytes"`
-		ProjectedBytes *int64 `json:"projected_bytes"`
-		UsersOver      int    `json:"users_over"`
-		UsersNear      int    `json:"users_near"`
-		Meter          Meter  `json:"meter"`
+		Enabled              bool   `json:"enabled"`
+		AllowanceBytes       int64  `json:"allowance_bytes"`
+		SharedAllowanceBytes int64  `json:"shared_allowance_bytes"`
+		BudgetBytes          *int64 `json:"budget_bytes"`
+		Month                string `json:"month"`
+		MonthBytes           int64  `json:"month_bytes"`
+		ProjectedBytes       *int64 `json:"projected_bytes"`
+		UsersOver            int    `json:"users_over"`
+		UsersNear            int    `json:"users_near"`
+		Meter                Meter  `json:"meter"`
 	}
 	return map[string]any{
 		"now_ms":    ms(now),
@@ -703,7 +705,8 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"machines": map[string]int{"active": o.MachinesActive, "online": onlineActive, "removed": o.MachinesRemoved,
 			"enrolled_in_window": o.MachinesEnrolled, "behind": behindN},
 		"live": live,
-		"relay": relayOut{Enabled: rs.Enabled, AllowanceBytes: rs.Allowance, BudgetBytes: h.budget(), Month: month,
+		"relay": relayOut{Enabled: rs.Enabled, AllowanceBytes: rs.Allowance, SharedAllowanceBytes: rs.SharedAllowance,
+			BudgetBytes: h.budget(), Month: month,
 			MonthBytes: o.RelayMonth, ProjectedBytes: proj, UsersOver: o.RelayOver, UsersNear: o.RelayNear, Meter: meter},
 		"enrollments":      map[string]int{"pending": o.EnrollmentsPending, "denied_in_window": o.EventCounts[string(audit.EnrollmentDenied)]},
 		"signups":          map[string]int{"refused_in_window": o.EventCounts[string(audit.SignUpRefused)]},
@@ -784,9 +787,9 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 		m.Behind = m.Status == "active" && behind(m.EngineVersion, h.o.LatestEngineVersion)
 	}
 	rs := h.o.Live.Relay()
-	limits, relayOwn := h.limits(d.Overrides)
+	limits, relayOwn, relayShared := h.limits(d.Overrides)
 	if !rs.Enabled {
-		relayOwn = entitlements.Unlimited // no meter: nothing is counted against it
+		relayOwn, relayShared = entitlements.Unlimited, entitlements.Unlimited // no meter: nothing is counted against them
 	}
 	return map[string]any{
 		"now_ms":           ms(now),
@@ -797,9 +800,10 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"entitle_command":  Command("entitle", d.User.ID),
 		"sessions":         d.Sessions,
 		"machines":         d.Machines,
-		"relay":            map[string]any{"enabled": rs.Enabled, "allowance_bytes": relayOwn, "months": d.Relay},
-		"workspace":        d.Workspace,
-		"events":           networks(d.Events),
+		"relay": map[string]any{"enabled": rs.Enabled, "allowance_bytes": relayOwn, "shared_allowance_bytes": relayShared,
+			"months": d.Relay},
+		"workspace": d.Workspace,
+		"events":    networks(d.Events),
 	}, nil
 }
 
@@ -1048,17 +1052,19 @@ func (h *Handler) relay(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	live := h.o.Live.Counts()
 	return map[string]any{
-		"now_ms":          ms(now),
-		"enabled":         rs.Enabled,
-		"allowance_bytes": rs.Allowance,
-		"budget_bytes":    h.budget(),
-		"month":           month,
-		"months":          rel.Months,
-		"month_bytes":     rel.MonthBytes,
-		"projected_bytes": proj,
-		"totals":          rel.Totals,
-		"users":           rel.Users,
-		"users_truncated": rel.UsersMore,
+		"now_ms":                 ms(now),
+		"enabled":                rs.Enabled,
+		"allowance_bytes":        rs.Allowance,
+		"shared_allowance_bytes": rs.SharedAllowance,
+		"budget_bytes":           h.budget(),
+		"month":                  month,
+		"months":                 rel.Months,
+		"month_bytes":            rel.MonthBytes,
+		"month_shared_bytes":     rel.MonthSharedBytes,
+		"projected_bytes":        proj,
+		"totals":                 rel.Totals,
+		"users":                  rel.Users,
+		"users_truncated":        rel.UsersMore,
 		"meter": struct {
 			Meter
 			Streams []adminview.MeterStream `json:"streams"`
@@ -1234,8 +1240,10 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 			"turn_urls":            urls,
 			"turn_ttl_s":           int64(c.TURN.TTL / time.Second),
 			"turn_allowance_bytes": c.TURN.Allowance,
-			"relay_budget_bytes":   h.budget(),
-			"providers":            h.providers(),
+			// the shared pool's (ADR-0015 §8.4): unset, the same as the own
+			"turn_shared_allowance_bytes": sharedAllowance(c.TURN),
+			"relay_budget_bytes":          h.budget(),
+			"providers":                   h.providers(),
 		},
 		"redacted":     Redacted,
 		"database":     db,
@@ -1246,13 +1254,14 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 // ---- entitlements and reports -----------------------------------------------
 
-// planRelay is the plan's relay allowance the store compares usage with:
+// planRelay is the plan's relay allowances the store compares usage with:
 // Unlimited when the deployment does not meter relay.
-func (h *Handler) planRelay(rs RelayState) int64 {
+func (h *Handler) planRelay(rs RelayState) adminview.Allowances {
 	if !rs.Enabled {
-		return entitlements.Unlimited
+		return adminview.Allowances{Own: entitlements.Unlimited, Shared: entitlements.Unlimited}
 	}
-	return h.freePlan().RelayBytes
+	e := h.freePlan()
+	return adminview.Allowances{Own: e.RelayBytes, Shared: e.SharedRelayBytes}
 }
 
 // freePlan is the free plan's limits in this deployment, as
@@ -1263,7 +1272,11 @@ func (h *Handler) freePlan() entitlements.Entitlements {
 	if h.o.Config.TURN.Allowance > 0 {
 		relay = h.o.Config.TURN.Allowance
 	}
-	return entitlements.FreePlan(relay)
+	e := entitlements.FreePlan(relay)
+	if h.o.Config.TURN.Allowance > 0 && h.o.Config.TURN.SharedAllowance > 0 {
+		e.SharedRelayBytes = h.o.Config.TURN.SharedAllowance
+	}
+	return e
 }
 
 // Limit is one of a user's limits, as `lem-control admin entitle` shows it.
@@ -1279,10 +1292,10 @@ type Limit struct {
 // limits resolves a user's limits as entitlements.Lookup does: the plan's
 // (a plan this release does not know has the free plan's), then each
 // override of a known key with a value it takes. It returns them key by
-// key and the user's own relay allowance.
-func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64) {
+// key and the user's two relay allowances, own and shared.
+func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64, int64) {
 	e := h.freePlan()
-	relay := e.RelayBytes
+	relay, shared := e.RelayBytes, e.SharedRelayBytes
 	out := make([]Limit, 0, len(entitlements.Keys))
 	for _, k := range entitlements.Keys {
 		l := Limit{Key: k.Name, Doc: k.Doc, Value: k.Format(k.Get(e))}
@@ -1292,13 +1305,16 @@ func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64) {
 			}
 			t := adminview.Ms(o.SetAt * 1000)
 			l.Overridden, l.Note, l.SetMs, l.Value = true, o.Note, &t, k.Format(o.Value)
-			if k.Name == "relay" {
+			switch k.Name {
+			case "relay":
 				relay = o.Value
+			case "relay_shared":
+				shared = o.Value
 			}
 		}
 		out = append(out, l)
 	}
-	return out, relay
+	return out, relay, shared
 }
 
 func (h *Handler) reports(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -1356,4 +1372,13 @@ func replaced(s, keep string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(s, "\uFFFD"))
+}
+
+// sharedAllowance is the deployment's allowance for what is shared with
+// users (ADR-0015 \u00A78.4): its own setting, or, unset, the own allowance.
+func sharedAllowance(t config.TURN) int64 {
+	if t.Allowance > 0 && t.SharedAllowance > 0 {
+		return t.SharedAllowance
+	}
+	return t.Allowance
 }

@@ -13,13 +13,19 @@ exactly that image with exactly that template.
   `POST /v1/connections` only, after the connection's permit. The browser gets them; the machine
   gets the same ones for a relay-only connection, and the STUN entries alone otherwise (an `auto`
   connection's browser relay reaches the machine, as TURN permissions are per IP):
-  - username: `<expiry unix time>:<h>`, where `h` is the user's **relay handle**: the first 16
-    characters of lower-case base32 of HMAC-SHA256(K, user ID), with K = HMAC-SHA256(secret,
-    `"lem relay handle v1"`) (ADR-0006 §3.6). It is the same for all of one user's connections
-    while the secret stays the same, and different for every user;
+  - username: `<expiry unix time>:<h>`, where `h` is one of the user's two **relay handles**
+    (ADR-0015 §8.4): for a connection to the user's own machine, the first 16 characters of
+    lower-case base32 of HMAC-SHA256(K, user ID), with K = HMAC-SHA256(secret,
+    `"lem relay handle v1"`) (ADR-0006 §3.6); for a connection through a share, to what another
+    user shared with them, the same with K = HMAC-SHA256(secret, `"lem relay shared handle v1"`).
+    The control plane picks it from the connection's authorisation (a share ID it checked),
+    never from anything the client says. Each is the same for all of one user's connections of
+    its kind while the secret stays the same, and different for every user;
   - credential: base64 of HMAC-SHA1(secret, username).
-- coturn counts `user-quota` on the username without its leading timestamp, that is on `h`: one
-  quota per user, across every connection and every credential the user's apps could harvest.
+- coturn counts `user-quota` on the username without its leading timestamp, that is on `h`: two
+  quotas per user, one across their own machines' connections and one across their connections
+  to what is shared with them. A shared app that harvests its guest's credentials fills the
+  guest's shared quota only; the relay to their own machines is untouched.
 - `h` does not reveal the user ID (it is keyed with the secret), but it is a stable pseudonym that
   an on-path observer sees in cleartext on UDP 3478; `turns:` hides it.
 - coturn and the control plane share one secret: coturn's `static-auth-secret`, and the control
@@ -52,8 +58,8 @@ other credential of the same user. The template bounds what they can do together
 
 | Setting | Template | Why |
 |---|---|---|
-| `user-quota` | 16 | Allocations per user (per relay handle), relayed connections or not. Each end allocates once per `turn:`/`turns:` URL it is given; with the two URLs above a relay-only connection holds 4 with pion at both ends and 5 with Chromium, which opens two `turns:` allocations (both measured); an `auto` one holds the browser's only, as the machine gets STUN only (pion 2, Firefox 2 where it trusts the certificate, Chromium up to 3: in the harness it logged none, so its real cost is unmeasured). So 4 relay-only tabs (3 in Chromium), or 5-8 `auto` ones, at once. An `auto` tab whose machine the browser's relay cannot reach (its UDP blocked) falls back to relay only after 15 s and then costs what a relay-only one does. A hostile app holds at most its own user's 16, so it can deny relay to that user only. |
-| `total-quota` | 160 | `user-quota` × the users active at once (10 here). Keep it at least 3 × `user-quota`, so no single user can deny the rest, and under the relay port range (840). |
+| `user-quota` | 16 | Allocations per user (per relay handle), relayed connections or not. Each end allocates once per `turn:`/`turns:` URL it is given; with the two URLs above a relay-only connection holds 4 with pion at both ends and 5 with Chromium, which opens two `turns:` allocations (both measured); an `auto` one holds the browser's only, as the machine gets STUN only (pion 2, Firefox 2 where it trusts the certificate, Chromium up to 3: in the harness it logged none, so its real cost is unmeasured). So 4 relay-only tabs (3 in Chromium), or 5-8 `auto` ones, at once. An `auto` tab whose machine the browser's relay cannot reach (its UDP blocked) falls back to relay only after 15 s and then costs what a relay-only one does. A hostile app holds at most one handle's 16: its owner's own, or, shared, its guest's shared one, so it can deny relay to that user's own machines or to what is shared with them, never both. |
+| `total-quota` | 160 | `user-quota` × the handles active at once (10 here). A person holds at most 2 × `user-quota` (32), on their two handles, so keep it at least 6 × `user-quota` (96), so no single person can deny the rest, and under the relay port range (840). |
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). An allocation sends at most 2 × `max-bps` out, one to the peer and one to the client; one user's 16 at most 20 MB/s out (measured below). A relayed connection crosses two allocations, so it moves at most `max-bps` each way: 100 MiB took about 200 s each way (measured below). |
 | no `bps-capacity` | unset | coturn reserves `max-bps` of it per allocation and refuses past it (`486 Allocation Bandwidth Quota Reached`): a second admission limit hidden behind `total-quota`. `total-quota` and `max-bps` already bound the server's rate. |
 | `max-allocate-lifetime` | 120 s | How long an allocation lives without a Refresh: what bounds an abandoned one (a killed engine, a crashed browser) from holding its user's quota. coturn caps a request at it only when the request asks for 600 s or more (one asking for nothing counts as 600 s): an Allocate or a Refresh that asks for less than 600 s gets 600 s. So an abandoned allocation holds the quota for 120 s, or for **600 s** after such a request, whatever this is set to (measured below). |

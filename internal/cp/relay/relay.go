@@ -15,15 +15,19 @@
 
 // Package relay is the control plane's side of the per-user monthly relay
 // allowance (ADR-0006 Appendix C, R-8): it counts the relay meter's signed
-// usage reports into relay_usage, answers the meter with the users over
+// usage reports into relay_usage, answers the meter with the handles over
 // their allowance, and decides at every mint whether a user may relay:
 // yes, no because the allowance is used up ("exhausted"), or no for
 // everyone because the meter cannot be trusted now ("unavailable", fail
-// closed). Each user's allowance is their entitlement (ADR-0011 §10.3,
+// closed). Each user relays from two pools (ADR-0015 §8.4, O-11), own (the
+// user's own machines) and shared (what is shared with them), each with its
+// own handle and its own allowance, so a hostile shared app can spend the
+// shared pool only; the caller names the pool from the connection's
+// authorisation. Each allowance is the user's entitlement (ADR-0011 §10.3,
 // internal/cp/entitlements): the deployment's configured allowance for the
 // free plan, unless the operator overrode it. The meter itself, which
-// reads coturn's log beside coturn and ends over users' sessions, is
-// internal/cp/relaymeter.
+// reads coturn's log beside coturn and ends over handles' sessions, is
+// internal/cp/relaymeter: it knows handles only, and needs no pool.
 package relay
 
 import (
@@ -60,11 +64,12 @@ const (
 	MinMints = 5
 	// UnmappedLimit is the unmapped bytes in Window that fail closed.
 	UnmappedLimit = 50_000_000
-	// Rate is R, the most one user can be charged per second: user-quota
+	// Rate is R, the most one handle can be charged per second: user-quota
 	// 16 × the 2 charged directions of an allocation (out to the client,
 	// out to the peer: each delivered byte once, ADR-0006 §17 R8.20) ×
 	// max-bps 625,000 B/s (deploy/coturn/turnserver.conf). A report
-	// charges a user at most R × the time it covers.
+	// charges each pool of a user (one handle each) at most R × the time
+	// it covers.
 	Rate = 16 * 2 * 625_000
 	// mintSettle: a mint this recent may not have allocated yet, so the
 	// allocation trigger counts only older ones.
@@ -95,8 +100,9 @@ type Options struct {
 	// user relays without limit, whatever their entitlements say: there is
 	// no meter to count with.
 	Metered bool
-	// Entitlements gives each user's allowance (RelayBytes, bytes per UTC
-	// month; Unlimited, or at least 0). Required when Metered.
+	// Entitlements gives each user's allowances (RelayBytes and
+	// SharedRelayBytes, bytes per UTC month; Unlimited, or at least 0).
+	// Required when Metered.
 	Entitlements *entitlements.Lookup
 	Secret       string // the TURN secret, which K_m and handles derive from
 	DB           *store.DB
@@ -158,11 +164,12 @@ func (l *Ledger) Enabled() bool { return l != nil && l.metered }
 // old), for the admin dashboard (ADR-0012), which must not change it:
 // reading it neither evaluates the triggers nor logs.
 type Status struct {
-	Enabled    bool
-	Allowance  int64     // the free plan's, before any user's override
-	FailClosed string    // why relay is refused to everyone, or ""
-	Alert      string    // the warning that does not refuse relay, or ""
-	LastReport time.Time // the last counted report's arrival; zero if none
+	Enabled         bool
+	Allowance       int64     // the free plan's own, before any user's override
+	SharedAllowance int64     // the free plan's shared, before any user's override
+	FailClosed      string    // why relay is refused to everyone, or ""
+	Alert           string    // the warning that does not refuse relay, or ""
+	LastReport      time.Time // the last counted report's arrival; zero if none
 }
 
 // Status returns the ledger's state.
@@ -170,17 +177,31 @@ func (l *Ledger) Status() Status {
 	if !l.Enabled() {
 		return Status{}
 	}
-	allowance := l.ents.Plan(entitlements.Free).RelayBytes
+	plan := l.ents.Plan(entitlements.Free)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return Status{Enabled: true, Allowance: allowance, FailClosed: l.closed, Alert: l.alerted, LastReport: l.seen}
+	return Status{Enabled: true, Allowance: plan.RelayBytes, SharedAllowance: plan.SharedRelayBytes,
+		FailClosed: l.closed, Alert: l.alerted, LastReport: l.seen}
 }
 
-// Decide is what userID may do with the relay now. Fail closed first: a
-// meter that cannot be trusted cannot say who is under the allowance.
-// The allowance is the user's entitlement, read at every decision, so an
-// operator's override takes effect at the user's next connection.
-func (l *Ledger) Decide(ctx context.Context, userID string) (State, error) {
+// AllowanceOf is e's allowance of pool: RelayBytes for Own,
+// SharedRelayBytes for Shared.
+func AllowanceOf(e entitlements.Entitlements, pool turn.Pool) int64 {
+	if pool == turn.Shared {
+		return e.SharedRelayBytes
+	}
+	return e.RelayBytes
+}
+
+// Decide is what userID may do with the relay of pool now. Fail closed
+// first: a meter that cannot be trusted cannot say who is under the
+// allowance. The allowance is the user's entitlement of that pool, read at
+// every decision, so an operator's override takes effect at the user's
+// next connection; the other pool's usage never counts.
+func (l *Ledger) Decide(ctx context.Context, userID string, pool turn.Pool) (State, error) {
+	if !pool.Valid() {
+		return Unavailable, errors.New("relay: no such pool")
+	}
 	if !l.Enabled() {
 		return OK, nil
 	}
@@ -192,23 +213,26 @@ func (l *Ledger) Decide(ctx context.Context, userID string) (State, error) {
 	if err != nil {
 		return Unavailable, err
 	}
-	if e.RelayBytes == entitlements.Unlimited {
+	allowance := AllowanceOf(e, pool)
+	if allowance == entitlements.Unlimited {
 		return OK, nil
 	}
-	used, err := l.db.RelayUsage(ctx, userID, store.Month(now))
+	used, err := l.db.RelayUsage(ctx, userID, string(pool), store.Month(now))
 	if err != nil {
 		return Unavailable, err
 	}
-	if used >= e.RelayBytes {
+	if used >= allowance {
 		return Exhausted, nil
 	}
 	return OK, nil
 }
 
-// Over is the handles of every user at or over their allowance in now's
-// UTC month, sorted: what the meter is told to end. Each user's allowance
-// is their entitlement, so a user whose override is lower than the plan's
-// is ended at it, and one whose allowance is 0 is ended whatever they used.
+// Over is every handle at or over its pool's allowance in now's UTC
+// month, sorted: what the meter is told to end. A handle is one user's
+// pool, so a user over the shared allowance has the shared handle ended
+// and the own one kept, and the reverse. Each allowance is the user's
+// entitlement, so a user whose override is lower than the plan's is ended
+// at it, and one whose allowance is 0 is ended whatever they used.
 func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
 	handles, err := l.db.RelayHandleUsage(ctx, store.Month(now))
 	if err != nil {
@@ -235,7 +259,7 @@ func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
 			over = append(over, h.Handle)
 			continue
 		}
-		if e.RelayBytes != entitlements.Unlimited && h.Bytes >= e.RelayBytes {
+		if a := AllowanceOf(e, turn.Pool(h.Pool)); a != entitlements.Unlimited && h.Bytes >= a {
 			over = append(over, h.Handle)
 		}
 	}
@@ -243,18 +267,22 @@ func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
 	return over, nil
 }
 
-// Minted records a relay credential minted for userID: its handle, so the
-// meter's reports reach the user, before the credential leaves the CP; and,
+// Minted records a relay credential minted for userID's pool: its handle
+// and pool, so the meter's reports reach that pool, before the credential
+// leaves the CP; and,
 // for a relay-only connection, the time, for the allocation trigger. Only
 // relay-only mints count there: the host end of a relay-only connection
 // always allocates (the engine's pion is given the relay alone), while a
 // browser on an auto connection that goes direct may never allocate
 // (WebKit in the harness did not: implementation note R8.3).
-func (l *Ledger) Minted(ctx context.Context, userID string, relayOnly bool) error {
+func (l *Ledger) Minted(ctx context.Context, userID string, pool turn.Pool, relayOnly bool) error {
+	if !pool.Valid() {
+		return errors.New("relay: no such pool")
+	}
 	if !l.Enabled() {
 		return nil
 	}
-	if err := l.db.PutRelayHandle(ctx, turn.Handle(l.secret, userID), userID); err != nil {
+	if err := l.db.PutRelayHandle(ctx, turn.PoolHandle(l.secret, userID, pool), userID, string(pool)); err != nil {
 		return err
 	}
 	if relayOnly {
@@ -448,9 +476,9 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	for uid, n := range got.Clamped {
+	for a, n := range got.Clamped {
 		slog.Warn("relay: a report charged a user more than the relay can carry; the excess was not counted",
-			"user_id", uid, "excess_bytes", n)
+			"user_id", a.UserID, "pool", a.Pool, "excess_bytes", n)
 	}
 	if got.Unknown > 0 {
 		slog.Warn("relay: usage of handles no mint recorded was charged to no one", "bytes", got.Unknown)
@@ -470,9 +498,11 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 // Usage is GET /v1/relay/usage: the signed-in user's relayed bytes this
-// UTC month, their allowance, and when it resets (Appendix C, Numbers). A
-// user whose allowance is unlimited is answered as a deployment without an
-// allowance is: not_found.
+// UTC month and their allowance, for each pool whose allowance is not
+// unlimited (own: their own machines; shared: what is shared with them),
+// and when the month resets (Appendix C, Numbers; ADR-0015 §8.4). A user
+// both of whose allowances are unlimited is answered as a deployment
+// without an allowance is: not_found.
 func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	now := l.now().UTC()
 	e, err := l.ents.For(r.Context(), p.User.ID)
@@ -480,18 +510,29 @@ func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		httpx.Internal(w, r, err)
 		return
 	}
-	if e.RelayBytes == entitlements.Unlimited {
+	resp := wire.RelayUsageResponse{ResetsAt: NextMonth(now).UnixMilli()}
+	for _, pool := range turn.Pools {
+		allowance := AllowanceOf(e, pool)
+		if allowance == entitlements.Unlimited {
+			continue
+		}
+		used, err := l.db.RelayUsage(r.Context(), p.User.ID, string(pool), store.Month(now))
+		if err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+		u := &wire.RelayPoolUsage{Used: used, Allowance: allowance}
+		if pool == turn.Shared {
+			resp.Shared = u
+		} else {
+			resp.Own = u
+		}
+	}
+	if resp.Own == nil && resp.Shared == nil {
 		httpx.NotFound(w)
 		return
 	}
-	used, err := l.db.RelayUsage(r.Context(), p.User.ID, store.Month(now))
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	httpx.Reply(w, r, http.StatusOK, "relay.usage.response", wire.RelayUsageResponse{
-		Used: used, Allowance: e.RelayBytes, ResetsAt: NextMonth(now).UnixMilli(),
-	})
+	httpx.Reply(w, r, http.StatusOK, "relay.usage.response", resp)
 }
 
 // NextMonth is the start of the UTC month after t's.

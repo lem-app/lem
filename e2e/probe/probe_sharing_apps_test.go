@@ -51,6 +51,7 @@ import (
 	"testing"
 	"time"
 
+	cpturn "github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -826,16 +827,28 @@ func (w *appWorld) limits(t *testing.T) {
 	}
 }
 
-// usageOf is GET /v1/relay/usage's used bytes, and its status.
-func usageOf(t *testing.T, b *Browser) (int64, int) {
+// pools is a user's relayed bytes this month, per pool (ADR-0015 §8.4).
+type pools struct{ own, shared int64 }
+
+// usageOf is GET /v1/relay/usage's used bytes of each pool, and its
+// status.
+func usageOf(t *testing.T, b *Browser) (pools, int) {
 	t.Helper()
 	var u wire.RelayUsageResponse
 	st, _ := as(t, b).API(http.MethodGet, "/v1/relay/usage", nil, "relay.usage.response", &u)
-	return u.Used, st
+	var p pools
+	if u.Own != nil {
+		p.own = u.Own.Used
+	}
+	if u.Shared != nil {
+		p.shared = u.Shared.Used
+	}
+	return p, st
 }
 
-// relay (ADR-0013 §8): a guest's relayed traffic is metered to the
-// guest's allowance, never the owner's.
+// relay (ADR-0013 §8; ADR-0015 §8.4): a guest's relayed traffic is metered
+// to the guest's shared pool, never the guest's own pool (what the guest's
+// own machines need) and never the owner's.
 func (w *appWorld) relay(t *testing.T) {
 	w.needs(t, "email")
 	// As needAllowanceLane: no meter is a 404; anything else is an answer
@@ -843,7 +856,7 @@ func (w *appWorld) relay(t *testing.T) {
 	if _, st := usageOf(t, w.bob); st == http.StatusNotFound {
 		t.Skip("no relay meter on this control plane")
 	}
-	used := func(b *Browser) int64 {
+	pooled := func(b *Browser) pools {
 		t.Helper()
 		v, st := usageOf(t, b)
 		if st != http.StatusOK {
@@ -851,13 +864,14 @@ func (w *appWorld) relay(t *testing.T) {
 		}
 		return v
 	}
+	used := func(b *Browser) int64 { return pooled(b).shared }
 	// Settled: two reports' worth of nothing new, so what an earlier test
 	// relayed is counted before the baseline.
-	settled := func(b *Browser) int64 {
-		var last int64 = -1
-		var v int64
+	settled := func(b *Browser) pools {
+		last := pools{-1, -1}
+		var v pools
 		Eventually(t, 2*time.Minute, b.Sub+"'s relay usage to settle", func() bool {
-			v = used(b)
+			v = pooled(b)
 			if v == last {
 				return true
 			}
@@ -867,10 +881,20 @@ func (w *appWorld) relay(t *testing.T) {
 		})
 		return v
 	}
-	o0, b0 := settled(w.owner), settled(w.bob)
+	o0, bp0 := settled(w.owner), settled(w.bob)
+	b0 := bp0.shared
 	c := guestOf(t, as(t, w.bob).Signal(), w.sx, ConnOpts{Transport: "relay", RelayOnly: true})
 	if p, _ := c.Path(); p != "relay" {
 		t.Fatalf("precondition: bob's relay-only connection's path %q", p)
+	}
+	// SECURE (ADR-0015 §8.4): the credentials a guest connection hands the
+	// shared app's frame carry the guest's shared handle, never his own, so
+	// the app that harvests them fills his shared pool's quota only.
+	_, bobMe := as(t, w.bob).Me()
+	secret := os.Getenv("LEM_E2E_TURN_SECRET")
+	if h := handleOf(t, credFrom(t, c.Created.ICEServers).User); secret != "" &&
+		(h != cpturn.SharedHandle(secret, bobMe.User.ID) || h == cpturn.Handle(secret, bobMe.User.ID)) {
+		t.Fatalf("SECURE: bob's guest connection's TURN handle %s is not his shared handle", h)
 	}
 	const mb = 8
 	r, err := c.HTTP(w.x, "GET", fmt.Sprintf("/download?mb=%d&seed=11", mb), nil, nil, 0)
@@ -882,16 +906,20 @@ func (w *appWorld) relay(t *testing.T) {
 		t.Fatalf("bob's relayed download: %d bytes, %v", n, err)
 	}
 	c.Close()
-	Eventually(t, 2*time.Minute, "bob's relay usage to count his download", func() bool {
+	Eventually(t, 2*time.Minute, "bob's shared relay usage to count his download", func() bool {
 		return used(w.bob)-b0 >= mb<<20
 	})
 	b1 := used(w.bob)
-	// Another report's worth for anything counted to the owner to show.
+	// Another report's worth for anything counted elsewhere to show.
 	time.Sleep(12 * time.Second)
-	o1 := used(w.owner)
-	t.Logf("MEASURE: bob's %d MiB relayed download: bob's usage +%d, the owner's +%d", mb, b1-b0, o1-o0)
-	if o1-o0 >= 1<<20 {
-		t.Errorf("SECURE: the guest's relayed download counted %d bytes to the owner's allowance", o1-o0)
+	o1, bp1 := pooled(w.owner), pooled(w.bob)
+	t.Logf("MEASURE: bob's %d MiB relayed download: bob's shared pool +%d, his own +%d; the owner's own +%d, shared +%d",
+		mb, b1-b0, bp1.own-bp0.own, o1.own-o0.own, o1.shared-o0.shared)
+	if d := (o1.own - o0.own) + (o1.shared - o0.shared); d >= 1<<20 {
+		t.Errorf("SECURE: the guest's relayed download counted %d bytes to the owner's allowances", d)
+	}
+	if d := bp1.own - bp0.own; d >= 1<<20 {
+		t.Errorf("SECURE: the guest's relayed download through a share counted %d bytes to the guest's own pool", d)
 	}
 }
 

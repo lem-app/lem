@@ -576,6 +576,28 @@ CREATE TABLE tab_session_keys (
 ) STRICT;
 CREATE INDEX tab_session_keys_tab ON tab_session_keys (tab_session_id);
 `},
+	{18, "relay: an own and a shared pool per user", `
+-- ADR-0015 §8.4 (O-11): each user relays from two pools, own (connections
+-- to the user's own machines) and shared (every connection through a
+-- share), each with its own TURN handle and its own monthly allowance, so
+-- a hostile shared app spends the shared pool only. Every handle recorded
+-- before this step is an own handle (the only kind minted until now), and
+-- every byte counted before it was counted to the own pool: the DEFAULT
+-- and the copy say so, and the own pool's usage this month is unchanged.
+-- relay_usage is rebuilt with the pool in its key (nothing references it;
+-- its rows are copied whole, so none can fail a check they passed).
+ALTER TABLE relay_handles ADD COLUMN pool TEXT NOT NULL DEFAULT 'own' CHECK (pool IN ('own', 'shared'));
+CREATE TABLE relay_usage_pooled (
+	user_id TEXT NOT NULL REFERENCES users (id),
+	pool    TEXT NOT NULL CHECK (pool IN ('own', 'shared')),
+	month   TEXT NOT NULL CHECK (length(month) = 7),
+	bytes   INTEGER NOT NULL CHECK (bytes >= 0),
+	PRIMARY KEY (user_id, pool, month)
+) STRICT;
+INSERT INTO relay_usage_pooled (user_id, pool, month, bytes) SELECT user_id, 'own', month, bytes FROM relay_usage;
+DROP TABLE relay_usage;
+ALTER TABLE relay_usage_pooled RENAME TO relay_usage;
+`},
 }
 
 func checksum(m migration) []byte {

@@ -165,7 +165,9 @@ per user while the secret is (a rotation restarts coturn, which resets quotas, ย
 keys on the user across every credential the user's apps could harvest. h hides the user ID, but it
 is a stable pseudonym in cleartext on UDP 3478 (`turns:` hides it); Synapse sends the user ID [W29].
 h is the **connecting** user's, not the machine owner's: with sharing later, a guest spends the
-guest's own quota.
+guest's own quota. (Since ADR-0015 ยง8.4, a user has two handles, one for their own machines and one,
+under the label "lem relay shared handle v1", for every connection through a share, each with its
+own quota and monthly allowance: a guest spends the guest's shared quota and allowance.)
 
 **The cap counts open connections, not relayed ones.** coturn counts every allocation a user holds,
 and each end of a connection allocates once per relay URL it is given, whatever path ICE then picks

@@ -199,20 +199,23 @@ describe('Settings & security', () => {
     expect(screen.getByText('Not shown: the list could not be read.')).toBeTruthy();
   });
 
-  it('shows the relay allowance as a sentence and a bar', async () => {
+  it('shows each relay allowance, own machines and shared with you, as a sentence and a bar', async () => {
     renderWith({
       relayUsage: async () => ({
-        used: 5_000_000_000,
-        allowance: 20_000_000_000,
+        own: { used: 5_000_000_000, allowance: 20_000_000_000 },
+        shared: { used: 20_000_000_000, allowance: 20_000_000_000 },
         resets_at: Date.UTC(2026, 11, 1),
       }),
     });
     const part = await screen.findByRole('region', { name: 'Relay usage' });
-    expect(within(part).getByTestId('relay-usage').textContent).toBe(
-      'Relay this month: 5 of 20 GB, resets 1 December.',
+    expect(within(part).getByTestId('relay-usage-own').textContent).toBe('Your machines: 5 of 20 GB.');
+    expect(within(part).getByRole('status').textContent).toContain(
+      'Shared with you: relay allowance used up. Direct only until 1 December.',
     );
-    const bar = within(part).getByRole('progressbar', { name: 'Relay allowance used' });
+    const bar = within(part).getByRole('progressbar', { name: 'Relay used: your machines' });
     expect(bar.getAttribute('aria-valuetext')).toBe('5 of 20 GB');
+    expect(within(part).getByRole('progressbar', { name: 'Relay used: shared with you' })).toBeTruthy();
+    expect(within(part).getByTestId('relay-resets').textContent).toBe('Resets 1 December.');
     expect(headings().at(-1)).toBe('Relay usage');
   });
 });

@@ -525,40 +525,40 @@
     {
       "id": "relay.usage.response-ok",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"shared\":{\"used\":700000000,\"allowance\":20000000000},\"resets_at\":1796083200000}",
       "ok": true
     },
     {
       "id": "relay.usage.response-unknown-member",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000,\"x_unknown\":1}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"shared\":{\"used\":700000000,\"allowance\":20000000000},\"resets_at\":1796083200000,\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
-      "id": "relay.usage.response-missing-used",
-      "name": "relay.usage.response",
-      "json": "{\"allowance\":20000000000,\"resets_at\":1796083200000}",
-      "ok": false
-    },
-    {
-      "id": "relay.usage.response-missing-allowance",
-      "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"resets_at\":1796083200000}",
-      "ok": false
-    },
-    {
       "id": "relay.usage.response-missing-resets_at",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"shared\":{\"used\":700000000,\"allowance\":20000000000}}",
       "ok": false
     },
     {
       "id": "relay.usage.response-case-folded-duplicate",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000,\"Resets_at\":1796083200000}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"shared\":{\"used\":700000000,\"allowance\":20000000000},\"resets_at\":1796083200000,\"Resets_at\":1796083200000}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "relay.usage.response-own-only",
+      "name": "relay.usage.response",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"resets_at\":1796083200000}",
+      "ok": true
+    },
+    {
+      "id": "relay.usage.response-shared-only",
+      "name": "relay.usage.response",
+      "json": "{\"shared\":{\"used\":0,\"allowance\":5000000000},\"resets_at\":1796083200000}",
+      "ok": true
     },
     {
       "id": "operation.create.request-ok",

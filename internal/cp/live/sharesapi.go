@@ -33,6 +33,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
+	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -1150,7 +1151,10 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.LimitReached(w, LimitGuestConnections)
 		return
 	}
-	relayState, ok := h.relayFor(w, r, p.User.ID, req.Transport)
+	// Through a share: the guest's shared pool (ADR-0015 §8.4), so that a
+	// shared app holding the credentials it is given spends that pool's
+	// quota and allowance only, never what the guest's own machines need.
+	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Shared, req.Transport)
 	if !ok {
 		return
 	}
@@ -1171,7 +1175,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Internal(w, r, err)
 		return
 	}
-	ice, note, ok := h.iceFor(w, r, p.User.ID, req.MachineID, req.Transport, relayState)
+	ice, note, ok := h.iceFor(w, r, p.User.ID, turn.Shared, req.MachineID, req.Transport, relayState)
 	if !ok {
 		return
 	}

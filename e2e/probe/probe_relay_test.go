@@ -392,6 +392,52 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	again.c.Close()
 }
 
+// SECURE (ADR-0015 §8.4, O-11): one user's two relay handles are two
+// user-quotas on the pinned coturn. With every allocation of alice's shared
+// handle taken, which is what a hostile shared app can do with the
+// credentials it harvests from her guest connections, her own handle, the
+// one her own connections carry, still has all of user-quota; and the
+// reverse. A person holds at most 2 x user-quota.
+func TestRelayPoolsApart(t *testing.T) {
+	setup(t)
+	b := aliceFor(t)
+	sig := b.Signal()
+	m := world.machines["a"]
+	cred := mintCred(t, b, m, tempTerminal(t, sig, m, "pools-mint"))
+	secret := os.Getenv("LEM_E2E_TURN_SECRET")
+	own, shared := cpturn.Handle(secret, world.aliceID), cpturn.SharedHandle(secret, world.aliceID)
+	if handleOf(t, cred.User) != own {
+		t.Fatalf("SECURE: alice's own connection carries the handle %s, not her own handle", handleOf(t, cred.User))
+	}
+	mk := func(h string) relayCred { return selfMinted(t, cred.Server, h, 10*time.Minute) }
+	Eventually(t, refreshLifetime+time.Minute, "alice to hold no allocation in either pool", func() bool {
+		return free(t, mk(own)) == userQuota && free(t, mk(shared)) == userQuota
+	})
+	for _, c := range []struct{ name, full, other string }{{"shared", shared, own}, {"own", own, shared}} {
+		var held []*allocation
+		for len(held) < userQuota {
+			a, err := allocate(mk(c.full))
+			if err != nil {
+				t.Fatalf("allocation %d of alice's %s handle: %v", len(held)+1, c.name, err)
+			}
+			held = append(held, a)
+		}
+		if a, err := allocate(mk(c.full)); err == nil {
+			a.Release()
+			t.Fatalf("SECURE: alice's %s handle allocated past user-quota %d", c.name, userQuota)
+		} else if !isQuota(err) {
+			t.Fatalf("the over-quota allocation: %v, want 486", err)
+		}
+		if got := free(t, mk(c.other)); got != userQuota {
+			t.Fatalf("SECURE: with alice's %s pool full, her other pool got %d allocations, want %d", c.name, got, userQuota)
+		}
+		for _, a := range held {
+			a.Release()
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
 // H6: the most one user's harvested credentials can move. One user's 16
 // allocations are driven both ways at twice max-bps (client to peer, and
 // peer to client); coturn limits each socket and direction to max-bps, so

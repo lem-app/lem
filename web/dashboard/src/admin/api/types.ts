@@ -94,7 +94,10 @@ export interface Overview {
   live: LiveCounts;
   relay: {
     enabled: boolean;
+    /** The plan's allowances (-1 unlimited): own machines, and what is
+     * shared with users (ADR-0015 §8.4). */
     allowance_bytes: number;
+    shared_allowance_bytes: number;
     budget_bytes: number | null;
     month: string; // YYYY-MM
     month_bytes: number;
@@ -175,9 +178,12 @@ export interface UserMachine {
   last_seen_ms: Ms | null;
 }
 
+/** A user's relay month: bytes is the own pool's (their own machines),
+ * shared_bytes the shared pool's (what is shared with them). */
 export interface MonthBytes {
   month: string;
   bytes: number;
+  shared_bytes: number;
 }
 
 export interface UserDetail {
@@ -201,8 +207,9 @@ export interface UserDetail {
   disallow_command: string;
   sessions: SessionRow[];
   machines: UserMachine[];
-  /** This user's effective allowance; -1 = unlimited. */
-  relay: { enabled: boolean; allowance_bytes: number; months: MonthBytes[] };
+  /** This user's effective allowances, own machines and shared with them;
+   * -1 = unlimited. */
+  relay: { enabled: boolean; allowance_bytes: number; shared_allowance_bytes: number; months: MonthBytes[] };
   /** Every limit key, the operator's overrides marked. */
   limits: Limit[];
   /** The command that sets this user's entitlements, for copying. */
@@ -344,18 +351,24 @@ export interface Signups {
 export interface Relay {
   now_ms: Ms;
   enabled: boolean;
+  /** The plan's allowances (-1 unlimited), own and shared. */
   allowance_bytes: number;
+  shared_allowance_bytes: number;
   budget_bytes: number | null;
   month: string;
   months: string[];
+  /** Both pools; month_shared_bytes is the shared pool's part. */
   month_bytes: number;
+  month_shared_bytes: number;
   projected_bytes: number | null;
   totals: { month: string; bytes: number; users: number }[];
-  /** share: bytes over the user's own allowance, 0..n (1 = 100%); 0 when
-   * unlimited. allowance_bytes: the user's own, -1 = unlimited. */
+  /** One row per user and pool. share: bytes over the user's allowance of
+   * the pool, 0..n (1 = 100%); 0 when unlimited. allowance_bytes: the
+   * user's of the pool, -1 = unlimited. */
   users: {
     user_id: string;
     user_email: string;
+    pool: 'own' | 'shared';
     bytes: number;
     share: number;
     allowance_bytes: number;
@@ -412,6 +425,8 @@ export interface System {
     turn_urls: string[];
     turn_ttl_s: number;
     turn_allowance_bytes: number;
+    /** What is shared with users (ADR-0015 §8.4); unset, the own one. */
+    turn_shared_allowance_bytes: number;
     relay_budget_bytes: number | null;
     providers: Provider[];
   };

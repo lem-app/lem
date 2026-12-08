@@ -145,8 +145,8 @@ func scanEvents(rows *sql.Rows) ([]adminview.AuditEvent, error) {
 // ---- overview ---------------------------------------------------------------
 
 // Overview reads the counts of the Overview page: totals now, events since,
-// 30 days by day, and relay usage in month against allowance.
-func (r *Reader) Overview(ctx context.Context, now, since time.Time, month string, allowance int64) (adminview.Overview, error) {
+// 30 days by day, and relay usage in month against the plan's allowances.
+func (r *Reader) Overview(ctx context.Context, now, since time.Time, month string, allowance adminview.Allowances) (adminview.Overview, error) {
 	var o adminview.Overview
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(status = 'active'),0), coalesce(sum(status = 'disabled'),0),
 		coalesce(sum(created_at >= ?),0) FROM users`, unix(since)).Scan(&o.UsersTotal, &o.UsersActive, &o.UsersDisabled, &o.UsersNew); err != nil {
@@ -240,7 +240,7 @@ func (r *Reader) Overview(ctx context.Context, now, since time.Time, month strin
 	}
 	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), coalesce(sum(allow >= 0 AND bytes >= allow),0),
 		coalesce(sum(allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow),0) FROM `+relayAllowed,
-		allowance, month).Scan(&o.RelayMonth, &o.RelayOver, &o.RelayNear); err != nil {
+		allowance.Own, month, allowance.Shared).Scan(&o.RelayMonth, &o.RelayOver, &o.RelayNear); err != nil {
 		return o, err
 	}
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(created_at >= ?),0) FROM reports`, unix(since)).
@@ -292,7 +292,7 @@ func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.
 		(SELECT count(*) FROM machines m WHERE m.owner_user_id = u.id AND m.status = 'active'),
 		(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.idle_expires_at > ?4
 			AND s.absolute_expires_at > ?4),
-		coalesce((SELECT bytes FROM relay_usage ru WHERE ru.user_id = u.id AND ru.month = ?5), 0) AS relay`+where+
+		coalesce((SELECT sum(bytes) FROM relay_usage ru WHERE ru.user_id = u.id AND ru.month = ?5), 0) AS relay`+where+
 		` ORDER BY `+order+` `+dir(q.Desc)+` NULLS LAST, u.id `+dir(q.Desc)+` LIMIT ?6 OFFSET ?7`,
 		append(args, now, q.Month, q.Limit, q.Offset)...)
 	if err != nil {
@@ -409,14 +409,16 @@ func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.
 	}
 	rows.Close()
 
-	rows, err = r.db.QueryContext(ctx, `SELECT month, bytes FROM relay_usage WHERE user_id = ? ORDER BY month DESC LIMIT 12`, id)
+	rows, err = r.db.QueryContext(ctx, `SELECT month, coalesce(sum(CASE pool WHEN 'own' THEN bytes END), 0),
+		coalesce(sum(CASE pool WHEN 'shared' THEN bytes END), 0) FROM relay_usage WHERE user_id = ?
+		GROUP BY month ORDER BY month DESC LIMIT 12`, id)
 	if err != nil {
 		return d, err
 	}
 	d.Relay = []adminview.MonthBytes{}
 	for rows.Next() {
 		var m adminview.MonthBytes
-		if err := rows.Scan(&m.Month, &m.Bytes); err != nil {
+		if err := rows.Scan(&m.Month, &m.Bytes, &m.SharedBytes); err != nil {
 			rows.Close()
 			return d, err
 		}
@@ -733,21 +735,27 @@ func (r *Reader) EntryEmail(ctx context.Context, id string) (string, error) {
 
 // ---- relay ------------------------------------------------------------------
 
-// relayAllowed is month's relay_usage rows with each user's own allowance
-// (allow: the operator's relay override, else the plan's, which is the
-// first argument; -1 unlimited) and whether it is an override. Arguments:
-// the plan's allowance, the month.
-const relayAllowed = `(SELECT ru.user_id, ru.bytes,
-		coalesce((SELECT o.value FROM entitlement_overrides o WHERE o.user_id = ru.user_id AND o.key = 'relay'), ?1) AS allow,
-		EXISTS (SELECT 1 FROM entitlement_overrides o WHERE o.user_id = ru.user_id AND o.key = 'relay') AS overridden
+// relayAllowed is month's relay_usage rows, one per user and pool, with
+// the pool's allowance for the user (allow: the operator's override of the
+// pool's key, relay or relay_shared, else the plan's, the first argument
+// for own and the third for shared; -1 unlimited) and whether it is an
+// override. Arguments: the plan's own allowance, the month, the plan's
+// shared allowance.
+const relayAllowed = `(SELECT ru.user_id, ru.pool, ru.bytes,
+		coalesce((SELECT o.value FROM entitlement_overrides o WHERE o.user_id = ru.user_id
+			AND o.key = CASE ru.pool WHEN 'shared' THEN 'relay_shared' ELSE 'relay' END),
+			CASE ru.pool WHEN 'shared' THEN ?3 ELSE ?1 END) AS allow,
+		EXISTS (SELECT 1 FROM entitlement_overrides o WHERE o.user_id = ru.user_id
+			AND o.key = CASE ru.pool WHEN 'shared' THEN 'relay_shared' ELSE 'relay' END) AS overridden
 	FROM relay_usage ru WHERE ru.month = ?2)`
 
 // Relay reads the Relay page for month: the months with usage, totals by
-// month (12), the month's users by bytes (the top 100), and the meter's
-// report streams.
-func (r *Reader) Relay(ctx context.Context, month string, allowance int64) (adminview.Relay, error) {
+// month (12), the month's users' pools by bytes (the top 100), and the
+// meter's report streams.
+func (r *Reader) Relay(ctx context.Context, month string, allowance adminview.Allowances) (adminview.Relay, error) {
 	rel := adminview.Relay{MonthQueried: month}
-	rows, err := r.db.QueryContext(ctx, `SELECT month, sum(bytes), count(*) FROM relay_usage GROUP BY month ORDER BY month DESC LIMIT 24`)
+	rows, err := r.db.QueryContext(ctx, `SELECT month, sum(bytes), count(DISTINCT user_id) FROM relay_usage
+		GROUP BY month ORDER BY month DESC LIMIT 24`)
 	if err != nil {
 		return rel, err
 	}
@@ -767,20 +775,21 @@ func (r *Reader) Relay(ctx context.Context, month string, allowance int64) (admi
 	if err := rows.Err(); err != nil {
 		return rel, err
 	}
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), count(*), coalesce(sum(allow >= 0 AND bytes >= allow),0),
+	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), coalesce(sum(CASE pool WHEN 'shared' THEN bytes END),0),
+		count(DISTINCT user_id), coalesce(sum(allow >= 0 AND bytes >= allow),0),
 		coalesce(sum(allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow),0) FROM `+relayAllowed,
-		allowance, month).Scan(&rel.MonthBytes, &rel.ActiveUsers, &rel.Over, &rel.Near); err != nil {
+		allowance.Own, month, allowance.Shared).Scan(&rel.MonthBytes, &rel.MonthSharedBytes, &rel.ActiveUsers, &rel.Over, &rel.Near); err != nil {
 		return rel, err
 	}
-	rows, err = r.db.QueryContext(ctx, `SELECT ra.user_id, coalesce(u.email,''), ra.bytes, ra.allow, ra.overridden FROM `+relayAllowed+`
-		ra LEFT JOIN users u ON u.id = ra.user_id ORDER BY ra.bytes DESC, ra.user_id LIMIT 101`, allowance, month)
+	rows, err = r.db.QueryContext(ctx, `SELECT ra.user_id, coalesce(u.email,''), ra.pool, ra.bytes, ra.allow, ra.overridden FROM `+relayAllowed+`
+		ra LEFT JOIN users u ON u.id = ra.user_id ORDER BY ra.bytes DESC, ra.user_id, ra.pool LIMIT 101`, allowance.Own, month, allowance.Shared)
 	if err != nil {
 		return rel, err
 	}
 	rel.Users = []adminview.RelayUser{}
 	for rows.Next() {
 		var u adminview.RelayUser
-		if err := rows.Scan(&u.UserID, &u.UserEmail, &u.Bytes, &u.AllowanceBytes, &u.Overridden); err != nil {
+		if err := rows.Scan(&u.UserID, &u.UserEmail, &u.Pool, &u.Bytes, &u.AllowanceBytes, &u.Overridden); err != nil {
 			rows.Close()
 			return rel, err
 		}

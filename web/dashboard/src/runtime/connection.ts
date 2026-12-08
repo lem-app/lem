@@ -296,15 +296,24 @@ export const RELAY_RETRY_MS = 2_000;
  * TestBehindNAT), which leaves a slow network over 6 s more. */
 export const AUTO_FALLBACK_MS = 15_000;
 
-/** 12. What a connection says when the CP handed out no relay. */
+/** 12. What a connection says when the CP handed out no relay. The
+ * allowance used up is the connection's pool's (ADR-0015 §8.4): a guest
+ * connection's is the shared one, the user's own the other. */
 export const RELAY_NOTE = {
-  exhausted: 'Direct only: relay allowance used up.',
+  exhausted: 'Direct only: relay allowance for your machines used up.',
+  sharedExhausted: 'Direct only: relay allowance for what is shared with you used up.',
   unavailable: 'Direct only: the relay is unavailable right now.',
 } as const;
 
+/** 12. The used-up note for a connection, guest or not. */
+export function exhaustedNote(guest: boolean): string {
+  return guest ? RELAY_NOTE.sharedExhausted : RELAY_NOTE.exhausted;
+}
+
 /** 12. The note for an attempt's permit, or ''. */
-function relayNote(a: Attempt): string {
-  return a.resp.relay === undefined ? '' : RELAY_NOTE[a.resp.relay];
+function relayNote(a: Attempt, guest: boolean): string {
+  if (a.resp.relay === undefined) return '';
+  return a.resp.relay === 'exhausted' ? exhaustedNote(guest) : RELAY_NOTE.unavailable;
 }
 
 export class ResourceConnection {
@@ -583,7 +592,8 @@ export class ResourceConnection {
         viewEnd: null,
       };
       this.attempt = a;
-      if (relayNote(a) !== '') this.set({ detail: relayNote(a) });
+      const note = relayNote(a, this.d.guest !== undefined);
+      if (note !== '') this.set({ detail: note });
       if (transport === 'auto' && offersRelay(resp)) {
         a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
       }
@@ -632,7 +642,7 @@ export class ResourceConnection {
         }
       }
       if (e instanceof ProblemError && e.problem.code === 'relay_exhausted') {
-        this.set({ status: 'failed', detail: RELAY_NOTE.exhausted });
+        this.set({ status: 'failed', detail: exhaustedNote(this.d.guest !== undefined) });
         return;
       }
       this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'Connection failed.' });
@@ -958,7 +968,7 @@ export class ResourceConnection {
           this.set({
             status: 'open',
             path: m.path ?? null,
-            detail: this.relayed ? 'No direct path; relayed.' : relayNote(a),
+            detail: this.relayed ? 'No direct path; relayed.' : relayNote(a, this.d.guest !== undefined),
           });
         } else if (m.s === 'failed' && a.fallback !== null) {
           // 11 will try the relay; the frame's word does not hasten it.
@@ -971,7 +981,10 @@ export class ResourceConnection {
           this.set({
             status: m.s,
             path: null,
-            detail: m.s === 'failed' ? `The connection failed. ${relayNote(a)}`.trim() : relayNote(a),
+            detail:
+              m.s === 'failed'
+                ? `The connection failed. ${relayNote(a, this.d.guest !== undefined)}`.trim()
+                : relayNote(a, this.d.guest !== undefined),
           });
         return;
       }

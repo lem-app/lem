@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
 import type { RelayUsageResponse } from '@/api/types';
-import { RelayUsage, relayUsageText, useRelayUsage } from './RelayUsage';
+import { RelayUsage, relayPools, relayUsageText, useRelayUsage } from './RelayUsage';
 
 const DEC1 = Date.UTC(2026, 11, 1);
 
@@ -38,38 +38,57 @@ function renderWith(relayUsage: () => Promise<RelayUsageResponse | null>) {
 
 afterEach(cleanup);
 
-describe('the relay allowance line (ADR-0006 Appendix C)', () => {
-  it('says what was used of the allowance, and when it resets', () => {
-    expect(relayUsageText({ used: 3_250_000_000, allowance: 20_000_000_000, resets_at: DEC1 })).toEqual({
-      text: 'Relay this month: 3.2 of 20 GB, resets 1 December',
+describe('the relay allowance lines (ADR-0006 Appendix C, ADR-0015 §8.4)', () => {
+  it('says what was used of each pool, by name', () => {
+    expect(relayUsageText('own', { used: 3_250_000_000, allowance: 20_000_000_000 }, DEC1)).toEqual({
+      text: 'Your machines: 3.2 of 20 GB',
       exhausted: false,
     });
-    expect(relayUsageText({ used: 0, allowance: 20_000_000_000, resets_at: DEC1 }).text).toBe(
-      'Relay this month: 0 of 20 GB, resets 1 December',
+    expect(relayUsageText('shared', { used: 0, allowance: 20_000_000_000 }, DEC1).text).toBe(
+      'Shared with you: 0 of 20 GB',
     );
   });
 
-  it('says plainly when it is used up', () => {
-    expect(relayUsageText({ used: 20_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 })).toEqual({
-      text: 'Direct only: relay allowance used up. It resets 1 December.',
+  it('says plainly which pool is used up, and until when', () => {
+    expect(relayUsageText('shared', { used: 20_000_000_000, allowance: 20_000_000_000 }, DEC1)).toEqual({
+      text: 'Shared with you: relay allowance used up. Direct only until 1 December.',
       exhausted: true,
     });
+    expect(relayUsageText('own', { used: 21_000_000_000, allowance: 20_000_000_000 }, DEC1).text).toBe(
+      'Your machines: relay allowance used up. Direct only until 1 December.',
+    );
   });
 
-  it('renders the line and a bar, a warning when used up, and nothing without an allowance', async () => {
-    renderWith(async () => ({ used: 1_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 }));
-    expect((await screen.findByTestId('relay-usage')).textContent).toBe(
-      'Relay this month: 1 of 20 GB, resets 1 December.',
-    );
-    const bar = screen.getByRole('progressbar', { name: 'Relay allowance used' });
-    expect(bar.getAttribute('aria-valuenow')).toBe('1000000000');
-    expect(bar.getAttribute('aria-valuetext')).toBe('1 of 20 GB');
+  it('lists the pools present, own first', () => {
+    const own = { used: 1, allowance: 2 };
+    const shared = { used: 3, allowance: 4 };
+    expect(relayPools({ shared, own, resets_at: DEC1 })).toEqual([
+      ['own', own],
+      ['shared', shared],
+    ]);
+    expect(relayPools({ shared, resets_at: DEC1 })).toEqual([['shared', shared]]);
+  });
+
+  it('renders a line and a bar per pool, a warning for the one used up only, and nothing without an allowance', async () => {
+    renderWith(async () => ({
+      own: { used: 1_000_000_000, allowance: 20_000_000_000 },
+      shared: { used: 21_000_000_000, allowance: 20_000_000_000 },
+      resets_at: DEC1,
+    }));
+    expect((await screen.findByTestId('relay-usage-own')).textContent).toBe('Your machines: 1 of 20 GB.');
+    const own = screen.getByRole('progressbar', { name: 'Relay used: your machines' });
+    expect(own.getAttribute('aria-valuenow')).toBe('1000000000');
+    expect(own.getAttribute('aria-valuetext')).toBe('1 of 20 GB');
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status').textContent).toContain('Shared with you: relay allowance used up.');
+    expect(
+      screen.getByRole('progressbar', { name: 'Relay used: shared with you' }).getAttribute('aria-valuenow'),
+    ).toBe('20000000000');
+    expect(screen.getByTestId('relay-resets').textContent).toBe('Resets 1 December.');
     cleanup();
-    renderWith(async () => ({ used: 21_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 }));
-    expect((await screen.findByRole('status')).textContent).toContain(
-      'Direct only: relay allowance used up.',
-    );
-    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('20000000000');
+    renderWith(async () => ({ shared: { used: 0, allowance: 5_000_000_000 }, resets_at: DEC1 }));
+    expect((await screen.findByTestId('relay-usage-shared')).textContent).toBe('Shared with you: 0 of 5 GB.');
+    expect(screen.queryByTestId('relay-usage-own')).toBeNull();
     cleanup();
     let asked = false;
     const { container } = renderWith(async () => {

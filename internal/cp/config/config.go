@@ -248,6 +248,12 @@ type TURN struct {
 	// With one, the relay meter must run beside coturn, and TTL is at most
 	// MaxMeteredTURNTTL.
 	Allowance int64
+	// SharedAllowance is each user's relayed bytes per UTC month for what
+	// is shared with them (ADR-0015 §8.4), a pool apart from Allowance so
+	// that a shared app cannot spend what the user's own machines need; 0
+	// means the same as Allowance. It needs Allowance: without one nothing
+	// is metered.
+	SharedAllowance int64
 }
 
 // TURN credential lifetimes: ADR-0001 makes 24 h a defect; the harness
@@ -571,6 +577,9 @@ type fileConfig struct {
 		SecretFile string   `json:"secret_file"`
 		TTL        string   `json:"ttl"`
 		Allowance  string   `json:"allowance"`
+		// SharedAllowance: "" (absent, or the bundle's empty
+		// LEM_TURN_SHARED_ALLOWANCE) is the same as allowance.
+		SharedAllowance string `json:"shared_allowance"`
 	} `json:"turn"`
 }
 
@@ -741,6 +750,13 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 				errs = append(errs, fmt.Errorf("config: turn allowance: %w", err))
 			}
 			c.TURN.Allowance = n
+		}
+		if f.TURN.SharedAllowance != "" {
+			n, err := ParseBytes(f.TURN.SharedAllowance)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("config: turn shared_allowance: %w", err))
+			}
+			c.TURN.SharedAllowance = n
 		}
 		if f.TURN.Secret != "" {
 			sources++
@@ -1160,6 +1176,12 @@ func (c *Config) Validate() error {
 	}
 	if c.TURN.Allowance > 0 && !hasRelay {
 		bad("a turn allowance needs a relay (turn: urls and a secret)")
+	}
+	if c.TURN.SharedAllowance < 0 {
+		bad("turn shared_allowance must be positive")
+	}
+	if c.TURN.SharedAllowance > 0 && c.TURN.Allowance <= 0 {
+		bad("a turn shared_allowance needs a turn allowance: without one nothing is metered")
 	}
 	if c.TURN.Allowance > 0 && c.TURN.TTL > MaxMeteredTURNTTL {
 		bad("turn ttl %s must be at most %s under an allowance (ADR-0006 Appendix C.1)", c.TURN.TTL, MaxMeteredTURNTTL)

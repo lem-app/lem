@@ -117,6 +117,14 @@ lem_load() {
   [[ "$LEM_TURN_ALLOWANCE" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
     lem_die "$LEM_ENV: LEM_TURN_ALLOWANCE must be empty or a whole number of MB or GB (20GB)"
   export LEM_TURN_ALLOWANCE
+  # The allowance for what is shared with a user (ADR-0015 §8.4), the CP's
+  # alone: empty is the same as LEM_TURN_ALLOWANCE.
+  LEM_TURN_SHARED_ALLOWANCE="${LEM_TURN_SHARED_ALLOWANCE:-}"
+  [[ "$LEM_TURN_SHARED_ALLOWANCE" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
+    lem_die "$LEM_ENV: LEM_TURN_SHARED_ALLOWANCE must be empty or a whole number of MB or GB (20GB)"
+  [ -z "$LEM_TURN_SHARED_ALLOWANCE" ] || [ -n "$LEM_TURN_ALLOWANCE" ] ||
+    lem_die "$LEM_ENV: LEM_TURN_SHARED_ALLOWANCE needs LEM_TURN_ALLOWANCE: without it nothing is metered"
+  export LEM_TURN_SHARED_ALLOWANCE
   if [ "$LEM_ROLE" = cp ]; then
     if [ -n "$LEM_TURN_ALLOWANCE" ]; then
       lem_need LEM_TURN_REPORT_FROM "$LEM_RE_IPV4" "the TURN instance's static IPv4 address (the relay meter's reports)"
