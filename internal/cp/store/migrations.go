@@ -601,8 +601,10 @@ ALTER TABLE relay_usage_pooled RENAME TO relay_usage;
 -- the new shared pool too (relay_shared, the shared pool's key): a user cut
 -- to relay=0 must not relay through shares at the plan's allowance, and a
 -- user given more keeps it there as well. Same value and time, the note
--- saying where it came from; no relay_shared row exists before this step.
-INSERT INTO entitlement_overrides (user_id, key, value, set_at, note)
+-- saying where it came from. A relay_shared row already there (an admin
+-- command that knew the key may have set one) is the operator's and is
+-- kept: OR IGNORE, so it never makes the step, and the start, fail.
+INSERT OR IGNORE INTO entitlement_overrides (user_id, key, value, set_at, note)
 	SELECT user_id, 'relay_shared', value, set_at, 'migration 18, from relay: ' || note
 	FROM entitlement_overrides WHERE key = 'relay';
 `},
