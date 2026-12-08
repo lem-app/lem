@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
+import { hasOpened, signInReturn, SIGN_OUT_LINE } from '@/lib/own-tab';
 import { forgetOnSignOut, INVITATION_PATH, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -108,6 +109,9 @@ export function SignedOut({
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
   const [busy, setBusy] = useState(false);
+  // This browser opened resources in their own tab: their data stays here
+  // after sign-out until each is opened again (ADR-0014 §8, §20 D4).
+  const [opened] = useState(() => hasOpened(localStorageOrNull()));
   useEffect(() => {
     const loop = retryClears(setLeft);
     // Another tab may finish or add clears: its writes arrive as storage
@@ -167,8 +171,14 @@ export function SignedOut({
           </CardHeader>
           <CardContent className="flex flex-col gap-3 p-7 pt-4">
             <SignedOutNotices notice={notice} pending={pending} left={left} />
+            {opened && (
+              <p className="text-sm text-muted-foreground" data-testid="own-tab-signout-line">
+                {SIGN_OUT_LINE}
+              </p>
+            )}
             {providers.map((p) => {
-              const href = signInUrl(location.pathname, p.slug);
+              // A /tab/ page comes back to itself, and only when it is one.
+              const href = signInUrl(signInReturn(location.pathname), p.slug);
               return (
                 <Button asChild key={p.slug} size="lg" className="w-full">
                   <a
@@ -230,6 +240,14 @@ function Viewport({ className, children }: { className?: string; children: React
 }
 
 const legalLink = 'underline underline-offset-4 hover:text-foreground';
+
+function localStorageOrNull(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
 
 /** What is still pending from an earlier sign-out, as callouts. */
 function SignedOutNotices({ notice, pending, left }: { notice?: string; pending: boolean; left: number }) {

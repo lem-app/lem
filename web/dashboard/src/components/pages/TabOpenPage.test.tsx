@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+/**
+ * /tab/<label> (ADR-0014 §4.2 step 4): each attack planted against the
+ * page, which must mint nothing and navigate nowhere.
+ */
+
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import type { Api } from '@/api/client';
+import { ProblemError } from '@/api/client';
+import type { InventoryItem, MeResponse, TabCreateRequest, TabResolveResponse } from '@/api/types';
+import { TabRoute } from '@/components/shell/AppShell';
+import { ARM_MS } from '@/lib/arming';
+import { captureTabOpen, hasOpened, INTENT_PREFIX, resetTabOpen, tabNav, writeIntent } from '@/lib/own-tab';
+import { SharingStore } from '@/lib/share-store';
+import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
+import { HOSTILE, share } from '@/test-sharing';
+
+const CORE = 'abcdefghijklmnopqrst';
+const LABEL = `t${CORE}`;
+const ELSE = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ';
+// The core is the same for every resource here but ELSE, whose label is
+// another one: a control plane answering ELSE for LABEL is caught.
+vi.mock('@lem/runtime/lem-label.js', () => ({
+  originCore: async ({ resourceId }: { resourceId: string }) =>
+    resourceId === 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ' ? 'zzzzzzzzzzzzzzzzzzzz' : 'abcdefghijklmnopqrst',
+  resourceOrigin: async () => 'https://rabcdefghijklmnopqrst.u.lem.test',
+}));
+
+const I = 'AAAAAAAAAAAAAAAAAAAAAA';
+const B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
+const CODE = 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA';
+const TRM = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const SHR = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+const CFG = {
+  cpOrigin: 'https://app.lem.test',
+  originSuffix: 'u.lem.test',
+  originPort: '',
+  installCommand: null,
+};
+const LAND = `https://${LABEL}.u.lem.test/__lem/tab/land#i=${I}&c=${CODE}`;
+const START = `https://${LABEL}.u.lem.test/__lem/tab/start`;
+const ALPHA = machine('m_a', 'alpha');
+
+const session = (ownTab = true): MeResponse => ({
+  user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada' },
+  tenant: { id: 't_1', name: 'Ada' },
+  step_up_fresh: false,
+  cp_origin: CFG.cpOrigin,
+  ...(ownTab ? { own_tab: true } : {}),
+});
+
+let replace: MockInstance<(url: string) => void>;
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  replace = vi.spyOn(tabNav, 'replace').mockImplementation(() => {});
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+});
+afterEach(() => {
+  cleanup();
+  resetTabOpen();
+  vi.restoreAllMocks();
+});
+
+/** The page load: the shell's bounce to /tab/<label> with `hash`. */
+function arrive(hash: string, label = LABEL): void {
+  captureTabOpen({ pathname: `/tab/${label}`, hash, search: '' }, { replaceState: () => {} });
+}
+
+function page(opts: {
+  label?: string;
+  resolve?: TabResolveResponse | null;
+  items?: InventoryItem[];
+  url?: string;
+  shared?: ReturnType<typeof share>[];
+  ownTab?: boolean;
+  createTab?: Api['createTab'];
+}) {
+  const resolveTab = vi.fn<Api['resolveTab']>(async () =>
+    opts.resolve === undefined ? { machine_id: ALPHA.machine_id, resource: TRM } : opts.resolve,
+  );
+  const createTab = vi.fn<Api['createTab']>(opts.createTab ?? (async () => opts.url ?? LAND));
+  const api: Partial<Api> = {
+    machines: async () => ({ machines: [ALPHA] }),
+    resources: async (id: string) =>
+      list(id, opts.items ?? [terminal(TRM, 'shell'), app(APP, 'grafana', 3000)]),
+    resolveTab,
+    createTab,
+    shared: async () => ({ shares: opts.shared ?? [], invitations_total: 0 }),
+    shares: async () => ({ shares: [] }),
+  };
+  const sharing = new SharingStore(api as Api, { on: true, apps: true });
+  const r = renderSignedIn(<TabRoute label={opts.label ?? LABEL} />, {
+    api,
+    sharing,
+    lem: { cfg: CFG as never, session: session(opts.ownTab ?? true) },
+  });
+  return { ...r, resolveTab, createTab };
+}
+
+const armed = () => act(() => new Promise((r) => setTimeout(r, ARM_MS + 100)));
+const openButton = () => screen.getByRole('button', { name: 'Open' });
+/** A real click: the press begins on the button. */
+const click = (el: HTMLElement) => {
+  fireEvent.pointerDown(el);
+  fireEvent.click(el, { detail: 1 });
+};
+const sent = (c: ReturnType<typeof page>['createTab']): TabCreateRequest | undefined => c.mock.calls[0]?.[0];
+
+describe('/tab/<label>: the Workspace’s own open', () => {
+  it('a fresh intent of this label and user: mints at once, bound to b and i, and replaces the page with the land URL', async () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    const { createTab, workspace } = page({});
+    workspace.copy.set(ALPHA.machine_id, 'allow');
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
+    expect(createTab).toHaveBeenCalledTimes(1);
+    expect(sent(createTab)).toEqual({
+      user_id: 'u_1',
+      machine_id: 'm_a',
+      resource: TRM,
+      copy: 'allow',
+      binding: B,
+      open_id: I,
+    });
+    expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
+    expect(hasOpened(localStorage)).toBe(true);
+  });
+
+  it('[secure] a stale, replayed, other label’s or other user’s intent skips nothing: the confirm page, and the intent is gone', async () => {
+    const cases: (() => string | null)[] = [
+      () => writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000), // stale
+      () => writeIntent(localStorage, 'tzzzzzzzzzzzzzzzzzzzz', 'u_1'), // another label
+      () => writeIntent(localStorage, LABEL, 'u_2'), // another user
+      () => 'CCCCCCCCCCCCCCCCCCCCCA', // none written (replayed after use, or forged)
+    ];
+    for (const make of cases) {
+      const w = make();
+      expect(w).not.toBeNull();
+      if (w !== 'CCCCCCCCCCCCCCCCCCCCCA') expect(localStorage.getItem(`${INTENT_PREFIX}${w}`)).not.toBeNull();
+      arrive(`#i=${I}&b=${B}&w=${w}`);
+      const { createTab } = page({});
+      await screen.findByTestId('own-tab-confirm');
+      expect(createTab).not.toHaveBeenCalled();
+      expect(localStorage.getItem(`${INTENT_PREFIX}${w}`)).toBeNull();
+      cleanup();
+      resetTabOpen();
+    }
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('[secure] one intent opens once: a second arrival with its w gets the confirm page', async () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    page({});
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    cleanup();
+    resetTabOpen();
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    const { createTab } = page({});
+    await screen.findByTestId('own-tab-confirm');
+    expect(createTab).not.toHaveBeenCalled();
+  });
+});
+
+describe('/tab/<label>: the label', () => {
+  it('[secure] a label that is not the user’s: Not found, and nothing else (no code, no navigation)', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab, resolveTab } = page({ resolve: null });
+    await screen.findByText('Nothing here');
+    expect(resolveTab).toHaveBeenCalledWith(LABEL);
+    expect(createTab).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('[secure] a label of any other shape is not even asked about', async () => {
+    for (const label of ['x', `a${CORE}`, `${LABEL}x`, `${LABEL.toUpperCase()}`, `${LABEL}/..`]) {
+      arrive(`#i=${I}&b=${B}`, label);
+      const { createTab, resolveTab } = page({ label });
+      await screen.findByText('Nothing here');
+      expect(resolveTab).not.toHaveBeenCalled();
+      expect(createTab).not.toHaveBeenCalled();
+      cleanup();
+      resetTabOpen();
+    }
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('[secure] a control plane answer naming a resource whose label is another: Not found', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab } = page({ resolve: { machine_id: 'm_a', resource: ELSE } });
+    await screen.findByText('Nothing here');
+    expect(createTab).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('[secure] with own tabs off: the ordinary Not found, nothing asked', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab, resolveTab } = page({ ownTab: false });
+    await screen.findByText('Nothing here');
+    await act(async () => {});
+    expect(resolveTab).not.toHaveBeenCalled();
+    expect(createTab).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+describe('/tab/<label>: the fragment', () => {
+  it('none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown', async () => {
+    arrive('');
+    page({});
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(START));
+    cleanup();
+    resetTabOpen();
+    arrive('');
+    const { createTab } = page({});
+    await screen.findByText('Lem could not open this in its own tab');
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('[secure] a forged fragment (bad shapes, extra members, markup): refused, nothing minted, nowhere navigated, its w removed', async () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    for (const hash of [
+      `#i=${I}&b=${B}&c=${CODE}&w=${w}`,
+      `#i=${I}&b=<img src=x onerror=alert(1)>&w=${w}`,
+      `#i=${B}&b=${B}`,
+      `#i=${I}`,
+      `#i=${I}&b=${B}&i=${I}`,
+    ]) {
+      arrive(hash);
+      const { createTab } = page({});
+      await screen.findByText('This link can’t be used');
+      expect(createTab).not.toHaveBeenCalled();
+      expect(document.querySelector('img[src="x"]')).toBeNull();
+      cleanup();
+      resetTabOpen();
+    }
+    expect(replace).not.toHaveBeenCalled();
+    expect(localStorage.getItem(`${INTENT_PREFIX}${w}`)).toBeNull();
+  });
+});
+
+describe('/tab/<label>: the confirm page', () => {
+  it('the owner’s: Yours, the names as text, the copy mode of this browser', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab, workspace } = page({ items: [terminal(TRM, HOSTILE.markup)] });
+    workspace.copy.set(ALPHA.machine_id, 'off');
+    const card = await screen.findByTestId('own-tab-confirm');
+    await waitFor(() => expect(card.textContent).toContain(HOSTILE.markup));
+    expect(card.textContent).toContain(`Open ${HOSTILE.markup} on alpha in its own tab?`);
+    expect(screen.getByTestId('yours-marker').textContent).toBe('Yours');
+    expect(screen.queryByTestId('guest-marker')).toBeNull();
+    expect(card.querySelector('img')).toBeNull();
+    await armed();
+    click(openButton());
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
+    expect(sent(createTab)?.copy).toBe('off');
+  });
+
+  it('[secure] a guest’s: Someone else’s and who shared it, also when named like the guest’s own; no copy mode is carried', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const s = share({
+      id: SHR,
+      machine_id: 'm_b',
+      machine_alias: 'alpha',
+      resource: APP,
+      resource_label: 'grafana',
+      role: 'app.user',
+      state: 'active',
+      owner_name: HOSTILE.markup,
+    });
+    const { createTab, workspace } = page({
+      resolve: { machine_id: 'm_b', resource: APP, share_id: SHR },
+      shared: [s],
+    });
+    workspace.copy.set('m_b', 'allow');
+    const card = await screen.findByTestId('own-tab-confirm');
+    await waitFor(() =>
+      expect(screen.getByTestId('own-tab-shared-by').textContent).toContain(HOSTILE.markup),
+    );
+    expect(screen.getByTestId('guest-marker').textContent).toBe("Someone else's app");
+    expect(screen.queryByTestId('yours-marker')).toBeNull();
+    expect(card.textContent).toContain('Open grafana on alpha in its own tab?');
+    expect(card.querySelector('img')).toBeNull();
+    await armed();
+    click(openButton());
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
+    expect(sent(createTab)).toEqual({
+      user_id: 'u_1',
+      machine_id: 'm_b',
+      resource: APP,
+      share_id: SHR,
+      binding: B,
+      open_id: I,
+    });
+  });
+
+  it('[secure] Open takes nothing before it is armed, nor a press that began off it, nor a second click', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab } = page({});
+    await screen.findByTestId('own-tab-confirm');
+    // At once: the page just got the focus (the wait starts again; a slow
+    // run may have armed it since it showed).
+    fireEvent.focus(window);
+    click(openButton());
+    fireEvent.click(openButton()); // a key's or a script's click, unarmed
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+    await armed();
+    // A press that began elsewhere, released on Open.
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(openButton(), { detail: 1 });
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+    // That press restarted the wait: a whole click on Open right after it
+    // (a "keep clicking here" lure) takes nothing either.
+    click(openButton());
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+    // Armed again, then a double click.
+    await armed();
+    const btn = openButton();
+    click(btn);
+    click(btn);
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(createTab).toHaveBeenCalledTimes(1);
+  });
+
+  it('[secure] the page losing the focus disarms Open', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab } = page({});
+    await screen.findByTestId('own-tab-confirm');
+    await armed();
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    fireEvent.blur(window);
+    click(openButton());
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('Enter on Open, once armed, opens', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab } = page({});
+    await screen.findByTestId('own-tab-confirm');
+    await armed();
+    const btn = openButton();
+    btn.focus();
+    fireEvent.keyDown(btn, { key: 'Enter' });
+    fireEvent.click(btn, { detail: 0 });
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
+  });
+
+  it('[secure] a land URL for anything but this label’s land page and this i is not navigated to', async () => {
+    for (const url of [
+      `https://tzzzzzzzzzzzzzzzzzzzz.u.lem.test/__lem/tab/land#i=${I}&c=${CODE}`,
+      `https://evil.test/__lem/tab/land#i=${I}&c=${CODE}`,
+      `https://${LABEL}.u.lem.test/__lem/tab/land#i=CCCCCCCCCCCCCCCCCCCCCA&c=${CODE}`,
+    ]) {
+      const w = writeIntent(localStorage, LABEL, 'u_1');
+      arrive(`#i=${I}&b=${B}&w=${w}`);
+      const { createTab } = page({ url });
+      await screen.findByText('Lem answered an unexpected address.');
+      expect(createTab).toHaveBeenCalledTimes(1);
+      cleanup();
+      resetTabOpen();
+    }
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('a refusal at mint navigates nowhere: not_found is Not found', async () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    page({
+      createTab: async () => {
+        throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
+      },
+    });
+    await screen.findByText('Nothing here');
+    expect(replace).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { originCore } from '@lem/runtime/lem-label.js';
+import { forgetWorkspaces } from '@/runtime/persist';
+import {
+  captureTabOpen,
+  forgetIntents,
+  hintKey,
+  INTENT_PREFIX,
+  isWebKit,
+  landUrlOk,
+  mayRestart,
+  openOwnTab,
+  parseTabFragment,
+  resetTabOpen,
+  restartAnswered,
+  signInReturn,
+  startUrl,
+  tabLabelFor,
+  tabNav,
+  tabOpenFor,
+  tabOrigin,
+  tabPathLabel,
+  takeIntent,
+  writeIntent,
+} from './own-tab';
+
+const LABEL = 'tabcdefghijklmnopqrst';
+const OTHER = 'tzyxwvutsrqponmlkjihg';
+const I = 'AAAAAAAAAAAAAAAAAAAAAA';
+const B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
+const W = 'CCCCCCCCCCCCCCCCCCCCCA';
+const CODE = 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA';
+const CFG = { originSuffix: 'lemhost.test', originPort: '' };
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(() => {
+  resetTabOpen();
+  vi.restoreAllMocks();
+});
+
+describe('the /tab/ fragment', () => {
+  it('takes the shell’s bounce: i and b, and w from a Workspace open, in any order', () => {
+    expect(parseTabFragment('')).toEqual({ kind: 'none' });
+    expect(parseTabFragment('#')).toEqual({ kind: 'none' });
+    expect(parseTabFragment(`#i=${I}&b=${B}`)).toEqual({ kind: 'open', i: I, b: B, w: null });
+    expect(parseTabFragment(`#i=${I}&b=${B}&w=${W}`)).toEqual({ kind: 'open', i: I, b: B, w: W });
+    expect(parseTabFragment(`#w=${W}&b=${B}&i=${I}`)).toEqual({ kind: 'open', i: I, b: B, w: W });
+  });
+
+  it('[secure] refuses, whole, a forged fragment: bad shapes, extra or repeated members, markup, encodings', () => {
+    const bad = [
+      `#i=${I}`, // b missing
+      `#b=${B}`, // i missing
+      `#w=${W}`, // w alone
+      `#i=${I}x&b=${B}`, // i too long
+      `#i=${I.slice(1)}&b=${B}`, // i too short
+      `#i=AAAAAAAAAAAAAAAAAAAAAB&b=${B}`, // i's last character is not 16 bytes'
+      `#i=${I}&b=${B.slice(0, 42)}B`, // b's last character is not 32 bytes'
+      `#i=${I}&b=${B}&c=${CODE}`, // an extra member
+      `#i=${I}&b=${B}&url=https://evil.test`, // an extra member
+      `#i=${I}&b=${B}&i=${I}`, // repeated
+      `#i=${I}&b=${B}&`, // an empty member
+      `#i=${I}&b=${B}&w`, // a member with no value
+      `#i=%41${I.slice(1)}&b=${B}`, // percent-encoded
+      `#i=<img src=x onerror=alert(1)>&b=${B}`, // markup
+      `#i=${I}&b=${B}&w=<script>`, // markup in w
+      `#I=${I}&b=${B}`, // case
+      `#i=${I}&b=${B}&w=${W}${'&w=x'.repeat(40)}`, // too long
+      `#i=${I}&&b=${B}`,
+      `#i=${I};b=${B}`,
+      `#i= ${I}&b=${B}`,
+    ];
+    for (const h of bad) expect(parseTabFragment(h).kind, h).toBe('bad');
+  });
+
+  it('keeps a well-formed w of a bad fragment, only so its intent can be removed', () => {
+    expect(parseTabFragment(`#w=${W}&x=1`)).toEqual({ kind: 'bad', w: W });
+    expect(parseTabFragment(`#w=<b>&i=${I}`)).toEqual({ kind: 'bad', w: null });
+  });
+
+  it('[secure] is read and removed from the address bar, with the query, before anything else; kept in memory only', () => {
+    const replaceState = vi.fn();
+    const frag = captureTabOpen(
+      { pathname: `/tab/${LABEL}`, hash: `#i=${I}&b=${B}`, search: '?x=1' },
+      { replaceState },
+    );
+    expect(frag).toEqual({ kind: 'open', i: I, b: B, w: null });
+    expect(replaceState).toHaveBeenCalledWith(null, '', `/tab/${LABEL}`);
+    expect(tabOpenFor(`/tab/${LABEL}`).frag).toEqual(frag);
+    // Nothing of it is stored.
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+    // Another page's path gets none of it.
+    expect(tabOpenFor(`/tab/${OTHER}`).frag).toEqual({ kind: 'none' });
+  });
+
+  it('touches no other page', () => {
+    const replaceState = vi.fn();
+    expect(captureTabOpen({ pathname: '/i', hash: '#tok', search: '' }, { replaceState })).toBeNull();
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+});
+
+describe('the /tab/ path and the sign-in’s return', () => {
+  it('names a t label only when it is exactly one', () => {
+    expect(tabPathLabel(`/tab/${LABEL}`)).toBe(LABEL);
+    for (const p of [
+      `/tab/${LABEL}/`,
+      `/tab/${LABEL}x`,
+      `/tab/a${LABEL.slice(1)}`,
+      `/tab/${LABEL.toUpperCase()}`,
+      '/tab/',
+      `/tabs/${LABEL}`,
+    ])
+      expect(tabPathLabel(p), p).toBeNull();
+  });
+
+  it('[secure] a sign-in on a /tab/ page returns to that page only, never to a path an attacker built', () => {
+    expect(signInReturn(`/tab/${LABEL}`)).toBe(`/tab/${LABEL}`);
+    for (const p of [
+      '/tab//evil.test',
+      '/tab/..%2F..%2F%2Fevil.test',
+      `/tab/${LABEL}/..//evil.test`,
+      '/tab/%5C%5Cevil.test',
+      '/tab/x',
+    ])
+      expect(signInReturn(p), p).toBe('/');
+    expect(signInReturn('/workspace')).toBe('/workspace');
+  });
+});
+
+describe('the Workspace’s intent', () => {
+  it('is used once, only within 60 s, only for its label and user, only with its w', () => {
+    const now = 1_000_000;
+    const w = writeIntent(localStorage, LABEL, 'u_1', now);
+    expect(w).toMatch(/^[A-Za-z0-9_-]{21}[AQgw]$/);
+    if (w === null) return;
+    expect(localStorage.getItem(INTENT_PREFIX + w)).not.toBeNull();
+    expect(takeIntent(localStorage, w, LABEL, 'u_1', now + 1000)).toBe(true);
+    // [secure] replayed: gone.
+    expect(takeIntent(localStorage, w, LABEL, 'u_1', now + 1000)).toBe(false);
+  });
+
+  it('[secure] a stale, wrong-label, wrong-user or future intent skips nothing, and is removed anyway', () => {
+    const now = 1_000_000;
+    const cases: [string, string, number][] = [
+      [LABEL, 'u_1', now + 60_001], // stale
+      [OTHER, 'u_1', now + 1], // another label
+      [LABEL, 'u_2', now + 1], // another user
+      [LABEL, 'u_1', now - 1], // from the future
+    ];
+    for (const [label, user, at] of cases) {
+      const w = writeIntent(localStorage, LABEL, 'u_1', now);
+      if (w === null) throw new Error('no intent');
+      expect(takeIntent(localStorage, w, label, user, at)).toBe(false);
+      expect(localStorage.getItem(INTENT_PREFIX + w)).toBeNull();
+    }
+  });
+
+  it('[secure] a w of any other syntax names no key; a value written by anything else is not an intent', () => {
+    localStorage.setItem(`${INTENT_PREFIX}x`, JSON.stringify({ label: LABEL, user: 'u_1', at: 1 }));
+    expect(takeIntent(localStorage, 'x', LABEL, 'u_1', 1)).toBe(false);
+    expect(localStorage.getItem(`${INTENT_PREFIX}x`)).not.toBeNull();
+    localStorage.setItem(INTENT_PREFIX + W, JSON.stringify({ label: LABEL, user: 'u_1', at: 1, extra: 1 }));
+    expect(takeIntent(localStorage, W, LABEL, 'u_1', 2)).toBe(false);
+    localStorage.setItem(INTENT_PREFIX + W, JSON.stringify({ label: LABEL, user: 'u_1', at: '1' }));
+    expect(takeIntent(localStorage, W, LABEL, 'u_1', 2)).toBe(false);
+    localStorage.setItem(INTENT_PREFIX + W, 'not json');
+    expect(takeIntent(localStorage, W, LABEL, 'u_1', 2)).toBe(false);
+  });
+
+  it('keeps few: expired ones go, and the oldest past the bound', () => {
+    for (let n = 0; n < 12; n++) writeIntent(localStorage, LABEL, 'u_1', 1_000_000 + n);
+    const keys = () => Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX));
+    expect(keys().length).toBe(8);
+    writeIntent(localStorage, LABEL, 'u_1', 1_000_000 + 120_000);
+    expect(keys().length).toBe(1);
+  });
+
+  it('goes at sign-out, and a sign-in (another tab’s load) leaves this user’s', () => {
+    writeIntent(localStorage, LABEL, 'u_1');
+    localStorage.setItem(hintKey('u_1', 'app_1'), '1');
+    forgetWorkspaces(localStorage, 'u_1');
+    expect(Object.keys(localStorage).some((k) => k.startsWith(INTENT_PREFIX))).toBe(true);
+    expect(localStorage.getItem(hintKey('u_1', 'app_1'))).toBe('1');
+    forgetWorkspaces(localStorage);
+    expect(Object.keys(localStorage).some((k) => k.startsWith(INTENT_PREFIX))).toBe(false);
+    expect(localStorage.getItem(hintKey('u_1', 'app_1'))).toBeNull();
+    writeIntent(localStorage, LABEL, 'u_1');
+    forgetIntents(localStorage);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('opens the shell’s start page with its w, no opener, in the click', () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    openOwnTab(localStorage, LABEL, 'u_1', { originSuffix: 'lemhost.test', originPort: '8443' }, 5);
+    expect(open).toHaveBeenCalledTimes(1);
+    const url = open.mock.calls[0]?.[0] ?? '';
+    const m =
+      /^https:\/\/tabcdefghijklmnopqrst\.lemhost\.test:8443\/__lem\/tab\/start#w=([A-Za-z0-9_-]{22})$/.exec(
+        url,
+      );
+    expect(m).not.toBeNull();
+    expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1', 6)).toBe(true);
+  });
+
+  it('opens with no w (the confirm page then) where storage refuses', () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    openOwnTab(null, LABEL, 'u_1', CFG);
+    expect(open).toHaveBeenCalledWith(`https://${LABEL}.lemhost.test/__lem/tab/start`);
+  });
+
+  it('[secure] the window is opened with noopener and noreferrer', () => {
+    const win = vi.spyOn(window, 'open').mockImplementation(() => null);
+    tabNav.open(startUrl(LABEL, CFG));
+    expect(win).toHaveBeenCalledWith(
+      `https://${LABEL}.lemhost.test/__lem/tab/start`,
+      '_blank',
+      'noopener,noreferrer',
+    );
+  });
+});
+
+describe('the land URL', () => {
+  it('[secure] is navigated to only when it is exactly this label’s land page with this open’s i', () => {
+    const ok = `https://${LABEL}.lemhost.test/__lem/tab/land#i=${I}&c=${CODE}`;
+    expect(landUrlOk(ok, LABEL, CFG, I)).toBe(true);
+    const bad = [
+      `https://${OTHER}.lemhost.test/__lem/tab/land#i=${I}&c=${CODE}`,
+      `https://${LABEL}.lemhost.test.evil.test/__lem/tab/land#i=${I}&c=${CODE}`,
+      `https://${LABEL}.lemhost.test:444/__lem/tab/land#i=${I}&c=${CODE}`,
+      `http://${LABEL}.lemhost.test/__lem/tab/land#i=${I}&c=${CODE}`,
+      `https://${LABEL}.lemhost.test/__lem/tab/start#i=${I}&c=${CODE}`,
+      `https://${LABEL}.lemhost.test/__lem/tab/land#i=${W}&c=${CODE}`,
+      `https://${LABEL}.lemhost.test/__lem/tab/land#i=${I}&c=${CODE}&x=1`,
+      `https://${LABEL}.lemhost.test/__lem/tab/land#i=${I}&c=`,
+      `https://${LABEL}.lemhost.test/__lem/tab/land?i=${I}&c=${CODE}`,
+      'javascript:alert(1)',
+    ];
+    for (const u of bad) expect(landUrlOk(u, LABEL, CFG, I), u).toBe(false);
+    expect(() => tabOrigin('evil.test/x', CFG)).toThrow();
+  });
+
+  it('carries the configured port', () => {
+    expect(tabOrigin(LABEL, { originSuffix: 'u.lem.test', originPort: '8443' })).toBe(
+      `https://${LABEL}.u.lem.test:8443`,
+    );
+  });
+});
+
+describe('the t label', () => {
+  it('is the frame’s core with the prefix t', async () => {
+    const ids = {
+      cpOrigin: 'https://app.lem.test',
+      userId: 'u_1',
+      machineId: 'm_1',
+      resourceId: 'app_01J0000000000000000000000A',
+    };
+    expect(await tabLabelFor(ids)).toBe(`t${await originCore(ids)}`);
+    expect(await tabLabelFor(ids)).toMatch(/^t[a-z2-7]{20}$/);
+  });
+});
+
+describe('a restart with no fragment', () => {
+  it('is sent once; a second for the label before the shell answered is a loop', () => {
+    expect(mayRestart(sessionStorage, LABEL, 1000)).toBe(true);
+    expect(mayRestart(sessionStorage, LABEL, 2000)).toBe(false);
+    expect(mayRestart(sessionStorage, OTHER, 2000)).toBe(true);
+    restartAnswered(sessionStorage);
+    expect(mayRestart(sessionStorage, LABEL, 3000)).toBe(true);
+    expect(mayRestart(sessionStorage, LABEL, 3000 + 15_000)).toBe(true);
+  });
+});
+
+describe('Safari’s line', () => {
+  it('is for WebKit only: Safari and every browser on iOS', () => {
+    const safari =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+    const iosChrome =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0 Mobile/15E148 Safari/604.1';
+    const chrome =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+    const edge = `${chrome} Edg/130.0.0.0`;
+    const firefox = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:132.0) Gecko/20100101 Firefox/132.0';
+    expect(isWebKit(safari)).toBe(true);
+    expect(isWebKit(iosChrome)).toBe(true);
+    expect(isWebKit(chrome)).toBe(false);
+    expect(isWebKit(edge)).toBe(false);
+    expect(isWebKit(firefox)).toBe(false);
+  });
+});

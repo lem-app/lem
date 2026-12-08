@@ -24,6 +24,7 @@
  * Removed at sign-out, and a sign-in removes every other user's.
  */
 
+import { forgetIntents, hintKey } from '@/lib/own-tab';
 import { copyKey } from './program-copy';
 
 export const RAIL_KEY = 'lem.workspace.rail.v1.';
@@ -76,8 +77,10 @@ export function writeOpen(storage: Storage | null, userId: string, fold: Fold, o
 }
 
 /** Removes everything of the workspace this browser holds (any lem.workspace
- * key): every user's but `keep`'s rail preference, open folds and
- * program-copy decisions (program-copy.ts), all of it without. */
+ * key): every user's but `keep`'s rail preference, open folds,
+ * program-copy decisions (program-copy.ts) and own-tab lines dismissed
+ * (lib/own-tab.ts), all of it without; and without `keep` (a sign-out),
+ * every own-tab intent too. */
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
   try {
     const gone: string[] = [];
@@ -87,10 +90,12 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
         keep !== undefined &&
         (k === railKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
-          k?.startsWith(openKey(keep, '')) === true);
+          k?.startsWith(openKey(keep, '')) === true ||
+          k?.startsWith(hintKey(keep, '')) === true);
       if (k !== null && k.startsWith('lem.workspace') && !kept) gone.push(k);
     }
     for (const k of gone) storage.removeItem(k);
+    if (keep === undefined) forgetIntents(storage);
   } catch {
     // Storage refused: nothing could have been kept either.
   }
