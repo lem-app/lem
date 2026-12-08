@@ -242,9 +242,11 @@ type Hub struct {
 	// ownerMinted, if set (tests), is guestMinted for an owner's
 	// connection; beforeTabRegister runs in a tab socket's handler after
 	// its tab.auth was checked and before the socket is registered, where
-	// an end or a re-key of its tab session could land.
+	// an end or a re-key of its tab session could land; frameQueried runs
+	// at each of TabFrameHost's database lookups.
 	ownerMinted       atomic.Pointer[func()]
 	beforeTabRegister atomic.Pointer[func()]
+	frameQueried      atomic.Pointer[func()]
 	serving           sync.WaitGroup // the handlers of live, and what they started
 	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).

@@ -993,7 +993,14 @@ type Problem struct {
 	// entitlements' key, or guest_connections_per_person); absent on
 	// every other problem.
 	Limit string `json:"limit,omitempty"`
+	// Scope is ScopeNetwork on a rate_limited refusal of a t host's API
+	// whose limit is the client's wider network's, shared with others;
+	// absent on every other problem.
+	Scope string `json:"scope,omitempty"`
 }
+
+// ScopeNetwork is Problem.Scope's one value.
+const ScopeNetwork = "network"
 
 // ---- frame postMessage (dashboard <-> resource frame) ----
 

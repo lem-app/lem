@@ -45,7 +45,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -76,31 +75,51 @@ const (
 	// TabTokensPerSession: a fifth read token of a tab session replaces its
 	// oldest.
 	TabTokensPerSession = 4
-	// TabRequestsPerAddr is the nonce route's and every signed route's
-	// rate a minute per client address (IPv4 address, IPv6 /64), and
-	// TabRequestsPerWide per wider network (IPv4 /24, IPv6 /48), as the
-	// engines' handshakes are limited. Only a request that passed the fetch
-	// checks (same-origin, its own Origin) is counted, so no page of another
-	// site can spend a visitor's budget. TabRateKeys bounds each window's
-	// table.
-	TabRequestsPerAddr = 120
-	TabRequestsPerWide = 600
-	TabRateKeys        = 100000
-	// TabSpentMax bounds the spent set. Only a nonce the control plane
-	// issued (its MAC and time good) is recorded, and issuing is limited
-	// as above; past the bound a nonce is refused (409) until entries
-	// expire.
-	TabSpentMax = 200000
-	// TabReadsPerTab is the read routes' (me, presence) rate a minute per
-	// tab session.
-	TabReadsPerTab = 60
+	// TabRequestsPerWide is the nonce route's and every signed route's rate
+	// a minute per wider network (IPv4 /24, IPv6 /48), and
+	// TabRequestsPerAddr per client address (IPv4 address, IPv6 /64) within
+	// it; an address at its own limit charges its network nothing. Only a request that passed the fetch checks (same-origin, its own
+	// Origin), or an exchange naming a code that exists, is counted, so no
+	// page of another site can spend a visitor's budget. Each window holds
+	// at most TabRateKeys keys. With the per-address table full the wider
+	// limit alone decides, so that filling it with addresses refuses no one
+	// else; with the per-network table full, networks it does not hold
+	// share TabRequestsOverflow a minute, which one of them can spend. A refusal by a network's limit
+	// says so (problem scope "network").
+	TabRequestsPerAddr  = 120
+	TabRequestsPerWide  = 600
+	TabRequestsOverflow = 6000
+	TabRateKeys         = 100000
+	// TabSpentPerNetwork bounds the nonces one wider network has presented
+	// that the spent set still holds; past it that network's nonces are
+	// refused (409) until its entries expire, and no other network's. Only
+	// a nonce the control plane issued (its MAC and time good) is recorded,
+	// and issuing and presenting are both charged, so a network within its
+	// own rate holds TabRequestsPerWide/2 at most: the share binds networks
+	// on the shared overflow allowance. TabSpentMax bounds the whole set's
+	// memory; filling it takes TabSpentMax/(TabRequestsPerWide/2) networks
+	// (1,667), each at its full rate the whole time.
+	TabSpentPerNetwork = TabRequestsPerWide
+	TabSpentMax        = 500000
+	// TabReadsPerToken is the read routes' (me, presence) rate a minute per
+	// read token, and TabReadsPerSession per tab session, checked first, so
+	// that minting tokens does not multiply a tab session's reads. The shell
+	// polls presence every 2 s (30 a minute) and reads me at load and after a
+	// refresh, each window with its own token (at most TabTokensPerSession
+	// per tab session).
+	TabReadsPerToken   = 60
+	TabReadsPerSession = TabTokensPerSession * TabReadsPerToken
 	// TabSocketAuth: the tab socket's tab.auth must arrive this soon
 	// after its tab.challenge, or the socket closes 4002.
 	TabSocketAuth = 5 * time.Second
 	// TabHandshakes bounds the tab sockets upgraded and not yet
-	// authenticated, in all (as MaxHandshakes the engines'): past it, 503
-	// before the upgrade.
-	TabHandshakes = 256
+	// authenticated, in all; TabHandshakesPerAddr per client address and
+	// TabHandshakesPerWide per wider network, so that holding the global
+	// bound takes TabHandshakes/TabHandshakesPerWide networks. Past any of
+	// them, 503 (429 for an address's or a network's) before the upgrade.
+	TabHandshakes        = 4096
+	TabHandshakesPerAddr = 4
+	TabHandshakesPerWide = 16
 	// TabSocketsPerTab: signaling sockets one tab session holds;
 	// TabSocketsPerSignIn: all of one sign-in's tab sessions together. The
 	// dashboard's SocketsPerSession is counted apart.
@@ -133,20 +152,50 @@ var tabLabelRE = regexp.MustCompile(`^t[a-z2-7]{20}$`)
 
 // tabs is the hub's in-memory own-tab state.
 type tabs struct {
-	key    []byte // the nonce MAC key, drawn at start
-	mu     sync.Mutex
-	codes  map[[32]byte]*tabCode  // SHA-256 of the code
-	users  map[string][][32]byte  // the codes remembered of each user
-	hosts  map[string]tabHostRef  // a t host's resource, while a code of it is remembered
-	spent  map[string]time.Time   // a presented nonce, until it would expire
-	tokens map[[32]byte]*tabToken // SHA-256 of the token
-	seq    uint64                 // tokens issued
-	addr   *ratelimit.Window      // per address (IPv6 /64)
-	wide   *ratelimit.Window      // per IPv4 /24, IPv6 /48
-	reads  *ratelimit.Window      // per tab session
-	// handshakes counts tab sockets upgraded and not yet authenticated.
-	handshakes atomic.Int64
+	key   []byte // the nonce MAC key, drawn at start
+	mu    sync.Mutex
+	codes map[[32]byte]*tabCode // SHA-256 of the code
+	users map[string][][32]byte // the codes remembered of each user
+	hosts map[string]tabHostRef // a t host's resource, while a code of it is remembered
+	spent map[string]spentNonce // a presented nonce, until it would expire
+	// spentBy counts the spent set's entries per wider network.
+	spentBy      map[string]int
+	tokens       map[[32]byte]*tabToken // SHA-256 of the token
+	seq          uint64                 // tokens issued
+	addr         *ratelimit.Window      // per address (IPv6 /64)
+	wide         *ratelimit.Window      // per IPv4 /24, IPv6 /48
+	overflow     *ratelimit.Window      // networks the full wide table does not hold
+	reads        *ratelimit.Window      // per read token
+	sessionReads *ratelimit.Window      // per tab session
+	// Tab sockets upgraded and not yet authenticated: in all, and per
+	// address and per wider network.
+	pending     int
+	pendingAddr map[string]int
+	pendingWide map[string]int
+	// frames caches TabFrameHost's database answers per host, a missing
+	// row's included, so that navigations to a host cost one query per
+	// tabFrameTTL at most.
+	frames map[string]tabFrame
 }
+
+type spentNonce struct {
+	until   time.Time
+	network string
+}
+
+type tabFrame struct {
+	resource string
+	until    time.Time
+}
+
+// tabFrameTTL and tabFramesMax bound TabFrameHost's cache.
+const (
+	tabFrameTTL  = 30 * time.Second
+	tabFramesMax = 10000
+)
+
+// overflowKey is the one key of the overflow window.
+const overflowKey = "overflow"
 
 type tabHostRef struct {
 	resource string
@@ -158,6 +207,10 @@ type tabCode struct {
 	binding                                               []byte
 	expires                                               time.Time
 	spent                                                 bool
+	// spentAudited: a refusal of this code as spent was audited; later
+	// ones are not, so that resending a code grows the audit log by one
+	// row at most.
+	spentAudited bool
 }
 
 type tabToken struct {
@@ -168,9 +221,12 @@ type tabToken struct {
 
 func newTabs() *tabs {
 	return &tabs{key: token.Random(32), codes: map[[32]byte]*tabCode{}, users: map[string][][32]byte{},
-		hosts: map[string]tabHostRef{}, spent: map[string]time.Time{}, tokens: map[[32]byte]*tabToken{},
-		addr: ratelimit.New(TabRequestsPerAddr, time.Minute), wide: ratelimit.New(TabRequestsPerWide, time.Minute),
-		reads: ratelimit.New(TabReadsPerTab, time.Minute)}
+		hosts: map[string]tabHostRef{}, spent: map[string]spentNonce{}, spentBy: map[string]int{},
+		tokens: map[[32]byte]*tabToken{}, addr: ratelimit.New(TabRequestsPerAddr, time.Minute),
+		wide: ratelimit.New(TabRequestsPerWide, time.Minute), overflow: ratelimit.New(TabRequestsOverflow, time.Minute),
+		reads: ratelimit.New(TabReadsPerToken, time.Minute), sessionReads: ratelimit.New(TabReadsPerSession, time.Minute),
+		pendingAddr: map[string]int{}, pendingWide: map[string]int{},
+		frames: map[string]tabFrame{}}
 }
 
 // addCode remembers c under k (t.mu held).
@@ -221,9 +277,14 @@ func (t *tabs) prune(now time.Time) {
 			t.forgetCode(k)
 		}
 	}
-	for n, until := range t.spent {
-		if now.After(until) {
-			delete(t.spent, n)
+	for n, x := range t.spent {
+		if now.After(x.until) {
+			t.dropSpent(n, x)
+		}
+	}
+	for h, f := range t.frames {
+		if !now.Before(f.until) {
+			delete(t.frames, h)
 		}
 	}
 	for k, x := range t.tokens {
@@ -267,8 +328,11 @@ func (t *tabs) mac(domain byte, host string, when, random []byte) []byte {
 // TabNonceTTL and never presented before. A good nonce presented is spent,
 // whether or not what it came with is then accepted. The MAC and the time
 // are checked before anything is recorded, so that only nonces the control
-// plane issued can fill the spent set (which TabSpentMax bounds as well).
-func (t *tabs) spendNonce(host, n string, now time.Time) bool {
+// plane issued can fill the spent set; network, the presenter's wider
+// network, holds at most TabSpentPerNetwork of it (and the whole set is
+// bounded by TabSpentMax), so that a full share refuses its own network
+// only.
+func (t *tabs) spendNonce(host, n, network string, now time.Time) bool {
 	b, err := protocol.DecodeBase64URL(n)
 	if err != nil || len(b) != 56 || !hmac.Equal(b[24:], t.mac(nonceRoute, host, b[16:24], b[:16])) {
 		return false
@@ -282,11 +346,20 @@ func (t *tabs) spendNonce(host, n string, now time.Time) bool {
 	k := string(b)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, seen := t.spent[k]; seen || len(t.spent) >= TabSpentMax {
+	if _, seen := t.spent[k]; seen || t.spentBy[network] >= TabSpentPerNetwork || len(t.spent) >= TabSpentMax {
 		return false
 	}
-	t.spent[k] = at.Add(TabNonceTTL + time.Millisecond)
+	t.spent[k] = spentNonce{until: at.Add(TabNonceTTL + time.Millisecond), network: network}
+	t.spentBy[network]++
 	return true
+}
+
+// dropSpent forgets a spent nonce (t.mu held).
+func (t *tabs) dropSpent(k string, x spentNonce) {
+	delete(t.spent, k)
+	if t.spentBy[x.network]--; t.spentBy[x.network] <= 0 {
+		delete(t.spentBy, x.network)
+	}
 }
 
 // ---- keys and signatures ---------------------------------------------------
@@ -369,34 +442,69 @@ func (h *Hub) tabOriginOK(r *http.Request) bool {
 	return len(o) == 1 && o[0] == h.tabOrigin(r)
 }
 
-// tabFetchOK: Sec-Fetch-Site exactly same-origin, and on anything but a
-// plain GET (an upgrade included) the exact Origin.
+// tabFetchOK: one Sec-Fetch-Site, exactly same-origin, and on anything but
+// a plain GET (an upgrade included) the exact Origin. The socket's upgrade
+// alone (GET /__lem/tab/signaling) may come with no Sec-Fetch-Site at all, as the dashboard's own may
+// (a browser need not send fetch metadata on a WebSocket handshake): the
+// exact Origin and tab.auth's signature gate it, and a value other than
+// same-origin is still refused.
 func (h *Hub) tabFetchOK(r *http.Request) bool {
-	if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+	site, sent := r.Header["Sec-Fetch-Site"]
+	upgrade := httpx.IsUpgrade(r)
+	switch {
+	case len(site) == 1 && site[0] == "same-origin":
+	case !sent && upgrade && r.Method == http.MethodGet && r.URL.Path == TabPathPrefix+"signaling":
+	default:
 		return false
 	}
-	if r.Method != http.MethodGet || httpx.IsUpgrade(r) {
+	if r.Method != http.MethodGet || upgrade {
 		return h.tabOriginOK(r)
 	}
 	return true
 }
 
 // tabRate counts one request of the nonce route or a signed route against
-// its client address and its wider network; false: it answered 429. The
-// caller has passed tabFetchOK: a request another site's page can make
-// never reaches it.
+// its client address and its wider network; false: it answered 429, scope
+// network when the network's limit refused it. The caller has passed
+// tabFetchOK, or named a code that exists: a request another site's page
+// can make never reaches it. An address at its limit is refused before
+// anything is charged, so that one address cannot spend its network's
+// budget; then the network is charged, so that an address the network's
+// limit refuses takes no room in the address table; then the address. With
+// the address table full the network's limit alone decides (no address is
+// refused for others' having filled it), and with the network table full
+// the networks it does not hold share the overflow allowance.
 func (h *Hub) tabRate(w http.ResponseWriter, r *http.Request) bool {
 	ip, key := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	now := h.now()
-	if ok, _ := h.tabs.addr.AllowBounded(key, now, TabRateKeys); !ok {
-		httpx.Problem(w, "rate_limited")
+	if h.tabs.addr.Exceeded(key, now) {
+		tabLimited(w, false, time.Minute)
 		return false
 	}
-	if ok, _ := h.tabs.wide.AllowBounded(httpx.Network(ip, 24, 48), now, TabRateKeys); !ok {
-		httpx.Problem(w, "rate_limited")
+	ok, full := h.tabs.wide.AllowBounded(httpx.Network(ip, 24, 48), now, TabRateKeys)
+	if full {
+		ok = h.tabs.overflow.Allow(overflowKey, now)
+	}
+	if !ok {
+		tabLimited(w, true, time.Minute)
 		return false
 	}
+	// Past the check above only a concurrent request of the same address
+	// can refuse this one; a full table leaves the network's decision.
+	h.tabs.addr.AllowBounded(key, now, TabRateKeys)
 	return true
+}
+
+// tabLimited is the tab API's 429 (rate_limited, scope network for a
+// network's limit), with Retry-After: the window it was refused in frees
+// within retry.
+func tabLimited(w http.ResponseWriter, network bool, retry time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(retry/time.Second)))
+	if network {
+		httpx.RateLimitedNetwork(w)
+		return
+	}
+	httpx.Problem(w, "rate_limited")
 }
 
 func (h *Hub) tabNetwork(r *http.Request) string {
@@ -639,15 +747,38 @@ func (h *Hub) resolveTab(w http.ResponseWriter, r *http.Request, p auth.Principa
 // for host still remembered, else of a tab session at host (every code and
 // row of a host is for one resource: the host is derived from it). ""
 // when neither exists: the shell then frames nothing until it has opened.
+// The database's answer, none included, is kept tabFrameTTL per host, so
+// that navigations to a host query it once in that time at most; a code of
+// the host, which an open's shell load follows, is looked at first, and
+// outlives a stale "none" (it is remembered past tabFrameTTL).
 func (h *Hub) TabFrameHost(ctx context.Context, host string) string {
+	now := h.now()
 	h.tabs.mu.Lock()
 	resource := h.tabs.hosts[host].resource
+	f, cached := h.tabs.frames[host]
 	h.tabs.mu.Unlock()
-	if resource == "" {
+	if resource == "" && cached && now.Before(f.until) {
+		resource = f.resource
+	} else if resource == "" {
+		if q := h.frameQueried.Load(); q != nil {
+			(*q)()
+		}
 		var err error
-		if resource, err = h.db.TabResourceOfHost(ctx, host); err != nil {
+		if resource, err = h.db.TabResourceOfHost(ctx, host); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return ""
 		}
+		h.tabs.mu.Lock()
+		if len(h.tabs.frames) >= tabFramesMax {
+			for k := range h.tabs.frames { // full: drop any one
+				delete(h.tabs.frames, k)
+				break
+			}
+		}
+		h.tabs.frames[host] = tabFrame{resource: resource, until: now.Add(tabFrameTTL)}
+		h.tabs.mu.Unlock()
+	}
+	if resource == "" {
+		return ""
 	}
 	prefix, err := protocol.OriginPrefix(resource)
 	if err != nil || !strings.HasPrefix(host, protocol.TabPrefix) {
@@ -680,13 +811,16 @@ const (
 // tabSession is POST /__lem/tab/session, the exchange (ADR-0014 §4.2 steps
 // 6 and 7). The code is spent by any attempt that names it, and every
 // refusal is the uniform not_found, audited with its reason when the code
-// existed. The fetch checks come after the code is read, so that a request
-// from another origin spends it too; but only a request that passed them
-// counts against the address's rate, so that another site's page cannot
-// spend the budget of the tabs of whoever visits it (such a request is a
-// map lookup answered not_found).
+// existed, and a code's refusal as spent once only: so a code adds two
+// audit rows at most however often it is sent. The fetch checks come after
+// the code is read, so that a request from another origin spends it too.
+// A request that passed them, or that names a code that exists, counts
+// against the rate; another site's page, which can know no code, cannot
+// spend the budget of the tabs of whoever visits it (its request is a map
+// lookup answered not_found).
 func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
-	if h.tabFetchOK(r) && !h.tabRate(w, r) {
+	fetchOK := h.tabFetchOK(r)
+	if fetchOK && !h.tabRate(w, r) {
 		return
 	}
 	v, ok := httpx.Decode(w, r, "tab.session.request")
@@ -699,17 +833,32 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		httpx.NotFound(w)
 		return
 	}
-	ctx, now, host := r.Context(), h.now(), tabHost(r)
+	ctx, now, host, k := r.Context(), h.now(), tabHost(r), sha256.Sum256(raw)
 	h.tabs.mu.Lock()
-	c := h.tabs.codes[sha256.Sum256(raw)]
+	exists := h.tabs.codes[k] != nil
+	h.tabs.mu.Unlock()
+	if !exists {
+		httpx.NotFound(w) // never existed, or long gone: no audit
+		return
+	}
+	if !fetchOK && !h.tabRate(w, r) {
+		return
+	}
+	h.tabs.mu.Lock()
+	c := h.tabs.codes[k]
 	var was tabCode
+	audited := false
 	if c != nil {
 		was = *c
 		c.spent = true
+		audited = c.spentAudited
+		if was.spent {
+			c.spentAudited = true
+		}
 	}
 	h.tabs.mu.Unlock()
 	if c == nil {
-		httpx.NotFound(w) // never existed, or long gone: no audit
+		httpx.NotFound(w) // forgotten meanwhile: no audit
 		return
 	}
 	refuse := func(reason string) {
@@ -719,6 +868,9 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		httpx.NotFound(w)
 	}
 	switch {
+	case was.spent && audited:
+		httpx.NotFound(w)
+		return
 	case was.spent:
 		refuse(refusedSpent)
 		return
@@ -744,8 +896,7 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		refuse(refusedBinding)
 		return
 	}
-	codeHash := sha256.Sum256(raw)
-	if !tabVerify(pub, tabSigned("session", h.tabOrigin(r), protocol.EncodeBase64URL(codeHash[:])), req.Sig) {
+	if !tabVerify(pub, tabSigned("session", h.tabOrigin(r), protocol.EncodeBase64URL(k[:])), req.Sig) {
 		refuse(refusedSignature)
 		return
 	}
@@ -778,6 +929,9 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
+	h.tabs.mu.Lock()
+	delete(h.tabs.frames, host) // its shell now frames the resource
+	h.tabs.mu.Unlock()
 	if rekeyed {
 		h.tabRekeyed(t.ID, jkt)
 	}
@@ -889,7 +1043,7 @@ func (h *Hub) tabEnd(ctx context.Context, st store.TabState) (string, error) {
 func (h *Hub) signedKey(w http.ResponseWriter, r *http.Request, nonce, jkt, sig string,
 	msg func(origin string) string) (store.TabState, bool) {
 	host := tabHost(r)
-	if !h.tabs.spendNonce(host, nonce, h.now()) {
+	if !h.tabs.spendNonce(host, nonce, h.tabNetwork(r), h.now()) {
 		httpx.Problem(w, "conflict")
 		return store.TabState{}, false
 	}
@@ -970,11 +1124,14 @@ func (h *Hub) tabByToken(w http.ResponseWriter, r *http.Request) (store.TabState
 		httpx.Problem(w, "unauthenticated")
 		return store.TabState{}, false
 	}
-	// Each read costs several queries: a tab session reads at its rate only.
-	if !h.tabs.reads.Allow(x.tabID, now) {
-		httpx.Problem(w, "rate_limited")
+	// Each read costs several queries: a tab session reads at its rate,
+	// checked first (minting tokens does not multiply it), and each of its
+	// tokens at its own.
+	if h.tabs.sessionReads.Exceeded(x.tabID, now) || !h.tabs.reads.Allow(string(k[:]), now) {
+		tabLimited(w, false, time.Minute)
 		return store.TabState{}, false
 	}
+	h.tabs.sessionReads.Add(x.tabID, now)
 	st, err := h.db.TabByID(r.Context(), x.tabID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		httpx.Internal(w, r, err)
@@ -1216,15 +1373,14 @@ func (h *Hub) tabSignaling(w http.ResponseWriter, r *http.Request) {
 	if !h.tabRate(w, r) {
 		return
 	}
-	// Sockets that have yet to authenticate are bounded in all, as the
-	// engines' handshakes are (MaxHandshakes): each holds buffers and two
-	// goroutines for up to TabSocketAuth.
-	if h.tabs.handshakes.Add(1) > TabHandshakes {
-		h.tabs.handshakes.Add(-1)
-		httpx.Problem(w, "unavailable")
+	// Sockets that have yet to authenticate are bounded per address, per
+	// wider network and in all, as the engines' handshakes are: each holds
+	// buffers and two goroutines for up to TabSocketAuth.
+	release, ok := h.tabs.pend(w, r, h.cfg.TrustProxyHeaders)
+	if !ok {
 		return
 	}
-	authWait := sync.OnceFunc(func() { h.tabs.handshakes.Add(-1) })
+	authWait := sync.OnceFunc(release)
 	defer authWait()
 	up := websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 4096, CheckOrigin: h.tabOriginOK}
 	ws, err := up.Upgrade(w, r, nil)
@@ -1306,6 +1462,43 @@ func (h *Hub) tabSignaling(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// pend counts a tab socket that has yet to authenticate against its
+// address, its wider network and the whole, or answers 429 (scope network
+// for the network's bound) or 503 (the whole's) and false. release undoes
+// it, once.
+func (t *tabs) pend(w http.ResponseWriter, r *http.Request, trustProxy bool) (release func(), ok bool) {
+	ip, key := httpx.ClientAddr(r, trustProxy)
+	network := httpx.Network(ip, 24, 48)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case t.pendingWide[network] >= TabHandshakesPerWide:
+		tabLimited(w, true, TabSocketAuth)
+		return nil, false
+	case t.pendingAddr[key] >= TabHandshakesPerAddr:
+		tabLimited(w, false, TabSocketAuth)
+		return nil, false
+	case t.pending >= TabHandshakes:
+		w.Header().Set("Retry-After", strconv.Itoa(int(TabSocketAuth/time.Second)))
+		httpx.Problem(w, "unavailable")
+		return nil, false
+	}
+	t.pending++
+	t.pendingAddr[key]++
+	t.pendingWide[network]++
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.pending--
+		if t.pendingAddr[key]--; t.pendingAddr[key] <= 0 {
+			delete(t.pendingAddr, key)
+		}
+		if t.pendingWide[network]--; t.pendingWide[network] <= 0 {
+			delete(t.pendingWide, network)
+		}
+	}, true
 }
 
 // addTabBrowser registers b, an authenticated tab socket (already entered

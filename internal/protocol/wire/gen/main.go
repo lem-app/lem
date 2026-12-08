@@ -881,7 +881,7 @@ func examples() map[string][]example {
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
 		"http/machine.rename.request":  {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
-		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated"))},
+		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem())},
 
 		// frame
 		"frame/init": {
@@ -953,6 +953,13 @@ func mustProblem(code string) wire.Problem {
 	if err != nil {
 		panic(err)
 	}
+	return p
+}
+
+// networkProblem is rate_limited by a wider network's limit.
+func networkProblem() wire.Problem {
+	p := mustProblem("rate_limited")
+	p.Scope = wire.ScopeNetwork
 	return p
 }
 
@@ -1145,6 +1152,7 @@ func handRejects(channel string) []Case {
 			rj("connection-mode-other", "connection.create.response", `{"cid":"`+cid+`","permit":"`+permit+`","host_key":{"pub":"`+b32("host")+`","key_version":1},"ice_servers":[],"mode":"admin"}`, "control or view"),
 			rj("user-code-dash", "enrollment.lookup.request", `{"user_code":"BCDF-GHJK"}`, "the wire form is normalised"),
 			rj("user-code-vowel", "enrollment.lookup.request", `{"user_code":"BCDFGHJA"}`, ""),
+			rj("problem-scope-unknown", "problem", `{"type":"about:blank","title":"Too many requests","status":429,"code":"rate_limited","scope":"address"}`, "network is the one scope"),
 			rj("problem-limit-unknown", "problem", `{"type":"about:blank","title":"Limit reached","status":429,"code":"limit_reached","limit":"everything"}`, "the limits are a fixed set"),
 			rj("problem-forbidden", "problem", `{"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden"}`, "there is no forbidden code for resources: not_found"),
 			rj("issuer-http", "enrollment.exchange.response", `{"enrollment_id":"e","approver":{"name":"A","email":"a@b.c","email_verified":true,"issuer":"http://id.example"},"tenant":{"id":"t","name":"T"},"owner_user_id":"u"}`, ""),

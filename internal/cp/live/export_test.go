@@ -17,6 +17,8 @@ package live
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
@@ -61,7 +63,68 @@ func (h *Hub) TabSpent() int {
 }
 
 // TabHandshakes is how many tab sockets wait for their tab.auth.
-func (h *Hub) TabHandshakes() int64 { return h.tabs.handshakes.Load() }
+func (h *Hub) TabHandshakes() int64 {
+	h.tabs.mu.Lock()
+	defer h.tabs.mu.Unlock()
+	return int64(h.tabs.pending)
+}
+
+// FillTabAddrs puts n addresses nobody uses in the per-address window, as
+// n requests from n /64s would.
+func (h *Hub) FillTabAddrs(n int) {
+	now := h.now()
+	for i := 0; i < n; i++ {
+		h.tabs.addr.AllowBounded(fmt.Sprintf("fill-%d", i), now, TabRateKeys)
+	}
+}
+
+// FillTabNetworks is FillTabAddrs for the per-network window.
+func (h *Hub) FillTabNetworks(n int) {
+	now := h.now()
+	for i := 0; i < n; i++ {
+		h.tabs.wide.AllowBounded(fmt.Sprintf("fill-%d", i), now, TabRateKeys)
+	}
+}
+
+// TabAddrKeys is how many addresses the per-address window holds.
+func (h *Hub) TabAddrKeys() int { return len(h.tabs.addr.Keys(h.now())) }
+
+// SpendTabNonces issues n route nonces for host and presents each as from
+// network; it returns how many were taken.
+func (h *Hub) SpendTabNonces(host, network string, n int) int {
+	now, took := h.now(), 0
+	for i := 0; i < n; i++ {
+		if h.tabs.spendNonce(host, h.tabs.nonce(nonceRoute, host, now), network, now) {
+			took++
+		}
+	}
+	return took
+}
+
+// HoldTabPending counts n tab sockets waiting for tab.auth from nowhere
+// in particular, until the returned func runs.
+func (h *Hub) HoldTabPending(n int) func() {
+	h.tabs.mu.Lock()
+	h.tabs.pending += n
+	h.tabs.mu.Unlock()
+	return func() {
+		h.tabs.mu.Lock()
+		h.tabs.pending -= n
+		h.tabs.mu.Unlock()
+	}
+}
+
+// PruneTabs forgets what the own-tab state no longer needs, as the hub's
+// sweep does.
+func (h *Hub) PruneTabs() { h.tabs.prune(h.now()) }
+
+// TabFrameQueries counts TabFrameHost's database lookups from now on.
+func (h *Hub) TabFrameQueries() *atomic.Int64 {
+	var n atomic.Int64
+	f := func() { n.Add(1) }
+	h.frameQueried.Store(&f)
+	return &n
+}
 
 // FailOpSends makes every later operation.request fail to queue, as when
 // the engine's socket is closing.

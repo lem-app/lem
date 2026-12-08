@@ -104,6 +104,22 @@ func LimitReached(w http.ResponseWriter, limit string) {
 	_, _ = w.Write(b)
 }
 
+// RateLimitedNetwork is rate_limited with scope network: the limit hit is
+// the client's wider network's (IPv4 /24, IPv6 /48), which others in it
+// share, not its own address's.
+func RateLimitedNetwork(w http.ResponseWriter) {
+	p, err := wire.NewProblem("rate_limited")
+	if err != nil {
+		Problem(w, "rate_limited")
+		return
+	}
+	p.Scope = wire.ScopeNetwork
+	b, _ := json.Marshal(p)
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(p.Status)
+	_, _ = w.Write(b)
+}
+
 // NotFound is the one response for unknown and forbidden resources.
 func NotFound(w http.ResponseWriter) { Problem(w, "not_found") }
 

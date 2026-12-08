@@ -343,7 +343,7 @@ first-party storage), unless a new design is reviewed (§20 D2).
   exchange under the same parent re-keys it to the new open's key; an earlier key then gets only
   `rekeyed` (no token, no power), and what it opened is closed (§4.1). A new parent session gets a
   new row. Two tabs of one resource in one browser share the row, as they share the current key.
-- At most 64 live rows per parent session (the oldest ends). Ended rows are kept, holding no
+- At most 64 live rows per parent session (the least recently used ends). Ended rows are kept, holding no
   secret, **30 days after they end**, so a tab loaded later still learns why (§8).
 - **Bounded by its parent:** valid only while the parent session is live (revoked, idle and
   absolute expiry checked at the call, not only by the sweep), its user active and, for a guest, its
@@ -367,8 +367,9 @@ Stop sharing) needs a **fresh signature by the current key** over a value the CP
 - **Nonce, stateless.** `POST /__lem/tab/nonce` → `{nonce}`: 16 random bytes, the issue time and
   `HMAC-SHA-256(k, host ‖ time ‖ random)`, `k` a CP secret drawn at start. It is valid 60 s at the
   host it names. The CP keeps nothing when it issues one; it records a nonce in a spent set only
-  when one is presented, until it would expire. So nothing per host can be filled: the only limit
-  is the per-address rate (below). A socket's nonce is the one exception: the CP sends it on that
+  when one is presented, until it would expire, and only one it issued (MAC and time checked
+  first). So nothing per host can be filled: the limits are the per-network and per-address rates
+  and the spent set's share per network (below). A socket's nonce is the one exception: the CP sends it on that
   socket and accepts only that nonce there.
 - **Signed strings**, each `lem-tab/1 <purpose>` LF `<own origin>` LF `<nonce or code hash>` and
   the purpose's own fields:
@@ -407,20 +408,45 @@ Stop sharing) needs a **fresh signature by the current key** over a value the CP
 | `POST /__lem/tab/nonce` | A nonce | Same-origin checks; caps (below) |
 | `POST /__lem/tab/session` | The exchange (§4.2 step 6); answers a read token. With `{code}` alone: spends the code (§4.2 step 7) | Code, `o`, signature `session` |
 | `POST /__lem/tab/token` | A read token, or why the session ended | Signature `token` |
-| `GET /__lem/tab/me` | What `D` would put in `init` (IDs; an app's `upstream`; a terminal's `scroll`), the bar's names (resource, machine alias, owner's name for a share), the signed-in account's name, role, `held`, the copy mode | Read token |
+| `GET /__lem/tab/me` | What `D` would put in `init` (IDs; an app's `upstream`; the owner's engine version, from which the shell derives a terminal's `scroll` with the dashboard's own table, so that table stays in one place), the bar's names (resource, machine alias, owner's name for a share), the signed-in account's name, role, `held`, the copy mode | Read token |
 | `GET /__lem/tab/presence` | `presence.response` for this one resource, **filtered in the CP**: for the owner, the rows of `GET /v1/machines/{id}/presence` for this resource only; for a guest, as `GET /v1/shared/{share_id}/presence` | Read token |
 | `POST /__lem/tab/connections` | `connection.create` for the session's one resource: the body is `{fp_b, transport, nonce, jkt, sig}`, the rest comes from the tab session; the same CP code path and checks as `POST /v1/connections` | Signature `connect`, exact `Origin` |
 | `GET /__lem/tab/signaling` | The signaling socket: connection messages and heartbeat for connections made under this tab session only, and `tab.copy` (§9) | Exact `Origin`; then signature `socket` |
 | `POST /__lem/tab/shares/{share_id}/revoke` | The owner's **Stop sharing** for a share of this resource, as `POST /v1/shares/{share_id}/revoke`; anything else `not_found` | Owner's tab session, signature `revoke`, exact `Origin` |
 
-- **Caps**, none of which an anonymous party who knows a label can use against that tab: the nonce
-  route and every signed route at most 120 requests a minute per client address (per `/64` for
-  IPv6, from `X-Real-IP` [V `deploy/nginx/lem-proxy.inc:14`]), which also bounds the spent set;
-  read tokens at most 4 live per tab session (a fifth replaces the oldest); codes at most 20 live
-  per user (minting needs the user's dashboard session). Past a cap: `429` for that address, user
-  or tab session only. A global bound of 10,000 codes only bounds memory.
-- **Every route** refuses `Sec-Fetch-Site` other than `same-origin` (absent included), a missing or
-  different `Origin` on non-`GET` and upgrades, any host but a `t` host, and a token or key of
+- **Caps**, none of which an anonymous party who knows a label can use against that tab, and none
+  of which one party can fill for everyone:
+  - **Rates.** The nonce route and every signed route: 120 requests a minute per client address
+    (per `/64` for IPv6, from `X-Real-IP` [V `deploy/nginx/lem-proxy.inc:14`]) and 600 per wider
+    network (`/24`, `/48`). An address at its own rate is refused before anything is charged, so
+    one address cannot spend its network's budget; then the network is charged, then the address.
+    Counted are only requests that passed the `Sec-Fetch-Site` and `Origin` checks, and exchanges
+    naming a code that exists, so another site's page cannot spend a visitor's budget. Each table
+    holds 100,000 keys: with the address table full the network's rate alone decides; with the
+    network table full, the networks it does not hold share 6,000 a minute, which one of them can
+    spend (filling the table takes 100,000 networks live at once). A `429` by a network's rate
+    carries `scope: network`, and the shell says "Too many requests from your network" where it can
+    read the answer (a `fetch`; a refused socket upgrade shows the page no status).
+  - **Spent set.** Only nonces the CP issued enter it, at most 600 per wider network (a network at
+    its own rate holds 300 at most); past that, that network's nonces are `409` until its own
+    expire. 500,000 in all bounds memory: filling it takes some 1,700 networks at their full rate.
+  - **Sockets awaiting `tab.auth`:** 4 per client address and 16 per wider network (`429`), 4,096
+    in all (`503`); a tab session holds 8 sockets, a sign-in's tab sessions 64 together.
+  - **Reads** (`me`, `presence`): 240 a minute per tab session, checked first, so that minting
+    tokens does not multiply them, and 60 per read token. The shell asks each window its own token
+    and reads `presence` every 2 s while shown (30 a minute) and `me` at load and after a refresh.
+  - **Tokens and codes.** Read tokens at most 4 live per tab session (a fifth replaces the oldest);
+    codes at most 20 per user remembered at once, spent and expired ones included (minting needs
+    the user's dashboard session); 100,000 codes in all bound memory. A code's exchange refusals
+    are audited twice at most: its first refusal, and `spent` once.
+  - Past a cap: `429` for that network, address, user, tab session or token only. The tab API's
+    `429`s, and the socket's `503`, carry `Retry-After` (60 s for a rate, 5 s for sockets awaiting
+    `tab.auth`). The shell reconnects its socket with jittered backoff spread over several seconds,
+    and asks for a nonce only when it is about to sign, never ahead.
+- **Every route** refuses `Sec-Fetch-Site` other than `same-origin` (absent included, but for the
+  socket's upgrade: a browser need not send it on a WebSocket handshake, as the dashboard's own
+  socket allows; there the exact `Origin` and the `tab.auth` signature gate it, and any other value
+  is refused), a missing or different `Origin` on non-`GET` and upgrades, any host but a `t` host, and a token or key of
   another tab session or host. No CORS headers are sent. With no ambient credential there is
   nothing to forge from another page; these checks are a second layer. **The CP reads no cookie on
   any label host**, whatever reaches it (the harness edge passes `Cookie`; the deployed edge strips
@@ -526,7 +552,7 @@ fed hostile output, ADR-0003 §4) in a terminal tab: both are cross-origin with 
 | Use the key, a token, the per-open secrets | Not reachable: the shell's IndexedDB and memory | Same-origin policy |
 | Use the tab API or socket | No credential to send; also refused on `Origin` and `Sec-Fetch-Site: same-site` (§5.2) | CP checks |
 | Navigate the tab (`top.location`) | Refused: no `allow-top-navigation`, and the sandbox attribute is in the shell's DOM | Sandbox |
-| Traverse the tab's history | [to measure, M-4]; every entry of the tab is `/` (§6) | At worst the tab reloads its front page |
+| Traverse the tab's history | Chromium refuses; Firefox and WebKit let a frame call `history.back()` and `go(-1)` (measured, M-4). It cannot choose the URL | The tab moves to its previous or next history entry: the page the user came from (an attacker's, if its link opened the tab) or the one after. A tab opened from the Workspace has a single entry (the bounce uses `location.replace`), so there it has nowhere to go; the same holds for `D` today |
 | `window.open('')`: a top-level `about:blank` realm on the frame's origin (ADR-0003 §7) | With the shell's COOP the popup should get no opener [to measure, M-3] | Only that origin's own data, as today |
 | Navigate the shell through a popup's `opener.top` | Blocked if M-3 holds; else a tabnab of the Lem tab, which then shows the attacker's address | COOP |
 | Draw a fake bar or a fake Lem sign-in inside its area | Possible, as today in the Workspace | The real bar stays above; Lem never asks for credentials outside `app.lem.gg` and the IdP |
@@ -576,6 +602,8 @@ the bar in full screen; read the shell's memory through a side channel where pro
   - `expired`, idle or absolute alike: it keeps the app's data and shows "Your Lem session ended"
     with **Sign in**, as the Workspace's frames keep theirs when a session expires;
   - `share_ended`: clears, as the Workspace does for a share (ADR-0013 §7.1);
+  - `replaced` and `gone` clear nothing; if the parent later signs out, the CP rewrites them to
+    `signed_out` in the sign-out's transaction, so the tab clears at its next load;
   - `rekeyed`: never clears. The shell re-reads the current record and asks again; if that key is
     `rekeyed` too (a window closed between an exchange and its write, §4.1), it starts a new open.
     This covers another window's re-key and an attacker's (§15) alike;
@@ -732,7 +760,8 @@ the dashboard.
 | Another site | Double-click a Lem button | ADR-0003 §7's arming on the confirm, interstitial and Stop sharing buttons (§6) | — |
 | Network, logs, `Referer`, history sync, a screen share | The code, `b`, `i` | Fragment, removed before any request; `no-referrer`; a code is bound to `o` and a key, and a code that lands where no open started is burnt at once (§4.2 step 7) | A site that forged `#b=` with its own `o` and key, got the victim's armed **Open** on a confirm page for the victim's own resource, and reads the victim's address between landing and the burn (≤ 60 s if the page never runs) holds a code for that resource. Its exchange re-keys the victim's tab session to the attacker's key: the victim's tabs get `rekeyed`, lose their connections and re-open (nothing cleared), and the attacker holds that tab session until the victim's next open or the parent's end |
 | App content, or a compromised terminal frame (own resource or a shared one's owner) | The bar, key, tokens, signaling | Another origin; sandbox in the shell's DOM; no ambient credential; power needs a fresh key signature (§5.2, §7.2) | Side-channel reads where processes are shared: a read token (names and presence, 300 s), TURN credentials, at worst the current key (that tab session's power, and what it opened, until the next open or the parent's end); fake UI inside its area; full screen |
-| App content | Navigate or tabnab the Lem tab | No `allow-top-navigation`; COOP; every tab entry is `/` | Popup `opener` and history traversal [to measure, M-3, M-4] |
+| App content | Navigate or tabnab the Lem tab | No `allow-top-navigation`; COOP; every tab entry is `/` | Popup `opener` [to measure on Safari, M-3]. On Firefox and WebKit, history traversal: the frame moves the tab to its previous or next entry, which it cannot choose; a tab opened from the Workspace has a single entry (M-4, §7.2) |
+| Anyone who knows a `t` label | Learn whether it has a tab session | The shell document's `frame-src` names the `a` or `r` host only for a label with a tab session or a remembered code; database lookups for it are cached per host for 30 s | Whether a label has ever been opened in a tab, and whether it is an app or a terminal; nothing else (§3.3) |
 | App content | Phish a Lem sign-in | Sign-in only at `app.lem.gg` and the IdP; the shell has no form | A user who signs in to a fake form anyway |
 | App content | Persist after sign-out | Tab clears on `signed_out` and on an unknown end, open or at next load (§8) | Closed tabs' data on a shared computer until reopened |
 | Hostile terminal output | Type, read the clipboard | No URL input; write-only clipboard; copy rules of ADR-0003 §7; guests Off (§9) | As ADR-0003 §7 (pastejack) |
@@ -777,7 +806,7 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 | OT-22 | `t` hosts: the shell only to `Sec-Fetch-Dest: document`, `Mode: navigate`; `iframe`, `empty`, absent → refusal page; no `/__bb/`, runtime file or worker; only the shell's files under `/__lem/tab/`; CSP `frame-src` exactly the one `a` or `r` host; `a` and `r` hosts still refuse top level (O-08); label grammar vectors accept `t`, `lem-label.js` does not | §3.2, §3.3, §12 | `internal/cp/serve` unit; vectors |
 | OT-23 | A guest's third connection (Workspace, two tabs) → `limit_reached`; a guest's tab relays on his allowance; direct only honoured in a tab | §10 | probe |
 | OT-24 | `[secure]` presence: the owner's tab lists a guest attached to his shared terminal and app within the Workspace's bound; with two shared resources on the machine, the CP's answer holds this resource's rows only; a guest's tab lists the owner and the other guests; the owner's Stop sharing from the tab closes the guest ≤ 5 s; a guest's token cannot call the revoke route; another resource's share → `not_found` | §7.3 | probe; `own-tab.spec.ts`; `internal/cp` unit |
-| OT-25 | Caps: one client address that requests nonces and fails signatures for a host at its full rate → `429` for that address only, and that host's shell still gets nonces, refreshes, connects and opens its socket; past 20 codes per user → `429`; a fifth read token replaces the oldest; the spent set stays within the per-address rates; 65th tab session of a parent → the oldest ends, its connections revoked; a 17th pending open → the oldest record dropped | §4.2, §5.1, §5.2 | `internal/cp` unit; vitest |
+| OT-25 | Caps: one client address that requests nonces and fails signatures for a host at its full rate → `429` for that address only, and that host's shell still gets nonces, refreshes, connects and opens its socket; one address sending its network's whole rate → refused past its own 120, charging nothing, and another address of its `/24` still served; past 20 codes per user → `429`; a fifth read token replaces the oldest; only issued nonces enter the spent set, 600 at most per wider network; the address table and the network table filled by others → a newcomer is still served, by the network's rate; a network's `429` carries `scope: network`; sockets awaiting `tab.auth` past 4 per address or 16 per network → `429`, past 4,096 → `503`; reads 60 a minute per token, so two windows of one tab session each read at the shell's rate, and 240 per tab session however many tokens it mints; `Retry-After` on the `429`s; an absent `Sec-Fetch-Site` accepted on the signaling upgrade only; a resent code without fetch headers → counted, audited `spent` once; 65th tab session of a parent → the least recently used ends, its connections revoked; a 17th pending open → the oldest record dropped | §4.2, §5.1, §5.2 | `internal/cp` unit; vitest |
 | OT-26 | `tab.opened` once per exchange, `tab.exchange_refused` with the right reason; no row holds a path, code, `o`, binding or token | §14 | `internal/cp` unit |
 | OT-27 | Closing the tab ends its connections ≤ 300 s; a tab socket cannot extend or receive messages for a connection made by `D` or another tab session | §5.2 | probe |
 | OT-28 | `[secure]` **intent and concurrency**: an intent is used once, only within 60 s, only for its label, only with its `w`; a start page opened by `evil.test` during a Workspace open gets the confirm page and the Workspace's own tab opens; two clicks and a bookmark of one label in three windows → three live tabs, one tab session, one current key that the CP and `lem-tab` agree on, no `tab.exchange_refused`; after the third open the first open's key gets `rekeyed` and the sockets and connections it opened are closed and revoked ≤ 5 s, while the tabs reconnect with the current key; **no clear in either race**: (1) tab A's signed request with key 1 held while window B's exchange re-keys to key 2 (A's request completes before B's exchange, by the shared lock; with the lock removed, A gets `rekeyed` and re-reads), (2) window B closed between the CP's success and its write of the current record → the next load gets `rekeyed`, opens again, app canaries kept; a new parent session (sign out, sign in, open) → a new key and row; without `navigator.locks` the shell refuses to open | §4.1, §4.3 | `own-tab.spec.ts`; vitest |
