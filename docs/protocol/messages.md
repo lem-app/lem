@@ -617,19 +617,26 @@ uniform `not_found`; a nonce that is spent, expired, forged or another host's is
 requests from your network"). A key the tab session held before a later open re-keyed it gets
 `tab.token.response` `rekeyed` and no power. The caps:
 
-- 600 requests a minute per wider network (IPv4 /24, IPv6 /48), charged first, and within it 120
-  per client address (per /64 for IPv6), over the nonce route and every signed route. Counted are
-  only requests that passed the `Sec-Fetch-Site` and `Origin` checks, and exchanges naming a code
-  that exists. Each table holds 100,000 keys: with the address table full the network's cap alone
-  decides; with the network table full, the networks it does not hold share 6,000 a minute.
+- 120 requests a minute per client address (per /64 for IPv6) and 600 per wider network (IPv4
+  /24, IPv6 /48), over the nonce route and every signed route; an address at its own cap is
+  refused before its network is charged. Counted are only requests that passed the
+  `Sec-Fetch-Site` and `Origin` checks, and exchanges naming a code that exists. Each table holds
+  100,000 keys: with the address table full the network's cap alone decides; with the network
+  table full, the networks it does not hold share 6,000 a minute, which one of them can spend.
 - 600 nonces per wider network presented and not yet expired; past it that network's nonces are
   409 `conflict` until its own expire.
-- 60 reads (`me`, `presence`) a minute per read token. The shell asks each window its own token, polls
-  `presence` every 2 s while shown (30 a minute) and reads `me` at load and after a refresh.
+- 240 reads (`me`, `presence`) a minute per tab session and 60 per read token. The shell asks each
+  window its own token, polls `presence` every 2 s while shown (30 a minute) and reads `me` at load
+  and after a refresh.
 - 20 codes per user remembered at once (spent and expired ones too, for a minute after their
   expiry); a code's exchange refusals are audited twice at most (its first, and `spent` once).
 - 4 live read tokens per tab session (a fifth ends the oldest); 64 live tab sessions per sign-in
   (a 65th ends the least recently used, `replaced`).
+
+Every 429 of the tab API, and the socket's 503, carries `Retry-After` (60 s for a rate, 5 s for
+sockets awaiting `tab.auth`). The shell reconnects its socket with jittered backoff spread over
+several seconds, and asks for a nonce only when it is about to sign. A refused upgrade shows the
+page no status, so `scope` reaches the shell only on `fetch` answers.
 
 **The tab's signaling socket** (`GET /__lem/tab/signaling`). The CP sends `tab.challenge` first;
 the shell answers `tab.auth` within 5 s. Then the socket carries the signaling channel's

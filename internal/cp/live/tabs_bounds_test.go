@@ -102,17 +102,48 @@ func TestTabNetworkChargedFirst(t *testing.T) {
 	if got := w.h.Core.Hub.TabAddrKeys(); got != keys {
 		t.Fatalf("SECURE: OT-25: refused /64s took room in the address table: %d → %d", keys, got)
 	}
-	// The address's own limit: no scope.
+	// The address's own limit: no scope, and it leaves its network's budget
+	// to the others.
 	y := &tabClient{t: t, h: w.h, host: c.host, ip: "203.0.113.30"}
+	limited := -1
 	for k := 0; k <= live.TabRequestsPerAddr; k++ {
 		if r := postNonce(y); r.Status == http.StatusTooManyRequests {
-			if s := scope(t, r); s != "" || k != live.TabRequestsPerAddr {
-				t.Fatalf("the address's refusal after %d, scope %q", k, s)
+			if s := scope(t, r); s != "" || r.Header.Get("Retry-After") != "60" {
+				t.Fatalf("the address's refusal: scope %q, Retry-After %q", s, r.Header.Get("Retry-After"))
 			}
-			return
+			limited = k
+			break
 		}
 	}
-	t.Fatal("SECURE: OT-25: the address's limit did not hold")
+	if limited != live.TabRequestsPerAddr {
+		t.Fatalf("SECURE: OT-25: the address's limit held at %d (want %d)", limited, live.TabRequestsPerAddr)
+	}
+	z := &tabClient{t: t, h: w.h, host: c.host, ip: "203.0.113.31"}
+	if r := postNonce(z); r.Status != http.StatusOK {
+		t.Fatalf("SECURE: OT-25: another address of the network after one was limited: %d", r.Status)
+	}
+}
+
+// N7, OT-25 (§5.2): one address at its full rate is refused alone: what it
+// sends past its own limit charges nothing, so the rest of its network is
+// still served.
+func TestTabOneAddressCannotSpendItsNetwork(t *testing.T) {
+	w := tabWorld(t)
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	x := &tabClient{t: t, h: w.h, host: c.host, ip: "203.0.113.70"}
+	for i := 0; i < live.TabRequestsPerWide; i++ {
+		r := postNonce(x)
+		if want := i < live.TabRequestsPerAddr; (r.Status == http.StatusOK) != want {
+			t.Fatalf("request %d: %d", i, r.Status)
+		}
+		if r.Status != http.StatusOK && scope(t, r) != "" {
+			t.Fatalf("SECURE: OT-25: an address's own excess refused as its network's (request %d)", i)
+		}
+	}
+	y := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: "203.0.113.71"}
+	if st := y.state(); st != wire.TabLive {
+		t.Fatalf("SECURE: OT-25: one address sent %d and its network's other address got %q", live.TabRequestsPerWide, st)
+	}
 }
 
 // N1, OT-25 (§5.2): the network table filled with networks refuses no new
@@ -274,6 +305,35 @@ func TestTabReadsPerToken(t *testing.T) {
 	}
 }
 
+// N8 (§5.2): a tab session reads TabReadsPerSession a minute in all,
+// however many tokens it mints.
+func TestTabReadsPerSession(t *testing.T) {
+	w := tabWorld(t)
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	for tok := 0; tok < live.TabReadsPerSession/live.TabReadsPerToken; tok++ {
+		if tok > 0 {
+			if st := c.state(); st != wire.TabLive {
+				t.Fatalf("token %d: %q", tok, st)
+			}
+		}
+		for i := 0; i < live.TabReadsPerToken; i++ {
+			if r := c.do(http.MethodGet, "/__lem/tab/presence", nil, nil); r.Status != http.StatusOK {
+				t.Fatalf("token %d read %d: %d", tok, i, r.Status)
+			}
+		}
+	}
+	if st := c.state(); st != wire.TabLive {
+		t.Fatalf("a new token: %q", st)
+	}
+	r := c.do(http.MethodGet, "/__lem/tab/me", nil, nil)
+	if r.Error() != "rate_limited" {
+		t.Fatalf("SECURE: a read past the tab session's %d with a new token: %d", live.TabReadsPerSession, r.Status)
+	}
+	if r.Header.Get("Retry-After") == "" {
+		t.Fatal("no Retry-After on the read limit")
+	}
+}
+
 // S2-6, OT-06 (§5.2): the socket's upgrade alone may come without
 // Sec-Fetch-Site; the exact Origin and tab.auth's signature still gate
 // it, and any other value is refused.
@@ -327,9 +387,14 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 	if code := s.CloseCode(wait); code != wire.SignalingProtocol {
 		t.Fatalf("SECURE: OT-06: a bad tab.auth without Sec-Fetch-Site: close %d", code)
 	}
-	// A plain GET without it is still refused.
+	// A plain GET without it is still refused, and so is an upgrade of any
+	// other path (N11).
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, http.Header{"Sec-Fetch-Site": nil}); r.Error() != "forbidden_origin" {
 		t.Fatalf("SECURE: OT-06: me without Sec-Fetch-Site: %d", r.Status)
+	}
+	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, http.Header{"Sec-Fetch-Site": nil, "Origin": {c.origin()},
+		"Upgrade": {"websocket"}, "Connection": {"Upgrade"}}); r.Error() != "forbidden_origin" {
+		t.Fatalf("SECURE: OT-06: me as an upgrade without Sec-Fetch-Site: %d %s", r.Status, r.Body)
 	}
 }
 

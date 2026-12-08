@@ -416,28 +416,33 @@ Stop sharing) needs a **fresh signature by the current key** over a value the CP
 
 - **Caps**, none of which an anonymous party who knows a label can use against that tab, and none
   of which one party can fill for everyone:
-  - **Rates.** The nonce route and every signed route: 600 requests a minute per wider network
-    (`/24`, `/48`), charged first, and within it 120 per client address (per `/64` for IPv6, from
-    `X-Real-IP` [V `deploy/nginx/lem-proxy.inc:14`]). Counted are only requests that passed the
-    `Sec-Fetch-Site` and `Origin` checks, and exchanges naming a code that exists, so another
-    site's page cannot spend a visitor's budget. Each table holds 100,000 keys: with the address
-    table full the network's rate alone decides, and with the network table full the networks it
-    does not hold share 6,000 a minute; neither refuses a newcomer for others having filled it. A
-    `429` by a network's rate carries `scope: network`, and the shell says "Too many requests from
-    your network".
+  - **Rates.** The nonce route and every signed route: 120 requests a minute per client address
+    (per `/64` for IPv6, from `X-Real-IP` [V `deploy/nginx/lem-proxy.inc:14`]) and 600 per wider
+    network (`/24`, `/48`). An address at its own rate is refused before anything is charged, so
+    one address cannot spend its network's budget; then the network is charged, then the address.
+    Counted are only requests that passed the `Sec-Fetch-Site` and `Origin` checks, and exchanges
+    naming a code that exists, so another site's page cannot spend a visitor's budget. Each table
+    holds 100,000 keys: with the address table full the network's rate alone decides; with the
+    network table full, the networks it does not hold share 6,000 a minute, which one of them can
+    spend (filling the table takes 100,000 networks live at once). A `429` by a network's rate
+    carries `scope: network`, and the shell says "Too many requests from your network" where it can
+    read the answer (a `fetch`; a refused socket upgrade shows the page no status).
   - **Spent set.** Only nonces the CP issued enter it, at most 600 per wider network (a network at
     its own rate holds 300 at most); past that, that network's nonces are `409` until its own
     expire. 500,000 in all bounds memory: filling it takes some 1,700 networks at their full rate.
   - **Sockets awaiting `tab.auth`:** 4 per client address and 16 per wider network (`429`), 4,096
     in all (`503`); a tab session holds 8 sockets, a sign-in's tab sessions 64 together.
-  - **Reads** (`me`, `presence`): 60 a minute per read token. The shell asks each window its own
-    token and reads `presence` every 2 s while shown (30 a minute) and `me` at load and after a
-    refresh.
+  - **Reads** (`me`, `presence`): 240 a minute per tab session, checked first, so that minting
+    tokens does not multiply them, and 60 per read token. The shell asks each window its own token
+    and reads `presence` every 2 s while shown (30 a minute) and `me` at load and after a refresh.
   - **Tokens and codes.** Read tokens at most 4 live per tab session (a fifth replaces the oldest);
     codes at most 20 per user remembered at once, spent and expired ones included (minting needs
     the user's dashboard session); 100,000 codes in all bound memory. A code's exchange refusals
     are audited twice at most: its first refusal, and `spent` once.
-  - Past a cap: `429` for that network, address, user or token only.
+  - Past a cap: `429` for that network, address, user, tab session or token only. The tab API's
+    `429`s, and the socket's `503`, carry `Retry-After` (60 s for a rate, 5 s for sockets awaiting
+    `tab.auth`). The shell reconnects its socket with jittered backoff spread over several seconds,
+    and asks for a nonce only when it is about to sign, never ahead.
 - **Every route** refuses `Sec-Fetch-Site` other than `same-origin` (absent included, but for the
   socket's upgrade: a browser need not send it on a WebSocket handshake, as the dashboard's own
   socket allows; there the exact `Origin` and the `tab.auth` signature gate it, and any other value
@@ -799,7 +804,7 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 | OT-22 | `t` hosts: the shell only to `Sec-Fetch-Dest: document`, `Mode: navigate`; `iframe`, `empty`, absent → refusal page; no `/__bb/`, runtime file or worker; only the shell's files under `/__lem/tab/`; CSP `frame-src` exactly the one `a` or `r` host; `a` and `r` hosts still refuse top level (O-08); label grammar vectors accept `t`, `lem-label.js` does not | §3.2, §3.3, §12 | `internal/cp/serve` unit; vectors |
 | OT-23 | A guest's third connection (Workspace, two tabs) → `limit_reached`; a guest's tab relays on his allowance; direct only honoured in a tab | §10 | probe |
 | OT-24 | `[secure]` presence: the owner's tab lists a guest attached to his shared terminal and app within the Workspace's bound; with two shared resources on the machine, the CP's answer holds this resource's rows only; a guest's tab lists the owner and the other guests; the owner's Stop sharing from the tab closes the guest ≤ 5 s; a guest's token cannot call the revoke route; another resource's share → `not_found` | §7.3 | probe; `own-tab.spec.ts`; `internal/cp` unit |
-| OT-25 | Caps: one client address that requests nonces and fails signatures for a host at its full rate → `429` for that address only, and that host's shell still gets nonces, refreshes, connects and opens its socket; past 20 codes per user → `429`; a fifth read token replaces the oldest; only issued nonces enter the spent set, 600 at most per wider network; the address table and the network table filled by others → a newcomer is still served, by the network's rate; a network's `429` carries `scope: network`; sockets awaiting `tab.auth` past 4 per address or 16 per network → `429`, past 4,096 → `503`; reads 60 a minute per token, so two windows of one tab session each read at the shell's rate; a resent code without fetch headers → counted, audited `spent` once; 65th tab session of a parent → the least recently used ends, its connections revoked; a 17th pending open → the oldest record dropped | §4.2, §5.1, §5.2 | `internal/cp` unit; vitest |
+| OT-25 | Caps: one client address that requests nonces and fails signatures for a host at its full rate → `429` for that address only, and that host's shell still gets nonces, refreshes, connects and opens its socket; one address sending its network's whole rate → refused past its own 120, charging nothing, and another address of its `/24` still served; past 20 codes per user → `429`; a fifth read token replaces the oldest; only issued nonces enter the spent set, 600 at most per wider network; the address table and the network table filled by others → a newcomer is still served, by the network's rate; a network's `429` carries `scope: network`; sockets awaiting `tab.auth` past 4 per address or 16 per network → `429`, past 4,096 → `503`; reads 60 a minute per token, so two windows of one tab session each read at the shell's rate, and 240 per tab session however many tokens it mints; `Retry-After` on the `429`s; an absent `Sec-Fetch-Site` accepted on the signaling upgrade only; a resent code without fetch headers → counted, audited `spent` once; 65th tab session of a parent → the least recently used ends, its connections revoked; a 17th pending open → the oldest record dropped | §4.2, §5.1, §5.2 | `internal/cp` unit; vitest |
 | OT-26 | `tab.opened` once per exchange, `tab.exchange_refused` with the right reason; no row holds a path, code, `o`, binding or token | §14 | `internal/cp` unit |
 | OT-27 | Closing the tab ends its connections ≤ 300 s; a tab socket cannot extend or receive messages for a connection made by `D` or another tab session | §5.2 | probe |
 | OT-28 | `[secure]` **intent and concurrency**: an intent is used once, only within 60 s, only for its label, only with its `w`; a start page opened by `evil.test` during a Workspace open gets the confirm page and the Workspace's own tab opens; two clicks and a bookmark of one label in three windows → three live tabs, one tab session, one current key that the CP and `lem-tab` agree on, no `tab.exchange_refused`; after the third open the first open's key gets `rekeyed` and the sockets and connections it opened are closed and revoked ≤ 5 s, while the tabs reconnect with the current key; **no clear in either race**: (1) tab A's signed request with key 1 held while window B's exchange re-keys to key 2 (A's request completes before B's exchange, by the shared lock; with the lock removed, A gets `rekeyed` and re-reads), (2) window B closed between the CP's success and its write of the current record → the next load gets `rekeyed`, opens again, app canaries kept; a new parent session (sign out, sign in, open) → a new key and row; without `navigator.locks` the shell refuses to open | §4.1, §4.3 | `own-tab.spec.ts`; vitest |
