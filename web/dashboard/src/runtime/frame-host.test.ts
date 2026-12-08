@@ -21,6 +21,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
+import { FocusGuard, POLL_MS } from './focus-guard';
 import { FrameHost } from './frame-host';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
@@ -122,5 +123,30 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
     f.deliver({ v: 1, t: 'stream_end', cid: CID, reason: 'ended' });
     expect(f.got).toHaveLength(2);
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
+  it('[secure] a frame is out of the Tab order: Tab never moves the keys from one frame into the next', () => {
+    const f = frame();
+    expect(f.host.el.tabIndex).toBe(-1);
+    expect(f.host.el.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('focus() is the dashboard’s own act: the guard takes it as the user’s', () => {
+    vi.useFakeTimers();
+    try {
+      const f = frame();
+      const guard = new FocusGuard(document, { onStrike: () => {}, home: () => null });
+      const stop = guard.start();
+      guard.setFrames([{ id: 't', el: f.host.el, shown: true }], 'a');
+      f.host.focus();
+      vi.advanceTimersByTime(POLL_MS);
+      expect(document.activeElement).toBe(f.host.el);
+      expect(guard.holder).toBe('t');
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -24,6 +24,7 @@
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type { FrameIn, FrameOut } from '@/api/types';
+import { markGiven } from './focus-guard';
 
 export type FrameKind = 'terminal' | 'app';
 
@@ -80,6 +81,11 @@ export class FrameHost implements FrameHostLike {
     el.setAttribute('sandbox', SANDBOX[kind]);
     el.setAttribute('allow', ALLOW[kind]);
     el.setAttribute('title', title);
+    // Out of the sequential focus order (ADR-0015 §5.4): Tab never moves
+    // the keys from one frame into the next, which the dashboard could not
+    // tell from a frame taking them (runtime/focus-guard.ts). A pane head's
+    // "Type in" gives a frame the keys from the keyboard.
+    el.tabIndex = -1;
     el.className = 'h-full w-full border-0 bg-white';
     this.el = el;
     this.listener = (e: MessageEvent) => {
@@ -112,8 +118,13 @@ export class FrameHost implements FrameHostLike {
     this.el.src = this.origin + ENTRY[this.kind];
   }
 
+  /** The dashboard's own act, which the focus guard takes as the user's. */
   focus(): void {
+    markGiven(this.el);
     this.el.focus();
+    // Firefox leaves the keys where they were on a cross-origin frame
+    // element's focus() (measured): its window's focus() moves them.
+    if (this.el.ownerDocument.activeElement !== this.el) this.el.contentWindow?.focus();
   }
 
   unmount(): void {

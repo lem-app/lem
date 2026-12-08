@@ -51,8 +51,11 @@ import {
 import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
+import { closedText, strikeText } from '@/components/workspace/keys';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
+import { useToast } from '@/lib/toasts';
+import { FocusGuard, type GuardFrame } from '@/runtime/focus-guard';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
 import {
   CHROME_AWAY_AFTER,
@@ -284,7 +287,7 @@ export function WorkspaceView({
     was.current = view.full;
     if (before === view.full) return;
     const t = view.tabs.find((x) => x.id === (view.full ?? before));
-    if (t?.host?.el.isConnected === true) t.host.el.focus();
+    if (t?.host?.el.isConnected === true) t.host.focus();
     setSaid(
       view.full !== null && t !== undefined
         ? `${t.label} on ${t.machineAlias}, full screen. The exit button is at the top right.`
@@ -327,11 +330,49 @@ export function WorkspaceView({
   const empty = view.tabs.length === 0;
   const loading = empty && status === 'loading';
   const panes: readonly (0 | 1)[] = two ? [0, 1] : [0];
+
+  // The keys stay where the user put them (runtime/focus-guard.ts): a frame
+  // that takes them by no act of the user's, or holds them while not shown,
+  // loses them at once, and the user is told; its third time in 10 s closes
+  // its tab. Hidden frames are watched too, on every page.
+  const toast = useToast();
+  const guard = useMemo(() => new FocusGuard(document, { onStrike: () => {}, home: () => null }), []);
+  useEffect(() => guard.start(), [guard]);
+  useEffect(() => {
+    guard.hooks = {
+      home: () => (visible ? section.current : null),
+      onStrike: (s) => {
+        const tab = view.tabs.find((t) => t.id === s.frame);
+        if (s.closes) {
+          workspace.close(s.frame);
+          toast({ tone: 'warning', text: closedText(tab) });
+          return;
+        }
+        // Once per pane while its strikes last (STRIKE_MS).
+        if (s.count !== 1) return;
+        const chosen = s.chosen === null ? undefined : view.tabs.find((t) => t.id === s.chosen);
+        toast({
+          tone: 'warning',
+          text: strikeText(tab, chosen),
+          action: { label: 'Close tab', run: () => workspace.close(s.frame) },
+        });
+      },
+    };
+  });
+  const guarded: GuardFrame[] = slots.flatMap((t) =>
+    t.idle === null ? [{ id: t.id, el: t.host.el, shown: visible && paneOf(t.id) !== null }] : [],
+  );
+  const arrangement = `${visible}|${place}|${narrow}|${shownPanes.join()}|${view.full ?? ''}`;
+  useEffect(() => guard.setFrames(guarded, arrangement));
+  // The ring: where the keys really are, not the pane tabs open in.
+  const keys = useSyncExternalStore(guard.subscribe, () => guard.holder);
   return (
     <section
       ref={section}
+      // Where the focus guard puts the keys when no frame is to have them.
+      tabIndex={-1}
       className={cn(
-        'flex min-h-0 flex-1 flex-col',
+        'flex min-h-0 flex-1 flex-col outline-none',
         full
           ? cn(
               'fixed inset-0 z-40 gap-0',
@@ -386,14 +427,16 @@ export function WorkspaceView({
             {([0, 1] as const).map((i) => {
               const tab = tabIn(i);
               const focused = two && focus === i;
+              const keyed = tab !== undefined && tab.id === keys;
               return (
                 <div
                   key={`head-${i}`}
                   className={cn(
                     'rounded-t-xl border border-b-0 bg-surface',
                     PLACE[place].head[i],
-                    focused ? 'border-foreground/60' : 'border-border',
+                    keyed ? 'border-brand' : 'border-border',
                   )}
+                  data-keys={keyed ? 'true' : undefined}
                 >
                   {layout !== 'single' && (
                     <PaneFocus
@@ -402,6 +445,7 @@ export function WorkspaceView({
                       onFocus={() => workspace.setFocus(i)}
                     />
                   )}
+                  {keyed && <span className="sr-only">Has the keyboard.</span>}
                   {tab ? (
                     <PaneHead tab={tab} onFull={() => enter(tab)} beside={beside(tab)} shown={visible} />
                   ) : (
@@ -411,7 +455,7 @@ export function WorkspaceView({
               );
             })}
             {slots.map((t) => (
-              <FrameSlot key={t.id} tab={t} place={bodyOf(t.id)} bare={full} />
+              <FrameSlot key={t.id} tab={t} place={bodyOf(t.id)} bare={full} keys={t.id === keys} />
             ))}
             {full ? (
               <PaneState key={`state-${fullTab.id}`} tab={fullTab} place={PLACE.full.body[0]} />

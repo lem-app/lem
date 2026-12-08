@@ -626,5 +626,148 @@
         "replace": "    { const c = await this.d.store.current(); if (c !== null) await this.d.store.setKind(c.jkt, me.kind); }\n    const origin = await frameOriginFor(this.d.cfg, me);\n    if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });\n"
       }
     ]
+  },
+  "focus-d-act": {
+    "control": "ADR-0015 §6: a D element taking the keys chooses D only right after the user's press or key in D",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "this.now() - this.actedAt < GIVE_MS",
+        "replace": "true"
+      }
+    ]
+  },
+  "focus-to-workspace": {
+    "control": "ADR-0015 §6.3 rule 3: keys taken from a frame go to the Workspace, not to a D button the user pressed before (the next Enter would press it)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "const to = this.chosen === IN_D ? this.homeElement() : this.hooks.home();",
+        "replace": "const to = this.homeElement();"
+      }
+    ]
+  },
+  "focus-into-d": {
+    "control": "ADR-0015 §6.2, §6.3 rule 1: keys taken back go into D, never into a frame (D's focus() of a frame can be overtaken by the thief's on Chromium and WebKit)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "to?.focus({ preventScroll: true });",
+        "replace": "(this.frames.find((x) => x.id === this.chosen && x.shown)?.el ?? to)?.focus({ preventScroll: true });"
+      }
+    ]
+  },
+  "focus-after-blur": {
+    "control": "ADR-0015 §6.2: D reads where the keys went after its window's blur, not inside it (a focus() of D's there is undone by the move under way: Chromium, WebKit)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "setTimeout(this.check, 0);",
+        "replace": "this.check();"
+      }
+    ]
+  },
+  "focus-retake": {
+    "control": "ADR-0015 §6.2: after taking the keys back, D takes them off its element and on again while it still names it (Chromium: a frame's move can land after D's focus(), unseen)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "to.blur();\n      to.focus({ preventScroll: true });",
+        "replace": "to.focus({ preventScroll: true });"
+      }
+    ]
+  },
+  "focus-hidden": {
+    "control": "ADR-0015 §6 (M-4 contradiction 3): the keys found in a frame not shown are taken back, whatever the pointer",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (!f.shown) {",
+        "replace": "if (!f.shown && false) {"
+      }
+    ]
+  },
+  "focus-pointer": {
+    "control": "ADR-0015 §6.1, §6.6: a shown frame other than the one chosen, the pointer not over it, loses the keys",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "|| this.mayBeOver(f.id)) {",
+        "replace": "|| true) {"
+      }
+    ]
+  },
+  "focus-poll": {
+    "control": "ADR-0015 §6.1: D reads where the keys are every POLL_MS (a move from frame to frame fires nothing in D)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (want && this.timer === null) this.timer = setInterval(this.check, POLL_MS);",
+        "replace": "if (want && this.timer === null) this.timer = null;"
+      }
+    ]
+  },
+  "focus-strikes": {
+    "control": "ADR-0015 §6: a frame's third strike within STRIKE_MS closes its tab (no fight)",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "closes: list.length >= STRIKES",
+        "replace": "closes: false"
+      }
+    ]
+  },
+  "focus-close-tab": {
+    "control": "ADR-0015 §6: the third strike closes that frame's tab",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "        if (s.closes) {\n          workspace.close(s.frame);\n",
+        "replace": "        if (s.closes) {\n"
+      }
+    ]
+  },
+  "focus-notice": {
+    "control": "ADR-0015 §6.2: the user is told, naming the pane and whose it is",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "if (s.count !== 1) return;",
+        "replace": "return;"
+      }
+    ]
+  },
+  "focus-ring": {
+    "control": "ADR-0015 §6.2: the ring follows where the keys are, not the pane tabs open in",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "keys={t.id === keys}",
+        "replace": "keys={t.id === tabIn(focus)?.id}"
+      }
+    ]
+  },
+  "frame-tabindex": {
+    "control": "ADR-0015 §5.4: frames are out of the Tab order",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/frame-host.test.ts"],
+    "edits": [
+      {
+        "find": "el.tabIndex = -1;",
+        "replace": ""
+      }
+    ]
   }
 }

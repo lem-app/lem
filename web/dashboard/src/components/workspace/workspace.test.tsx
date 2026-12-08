@@ -26,6 +26,8 @@ import { railKey } from '@/runtime/persist';
 import type { WorkspaceDoc } from '@/runtime/workspace-doc';
 import { FULL_NOTICE, Workspace, WorkspaceFull, type Tab } from '@/runtime/workspace';
 import { SharingStore } from '@/lib/share-store';
+import { ToastStore } from '@/lib/toasts';
+import { POLL_MS, SETTLE_MS } from '@/runtime/focus-guard';
 import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
 import { list, machine, renderSignedIn } from '@/test-utils';
 import { share } from '@/test-sharing';
@@ -1046,5 +1048,108 @@ describe('Typing on a phone', () => {
     for (let n: HTMLElement | null = line; n !== null && n !== region(); n = n.parentElement) {
       expect(hidden(n), n.className).toBe(false);
     }
+  });
+});
+
+describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
+  const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+  const pointer = (type: string, target: Element) =>
+    act(() => {
+      const e = new MouseEvent(type, { bubbles: true });
+      Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+      target.dispatchEvent(e);
+    });
+
+  /** shell in the left pane, web in the right, build in a tab not shown;
+   * the keys in shell by a click, the pointer resting on the tab strip. */
+  async function typing() {
+    const toasts = new ToastStore();
+    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+    renderSignedIn(<WorkspaceView visible />, {
+      api: {
+        machines: async () => ({ machines: [ALPHA] }),
+        resources: async (id: string) => list(id, [SHELL, BUILD, WEB]),
+      },
+      lem: { workspace: ws },
+      toasts,
+    });
+    const shell = await open(ws, SHELL);
+    const build = await open(ws, BUILD);
+    act(() => ws.show(shell.id));
+    act(() => ws.setLayout('split'));
+    act(() => ws.setFocus(1));
+    const web = await open(ws, WEB);
+    // Past the settle: the pointer crossings below are the user's.
+    await wait(SETTLE_MS + 50);
+    pointer('pointerover', el(shell));
+    act(() => el(shell).focus());
+    await wait(POLL_MS * 3);
+    pointer('pointerout', el(shell));
+    pointer('pointerover', screen.getByTestId('workspace-tabs'));
+    return { ws, shell, build, web, toasts };
+  }
+  const slotOf = (t: Tab) => screen.getByTestId(`slot-${t.ref.id}`);
+  const region = () => screen.getByRole('region', { name: 'Workspace' });
+
+  it('[secure] a shown pane that takes the keys loses them to the Workspace, and is named', async () => {
+    const { shell, web } = await typing();
+    expect(slotOf(shell).getAttribute('data-keys')).toBe('true');
+    act(() => el(web).focus());
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, '[secure] the keys stayed in the app').toBe(region());
+    // The ring is where the keys are: on no pane.
+    expect(slotOf(shell).getAttribute('data-keys')).toBeNull();
+    expect(slotOf(web).getAttribute('data-keys')).toBeNull();
+    const note = screen.getByTestId('toast');
+    expect(note.textContent).toContain(
+      'The keyboard went to your app "web" on "alpha" without a click from you. Lem took it back. Click "shell" to type there again.',
+    );
+    // Its Close tab closes that pane's tab, and no other.
+    fireEvent.click(within(note).getByRole('button', { name: 'Close tab' }));
+    expect(screen.queryByTestId(`tab-${web.ref.id}`)).toBeNull();
+    expect(screen.getByTestId(`tab-${shell.ref.id}`)).toBeTruthy();
+  });
+
+  it('[secure] a pane not shown that takes the keys loses them at once', async () => {
+    const { build } = await typing();
+    act(() => el(build).focus());
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, '[secure] the hidden terminal kept the keys').toBe(region());
+  });
+
+  it('[secure] the third time in 10 s closes its tab, and says so once more; one note before', async () => {
+    const { web } = await typing();
+    for (let i = 0; i < 3; i++) {
+      act(() => el(web).focus());
+      await wait(POLL_MS * 3);
+      expect(document.activeElement).toBe(region());
+    }
+    expect(
+      screen.queryByTestId(`tab-${web.ref.id}`),
+      '[secure] the pane that kept taking the keys stayed',
+    ).toBeNull();
+    expect(screen.getAllByTestId('toast').map((t) => t.querySelector('p')?.textContent)).toEqual([
+      'The keyboard went to your app "web" on "alpha" without a click from you. Lem took it back. Click "shell" to type there again.',
+      'Lem closed your app "web" on "alpha": the keyboard kept going to it without a click from you.',
+    ]);
+  });
+
+  it('a click into the other pane is the user’s: the ring moves, no note', async () => {
+    const { shell, web } = await typing();
+    pointer('pointerover', el(web));
+    act(() => el(web).focus());
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(web));
+    expect(slotOf(web).getAttribute('data-keys')).toBe('true');
+    expect(slotOf(shell).getAttribute('data-keys')).toBeNull();
+    expect(screen.queryByTestId('toast')).toBeNull();
+  });
+
+  it('a pane head’s Type in gives its frame the keys, the pointer elsewhere', async () => {
+    const { web } = await typing();
+    fireEvent.click(screen.getByRole('button', { name: 'Type in web on alpha' }));
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(web));
+    expect(screen.queryByTestId('toast')).toBeNull();
   });
 });

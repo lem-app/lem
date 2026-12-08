@@ -55,7 +55,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName, isOver, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import type { Layout, Tab } from '@/runtime/workspace';
+import type { FramedTab, Layout, Tab } from '@/runtime/workspace';
 import {
   chipTone,
   connecting,
@@ -264,6 +264,34 @@ export function PaneHead({
       {sharing && <SharedLine tab={tab} shown={shown} />}
       <SafariLine machineId={tab.machineId} resource={tab.ref} label={label} moved={moved} />
     </>
+  );
+}
+
+/**
+ * A pane's way in from the keyboard, first in its slot: frames are out of
+ * the Tab order (frame-host.ts), so this gives the pane's frame the keys, as
+ * a click in it does. A frame's own content is still in the order on some
+ * engines (Chromium), and this keeps the dashboard between two frames' in
+ * it: Tab out of one frame comes here first. Shown only while it has the
+ * focus.
+ */
+export function TypeIn({ tab }: { tab: FramedTab }) {
+  return (
+    <button
+      type="button"
+      className="sr-only rounded-md bg-surface px-2 py-1 text-xs font-medium focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={`Type in ${tab.label} on ${tab.machineAlias}`}
+      onClick={() => {
+        tab.host.focus();
+        // Firefox drops a frame's focus() made inside the Enter that pressed
+        // this button (measured): once more after it.
+        setTimeout(() => {
+          if (document.activeElement !== tab.host.el) tab.host.focus();
+        }, 0);
+      }}
+    >
+      Type in {tab.label}
+    </button>
   );
 }
 
@@ -532,7 +560,18 @@ function ViewEnded({
 /** A tab's frame. Mounted once, where the tab's slot is, once the tab has
  * one (a kept tab gets it when first shown); only its classes change after
  * that. */
-export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare: boolean }) {
+export function FrameSlot({
+  tab,
+  place,
+  bare,
+  keys = false,
+}: {
+  tab: Tab;
+  place: string;
+  bare: boolean;
+  /** Its frame has the keys (the focus guard's reading): the ring. */
+  keys?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -542,12 +581,17 @@ export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare:
     <div
       className={cn(
         'relative flex min-h-0 flex-col overflow-hidden bg-surface',
-        !bare && 'rounded-b-xl border border-t-0 border-border',
+        !bare && 'rounded-b-xl border border-t-0',
+        !bare && (keys ? 'border-brand' : 'border-border'),
         place,
       )}
       data-testid={`slot-${tab.ref.id}`}
       data-tab={tab.id}
+      data-keys={keys ? 'true' : undefined}
     >
+      {/* Before the frame: Tab from one frame to the next passes through
+          the dashboard here (the user's own act), never straight across. */}
+      {tab.idle === null && <TypeIn tab={tab} />}
       <div ref={ref} className="min-h-0 flex-1" />
       {/* A guest's terminal never takes program copies: no question. */}
       {tab.ref.kind === 'terminal' && tab.guest === undefined && <CopyAsk tab={tab} />}
