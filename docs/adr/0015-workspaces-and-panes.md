@@ -1,10 +1,11 @@
 # ADR-0015: Workspaces and panes
 
-- **Status:** **Accepted** 2026-12-08 (revision 5): the design is accepted and the owner's rulings
-  are recorded (§16). The build is gated on step 0's measurements (§12, §13). Revisions 2 and 3
-  answer the review `adr-0015-workspace-blocks-review.md` and its verification of revision 2;
-  revision 4 applies the owner's naming ruling (§3.5); revision 5 records the rulings. Appendix A has
-  the disposition of every finding. Nothing is built.
+- **Status:** **Accepted** 2026-12-08 (revision 6): the design is accepted and the owner's rulings
+  are recorded (§16). Step 0's measurements are done (`docs/adr/0015-measurements.md`); revision 6
+  applies what they found (§12, Appendix B) without changing any ruling. The real-device checks of
+  §12.1 remain. Revisions 2 and 3 answer the review `adr-0015-workspace-blocks-review.md` and its
+  verification of revision 2; revision 4 applies the owner's naming ruling (§3.5); revision 5
+  records the rulings. Appendix A has the disposition of every finding. Nothing is built.
 - **Date:** 2026-12-07, accepted 2026-12-08 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0014 resources in their own tab;
   0015 is the next free number.
@@ -21,9 +22,9 @@
   ADR-0013 §7.1 (guest labels), §8 (limits); ADR-0014 (own tabs);
   `docs/design/dashboard-workspace.md` §4 (today's Workspace as built).
 
-Evidence marks: **[V path:line]** read in this tree at `0f050b4`; **[to measure]** a browser or
-system behaviour this repository has not measured, each a step-0 measurement in §12 (M-n) with a
-stop rule. Q1 to Q9 in headings are the design brief's questions; §16's O-n are for the owner.
+Evidence marks: **[V path:line]** read in this tree at `0f050b4`; **(measured, M-n)** a browser or
+system behaviour measured at step 0 (§12, `docs/adr/0015-measurements.md`); what Playwright's
+engines cannot show is a real-device check (§12.1). Q1 to Q9 in headings are the design brief's questions; §16's O-n are for the owner.
 "Dashboard tab" is the browser tab showing `D`. "The Workspace" (capital, singular) is today's one
 tabbed view; "a workspace" is one of the new layouts (§3.1, §3.5).
 
@@ -478,9 +479,18 @@ edge splits there (§5.2). (O-7.)
 |---|---|---|
 | Panes, all workspaces together | 50 (today's tabs) | The open is refused with today's notice |
 | Workspaces | 1..20 | **New workspace** disabled; an open that needs one says there is no room |
-| Leaves per workspace | 8 [M-1], at most 1 empty | **Split** disabled; a drop that would make a 9th refused |
+| Leaves per workspace (the visible cap) | 8, at most 1 empty | **Split** disabled; a drop that would make a 9th refused |
 | Split children | 2..8, each at least 10 % | Not reachable by an edit (§4.4) |
-| Live panes per dashboard tab | soft 16, hard 20 wide; soft 6, hard 8 narrow [M-1, M-2, M-9] | §7.2 |
+| Live panes per dashboard tab | soft 16, hard 20 wide (measured); soft 6, hard 8 narrow (unmeasured, M-9) | §7.2 |
+
+**What the starting numbers rest on (M-1, Chromium, 4 CPUs, no GPU).** Live 16 and 20 hold: 20
+terminal panes and 3 apps stay under 1.5 GB on Chromium and Playwright's WebKit. Visible 8 holds
+with up to 4 other panes streaming (echo p95 34-38 ms); with all 7 others streaming a build log it
+is 77-83 ms. So **sustained output in many panes at once slows typing** until the renderer work
+lands: the terminal's DOM renderer is the cost (CPU, not memory), and a GPU renderer is planned
+separately. On Playwright's WebKit typing degrades as soon as any other pane streams (95-255 ms);
+that engine is not Safari, and the check on a real Safari is owed (§12). The narrow caps are
+unmeasured until the phone check.
 
 ## 5. Rendering and pointer (Q3)
 
@@ -502,7 +512,13 @@ Pointer events over a cross-origin frame go to that frame; `D` sees none.
 - **Handles are `D`'s**, with `touch-action: none`: a pane's header (not its buttons) moves the
   pane; a rail item can be dragged in. `D` takes pointer capture on the handle.
 - **The cover.** From a drag's first move to its end, a transparent `D` element covers the
-  container and every slot has `pointer-events: none`. Drop zones come from the tree's rectangles:
+  container and every slot has `pointer-events: none`. **All three parts are required** (pointer
+  capture on the handle, the cover, the slots' `pointer-events: none`): on Chromium the transparent
+  cover alone lets every move through to the out-of-process frames under it, and capture alone
+  does with injected input; the slots' `pointer-events: none` is what holds with every input
+  (measured, M-5). No part may be dropped as redundant. Chromium let one pen `pointerover` and
+  `pointermove` (no press) through to the frame under the header on the first move; a move without
+  a press is recorded as a residual (§11.2). Drop zones come from the tree's rectangles:
   the outer quarter of a pane's side splits it there, its centre swaps, a workspace's strip entry
   moves the pane to that workspace. The drag ends on release, `pointercancel`, Escape or the window losing
   focus, and the frames always get the pointer back after the settle.
@@ -549,11 +565,14 @@ in the browser's full screen, implementation notes §G.2) is kept.
 - **The keys' holder** is `document.activeElement` in `D`: one of `D`'s elements, or the iframe
   element whose frame holds the keys; `document.hasFocus()` says whether the browser window has
   them at all.
-- **Events:** `D`'s window blurs when the keys enter a frame from `D`; a move from one frame to
-  another fires nothing in `D` [to measure, M-4]. So while its window is blurred and its document
-  visible, `D` reads `activeElement` every 100 ms (or what M-4 shows works).
-- **Where the pointer is:** `pointerover` and `pointerleave` on each iframe element fire in `D`
-  [to measure, M-4], so `D` knows which frame, if any, the pointer is over.
+- **Events (measured, M-4):** `D`'s window blurs when the keys enter a frame from `D`, and gets
+  `focus` and `focusin` when they come back; a move from one frame to another fires nothing in `D`,
+  on every engine. So while its window is blurred and its document visible, `D` reads
+  `activeElement` and `hasFocus()` **every 20 ms**, the interval measured: it saw every move on
+  every engine within one poll.
+- **Where the pointer is (measured, M-4):** with real input, `pointerover`, `pointerout` and
+  `pointerleave` on each iframe element fire in `D` at every crossing on all three engines, so `D`
+  knows which frame, if any, the pointer is over.
 - **What `D` cannot know:** whether a frame took the keys because the user clicked in it or because
   its own script called `focus()`; keys typed inside a frame. But a frame that gets the keys while
   the pointer is not over it, with no action in `D`, did not get them by a click.
@@ -565,15 +584,27 @@ in the browser's full screen, implementation notes §G.2) is kept.
 - **The keys line** is one visible line of `D`'s under the workspace strip, shown for 5 s whenever the
   keys moved without the user's own act, naming where they are ("Keys: *shell* on *nas*", "Keys:
   workspace strip; *shell* is no longer shown"); the status line says the same for screen readers.
-- **The alarm.** When the keys reach a frame the pointer is not over, without an action in `D` (a
-  frame's self-focus, a sibling's `focus()`), the new pane's ring pulses once and the keys line
-  names the pane. A click into a frame never pulses, so a pulse means something.
+- **The chosen pane** is the one the keys last entered by the user's own act: a click in it (the
+  pointer over it), or an action in `D`'s chrome (§6.3 rule 1).
+- **Taking the keys back (required).** When the poll finds the keys in a frame that is **not
+  shown**, or in a shown frame **the user did not choose** (it got them with no action in `D` and
+  the pointer not over it: a frame's self-focus, a sibling's `focus()`), `D` takes them back within
+  that poll: to the chosen pane if it is still shown (sending the gate's `focus` first, §6.6), else
+  to the current workspace's strip entry. The keys line says so, visibly: "*grafana* on *nas* tried
+  to take the keys. They are back in *shell*." The pane that tried gets a one-time mark in its
+  header. Measured: `D` can do this within one poll, with no activation of its own, on Chromium and
+  WebKit. A hidden frame has no ring to pulse, which is why the alarm alone is not enough.
+- **The alarm** remains for what the take-back cannot undo: the ring of the pane that tried pulses
+  once. A click into a frame never triggers either.
+- **Built first for today's Workspace.** The poll and the take-back are being built ahead of this
+  design, as a security fix to today's Workspace, on the branch `fix/workspace-focus-guard`.
 
 ### 6.3 Where the keys go after a change
 
 1. **A change never moves the keys into a different frame.** Only the user does: a click in a frame,
    or an action in `D`'s chrome (a header's Enter or click, pane mode's Enter, Full screen), after
-   which `D` calls `iframe.focus()` [V `frame-host.ts:115-117`; `term.js:2489`].
+   which `D` calls `iframe.focus()` [V `frame-host.ts:115-117`; `term.js:2489`]. The take-back
+   (§6.2) only returns them to the pane the user chose.
 2. **The pane with the keys stays shown:** it keeps them, wherever its rectangle moves; the settle
    applies.
 3. **It stops being shown** (closed here or on another device, moved to another workspace, zoomed
@@ -597,7 +628,9 @@ in the browser's full screen, implementation notes §G.2) is kept.
   `focus_out`. Today's xterm produces no key at all for Ctrl+Shift+Space (its default branch skips
   any Ctrl with Shift [V `internal/control/web/vendor/xterm-5.5.0/lib/xterm.js`]), so programs lose
   nothing. In `D`'s own document the chord enters pane mode directly. Settings offer a short list
-  and **Off**, per browser. Collisions are M-7.
+  and **Off**, per browser. Measured (M-7): the chord reaches the terminal frame's `keydown` and
+  `D`'s, and sends nothing to the engine; from the systems' sources it collides only on ChromeOS
+  with two or more input methods enabled, where another default is offered.
 - **Pane mode** shows a hint line naming the selected pane ("*shell* on *nas2*: Enter to type
   there"): arrows select the neighbouring pane; Shift+arrows move the selected pane (swap, or
   split at the edge); `z` zoom; `1`-`9` go to a workspace; **Enter** gives the selected pane the keys;
@@ -616,38 +649,48 @@ own Tab or Shift+Tab, which leave the frame where the app does not trap them, th
 `D`; or by a click on any pane's header. Apps that trap Tab (code-server, some editors) can be left
 by the pointer only. Implementation notes §G.3 decided this before; it is kept (O-3).
 
-### 6.6 A frame moving the keys itself [to measure, M-4]
+### 6.6 A frame moving the keys itself (measured, M-4)
 
 A frame can call `focus()` on a sibling's `WindowProxy` (`top.frames[i]`), take the keys for an
-element of its own, or call `top.focus()`. M-4 measures, per engine, each with and without the
-frame's own transient and sticky activation, for shown and hidden siblings, and Chromium's
-`focus-without-user-activation` policy as a candidate control.
+element of its own, or call `top.focus()`. Measured in Playwright's engines (`docs/adr/0015-measurements.md`,
+M-4; Safari is a real-device check, §12):
 
-- **A sibling's `focus()` honoured on any engine: the focus gate.** The terminal frame takes typed
-  input only while armed: armed by a press in its own document, or within 1 s of a `focus` message
-  from `D`, which `D` sends just before its own `iframe.focus()` (§6.3 rule 1); **disarmed at every
-  blur**. Keys while disarmed are dropped and the frame shows "Click here to type"; program copy's
-  input window (ADR-0003 §7) does not open. If no engine honours it, no gate is built (a control
-  needs an attack that fails without it) and M-4's check stays as a regression test.
-- **Self-focus honoured:** a hostile pane can take the keys mid-typing (the rest of a password goes
-  to it). Controls: the policy, if M-4 shows an engine enforces it on `D`'s frames; the alarm, since
-  the pointer is not over the thief (§6.2). The rest is a residual (§11.2).
-- **`top.focus()` honoured:** the keys go to `D`'s document, where a key does nothing until the user
-  acts; harmless, recorded.
+| | Chromium | Firefox | WebKit (Playwright) |
+|---|---|---|---|
+| A sibling's `focus()` into a shown frame | **Moves the keys**, with or without activation | **Moves the keys** | Refused |
+| Into a hidden frame, or from a hidden frame | **Moves the keys** both ways | From a hidden frame only | Refused |
+| Self-focus while the keys are elsewhere | Within the frame's transient activation only | **Without activation** | **Without activation**, a hidden frame included |
+| `focus-without-user-activation 'none'` | No effect | No effect | No effect |
+
+- **The focus gate is required.** The terminal frame takes typed input only while armed: armed by a
+  press in its own document, or within 1 s of a `focus` message from `D`, which `D` sends just
+  before its own `iframe.focus()` (§6.3 rule 1); **disarmed at every blur**. Keys while disarmed
+  are dropped and the frame shows "Click here to type"; program copy's input window (ADR-0003 §7)
+  does not open.
+- **Self-focus and a sibling's `focus()` into an app:** the gate cannot cover apps. Controls: §6.2's
+  take-back within one poll, and the alarm. What a user types inside the first poll interval goes to
+  the thief: a residual (§11.2).
+- **`focus-without-user-activation` is no control:** no engine enforces it (Chromium has it behind a
+  flag). It is not relied on and not put in any frame's `allow`; if an engine ships it, M-4's check
+  shows whether it bites.
+- **`top.focus()`:** the keys go to `D`'s `body`, where a key does nothing until the user acts;
+  harmless, recorded.
 
 ### 6.7 Frame messages, exactly
 
 Each follows ADR-0003 §5's rules: `{v:1, t, …}`, closed, exact window and origin, no ports, exact
-`targetOrigin`; none causes a permit request. **Every new frame→`D` message is taken from terminal
-frames only** (`FrameHost.kind === 'terminal'`): an app frame's realm is app script's, so `D` drops
-them from app frames whatever their content.
+`targetOrigin`; none causes a permit request. **Every new frame→`D` message except `pong` is taken
+from terminal frames only** (`FrameHost.kind === 'terminal'`): an app frame's realm is app script's,
+so `D` drops them from app frames whatever their content.
 
 | Dir | `t` | Fields | Taken when | Effect, all of it |
 |---|---|---|---|---|
 | F→D | `focus_out` | none | From a terminal frame whose iframe is `D`'s `activeElement` while `document.hasFocus()`; at most 4 a second per frame | `D` enters pane mode with that pane selected. A terminal frame can give away only its own keys |
-| D→F | `focus` | none | Terminal frames; only if M-4 calls for the gate (§6.6) | Arms typed input for 1 s |
+| D→F | `focus` | none | Terminal frames, before `D`'s own `iframe.focus()` (§6.6) | Arms typed input for 1 s |
 | F→D | `status` | `s`: `none`, `idle`, `working`, `blocked`, `done` | From terminal frames; at most 4 a second per frame | §10. Display only |
 | F→D | `bell` | none | The same | §10. Display only |
+| D→F | `ping` | none | Every live frame, every 5 s (§7.6) | The frame answers `pong` |
+| F→D | `pong` | none | From **any** frame, terminal or app, as that frame's own; at most 1 per `ping` | Marks that pane alive (§7.6). The one exception to "terminal frames only": its only effect is on its own pane, so an app that withholds or forges it can only get itself reloaded, under N-30's cap |
 
 `status` and `bell` come with the terminal work that emits them (§13 step 8). Nothing else is added:
 no title, no text, no size, no layout, nothing naming another pane. **Re-examined against a hostile
@@ -662,15 +705,21 @@ an unbound key returns the keys to it, and `h j k l` are unbound in that mode. R
 
 One RTCPeerConnection, one DTLS association, an xterm or an app's connection frame and worker client,
 in the browser and on the engine; per connect, one permit and one TURN credential; relay
-allocations when relayed. Every `lemhost.app` frame is same-site with every other, so a browser may
-run all panes in one process [to measure, M-1, M-11], separate from `D`'s.
+allocations when relayed.
+
+**Processes (measured, M-1, M-11).** On Chromium every terminal frame runs in a process of its own
+(the labels' `Origin-Agent-Cluster: ?1`), none in `D`'s: about 23 MiB per terminal pane. On
+Playwright's WebKit, `D` and every frame run in **one** process: about 10 MiB per pane, but every
+pane's parsing and painting shares one main thread with the focused pane's echo, and a pane that
+exhausts the process takes the whole dashboard tab (§7.6). Safari's model is a real-device check
+(§12); Firefox's is unmeasured.
 
 | Constraint | Bound | Effect on panes |
 |---|---|---|
-| Browser peer connections | [M-2] | The hard cap is at most half the lowest measured |
-| Memory, CPU, echo latency | [M-1] | The visible and live caps |
-| WebGL contexts | Not used (DOM renderer) | If a GPU renderer comes: a context only while the frame's box is non-zero, DOM fallback on loss; M-8 |
-| Relay, `user-quota` 16 | 3-4 relay-only, about 8 `auto` per user | A relayed user has 3-4 live panes; the next is refused by coturn and its card says the relay limit was reached [M-3, O-11] |
+| Browser peer connections | Chromium 500 per process; Firefox and WebKit none reached at 600 (M-2) | Not binding: the hard cap of 20 is far under half (250) |
+| Memory, CPU, echo latency | M-1, §12 | The visible and live caps (§4.8) |
+| WebGL contexts | Not used (DOM renderer) | If a GPU renderer comes: a context only while the frame's box is non-zero, DOM fallback on loss; M-8 (16 per process on Chromium and WebKit) |
+| Relay, `user-quota` 16 | Relay-only: 4 allocations per connection with pion at both ends, **5 with Chromium**; `auto` cost unmeasured | A relay-only Chromium user holds **3** live panes; the next is refused by coturn and its card says the relay limit was reached. M-3's stop rule fired: the fix is on the relay track and must land before step 6 (§7.7) |
 | Permits: 30 per user per minute, 12 per resource per 5 min | Per user, all devices | §7.3 paces starts under them |
 | TURN credentials: 90 per user per 10 min | Per user, all devices | §7.3 |
 | Reconnect cap, 3 per resource per 5 min | Automatic reconnects and clicks | A start or resume is a first connection, not a reconnect |
@@ -738,14 +787,46 @@ Each pane is its own connection to that engine. One connection for several panes
 resources behind one frame and one permit, which ADR-0003 §4 forbids (§15). M-1 measures the engine's
 cost per idle connection.
 
-### 7.6 The shared frame process
+### 7.6 A crashed frame process
 
-If every pane's frame shares one process (M-1), a pane that exhausts it (a hostile shared app
-allocating memory) can crash every pane's frame at once. Each pane then reconnects, spending its
-reconnect cap; three crashes in 5 minutes leave the user's own panes down until the window passes or
-the dashboard tab is reloaded. M-11 measures the blast radius and how `D` recovers a crashed frame;
-if `D` does not recover, step 6 reloads a frame that does not answer `prepare` within 5 s, once per
-reconnect. The crash itself is a residual (§11.2); the user suspends or removes the pane (O-12).
+**Blast radius (measured, M-11).** A pane that exhausts its process (a hostile shared app allocating
+memory):
+
+- **Chromium:** each terminal frame has its own process, so the crash takes **that pane alone**; the
+  others stay open.
+- **WebKit** (Playwright's; Safari is a real-device check): `D` and every frame share one process,
+  so the crash takes **the whole dashboard tab**, `D` included; the browser shows its crash page.
+- **Firefox:** not measured (a real-device check).
+
+**Today `D` does not recover a crashed frame.** On Chromium it showed the dead pane as open for
+30 s (it learns only from the CP connection's timeout), then "connecting", then "failed", and no
+new connection was made in 2 minutes. So step 6 **requires**:
+
+- **A liveness check.** `D` sends each live frame a `ping` every 5 s and expects its `pong` within
+  5 s (§6.7); a missed answer marks the pane "Not responding" at once, not 30 s later.
+- **A reload.** Two missed answers in a row: `D` unmounts the frame through `about:blank` and starts
+  it again as a reconnect (N-30's cap applies), with the card "This pane stopped and was restarted".
+  Past the cap the card offers **Reload** and **Suspend**.
+- **No crash loop on a shared process.** `D` marks the dashboard tab as running in its
+  `sessionStorage` at load and clears the mark at `pagehide`. A load that finds the mark (the tab
+  died without `pagehide`, as after a WebKit process crash) starts the user's shared app panes
+  suspended, with "The dashboard stopped unexpectedly; shared apps were not restarted" and
+  **Resume**, so a hostile shared app cannot crash the tab again on every reload. Whether Safari
+  keeps `sessionStorage` across its crash reload is a real-device check.
+
+The crash itself is a residual (§11.2): on Chromium one pane, on WebKit (and Safari, if confirmed)
+the whole dashboard tab until reloaded; the user suspends or removes the pane (O-12).
+
+### 7.7 Relay allocations (M-3 fired)
+
+M-3's stop rule fired on existing evidence (`docs/operations/coturn.md`, H1): a relay-only
+connection holds 4 allocations with pion at both ends and **5 when the browser is Chromium**, which
+opens two `turns:` allocations, so at `user-quota` 16 a relay-only Chromium user holds **3** live
+panes, under the 4 the rule asks for. The `auto` cost per browser is still to be measured on the
+hosted service (the measurements' M-3 procedure). The fix (fewer allocations per connection, relay
+only after a direct attempt fails, and the quota) is tracked on the relay track and **must land
+before build step 6**. The separate relay bucket for what is shared with a user (O-11) is in review
+as PR #250.
 
 ## 8. Cross-machine and sharing (Q5)
 
@@ -794,8 +875,9 @@ its own keys (`focus_out`), and §6.6's measured browser behaviours. Specificall
   `same-origin`), so it cannot reach `top.frames`.
 
 **Known leaks, accepted:** `top.frames.length` gives the number of live frames and
-`top.frames[i].frames.length` whether a sibling is an app; a busy pane slows others in a shared
-process, and can crash them (§7.6); side channels where processes are shared (ADR-0003 §7, ADR-0014
+`top.frames[i].frames.length` whether a sibling is an app; a busy pane slows others (on WebKit all
+panes and `D` share one process and one main thread), and a crash takes its process, on WebKit the
+whole dashboard tab (§7.6); side channels where processes are shared (ADR-0003 §7, ADR-0014
 §7.2); two panes of the same own app share its origin (same user, same resource). **Test:** WB-01.
 
 ### 8.4 Relay held by a hostile shared app
@@ -883,16 +965,22 @@ and the bell.
 
 ### 11.1 What changes in earlier rules
 
-- **ADR-0003 §5's table** gains `focus_out` and, if M-4 calls for it, `focus`; later `status` and
-  `bell` (§6.7), all from or to terminal frames only, as implementation notes §G.3 required.
-- **Shared app frames keep `fullscreen`** (ruled, O-10): the owner's main sharing case is a media
-  server, whose video must go full screen. The residual is recorded in §11.2: in the browser's full
-  screen the pane header and the address bar are hidden, so a hostile shared app can draw fake
-  chrome; the browser's own "exit full screen" notice names the site. Lem's own Zoom (§5.3) and
-  `D`'s Full screen (implementation notes §G.2) are unaffected.
+- **ADR-0003 §5's table** gains `focus_out` and `focus`, `ping` and `pong` (§7.6), later `status`
+  and `bell` (§6.7); all from or to terminal frames only, as implementation notes §G.3 required,
+  except `ping` and `pong`, which every frame answers for itself.
+- **Shared app frames keep `fullscreen`** (ruled, O-10; the ruling stands): the owner's main sharing
+  case is a media server, whose video must go full screen. The residual is recorded in §11.2: in the
+  browser's full screen the pane header and the address bar are hidden, so a hostile shared app can
+  draw fake chrome. What the browser's own full-screen notice says differs (M-12, from the
+  browsers' sources): **Chrome names the frame's origin** (the app's label); **Firefox names the
+  top-level site, `lem.gg`**, so there a hostile shared app's fake chrome sits under a notice that
+  vouches for Lem; iPadOS names the top-level domain; Safari's text is a real-device check. Lem's own
+  Zoom (§5.3) and `D`'s Full screen (implementation notes §G.2) are unaffected.
 - **Shared app frames keep `allow-modals`** [V `frame-host.ts:33`] (ruled, O-14), to be revisited
-  with M-12's result. The residual: in Firefox and WebKit a shared app's `prompt("Lem: re-enter your
-  password")` is a dialog over the whole view. Dropping it would make `alert()` show nothing,
+  with M-12's result. M-12 measured it: on **every** engine, Chromium included (its plan to remove
+  cross-origin dialogs is no longer pursued), a shared app's `prompt("Lem: re-enter your
+  password")` is a dialog over the whole view. Chromium and Firefox title it with the app's label
+  ("An embedded page at …", "The page at … says:"); Safari's text is a real-device check. Dropping it would make `alert()` show nothing,
   `confirm()` return false and `prompt()` return null for guests, silently cancelling actions an app
   guards with `confirm()`.
 - **The wire contract:** `workspace_state` version 2, 32 KiB for the workspace messages; **the
@@ -906,20 +994,21 @@ and the bell.
 |---|---|---|---|
 | A hostile app (another user's shared app) | Enter pane mode at a moment it picks and steer typing into another pane | No new message taken from app frames; an unbound key returns the keys and is dropped (§6.4, §6.7; WB-02) | — |
 | A hostile pane | Message, navigate or read another pane; reach `D` through a popup | §8.3: listener checks, origins, sandbox, COOP (WB-01) | §8.3's known leaks |
-| A hostile pane | Move the keys into the user's terminal (`focus()` on a sibling) | The focus gate, if M-4 shows it works (§6.6; WB-03) | Into an app pane: not gated |
-| A hostile pane | Take the keys for itself while the user types elsewhere | The policy if an engine enforces it; the alarm when the pointer is not over it (§6.2, §6.6; WB-18) | Where an engine allows it: keystrokes typed before the user notices |
+| A hostile pane | Move the keys into the user's terminal (`focus()` on a sibling; measured on Chromium and Firefox) | The focus gate, required (§6.6; WB-03) | — |
+| A hostile pane | Move the keys into an app pane, or take them for itself (self-focus without activation on Firefox and WebKit), shown or hidden | The poll's take-back within 20 ms and its visible notice; the alarm (§6.2, §6.6; WB-18, WB-20) | Keystrokes typed within one poll interval |
+| A hostile pane | Pass the drag cover | All three parts of the cover (§5.2; WB-06) | On Chromium, one pen move without a press reached the frame under the header |
 | A hostile owner of a shared terminal | End the share mid-typing so Tab, Enter hand the keys to another pane | Enter and Space ignored 800 ms after an automatic move; the keys line (§6.3; WB-19) | — |
-| A hostile shared app | A dialog over the whole view asking for a password | Lem never asks for credentials in a dialog; M-12 measures where engines already suppress it (§11.1) | Kept by ruling (O-14): where an engine shows it, a dialog over the view; revisited with M-12 |
+| A hostile shared app | A dialog over the whole view asking for a password | Lem never asks for credentials in a dialog; M-12 measures where engines already suppress it (§11.1) | Kept by ruling (O-14): on every engine, a dialog over the view (titled with the app's label on Chromium and Firefox) |
 | A hostile pane | Clickjacking by layout: a click landing in a frame the user did not aim at | The cover; the settle on every rectangle change, remote ones included (§5.2; WB-06) | — |
 | Another device, the inventory, a share's end | Move the keys into a different pane, or switch the workspace | §6.3 (WB-19) | — |
-| A hostile pane | Look like another pane or like Lem's header; full screen over the whole view | Headers, borders, whose mark outside every frame at every size (§8.1; WB-11) | Fake content inside its own rectangle. **In full screen** (kept for shared apps by ruling, O-10): the pane header and the browser's address bar are hidden and the app can draw fake chrome; the browser's own "exit full screen" notice names the site |
+| A hostile pane | Look like another pane or like Lem's header; full screen over the whole view | Headers, borders, whose mark outside every frame at every size (§8.1; WB-11) | Fake content inside its own rectangle. **In full screen** (kept for shared apps by ruling, O-10): the pane header and the browser's address bar are hidden and the app can draw fake chrome. Chrome's full-screen notice names the app's label; **Firefox's names `lem.gg`**, so on Firefox the notice vouches for Lem over the app's fake chrome |
 | A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another pane | Pane mode's hint names the target; unbound keys return; no `h j k l` after a frame's `focus_out` (§6.4; WB-05) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
 | A hostile program | Trigger the chord or pane mode | Only a trusted `keydown` in the frame (WB-04) | — |
 | A hostile program | Claim attention (`blocked`, bells) | Enums, rate-capped, display only, its own pane (§10; WB-14) | The user looks at that pane |
 | A hostile shared app | Take the guest's relay quota and allowance with harvested credentials | Existing weakness (§8.4); away shared apps suspended; a second handle and allowance per guest for shares, on their own track | Until O-11 is built, as today; after it, shares can starve each other |
-| A hostile shared app | Crash every pane's shared frame process | M-11; the user suspends or removes it (§7.6) | Panes down for up to 5 minutes per three crashes |
+| A hostile shared app | Crash the frame process it runs in | Liveness check and reload; no crash loop after a tab crash; the user suspends or removes it (§7.6; WB-21) | Chromium: its own pane. WebKit (Safari if confirmed): the whole dashboard tab until reloaded |
 | A forged document | Open someone else's resource or share | IDs grant nothing; the CP's checks (§4.2, §4.3; WB-08) | — |
-| Many panes | Exhaust permits, credentials, relay, the engine | Caps, hysteresis, pacing (§7; WB-12) | A relayed user has 3-4 live panes |
+| Many panes | Exhaust permits, credentials, relay, the engine | Caps, hysteresis, pacing (§7; WB-12) | A relay-only Chromium user has 3 live panes until the relay fix (§7.7) |
 | A guest | Keep using a pane after Stop sharing | Revocation as today; Access ended (WB-15) | — |
 | The owner | Not knowing who is in a shared resource shown small | Presence and Stop sharing in every header, never truncated (§8.1; WB-15) | — |
 
@@ -932,10 +1021,10 @@ Each `[secure]` test plants the attack and fails with its control removed; every
 |---|---|---|---|
 | WB-01 | `[secure]` **islands:** a hostile shared app, the user's own terminal and own app in one workspace. The app posts every frame type to `top` and to each `top.frames[i]` with `'*'`, assigns each sibling's `location`, reads each sibling's `document`, opens a popup and reads its `opener`, calls `top.focus()` → the terminal receives no byte, the app no `init` or `offer`, no navigation, reads throw, `opener` is null, `D`'s current workspace, layout, zoom, selection and keys unchanged | §8.3 | `runtime-e2e`; `hostile.spec.ts`, three lanes |
 | WB-02 | `[secure]` a **focused** hostile app posts `focus_out`, `status` and `bell`, then within 1 s the keys `l`, `s`, Space, Enter, Tab, Enter, `ls⏎` are typed → no byte at the user's terminal, pane mode never entered, layout, current workspace and zoom unchanged; fails with the kind check removed. A terminal frame's `focus_out`, then Enter back into it and a second `focus_out`, five times in a second → the fifth dropped; in pane mode an unbound key returns the keys to the origin pane and reaches no frame | §6.4, §6.7 | `runtime-e2e`, three lanes; vitest |
-| WB-03 | `[secure]` (if M-4) the user clicks in the terminal, a hostile pane steals the keys, then calls `frames[t].focus()`, the user types → nothing reaches the engine, "Click here to type" shown; after a click in it or pane mode's Enter → bytes arrive | §6.6 | `runtime-e2e`, three lanes |
+| WB-03 | `[secure]` (required: M-4 moved the keys on Chromium and Firefox) the user clicks in the terminal, a hostile pane steals the keys, then calls `frames[t].focus()`, the user types → nothing reaches the engine, "Click here to type" shown; after a click in it or pane mode's Enter → bytes arrive | §6.6 | `runtime-e2e`, three lanes |
 | WB-04 | `[secure]` the chord in a terminal, and in a guest's view-only terminal → no byte to the engine, pane mode; Ctrl+Space still sends NUL; output of any bytes never enters pane mode | §6.4 | `runtime-e2e` |
 | WB-05 | `[secure]` pane mode: letters, digits past the workspaces, Tab → no byte anywhere, the keys back at the origin pane; Enter → the selected pane has the keys. **Entered by a terminal's `focus_out`: `h`, then Enter → the keys back in that terminal, the left pane gets nothing**; fails with the alias rule removed. Entered by the chord in `D`: `h` selects | §6.4 | `runtime-e2e` |
-| WB-06 | `[secure]` a planted counter in a hostile app sees no pointer event during a header or divider drag over it; a click within 300 ms of a drop at the old pointer place reaches no frame; **a remote document adopted on window focus that moves the hostile pane under the pointer, then a click within 300 ms → no frame gets it**; the same after an inventory removal and a suspension; `pointercancel`, Escape and blur restore the frames' pointer | §5.2 | `runtime-e2e`, three lanes |
+| WB-06 | `[secure]` a planted counter in a hostile app sees no pointer event during a header or divider drag over it, failing with any one of capture, the cover or the slots' `pointer-events: none` removed (on Chromium the cover alone and capture alone leak); a click within 300 ms of a drop at the old pointer place reaches no frame; **a remote document adopted on window focus that moves the hostile pane under the pointer, then a click within 300 ms → no frame gets it**; the same after an inventory removal and a suspension; `pointercancel`, Escape and blur restore the frames' pointer | §5.2 | `runtime-e2e`, three lanes |
 | WB-07 | Frames never move: through split, swap, drag, zoom, workspace switch, migration and adoption, every live frame keeps its element, fires no `load`, keeps its `cid`; a `MutationObserver` sees slots only added at a start and removed at a close or suspension | §5.1 | vitest; `runtime-e2e` |
 | WB-08 | CP checks: each rule of §4.3 broken, **cells on a workspace index at or past the number of workspaces (2 workspaces, cells on 5)**, an unknown member, a 9th leaf, a second empty leaf, a parent ahead of its child or in another workspace, a cycle, 9 children, nested same direction, weights off 10000 or under 1000, a terminal twice, a `share_id` twice, a `machine_id` not minted, over 32 KiB → refused; the schema-maximal document of §4.2 → accepted; version 1 still accepted; a forged `share_id` → stored, its connection `not_found` | §4.2, §4.3 | `internal/cp` unit; schema vectors |
 | WB-09 | Property: random sequences of edits, and merges of random edits of one base on two sides, always give a document `Check` accepts (so never the banner), and `normalise` reaches a fixed point in one pass and is idempotent; named cases: **A resizes workspace P while B moves pane X from P to Q and writes first → X in exactly one workspace, no banner**; stored 48 panes plus 3 opened here → 50, one counted; a workspace closed here and changed there → kept; migration golden cases (`single`, `split`, `stack`, empty panes, 0, 1, 20 and 50 tabs, a bad `machine_id`, a repeated terminal); two devices migrating one version-1 revision concurrently end with exactly one migration's document; one terminal opened on two devices before syncing → one pane | §4.4-§4.6 | vitest |
@@ -947,28 +1036,54 @@ Each `[secure]` test plants the attack and fails with its control removed; every
 | WB-15 | `[secure]` the owner's shared pane shows presence and Stop sharing at the minimum size; Stop sharing closes the guest within 5 s, whose pane shows Access ended, holds no connection and is not removed | §8.1, §8.2 | e2e |
 | WB-16 | Accessibility: axe on a workspace of 4 panes; separators by keyboard, applied after the last press; header order follows the screen; moves announced | §5.4 | Playwright |
 | WB-17 | Pop out: the pane becomes a placeholder, its connection closes, the state survives a reload; Show here again starts it; no item on a same-site deployment. `/workspaces?m=…&r=…` makes the workspace holding that pane current and selects it; for a resource in no workspace, and for any crafted value, it creates no pane, opens no connection beyond the current workspace's shown panes and leaves the keys where they were; `/workspace` redirects to `/workspaces` | §3.5, §9 | e2e (after ADR-0014) |
-| WB-18 | The ring follows within 200 ms a click in another frame, a sibling's `focus()` and a frame's self-focus (where M-4 shows they work). A click never pulses; a move to a frame the pointer is not over pulses and the visible keys line names the pane | §6.2 | `runtime-e2e`, three lanes |
+| WB-18 | The ring follows within 200 ms a click in another frame. A click never pulses and never triggers the take-back | §6.2 | `runtime-e2e`, three lanes |
+| WB-20 | `[secure]` the take-back: the user types in a shown pane; a hostile pane (a) calls `focus()` on a hidden sibling (Chromium), (b) focuses itself while hidden (WebKit), (c) focuses itself while shown with the pointer elsewhere (Firefox, WebKit) → within one 20 ms poll the keys are back in the chosen pane (or on the strip if it is gone), the visible keys line names the pane that tried, its ring pulses; fails with the take-back removed | §6.2, §6.6 | `runtime-e2e`, three lanes |
+| WB-21 | A live frame's process killed → "Not responding" within 10 s, a reload as a reconnect, the pane open again; past N-30's cap **Reload** and **Suspend**; an app that withholds `pong` gets only itself reloaded. A load that finds the running mark (no `pagehide`) starts shared app panes suspended with the notice | §7.6 | `runtime-e2e` (Chromium, WebKit) |
 | WB-19 | `[secure]` a remote document that moves the pane with the keys to another workspace, closes it, or closes the current workspace; a share ended; an inventory removal; a suspension → the keys on the strip entry, never in another frame, this device's current workspace unchanged (or its neighbour when closed), the keys line visible. **A guest typing in a shared terminal; the owner stops sharing; Tab then Enter within 300 ms → no frame gets the keys, no pane's header activated**; fails with the 800 ms guard removed | §6.3 | vitest; `runtime-e2e` |
 
 ## 12. Measurements (step 0)
 
-In a harness-only test page in the pattern of `scripts/own-tab-measure.sh` (not part of the merge gate),
-on Chromium, Firefox and WebKit; phones and Safari by hand.
+Run 2026-12-07 with `scripts/panes-measure.sh` (not part of the merge gate) in Playwright's
+Chromium, Firefox and WebKit on 4 CPUs and 8 GiB without a GPU; the full results, method and caveats
+are in `docs/adr/0015-measurements.md`. Playwright's WebKit is not Safari, and Firefox's terminal
+connections did not connect in that single container, so Firefox's M-1, M-6, M-7 (in the terminal)
+and M-11 are unmeasured.
 
-| # | What | Stop rule |
-|---|---|---|
-| M-1 | Per live terminal and app pane, idle and streaming, with 1, 4, 8, 16 and 20 live: **keystroke-to-echo latency in the focused terminal with 0, 1, 4 and 7 others streaming**; the memory of `D`'s process **and of every frame process** of the dashboard tab; which frames share a process; the engine's memory and CPU per idle connection | Visible cap = the largest of 4, 6, 8 keeping echo p95 under 50 ms over a direct path on a mid-range laptop; soft cap = the largest of 8, 12, 16 keeping all the tab's processes under 1.5 GB. Under 4 visible: **stop**, to the owner |
-| M-2 | Peer connections per document and per process before failure | Hard cap at most half the lowest |
-| M-3 | Relay allocations per live pane in `auto` | If a relayed user cannot hold 4 live panes at `user-quota` 16, `user-quota` goes to the owner before step 6 (O-11) |
-| M-4 | Per engine, with and without transient and sticky activation, shown and hidden: a frame's `top.frames[i].focus()`; a frame focusing its own element while the keys are in a sibling; `top.focus()` and `parent.focus()`; whether `D` gets any event on a frame-to-frame move; whether `pointerover`/`pointerleave` on the iframe element fire in `D`; Chromium's `focus-without-user-activation` on `D`'s frames | Sibling focus works anywhere: build the gate. Self-focus works: the residual stands, the alarm ships, the policy where enforced. No pointer events in `D`: the alarm falls back to every move `D` did not cause |
-| M-5 | With the cover, `pointer-events: none` and `touch-action: none`, no pointer event reaches any frame, mouse and touch (iPad), per engine | **Stop**: §5.2 needs it |
-| M-6 | Resize messages to the engine during a divider drag, on release versus live | Informational |
-| M-7 | The chord reaches the terminal frame's `keydown` on Windows, macOS, Linux and ChromeOS, with common input methods on and off, and is not taken by the browser or the system (ChromeOS uses it to switch input methods) | Another default where it collides; if none works anywhere, **Off** by default |
-| M-8 | Only if a GPU renderer is proposed: WebGL contexts per process before one is lost | The renderer work's own rule |
-| M-9 | Battery: a phone with 0 and 8 hidden live terminal panes for 30 minutes, the dashboard tab hidden | Noticeable drain: lower the narrow caps |
-| M-10 | The schema-maximal version-2 document's size | Over 32 KiB: lower name length or the workspace cap |
-| M-11 | A frame allocating until its process dies: which panes die with it, per engine; what `D` shows; how many reconnects each pane spends to recover | Informational; §7.6's reload if `D` does not recover |
-| M-12 | Per engine, whether a cross-origin frame's `alert`, `confirm` and `prompt` show a dialog, with and without `allow-modals` | Revisit O-14's ruling with the result |
+| # | What | Rule | Result |
+|---|---|---|---|
+| M-1 | Echo latency in the focused terminal with 0, 1, 4 and 7 others streaming; memory of every process; which frames share a process | Visible cap = the largest of 4, 6, 8 keeping echo p95 under 50 ms, **measured from the key's `keydown` to the character in the terminal's DOM** (`dom`); by the time it is painted even an idle pane is near 50 ms, since xterm waits a frame to write. Soft cap = the largest of 8, 12, 16 under 1.5 GB. Under 4 visible: stop | **Chromium:** 8 visible holds with up to 4 others streaming (34-38 ms), degrades past that (77-83 ms with 7), CPU-bound. **Playwright's WebKit:** degrades with any other pane streaming (95-255 ms): the rule fires there; Safari is a real-device check. Live 16/20 under 1.5 GB on both. Starting caps in §4.8 |
+| M-2 | Peer connections before failure | Hard cap at most half the lowest | Chromium 500 per process; not binding |
+| M-3 | Relay allocations per live pane | If a relayed user cannot hold 4 panes at `user-quota` 16, to the owner before step 6 | **Fired** on existing evidence: 5 per relay-only Chromium connection, 3 panes (§7.7). `auto` cost owed on the hosted service |
+| M-4 | Focus moves by frames; what `D` sees | Sibling focus works anywhere: build the gate | **Gate required** (Chromium, Firefox); self-focus without activation on Firefox and WebKit; hidden frames can take the keys; the policy bites nowhere; polling at 20 ms and pointer events work (§6.1, §6.2, §6.6) |
+| M-5 | The drag cover | Stop if any pointer event reaches a frame | **Holds** with all three parts, every engine, injected and real mouse, Chromium touch; Chromium leaked one pen move without a press (§5.2) |
+| M-6 | Resize messages during a divider drag | Informational | 99 live versus 2 on release |
+| M-7 | The chord reaches the terminal's `keydown` and costs programs nothing | Another default where it collides | **Ctrl+Shift+Space confirmed**; collides only on ChromeOS with two or more input methods (another default there) |
+| M-8 | WebGL contexts per process | The renderer work's own rule | 16 per process on Chromium and WebKit; no GPU here |
+| M-9 | Phone battery | Noticeable drain: lower the narrow caps | Owed on real phones |
+| M-10 | The largest version-2 document | Over 32 KiB: lower the caps | 23.5 KB at most as the CP writes it back: under 32 KiB, and over today's 16 KiB, so **the 32 KiB body cap is required** |
+| M-11 | A crashed frame process | §7.6's reload if `D` does not recover | **`D` does not recover** (open for 30 s, then failed, no reconnect): liveness check and reload required; Chromium loses one pane, WebKit the whole tab (§7.6) |
+| M-12 | Dialogs and full screen from frames | Revisit O-14 | Dialogs shown on every engine, Chromium included; full screen needs the frame's own click; Firefox's notice names `lem.gg` (§11.1) |
+
+### 12.1 Real-device checks still owed
+
+What Playwright's engines cannot prove about shipping browsers; each runs on today's product with a
+test account and changes nothing on a server (procedures in `docs/adr/0015-measurements.md`):
+
+1. **Cost on a mid-range laptop (M-1):** Chrome, Firefox and Safari, echo p95 with 0, 1, 4 and 7
+   others streaming and the tab's memory; whether Safari puts frames in `D`'s process. Settles the
+   visible cap for Safari.
+2. **Focus (M-4)** in Safari on macOS and iOS, and in Chrome and Firefox with a real mouse: sibling
+   `focus()`, self-focus and `top.focus()` with transient, sticky and no activation; pointer events
+   on the iframe elements.
+3. **Pointer hardware (M-5)** once step 3 exists: touch (iPad Safari, an Android tablet) and pen.
+4. **The chord (M-7)** on ChromeOS, macOS, Windows with an IME, and Linux with fcitx5 or IBus.
+5. **Dialogs and full screen (M-12)** in Safari, and confirming Chrome's and Firefox's texts.
+6. **A crashed frame (M-11)** in Safari and Firefox: what dies, and whether `sessionStorage`
+   survives Safari's crash reload (§7.6).
+7. **Relay (M-3):** allocations per `auto` and relay-only pane per browser on the hosted service.
+8. **Battery (M-9):** an iPhone and a mid-range Android, 0 and 8 hidden live panes for 30 minutes.
+9. **The engine's own cost** per idle connection (M-1's last clause): an e2e lane or a real
+   machine.
 
 ## 13. Build sequence
 
@@ -977,13 +1092,14 @@ an engine release.
 
 | Step | What | After | Independent security review |
 |---|---|---|---|
-| 0 | Measurements M-1 to M-12 | — | — |
-| 1 | **Wire and CP:** `workspace_state` version 2 (flat cells), §4.3's checks, 32 KiB, vectors including the schema-maximal document; the fake CP's machine IDs in the minted form | 0 | Yes, light: a parser and its limits |
-| 2 | **Model, no new controls:** the tree module and `normalise`, migration, the per-workspace merge, the deferred take, the refused-write banner, version-2 sync, the current workspace per device; the `Workspace` class becomes `Workspaces`; slots placed from the tree; today's layouts as trees; shared panes stored; the keys ring, the keys line and §6.3's rules with the 800 ms guard | 1 | **Yes**: frames never moved, the whose mark, where the keys go |
-| 3 | **Tiling:** the workspace strip with create, rename, close and switch (§3.5), the view renamed **Workspaces** at `/workspaces`, Split, the empty pane, Close, dividers, the cover and the settle, Zoom, the narrow switcher, the fit rule, accessibility | 2 | **Yes**: the cover, the settle |
+| 0 | Measurements M-1 to M-12: **done** (`docs/adr/0015-measurements.md`); the real-device checks of §12.1 before the steps that depend on them | — | — |
+| — | **Ahead of this design:** the keys poll and take-back (§6.2) for today's Workspace, as a security fix, on `fix/workspace-focus-guard` | — | Yes |
+| 1 | **Wire and CP:** `workspace_state` version 2 (flat cells), §4.3's checks, the 32 KiB body cap (required, M-10), vectors including the schema-maximal document; the fake CP's machine IDs in the minted form | 0 | Yes, light: a parser and its limits |
+| 2 | **Model, no new controls:** the tree module and `normalise`, migration, the per-workspace merge, the deferred take, the refused-write banner, version-2 sync, the current workspace per device; the `Workspace` class becomes `Workspaces`; slots placed from the tree; today's layouts as trees; shared panes stored; the keys ring, the keys line, the take-back (carried over from the focus guard) and §6.3's rules with the 800 ms guard | 1 | **Yes**: frames never moved, the whose mark, where the keys go |
+| 3 | **Tiling:** the workspace strip with create, rename, close and switch (§3.5), the view renamed **Workspaces** at `/workspaces`, Split, the empty pane, Close, dividers, the cover and the settle, Zoom, the narrow switcher, the fit rule, accessibility; the cover with all three parts (M-5) | 2 | **Yes**: the cover, the settle |
 | 4 | **Drag** of panes and rail items | 3 | **Yes**, with 3's reviewer |
-| 5 | **Keyboard:** the chord in `term.js` (before view mode), `focus_out` from terminal frames only, pane mode, the focus gate if M-4 calls for it, the frame schema and vectors | 2 | **Yes**: new messages, the kind check, input gating |
-| 6 | **Connections:** caps and hysteresis, suspend and resume, idle suspension, the pacing queue, first connects that wait, §7.6's reload if M-11 calls for it | 2 | **Yes**: connection lifecycle, sign-out |
+| 5 | **Keyboard:** the chord in `term.js` (before view mode), `focus_out` from terminal frames only, pane mode, the focus gate (required, M-4), the frame schema and vectors | 2 | **Yes**: new messages, the kind check, input gating |
+| 6 | **Connections:** caps and hysteresis, suspend and resume, idle suspension, the pacing queue, first connects that wait, §7.6's liveness check, reload and crash-loop guard (required, M-11); **only after the relay fix of §7.7 has landed** | 2, the relay fix | **Yes**: connection lifecycle, sign-out |
 | 7 | **Pop out** | 3, ADR-0014 step 5 | With ADR-0014's |
 | 8 | **Status and bell** | 3, the terminal work emitting them | **Yes**: new messages |
 
@@ -1032,7 +1148,7 @@ The owner ruled on every question on 2026-12-08. The IDs are kept, since the tex
 | O-9 | One resource, several panes | **Kept, reworded:** any number of terminals, each in its own pane; only the same terminal cannot show in two panes at once; mirroring is LATER if wanted. The user's own apps may be duplicated, shared apps not in the first build (§3.3) |
 | O-10 | `fullscreen` for shared apps | **Changed from the draft: kept**, since the main sharing case is a media server whose video must go full screen; the residual is recorded (§11.1, §11.2) |
 | O-11 | Relay held by a hostile shared app | **As recommended:** a second relay handle and allowance per guest for everything shared with them, on its own track before app sharing is public; `user-quota` after M-3 (§8.4) |
-| O-12 | Shared-process crash | **Accepted** pending M-11 (§7.6) |
+| O-12 | Shared-process crash | **Accepted** pending M-11 (§7.6). *M-11, 2026-12-07: the residual is one pane on Chromium and the whole dashboard tab on WebKit (Safari pending); `D`'s recovery is now required (§7.6)* |
 | O-13 | Status, notes and files panes | **Wanted, next after tiling**, each with its own short design (§3.6) |
 | O-14 | `allow-modals` for shared apps | **Kept**, revisited with M-12's result (§11.1) |
 
@@ -1042,7 +1158,7 @@ Each gets a dated one-line pointer where it lives.
 
 | Where | Today | Becomes |
 |---|---|---|
-| ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus` (if M-4), later `status` and `bell`, terminal frames only (§6.7) |
+| ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus`, later `status` and `bell`, terminal frames only; `ping` and `pong`, every frame (§6.7) |
 | ADR-0013 §7 (residuals) | — | Records the full-screen and dialog residuals of shared app frames, both kept by ruling (§11.1) |
 | `deploy/coturn/turnserver.conf` sizing comment; ADR-0006 §3.6 | One handle per user, 16 per person | Ruled (O-11): two handles, 32 per person, `total-quota` at least 96, in its own change |
 | ADR-0003 implementation notes §G.3 | A terminal-only chord as a follow-up | Built as §6.4 |
@@ -1108,3 +1224,23 @@ checked against the tree and found correct.
 | `allow-modals` on guest app frames | **Owner ruled: kept** (2026-12-08, O-14), revisited with M-12; the residual recorded in §11.1 and §11.2 |
 | Naming (owner's rulings, revision 4) | "Page" became **workspace** (the user has up to 20; the view is **Workspaces** at `/workspaces`, §3.5) and "block" became **pane**, "block mode" **pane mode**, through prose, copy, the schema (`workspaces`, `panes`, cell `workspace` and `pane`), keys and tests; the wire names `workspace_state` and `/v1/workspace` and the test IDs WB-nn kept; version 1's `panes` field distinguished from version 2's (§4.2, §4.5) |
 | Product change (not from the review) | Panes in the current workspace are never suspended for idleness, even with the dashboard tab in the background; idle suspension applies to away panes only; the hard cap still counts all (§7.2, WB-12, O-6) |
+
+## Appendix B. What the step 0 measurements changed (revision 6)
+
+Each item of the results' "What the measurements contradict in ADR-0015"
+(`docs/adr/0015-measurements.md`), checked against this text. No owner ruling changed.
+
+| # | Finding | Applied |
+|---|---|---|
+| 1 | Processes: Chromium one per terminal frame; Playwright's WebKit one for `D` and every frame | §7.1, §7.6, §8.3, §11.2, O-12's note: a crash takes one pane on Chromium, the whole dashboard tab on WebKit |
+| 2 | `D` does not recover a crashed frame | §7.6: liveness check (`ping`/`pong`), reload and a crash-loop guard, **required** in step 6; WB-21 |
+| 3 | A hidden frame can take the keys | §6.2: the poll (20 ms, as measured) takes the keys back from a frame not shown or not chosen, with a visible notice; built first for today's Workspace on `fix/workspace-focus-guard`; WB-20 |
+| 4 | `focus-without-user-activation` is no control | §6.6: not relied on, not in any `allow` |
+| 5 | Chromium shows cross-origin dialogs too | §11.1, §11.2: the residual covers every engine; O-14's ruling stands |
+| 6 | Firefox's full-screen notice names `lem.gg` | §11.1, §11.2: the residual stated per browser; O-10's ruling stands |
+| 7 | M-1's threshold needs its measure named | §12: `dom` (keydown to the character in the terminal's DOM); results and starting caps in §4.8 |
+| 8 | All three parts of the cover are needed | §5.2: required, none dropped; the Chromium pen leak recorded; WB-06 fails without any one |
+| — | The focus gate | §6.6, §13 step 5, WB-03: required (sibling focus moves the keys on Chromium and Firefox) |
+| — | M-3 fired | §7.1, §7.7: 3 relay-only Chromium panes at `user-quota` 16; the fix on the relay track before step 6; PR #250 for the shared bucket |
+| — | M-10 | §12, §13 step 1: the 32 KiB body cap is required |
+| — | M-7 | §6.4: Ctrl+Shift+Space confirmed; ChromeOS with two or more input methods gets another default |
