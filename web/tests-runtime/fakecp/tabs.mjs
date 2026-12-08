@@ -363,7 +363,11 @@ export function ownTabs(x) {
         let row = null;
         const timer = setTimeout(() => { if (row === null) ws.close(4002, 'no auth'); }, AUTH_MS);
         ws.onclose = () => { clearTimeout(timer); row?.sockets.delete(ws); };
-        ws.onmessage = async (text) => {
+        // In order, one at a time, as the CP reads its socket: a message sent
+        // right after tab.auth waits for the auth's check.
+        let queue = Promise.resolve();
+        ws.onmessage = (text) => { queue = queue.then(() => onText(text)).catch(() => ws.close(4002, 'contract')); };
+        const onText = async (text) => {
             let type;
             try { type = validateText(x.SCHEMA, 'signaling', null, text); } catch { ws.close(4002, 'contract'); return; }
             const msg = parseStrictJSON(text);

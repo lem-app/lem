@@ -37,6 +37,11 @@ try {
   cfg = null;
 }
 
+/** Workspaces on the dashboard (ADR-0015 §9): /workspaces once that route
+ * exists; until then the Workspace route, which the bar's ?m=&r= query
+ * reaches unread. */
+const WORKSPACES_PATH = '/workspace';
+
 /** What the shell cannot run without: a key that cannot be exported, its
  * store, and the lock that orders exchanges (§4.1). No fallback. */
 const able =
@@ -58,7 +63,7 @@ if (cfg === null || !able) {
     <IconDefaults>
       <Refusal
         text={cfg === null ? REFUSED_TEXT.config : REFUSED_TEXT.browser}
-        workspace={cfg === null ? null : `${cfg.cpOrigin}/workspace`}
+        workspace={cfg === null ? null : `${cfg.cpOrigin}${WORKSPACES_PATH}`}
       />
     </IconDefaults>,
   );
@@ -79,7 +84,7 @@ if (cfg === null || !able) {
   });
   view.render(
     <IconDefaults>
-      <TabApp shell={shell} workspace={`${cfg.cpOrigin}/workspace`} />
+      <TabApp shell={shell} workspace={`${cfg.cpOrigin}${WORKSPACES_PATH}`} />
     </IconDefaults>,
   );
   void shell.run();

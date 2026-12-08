@@ -40,6 +40,12 @@ import { decodeHttp, encodeHttp } from '@/api/wire';
 
 export const TAB_API = '/__lem/tab';
 const MAX_BODY = 64 * 1024;
+const LIMITED: Problem = {
+  type: 'about:blank',
+  title: 'Too many requests',
+  status: 429,
+  code: 'rate_limited',
+};
 
 /** What the shell asks of the tab API; tests use a fake. */
 export interface TabApiLike {
@@ -83,6 +89,10 @@ export class TabApi implements TabApiLike {
       try {
         problem = decodeHttp('problem', text);
       } catch {
+        // A 429 is a limit whatever its body says (a contract without the
+        // problem's scope member refuses scope "network"): said as the
+        // browser's own, never as the network's.
+        if (res.status === 429) throw new ProblemError(LIMITED);
         throw new Error(`unexpected ${res.status} from ${path}`);
       }
       if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);

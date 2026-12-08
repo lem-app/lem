@@ -318,6 +318,9 @@ export interface Problem {
   /** Which limit a limit_reached refusal hit (sharing-api.md §8). Absent
    * from a control plane that does not say: the dashboard then infers it. */
   limit?: SharingLimit;
+  /** On rate_limited from a t host's API only: the limit hit is the client's
+   * wider network's, which others there share (ADR-0014 §5.2). */
+  scope?: 'network';
 }
 
 // ---- sharing (ADR-0010; docs/design/sharing-api.md) ----

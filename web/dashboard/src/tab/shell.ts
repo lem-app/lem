@@ -86,13 +86,16 @@ export interface ShellDeps {
 
 export const FAILED_TEXT = {
   network: "Lem couldn't be reached. Check your connection and reload.",
-  limited: 'Too many requests from your network. Wait a minute and reload.',
-  mismatch: "This tab doesn't match what it was opened for. Open it again from the Workspace.",
+  limited: 'This browser is sending Lem too many requests. Wait a minute and reload.',
+  limitedNetwork:
+    'Your network is sending Lem too many requests. Others on it may be using Lem too. Wait a minute and reload.',
+  mismatch: "This tab doesn't match what it was opened for. Open it again from Workspaces.",
 } as const;
 
 /** The words of a failure, never the server's. */
 export function failedText(e: unknown): string {
-  if (e instanceof ProblemError && e.problem.code === 'rate_limited') return FAILED_TEXT.limited;
+  if (e instanceof ProblemError && e.problem.code === 'rate_limited')
+    return e.problem.scope === 'network' ? FAILED_TEXT.limitedNetwork : FAILED_TEXT.limited;
   return FAILED_TEXT.network;
 }
 

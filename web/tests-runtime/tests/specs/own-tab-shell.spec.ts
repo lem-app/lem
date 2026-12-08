@@ -132,7 +132,8 @@ test('TS-01: an owner opens an app in its own tab: one way in, the bar, the fram
   await expect(p.getByTestId('tab-account')).toHaveText('Ada');
   await expect(p).toHaveTitle('app one · alpha');
   const ws = p.getByTestId('tab-workspace');
-  await expect(ws).toHaveAttribute('href', `${D}/workspace`);
+  await expect(ws).toHaveText('Workspaces');
+  await expect(ws).toHaveAttribute('href', `${D}/workspace?m=${RES.a1.machine}&r=${RES.a1.id}`);
   await expect(ws).toHaveAttribute('target', '_blank');
   await expect(ws, `${SECURE} the Workspace link keeps an opener`).toHaveAttribute('rel', 'noopener noreferrer');
   // The frame, as the dashboard frames an app: its sandbox, clipboard-write only.

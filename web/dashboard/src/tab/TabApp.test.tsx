@@ -197,10 +197,13 @@ describe('the bar (§7.1)', () => {
     expect(screen.getByTestId('tab-machine').textContent).toBe("Ann's nas · View only");
   });
 
-  it('[secure] the Workspace link opens the dashboard in a new tab, with no opener', () => {
+  it('[secure] the Workspaces link opens the dashboard in a new tab, with no opener', () => {
     render(<TabApp shell={liveShell(me())} workspace="https://app.lem.test/workspace" />);
     const a = screen.getByTestId('tab-workspace');
-    expect(a.getAttribute('href')).toBe('https://app.lem.test/workspace');
+    expect(a.textContent).toBe('Workspaces');
+    expect(a.getAttribute('href')).toBe(
+      'https://app.lem.test/workspace?m=m_alpha&r=app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+    );
     expect(a.getAttribute('target')).toBe('_blank');
     expect(a.getAttribute('rel')).toBe('noopener noreferrer');
   });

@@ -26,7 +26,8 @@ import { FakeLocks, FakeTabCp } from './fake-cp';
 import { binding, codeHash, newKey, publicJwk, sign, signedString, thumbprint } from './keys';
 import { dashboardTabUrl, land, startOpen } from './open';
 import { TabSession, type Locks } from './session';
-import { TabShell } from './shell';
+import { TabApi } from './api';
+import { FAILED_TEXT, TabShell, failedText } from './shell';
 import { keepPending, MemoryTabStore, PENDING_MS, type PendingOpen } from './store';
 
 const ORIGIN = 'https://tabcdefghijklmnopqrst.u.lem.test';
@@ -145,6 +146,29 @@ describe('an open (§4.2)', () => {
     expect(url).not.toContain(rec?.o ?? '-');
     expect(f.b).toBe(await binding(rec?.o ?? '', rec?.jkt ?? ''));
     expect(() => dashboardTabUrl(CP, 'aabcdefghijklmnopqrst', 'i', 'b', null)).toThrow();
+  });
+
+  it("bounces in the form the dashboard's /tab/<label> takes", async () => {
+    // The dashboard's parser (lib/own-tab.ts, ADR-0014 step 5): i, b and w
+    // only, in that order, no encoding, the fragment at most 160 chars.
+    const ID16 = /^[A-Za-z0-9_-]{21}[AQgw]$/;
+    const B32 = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+    for (const wv of [null, 'AAAAAAAAAAAAAAAAAAAAAw']) {
+      const url = await startOpen(world().store, {
+        cpOrigin: CP,
+        label: cfg.label,
+        path: null,
+        w: wv,
+        now: 1,
+      });
+      const hash = new URL(url).hash.slice(1);
+      expect(hash.length).toBeLessThanOrEqual(160);
+      const parts = hash.split('&').map((p) => p.split('='));
+      expect(parts.map(([k]) => k)).toEqual(wv === null ? ['i', 'b'] : ['i', 'b', 'w']);
+      expect(ID16.test(parts[0]?.[1] ?? '')).toBe(true);
+      expect(B32.test(parts[1]?.[1] ?? '')).toBe(true);
+      if (wv !== null) expect(parts[2]?.[1]).toBe(wv);
+    }
   });
 
   it('exchanges the code under the exclusive lock, then makes the key current', async () => {
@@ -417,5 +441,34 @@ describe('the end of a tab session (§8)', () => {
       /^https:\/\/app\.lem\.test\/tab\/tabcdefghijklmnopqrst#i=[A-Za-z0-9_-]{22}&b=[A-Za-z0-9_-]{43}$/,
     );
     expect([...w.store.pending.values()][0]?.path).toBe('/a?b');
+  });
+});
+
+describe('a limit (§5.2)', () => {
+  const answer = (body: string) => () =>
+    Promise.resolve(new Response(body, { status: 429, headers: { 'Retry-After': '30' } }));
+  const limited = {
+    type: 'about:blank',
+    title: 'Too many requests',
+    status: 429,
+    code: 'rate_limited',
+  } as const;
+
+  it("says whose limit it was: this browser's, or the network's", async () => {
+    const own = await new TabApi(answer(JSON.stringify(limited))).nonce().catch((e: unknown) => e);
+    expect(own).toBeInstanceOf(ProblemError);
+    expect(failedText(own)).toBe(FAILED_TEXT.limited);
+    expect(failedText(new ProblemError({ ...limited, scope: 'network' }))).toBe(FAILED_TEXT.limitedNetwork);
+  });
+
+  it('takes a 429 whose body this contract does not know as a limit, never the network', async () => {
+    const e = await new TabApi(answer('{"code":"rate_limited","scope":"network","x":1}'))
+      .nonce()
+      .catch((x: unknown) => x);
+    expect(failedText(e)).toBe(FAILED_TEXT.limited);
+    const other = await new TabApi(() => Promise.resolve(new Response('nope', { status: 500 })))
+      .nonce()
+      .catch((x: unknown) => x);
+    expect(failedText(other)).toBe(FAILED_TEXT.network);
   });
 });

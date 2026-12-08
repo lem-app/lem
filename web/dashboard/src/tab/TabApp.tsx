@@ -52,7 +52,7 @@ export const TAB_COPY_WORDS: CopyWords = {
 
 export const REFUSED_TEXT = {
   browser:
-    "This browser can't open Lem in its own tab. Use the Workspace, or a current Chrome, Edge, Firefox or Safari.",
+    "This browser can't open Lem in its own tab. Use Workspaces, or a current Chrome, Edge, Firefox or Safari.",
   config: "This address isn't set up for Lem.",
 } as const;
 
@@ -121,11 +121,18 @@ export function Refusal({ text, workspace }: { text: string; workspace: string |
   );
 }
 
+/** The bar's way back (ADR-0015 §9): Workspaces, showing this resource's
+ * pane. Only shows: the dashboard opens nothing from it. */
+export function workspacesHref(base: string, me: Pick<TabMeResponse, 'machine_id' | 'resource'>): string {
+  const q = new URLSearchParams({ m: me.machine_id, r: me.resource });
+  return `${base}?${q.toString()}`;
+}
+
 function WorkspaceLink({ href, className }: { href: string; className?: string }) {
   return (
     <Button asChild size="xs" variant="ghost" className={className}>
       <a href={href} target="_blank" rel="noopener noreferrer" data-testid="tab-workspace">
-        Workspace
+        Workspaces
         <ArrowSquareOutIcon aria-hidden="true" />
       </a>
     </Button>
@@ -332,7 +339,7 @@ function Bar({
         <span className="max-w-32 truncate" data-testid="tab-account">
           {accountName(me)}
         </span>
-        <WorkspaceLink href={workspace} />
+        <WorkspaceLink href={workspacesHref(workspace, me)} />
       </span>
     </header>
   );
