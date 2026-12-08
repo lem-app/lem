@@ -59,7 +59,10 @@ const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protoc
 
 const CP = 'https://app.lem.test';
 const D_HOST = 'app.lem.test';
-const SUFFIX = 'u.lem.test';
+// The label hosts' suffix: same-site with the dashboard here by default;
+// ADR-0015's measurements (scripts/panes-measure.sh) serve them on another
+// site, as lemhost.app is to app.lem.gg.
+const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 const TURN = process.env.TURN_URL ?? 'turn:172.30.232.20:3478?transport=udp';
 const HOST_API = process.env.HOST_API ?? 'http://fakehost:8091';
 
@@ -708,6 +711,21 @@ async function testApi(req, res, url) {
     }
     if (url.pathname === '/__rt/workspaces') {
         return send(res, 200, JSON.stringify(Object.fromEntries(workspaces)), { 'Content-Type': 'application/json' });
+    }
+    if (url.pathname === '/__rt/terminals' && req.method === 'POST') {
+        // More terminals on a machine (ADR-0015's measurements): labels
+        // p01, p02, ... after the ones it has; their IDs back.
+        const body = JSON.parse(await readBody(req));
+        const m = MACHINES[body.machine];
+        if (!m || !Number.isInteger(body.count) || body.count < 1 || body.count > 40) return send(res, 400, 'bad request');
+        const made = [];
+        for (let i = 0; i < body.count; i++) {
+            const label = `p${String(m.resources.filter((r) => r.label.startsWith('p')).length + 1).padStart(2, '0')}`;
+            const id = `trm_${ulid()}`;
+            m.resources.push(term(id, label));
+            made.push({ machine: body.machine, id, label });
+        }
+        return send(res, 200, JSON.stringify(made), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/sessions') {
         return send(res, 200, JSON.stringify([...sessions.values()].map((s) => ({ user: s.user, sid: s.sid, revoked: s.revoked }))), { 'Content-Type': 'application/json' });

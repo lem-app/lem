@@ -6,3 +6,6 @@ measure-out/
 measure-out.old-*/
 tests/node_modules/
 tests/results/
+# scripts/panes-measure.sh's output.
+panes-out/
+panes-out.old-*/

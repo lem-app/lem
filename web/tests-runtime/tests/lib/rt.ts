@@ -20,7 +20,9 @@
 import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
-export const SUFFIX = 'u.lem.test';
+// The fake CP's label suffix (RT_LABEL_SUFFIX there too): another site
+// than the dashboard's only in ADR-0015's measurements.
+export const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 export const HOST_API = process.env.HOST_API ?? 'http://172.30.232.20:8091';
 export const SECURE = '[secure]';
 
