@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1334,6 +1335,16 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 // Workspace's guest view knows it.
 func TestTabOwnerSharesAndMark(t *testing.T) {
 	w := tabWorld(t)
+	// On the same resource: a share Alice ended and an invitation nobody
+	// has accepted. Neither is listed.
+	ended := w.give(w.bob, trm, "terminal.typist")
+	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+ended.ID+"/revoke", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", r.Status, r.Body)
+	}
+	if grants, _ := revocations(w.ctl, 300*time.Millisecond); !slices.Contains(grants, ended.ID) {
+		t.Fatalf("revoked grants %v", grants)
+	}
+	pending, _ := w.invite(trm, "terminal.viewer", "")
 	s1 := w.give(w.bob, trm, "terminal.viewer")
 	s2 := w.give(w.bob, trm2, "terminal.typist")
 	w.attached = []wire.Attachment{{Resource: trm, Sub: w.bobID, Mode: "view"}, {Resource: trm, Sub: w.aliceID, Mode: "control"}}
@@ -1348,7 +1359,8 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 	owner := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	pr := cptest.Body[wire.PresenceResponse](t, owner.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
 	if len(pr.Shares) != 1 {
-		t.Fatalf("SECURE: OT-24: the owner's tab's shares %+v (want %s only)", pr.Shares, s1.ID)
+		t.Fatalf("SECURE: OT-24: the owner's tab's shares %+v (want %s only; ended %s, pending %s)", pr.Shares, s1.ID,
+			ended.ID, pending.ID)
 	}
 	if x := pr.Shares[0]; x.ID != s1.ID || x.GranteeID != w.bobID || x.GranteeName != shown.GranteeName ||
 		x.GranteeName == "" || x.Role != "terminal.viewer" || x.State != "active" {
@@ -1391,6 +1403,67 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 	op := cptest.Body[wire.PresenceResponse](t, other.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
 	if len(op.Shares) != 1 || op.Shares[0].ID != s2.ID || op.Shares[0].Role != "terminal.typist" {
 		t.Fatalf("SECURE: OT-24: another resource's tab's shares %+v", op.Shares)
+	}
+}
+
+// More active shares on one resource than presence.response's shares can
+// hold (an owner's override, or a self-hosted deployment without a
+// people-per-resource limit): the owner's presence still answers, with
+// the first TabSharesMax by share ID, so that a poll never fails.
+func TestTabOwnerSharesCapped(t *testing.T) {
+	w := tabWorld(t)
+	s1 := w.give(w.bob, trm, "terminal.viewer")
+	// TabSharesMax more, after s1's by ID: ULIDs of now start 01[A-Y].
+	w.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state,
+		lifetime, grantee_user_id, created_at, invite_expires_at, accepted_at, granted_at, not_after)
+		SELECT printf('shr_01ZZZZZZZZZZZZZZZZZZZZ%04d', i), owner_user_id, tenant_id, machine_id, resource_id,
+		resource_kind, role, state, lifetime, grantee_user_id, created_at, invite_expires_at, accepted_at, granted_at,
+		not_after FROM n, shares WHERE id = ?`, live.TabSharesMax, s1.ID)
+	ids := []string{s1.ID}
+	for i := 1; i <= live.TabSharesMax; i++ {
+		ids = append(ids, fmt.Sprintf("shr_01ZZZZZZZZZZZZZZZZZZZZ%04d", i))
+	}
+	owner := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	for range 2 { // the same list every poll
+		r := owner.do(http.MethodGet, "/__lem/tab/presence", nil, nil)
+		if r.Status != http.StatusOK {
+			t.Fatalf("the owner's presence with %d active shares: %d %s", len(ids), r.Status, r.Body)
+		}
+		pr := cptest.Body[wire.PresenceResponse](t, r, "presence.response")
+		if len(pr.Shares) != live.TabSharesMax {
+			t.Fatalf("listed %d of %d", len(pr.Shares), len(ids))
+		}
+		for i, x := range pr.Shares {
+			if x.ID != ids[i] {
+				t.Fatalf("share %d is %s, want %s (the first %d by ID)", i, x.ID, ids[i], live.TabSharesMax)
+			}
+		}
+	}
+}
+
+// With sharing off for the deployment, revoke answers not_found, so the
+// owner's tab gets no shares to offer Stop sharing on, even while shares
+// made before sharing was switched off are still active in the store.
+func TestTabOwnerSharesNeedSharing(t *testing.T) {
+	h := cptest.New(t, cptest.WithFastTiming, withOwnTabs)
+	w := &sworld{t: t, h: h, alice: h.NewBrowser(), bob: h.NewBrowser()}
+	w.alice.Login("idp", cptest.Alice.Subject)
+	w.bob.Login("idp", cptest.Bob.Subject)
+	_, _, w.aliceID = w.alice.Me()
+	_, _, w.bobID = w.bob.Me()
+	w.m = cptest.EnrollMachine(t, w.alice, h.NewEngine("192.0.2.10"))
+	w.ctl = w.m.Connect(t, h)
+	w.snap()
+	now := time.Now().Unix()
+	w.exec(`INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state,
+		lifetime, grantee_user_id, created_at, invite_expires_at, accepted_at, granted_at, not_after)
+		SELECT 'shr_01ZZZZZZZZZZZZZZZZZZZZ0001', ?, tenant_id, id, ?, 'terminal', 'terminal.viewer', 'active', 3600, ?,
+		?, ?, ?, ?, ? FROM machines WHERE id = ?`, w.aliceID, trm, w.bobID, now, now, now, now, now+3600, w.m.ID)
+	owner := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	r := owner.do(http.MethodGet, "/__lem/tab/presence", nil, nil)
+	if r.Status != http.StatusOK || strings.Contains(string(r.Body), `"shares"`) {
+		t.Fatalf("the owner's presence with sharing off: %d %s", r.Status, r.Body)
 	}
 }
 

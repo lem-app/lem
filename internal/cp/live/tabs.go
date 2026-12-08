@@ -1224,7 +1224,9 @@ func (h *Hub) tabPresence(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	if st.ShareID == "" {
+	// The owner's shares, while sharing is on: with it off, revoke answers
+	// not_found, so the list would offer Stop sharing that cannot work.
+	if st.ShareID == "" && h.sharing() {
 		if out.Shares, err = h.tabShares(r.Context(), st); err != nil {
 			httpx.Internal(w, r, err)
 			return
@@ -1232,6 +1234,12 @@ func (h *Hub) tabPresence(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
 }
+
+// TabSharesMax is presence.response's shares max_items. Past it the first
+// TabSharesMax by share ID (creation order) are listed, so that an owner
+// with more on one resource still gets presence rather than a reply that
+// fails its own schema.
+const TabSharesMax = 500
 
 // tabShares is the owner's tab's list of the active shares of its one
 // resource, as the Workspace's owner view filters the sharing list:
@@ -1247,6 +1255,9 @@ func (h *Hub) tabShares(ctx context.Context, st store.TabState) ([]wire.TabShare
 		if s.ResourceID != st.ResourceID || s.OwnerUserID != st.UserID || s.State != store.ShareActive ||
 			s.GranteeUserID == "" {
 			continue
+		}
+		if len(out) == TabSharesMax {
+			break
 		}
 		x := wire.TabShare{ID: s.ID, GranteeID: s.GranteeUserID, Role: string(s.Role), State: string(s.State)}
 		x.GranteeName, _, _, _ = vs.person(s.GranteeUserID)
