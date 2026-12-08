@@ -134,6 +134,35 @@ function LimitsSection({ d }: { d: UserDetail }) {
   );
 }
 
+/** One relay pool's latest month against its allowance (-1 unlimited). */
+function RelayPoolLine({ name, used, limit }: { name: string; used: number; limit: number }) {
+  if (limit < 0)
+    return (
+      <p className="flex justify-between text-sm">
+        <span>{name}</span>
+        <span className="font-mono tabular-nums">{bytes(used)} of unlimited</span>
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      <div className="flex justify-between">
+        <span>{name}</span>
+        <span className="font-mono tabular-nums">
+          {bytes(used)} of {bytes(limit)} · {percent(limit > 0 ? used / limit : 1)}
+        </span>
+      </div>
+      <Progress
+        aria-label={`Relay used: ${name.toLowerCase()}`}
+        value={used}
+        max={limit}
+        tone={used >= limit ? 'warning' : 'default'}
+      />
+    </div>
+  );
+}
+
+/** The user's relay: two pools, their own machines and what is shared with
+ * them, each with its allowance (ADR-0015 §8.4). */
 function RelaySection({ d }: { d: UserDetail }) {
   const r = d.relay;
   const latest = r.months[r.months.length - 1];
@@ -143,31 +172,17 @@ function RelaySection({ d }: { d: UserDetail }) {
       description={
         !r.enabled
           ? 'No relay allowance configured'
-          : r.allowance_bytes < 0
-            ? 'Unlimited relay'
-            : `Allowance ${allowance(r.allowance_bytes)} a month`
+          : `Allowances a month: ${allowance(r.allowance_bytes)} own machines, ${allowance(r.shared_allowance_bytes)} shared with them`
       }
     >
-      {latest !== undefined && r.enabled && r.allowance_bytes < 0 && (
-        <p className="mb-4 flex justify-between text-sm">
-          <span>{monthLabel(latest.month)}</span>
-          <span className="font-mono tabular-nums">{bytes(latest.bytes)} of unlimited</span>
-        </p>
-      )}
-      {latest !== undefined && r.enabled && r.allowance_bytes > 0 && (
-        <div className="mb-4 flex flex-col gap-1.5 text-sm">
-          <div className="flex justify-between">
-            <span>{monthLabel(latest.month)}</span>
-            <span className="font-mono tabular-nums">
-              {bytes(latest.bytes)} of {bytes(r.allowance_bytes)} ·{' '}
-              {percent(latest.bytes / r.allowance_bytes)}
-            </span>
-          </div>
-          <Progress
-            aria-label="Relay used this month"
-            value={latest.bytes}
-            max={r.allowance_bytes}
-            tone={latest.bytes >= r.allowance_bytes ? 'warning' : 'default'}
+      {latest !== undefined && r.enabled && (
+        <div className="mb-4 flex flex-col gap-3">
+          <p className="text-sm text-muted-foreground">{monthLabel(latest.month)}</p>
+          <RelayPoolLine name="Own machines" used={latest.bytes} limit={r.allowance_bytes} />
+          <RelayPoolLine
+            name="Shared with them"
+            used={latest.shared_bytes}
+            limit={r.shared_allowance_bytes}
           />
         </div>
       )}
@@ -175,8 +190,8 @@ function RelaySection({ d }: { d: UserDetail }) {
         <p className="text-sm text-muted-foreground">No relayed bytes recorded.</p>
       ) : (
         <AdminBars
-          title="Relayed bytes per month"
-          bars={r.months.map((m) => ({ label: monthLabel(m.month, true), value: m.bytes }))}
+          title="Relayed bytes per month, both pools"
+          bars={r.months.map((m) => ({ label: monthLabel(m.month, true), value: m.bytes + m.shared_bytes }))}
           format={bytes}
           tooltip={(b) => `${b.label} · ${bytes(b.value)}`}
         />

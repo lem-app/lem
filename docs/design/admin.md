@@ -249,8 +249,10 @@ Month selector (the months that have usage, newest first). Meter: state (`Report
 closed`, `Alert`, `Off`), why, and the last report ("4 s ago"); its report streams (one per coturn
 process: boot id prefix, last sequence, last seen). Month to date, projection to the end of the
 month (linear: month to date ÷ elapsed fraction; labelled "projected" and absent in a month's first
-day), and the budget when configured. A 12-month bar chart of totals. The table: users by bytes
-this month (id and email), with their own allowance (the plan's, or the operator's override, marked "custom";
+day), and the budget when configured, with the month split into users' own machines and what is
+shared with them (ADR-0015 §8.4). A 12-month bar chart of totals. The table: a row per user and
+relay pool (own machines, shared with them) by bytes this month (id and email), with the pool's
+allowance (the plan's, or the operator's override, marked "custom";
 "unlimited" has no share) and their share of it (a small bar and the percentage), `Over` /
 `Near` badges at 100% / 80%. Live: connections now and how many asked for relay only (the control
 plane cannot tell whether an `auto` connection fell back to the relay; it says so).
@@ -355,7 +357,7 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 | `service` | `service` (origin, version, commit, started, sign-up mode): the shell's banner on every page; no account data, not audited |
 | `overview?window=24h\|7d\|30d` | `attention[]` (`level`, `code`, `count`, `link`), `users`, `machines`, `live`, `relay`, `enrollments`, `signups`, `daily[]` (30 days of `new_users`, `sign_ins`, `machines_enrolled`), `service` |
 | `users?q=&email=&status=&sort=created\|last_seen\|relay\|email&order=&offset=&limit=` (`email`: a part of an address, at most 320 bytes) | `items[]` (`id`, `email`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
-| `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (12 months), `workspace`, `events[]` (50) |
+| `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (`allowance_bytes`, `shared_allowance_bytes`, 12 months of `bytes` and `shared_bytes`), `workspace`, `events[]` (50) |
 | `machines?q=&owner=&search=&status=&online=&version=&sort=enrolled\|last_seen\|version\|name\|owner&order=&offset=&limit=` (`search`: a part of the name or of the owner's email, at most 320 bytes, spaces allowed) | `items[]` (`id`, `name`, `owner_user_id`, `owner_email`, `status`, `online`, `engine_version`, `behind`, `key_version`, `enrolled_ms`, `last_seen_ms`, `revoked_ms`), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
 | `machines/{id}` | `machine` (with `name`, `owner_email`, `fingerprint`), `keys[]`, `enrollment`, `inventory` (counts only), `live`, `events[]` (50) |
 | `enrollments?status=&id=&offset=&limit=` | `items[]` (with `approver_email`, `machine_name`, `replaces_machine_name`; no hostname, no address, no code), `total`, `retention_s` |
@@ -363,7 +365,7 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 | `signups/entries/{id}/email` | `email` (one entry; audited) |
 | `reports?offset=&limit=` | `items[]` (`id`, `created_ms`, `reason`, `reporter_user_id`, `reporter_email`, `subject_user_id`, `subject_email`, `subject_grant_id`, `text_bytes`; no text), `total`, `reasons[]` |
 | `reports/{id}/text` | `text` (one report's words, made printable; audited) |
-| `relay?month=YYYY-MM` | `enabled`, `allowance_bytes`, `budget_bytes`, `month`, `months[]`, `month_bytes`, `projected_bytes`, `totals[]` (12 months), `users[]` (top 100, each with its `user_email`, its own `allowance_bytes`, -1 unlimited, and `overridden`), `meter`, `live` |
+| `relay?month=YYYY-MM` | `enabled`, `allowance_bytes`, `shared_allowance_bytes`, `budget_bytes`, `month`, `months[]`, `month_bytes` (both pools), `month_shared_bytes`, `projected_bytes`, `totals[]` (12 months), `users[]` (top 100 rows, one per user and `pool`, `own` or `shared`, each with its `user_email`, the pool's `allowance_bytes`, -1 unlimited, and `overridden`), `meter`, `live` |
 | `audit?group=&type=&user=&machine=&enrollment=&since_ms=&until_ms=&before=&limit=` | `items[]` (with `actor_email`, `machine_name`; address as network; no `alias`, `previous_alias`), `next_before`, `types[]`, `groups[]` |
 | `system` | `version`, `commit`, `started_ms`, `latest_engine_version`, `config` (not secret), `redacted[]`, `database`, `signing_keys[]`, `live` |
 

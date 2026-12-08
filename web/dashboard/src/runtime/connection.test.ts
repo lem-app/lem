@@ -1298,6 +1298,23 @@ describe('ResourceConnection: the relay allowance (12)', () => {
       detail: RELAY_NOTE.exhausted,
     });
   });
+
+  it('a guest connection names the pool used up: what is shared with you (ADR-0015 §8.4)', async () => {
+    const s = await connected(base, { note: 'exhausted', guest: SHARE, mode: 'control' });
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', detail: RELAY_NOTE.sharedExhausted });
+    expect(RELAY_NOTE.sharedExhausted).not.toBe(RELAY_NOTE.exhausted);
+    s.refuseCreate.push(
+      new ProblemError({
+        type: 'about:blank',
+        title: 'Relay allowance used up',
+        status: 403,
+        code: 'relay_exhausted',
+      }),
+    );
+    void s.conn.reconnect('relay');
+    await flush();
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: RELAY_NOTE.sharedExhausted });
+  });
 });
 
 describe('ResourceConnection: signaling lost (D-1)', () => {

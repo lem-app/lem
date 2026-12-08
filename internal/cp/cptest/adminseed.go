@@ -122,8 +122,8 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		}
 		exec(`INSERT INTO audit_events (at, type, actor_user_id, tenant_id) VALUES (?, 'user.created', ?, ?)`, created, u, tn)
 		exec(`INSERT INTO relay_handles (handle, user_id) VALUES (?, ?)`, text(fmt.Sprintf("seedhandle%06d", i)), u)
-		exec(`INSERT INTO relay_usage (user_id, month, bytes) VALUES (?, ?, ?)`, u, s.Month, int64(i+1)*3_000_000_000)
-		exec(`INSERT INTO relay_usage (user_id, month, bytes) VALUES (?, ?, ?)`, u, now.UTC().AddDate(0, -1, 0).Format("2006-01"), int64(i+1)*1_000_000_000)
+		exec(`INSERT INTO relay_usage (user_id, pool, month, bytes) VALUES (?, 'own', ?, ?)`, u, s.Month, int64(i+1)*3_000_000_000)
+		exec(`INSERT INTO relay_usage (user_id, pool, month, bytes) VALUES (?, 'own', ?, ?)`, u, now.UTC().AddDate(0, -1, 0).Format("2006-01"), int64(i+1)*1_000_000_000)
 		entry := fmt.Sprintf("al_01SEEDENTRY%014d", i)
 		s.Entries = append(s.Entries, entry)
 		entryEmail := email

@@ -96,6 +96,7 @@ func TestFreePlanIsTheTable(t *testing.T) {
 		CustomHostnames:          1,
 		APIAccess:                false,
 		RelayBytes:               7_000_000_000,
+		SharedRelayBytes:         7_000_000_000,
 	}
 	if got := entitlements.FreePlan(7_000_000_000); got != want {
 		t.Fatalf("free plan\n got %+v\nwant %+v", got, want)

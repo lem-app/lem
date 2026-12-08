@@ -116,6 +116,7 @@ func TestPlansRefused(t *testing.T) {
 		"unknown key":  {with("teleports", "1"), "teleports"},
 		"missing key":  {with("shares", ""), "shares is missing"},
 		"relay":        {with("relay", "7GB"), "turn.allowance"},
+		"relay_shared": {with("relay_shared", "7GB"), "turn.shared_allowance"},
 		"bad count":    {with("shares", "-1"), "shares"},
 		"bad days":     {with("publication_days", "91"), "publication_days"},
 		"days as 30d":  {with("publication_days", "30d"), "publication_days"},

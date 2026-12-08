@@ -72,7 +72,7 @@ func TestMigration13OnVersion12(t *testing.T) {
 	if err != nil || u.Status != "disabled" || u.Email != "x@example.test" || u.Subject != "sub-u_2" {
 		t.Fatalf("u_2 after migration 13: %+v %v", u, err)
 	}
-	if n, err := db.RelayUsage(ctx, "u_1", "2026-12"); err != nil || n != 123 {
+	if n, err := db.RelayUsage(ctx, "u_1", "own", "2026-12"); err != nil || n != 123 {
 		t.Fatalf("relay usage after migration 13: %d %v", n, err)
 	}
 	if seen, err := db.NoticesSeen(ctx, "u_1"); err != nil || seen != 7 {

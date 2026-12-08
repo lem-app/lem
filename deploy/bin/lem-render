@@ -95,8 +95,14 @@ $one"; fi
     owned=""
     [ "$LEM_ORIGIN_SUFFIX_OWNED" != yes ] || owned='
   "origin_suffix_owned": true,'
+    # The allowance for what is shared with users (ADR-0015 §8.4): its own
+    # line when set; unset, the CP uses the allowance, and nothing renders
+    # (byte for byte as before).
+    shared_allowance=""
+    [ -z "$LEM_TURN_SHARED_ALLOWANCE" ] || shared_allowance=",
+    \"shared_allowance\": \"$LEM_TURN_SHARED_ALLOWANCE\""
     LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing" LEM_ABUSE_JSON="$abuse" \
-      LEM_OWNED_JSON="$owned" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
+      LEM_OWNED_JSON="$owned" LEM_TURN_SHARED_JSON="$shared_allowance" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)
     [ "$LEM_ROLE" = cp ] || lem_die "iam-policy is the CP instance's key (LEM_ROLE=cp)"

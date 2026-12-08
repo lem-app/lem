@@ -42,7 +42,7 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_OIDC_SLUG`, `LEM_OIDC_ISSUER`, `LEM_OIDC_CLIENT_ID`, `LEM_OIDC_DISPLAY_NAME`, `LEM_OIDC_EMAIL_TRUSTED` | for `oidc`: the issuer URL exactly as its `iss`; trusted only if its `email_verified` is the provider's own check (never a single-tenant Entra issuer) |
 | `LEM_ACME_DNS` | your DNS provider's lego code (`cloudflare`, `hetzner`, `ovh`, ...); `route53` with `LEM_AWS_HOSTED_ZONE_ID` if you use Route 53 |
 | `LEM_TURN_PUBLIC_IP`, `LEM_TURN_PRIVATE_IP` | the relay's addresses, unless the host has AWS-style instance metadata (the same address twice when there is no NAT) |
-| `LEM_TURN_TOTAL_QUOTA` | 16 × the users you expect relaying at once (48-840) |
+| `LEM_TURN_TOTAL_QUOTA` | 16 × the relay handles you expect active at once, at least 96 (a person has two handles, their own machines' and what is shared with them, so up to 32 allocations; ADR-0015 §8.4: below 96 coturn starts with a warning, below 48 it is refused) and at most 840 |
 | `LEM_TURN_DENIED_PEERS` | your own networks that the template's private ranges do not already cover |
 | `LEM_PRIVATE_DROP` | your provider's private network, whose traffic between your hosts its firewall does not filter, or empty. **Never** your LAN, your router's range or Tailscale's 100.64.0.0/10: the host drops new connections from these ranges on its external interface, so LAN clients, NAT loopback through the router and Tailscale peers would lose the dashboard |
 | `LEM_BYTE_STOP_GB` | your relay's monthly transfer allowance, or a cost you accept; the self-check stops coturn there |
@@ -52,6 +52,7 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_PLANS` | no default: `free` for the hosted service's sharing and publishing limits, `unlimited` for none, or empty for no `plans` block (below) |
 | `LEM_ABUSE_CONTACT` | your abuse mailbox, an email address that every refused abuse report names, or empty |
 | `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
+| `LEM_TURN_SHARED_ALLOWANCE` | each user's relayed bytes per month to what others shared with them, metered apart from their own machines' (ADR-0015 §8.4); empty for the same as `LEM_TURN_ALLOWANCE`. CP only, and only with `LEM_TURN_ALLOWANCE` set. To cut one user's relay, set both `relay=` and `relay_shared=` for them (`lem-admin entitle`) |
 
 Sharing and publishing limits are `LEM_PLANS`, which has no default. `free` gives every user the
 hosted service's free plan (ADR-0011 §10.1) through `control.json`'s `plans` block; the hosted

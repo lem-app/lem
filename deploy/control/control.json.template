@@ -18,7 +18,7 @@
     ],
     "secret_file": "/run/secrets/turn-secret",
     "ttl": "1m",
-    "allowance": "@LEM_TURN_ALLOWANCE@"
+    "allowance": "@LEM_TURN_ALLOWANCE@"@LEM_TURN_SHARED_JSON@
   },
   "issuers": [
 @LEM_ISSUERS@

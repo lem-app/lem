@@ -576,6 +576,38 @@ CREATE TABLE tab_session_keys (
 ) STRICT;
 CREATE INDEX tab_session_keys_tab ON tab_session_keys (tab_session_id);
 `},
+	{18, "relay: an own and a shared pool per user", `
+-- ADR-0015 §8.4 (O-11): each user relays from two pools, own (connections
+-- to the user's own machines) and shared (every connection through a
+-- share), each with its own TURN handle and its own monthly allowance, so
+-- a hostile shared app spends the shared pool only. Every handle recorded
+-- before this step is an own handle (the only kind minted until now), and
+-- every byte counted before it was counted to the own pool: the DEFAULT
+-- and the copy say so, and the own pool's usage this month is unchanged.
+-- relay_usage is rebuilt with the pool in its key (nothing references it;
+-- its rows are copied whole, so none can fail a check they passed).
+ALTER TABLE relay_handles ADD COLUMN pool TEXT NOT NULL DEFAULT 'own' CHECK (pool IN ('own', 'shared'));
+CREATE TABLE relay_usage_pooled (
+	user_id TEXT NOT NULL REFERENCES users (id),
+	pool    TEXT NOT NULL CHECK (pool IN ('own', 'shared')),
+	month   TEXT NOT NULL CHECK (length(month) = 7),
+	bytes   INTEGER NOT NULL CHECK (bytes >= 0),
+	PRIMARY KEY (user_id, pool, month)
+) STRICT;
+INSERT INTO relay_usage_pooled (user_id, pool, month, bytes) SELECT user_id, 'own', month, bytes FROM relay_usage;
+DROP TABLE relay_usage;
+ALTER TABLE relay_usage_pooled RENAME TO relay_usage;
+-- An operator's relay override, set when a user had one pool, applies to
+-- the new shared pool too (relay_shared, the shared pool's key): a user cut
+-- to relay=0 must not relay through shares at the plan's allowance, and a
+-- user given more keeps it there as well. Same value and time, the note
+-- saying where it came from. A relay_shared row already there (an admin
+-- command that knew the key may have set one) is the operator's and is
+-- kept: OR IGNORE, so it never makes the step, and the start, fail.
+INSERT OR IGNORE INTO entitlement_overrides (user_id, key, value, set_at, note)
+	SELECT user_id, 'relay_shared', value, set_at, 'migration 18, from relay: ' || note
+	FROM entitlement_overrides WHERE key = 'relay';
+`},
 }
 
 func checksum(m migration) []byte {

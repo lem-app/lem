@@ -41,7 +41,12 @@ var usernameRe = regexp.MustCompile(`^(\d+):([a-z2-7]{16})$`)
 
 func mint(t *testing.T, m *turn.Minter, user, machine string) (expiry int64, handle string) {
 	t.Helper()
-	ice, err := m.ICEServers(user, machine)
+	return mintIn(t, m, user, machine, turn.Own)
+}
+
+func mintIn(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) (expiry int64, handle string) {
+	t.Helper()
+	ice, err := m.ICEServers(user, machine, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +146,105 @@ func TestHandleHidesTheUserID(t *testing.T) {
 // Without a secret no TURN entry is minted, so no handle leaves the CP.
 func TestNoSecretNoHandle(t *testing.T) {
 	m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478"}, TTL: time.Minute}, nil)
-	ice, err := m.ICEServers(alice, "m")
-	if err != nil {
-		t.Fatal(err)
+	for _, pool := range turn.Pools {
+		ice, err := m.ICEServers(alice, "m", pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range ice {
+			if s.Username != "" || s.Credential != "" {
+				t.Fatalf("minted without a secret: %+v", s)
+			}
+		}
 	}
-	for _, s := range ice {
-		if s.Username != "" || s.Credential != "" {
-			t.Fatalf("minted without a secret: %+v", s)
+}
+
+// SECURE (ADR-0015 §8.4, O-11): the credentials of a connection through a
+// share carry the user's second handle, so coturn's user-quota counts them
+// apart from the user's own connections: a hostile shared app that holds
+// every credential it is given fills that pool only. The shared handle is
+// the same for every one of the user's shared connections (one bound per
+// person, not per share), differs from the user's own handle and from any
+// other user's handles of either pool, is keyed, and is not computable
+// from the own handle without the secret: it is the HMAC of the user ID
+// under its own derived key, computed here independently. No mint takes a
+// pool that is not one.
+func TestSharedHandle(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478?transport=udp"}, Secret: secret, TTL: 10 * time.Minute},
+		func() time.Time { return now })
+	_, own := mintIn(t, m, alice, "m_one", turn.Own)
+	_, sh1 := mintIn(t, m, alice, "m_one", turn.Shared)
+	now = now.Add(5 * time.Minute)
+	_, sh2 := mintIn(t, m, alice, "m_other", turn.Shared)
+	_, bobOwn := mintIn(t, m, bob, "m_one", turn.Own)
+	_, bobShared := mintIn(t, m, bob, "m_one", turn.Shared)
+	if own == sh1 {
+		t.Fatalf("SECURE: alice's own and shared connections share the handle %q: one user-quota for both", own)
+	}
+	if sh1 != sh2 {
+		t.Fatalf("SECURE: alice's shared connections have handles %q and %q: a quota per share", sh1, sh2)
+	}
+	if own != turn.Handle(secret, alice) || sh1 != turn.SharedHandle(secret, alice) {
+		t.Fatal("the minted handles are not Handle and SharedHandle")
+	}
+	if turn.PoolHandle(secret, alice, turn.Own) != own || turn.PoolHandle(secret, alice, turn.Shared) != sh1 {
+		t.Fatal("PoolHandle is not the pool's handle")
+	}
+	all := map[string]bool{own: true, sh1: true, bobOwn: true, bobShared: true}
+	if len(all) != 4 {
+		t.Fatalf("SECURE: two of alice's and bob's handles coincide: %q %q %q %q", own, sh1, bobOwn, bobShared)
+	}
+	if turn.SharedHandle("another-secret-0123456789abcdef0123", alice) == sh1 {
+		t.Fatal("SECURE: the shared handle does not depend on the secret")
+	}
+	// Many users: no handle of one pool is any user's handle of the other.
+	owns := map[string]bool{}
+	for i := 0; i < 5000; i++ {
+		owns[turn.Handle(secret, "u_01J"+strings.Repeat("0", 17)+strconv.Itoa(100000+i))] = true
+	}
+	for i := 0; i < 5000; i++ {
+		if owns[turn.SharedHandle(secret, "u_01J"+strings.Repeat("0", 17)+strconv.Itoa(100000+i))] {
+			t.Fatal("SECURE: a shared handle is some user's own handle")
+		}
+	}
+	// The derivation, independently: its own key, from its own label.
+	k := hmac.New(sha256.New, []byte(secret))
+	k.Write([]byte("lem relay shared handle v1"))
+	mac := hmac.New(sha256.New, k.Sum(nil))
+	mac.Write([]byte(alice))
+	if want := strings.ToLower(base32.StdEncoding.EncodeToString(mac.Sum(nil)))[:16]; sh1 != want {
+		t.Fatalf("SharedHandle = %q, want %q", sh1, want)
+	}
+	for _, bad := range []turn.Pool{"visitor", ""} {
+		if _, err := m.ICEServers(alice, "m_one", bad); err == nil {
+			t.Fatalf("a mint under the pool %q", bad)
+		}
+	}
+}
+
+// SECURE (PR #250 review S3-2): the per-user mint limit is per pool. A
+// shared app that makes its guest's runtime mint on cue (a frame that
+// reports failed, so auto falls back to relay) spends the guest's shared
+// mints only: with them all spent, the guest's own connections still get
+// credentials, and the reverse. Each pool is still bounded.
+func TestMintLimitPerPool(t *testing.T) {
+	for _, c := range []struct{ spent, other turn.Pool }{{turn.Shared, turn.Own}, {turn.Own, turn.Shared}} {
+		m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute}, nil)
+		for i := 0; i < turn.MintsPerUser; i++ {
+			// Across machines, so only the per-user limit is reached.
+			if _, err := m.ICEServers(alice, "m_"+strconv.Itoa(i%3), c.spent); err != nil {
+				t.Fatalf("%s mint %d: %v", c.spent, i, err)
+			}
+		}
+		if _, err := m.ICEServers(alice, "m_9", c.spent); err != turn.ErrLimited {
+			t.Fatalf("SECURE: over the %s pool's mint limit: %v", c.spent, err)
+		}
+		if _, err := m.ICEServers(alice, "m_9", c.other); err != nil {
+			t.Fatalf("SECURE: with alice's %s mints spent, her %s pool's mint: %v", c.spent, c.other, err)
+		}
+		if _, err := m.ICEServers(bob, "m_9", c.spent); err != nil {
+			t.Fatalf("another user: %v", err)
 		}
 	}
 }

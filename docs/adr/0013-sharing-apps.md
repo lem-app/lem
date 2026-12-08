@@ -80,7 +80,8 @@ bound *what the app does* with them.
 5. **The app learns nothing new about the guest**: no identity header, no address. Guests look
    exactly like the owner to the app, and the dialog says so (§7.2).
 6. **Limits:** the existing share rows (8 guest connections per app, 2 per person), plus fixed
-   engine caps that keep a reserve for the owner (§8). Relay is the guest's own allowance.
+   engine caps that keep a reserve for the owner (§8). Relay is the guest's own allowance (since
+   ADR-0015 §8.4, the guest's shared allowance, apart from their own machines').
 7. **Presence:** the engine reports each connection that is using an app; owner and guests see who
    is connected, as on terminals. **Stop sharing** closes every open request, WebSocket and
    event stream within seconds (§9). Disconnecting one person is not built, for apps or terminals
@@ -416,7 +417,11 @@ The person row has no byte cap: one guest can take an app's 12 MiB from the othe
   visitor pool (ADR-0011 §6.7) is separate and unchanged.
 - **Relay** is metered to the guest's own allowance, as for terminals [V
   `internal/cp/live/sharesapi.go:988`]; past it the guest gets STUN only. The owner's allowance is
-  never spent by a guest. (The owner confirmed this, 2026-12-07.)
+  never spent by a guest. (The owner confirmed this, 2026-12-07.) Superseded in part by ADR-0015
+  §8.4 (O-11): every connection through a share is metered to the guest's **shared** allowance
+  and relays under a second handle, the guest's shared one, so an app that harvests the guest's
+  credentials cannot spend the relay quota or allowance of the guest's own machines. The owner's
+  allowance is still never spent by a guest.
 - **Direct only:** the stricter of the owner's effective setting for the app and the guest's own
   default (ADR-0010 §6.4, S-20).
 - **The owner's uplink** is not metered or capped per share (non-goal). A guest downloading
@@ -740,7 +745,8 @@ sharing (ADR-0010 phase 3); a plugin system.
   D2): a listing would make an app's `a` label cross-site with its tab shell's `t` label and undo
   own tabs' first-party storage. The recommendation above ("apply now") is superseded by that
   ruling.
-- **Relay** stays metered to the guest's own allowance (§8), confirmed.
+- **Relay** stays metered to the guest's own allowance (§8), confirmed; since ADR-0015 §8.4, to
+  the guest's shared allowance, under the guest's shared handle.
 - **WebKit's session-only `localStorage`** for cross-site frames is accepted (§7.1).
 
 ## 18. Changes to earlier decisions

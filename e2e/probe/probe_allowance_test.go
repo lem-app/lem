@@ -41,13 +41,17 @@ import (
 
 const laneAllowance = 50_000_000
 
-func relayUsage(t *testing.T, b *Browser) wire.RelayUsageResponse {
+// relayUsage is the user's own pool's usage line (their own machines).
+func relayUsage(t *testing.T, b *Browser) wire.RelayPoolUsage {
 	t.Helper()
 	var u wire.RelayUsageResponse
 	if st, code := b.API(http.MethodGet, "/v1/relay/usage", nil, "relay.usage.response", &u); st != http.StatusOK {
 		t.Fatalf("GET /v1/relay/usage: %d %s", st, code)
 	}
-	return u
+	if u.Own == nil {
+		t.Fatal("GET /v1/relay/usage: no own pool")
+	}
+	return *u.Own
 }
 
 func needAllowanceLane(t *testing.T) {
@@ -61,8 +65,8 @@ func needAllowanceLane(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("GET /v1/relay/usage: %d %s", st, code)
 	}
-	if u.Allowance != laneAllowance {
-		t.Skipf("the allowance lane's test (allowance %d here, %d there)", u.Allowance, laneAllowance)
+	if u.Own == nil || u.Own.Allowance != laneAllowance {
+		t.Skipf("the allowance lane's test (allowance %+v here, %d there)", u.Own, laneAllowance)
 	}
 }
 

@@ -85,7 +85,13 @@ async function securityAnswers(page: Page): Promise<void> {
       machine_changes: NOTICES,
     }),
   );
-  await page.route(`${D}/v1/relay/usage`, (r) => jsonBody(r, 200, { used: 3.2e9, allowance: 10e9, resets_at: Date.now() + 21 * day }));
+  await page.route(`${D}/v1/relay/usage`, (r) =>
+    jsonBody(r, 200, {
+      own: { used: 3.2e9, allowance: 10e9 },
+      shared: { used: 0.4e9, allowance: 10e9 },
+      resets_at: Date.now() + 21 * day,
+    }),
+  );
 }
 
 /** The machine notices on /v1/me (ADR-0007 §3.4). */

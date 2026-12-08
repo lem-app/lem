@@ -111,7 +111,7 @@ func TestReaderQueries(t *testing.T) {
 	_, r, seed, now := openReader(t)
 	ctx := context.Background()
 
-	o, err := r.Overview(ctx, now, now.Add(-24*time.Hour), seed.Month, 7_000_000_000)
+	o, err := r.Overview(ctx, now, now.Add(-24*time.Hour), seed.Month, adminview.Allowances{Own: 7_000_000_000, Shared: 7_000_000_000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestReaderQueries(t *testing.T) {
 	if o.ReportsTotal != 2 || o.ReportsInWindow != 2 {
 		t.Errorf("reports %d in window %d", o.ReportsTotal, o.ReportsInWindow)
 	}
-	if o, _ := r.Overview(ctx, now, now.Add(-24*time.Hour), seed.Month, -1); o.RelayOver != 1 || o.RelayNear != 0 {
+	if o, _ := r.Overview(ctx, now, now.Add(-24*time.Hour), seed.Month, adminview.Allowances{Own: -1, Shared: -1}); o.RelayOver != 1 || o.RelayNear != 0 {
 		t.Errorf("unlimited plan: over %d near %d (Users[0]'s override still counts)", o.RelayOver, o.RelayNear)
 	}
 	reps, total, err := r.Reports(ctx, 0, 50)
@@ -228,7 +228,7 @@ func TestReaderQueries(t *testing.T) {
 		t.Errorf("entry email %q", e)
 	}
 
-	rel, err := r.Relay(ctx, seed.Month, 7_000_000_000)
+	rel, err := r.Relay(ctx, seed.Month, adminview.Allowances{Own: 7_000_000_000, Shared: 7_000_000_000})
 	if err != nil || len(rel.Months) != 2 || rel.MonthBytes != 18_000_000_000 || len(rel.Users) != 3 || len(rel.Streams) != 1 ||
 		len(rel.Streams[0].Boot) != 8 {
 		t.Fatalf("relay %+v %v", rel, err)
@@ -411,7 +411,7 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 		t.Errorf("users without an entry %+v", s.WithoutEntry)
 	}
 
-	rel, err := r.Relay(ctx, seed.Month, 7_000_000_000)
+	rel, err := r.Relay(ctx, seed.Month, adminview.Allowances{Own: 7_000_000_000, Shared: 7_000_000_000})
 	if err != nil || len(rel.Users) != 3 {
 		t.Fatalf("relay %+v %v", rel, err)
 	}

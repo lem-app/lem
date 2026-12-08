@@ -31,10 +31,12 @@
 // a deployment with no plans block enforces no sharing or publishing limit
 // (Unconfigured: "self-hosted means unlimited"). With a plans block, a
 // plan this release does not know gets the configured free plan's limits,
-// never unlimited. The relay allowance is never in the plans block: it
-// stays what the deployment configures (control.json turn.allowance,
-// LEM_TURN_ALLOWANCE in the bundle): absent, relay is unlimited and
-// unmetered, as before.
+// never unlimited. The relay allowances are never in the plans block: they
+// stay what the deployment configures (control.json turn.allowance,
+// LEM_TURN_ALLOWANCE in the bundle, for the user's own machines; and
+// turn.shared_allowance, LEM_TURN_SHARED_ALLOWANCE, for what is shared with
+// the user, by default the same, ADR-0015 §8.4): without turn.allowance,
+// relay is unlimited and unmetered, as before.
 package entitlements
 
 import (
@@ -93,6 +95,10 @@ type Entitlements struct {
 
 	// Both.
 	RelayBytes int64 // the user's own relay per UTC month (ADR-0006 §3.6)
+	// SharedRelayBytes is the user's relay per UTC month for what is shared
+	// with them (ADR-0015 §8.4, O-11): its own pool, so that a shared app
+	// cannot spend what the user's own machines need.
+	SharedRelayBytes int64
 }
 
 // Kind is how a key's value is written and checked.
@@ -161,8 +167,14 @@ var Keys = []Key{
 	{Name: "api_access", Kind: Switch, Doc: "API and webhook access",
 		get: func(e *Entitlements) int64 { return boolInt(e.APIAccess) },
 		set: func(e *Entitlements, v int64) { e.APIAccess = v == 1 }},
-	key("relay", Bytes, "own relay per UTC month", func(e *Entitlements) *int64 { return &e.RelayBytes }),
+	key("relay", Bytes, "relay to their own machines per UTC month (to cut a user, set relay_shared too)", func(e *Entitlements) *int64 { return &e.RelayBytes }),
+	key("relay_shared", Bytes, "relay for what is shared with them per UTC month",
+		func(e *Entitlements) *int64 { return &e.SharedRelayBytes }),
 }
+
+// IsRelay reports whether k is one of the relay allowances: set by the
+// deployment (turn.allowance, turn.shared_allowance), never by a plan.
+func (k Key) IsRelay() bool { return k.Name == relayKey || k.Name == sharedRelayKey }
 
 func boolInt(b bool) int64 {
 	if b {
@@ -266,8 +278,10 @@ func (k Key) Format(v int64) string {
 // FreePlan is ADR-0011 §10.1's Free column, the figures the hosted
 // deployment's plans block sets (internal/cp/config/example.json), with
 // the user's own relay at relay (Unlimited when the deployment sets no
-// allowance). A deployment's own free plan is its plans block's, or
-// Unconfigured without one (New).
+// allowance), and the relay for what is shared with the user the same
+// (New sets it to turn.shared_allowance when the deployment sets one). A
+// deployment's own free plan is its plans block's, or Unconfigured without
+// one (New).
 func FreePlan(relay int64) Entitlements {
 	return Entitlements{
 		Plan:               Free,
@@ -288,7 +302,8 @@ func FreePlan(relay int64) Entitlements {
 		CustomHostnames:          1,
 		APIAccess:                false,
 
-		RelayBytes: relay,
+		RelayBytes:       relay,
+		SharedRelayBytes: relay,
 	}
 }
 
@@ -298,7 +313,7 @@ func FreePlan(relay int64) Entitlements {
 // engine's longest grant (MaxGrantDays, a fixed rule no plan lifts), and
 // the two switches as on the hosted plan (the warning page on, API access
 // off: they are safety defaults, not quantities). relay is the user's own
-// relay allowance, as for FreePlan.
+// relay allowance and that for what is shared with them, as for FreePlan.
 func Unconfigured(relay int64) Entitlements {
 	return Entitlements{
 		Plan:               Free,
@@ -319,17 +334,19 @@ func Unconfigured(relay int64) Entitlements {
 		CustomHostnames:          Unlimited,
 		APIAccess:                false,
 
-		RelayBytes: relay,
+		RelayBytes:       relay,
+		SharedRelayBytes: relay,
 	}
 }
 
-// PlanValues is e written as a plans block's plan: every key but relay,
-// each value as the block takes it ("20", "unlimited", "5GB", "30", "on").
+// PlanValues is e written as a plans block's plan: every key but the relay
+// allowances, each value as the block takes it ("20", "unlimited", "5GB",
+// "30", "on").
 func (e Entitlements) PlanValues() map[string]string {
-	out := make(map[string]string, len(Keys)-1)
+	out := make(map[string]string, len(Keys)-2)
 	for _, k := range Keys {
 		switch {
-		case k.Name == relayKey:
+		case k.IsRelay():
 		case k.Kind == Days:
 			out[k.Name] = strconv.FormatInt(k.Get(e), 10) // Format's "30d" is for people
 		default:
@@ -342,31 +359,38 @@ func (e Entitlements) PlanValues() map[string]string {
 // KnownPlan reports whether this release knows plan.
 func KnownPlan(plan string) bool { return plan == Free }
 
-// relayKey is the one key a plans block may not name: the relay allowance
-// stays turn.allowance (ADR-0006 Appendix C), with its own fail-closed
-// meter.
-const relayKey = "relay"
+// relayKey and sharedRelayKey are the keys a plans block may not name: the
+// relay allowances stay turn.allowance and turn.shared_allowance (ADR-0006
+// Appendix C; ADR-0015 §8.4), with their own fail-closed meter.
+const (
+	relayKey       = "relay"
+	sharedRelayKey = "relay_shared"
+)
 
-// parsePlan reads one plan of the plans block onto relay's free plan:
-// every key but relay named, each value one its key takes, nothing else.
-func parsePlan(name string, values map[string]string, relay int64) (Entitlements, error) {
+// parsePlan reads one plan of the plans block onto the deployment's relay
+// allowances (relay, shared): every key but the relay allowances named,
+// each value one its key takes, nothing else.
+func parsePlan(name string, values map[string]string, relay, shared int64) (Entitlements, error) {
 	e := Unconfigured(relay)
+	e.SharedRelayBytes = shared
 	e.Plan = name
 	var errs []error
 	for k := range values {
 		if k == relayKey {
 			errs = append(errs, fmt.Errorf("plans.%s.relay: the relay allowance is turn.allowance, not a plan's", name))
+		} else if k == sharedRelayKey {
+			errs = append(errs, fmt.Errorf("plans.%s.relay_shared: the shared relay allowance is turn.shared_allowance, not a plan's", name))
 		} else if _, ok := KeyByName(k); !ok {
 			errs = append(errs, fmt.Errorf("plans.%s.%s: no such limit (keys: %s)", name, k, KeyNames()))
 		}
 	}
 	for _, k := range Keys {
-		if k.Name == relayKey {
+		if k.IsRelay() {
 			continue
 		}
 		s, ok := values[k.Name]
 		if !ok {
-			errs = append(errs, fmt.Errorf("plans.%s.%s is missing: a plan names every limit but relay", name, k.Name))
+			errs = append(errs, fmt.Errorf("plans.%s.%s is missing: a plan names every limit but relay and relay_shared", name, k.Name))
 			continue
 		}
 		v, err := k.Parse(s)
@@ -383,14 +407,21 @@ func parsePlan(name string, values map[string]string, relay int64) (Entitlements
 }
 
 // freeOf is the deployment's free plan: the plans block's, or
-// Unconfigured without one.
+// Unconfigured without one. The relay for what is shared with a user is
+// turn.shared_allowance, or, when the deployment sets none, the same as
+// the user's own (turn.allowance).
 func freeOf(cfg *config.Config) (Entitlements, error) {
-	relay := Unlimited
+	relay, shared := Unlimited, Unlimited
 	if cfg != nil && cfg.TURN.Allowance > 0 {
-		relay = cfg.TURN.Allowance
+		relay, shared = cfg.TURN.Allowance, cfg.TURN.Allowance
+		if cfg.TURN.SharedAllowance > 0 {
+			shared = cfg.TURN.SharedAllowance
+		}
 	}
 	if cfg == nil || cfg.Plans == nil {
-		return Unconfigured(relay), nil
+		e := Unconfigured(relay)
+		e.SharedRelayBytes = shared
+		return e, nil
 	}
 	for name := range cfg.Plans {
 		if name != Free {
@@ -401,7 +432,7 @@ func freeOf(cfg *config.Config) (Entitlements, error) {
 	if !ok {
 		return Entitlements{}, fmt.Errorf("config: plans must hold %q", Free)
 	}
-	return parsePlan(Free, free, relay)
+	return parsePlan(Free, free, relay, shared)
 }
 
 // CheckConfig refuses a plans block this release cannot apply (a key it

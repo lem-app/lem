@@ -195,7 +195,10 @@ export function SettingsPage() {
       </Section>
 
       {relay !== null && (
-        <Section title="Relay usage" description="Traffic relayed when a direct connection is not possible.">
+        <Section
+          title="Relay usage"
+          description="Traffic relayed when a direct connection is not possible. What is shared with you has its own allowance."
+        >
           <Card className="p-5">
             <RelayUsage usage={relay} />
           </Card>

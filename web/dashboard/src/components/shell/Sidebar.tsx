@@ -33,7 +33,15 @@ import {
 } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { Eyebrow, LemLogo } from '@/components/brand';
-import { gb, RelayBar, resetDay, useRelayUsage } from '@/components/RelayUsage';
+import {
+  gb,
+  POOL_LABEL,
+  RelayBar,
+  relayPools,
+  resetDay,
+  usedUp,
+  useRelayUsage,
+} from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
 import { navigate, type Route } from '@/lib/router';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
@@ -47,35 +55,44 @@ export function initials(name: string): string {
   return (first + last).toUpperCase();
 }
 
-/** Relay usage as a bar; nothing when the deployment sets no allowance or
- * it cannot be read (ADR-0006 Appendix C). Used up: a warning, and until
- * when connections are direct only. */
+/** Relay usage, a bar per pool (your machines, shared with you: ADR-0015
+ * §8.4); nothing when the deployment sets no allowance or it cannot be
+ * read (ADR-0006 Appendix C). A pool used up: a warning, and until when
+ * its connections are direct only. */
 function RelayMeter() {
   const u = useRelayUsage();
   if (u === null) return null;
-  const exhausted = u.used >= u.allowance;
+  const pools = relayPools(u);
   return (
-    <div className="flex flex-col gap-1.5 px-2.5" data-testid="relay-meter">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span
-          className={cn(
-            'flex items-center gap-1.5',
-            exhausted ? 'font-medium text-amber-800' : 'text-muted-foreground',
-          )}
-        >
-          {exhausted && <WarningIcon className="size-3.5" aria-hidden="true" />}
-          {exhausted ? 'Relay used up' : 'Relay usage'}
-        </span>
-        <span className="tabular-nums text-secondary-foreground">
-          {gb(u.used)} / {gb(u.allowance)} GB
-        </span>
-      </div>
-      <RelayBar usage={u} />
-      {exhausted && (
-        <p className="text-xs text-muted-foreground">
-          Direct connections only until {resetDay(u.resets_at)}.
-        </p>
-      )}
+    <div className="flex flex-col gap-2 px-2.5" data-testid="relay-meter">
+      <span className="text-xs text-muted-foreground">Relay usage</span>
+      {pools.map(([pool, p]) => {
+        const exhausted = usedUp(p);
+        return (
+          <div key={pool} className="flex flex-col gap-1" data-testid={`relay-meter-${pool}`}>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span
+                className={cn(
+                  'flex items-center gap-1.5',
+                  exhausted ? 'font-medium text-amber-800' : 'text-secondary-foreground',
+                )}
+              >
+                {exhausted && <WarningIcon className="size-3.5" aria-hidden="true" />}
+                {POOL_LABEL[pool]}
+              </span>
+              <span className="tabular-nums text-secondary-foreground">
+                {gb(p.used)} / {gb(p.allowance)} GB
+              </span>
+            </div>
+            <RelayBar pool={pool} usage={p} />
+            {exhausted && (
+              <p className="text-xs text-muted-foreground">
+                Used up: direct only until {resetDay(u.resets_at)}.
+              </p>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

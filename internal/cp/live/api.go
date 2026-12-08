@@ -100,7 +100,9 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	relayState, ok := h.relayFor(w, r, p.User.ID, req.Transport)
+	// The owner's own machine: the own pool (ADR-0015 §8.4). A request with
+	// share_id never reaches here (createGuestConnection).
+	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Own, req.Transport)
 	if !ok {
 		return
 	}
@@ -121,7 +123,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.Internal(w, r, err)
 		return
 	}
-	ice, note, ok := h.iceFor(w, r, p.User.ID, req.MachineID, req.Transport, relayState)
+	ice, note, ok := h.iceFor(w, r, p.User.ID, turn.Own, req.MachineID, req.Transport, relayState)
 	if !ok {
 		return
 	}
@@ -154,14 +156,17 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 }
 
 // relayFor is the relay allowance's decision for userID's new connection
-// (ADR-0006 Appendix C.7): over it, or while the meter fails closed, the
-// connection gets STUN only and says why; a relay-only one is refused,
-// before any permit is minted. false: it answered.
-func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID, transport string) (relay.State, bool) {
+// from pool (ADR-0006 Appendix C.7; ADR-0015 §8.4): over that pool's
+// allowance, or while the meter fails closed, the connection gets STUN
+// only and says why; a relay-only one is refused, before any permit is
+// minted. The pool is the caller's, from the connection's authorisation:
+// Own for the user's own machine, Shared for a connection through a share;
+// nothing in the request chooses it. false: it answered.
+func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID string, pool turn.Pool, transport string) (relay.State, bool) {
 	relayState := relay.OK
 	if h.turn.RelayAvailable() {
 		var err error
-		if relayState, err = h.relay.Decide(r.Context(), userID); err != nil {
+		if relayState, err = h.relay.Decide(r.Context(), userID, pool); err != nil {
 			httpx.Internal(w, r, err)
 			return relayState, false
 		}
@@ -181,9 +186,10 @@ func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID, transport
 
 // iceFor mints the connection's ICE servers once its permit exists: STUN
 // only, with the reason, under relayFor's refusal; else TURN credentials
-// charged to userID (ADR-0006 §3.6: a guest spends the guest's own
-// quota). false: it answered.
-func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID, machineID, transport string,
+// under userID's handle of pool, charged to that pool (ADR-0006 §3.6: a
+// guest spends the guest's own quota; ADR-0015 §8.4: the guest's shared
+// pool, never the one their own machines use). false: it answered.
+func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID string, pool turn.Pool, machineID, transport string,
 	relayState relay.State) ([]wire.ICEServer, string, bool) {
 	switch relayState {
 	case relay.Exhausted:
@@ -191,7 +197,7 @@ func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID, machineID, 
 	case relay.Unavailable:
 		return h.turn.STUN(), "unavailable", true
 	}
-	ice, err := h.turn.ICEServers(userID, machineID)
+	ice, err := h.turn.ICEServers(userID, machineID, pool)
 	if errors.Is(err, turn.ErrLimited) {
 		httpx.Problem(w, "rate_limited")
 		return nil, "", false
@@ -199,7 +205,7 @@ func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID, machineID, 
 	if err == nil && h.turn.RelayAvailable() {
 		// The handle is recorded before the credential leaves: a
 		// credential whose usage could not be charged is never handed out.
-		err = h.relay.Minted(r.Context(), userID, transport == string(protocol.TransportRelay))
+		err = h.relay.Minted(r.Context(), userID, pool, transport == string(protocol.TransportRelay))
 	}
 	if err != nil {
 		httpx.Internal(w, r, err)

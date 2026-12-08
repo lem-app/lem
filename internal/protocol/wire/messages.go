@@ -805,10 +805,19 @@ type TabCopy struct {
 	Copy string `json:"copy"`
 }
 
+// RelayUsageResponse is a user's relay this month, per pool (ADR-0015 §8.4):
+// Own for their own machines, Shared for what is shared with them; a pool
+// whose allowance is unlimited is absent.
 type RelayUsageResponse struct {
+	Own      *RelayPoolUsage `json:"own,omitempty"`
+	Shared   *RelayPoolUsage `json:"shared,omitempty"`
+	ResetsAt int64           `json:"resets_at"`
+}
+
+// RelayPoolUsage is one pool's relayed bytes this month and its allowance.
+type RelayPoolUsage struct {
 	Used      int64 `json:"used"`
 	Allowance int64 `json:"allowance"`
-	ResetsAt  int64 `json:"resets_at"`
 }
 
 type OperationCreateRequest struct {

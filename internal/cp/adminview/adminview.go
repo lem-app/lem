@@ -125,10 +125,19 @@ type UserMachine struct {
 	LastSeenMs    *Ms    `json:"last_seen_ms"`
 }
 
-// MonthBytes is a relay month's bytes.
+// MonthBytes is a user's relay month: the bytes of the own pool (their own
+// machines) and of the shared pool (what is shared with them).
 type MonthBytes struct {
-	Month string `json:"month"`
-	Bytes int64  `json:"bytes"`
+	Month       string `json:"month"`
+	Bytes       int64  `json:"bytes"`
+	SharedBytes int64  `json:"shared_bytes"`
+}
+
+// Allowances are the plan's relay allowances, before any user's override
+// (-1 unlimited): Own for users' own machines, Shared for what is shared
+// with them (ADR-0015 §8.4).
+type Allowances struct {
+	Own, Shared int64
 }
 
 // Workspace is when a user's workspace was last saved: never its tabs.
@@ -353,13 +362,14 @@ type RelayTotal struct {
 	Users int    `json:"users"`
 }
 
-// RelayUser is one user's bytes in a month.
+// RelayUser is one user's bytes of one pool in a month.
 type RelayUser struct {
 	UserID    string  `json:"user_id"`
 	UserEmail string  `json:"user_email"`
+	Pool      string  `json:"pool"` // "own" or "shared"
 	Bytes     int64   `json:"bytes"`
-	Share     float64 `json:"share"` // of the user's own allowance; 0 when unlimited
-	// AllowanceBytes is the user's own allowance (-1 unlimited);
+	Share     float64 `json:"share"` // of the user's allowance of the pool; 0 when unlimited
+	// AllowanceBytes is the user's allowance of the pool (-1 unlimited);
 	// Overridden when the operator set it.
 	AllowanceBytes int64 `json:"allowance_bytes"`
 	Overridden     bool  `json:"overridden"`
@@ -374,15 +384,16 @@ type MeterStream struct {
 
 // Relay is what the store reads for the Relay page.
 type Relay struct {
-	Months       []string
-	MonthBytes   int64
-	Totals       []RelayTotal
-	Users        []RelayUser
-	UsersMore    bool
-	Streams      []MeterStream
-	Over, Near   int
-	ActiveUsers  int
-	MonthQueried string
+	Months           []string
+	MonthBytes       int64 // both pools
+	MonthSharedBytes int64 // the shared pool's part of MonthBytes
+	Totals           []RelayTotal
+	Users            []RelayUser
+	UsersMore        bool
+	Streams          []MeterStream
+	Over, Near       int // users with a pool over (near) its allowance, each once
+	ActiveUsers      int
+	MonthQueried     string
 }
 
 // Overview is what the store reads for the Overview page.

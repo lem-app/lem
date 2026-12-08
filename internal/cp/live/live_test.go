@@ -409,24 +409,24 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	// Limits: a user cannot mint beyond its window.
 	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
 	for i := 0; i < turn.MintsPerUser; i++ {
-		if _, err := m.ICEServers("u", "m"); err != nil {
+		if _, err := m.ICEServers("u", "m", turn.Own); err != nil {
 			t.Fatalf("mint %d: %v", i, err)
 		}
 	}
-	if _, err := m.ICEServers("u", "m2"); err != turn.ErrLimited {
+	if _, err := m.ICEServers("u", "m2", turn.Own); err != turn.ErrLimited {
 		t.Fatalf("over the per-user limit: %v", err)
 	}
 	// ... nor can many users together beyond one machine's window.
 	m = turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
 	for i := 0; i < turn.MintsPerMachine; i++ {
-		if _, err := m.ICEServers(fmt.Sprintf("u%d", i%3), "m"); err != nil {
+		if _, err := m.ICEServers(fmt.Sprintf("u%d", i%3), "m", turn.Own); err != nil {
 			t.Fatalf("mint %d: %v", i, err)
 		}
 	}
-	if _, err := m.ICEServers("u9", "m"); err != turn.ErrLimited {
+	if _, err := m.ICEServers("u9", "m", turn.Own); err != turn.ErrLimited {
 		t.Fatalf("over the per-machine limit: %v", err)
 	}
-	if _, err := m.ICEServers("u9", "m2"); err != nil {
+	if _, err := m.ICEServers("u9", "m2", turn.Own); err != nil {
 		t.Fatalf("another machine: %v", err)
 	}
 }

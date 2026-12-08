@@ -238,8 +238,37 @@ coturn: it reads coturn's log, reports each user's bytes to the CP every 10 s ov
 (`/v1/relay/report`, signed with K_m, a key derived from the TURN secret, passed by nginx from
 `LEM_TURN_REPORT_FROM` only), and ends a user's relayed sessions over coturn's CLI once the CP says
 the user is over. Over the allowance a user's connections are direct only; the dashboard says
-"Direct only: relay allowance used up" and when it resets. Usage: the dashboard's machine list
-shows "Relay this month: 3.2 of 7 GB, resets 1 December".
+"Direct only: relay allowance for your machines used up" and when it resets. Usage: the
+dashboard's sidebar and Settings & security show each allowance, "Your machines: 3.2 of 7 GB".
+
+**Two allowances per user (ADR-0015 §8.4).** A user's connections to what others shared with them
+(a guest's terminal or app) are metered apart, under a second relay handle and a second
+allowance, `LEM_TURN_SHARED_ALLOWANCE` (CP only; empty, the hosted service's choice, is the same
+size as `LEM_TURN_ALLOWANCE`). The control plane picks the allowance from the connection's
+authorisation, never from the client. A shared app that harvests its guest's TURN credentials can
+spend only the guest's shared allowance and quota: the guest's own machines still relay. Used up,
+the shared allowance makes connections through shares direct only ("relay allowance for what is
+shared with you used up"); the other is unaffected, and the reverse. Each is a user override:
+`relay=` for their own machines, `relay_shared=` for what is shared with them. **To restrict a
+user, set both**: `relay=0` alone leaves them relaying through anything a second account shares
+with them, at the shared allowance. (The update that brought the two pools copied every `relay`
+override there was to `relay_shared`, the note starting "migration 18, from relay:".) A person
+holds up to 2 × `user-quota` allocations, so `total-quota` should be at least 96 (the shipped 160
+is); coturn's entrypoint logs a warning at every start below 96, and still refuses below 48.
+
+The shared allowance's default, the own one's size, gives an account a second allowance once
+anyone shares with it: two accounts sharing with each other relay 4 × the allowance a month, not
+2 ×. Set `LEM_TURN_SHARED_ALLOWANCE` smaller (`2GB`, say) to bound that; the admin Relay page's
+projection sums both pools.
+
+**Restart coturn once after the CP update that brings the two pools** (`sudo docker compose -p
+lem-turn restart coturn` on the TURN instance, after the CP is up). coturn checks a credential
+only at a session's first allocation and keeps an allocation for as long as it is refreshed, so an
+allocation made before the update under a guest's one handle, which is now their own machines'
+handle, keeps holding that quota and is charged to their own allowance until it ends. A shared app
+that harvested a guest's credentials before the update could keep such allocations alive
+indefinitely. The restart drops every allocation; connections reconnect and get credentials under
+the right handle.
 
 **Fail closed.** The CP refuses relay to everyone (connections go direct only; "relay is
 unavailable right now") when no report has arrived for 60 s, or when over 50 MB of relayed usage
@@ -335,7 +364,7 @@ first, `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<version>`).
 
    The next `lem-selfcheck` run (every 5 minutes, `journalctl -t lem --since -10min`) logs no
    `WARNING`, and the `lem-turn-warning` health check stays green.
-4. From a browser: the machine list shows "Relay this month: …"; a relay-only terminal opens.
+4. From a browser: the sidebar shows "Relay usage" with "Your machines" (and "Shared with you"); a relay-only terminal opens.
 
 **Turning it off**: empty `LEM_TURN_ALLOWANCE` on the CP first (`lem-up`: no allowance, no report
 route), then on the TURN instance (`lem-up`, which recreates coturn without `cli`, `cli-password`
@@ -350,8 +379,10 @@ the month. A CP restored from a snapshot loses the usage counted since the snaps
 later reports count again from there): users are under-charged, never over
 ([`backup-restore.md`](backup-restore.md)).
 
-**A user over the allowance** is direct only until the 1st of the next month (UTC), unless the
-operator changes that user's allowance: `lem-admin entitle <user-id> relay=20GB --note "<why>"`
+**A user over an allowance** is direct only, for that allowance's connections, until the 1st of
+the next month (UTC), unless the operator changes that user's allowance:
+`lem-admin entitle <user-id> relay=20GB --note "<why>"` (their own machines) or
+`relay_shared=20GB` (what is shared with them); to cut a user's relay, set both keys
 ("Limits and abuse reports" below). The meter's log
 (`docker logs lem-turn-meter-1`) records every `sessions ended`; the CP's records clamped or
 unknown-handle reports at Warn.
@@ -425,6 +456,7 @@ relayed sessions over a lowered allowance within about 10 s). `<user-id>` is the
 sudo /opt/lem/deploy/bin/lem-admin entitle u_01J…                                   # the plan, every limit, and where each comes from
 sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay=20GB --note "conference demo"  # an override; the note is required
 sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay=default                     # remove it: the plan's value again
+sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay_shared=20GB --note "demo"     # what is shared with them: its own allowance
 sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… plan=free                         # set the plan
 ```
 

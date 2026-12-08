@@ -239,9 +239,18 @@ export interface ConnectionCreateResponse {
 }
 
 /** GET /v1/relay/usage: this UTC month's relayed bytes (ADR-0006 App. C). */
-export interface RelayUsageResponse {
+/** One relay pool's month: bytes relayed and its allowance. */
+export interface RelayPoolUsage {
   used: number;
   allowance: number;
+}
+
+/** The user's two relay pools (ADR-0015 §8.4): own, connections to their
+ * own machines; shared, connections to what others shared with them. A
+ * pool with an unlimited allowance is absent. */
+export interface RelayUsageResponse {
+  own?: RelayPoolUsage;
+  shared?: RelayPoolUsage;
   /** Unix ms: the next UTC month's start. */
   resets_at: number;
 }

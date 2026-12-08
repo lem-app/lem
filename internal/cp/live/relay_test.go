@@ -92,10 +92,24 @@ func answer(t *testing.T, r *cptest.Response) relay.Answer {
 	return a
 }
 
+// relayUse is a relay.usage.response read for these tests: the own pool's
+// line flat (Own false when it is absent, the pool unlimited), the shared
+// pool's as sent.
+type relayUse struct {
+	Own                       bool
+	Used, Allowance, ResetsAt int64
+	Shared                    *wire.RelayPoolUsage
+}
+
 // usage is the user's relay.usage.response.
-func usage(t *testing.T, b *cptest.Browser) wire.RelayUsageResponse {
+func usage(t *testing.T, b *cptest.Browser) relayUse {
 	t.Helper()
-	return cptest.Body[wire.RelayUsageResponse](t, b.Do(http.MethodGet, "/v1/relay/usage", nil), "relay.usage.response")
+	r := cptest.Body[wire.RelayUsageResponse](t, b.Do(http.MethodGet, "/v1/relay/usage", nil), "relay.usage.response")
+	u := relayUse{ResetsAt: r.ResetsAt, Shared: r.Shared}
+	if r.Own != nil {
+		u.Own, u.Used, u.Allowance = true, r.Own.Used, r.Own.Allowance
+	}
+	return u
 }
 
 // relayOf is a connection's TURN entries and its relay note.
@@ -188,7 +202,7 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	// The next UTC month starts at zero (read from the store: a session
 	// would not outlive the clock moved that far).
 	_, _, aliceID := w.b.Me()
-	if n, err := w.h.Core.DB.RelayUsage(context.Background(), aliceID, store.Month(next)); err != nil || n != 0 {
+	if n, err := w.h.Core.DB.RelayUsage(context.Background(), aliceID, "own", store.Month(next)); err != nil || n != 0 {
 		t.Fatalf("the next month: used %d %v", n, err)
 	}
 	if store.Month(next.Add(-time.Millisecond)) != store.Month(now) || store.Month(next) == store.Month(now) {
@@ -289,7 +303,7 @@ func TestRelayReportClamp(t *testing.T) {
 	_, _, aliceID := w.b.Me()
 	db := w.h.Core.DB
 	for _, uid := range []string{aliceID} {
-		n, err := db.RelayUsage(context.Background(), uid, store.Month(w.h.Clock.Now()))
+		n, err := db.RelayUsage(context.Background(), uid, "own", store.Month(w.h.Clock.Now()))
 		if err != nil || n != int64(relay.Rate)*10 {
 			t.Fatalf("usage of %s: %d %v", uid, n, err)
 		}
@@ -526,15 +540,21 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 		t.Fatalf("usage %+v", u)
 	}
 
-	// Unlimited: never over, and no usage line, as without an allowance.
+	// Unlimited: never over, and no usage line for the pool, as without an
+	// allowance; with both pools unlimited, no usage at all.
 	w.h.MustAdmin("entitle", alice, "relay=unlimited", "--note", "test: unlimited")
 	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: 100_000_000}))
 	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
 		t.Fatalf("unlimited at 150 MB: %d TURN urls, relay %q", n, note)
 	}
+	if u := usage(t, w.b); u.Own || u.Shared == nil || u.Shared.Allowance != allowance {
+		t.Fatalf("usage with the own pool unlimited: %+v", u)
+	}
+	w.h.MustAdmin("entitle", alice, "relay_shared=unlimited", "--note", "test: unlimited")
 	if r := w.b.Do(http.MethodGet, "/v1/relay/usage", nil); r.Error() != "not_found" {
 		t.Fatalf("usage of an unlimited user: %d %s", r.Status, r.Body)
 	}
+	w.h.MustAdmin("entitle", alice, "relay_shared=default")
 
 	// 0: no relay, whatever was used, and the meter ends what is open.
 	w.h.MustAdmin("entitle", alice, "relay=0", "--note", "test: relay off")

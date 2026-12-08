@@ -45,9 +45,16 @@ export function shareBadge(share: number): 'over' | 'near' | null {
   return null;
 }
 
+/** A relay pool's name (ADR-0015 §8.4). */
+export const POOL: Record<Relay['users'][number]['pool'], string> = {
+  own: 'Own machines',
+  shared: 'Shared with them',
+};
+
 function userColumns(): Column<Relay['users'][number]>[] {
   return [
     { key: 'user', header: 'User', cell: (u) => <UserRef id={u.user_id} email={u.user_email} /> },
+    { key: 'pool', header: 'Pool', cell: (u) => POOL[u.pool] },
     { key: 'bytes', header: 'Relayed', align: 'right', cell: (u) => bytes(u.bytes) },
     {
       key: 'allowance',
@@ -99,7 +106,7 @@ export function RelayPage() {
         title="Relay"
         description={
           d !== null && d.enabled
-            ? `Allowance ${allowance(d.allowance_bytes)} per user a month, unless set for a user`
+            ? `Allowances per user a month, unless set for a user: ${allowance(d.allowance_bytes)} for their own machines, ${allowance(d.shared_allowance_bytes)} for what is shared with them`
             : undefined
         }
         loadedAt={res.loadedAt}
@@ -142,6 +149,10 @@ export function RelayPage() {
             <Section title={monthLabel(d.month)}>
               <div className="flex flex-col gap-3">
                 <p className="text-3xl font-semibold tracking-tight tabular-nums">{bytes(d.month_bytes)}</p>
+                <p className="text-sm text-muted-foreground" data-testid="relay-month-pools">
+                  {bytes(d.month_bytes - d.month_shared_bytes)} own machines, {bytes(d.month_shared_bytes)}{' '}
+                  shared with them
+                </p>
                 <p className="text-sm text-muted-foreground">
                   {d.projected_bytes !== null ? (
                     <>
@@ -225,14 +236,16 @@ export function RelayPage() {
                 Users by bytes, {monthLabel(d.month)}
               </h2>
               <p className="text-sm text-muted-foreground">
-                {d.users_truncated ? 'The top 100.' : plural(d.users.length, 'user')}
+                {d.users_truncated
+                  ? 'The top 100, a row per user and pool.'
+                  : plural(new Set(d.users.map((u) => u.user_id)).size, 'user')}
               </p>
             </div>
             <DataTable
               caption="Users by relayed bytes"
               columns={userColumns()}
               rows={d.users}
-              rowKey={(u) => u.user_id}
+              rowKey={(u) => `${u.user_id}:${u.pool}`}
               empty={<Empty>Nobody relayed in {monthLabel(d.month)}.</Empty>}
             />
           </Card>

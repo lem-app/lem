@@ -131,10 +131,10 @@ func (c *run) entitle(ctx context.Context, args []string) error {
 // or this release, so that the operator is not misled by a stored value.
 func (c *run) enforcedNote(k entitlements.Key) {
 	switch {
-	case k.Name == "relay" && c.cfg.TURN.Allowance <= 0:
+	case k.IsRelay() && c.cfg.TURN.Allowance <= 0:
 		fmt.Fprintln(c.out, "this deployment sets no relay allowance (turn.allowance), so relay is not "+
 			"metered and this limit does not act until it does")
-	case k.Name == "relay":
+	case k.IsRelay():
 		fmt.Fprintln(c.out, "a running control plane applies it from the user's next connection, and to "+
 			"relayed sessions open now at the meter's next report")
 	default:

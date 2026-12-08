@@ -525,40 +525,46 @@
     {
       "id": "relay.usage.response-ok",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"resets_at\":1796083200000}",
       "ok": true
     },
     {
       "id": "relay.usage.response-unknown-member",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000,\"x_unknown\":1}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"resets_at\":1796083200000,\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
-      "id": "relay.usage.response-missing-used",
+      "id": "relay.usage.response-missing-own",
       "name": "relay.usage.response",
-      "json": "{\"allowance\":20000000000,\"resets_at\":1796083200000}",
-      "ok": false
-    },
-    {
-      "id": "relay.usage.response-missing-allowance",
-      "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"resets_at\":1796083200000}",
+      "json": "{\"resets_at\":1796083200000}",
       "ok": false
     },
     {
       "id": "relay.usage.response-missing-resets_at",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000}}",
       "ok": false
     },
     {
       "id": "relay.usage.response-case-folded-duplicate",
       "name": "relay.usage.response",
-      "json": "{\"used\":3200000000,\"allowance\":20000000000,\"resets_at\":1796083200000,\"Resets_at\":1796083200000}",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"resets_at\":1796083200000,\"Resets_at\":1796083200000}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "relay.usage.response-both",
+      "name": "relay.usage.response",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"shared\":{\"used\":700000000,\"allowance\":20000000000},\"resets_at\":1796083200000}",
+      "ok": true
+    },
+    {
+      "id": "relay.usage.response-shared-only",
+      "name": "relay.usage.response",
+      "json": "{\"shared\":{\"used\":0,\"allowance\":5000000000},\"resets_at\":1796083200000}",
+      "ok": true
     },
     {
       "id": "operation.create.request-ok",
@@ -2213,6 +2219,41 @@
       "json": "{}",
       "ok": false,
       "note": "unknown body name"
+    },
+    {
+      "id": "relay-usage-pool-unknown-member",
+      "name": "relay.usage.response",
+      "json": "{\"own\":{\"used\":1,\"allowance\":2,\"x_unknown\":1},\"resets_at\":1796083200000}",
+      "ok": false,
+      "note": "a pool carries used and allowance only"
+    },
+    {
+      "id": "relay-usage-pool-no-allowance",
+      "name": "relay.usage.response",
+      "json": "{\"shared\":{\"used\":1},\"resets_at\":1796083200000}",
+      "ok": false,
+      "note": "a pool carries its allowance"
+    },
+    {
+      "id": "relay-usage-no-pool",
+      "name": "relay.usage.response",
+      "json": "{\"resets_at\":1796083200000}",
+      "ok": false,
+      "note": "at least one pool: with both unlimited the answer is 404 not_found"
+    },
+    {
+      "id": "relay-usage-single-pool-shape",
+      "name": "relay.usage.response",
+      "json": "{\"used\":1,\"allowance\":2,\"resets_at\":1796083200000}",
+      "ok": false,
+      "note": "the shape before the two pools (ADR-0015 §8.4) is refused, so a dashboard and a control plane of different releases show no usage rather than a wrong one"
+    },
+    {
+      "id": "relay-usage-pool-negative",
+      "name": "relay.usage.response",
+      "json": "{\"own\":{\"used\":-1,\"allowance\":2},\"resets_at\":1796083200000}",
+      "ok": false,
+      "note": "bytes are not negative"
     },
     {
       "id": "logout-with-body",
