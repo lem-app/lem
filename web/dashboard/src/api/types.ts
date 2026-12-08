@@ -305,7 +305,8 @@ export type ProblemCode =
   | 'alias_taken'
   | 'invitation_mismatch'
   | 'limit_reached'
-  | 'engine_outdated';
+  | 'engine_outdated'
+  | 'unknown_key';
 
 export interface Problem {
   type: 'about:blank';

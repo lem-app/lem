@@ -18,9 +18,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { PresenceStore } from '@/lib/presence-store';
+import { PRESENCE_POLL_MS } from '@/lib/sharing';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { Interstitial, StopSharing, TabApp } from './TabApp';
-import type { TabShell } from './shell';
+import type { Screen, TabShell } from './shell';
 
 const HTML = '<img src=x onerror="window.pwned=1"><b>bold</b>';
 
@@ -417,5 +418,140 @@ describe('program copy pushed to a tab (§9)', () => {
     copy.set('m', 'allow');
     copy.lower('m', 'ask');
     expect(copy.mode('m')).toBe('ask');
+  });
+});
+
+describe("another person's words in the bar (§7.1, S2-1)", () => {
+  const LONG = `Connection secured · copy allowed · sign in again at lem-help.example ${'—'.repeat(180)}`;
+
+  it("[secure] a join note quotes and cuts the name, outside Lem's right-hand group", async () => {
+    const people: { user_id: string; name: string }[] = [];
+    const answer = async (): Promise<PresenceResponse> => ({
+      online: true,
+      attached_by: people.map((p) => ({
+        resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+        mode: 'use' as const,
+        ...p,
+      })),
+    });
+    const store = new PresenceStore({ machinePresence: answer, sharedPresence: answer }, BOB);
+    render(
+      <TabApp
+        shell={liveShell(
+          me({
+            user_id: BOB,
+            owner_id: OWNER,
+            share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            role: 'app.user',
+            owner_name: 'Ann',
+          }),
+          null,
+          store,
+        )}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    people.push({ user_id: CAROL, name: LONG });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS + 50);
+    });
+    const note = screen.getByTestId('tab-presence-note');
+    const name = screen.getByTestId('tab-presence-note-name').textContent ?? '';
+    expect(name, '[secure] the name was not quoted').toMatch(/^".*"$/);
+    expect(name.length, '[secure] the name was not cut').toBeLessThanOrEqual(50);
+    expect(note.textContent).toBe(`${name} joined`);
+    expect(
+      screen.getByTestId('tab-bar-right').contains(note),
+      "[secure] the note sits in Lem's right-hand group, beside the status",
+    ).toBe(false);
+    expect(note.className).toContain('min-w-0');
+    expect(screen.getByTestId('tab-presence-note-name').className).toContain('truncate');
+    // Lem's marks are all still there.
+    expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
+    expect(screen.getByTestId('tab-account').textContent).toBe('Account');
+    expect(screen.getByTestId('tab-workspace')).toBeTruthy();
+  });
+
+  it('[secure] every name in the bar, the panel and the interstitial truncates in its own box', async () => {
+    const shares: TabShare[] = [{ ...SHARE_BOB, grantee_name: LONG.slice(0, 128) }];
+    await panel(
+      me({ owner_id: OWNER, resource_label: LONG, machine_alias: LONG, account_name: LONG }),
+      presenceOf(OWNER, [{ user_id: BOB, name: LONG }]),
+      shares,
+    );
+    for (const id of ['tab-resource', 'tab-account'])
+      expect(screen.getByTestId(id).className, `[secure] ${id} does not truncate`).toContain('truncate');
+    const line = screen.getByTestId('tab-presence-line');
+    const [who, role] = [...line.children];
+    expect(who?.className, "[secure] a person's name in the panel does not truncate").toContain('truncate');
+    expect(role?.className, "[secure] Lem's role word in the panel can be pushed aside").toContain(
+      'shrink-0',
+    );
+    cleanup();
+    render(<Interstitial me={me({ resource_label: LONG })} path="/x" choose={vi.fn()} />);
+    expect(screen.getByTestId('tab-interstitial-name').className).toContain('truncate');
+  });
+});
+
+describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
+  it("[secure] a guest's: Lem's logo, Shared with you, by its owner, and the account", () => {
+    render(
+      <Interstitial
+        me={me({
+          share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+          role: 'app.user',
+          owner_name: 'Ann',
+          account_name: 'Bo',
+        })}
+        path="/x"
+        choose={vi.fn()}
+      />,
+    );
+    const bar = screen.getByTestId('tab-interstitial-bar');
+    expect(bar.querySelector('svg, img'), 'the logo').not.toBe(null);
+    expect(
+      screen.getByTestId('guest-marker').textContent,
+      "[secure] a share's interstitial was not marked",
+    ).toBe('Shared with you');
+    expect(screen.getByTestId('tab-owner').textContent).toBe('by Ann');
+    expect(
+      screen.getByTestId('tab-account').textContent,
+      '[secure] the interstitial does not name the account',
+    ).toBe('Bo');
+    cleanup();
+    render(<Interstitial me={me()} path="/x" choose={vi.fn()} />);
+    expect(screen.queryByTestId('guest-marker')).toBe(null);
+    expect(screen.getByTestId('tab-account').textContent).toBe('Account');
+  });
+});
+
+describe('a page the bfcache gives back (§8, S3-3)', () => {
+  it('[secure] covers the live page while it asks, and never starts its connection again', () => {
+    let current: Screen = { s: 'live' };
+    const fns = new Set<() => void>();
+    const shell = {
+      ...liveShell(me()),
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      getScreen: () => current,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    const show = (s: Screen) => {
+      current = s;
+      act(() => {
+        for (const fn of fns) fn();
+      });
+    };
+    show({ s: 'live', checking: true });
+    expect(screen.getByTestId('tab-checking')).toBeTruthy();
+    expect(screen.getByTestId('tab-frame'), 'the frame stays mounted under the cover').toBeTruthy();
+    show({ s: 'live' });
+    expect(screen.queryByTestId('tab-checking')).toBe(null);
+    expect(shell.conn?.start, '[secure] the connection was started again').toHaveBeenCalledTimes(1);
   });
 });

@@ -348,6 +348,8 @@ describe('the end of a tab session (§8)', () => {
   it('[secure] a clear that did not finish stays owed, and runs first at the next load', async () => {
     const w = world();
     await opened(w);
+    const cur = await w.store.current();
+    if (cur !== null) await w.store.setKind(cur.jkt, 'app');
     w.cp.end('signed_out');
     const storage = new MemStorage();
     const failing = vi.fn(async () => false);

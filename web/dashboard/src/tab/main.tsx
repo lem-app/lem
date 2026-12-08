@@ -23,7 +23,7 @@ import '@/theme.css';
 import { TabApi } from './api';
 import { readTabConfig, type TabConfig } from './config';
 import { Refusal, REFUSED_TEXT, TabApp } from './TabApp';
-import { TabShell } from './shell';
+import { TabShell, watchShown } from './shell';
 import { IdbTabStore } from './store';
 
 const root = document.getElementById('root');
@@ -79,9 +79,7 @@ if (cfg === null || !able) {
     go: (url) => location.replace(url),
   });
   // A page the bfcache gives back asks again before it shows anything (§8).
-  window.addEventListener('pageshow', (e) => {
-    if (e.persisted) void shell.shown();
-  });
+  watchShown(window, shell);
   view.render(
     <IconDefaults>
       <TabApp shell={shell} workspace={`${cfg.cpOrigin}${WORKSPACES_PATH}`} />

@@ -30,7 +30,13 @@
  *              (§6); then the connection on the tab API and the tab's own
  *              signaling socket (§5.2)
  *   end        §8: signed_out and share_ended clear (marked first), and
- *              unknown; expired, gone, replaced never; rekeyed opens again
+ *              unknown; expired, gone, replaced never; rekeyed opens again.
+ *              A clear needs the kind (an app's partition; a terminal holds
+ *              nothing): unknown, no frame was ever loaded here, so nothing
+ *              is cleared or marked
+ *   off        a not_found that is not the token route's unknown_key (own
+ *              tabs switched off answers it to every route) ends nothing:
+ *              "not available right now", asked again by itself
  *
  * The frame is posted init and the connection messages only (the driver's,
  * runtime/connection.ts): never the token, a key, a signature, a nonce, a
@@ -63,8 +69,10 @@ export type Kind = 'terminal' | 'app';
 export type Screen =
   | { s: 'busy' }
   | { s: 'used' }
-  | { s: 'interstitial'; path: string }
-  | { s: 'live' }
+  /** checking: a page the bfcache gave back, asking whether its session
+   * lives (§8): what it shows stays mounted, covered, and takes nothing. */
+  | { s: 'interstitial'; path: string; checking?: true }
+  | { s: 'live'; checking?: true }
   | { s: 'ended'; end: End }
   | { s: 'failed'; text: string; retryAt?: number };
 
@@ -94,7 +102,19 @@ export const FAILED_TEXT = {
   limited: 'This browser is sending Lem too many requests.',
   limitedNetwork: 'Your network is sending Lem too many requests. Others on it may be using Lem too.',
   mismatch: "This tab doesn't match what it was opened for. Open it again from Workspaces.",
+  unavailable: "This tab isn't available right now. It tries again by itself.",
 } as const;
+
+/** The first wait before an unavailable tab asks again, doubling to at most
+ * RECOVER_MAX_MS (±20 %). */
+export const RECOVER_MS = 5_000;
+export const RECOVER_MAX_MS = 60_000;
+
+/** A not_found other than the token route's unknown_key: own tabs switched
+ * off, or a signature the CP no longer takes. Never an end (§8). */
+export function unavailable(e: unknown): boolean {
+  return e instanceof ProblemError && e.problem.code === 'not_found';
+}
 
 /** "in 30 seconds", "in 2 minutes": a Retry-After's wait, in words. */
 export function waitWords(seconds: number | null): string {
@@ -113,6 +133,7 @@ export function failedText(e: unknown, now = Date.now()): { text: string; retryA
     const after = e instanceof TabLimited ? e.retryAfter : null;
     return { text: `${who} Try again ${waitWords(after)}.`, retryAt: now + (after ?? 60) * 1000 };
   }
+  if (unavailable(e)) return { text: FAILED_TEXT.unavailable };
   return { text: FAILED_TEXT.network };
 }
 
@@ -277,8 +298,21 @@ export class TabShell {
     for (const fn of [...this.listeners]) fn();
   }
 
+  private recoverWait = RECOVER_MS;
+  private recoverTimer: ReturnType<typeof setTimeout> | null = null;
+
   private fail(e: unknown): void {
     this.set({ s: 'failed', ...failedText(e, this.now()) });
+    if (!unavailable(e) || this.recoverTimer !== null) return;
+    // Not available (own tabs off): asked again by itself, backing off;
+    // nothing was ended, cleared or forgotten.
+    const wait = this.recoverWait * (0.8 + 0.4 * Math.random());
+    this.recoverWait = Math.min(this.recoverWait * 2, RECOVER_MAX_MS);
+    this.recoverTimer = setTimeout(() => {
+      this.recoverTimer = null;
+      this.set({ s: 'busy' });
+      void this.resume();
+    }, wait);
   }
 
   /** Try again after a limit: the page loads again at /, which asks again. */
@@ -310,6 +344,16 @@ export class TabShell {
         return await this.live();
       }
       this.path = l.kind === 'deep' ? l.path : null;
+    } catch (e) {
+      return this.fail(e);
+    }
+    await this.resume();
+  }
+
+  /** With the page's path known: its current key's session, then its
+   * resource; or a new open. Also what a tab not available asks again. */
+  private async resume(): Promise<void> {
+    try {
       if ((await this.d.store.current()) === null) return await this.open(this.path, null);
       const out = await this.session.refresh();
       if (out.state === 'live') await this.live();
@@ -428,18 +472,23 @@ export class TabShell {
   /** The bfcache gave the page back (pageshow persisted): it asks again
    * whether its session lives before showing anything (§8). */
   async shown(): Promise<void> {
-    if (this.screen.s !== 'live' && this.screen.s !== 'interstitial') return;
     const before = this.screen;
-    this.set({ s: 'busy' });
+    if (before.s !== 'live' && before.s !== 'interstitial') return;
+    // Covered, not unmounted: the frame, its connection and an app's path
+    // stay as they were (a remount would start a second connection and
+    // post init with the path again, unclicked: S3-3).
+    this.set({ ...before, checking: true });
     try {
       const out = await this.session.refresh();
-      if (out.state === 'live') this.set(before);
+      if (out.state === 'live' && this.screen.s === before.s) this.set(before);
     } catch (e) {
       this.fail(e);
     }
   }
 
   private teardown(): void {
+    if (this.recoverTimer !== null) clearTimeout(this.recoverTimer);
+    this.recoverTimer = null;
     this.interstitial = null;
     this.conn?.close('signout');
     this.conn = null;
@@ -459,8 +508,13 @@ export class TabShell {
       const cur = await this.d.store.current();
       // A key no tab session held: forgotten, and cleared after.
       if (e.state === 'unknown' && cur !== null) await this.d.store.dropCurrent(cur.jkt);
-      if (endClears(e)) {
-        if ((this.kind ?? cur?.kind) === 'terminal') clearPaid(this.d.storage);
+      // The kind is noted (on every key this origin held, store.ts) before
+      // any frame mounts: unknown, nothing was ever framed here, and an
+      // app's clear framed for a terminal's host could never finish
+      // (S3-7). A terminal holds nothing to clear.
+      const kind = this.kind ?? cur?.kind;
+      if (endClears(e) && kind !== undefined) {
+        if (kind === 'terminal') clearPaid(this.d.storage);
         else
           await clearApp(this.d.storage, this.d.cfg.core, this.d.cfg.suffix, this.d.cfg.port, this.d.clear);
       }
@@ -478,6 +532,14 @@ export class TabShell {
   get resourceKind(): Kind | null {
     return this.kind;
   }
+}
+
+/** The pageshow re-check (§8, §3.3): a page the bfcache gives back asks
+ * whether its session lives before it shows anything. */
+export function watchShown(target: Pick<Window, 'addEventListener'>, shell: Pick<TabShell, 'shown'>): void {
+  target.addEventListener('pageshow', (e) => {
+    if (e.persisted) void shell.shown();
+  });
 }
 
 /** The resource's name as text (never markup: React sets it as text). */

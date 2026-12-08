@@ -620,7 +620,11 @@ the bar in full screen; read the shell's memory through a side channel where pro
     app sign-in. A superseded key is never unknown while its row exists. With no current record at
     all (never opened, or the database gone with its key, §4.1) there is nothing to ask about and
     nothing is cleared: the tab simply opens. So both kinds of expiry keep
-    data for 30 days and clear after.
+    data for 30 days and clear after. The token route says so with its own problem code,
+    `unknown_key` (404), and the shell clears for that code only: any other 404 (own tabs switched
+    off, which answers `not_found` to every `/__lem/tab/*` route; a signature that no longer
+    verifies after the origin line changed) clears nothing and shows "not available right now",
+    which recovers by itself when the route answers again (PR #252 review, S2-2).
 - **No top-level hop at sign-out** through every tab's origin: it is one navigation per origin,
   fails half-way on a closed lid, and reaches only the tabs this sign-in opened (§20 D4).
 - **What `clear` cannot reach:** native cookies an app set with `Domain=lemhost.app` (`clear.js`

@@ -337,6 +337,9 @@ export class ResourceConnection {
   /** The prepare in flight, if any (2). */
   private prepared: Promise<string> | null = null;
   private initPosted = false;
+  /** A tab shell's path (ConnectionDeps.path), taken by the first init
+   * only: no later init, however it comes, carries it (PR #252 S3-3). */
+  private path: string | undefined;
   private attempt: Attempt | null = null;
   private generation = 0;
   private closed = false;
@@ -356,6 +359,7 @@ export class ResourceConnection {
 
   constructor(d: ConnectionDeps) {
     this.d = d;
+    this.path = d.path;
     this.snap = {
       status: 'loading',
       path: null,
@@ -436,6 +440,8 @@ export class ResourceConnection {
   private initMessage(): FrameInit {
     const r = this.d.resource;
     if (r.ref.kind === 'app' && 'upstream' in r) {
+      const path = this.path;
+      this.path = undefined;
       return {
         v: 1,
         t: 'init',
@@ -444,7 +450,7 @@ export class ResourceConnection {
         machine_id: this.d.machineId,
         resource_id: r.ref.id,
         upstream: { port: r.upstream.port, family: r.upstream.family },
-        ...(this.d.path === undefined ? {} : { path: this.d.path }),
+        ...(path === undefined ? {} : { path }),
       };
     }
     const scroll = touchScrollByVersion(this.d.engineVersion);

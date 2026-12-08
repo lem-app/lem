@@ -73,13 +73,22 @@ export const STABLE_MS = 5_000;
 /** The closes after which a socket is opened again: 4000 (the CP restarts,
  * or the socket fell behind), 1001 and 1006 (the network, a refused
  * upgrade). Never after 4001 (signed out), 4002 (a contract violation:
- * a bug, wire catalogue) or 4003 (USER_MISMATCH). */
+ * a bug, wire catalogue; a tab's socket: TAB_AUTH_TRIES) or 4003
+ * (USER_MISMATCH). */
 const REOPEN_AFTER = new Set([1001, 1006, 4000]);
+/** A tab's socket refused at its auth (the CP's 4002 when tab.auth came
+ * late or did not verify, say because the Web Lock was held up; or the
+ * shell's own close when it could not answer the challenge) is opened
+ * again too, at the same backoff, this many times in a row at most: then
+ * the connection says signaling closed and the bar offers Reconnect
+ * (PR #252 review, S3-6). A socket that stays open STABLE_MS starts the
+ * count over. */
+export const TAB_AUTH_TRIES = 3;
+/** The CP's close of a socket that broke the contract or failed its auth. */
+const CONTRACT = 4002;
 /** The close of an upgrade whose ?user= is not the session's user: the
  * browser signed in as someone else in another tab. */
 export const USER_MISMATCH = 4003;
-/** Whether a socket closed with code is opened again (while one is needed). */
-const reopensAfter = (code: number): boolean => REOPEN_AFTER.has(code);
 
 export class SignalingSocket implements Signaling {
   private ws: WebSocket | null = null;
@@ -95,6 +104,8 @@ export class SignalingSocket implements Signaling {
   private readonly onUserMismatch: () => void;
 
   private readonly tab: TabSocketOptions | null;
+  /** A tab socket's refused auths in a row. */
+  private authFails = 0;
 
   /** origin: the control plane's. user: the user this page was built for,
    * named in ?user= on every upgrade (a browser cannot set a WebSocket's
@@ -168,8 +179,13 @@ export class SignalingSocket implements Signaling {
         if (openedAt !== null) {
           if (this.ws !== ws) return; // superseded: a newer socket is current
           this.ws = null;
-          if (Date.now() - openedAt >= STABLE_MS) this.reopenMs = REOPEN_MS;
+          if (Date.now() - openedAt >= STABLE_MS) {
+            this.reopenMs = REOPEN_MS;
+            this.authFails = 0;
+          }
         }
+        if (this.tab !== null && !REOPEN_AFTER.has(e.code) && (!authed || e.code === CONTRACT))
+          this.authFails++;
         reject(new Error('signaling closed'));
         if (e.code === USER_MISMATCH) {
           // The page's sign-in has ended: nothing is reopened, and the
@@ -177,12 +193,12 @@ export class SignalingSocket implements Signaling {
           this.shut = true;
           this.onUserMismatch();
         }
-        const reopens = !this.shut && reopensAfter(e.code);
+        const reopens = !this.shut && this.reopensAfter(e.code, !authed);
         // The connections are not ended here: the host keeps each until its
         // lease lapses (ADR-0002 §10, notes L32), and each connection
         // decides what a close means for it.
         for (const fn of [...this.closes]) fn(e.code, reopens);
-        this.reopen(e.code);
+        this.reopen(reopens);
       };
       ws.onmessage = (e: MessageEvent) => {
         if (typeof e.data !== 'string') return;
@@ -232,10 +248,17 @@ export class SignalingSocket implements Signaling {
     return this.byKey.size > 0 || this.byCid.size > 0;
   }
 
+  /** Whether a socket closed with code is opened again (while one is
+   * needed); refused: a tab's socket that never got past its auth. */
+  private reopensAfter(code: number, refused: boolean): boolean {
+    if (REOPEN_AFTER.has(code)) return true;
+    return this.tab !== null && (refused || code === CONTRACT) && this.authFails <= TAB_AUTH_TRIES;
+  }
+
   /** Opens a socket again after a close (a failed attempt closes too),
    * while one is needed. */
-  private reopen(code: number): void {
-    if (this.shut || !reopensAfter(code) || !this.needed() || this.reopenTimer !== null) return;
+  private reopen(reopens: boolean): void {
+    if (this.shut || !reopens || !this.needed() || this.reopenTimer !== null) return;
     this.reopenTimer = setTimeout(
       () => {
         this.reopenTimer = null;

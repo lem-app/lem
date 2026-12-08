@@ -30,7 +30,7 @@ import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import { connecting, statusLabel, tone } from '@/components/workspace/conn';
 import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
-import { plain } from '@/lib/sharing';
+import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
 import type { ResourceConnection } from '@/runtime/connection';
@@ -142,6 +142,28 @@ function WorkspaceLink({ href, className }: { href: string; className?: string }
 
 export function TabApp({ shell, workspace }: { shell: TabShell; workspace: string }) {
   const screen: Screen = useSyncExternalStore(shell.subscribe, shell.getScreen);
+  // A page the bfcache gave back, asking whether its session lives: what
+  // it shows stays mounted in its place (its frame, its connection),
+  // covered and taking nothing until the answer (§8, S3-3).
+  const checking = (screen.s === 'live' || screen.s === 'interstitial') && screen.checking === true;
+  return (
+    <>
+      <Page shell={shell} workspace={workspace} screen={screen} />
+      {checking && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background"
+          data-testid="tab-checking"
+        >
+          <p className="text-muted-foreground" role="status">
+            Opening…
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Page({ shell, workspace, screen }: { shell: TabShell; workspace: string; screen: Screen }) {
   switch (screen.s) {
     case 'busy':
       return (
@@ -229,39 +251,104 @@ export function Interstitial({
     choose(open);
   };
   return (
-    <Centered>
-      <div
-        role="group"
-        aria-label="Open a page"
-        className="flex flex-col items-center gap-3"
-        data-testid="tab-interstitial"
+    <div className="flex h-dvh flex-col">
+      {/* The bar's own marks (§7.1, S3-4): Lem's, whose it is, and the
+          account, before anything of the resource shows. */}
+      <header
+        className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs"
+        data-testid="tab-interstitial-bar"
       >
-        <p>
-          A link wants to open this page of <span className="font-semibold">{resourceName(me)}</span>:
-        </p>
-        <code
-          className="block max-w-full break-all rounded-md bg-subtle px-3 py-2 text-left font-mono text-sm"
-          data-testid="tab-path"
-        >
-          {path}
-        </code>
-        <span className="flex flex-wrap justify-center gap-2">
-          <Button
-            variant="outline"
-            aria-disabled={!armed}
-            data-arm="tab-front"
-            onClick={guard('tab-front', once(false))}
-          >
-            Go to the front page
-          </Button>
-          <Button aria-disabled={!armed} data-arm="tab-open" onClick={guard('tab-open', once(true))}>
-            Open this page
-          </Button>
+        <Marks me={me} />
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          <Account me={me} />
         </span>
-      </div>
-    </Centered>
+      </header>
+      <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-auto p-6 text-center">
+        <div
+          role="group"
+          aria-label="Open a page"
+          className="flex max-w-md flex-col items-center gap-3"
+          data-testid="tab-interstitial"
+        >
+          <p className="flex max-w-full flex-wrap justify-center gap-x-1">
+            <span>A link wants to open this page of</span>
+            <span className="min-w-0 max-w-full truncate font-semibold" data-testid="tab-interstitial-name">
+              {resourceName(me)}
+            </span>
+          </p>
+          <code
+            className="block max-w-full break-all rounded-md bg-subtle px-3 py-2 text-left font-mono text-sm"
+            data-testid="tab-path"
+          >
+            {path}
+          </code>
+          <span className="flex flex-wrap justify-center gap-2">
+            <Button
+              variant="outline"
+              aria-disabled={!armed}
+              data-arm="tab-front"
+              onClick={guard('tab-front', once(false))}
+            >
+              Go to the front page
+            </Button>
+            <Button aria-disabled={!armed} data-arm="tab-open" onClick={guard('tab-open', once(true))}>
+              Open this page
+            </Button>
+          </span>
+        </div>
+      </main>
+    </div>
   );
 }
+
+/**
+ * The bar's left-hand marks (§7.1): Lem's logo, and for a share Lem's
+ * fixed "Shared with you" (shrink-0), then each name another person chose
+ * in its own box that truncates, so none can push a mark of Lem's aside
+ * (S2-1). The role words are Lem's and keep their place.
+ */
+function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }) {
+  const guest = me.share_id !== undefined;
+  const owner = plain(me.owner_name ?? '');
+  return (
+    <>
+      <LemLogo className="h-3.5 shrink-0" />
+      {/* The user's own: no mark, as in the Workspace. A share: Lem's own
+          fixed words, then the owner's name outside them. */}
+      {guest && <GuestMarker />}
+      {guest && owner !== '' && (
+        <span className="min-w-0 max-w-40 shrink truncate text-muted-foreground" data-testid="tab-owner">
+          by {owner}
+        </span>
+      )}
+      <span className="min-w-0 max-w-64 truncate font-medium" data-testid="tab-resource">
+        {resourceName(me)}
+      </span>
+      {machine && (
+        <span
+          className="hidden min-w-0 items-center gap-1 text-muted-foreground sm:flex"
+          data-testid="tab-machine"
+        >
+          <span className="min-w-0 max-w-40 truncate">{machineAlias(me)}</span>
+          {/* A space for the text alone: flex lays out no text between. */}
+          {me.role !== undefined && ' '}
+          {me.role !== undefined && <span className="shrink-0">· {ROLE_WORD[me.role]}</span>}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The signed-in account, in its own box. */
+function Account({ me }: { me: TabMeResponse }) {
+  return (
+    <span className="max-w-32 truncate" data-testid="tab-account">
+      {accountName(me)}
+    </span>
+  );
+}
+
+const started = new WeakSet<ResourceConnection>();
 
 function Live({
   shell,
@@ -277,7 +364,11 @@ function Live({
   const area = useRef<HTMLDivElement>(null);
   const kb = useKeyboardViewport();
   useEffect(() => {
-    if (area.current !== null) void conn.start(area.current);
+    // Once per connection, whatever mounts this again: a second start
+    // would post init (an app's path with it) and connect again (S3-3).
+    if (area.current === null || started.has(conn)) return;
+    started.add(conn);
+    void conn.start(area.current);
   }, [conn]);
   return (
     <PresenceContext.Provider value={shell.presence}>
@@ -320,31 +411,18 @@ function Bar({
     (fn) => conn.subscribe(fn),
     () => conn.snapshot,
   );
-  const guest = me.share_id !== undefined;
-  const owner = plain(me.owner_name ?? '');
   const down = snap.status !== 'open' && !connecting(snap);
+  const source = presenceSource(me);
   return (
     <header
       className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs"
       data-testid="tab-bar"
     >
-      <LemLogo className="h-3.5 shrink-0" />
-      {/* The user's own: no mark, as in the Workspace. A share: Lem's own
-          fixed words, then the owner's name outside them. */}
-      {guest && <GuestMarker />}
-      {guest && owner !== '' && (
-        <span className="min-w-0 max-w-40 shrink truncate text-muted-foreground" data-testid="tab-owner">
-          by {owner}
-        </span>
-      )}
-      <span className="min-w-0 truncate font-medium" data-testid="tab-resource">
-        {resourceName(me)}
-      </span>
-      <span className="hidden min-w-0 truncate text-muted-foreground sm:inline" data-testid="tab-machine">
-        {machineAlias(me)}
-        {me.role !== undefined && ` · ${ROLE_WORD[me.role]}`}
-      </span>
-      <span className="ml-auto flex shrink-0 items-center gap-2">
+      <Marks me={me} machine />
+      {/* Another person's words (their name), quoted and cut, in their own
+          box outside Lem's right-hand group (S2-1). */}
+      <PresenceNote source={source} resource={me.resource} />
+      <span className="ml-auto flex shrink-0 items-center gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
         <span className="flex items-center gap-1" data-testid="tab-status" data-status={snap.status}>
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
@@ -358,9 +436,7 @@ function Bar({
         {shell.copy !== null && me.kind === 'terminal' && (
           <CopyOff copy={shell.copy} machineId={me.machine_id} off={() => shell.copyOff()} />
         )}
-        <span className="max-w-32 truncate" data-testid="tab-account">
-          {accountName(me)}
-        </span>
+        <Account me={me} />
         <WorkspaceLink href={workspacesHref(workspace, me)} />
       </span>
     </header>
@@ -433,26 +509,12 @@ function PresenceIndicator({
   shell: Pick<TabShell, 'subscribeShares' | 'getShares' | 'stopSharing'>;
 }) {
   const shares = useSyncExternalStore(shell.subscribeShares, shell.getShares);
-  const source =
-    me.share_id !== undefined
-      ? { kind: 'share' as const, shareId: me.share_id }
-      : { kind: 'machine' as const, machineId: me.machine_id };
-  const p = usePresenceOf(source, me.resource, true);
+  const p = usePresenceOf(presenceSource(me), me.resource, true);
   const [open, setOpen] = useState(false);
-  const note = useJoinNote(p?.people ?? null);
   const people = p?.people ?? [];
-  if (people.length === 0 && note === null) return null;
+  if (people.length === 0) return null;
   return (
     <span className="relative flex items-center gap-1">
-      {note !== null && (
-        <span
-          className="hidden text-muted-foreground sm:inline"
-          role="status"
-          data-testid="tab-presence-note"
-        >
-          {note}
-        </span>
-      )}
       {people.length > 0 && (
         <Button
           size="xs"
@@ -469,7 +531,7 @@ function PresenceIndicator({
       )}
       {open && people.length > 0 && (
         <ul
-          className="absolute right-0 top-7 z-20 min-w-48 rounded-lg border border-border bg-surface p-2 shadow-sm"
+          className="absolute right-0 top-7 z-20 w-72 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-surface p-2 shadow-sm"
           data-testid="tab-presence-panel"
         >
           {people.map((e, i) => {
@@ -485,8 +547,8 @@ function PresenceIndicator({
                 className="flex items-center justify-between gap-3 py-0.5"
                 data-testid="tab-presence-line"
               >
-                <span className="truncate">{personName(e)}</span>
-                <span className="text-muted-foreground">{roleWord(e, me.owner_id)}</span>
+                <span className="min-w-0 flex-1 truncate">{personName(e)}</span>
+                <span className="shrink-0 text-muted-foreground">{roleWord(e, me.owner_id)}</span>
                 {share !== undefined && (
                   <StopSharing who={shareName(share)} stop={() => shell.stopSharing(share.id)} />
                 )}
@@ -499,10 +561,50 @@ function PresenceIndicator({
   );
 }
 
+/** Whose presence the tab reads: its share's, or the owner's machine's. */
+function presenceSource(me: TabMeResponse) {
+  return me.share_id !== undefined
+    ? { kind: 'share' as const, shareId: me.share_id }
+    : { kind: 'machine' as const, machineId: me.machine_id };
+}
+
+/** A person as a note names them (S2-1): their own words quoted and cut to
+ * 48 characters (toastName, as the Workspace's notes), so the note's other
+ * words stay Lem's; Lem's "Someone" for no name. */
+export function noteName(e: PresenceEntry): string {
+  return e.name === undefined || plain(e.name) === '' ? 'Someone' : toastName(e.name);
+}
+
+/** The join or leave note, outside the right-hand group: the name in a box
+ * that truncates, Lem's word after it in one that does not. */
+function PresenceNote({
+  source,
+  resource,
+}: {
+  source: Parameters<typeof usePresenceOf>[0];
+  resource: string;
+}) {
+  const p = usePresenceOf(source, resource, true);
+  const note = useJoinNote(p?.people ?? null);
+  if (note === null) return null;
+  return (
+    <span
+      className="hidden min-w-0 shrink items-center gap-1 text-muted-foreground sm:flex"
+      role="status"
+      data-testid="tab-presence-note"
+    >
+      <span className="min-w-0 truncate" data-testid="tab-presence-note-name">
+        {note.who}
+      </span>{' '}
+      <span className="shrink-0">{note.what}</span>
+    </span>
+  );
+}
+
 /** "Bob joined" / "Bob left" for a few seconds after the list changes. */
-function useJoinNote(people: PresenceEntry[] | null): string | null {
+function useJoinNote(people: PresenceEntry[] | null): { who: string; what: string } | null {
   const before = useRef<PresenceEntry[] | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ who: string; what: string } | null>(null);
   const key = (e: PresenceEntry) => `${e.user_id ?? '?'}:${e.mode}`;
   // The list's identity, so the note's timer outlives re-renders.
   const ids = people === null ? null : people.map(key).sort().join(',');
@@ -516,9 +618,9 @@ function useJoinNote(people: PresenceEntry[] | null): string | null {
     const left = prev.find((e) => !now.has(key(e)));
     const text =
       joined !== undefined
-        ? `${personName(joined)} joined`
+        ? { who: noteName(joined), what: 'joined' }
         : left !== undefined
-          ? `${personName(left)} left`
+          ? { who: noteName(left), what: 'left' }
           : null;
     if (text === null) return;
     setNote(text);

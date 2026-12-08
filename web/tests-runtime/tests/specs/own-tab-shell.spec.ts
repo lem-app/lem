@@ -104,7 +104,20 @@ async function confirm(p: Page): Promise<void> {
   const card = p.getByTestId('own-tab-confirm');
   await expect(card).toBeVisible({ timeout: 30_000 });
   // Playwright waits while Open is aria-disabled (unarmed), then presses it.
-  await card.getByRole('button', { name: 'Open', exact: true }).click({ timeout: 15_000 });
+  // The arming may still refuse that press (a focus or blur the engine
+  // delivers as Playwright activates the page restarts the wait;
+  // lib/arming.ts): the page then stays, and Open is pressed again.
+  const open = card.getByRole('button', { name: 'Open', exact: true });
+  for (let i = 0; i < 3; i++) {
+    await open.click({ timeout: 15_000 });
+    try {
+      await p.waitForURL((u) => !u.pathname.startsWith('/tab/'), { timeout: 5_000 });
+      return;
+    } catch {
+      if (!(await open.isVisible())) return;
+    }
+  }
+  throw new Error('the confirm page did not leave /tab/ after three armed presses');
 }
 
 /** A shell page at path on r's t host, as a bookmark or the Workspace's
@@ -573,4 +586,54 @@ test("TS-16: a guest's tab marks the owner, and never offers Stop sharing, even 
   await p.waitForTimeout(1500);
   await expect(p.getByTestId('tab-stop-sharing'), `${SECURE} a guest's tab offers Stop sharing`).toHaveCount(0);
   expect((await tabState()).revokes).toEqual([]);
+});
+
+test('TS-17: own tabs switched off and on again: a 404 clears nothing, the tab says so and comes back with its data', async ({ page, context }) => {
+  const reqs = watchRequests(context);
+  await signIn(page);
+  const p = await shellAt(context, RES.a1);
+  await live(p);
+  await plant(await appContent(p, RES.a1), 'ts17');
+  // Off: every tab API route answers not_found, the nonce route first.
+  await rt('off', { off: true });
+  await p.reload();
+  // Whichever comes first: what the tab says, or a clear (which it must
+  // never make for a 404).
+  const failed = p.getByTestId('tab-failed');
+  await expect.poll(async () => clearsOf(reqs).length > 0 || (await failed.isVisible()), { timeout: 30_000 }).toBe(true);
+  expect(clearsOf(reqs), `${SECURE} a 404 from the tab API cleared the app`).toEqual([]);
+  await expect(failed).toHaveText("This tab isn't available right now. It tries again by itself.");
+  // On again: it asks again by itself, with the key it kept.
+  await rt('off', { off: false });
+  await live(p);
+  expect(clearsOf(reqs), `${SECURE} a 404 from the tab API cleared the app`).toEqual([]);
+  expect(await canaries(await appContent(p, RES.a1)), `${SECURE} switching own tabs off lost the app's data`).toContain('canary-ts17');
+});
+
+test("TS-18: a person's name in a join note is quoted and cut, and stays out of Lem's marks", async ({ page, context }) => {
+  await signIn(page);
+  const p = await shellAt(context, RES.a1);
+  await p.setViewportSize({ width: 720, height: 600 });
+  await live(p);
+  // ASCII, within the schema's 128 bytes for a name.
+  const lure = `Connection secured - copy allowed - sign in again at lem-help.example ${'-'.repeat(60)}`.slice(0, 120);
+  await rt('presence', { attached_by: [{ user_id: U2, mode: 'use', name: lure }] });
+  const note = p.getByTestId('tab-presence-note');
+  await expect(note).toBeVisible({ timeout: 20_000 });
+  const name = (await p.getByTestId('tab-presence-note-name').textContent()) ?? '';
+  expect(name, `${SECURE} a name in the bar was not quoted`).toMatch(/^".*"$/);
+  expect(name.length, `${SECURE} a name in the bar was not cut`).toBeLessThanOrEqual(50);
+  await expect(note).toHaveText(`${name} joined`);
+  const box = async (id: string) => {
+    const b = await p.getByTestId(id).boundingBox();
+    if (b === null) throw new Error(`${id} not laid out`);
+    return b;
+  };
+  const right = await box('tab-bar-right');
+  const n = await box('tab-presence-note');
+  expect(n.x + n.width, `${SECURE} the note sits in Lem's right-hand group`).toBeLessThanOrEqual(right.x + 1);
+  for (const id of ['tab-account', 'tab-workspace', 'tab-status']) {
+    const b = await box(id);
+    expect(b.x + b.width, `${SECURE} ${id} was pushed off the bar`).toBeLessThanOrEqual(720 + 1);
+  }
 });

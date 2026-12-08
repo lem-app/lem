@@ -1555,5 +1555,27 @@
         "replace": "rel: \"opener\", \"data-testid\": \"tab-workspace\""
       }
     ]
+  },
+  "shell-unknown-only-from-token": {
+    "control": "ADR-0014 §8 / PR #252 S2-2: only the token route's unknown_key ends a tab as unknown and clears; own tabs switched off (not_found everywhere) clears nothing",
+    "spec": "TS-17",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "e2.problem.code === \"unknown_key\")",
+        "replace": "(e2.problem.code === \"unknown_key\" || e2.problem.code === \"not_found\"))"
+      }
+    ]
+  },
+  "shell-note-quoted": {
+    "control": "ADR-0014 §7.1 / PR #252 S2-1: a person's name in the bar's join note is quoted and cut",
+    "spec": "TS-18",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "\"Someone\" : toastName(e2.name);",
+        "replace": "\"Someone\" : plain(e2.name);"
+      }
+    ]
   }
 }

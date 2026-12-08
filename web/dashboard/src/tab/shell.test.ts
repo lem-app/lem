@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// @vitest-environment node
+
+/**
+ * The shell's course past its frame's mount (ADR-0014 §3.3, §8), and the
+ * PR #252 review's findings on it: S2-2 (a 404 that is not unknown_key
+ * ends nothing), S3-2 (no unbounded wait under the lock), S3-3 (a bfcache
+ * restore keeps the frame), S3-7 (no clear for a kind never known), S3-8
+ * (the pageshow re-check; no frame once ended).
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProblemError } from '@/api/client';
+import type { TabMeResponse } from '@/api/types';
+import type { FrameHost } from '@/runtime/frame-host';
+import { originCore } from '@lem/runtime/lem-label.js';
+import { TAB_FETCH_MS, TabApi } from './api';
+import { CLEAR_MARK } from './clear';
+import type { TabConfig } from './config';
+import { FakeLocks, FakeTabCp } from './fake-cp';
+import { land, startOpen } from './open';
+import { LOCK_HOLD_MS, LockHeldTooLong, TabSession, locked, type Locks } from './session';
+import { FAILED_TEXT, TabShell, watchShown, type Screen } from './shell';
+import { MemoryTabStore } from './store';
+
+const CP = 'https://app.lem.test';
+const SUFFIX = 'u.lem.test';
+
+const APP: TabMeResponse = {
+  user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+  owner_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+  machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MC',
+  resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+  kind: 'app',
+  upstream: { port: 8080, family: 'v4' },
+  account_name: 'Account',
+  copy: 'off',
+};
+
+class MemStorage {
+  m = new Map<string, string>();
+  getItem(k: string) {
+    return this.m.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    this.m.set(k, v);
+  }
+  removeItem(k: string) {
+    this.m.delete(k);
+  }
+}
+
+const notFound = () =>
+  new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
+
+/** A t host of me's own resource, its control plane, and its stores. */
+async function world(me: TabMeResponse = APP) {
+  const core = await originCore({
+    cpOrigin: CP,
+    userId: me.user_id,
+    machineId: me.machine_id,
+    resourceId: me.resource,
+  });
+  const origin = `https://t${core}.${SUFFIX}`;
+  const cfg: TabConfig = {
+    cpOrigin: CP,
+    suffix: SUFFIX,
+    port: '',
+    build: '0123456789ab',
+    origin,
+    core,
+    label: `t${core}`,
+  };
+  const cp = new FakeTabCp(origin);
+  cp.meBody = me;
+  const store = new MemoryTabStore();
+  const locks = new FakeLocks() as unknown as Locks;
+  return { cfg, cp, store, locks };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+/** A whole open of w's host: start, the dashboard's mint, the land. */
+async function opened(w: World): Promise<void> {
+  const url = await startOpen(w.store, {
+    cpOrigin: CP,
+    label: w.cfg.label,
+    path: null,
+    w: null,
+    now: Date.now(),
+  });
+  const f = Object.fromEntries(
+    new URL(url).hash
+      .slice(1)
+      .split('&')
+      .map((p) => p.split('=')),
+  );
+  const session = new TabSession({ origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks });
+  const r = await land(
+    { origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
+    f.i ?? null,
+    w.cp.mint(f.b ?? ''),
+  );
+  if (r.state !== 'live') throw new Error('not opened');
+}
+
+function fakeHost(): FrameHost {
+  return {
+    mount: vi.fn(),
+    post: vi.fn(),
+    reload: vi.fn(),
+    unmount: vi.fn(),
+    onMessage: null,
+  } as unknown as FrameHost;
+}
+
+function shellOf(
+  w: World,
+  landing: ConstructorParameters<typeof TabShell>[0]['landing'] = { kind: 'front' },
+) {
+  const storage = new MemStorage();
+  const clear = vi.fn(async () => true);
+  const frameHost = vi.fn(() => fakeHost());
+  const shell = new TabShell({
+    cfg: w.cfg,
+    landing,
+    store: w.store,
+    api: w.cp,
+    locks: w.locks,
+    storage: storage as unknown as Storage,
+    go: vi.fn(),
+    clear,
+    frameHost,
+  });
+  const screens: Screen[] = [];
+  shell.subscribe(() => screens.push(shell.screen));
+  return { shell, storage, clear, frameHost, screens };
+}
+
+beforeEach(() => {
+  // The connection and presence listen for visibility; nothing else of the
+  // document is used here.
+  vi.stubGlobal('document', {
+    visibilityState: 'visible',
+    title: '',
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("a 404 that is not the token route's unknown_key ends nothing (§8, S2-2)", () => {
+  it('[secure] a 404 from the nonce route clears nothing, keeps the key, and recovers by itself', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const w = await world();
+    await opened(w);
+    const cur = await w.store.current();
+    if (cur !== null) await w.store.setKind(cur.jkt, 'app');
+    // Own tabs switched off: every /__lem/tab/* route answers not_found.
+    const off = vi.spyOn(w.cp, 'nonce').mockRejectedValue(notFound());
+    const { shell, clear, storage } = shellOf(w);
+    await shell.run();
+    expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.unavailable });
+    expect(clear, '[secure] a 404 from the nonce route cleared the app').not.toHaveBeenCalled();
+    expect(storage.getItem(CLEAR_MARK), '[secure] a 404 from the nonce route marked a clear').toBe(null);
+    expect((await w.store.current())?.jkt, '[secure] a 404 from the nonce route dropped the key').toBe(
+      cur?.jkt,
+    );
+    expect(shell.session.ended).toBe(null);
+    // Switched on again: the tab asks again by itself, and lives.
+    off.mockRestore();
+    // Its one timer is the next try (at most RECOVER_MS + 20 %); then real
+    // time, since the try signs with WebCrypto under the lock's own bound.
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersToNextTimerAsync();
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(shell.screen.s).toBe('live'));
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it('[secure] a not_found from the token route (a signature it no longer takes) ends nothing', async () => {
+    const w = await world();
+    await opened(w);
+    vi.spyOn(w.cp, 'token').mockRejectedValue(notFound());
+    const { shell, clear, storage } = shellOf(w);
+    await shell.run();
+    expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.unavailable });
+    expect(clear, '[secure] a token not_found cleared').not.toHaveBeenCalled();
+    expect(storage.getItem(CLEAR_MARK)).toBe(null);
+    expect(await w.store.current(), '[secure] a token not_found dropped the key').not.toBe(null);
+  });
+
+  it('[secure] switched off while live, then on: the tab and its app data survive', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, clear, storage } = shellOf(w);
+    await shell.run();
+    expect(shell.screen.s).toBe('live');
+    const nonce = vi.spyOn(w.cp, 'nonce').mockRejectedValue(notFound());
+    vi.spyOn(w.cp, 'me').mockRejectedValue(notFound());
+    // The token's renewal, while off.
+    await expect(shell.session.refresh()).rejects.toBeInstanceOf(ProblemError);
+    expect(shell.session.ended, '[secure] own tabs off ended the tab session').toBe(null);
+    expect(clear, '[secure] own tabs off cleared the app').not.toHaveBeenCalled();
+    expect(storage.getItem(CLEAR_MARK)).toBe(null);
+    expect(shell.screen.s).toBe('live');
+    nonce.mockRestore();
+    expect(await shell.session.refresh()).toEqual({ state: 'live' });
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it("[secure] the token route's unknown_key alone ends as unknown, and clears", async () => {
+    const w = await world();
+    await opened(w);
+    const cur = await w.store.current();
+    if (cur !== null) await w.store.setKind(cur.jkt, 'app');
+    w.cp.row = null; // the row and its keys deleted, 30 days after its end
+    const { shell, clear } = shellOf(w);
+    await shell.run();
+    await vi.waitFor(() => expect(clear).toHaveBeenCalled());
+    expect(await w.store.current()).toBe(null);
+  });
+});
+
+describe('no unbounded wait under the lock (S3-2)', () => {
+  it('[secure] a request that never answers is cut at TAB_FETCH_MS', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | null | undefined;
+    const api = new TabApi((_, init) => {
+      signal = init?.signal;
+      return new Promise<Response>(() => {});
+    });
+    const p = api.nonce().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(TAB_FETCH_MS);
+    expect(await p, '[secure] a hung request was waited on past TAB_FETCH_MS').toBeInstanceOf(Error);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('[secure] the lock is let go at LOCK_HOLD_MS whatever its holder still waits for', async () => {
+    vi.useFakeTimers();
+    const locks = new FakeLocks();
+    const hung = locked(locks as unknown as Locks, 'shared', () => new Promise<never>(() => {})).catch(
+      (e: unknown) => e,
+    );
+    const next = vi.fn(async () => 'ran');
+    const after = locked(locks as unknown as Locks, 'exclusive', next);
+    await vi.advanceTimersByTimeAsync(LOCK_HOLD_MS);
+    expect(await hung, '[secure] the lock was held past LOCK_HOLD_MS').toBeInstanceOf(LockHeldTooLong);
+    expect(await after).toBe('ran');
+    expect(locks.held).toEqual([]);
+  });
+});
+
+describe('a page the bfcache gives back (§8, S3-3, S3-8)', () => {
+  it('[secure] asks again with its frame and connection kept: no second connection, no init again', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, frameHost, screens } = shellOf(w);
+    await shell.run();
+    expect(shell.screen.s).toBe('live');
+    const conn = shell.conn;
+    const tokens = w.cp.calls.filter((c) => c.route === 'token').length;
+    screens.length = 0;
+    await shell.shown();
+    expect(w.cp.calls.filter((c) => c.route === 'token').length, 'it asked again').toBe(tokens + 1);
+    expect(
+      screens.map((s) => s.s),
+      '[secure] a restore left the live page (which remounts the frame and connects again)',
+    ).toEqual(['live', 'live']);
+    expect(screens[0]).toEqual({ s: 'live', checking: true });
+    expect(shell.screen).toEqual({ s: 'live' });
+    expect(shell.conn).toBe(conn);
+    expect(frameHost).toHaveBeenCalledTimes(1);
+  });
+
+  it('[secure] a pageshow from the bfcache asks again; an ordinary load does not', () => {
+    let fn: ((e: PageTransitionEvent) => void) | null = null;
+    const target = {
+      addEventListener: (type: string, f: (e: PageTransitionEvent) => void) => {
+        if (type === 'pageshow') fn = f;
+      },
+    } as unknown as Pick<Window, 'addEventListener'>;
+    const shown = vi.fn(async () => {});
+    watchShown(target, { shown });
+    const fire = (persisted: boolean) =>
+      (fn as ((e: PageTransitionEvent) => void) | null)?.({ persisted } as PageTransitionEvent);
+    fire(false);
+    expect(shown).not.toHaveBeenCalled();
+    fire(true);
+    expect(shown, '[secure] a page the bfcache gave back did not ask again').toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an end's clear needs the kind (§8, S3-7)", () => {
+  it('[secure] an end before the kind is known clears nothing and leaves no mark', async () => {
+    const w = await world();
+    await opened(w);
+    w.cp.end('signed_out');
+    const { shell, clear, storage } = shellOf(w);
+    await shell.run();
+    await vi.waitFor(() => expect(shell.screen.s).toBe('ended'));
+    expect(clear, '[secure] a clear was framed for a kind never known').not.toHaveBeenCalled();
+    expect(storage.getItem(CLEAR_MARK), '[secure] a clear that can never finish was marked').toBe(null);
+  });
+
+  it('[secure] a kind read under an earlier key holds for the next, so its end still clears', async () => {
+    const w = await world();
+    await opened(w);
+    const first = await w.store.current();
+    if (first !== null) await w.store.setKind(first.jkt, 'app');
+    await opened(w); // a new open: a new key, the same host and resource
+    expect((await w.store.current())?.kind, '[secure] a new key lost the kind').toBe('app');
+    w.cp.end('signed_out');
+    const { shell, clear } = shellOf(w);
+    await shell.run();
+    await vi.waitFor(() => expect(clear).toHaveBeenCalled());
+  });
+});
+
+describe('no frame once the session ended (§8, S3-8)', () => {
+  it('[secure] an end while the resource is read mounts no frame', async () => {
+    const w = await world();
+    await opened(w);
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const setKind = w.store.setKind.bind(w.store);
+    vi.spyOn(w.store, 'setKind').mockImplementation(async (jkt, kind) => {
+      await held;
+      return setKind(jkt, kind);
+    });
+    const { shell, frameHost } = shellOf(w);
+    const running = shell.run();
+    await vi.waitFor(() => expect(w.store.setKind).toHaveBeenCalled());
+    // Signed out meanwhile: the token route says so.
+    w.cp.end('signed_out');
+    await shell.session.refresh();
+    release();
+    await running;
+    await vi.waitFor(() => expect(shell.screen.s).toBe('ended'));
+    expect(frameHost, '[secure] a frame was mounted after the session ended').not.toHaveBeenCalled();
+    expect(shell.conn).toBe(null);
+  });
+});

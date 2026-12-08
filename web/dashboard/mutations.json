@@ -350,5 +350,215 @@
         "replace": ""
       }
     ]
+  },
+  "tab-unknown-only-from-token": {
+    "control": "ADR-0014 §8 / PR #252 S2-2: only the token route's unknown_key ends a tab as unknown (and clears); a not_found, the nonce route's or own tabs switched off, ends nothing",
+    "file": "src/tab/session.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "e.problem.code === 'unknown_key')",
+        "replace": "(e.problem.code === 'unknown_key' || e.problem.code === 'not_found'))"
+      }
+    ]
+  },
+  "tab-fetch-timeout": {
+    "control": "PR #252 S3-2: every tab API request is cut at TAB_FETCH_MS",
+    "file": "src/tab/api.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "`no answer from ${path}`)), TAB_FETCH_MS);",
+        "replace": "`no answer from ${path}`)), TAB_FETCH_MS * 1000);"
+      }
+    ]
+  },
+  "tab-lock-hold": {
+    "control": "PR #252 S3-2: lem-tab-exchange is never held past LOCK_HOLD_MS",
+    "file": "src/tab/session.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "reject(new LockHeldTooLong()), LOCK_HOLD_MS);",
+        "replace": "reject(new LockHeldTooLong()), LOCK_HOLD_MS * 1000);"
+      }
+    ]
+  },
+  "tab-bfcache-keeps-frame": {
+    "control": "PR #252 S3-3: a bfcache restore asks again with the live page kept (no remount: no second connection, no init with the path again)",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "this.set({ ...before, checking: true });",
+        "replace": "this.set({ s: 'busy' });"
+      }
+    ]
+  },
+  "tab-pageshow-recheck": {
+    "control": "ADR-0014 §8 / PR #252 S3-8: a page the bfcache gives back asks whether its session lives",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "if (e.persisted) void shell.shown();",
+        "replace": "void e;"
+      }
+    ]
+  },
+  "tab-kind-unknown-no-clear": {
+    "control": "PR #252 S3-7: an end before the kind is known marks and frames no clear that could never finish",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "if (endClears(e) && kind !== undefined) {",
+        "replace": "if (endClears(e)) {"
+      }
+    ]
+  },
+  "tab-kind-carried": {
+    "control": "PR #252 S3-7: a new key keeps the kind an earlier key of the host read, so its end still clears an app",
+    "file": "src/tab/store.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "const kind = c.kind ?? this.cur?.kind;",
+        "replace": "const kind = c.kind;"
+      }
+    ]
+  },
+  "tab-no-frame-after-end": {
+    "control": "ADR-0014 §8 / PR #252 S3-8: no frame mounts once the tab session ended",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "    if (this.session.ended !== null) return;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-stop-sharing-list": {
+    "control": "ADR-0014 §7.3 / PR #252 S3-8: the shell revokes only a share its own presence named",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/session.test.ts"],
+    "edits": [
+      {
+        "find": "    if (!this.shares.some((s) => s.id === shareId)) throw new Error('not a share of this tab');\n",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-socket-challenge-first": {
+    "control": "ADR-0014 §5.2 / PR #252 S3-8: a tab's socket takes the challenge first, once; anything else first closes it",
+    "file": "src/api/signaling.ts",
+    "tests": ["src/api/signaling.test.ts"],
+    "edits": [
+      {
+        "find": "if (m.type !== 'tab.challenge' || challenged) {",
+        "replace": "if (challenged) {"
+      }
+    ]
+  },
+  "tab-socket-copy": {
+    "control": "ADR-0014 §9 / PR #252 S3-8: tab.copy is taken on a tab's socket once authed",
+    "file": "src/api/signaling.ts",
+    "tests": ["src/api/signaling.test.ts"],
+    "edits": [
+      {
+        "find": "          tab?.onCopy(m.copy);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-socket-reopen-after-auth": {
+    "control": "PR #252 S3-6: a tab's socket refused at its auth (4002, or a challenge it could not answer) is opened again",
+    "file": "src/api/signaling.ts",
+    "tests": ["src/api/signaling.test.ts"],
+    "edits": [
+      {
+        "find": "return this.tab !== null && (refused || code === CONTRACT) && this.authFails <= TAB_AUTH_TRIES;",
+        "replace": "return false;"
+      }
+    ]
+  },
+  "tab-socket-reopen-bounded": {
+    "control": "PR #252 S3-6: a tab's socket refused at its auth is opened again TAB_AUTH_TRIES times in a row at most (no storm)",
+    "file": "src/api/signaling.ts",
+    "tests": ["src/api/signaling.test.ts"],
+    "edits": [
+      {
+        "find": " && this.authFails <= TAB_AUTH_TRIES;",
+        "replace": ";"
+      }
+    ]
+  },
+  "tab-config-host": {
+    "control": "ADR-0014 §3.2 / PR #252 S3-8: the shell runs on a t host of the configured suffix and port only, over https",
+    "file": "src/tab/config.ts",
+    "tests": ["src/tab/config.test.ts"],
+    "edits": [
+      {
+        "find": "  )\n    throw new Error('not a tab host');\n",
+        "replace": "  )\n    void 0;\n"
+      },
+      {
+        "find": "  if (origin !== loc.origin) throw new Error('not a tab host');\n",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-note-quoted": {
+    "control": "ADR-0014 §7.1 / PR #252 S2-1: a person's name in the bar's join note is quoted and cut (toastName)",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": ": toastName(e.name);",
+        "replace": ": plain(e.name);"
+      }
+    ]
+  },
+  "tab-note-outside-marks": {
+    "control": "ADR-0014 §7.1 / PR #252 S2-1: the join note sits outside Lem's right-hand group",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "      <PresenceNote source={source} resource={me.resource} />\n",
+        "replace": ""
+      },
+      {
+        "find": "        <PresenceIndicator me={me} shell={shell} />\n",
+        "replace": "        <PresenceIndicator me={me} shell={shell} />\n        <PresenceNote source={source} resource={me.resource} />\n"
+      }
+    ]
+  },
+  "tab-interstitial-marks": {
+    "control": "ADR-0014 §7.1 / PR #252 S3-4: the interstitial shows the bar's marks: Shared with you, by its owner, the account",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "        <Marks me={me} />\n        <span className=\"ml-auto flex shrink-0 items-center gap-2\">\n          <Account me={me} />\n        </span>\n",
+        "replace": ""
+      }
+    ]
+  },
+  "arming-layout": {
+    "control": "PR #252 S3-1: new content disarms in the commit that shows it (a layout effect): no click lands in the gap before a passive effect",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/lib/arming.test.tsx"],
+    "edits": [
+      {
+        "find": "import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';",
+        "replace": "import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';"
+      },
+      {
+        "find": "  useLayoutEffect(() => {",
+        "replace": "  useEffect(() => {"
+      }
+    ]
   }
 }

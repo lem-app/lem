@@ -23,7 +23,10 @@
  *             init.path after the interstitial's click) and the time. At
  *             most 16, each gone when used or after 300 s.
  *   current   the key an exchange made current, {key, jkt, since}, and the
- *             resource's kind once read; replaced by the next exchange.
+ *             resource's kind once read; replaced by the next exchange,
+ *             which keeps the kind: a t host frames one resource only, so
+ *             a kind read under any key of it holds for every later one
+ *             (an end's clear needs it, shell.ts).
  *
  * The key and the current record go together: losing the database loses
  * both, and the tab then simply opens again (§4.1).
@@ -63,7 +66,8 @@ export interface TabStore {
   /** The newest live record's path (a start after a sign-in reuses it). */
   newestPath(now: number): Promise<string | null>;
   current(): Promise<CurrentKey | null>;
-  /** Makes c the current record, replacing the one before. */
+  /** Makes c the current record, replacing the one before (whose kind it
+   * keeps when c has none). */
   setCurrent(c: CurrentKey): Promise<void>;
   /** Notes the kind on the current record, if it is still jkt's. */
   setKind(jkt: string, kind: 'terminal' | 'app'): Promise<void>;
@@ -101,7 +105,8 @@ export class MemoryTabStore implements TabStore {
     return Promise.resolve(this.cur);
   }
   setCurrent(c: CurrentKey): Promise<void> {
-    this.cur = c;
+    const kind = c.kind ?? this.cur?.kind;
+    this.cur = kind === undefined ? c : { ...c, kind };
     return Promise.resolve();
   }
   setKind(jkt: string, kind: 'terminal' | 'app'): Promise<void> {
@@ -189,7 +194,10 @@ export class IdbTabStore implements TabStore {
   async setCurrent(c: CurrentKey): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(CURRENT, 'readwrite');
-    tx.objectStore(CURRENT).put(c, CURRENT_KEY);
+    const s = tx.objectStore(CURRENT);
+    const was = (await req(s.get(CURRENT_KEY))) as CurrentKey | undefined;
+    const kind = c.kind ?? was?.kind;
+    s.put(kind === undefined ? c : { ...c, kind }, CURRENT_KEY);
     await done(tx);
   }
 

@@ -31,7 +31,11 @@
  *
  * What a token request can answer (§8), each the page's end but live:
  *   none      no current record: never opened here, or lem-tab gone
- *   unknown   a key no tab session has held (its row long deleted): clears
+ *   unknown   a key no tab session has held (its row long deleted): clears.
+ *             Only the token route's own unknown_key says so; any other 404
+ *             (own tabs switched off answers not_found to every route, the
+ *             nonce route included; a signature that no longer verifies) is
+ *             a failure that clears nothing (PR #252 review, S2-2)
  *   rekeyed   the current record names a key a later open superseded (the
  *             window that opened closed between its exchange and its
  *             write): never clears; a new open
@@ -56,6 +60,11 @@ import type { CurrentKey, TabStore } from './store';
 export const EXCHANGE_LOCK = 'lem-tab-exchange';
 /** A token this close to its end is renewed before use. */
 export const RENEW_BEFORE_MS = 30_000;
+/** The longest the lock is ever held by one holder: past it, it is let go
+ * and the holder fails, whatever it still waits for (a request is cut at
+ * TAB_FETCH_MS, tab/api.ts). Every other window of this host queues behind
+ * a holder, so none may hold it across an unbounded wait (S3-2). */
+export const LOCK_HOLD_MS = 15_000;
 
 export type Ended = Exclude<TabEnd, 'rekeyed'>;
 export type Outcome =
@@ -71,10 +80,25 @@ export interface Locks {
   request(name: string, options: { mode: LockMode }, fn: () => Promise<unknown>): Promise<unknown>;
 }
 
-/** fn while holding lem-tab-exchange in mode; its result (the lock
- * manager resolves with the callback's). */
+/** The lock was let go at LOCK_HOLD_MS with its holder still waiting. */
+export class LockHeldTooLong extends Error {
+  constructor() {
+    super('lem-tab-exchange held too long');
+    this.name = 'LockHeldTooLong';
+  }
+}
+
+/** fn while holding lem-tab-exchange in mode, at most LOCK_HOLD_MS; its
+ * result (the lock manager resolves with the callback's, and lets the lock
+ * go when that settles). */
 export function locked<T>(locks: Locks, mode: LockMode, fn: () => Promise<T>): Promise<T> {
-  return locks.request(EXCHANGE_LOCK, { mode }, fn) as Promise<T>;
+  return locks.request(EXCHANGE_LOCK, { mode }, () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new LockHeldTooLong()), LOCK_HOLD_MS);
+    });
+    return Promise.race([fn(), bound]).finally(() => clearTimeout(timer));
+  }) as Promise<T>;
 }
 
 export interface TabSessionDeps {
@@ -190,8 +214,9 @@ export class TabSession {
         );
       } catch (e) {
         if (e instanceof SessionOver) return this.end(e.end);
-        // A key no tab session has held (§8 "unknown").
-        if (e instanceof ProblemError && e.problem.code === 'not_found')
+        // A key no tab session has held (§8 "unknown"): the token route's
+        // own code, never a not_found (which clears nothing).
+        if (e instanceof ProblemError && e.problem.code === 'unknown_key')
           return this.end({ state: 'unknown' });
         throw e;
       }

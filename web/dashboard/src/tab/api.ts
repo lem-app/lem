@@ -39,6 +39,11 @@ import type {
 import { decodeHttp, encodeHttp } from '@/api/wire';
 
 export const TAB_API = '/__lem/tab';
+/** Every request, its answer's body included, is cut after this long: a
+ * hung one (a half-open connection on a phone) would otherwise hold the
+ * Web Lock it is sent under, and every window of this host behind it
+ * (PR #252 review, S3-2). */
+export const TAB_FETCH_MS = 10_000;
 const MAX_BODY = 64 * 1024;
 /** The longest wait a Retry-After is taken for: past it, an hour. */
 const MAX_RETRY_S = 3600;
@@ -99,8 +104,24 @@ export class TabApi implements TabApiLike {
       headers,
     };
     if (opts.body !== undefined) init.body = encodeHttp(opts.body.name, opts.body.value);
-    const res = await this.fetchImpl(TAB_API + path, init);
-    const text = await res.text();
+    const cut = new AbortController();
+    const timer = setTimeout(() => cut.abort(new Error(`no answer from ${path}`)), TAB_FETCH_MS);
+    init.signal = cut.signal;
+    let res: Response;
+    let text: string;
+    try {
+      // The signal ends a body still coming in too; a fetch that ignored
+      // it is raced all the same.
+      const stopped = new Promise<never>((_, reject) => {
+        cut.signal.addEventListener('abort', () => reject(new Error(`no answer from ${path}`)), {
+          once: true,
+        });
+      });
+      res = await Promise.race([this.fetchImpl(TAB_API + path, init), stopped]);
+      text = await Promise.race([res.text(), stopped]);
+    } finally {
+      clearTimeout(timer);
+    }
     if (text.length > MAX_BODY) throw new Error('response too large');
     if (res.status !== okStatus) {
       let problem: Problem;

@@ -47,7 +47,12 @@ describe('the tab address (ADR-0014 §6)', () => {
       path: '/d/abc?from=now-1h',
     });
     expect(readAddress(at('/?x=1'))).toEqual({ kind: 'deep', path: '/?x=1' });
-    expect(readAddress(at('/#only-a-fragment'))).toEqual({ kind: 'deep', path: '/' });
+  });
+
+  it('opens / with a fragment alone as the front page, with no interstitial (S3-5)', () => {
+    expect(readAddress(at('/#only-a-fragment'))).toEqual({ kind: 'front' });
+    expect(readAddress(at('/#'))).toEqual({ kind: 'front' });
+    expect(readAddress(at('/?#x'))).toEqual({ kind: 'front' });
   });
 
   it("opens the front page for / and Lem's own paths", () => {

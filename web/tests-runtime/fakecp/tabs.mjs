@@ -61,6 +61,8 @@ export function ownTabs(x) {
     let attachedBy = [];
     let meLie = null;
     let leakShares = [];
+    // Own tabs switched off (/__rt/tab/off).
+    let off = false;
 
     const hostOf = (req) => (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const isTabHost = (host) => new RegExp(`^t[a-z2-7]{20}\\.${SUFFIX.replaceAll('.', '\\.')}$`).test(host);
@@ -189,6 +191,10 @@ export function ownTabs(x) {
         const p = url.pathname.slice('/__lem/tab'.length);
         const origin = originOfHost(host);
         tlog.requests.push({ at: now(), host, route: p, method: req.method, auth: req.headers.authorization !== undefined, site: req.headers['sec-fetch-site'] ?? null, cookie: req.headers.cookie !== undefined });
+        // Own tabs switched off (server.go serveTab): every route is the
+        // uniform not_found. The document is left served, so a load while
+        // off shows what the shell makes of it (/__rt/tab/off).
+        if (off) return problem(res, 404, 'not_found', 'Not found');
         if (req.headers['sec-fetch-site'] !== 'same-origin') return problem(res, 403, 'forbidden_origin', 'Forbidden origin');
         if (req.method === 'POST' && req.headers.origin !== origin) return problem(res, 403, 'forbidden_origin', 'Forbidden origin');
         let text = '';
@@ -238,7 +244,10 @@ export function ownTabs(x) {
                 tlog.secrets.push(body.sig);
                 if (!spendNonce(host, body.nonce)) return problem(res, 409, 'conflict', 'Conflict');
                 const row = rowByKey(host, body.jkt);
-                if (!row || !(await verify(row.keys.get(body.jkt), 'token', origin, [body.nonce], body.sig))) return problem(res, 404, 'not_found', 'Not found');
+                // A key no row holds: the token route's own code (live/tabs.go
+                // signedKey, ADR-0014 §8); a held key's bad signature: not_found.
+                if (!row) return problem(res, 404, 'unknown_key', 'Unknown key');
+                if (!(await verify(row.keys.get(body.jkt), 'token', origin, [body.nonce], body.sig))) return problem(res, 404, 'not_found', 'Not found');
                 if (row.state !== 'live') return json(res, 200, 'tab.token.response', { state: row.state });
                 if (row.current !== body.jkt) return json(res, 200, 'tab.token.response', { state: 'rekeyed' });
                 return json(res, 200, 'tab.token.response', issue(row));
@@ -461,6 +470,10 @@ export function ownTabs(x) {
             leakShares = Array.isArray(body.leak_shares) ? body.leak_shares : [];
             return send(res, 204, '');
         }
+        if (p === '/__rt/tab/off') {
+            off = body.off === true;
+            return send(res, 204, '');
+        }
         if (p === '/__rt/tab/me-lie') {
             meLie = body.resource === undefined ? null
                 : { machine: body.machine, resource: body.resource, kind: body.resource.startsWith('app_') ? 'app' : 'terminal' };
@@ -472,7 +485,7 @@ export function ownTabs(x) {
             return send(res, 204, '');
         }
         if (p === '/__rt/tab/reset') {
-            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null; leakShares = [];
+            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null; leakShares = []; off = false;
             for (const r of rows) for (const ws of [...r.sockets]) ws.close(4001, 'reset');
             rows.length = 0;
             for (const k of Object.keys(tlog)) tlog[k] = [];

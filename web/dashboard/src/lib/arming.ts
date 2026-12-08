@@ -33,13 +33,16 @@
  * What the page shows is part of the wait: when `shown` changes (names or a
  * role arriving after the page appeared), the button disarms and the wait
  * starts again, so a click aimed at the page before cannot land on what it
- * became.
+ * became. It disarms in a layout effect, in the same commit as the new
+ * content: a passive effect runs a frame or more later, and a press in
+ * that gap would count on content shown for less than the wait (PR #252
+ * review, S3-1).
  *
  * Mark each armed button with data-arm="<name>" and wrap its onClick in
  * guard(name, run).
  */
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 
 export const ARM_MS = 800;
 
@@ -60,7 +63,7 @@ export function useArming(shown = ''): {
   const pressed = useRef<string | null>(null);
   /** The armed button an Enter or Space went down on, if armed then. */
   const keyed = useRef<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // What the page shows changed (or it first showed): a press begun
     // before counts for nothing on what the page is now.
     pressed.current = null;

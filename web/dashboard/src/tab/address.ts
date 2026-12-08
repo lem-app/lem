@@ -21,8 +21,8 @@
  *
  *   /__lem/tab/start#w=…      an open (§4.2 step 1); only w is read
  *   /__lem/tab/land#i=…&c=…   the landing of an open (step 6); only i and c
- *   / (no query, no fragment), and any other path under /__lem/, /__bb or
- *   /__bitbang__              the front page
+ *   / with no query (a fragment alone or none), and any other path under
+ *   /__lem/, /__bb or /__bitbang__   the front page
  *   anything else             its path and query, for the interstitial;
  *                             never the fragment
  *
@@ -94,7 +94,9 @@ export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>)
     return { kind: 'land', i: m?.i ?? null, c: m?.c ?? loneCode(loc.hash) };
   }
   if (/^\/(?:__lem(?:\/|$)|__bb|__bitbang__(?:\/|$))/i.test(p)) return { kind: 'front' };
-  if (p === '/' && loc.search === '' && loc.hash === '') return { kind: 'front' };
+  // A fragment is never kept (it is the page's own business): / with one
+  // alone is the front page, no interstitial (S3-5).
+  if (p === '/' && loc.search === '') return { kind: 'front' };
   return { kind: 'deep', path: p + loc.search };
 }
 
