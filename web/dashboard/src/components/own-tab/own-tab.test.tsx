@@ -212,21 +212,31 @@ describe('lowering program copy reaches open tabs (ADR-0014 §9)', () => {
     expect(lowerTabCopy).toHaveBeenCalledTimes(2);
   });
 
-  it('[secure] only a lowering is sent: a raise (Off to Ask first) or the same mode sends nothing', () => {
+  it('[secure] every Ask first and Off is sent again, even one that seems no lower: the page cannot always know a tab’s mode', () => {
     const { lowerTabCopy, copy } = sync(true);
-    // Ask first is the default: setting it again is no lowering.
+    // Ask first over Ask first (the default), Off over Off, Ask first over
+    // Off: each sent (the control plane never raises a tab's mode).
     copy.set('m_a', 'ask');
-    expect(lowerTabCopy).not.toHaveBeenCalled();
+    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'ask');
     copy.set('m_a', 'off');
-    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
     copy.set('m_a', 'off');
     copy.set('m_a', 'ask');
-    expect(lowerTabCopy).toHaveBeenCalledTimes(1);
-    // Allowed to Off: a lowering past Ask first.
-    copy.set('m_a', 'allow');
-    copy.set('m_a', 'off');
-    expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'off');
-    expect(lowerTabCopy).toHaveBeenCalledTimes(2);
+    expect(lowerTabCopy.mock.calls).toEqual([
+      ['m_a', 'ask'],
+      ['m_a', 'off'],
+      ['m_a', 'off'],
+      ['m_a', 'ask'],
+    ]);
+  });
+
+  it('[secure] where this browser keeps no storage, Ask first after Allowed in another page is still sent', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('refused', 'SecurityError');
+    });
+    const { lowerTabCopy, copy } = sync(true);
+    // This page never saw the Allowed another page opened a tab with.
+    copy.set('m_a', 'ask');
+    expect(lowerTabCopy).toHaveBeenCalledWith('m_a', 'ask');
   });
 
   it('with own tabs off, nothing is sent', () => {

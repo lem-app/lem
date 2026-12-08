@@ -43,7 +43,10 @@ export function ownTabDetail(kind: ResourceRef['kind']): string {
     : 'Opens without the Workspace.';
 }
 
-/** Computed t labels, so a click can open its window at once. */
+/** Computed t labels, so a click can open its window at once. Keyed by
+ * the control plane's origin, the user, the machine and the resource: a
+ * sign-in as another user in the same page load computes its own label,
+ * never one of the user before. */
 const labels = new Map<string, string>();
 
 /** The resource's t label for the signed-in user, once computed (async,
@@ -175,14 +178,13 @@ export function SafariLine({
   );
 }
 
-/** Program copy's modes, lowest first: Off, Ask first, Allowed. */
-const COPY_RANK = { off: 0, ask: 1, allow: 2 } as const;
-
 /**
- * Lowering a machine's program copy in this page (Allowed to Ask first or
- * Off, Ask first to Off) lowers it in this session's open tabs of that
- * machine too (ADR-0014 §9, §20 D6). Only a lowering is sent: a raise (Off
- * to Ask first included) reaches only tabs opened after it, and the contract
+ * Setting a machine's program copy to Ask first or Off in this page sets it
+ * in this session's open tabs of that machine too (ADR-0014 §9, §20 D6).
+ * Every Ask first and Off is sent, even one that seems no lower: this page
+ * cannot always know the mode a tab was opened with (another page, storage
+ * refused), and the control plane never raises a tab's mode. Allowed is
+ * never sent: a raise reaches only tabs opened after it, and the contract
  * takes no allow.
  */
 export function OwnTabCopySync() {
@@ -190,8 +192,8 @@ export function OwnTabCopySync() {
   const on = session.own_tab === true;
   useEffect(() => {
     if (!on) return;
-    return workspace.copy.onSet((machineId, mode, was) => {
-      if (mode === 'allow' || COPY_RANK[mode] >= COPY_RANK[was]) return;
+    return workspace.copy.onSet((machineId, mode) => {
+      if (mode === 'allow') return;
       void api.lowerTabCopy(machineId, mode).catch(() => {});
     });
   }, [on, workspace, api]);
