@@ -330,7 +330,9 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
     name = share?.resource_label;
     machine = share?.machine_alias;
   }
-  const ready = !guest || share !== undefined;
+  // A guest's Open waits for this page's own look at the share list: a
+  // share cached from before could show a role since changed.
+  const ready = !guest || (share !== undefined && looked);
   const gone = guest && share === undefined && (looked || sharing === null);
   const { user } = session;
   const shown = [name, machine, share?.owner_name, share?.owner_email, share?.role].join('\n');

@@ -93,9 +93,13 @@ function page(opts: {
   shared?: ReturnType<typeof share>[];
   ownTab?: boolean;
   createTab?: Api['createTab'];
+  resolveTab?: Api['resolveTab'];
+  listShared?: Api['shared'];
 }) {
-  const resolveTab = vi.fn<Api['resolveTab']>(async () =>
-    opts.resolve === undefined ? { machine_id: ALPHA.machine_id, resource: TRM } : opts.resolve,
+  const resolveTab = vi.fn<Api['resolveTab']>(
+    opts.resolveTab ??
+      (async () =>
+        opts.resolve === undefined ? { machine_id: ALPHA.machine_id, resource: TRM } : opts.resolve),
   );
   const createTab = vi.fn<Api['createTab']>(opts.createTab ?? (async () => opts.url ?? LAND));
   const api: Partial<Api> = {
@@ -104,7 +108,7 @@ function page(opts: {
       list(id, opts.items ?? [terminal(TRM, 'shell'), app(APP, 'grafana', 3000)]),
     resolveTab,
     createTab,
-    shared: async () => ({ shares: opts.shared ?? [], invitations_total: 0 }),
+    shared: opts.listShared ?? (async () => ({ shares: opts.shared ?? [], invitations_total: 0 })),
     shares: async () => ({ shares: [] }),
   };
   const sharing = new SharingStore(api as Api, { on: true, apps: true });
@@ -389,6 +393,62 @@ describe('/tab/<label>: the confirm page', () => {
     shares[0] = { ...shares[0], role: 'terminal.typist' } as (typeof shares)[number];
     await act(() => sharing.refresh('shared'));
     expect(screen.getByTestId('own-tab-role').textContent).toBe('Can type');
+    expect(openButton().getAttribute('aria-disabled')).toBe('true');
+    click(openButton());
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('[secure] a press begun before the page changed counts for nothing after it', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const shares = [
+      share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' }),
+    ];
+    const { createTab, sharing } = page({
+      resolve: { machine_id: 'm_b', resource: TRM, share_id: SHR },
+      shared: shares,
+    });
+    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
+    await armed();
+    // Pressed on Open while armed; the role changes before the release.
+    fireEvent.pointerDown(openButton());
+    shares[0] = { ...shares[0], role: 'terminal.typist' } as (typeof shares)[number];
+    await act(() => sharing.refresh('shared'));
+    expect(screen.getByTestId('own-tab-role').textContent).toBe('Can type');
+    fireEvent.click(openButton(), { detail: 1 });
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+    // Nor once armed again: that press was on the page before.
+    await armed();
+    fireEvent.click(openButton(), { detail: 1 });
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('[secure] a guest’s Open waits for this page’s own look at the share list, not one cached before', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const s = share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' });
+    let calls = 0;
+    const listShared = vi.fn<Api['shared']>(() => {
+      calls += 1;
+      // The first look (earlier in the page's life) answers; this page's own
+      // look never does.
+      return calls === 1 ? Promise.resolve({ shares: [s], invitations_total: 0 }) : new Promise(() => {});
+    });
+    let release = () => {};
+    const resolved = new Promise<void>((r) => (release = r));
+    const { createTab, sharing } = page({
+      resolveTab: async () => {
+        await resolved;
+        return { machine_id: 'm_b', resource: TRM, share_id: SHR };
+      },
+      listShared,
+    });
+    await act(() => sharing.refresh('shared'));
+    release();
+    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
+    await armed();
+    expect(listShared).toHaveBeenCalledTimes(2);
     expect(openButton().getAttribute('aria-disabled')).toBe('true');
     click(openButton());
     await act(async () => {});

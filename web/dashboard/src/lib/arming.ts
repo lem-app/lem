@@ -61,6 +61,10 @@ export function useArming(shown = ''): {
   /** The armed button an Enter or Space went down on, if armed then. */
   const keyed = useRef<string | null>(null);
   useEffect(() => {
+    // What the page shows changed (or it first showed): a press begun
+    // before counts for nothing on what the page is now.
+    pressed.current = null;
+    keyed.current = null;
     let timer = 0;
     const wait = () => {
       armedNow.current = false;

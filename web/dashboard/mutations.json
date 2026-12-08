@@ -131,6 +131,17 @@
       }
     ]
   },
+  "arming-content-clears-press": {
+    "control": "PR #249 verification V-2: a press begun before what the page shows changed counts for nothing after it",
+    "file": "src/lib/arming.ts",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "    pressed.current = null;\n    keyed.current = null;\n    let timer = 0;",
+        "replace": "    let timer = 0;"
+      }
+    ]
+  },
   "resolve-first": {
     "control": "ADR-0014 §4.2 step 3: a label the control plane does not resolve is Not found",
     "file": "src/components/pages/TabOpenPage.tsx",
@@ -230,6 +241,17 @@
       }
     ]
   },
+  "guest-share-looked": {
+    "control": "PR #249 verification V-1: a guest's Open waits for this page's own look at the share list, not one cached before",
+    "file": "src/components/pages/TabOpenPage.tsx",
+    "tests": ["src/components/pages/TabOpenPage.test.tsx"],
+    "edits": [
+      {
+        "find": "const ready = !guest || (share !== undefined && looked);",
+        "replace": "const ready = !guest || share !== undefined;"
+      }
+    ]
+  },
   "account-shown": {
     "control": "PR #249 review: the confirm page names the Lem account signed in",
     "file": "src/components/pages/TabOpenPage.tsx",
@@ -263,14 +285,14 @@
       }
     ]
   },
-  "downgrade-only-lower": {
-    "control": "ADR-0014 §9: the downgrade call is sent only for a lower mode",
+  "downgrade-sends-every-lowering": {
+    "control": "ADR-0014 §9: every Ask first and Off is sent, even one that seems no lower (this page cannot always know a tab's mode)",
     "file": "src/components/own-tab/OwnTab.tsx",
     "tests": ["src/components/own-tab/own-tab.test.tsx"],
     "edits": [
       {
-        "find": "if (mode === 'allow' || COPY_RANK[mode] >= COPY_RANK[was]) return;",
-        "replace": "if (mode === 'allow') return;"
+        "find": "      if (mode === 'allow') return;\n",
+        "replace": "      if (mode === 'allow' || mode === workspace.copy.mode(machineId)) return;\n"
       }
     ]
   },
@@ -280,8 +302,8 @@
     "tests": ["src/components/own-tab/own-tab.test.tsx"],
     "edits": [
       {
-        "find": "if (mode === 'allow' || COPY_RANK[mode] >= COPY_RANK[was]) return;",
-        "replace": "if (COPY_RANK[mode] > COPY_RANK[was]) return;"
+        "find": "      if (mode === 'allow') return;\n",
+        "replace": "      if (false) return;\n"
       }
     ]
   },
