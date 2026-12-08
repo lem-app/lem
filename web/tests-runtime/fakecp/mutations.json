@@ -1445,6 +1445,10 @@
       {
         "find": "    if (!guest) {\n      this.copy = new ProgramCopy(null, me.user_id);",
         "replace": "    if (true) {\n      this.copy = new ProgramCopy(null, me.user_id);"
+      },
+      {
+        "find": "...guest ? { guest: { shareId: me.share_id ?? \"\" } } : this.copy === null ? {} : { copy: this.copy },",
+        "replace": "...this.copy === null ? {} : { copy: this.copy },"
       }
     ]
   },

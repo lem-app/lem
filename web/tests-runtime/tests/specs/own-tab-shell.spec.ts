@@ -197,9 +197,11 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
   // otherwise wait for the armed button, aria-disabled until then).
   const open = p.getByRole('button', { name: 'Open this page' });
   await open.click({ force: true });
-  await open.dblclick({ force: true });
+  await p.waitForTimeout(200);
+  await expect(gate, `${SECURE} the interstitial took a click before it was armed`).toBeVisible({ timeout: 1000 });
+  await open.dblclick({ force: true, timeout: 2000 });
   await p.waitForTimeout(400);
-  await expect(gate, `${SECURE} the interstitial took a click before it was armed`).toBeVisible();
+  await expect(gate, `${SECURE} the interstitial took a double click before it was armed`).toBeVisible({ timeout: 1000 });
   expect(reqs.filter((r) => new URL(r.url()).host === a1), `${SECURE} the app's origin was asked before the click`).toEqual([]);
   expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), `${SECURE} the app was reached before the click`).toEqual([]);
   // Armed: one click opens the page, path and query, never the fragment.
@@ -389,7 +391,8 @@ test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ 
   await expect(p.getByTestId('tab-machine')).toHaveText("Ada's alpha · Can type");
   await expect(p.getByTestId('tab-account')).toHaveText('Bob');
   await expect(p.getByTestId('tab-copy-off'), `${SECURE} a guest's tab offers program copy`).toHaveCount(0);
-  await expect.poll(() => toFrame.find((m) => m.data.t === 'init')?.data).toEqual(expect.objectContaining({ copy_off: true }));
+  await expect.poll(() => toFrame.find((m) => m.data.t === 'init')?.data !== undefined).toBe(true);
+  expect(toFrame.find((m) => m.data.t === 'init')?.data, `${SECURE} a guest's terminal was not told program copy is off`).toEqual(expect.objectContaining({ copy_off: true }));
   expect(toFrame.find((m) => m.data.t === 'init')?.data.copy, `${SECURE} a guest's terminal was told it may copy`).toBeUndefined();
   expect((await tabState()).rows[0]?.copy).toBe('off');
 });
