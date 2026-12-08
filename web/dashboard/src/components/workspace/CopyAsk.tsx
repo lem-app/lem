@@ -22,13 +22,15 @@
  *
  * A program can still time a lure: "double-click here", or "keep clicking
  * here", drawn where Allow will appear, a click (input) making it ask, a
- * later one landing on Allow. So the buttons are armed (lib/arming.ts): they
- * take nothing until ARM_MS after the later of the bar appearing and the
- * last press (any press in the page, or focus going into a frame), and a
- * click counts only when its press began on that button while armed.
+ * later one landing on Allow. So the buttons are armed (lib/arming.ts, the
+ * one rule for every armed button): they take nothing until ARM_MS after
+ * the later of the bar appearing, the page shown and focused, and the last
+ * press (a pointer press or a key in the page, or focus going into a
+ * frame), and a click counts only when its press began on that button while
+ * armed.
  */
 
-import { useRef, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { useArming } from '@/lib/arming';
@@ -92,11 +94,9 @@ function AskBar({
   words: CopyWords;
   className?: string;
 }) {
-  const bar = useRef<HTMLDivElement>(null);
-  const arming = useArming(bar);
+  const { armed, guard } = useArming();
   return (
     <div
-      ref={bar}
       role="group"
       aria-label={`Clipboard: ${label}`}
       className={cn(
@@ -109,12 +109,20 @@ function AskBar({
         {words.question} <span className="text-muted-foreground">{words.note}</span>
       </p>
       <span className="flex shrink-0 gap-2">
-        <Button size="sm" variant="outline" {...arming.button('not-now', () => copy.notNow(machineId))}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={!armed}
+          data-arm="copy-not-now"
+          onClick={guard('copy-not-now', () => copy.notNow(machineId))}
+        >
           Not now
         </Button>
         <Button
           size="sm"
-          {...arming.button('allow', () => {
+          aria-disabled={!armed}
+          data-arm="copy-allow"
+          onClick={guard('copy-allow', () => {
             conn.focusFrame();
             copy.allow(machineId);
           })}

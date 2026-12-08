@@ -22,6 +22,8 @@
  * against what the tab session says.
  */
 
+import { labelOrigin } from '@lem/runtime/lem-label.js';
+
 export interface TabConfig {
   /** The dashboard's origin (app.lem.gg): the bounce, Workspace, verifyOffer. */
   cpOrigin: string;
@@ -76,5 +78,9 @@ export function readTabConfig(
     !/^t[a-z2-7]{20}$/.test(label)
   )
     throw new Error('not a tab host');
-  return { cpOrigin, suffix, port, build, origin: loc.origin, core: label.slice(1), label };
+  // Every label origin is built one way (lem-label.js labelOrigin): this
+  // page's must be exactly that.
+  const origin = labelOrigin('t', label.slice(1), suffix, port);
+  if (origin !== loc.origin) throw new Error('not a tab host');
+  return { cpOrigin, suffix, port, build, origin, core: label.slice(1), label };
 }

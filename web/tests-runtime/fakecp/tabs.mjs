@@ -22,10 +22,8 @@
  * serve the real shell, its files and the tab API, as serve.go TabShell,
  * TabFile and the CP's tab routes do; without it, t hosts keep the
  * harness's fixture shell (fakecp/tab/shell.html), which the runtime's own
- * specs (own-tab.spec.ts) use. With it, the dashboard's /tab/<label> is a
- * harness page (fakecp/tab/d-tab.html) that plays build step 5: it reads
- * the fragment, resolves the label and mints with POST /v1/tabs, as the
- * dashboard's page will.
+ * specs (own-tab.spec.ts) use. The dashboard's own /tab/<label> page
+ * (TabOpenPage) resolves the label and mints with POST /v1/tabs here.
  *
  * Kept: codes (60 s, single use, bound to the binding), nonces (60 s, per
  * host, spent by any request), tab sessions (one per sign-in and host; the
@@ -61,6 +59,7 @@ export function ownTabs(x) {
     const tlog = { exchanges: [], requests: [], auths: [], frames: [], pushes: [], secrets: [] };
     // Who the presence route lists (/__rt/tab/presence), besides nobody.
     let attachedBy = [];
+    let meLie = null;
 
     const hostOf = (req) => (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const isTabHost = (host) => new RegExp(`^t[a-z2-7]{20}\\.${SUFFIX.replaceAll('.', '\\.')}$`).test(host);
@@ -156,7 +155,9 @@ export function ownTabs(x) {
     }
 
     function meOf(row) {
-        const t = row.target;
+        // /__rt/tab/me-lie: a tab session's me naming another resource of the
+        // user's, so a spec sees the shell hold its host's core to it.
+        const t = meLie === null ? row.target : { ...row.target, ...meLie };
         const m = MACHINES[t.machine];
         const r = m.resources.find((y) => y.ref.id === t.resource);
         const user = USERS[t.user];
@@ -446,13 +447,18 @@ export function ownTabs(x) {
             attachedBy = body.attached_by ?? [];
             return send(res, 204, '');
         }
+        if (p === '/__rt/tab/me-lie') {
+            meLie = body.resource === undefined ? null
+                : { machine: body.machine, resource: body.resource, kind: body.resource.startsWith('app_') ? 'app' : 'terminal' };
+            return send(res, 204, '');
+        }
         if (p === '/__rt/tab/end-share') {
             const sh = SHARES.find((y) => y.share_id === body.share_id);
             if (sh) endShare(sh);
             return send(res, 204, '');
         }
         if (p === '/__rt/tab/reset') {
-            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = [];
+            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null;
             for (const r of rows) for (const ws of [...r.sockets]) ws.close(4001, 'reset');
             rows.length = 0;
             for (const k of Object.keys(tlog)) tlog[k] = [];
@@ -462,12 +468,5 @@ export function ownTabs(x) {
         return null;
     }
 
-    // The harness's stand-in for the dashboard's /tab/<label> (build step 5).
-    function dashboardPage(req, res, url, headers) {
-        if (url.pathname === '/__rt-dtab/d-tab.js')
-            return send(res, 200, readFileSync(new URL('./tab/d-tab.js', import.meta.url), 'utf8'), { ...headers, 'Content-Type': TYPES['.js'] });
-        return send(res, 200, readFileSync(new URL('./tab/d-tab.html', import.meta.url), 'utf8'), { ...headers, 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
-    }
-
-    return { on, isTabHost, serveTabHost, upgrade, dashboardRoute, dashboardPage, signedOut, testApi };
+    return { on, isTabHost, serveTabHost, upgrade, dashboardRoute, signedOut, testApi };
 }

@@ -62,12 +62,14 @@ hosts in place of the stand-in below. A spec that sets them sets `[]` after.
 plays the control plane's tab routes as ADR-0014 §4-§5 specify: `/v1/tabs/resolve/{label}` and
 `POST /v1/tabs` on D, and on the t host the nonce, session (exchange and burn), token, me,
 presence, connections and revoke routes and the `/__lem/tab/signaling` socket (challenge, auth,
-then this tab session's connections only). The dashboard's `/tab/<label>` is a harness page,
-`fakecp/tab/d-tab.html`, standing for step 5's: it mints and bounces back at once (or holds, with
-`localStorage['rt.tab.hold'] = '1'`). `/__rt/tab/state` shows the exchanges, requests, auths,
-pushes and every secret the fake issued or was sent; `/__rt/tab/{end,forget,mint,copy,presence,
-end-share,reset}` play the CP's side. Mutations of the shell's code target `dashboard` (the
-fake CP serves `/__lem/tab/` files through the same rewrite). `specs/own-tab-shell.spec.ts`.
+then this tab session's connections only). The dashboard's `/tab/<label>` is its own page
+(TabOpenPage), served as the SPA: with no Workspace intent it shows its confirm, and a spec presses
+its armed Open. The fake does not serve the sharing routes: a spec opening as a guest routes
+`/v1/shared` itself. `/__rt/tab/state` shows the exchanges, requests, auths, pushes and every
+secret the fake issued or was sent; `/__rt/tab/{end,forget,mint,copy,presence,end-share,me-lie,
+reset}` play the CP's side (`me-lie` makes `me` name another resource). Mutations of the shell's
+code target `dashboard` (the fake CP serves `/__lem/tab/` files through the same rewrite).
+`specs/own-tab-shell.spec.ts`; CI runs it on all three engines.
 
 **Own tabs, the stand-in.** Without `lem-shell`, `fakecp/tab/shell.html` plays the shell (the frame
 contract's specs predate Lem's shell, and keep testing the runtime against any parent):

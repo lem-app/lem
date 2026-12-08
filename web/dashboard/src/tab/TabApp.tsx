@@ -161,6 +161,7 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
       return (
         <Centered>
           <p data-testid="tab-failed">{screen.text}</p>
+          {screen.retryAt !== undefined && <TryAgain at={screen.retryAt} run={() => shell.retry()} />}
           <WorkspaceLink href={workspace} />
         </Centered>
       );
@@ -193,6 +194,21 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
   }
 }
 
+/** After a limit: Try again, taking nothing before the Retry-After's time. */
+function TryAgain({ at, run }: { at: number; run: () => void }) {
+  const [ready, setReady] = useState(() => Date.now() >= at);
+  useEffect(() => {
+    if (ready) return;
+    const t = window.setTimeout(() => setReady(true), Math.max(0, at - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [at, ready]);
+  return (
+    <Button disabled={!ready} onClick={run} data-testid="tab-try-again">
+      Try again
+    </Button>
+  );
+}
+
 /** §6: an app path from a link, before anything connects. */
 export function Interstitial({
   me,
@@ -203,8 +219,8 @@ export function Interstitial({
   path: string;
   choose: (open: boolean) => void;
 }) {
-  const group = useRef<HTMLDivElement>(null);
-  const arming = useArming(group);
+  // What it shows is part of the wait: a change disarms it (lib/arming.ts).
+  const { armed, guard } = useArming(`${resourceName(me)}\n${path}`);
   const [done, setDone] = useState(false);
   const once = (open: boolean) => () => {
     if (done) return;
@@ -214,7 +230,6 @@ export function Interstitial({
   return (
     <Centered>
       <div
-        ref={group}
         role="group"
         aria-label="Open a page"
         className="flex flex-col items-center gap-3"
@@ -230,10 +245,17 @@ export function Interstitial({
           {path}
         </code>
         <span className="flex flex-wrap justify-center gap-2">
-          <Button variant="outline" {...arming.button('front', once(false))}>
+          <Button
+            variant="outline"
+            aria-disabled={!armed}
+            data-arm="tab-front"
+            onClick={guard('tab-front', once(false))}
+          >
             Go to the front page
           </Button>
-          <Button {...arming.button('open', once(true))}>Open this page</Button>
+          <Button aria-disabled={!armed} data-arm="tab-open" onClick={guard('tab-open', once(true))}>
+            Open this page
+          </Button>
         </span>
       </div>
     </Centered>
@@ -323,7 +345,7 @@ function Bar({
         {me.role !== undefined && ` · ${ROLE_WORD[me.role]}`}
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-2">
-        <PresenceIndicator me={me} />
+        <PresenceIndicator me={me} shell={shell} />
         <span className="flex items-center gap-1" data-testid="tab-status" data-status={snap.status}>
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
           <span className="hidden sm:inline">{statusLabel(snap)}</span>
@@ -347,22 +369,23 @@ function Bar({
 
 /**
  * The owner's Stop sharing on a person's line (§7.3), armed as §6 says,
- * through the tab API's signed revoke. Not on any line yet: presence names
- * no share, and the tab API gives the owner no list of them, so the panel
- * cannot tell which share a person came in by.
+ * through the tab API's signed revoke. On a line only where the owner's
+ * tab's presence names that person's share (`shares`, PR #255): with
+ * main's contract it names none, so no line has it yet.
  */
 export function StopSharing({ who, stop }: { who: string; stop: () => Promise<void> }) {
-  const group = useRef<HTMLSpanElement>(null);
-  const arming = useArming(group);
+  const { armed, guard } = useArming(who);
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
   return (
-    <span ref={group} className="flex items-center gap-1">
+    <span className="flex items-center gap-1">
       <Button
         size="xs"
         variant="destructive-outline"
         aria-label={`Stop sharing with ${who}`}
         data-testid="tab-stop-sharing"
-        {...arming.button('stop', () => {
+        aria-disabled={!armed}
+        data-arm="tab-stop-sharing"
+        onClick={guard('tab-stop-sharing', () => {
           if (state === 'busy') return;
           setState('busy');
           stop().then(
@@ -397,7 +420,14 @@ function CopyOff({ copy, machineId, off }: { copy: ProgramCopy; machineId: strin
 
 /** §7.3: the people besides the user, a dot while anyone is in, and the
  * panel with each by name and mode. A join or a leave shows a short note. */
-function PresenceIndicator({ me }: { me: TabMeResponse }) {
+function PresenceIndicator({
+  me,
+  shell,
+}: {
+  me: TabMeResponse;
+  shell: Pick<TabShell, 'subscribeShares' | 'getShares' | 'stopSharing'>;
+}) {
+  const shares = useSyncExternalStore(shell.subscribeShares, shell.getShares);
   const source =
     me.share_id !== undefined
       ? { kind: 'share' as const, shareId: me.share_id }
@@ -437,12 +467,27 @@ function PresenceIndicator({ me }: { me: TabMeResponse }) {
           className="absolute right-0 top-7 z-20 min-w-48 rounded-lg border border-border bg-surface p-2 shadow-sm"
           data-testid="tab-presence-panel"
         >
-          {people.map((e, i) => (
-            <li key={`${e.user_id ?? '?'}:${e.mode}:${i}`} className="flex justify-between gap-3 py-0.5">
-              <span className="truncate">{personName(e)}</span>
-              <span className="text-muted-foreground">{roleWord(e, undefined)}</span>
-            </li>
-          ))}
+          {people.map((e, i) => {
+            // The owner's tab only (a guest's has no shares): this line's
+            // own share, tied by its grantee as the Workspace ties them.
+            const share =
+              me.share_id === undefined && e.user_id !== undefined
+                ? shares.find((s) => s.grantee_id === e.user_id)
+                : undefined;
+            return (
+              <li
+                key={`${e.user_id ?? '?'}:${e.mode}:${i}`}
+                className="flex items-center justify-between gap-3 py-0.5"
+                data-testid="tab-presence-line"
+              >
+                <span className="truncate">{personName(e)}</span>
+                <span className="text-muted-foreground">{roleWord(e, me.owner_id)}</span>
+                {share !== undefined && (
+                  <StopSharing who={personName(e)} stop={() => shell.stopSharing(share.id)} />
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </span>

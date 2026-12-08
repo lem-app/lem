@@ -39,7 +39,7 @@
 
 import { ProblemError } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
-import type { InventoryItem, TabMeResponse } from '@/api/types';
+import type { InventoryItem, TabMeResponse, TabShare } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
 import { PresenceStore } from '@/lib/presence-store';
 import { plain } from '@/lib/sharing';
@@ -48,10 +48,10 @@ import { FrameHost } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { ReconnectLimiter } from '@/runtime/reconnect';
 import { clearOriginInFrame } from '@/session/signout';
-import { originCore, prefixFor, resourceOrigin } from '@lem/runtime/lem-label.js';
+import { labelOrigin, originCore, prefixFor } from '@lem/runtime/lem-label.js';
 import { validate, WireError } from '@lem/runtime/lem-wire.js';
 import type { Landing } from './address';
-import type { TabApiLike } from './api';
+import { TabLimited, type TabApiLike } from './api';
 import { clearApp, clearOwed, clearPaid, endClears } from './clear';
 import type { TabConfig } from './config';
 import { land, startOpen } from './open';
@@ -66,7 +66,7 @@ export type Screen =
   | { s: 'interstitial'; path: string }
   | { s: 'live' }
   | { s: 'ended'; end: End }
-  | { s: 'failed'; text: string };
+  | { s: 'failed'; text: string; retryAt?: number };
 
 export interface ShellDeps {
   cfg: TabConfig;
@@ -84,19 +84,36 @@ export interface ShellDeps {
   frameHost?: (kind: Kind, origin: string, title: string) => FrameHost;
 }
 
+/** How long the tab's copy question stays up: under a tab shell the frame
+ * takes a raise only within PROGRAM_COPY.offerFor of its copy_ask (term.js,
+ * ADR-0014 §9), so an Allow later would land on nothing. */
+export const TAB_COPY_ASK_MS = 15_000;
+
 export const FAILED_TEXT = {
   network: "Lem couldn't be reached. Check your connection and reload.",
-  limited: 'This browser is sending Lem too many requests. Wait a minute and reload.',
-  limitedNetwork:
-    'Your network is sending Lem too many requests. Others on it may be using Lem too. Wait a minute and reload.',
+  limited: 'This browser is sending Lem too many requests.',
+  limitedNetwork: 'Your network is sending Lem too many requests. Others on it may be using Lem too.',
   mismatch: "This tab doesn't match what it was opened for. Open it again from Workspaces.",
 } as const;
 
-/** The words of a failure, never the server's. */
-export function failedText(e: unknown): string {
-  if (e instanceof ProblemError && e.problem.code === 'rate_limited')
-    return e.problem.scope === 'network' ? FAILED_TEXT.limitedNetwork : FAILED_TEXT.limited;
-  return FAILED_TEXT.network;
+/** "in 30 seconds", "in 2 minutes": a Retry-After's wait, in words. */
+export function waitWords(seconds: number | null): string {
+  if (seconds === null) return 'in a minute';
+  if (seconds <= 1) return 'in a moment';
+  if (seconds < 60) return `in ${seconds} seconds`;
+  const m = Math.ceil(seconds / 60);
+  return m === 1 ? 'in a minute' : `in ${m} minutes`;
+}
+
+/** The words of a failure, never the server's, and when Try again arms
+ * (a limit's Retry-After), if it is one. */
+export function failedText(e: unknown, now = Date.now()): { text: string; retryAt?: number } {
+  if (e instanceof ProblemError && e.problem.code === 'rate_limited') {
+    const who = e.problem.scope === 'network' ? FAILED_TEXT.limitedNetwork : FAILED_TEXT.limited;
+    const after = e instanceof TabLimited ? e.retryAfter : null;
+    return { text: `${who} Try again ${waitWords(after)}.`, retryAt: now + (after ?? 60) * 1000 };
+  }
+  return { text: FAILED_TEXT.network };
 }
 
 /** me's resource as the connection driver takes it: an inventory item with
@@ -124,6 +141,34 @@ export function itemOf(me: TabMeResponse): InventoryItem {
     state: 'running',
     attached: 0,
   };
+}
+
+/**
+ * The frame's origin (ADR-0014 §3.2), from the tab session's IDs as the
+ * Workspace computes it: null unless it is this host's own resource, the
+ * same core, and its kind's prefix (a for an app, r for a terminal) agrees
+ * with both the resource ID and the kind me states.
+ */
+export async function frameOriginFor(
+  cfg: Pick<TabConfig, 'cpOrigin' | 'core' | 'suffix' | 'port'>,
+  me: Pick<TabMeResponse, 'user_id' | 'machine_id' | 'resource' | 'kind'>,
+): Promise<string | null> {
+  const ids = {
+    cpOrigin: cfg.cpOrigin,
+    userId: me.user_id,
+    machineId: me.machine_id,
+    resourceId: me.resource,
+  };
+  let core: string;
+  let prefix: 'a' | 'r';
+  try {
+    core = await originCore(ids);
+    prefix = prefixFor(me.resource);
+  } catch {
+    return null;
+  }
+  if (core !== cfg.core || prefix !== (me.kind === 'app' ? 'a' : 'r')) return null;
+  return labelOrigin(prefix, core, cfg.suffix, cfg.port);
 }
 
 /** Whether path may go to an app's init (the wire contract's init.path),
@@ -154,6 +199,14 @@ export class TabShell {
   conn: ResourceConnection | null = null;
   copy: ProgramCopy | null = null;
   presence: PresenceStore | null = null;
+  /**
+   * The owner's tab's active shares, from its presence reads (§7.3): what
+   * each person's Stop sharing names. Off until the CP sends them (PR #255
+   * adds `shares` to the tab's presence answer; main's contract has none,
+   * so this stays empty and no Stop sharing shows). A guest's tab never
+   * takes any.
+   */
+  shares: readonly TabShare[] = [];
   readonly session: TabSession;
   private socket: SignalingSocket | null = null;
   private readonly listeners = new Set<() => void>();
@@ -185,13 +238,42 @@ export class TabShell {
 
   getScreen = (): Screen => this.screen;
 
+  private readonly shareListeners = new Set<() => void>();
+
+  subscribeShares = (fn: () => void): (() => void) => {
+    this.shareListeners.add(fn);
+    return () => this.shareListeners.delete(fn);
+  };
+
+  getShares = (): readonly TabShare[] => this.shares;
+
+  private setShares(next: readonly TabShare[]): void {
+    const key = (l: readonly TabShare[]) =>
+      JSON.stringify(l.map((s) => [s.id, s.grantee_id, s.grantee_name ?? '']));
+    if (key(next) === key(this.shares)) return;
+    this.shares = next;
+    for (const fn of [...this.shareListeners]) fn();
+  }
+
+  /** The owner's Stop sharing for one share (§7.3): the signed revoke. Only
+   * a share the tab's own presence named; the CP refuses any other. */
+  async stopSharing(shareId: string): Promise<void> {
+    if (!this.shares.some((s) => s.id === shareId)) throw new Error('not a share of this tab');
+    await this.session.revoke(shareId);
+  }
+
   private set(s: Screen): void {
     this.screen = s;
     for (const fn of [...this.listeners]) fn();
   }
 
   private fail(e: unknown): void {
-    this.set({ s: 'failed', text: failedText(e) });
+    this.set({ s: 'failed', ...failedText(e, this.now()) });
+  }
+
+  /** Try again after a limit: the page loads again at /, which asks again. */
+  retry(): void {
+    this.d.go('/');
   }
 
   /** The page's whole course from its load. */
@@ -254,20 +336,8 @@ export class TabShell {
     const cur = await this.d.store.current();
     if (cur !== null) await this.d.store.setKind(cur.jkt, me.kind);
     this.kind = me.kind;
-    // The frame's origin, from the tab session's IDs as the Workspace
-    // computes it, and it must be this host's own resource.
-    const ids = {
-      cpOrigin: this.d.cfg.cpOrigin,
-      userId: me.user_id,
-      machineId: me.machine_id,
-      resourceId: me.resource,
-    };
-    if (
-      (await originCore(ids)) !== this.d.cfg.core ||
-      prefixFor(me.resource) !== (me.kind === 'app' ? 'a' : 'r')
-    )
-      return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
-    const origin = await resourceOrigin(ids, this.d.cfg.suffix, this.d.cfg.port);
+    const origin = await frameOriginFor(this.d.cfg, me);
+    if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
     this.me = me;
     document.title = `${resourceName(me)} · ${machineName(me)}`;
     // §6: an app's path only after the interstitial's click; a terminal
@@ -307,13 +377,15 @@ export class TabShell {
     if (!guest) {
       // Program copy for this tab's page only (§9): the tab session's mode,
       // nothing stored on a label host.
-      this.copy = new ProgramCopy(null, me.user_id);
+      this.copy = new ProgramCopy(null, me.user_id, { askFor: TAB_COPY_ASK_MS });
       this.copy.set(me.machine_id, me.copy);
     }
-    this.presence = new PresenceStore(
-      { machinePresence: () => this.session.presence(), sharedPresence: () => this.session.presence() },
-      me.user_id,
-    );
+    const read = async () => {
+      const p = await this.session.presence();
+      if (!guest) this.setShares(p.shares ?? []);
+      return p;
+    };
+    this.presence = new PresenceStore({ machinePresence: read, sharedPresence: read }, me.user_id);
     const resource = itemOf(me);
     const host = (this.d.frameHost ?? ((k, o, t) => new FrameHost(k, o, t)))(
       me.kind,
@@ -365,6 +437,7 @@ export class TabShell {
     this.socket = null;
     this.presence?.close();
     this.presence = null;
+    this.setShares([]);
     this.copy?.close();
     this.copy = null;
   }

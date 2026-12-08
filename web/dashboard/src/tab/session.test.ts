@@ -15,9 +15,11 @@
 
 // @vitest-environment node
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { TabSessionRequest } from '@/api/types';
+import { originCore } from '@lem/runtime/lem-label.js';
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { Landing } from './address';
 import { CLEAR_MARK } from './clear';
@@ -26,8 +28,16 @@ import { FakeLocks, FakeTabCp } from './fake-cp';
 import { binding, codeHash, newKey, publicJwk, sign, signedString, thumbprint } from './keys';
 import { dashboardTabUrl, land, startOpen } from './open';
 import { TabSession, type Locks } from './session';
-import { TabApi } from './api';
-import { FAILED_TEXT, TabShell, failedText } from './shell';
+import { TabApi, TabLimited, retryAfter } from './api';
+import {
+  FAILED_TEXT,
+  TAB_COPY_ASK_MS,
+  TabShell,
+  failedText,
+  frameOriginFor,
+  pathFits,
+  waitWords,
+} from './shell';
 import { keepPending, MemoryTabStore, PENDING_MS, type PendingOpen } from './store';
 
 const ORIGIN = 'https://tabcdefghijklmnopqrst.u.lem.test';
@@ -454,21 +464,90 @@ describe('a limit (§5.2)', () => {
     code: 'rate_limited',
   } as const;
 
-  it("says whose limit it was: this browser's, or the network's", async () => {
+  it('says whose limit it was, and waits the Retry-After before Try again', async () => {
     const own = await new TabApi(answer(JSON.stringify(limited))).nonce().catch((e: unknown) => e);
-    expect(own).toBeInstanceOf(ProblemError);
-    expect(failedText(own)).toBe(FAILED_TEXT.limited);
-    expect(failedText(new ProblemError({ ...limited, scope: 'network' }))).toBe(FAILED_TEXT.limitedNetwork);
-  });
-
-  it('takes a 429 whose body this contract does not know as a limit, never the network', async () => {
-    const e = await new TabApi(answer('{"code":"rate_limited","scope":"network","x":1}'))
+    expect(own).toBeInstanceOf(TabLimited);
+    expect(failedText(own, 1000)).toEqual({
+      text: `${FAILED_TEXT.limited} Try again in 30 seconds.`,
+      retryAt: 31_000,
+    });
+    const net = await new TabApi(answer(JSON.stringify({ ...limited, scope: 'network' })))
       .nonce()
-      .catch((x: unknown) => x);
-    expect(failedText(e)).toBe(FAILED_TEXT.limited);
+      .catch((e: unknown) => e);
+    expect(failedText(net, 0).text).toBe(`${FAILED_TEXT.limitedNetwork} Try again in 30 seconds.`);
     const other = await new TabApi(() => Promise.resolve(new Response('nope', { status: 500 })))
       .nonce()
       .catch((x: unknown) => x);
-    expect(failedText(other)).toBe(FAILED_TEXT.network);
+    expect(failedText(other)).toEqual({ text: FAILED_TEXT.network });
+  });
+
+  it('reads Retry-After as seconds or a date, within an hour, and nothing else', () => {
+    const h = (v: string) => new Headers({ 'Retry-After': v });
+    expect(retryAfter(h('120'))).toBe(120);
+    expect(retryAfter(h('99999'))).toBe(3600);
+    expect(retryAfter(h('Wed, 21 Oct 2015 07:28:30 GMT'), Date.UTC(2015, 9, 21, 7, 28, 0))).toBe(30);
+    expect(retryAfter(h('-1'))).toBe(null);
+    expect(retryAfter(h('soon'))).toBe(null);
+    expect(retryAfter(new Headers())).toBe(null);
+    expect([null, 1, 45, 60, 61, 600].map((s) => waitWords(s))).toEqual([
+      'in a minute',
+      'in a moment',
+      'in 45 seconds',
+      'in a minute',
+      'in 2 minutes',
+      'in 10 minutes',
+    ]);
+  });
+});
+
+describe("the frame's origin (§3.2)", () => {
+  const base = {
+    user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+    machine_id: 'm_alpha',
+    resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+    kind: 'app' as const,
+  };
+  const cfgFor = async (m: typeof base) => ({
+    cpOrigin: CP,
+    suffix: 'u.lem.test',
+    port: '',
+    core: await originCore({
+      cpOrigin: CP,
+      userId: m.user_id,
+      machineId: m.machine_id,
+      resourceId: m.resource,
+    }),
+  });
+
+  it("[secure] is this host's own resource only: its core and its kind", async () => {
+    const c = await cfgFor(base);
+    expect(await frameOriginFor(c, base)).toBe(`https://a${c.core}.u.lem.test`);
+    // Another resource's tab session (a core this host is not).
+    expect(await frameOriginFor(c, { ...base, resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A2' })).toBe(null);
+    expect(await frameOriginFor(c, { ...base, user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2' })).toBe(null);
+    // A kind its ID does not have.
+    expect(await frameOriginFor(c, { ...base, kind: 'terminal' })).toBe(null);
+    // Not an ID at all.
+    expect(await frameOriginFor(c, { ...base, resource: 'nope' })).toBe(null);
+  });
+
+  it('[secure] holds a path to the init contract before the interstitial shows it', () => {
+    const m = {
+      ...base,
+      upstream: { port: 8080, family: 'v4' as const },
+      account_name: 'a',
+      copy: 'off' as const,
+    };
+    expect(pathFits(m, '/d/1?x=2')).toBe(true);
+    for (const bad of ['/a/../b', '/__lem/x', '/__BB', '/%2e%2e/x', '//evil.test/', '/a b', '/a#b'])
+      expect(pathFits(m, bad), bad).toBe(false);
+    expect(pathFits({ ...m, kind: 'terminal', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA' }, '/x')).toBe(
+      false,
+    );
+  });
+
+  it("keeps the tab's question exactly as long as the frame takes an answer", () => {
+    const term = readFileSync(new URL('../../../../internal/control/web/term.js', import.meta.url), 'utf8');
+    expect(/offerFor: (\d+)/.exec(term)?.[1]).toBe(String(TAB_COPY_ASK_MS));
   });
 });

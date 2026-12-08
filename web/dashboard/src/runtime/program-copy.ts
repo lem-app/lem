@@ -75,10 +75,16 @@ export class ProgramCopy {
    * did not choose; a reload learns it again from the next SYN reply). */
   private readonly seen = new Set<string>();
   private readonly onStorage: (e: StorageEvent) => void;
+  /** How long a question stays up, if it expires (a tab shell's: the frame
+   * takes its answer only that long, term.js PROGRAM_COPY.offerFor). */
+  private readonly askFor: number | null;
+  /** Each expiring question's own mark, so an old timer ends only its own. */
+  private readonly askTokens = new Map<CopyAsker, object>();
 
-  constructor(store: Storage | null, userId: string) {
+  constructor(store: Storage | null, userId: string, opts: { askFor?: number } = {}) {
     this.store = store;
     this.userId = userId;
+    this.askFor = opts.askFor ?? null;
     // Another tab of this browser changed the mode: its frames here learn it too.
     this.onStorage = (e: StorageEvent) => {
       const prefix = copyKey(userId, '');
@@ -151,6 +157,17 @@ export class ProgramCopy {
     if (this.asks.has(c)) return;
     this.asks.add(c);
     this.changed(c.machineId);
+    // Past the frame's window an Allow would land on nothing: the question
+    // goes, and the frame's next copy asks again.
+    if (this.askFor !== null) {
+      const mine = {};
+      this.askTokens.set(c, mine);
+      setTimeout(() => {
+        if (this.askTokens.get(c) !== mine) return; // asked again since
+        this.askTokens.delete(c);
+        if (this.asks.delete(c)) this.changed(c.machineId);
+      }, this.askFor);
+    }
   }
 
   /** Allow for this machine (a click in the dashboard). */

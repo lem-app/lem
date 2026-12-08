@@ -16,9 +16,8 @@
 // Lem's tab shell (ADR-0014 build step 4): the dashboard build's
 // dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
 // (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is a harness page there
-// (fakecp/tab/d-tab.html), standing for step 5's: it mints and bounces back
-// at once, as after the user's confirm.
+// "lem-shell" are on. The dashboard's /tab/<label> is its own page (step 5,
+// TabOpenPage): with no Workspace intent it asks, and its Open is armed.
 
 import { expect, test, type BrowserContext, type Frame, type Page, type Request } from '@playwright/test';
 import { D, RES, SECURE, U1, U2, coreOf, cpState, hostLog, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
@@ -40,7 +39,6 @@ interface ToFrame {
 
 const tabOf = async (r: Res, user = U1) => `https://t${await coreOf(r, user)}.u.lem.test`;
 const hostOf = async (r: Res, user = U1) => (await tabOf(r, user)).slice('https://'.length);
-const kindOf = (r: Res) => (r.id.startsWith('trm_') ? 'terminal' : 'app');
 
 async function tabState(): Promise<TabState> {
   return (await (await fetch(`${D}/__rt/tab/state`)).json()) as TabState;
@@ -92,11 +90,20 @@ function watchRequests(context: BrowserContext): Request[] {
   return all;
 }
 
+/** The dashboard's confirm page (no Workspace intent came): its armed Open. */
+async function confirm(p: Page): Promise<void> {
+  const card = p.getByTestId('own-tab-confirm');
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  // Playwright waits while Open is aria-disabled (unarmed), then presses it.
+  await card.getByRole('button', { name: 'Open', exact: true }).click({ timeout: 15_000 });
+}
+
 /** A shell page at path on r's t host, as a bookmark or the Workspace's
- * start would load it. */
-async function shellAt(context: BrowserContext, r: Res, path = '/__lem/tab/start', user = U1): Promise<Page> {
+ * start would load it, through the dashboard's confirm page. */
+async function shellAt(context: BrowserContext, r: Res, path = '/__lem/tab/start', user = U1, through = true): Promise<Page> {
   const p = await context.newPage();
   await p.goto(`${await tabOf(r, user)}${path}`);
+  if (through) await confirm(p);
   return p;
 }
 
@@ -117,6 +124,16 @@ async function appContent(p: Page, r: Res): Promise<Frame> {
 
 const canaries = (f: Frame) => f.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('canary-')));
 const clearsOf = (all: Request[]) => all.filter((r) => new URL(r.url()).pathname === '/__bb/clear');
+const labelRequests = (all: Request[]) => all.filter((r) => /^[ar][a-z2-7]{20}\./.test(new URL(r.url()).host));
+
+/** No secret the fake issued or was sent (codes, read tokens, nonces, key
+ * thumbprints, open secrets, signatures) is in what the frames received. */
+async function noSecretPosted(toFrame: ToFrame[], what: string): Promise<void> {
+  const { secrets } = await tabState();
+  expect(secrets.length).toBeGreaterThan(0);
+  const text = JSON.stringify(toFrame);
+  for (const s of secrets) expect(text.includes(s), `${SECURE} a tab secret was posted to the ${what} frame`).toBe(false);
+}
 
 test('TS-01: an owner opens an app in its own tab: one way in, the bar, the frame, the address /', async ({ page, context }) => {
   const reqs = watchRequests(context);
@@ -135,11 +152,12 @@ test('TS-01: an owner opens an app in its own tab: one way in, the bar, the fram
   await expect(ws).toHaveText('Workspaces');
   await expect(ws).toHaveAttribute('href', `${D}/workspace?m=${RES.a1.machine}&r=${RES.a1.id}`);
   await expect(ws).toHaveAttribute('target', '_blank');
-  await expect(ws, `${SECURE} the Workspace link keeps an opener`).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(ws, `${SECURE} the Workspaces link keeps an opener`).toHaveAttribute('rel', 'noopener noreferrer');
   // The frame, as the dashboard frames an app: its sandbox, clipboard-write only.
   const frame = p.locator('iframe[title="App: app one"]');
   await expect(frame).toHaveAttribute('allow', 'clipboard-write; fullscreen');
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+  await expect(frame).toHaveAttribute('src', `${await originOf(RES.a1)}/__bb/start`);
   await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id).map((l) => l.path), { timeout: 20_000 }).toContain('/');
   const st = await tabState();
   expect(st.exchanges).toEqual([expect.objectContaining({ proof: true, ok: true })]);
@@ -159,8 +177,7 @@ test('TS-01: an owner opens an app in its own tab: one way in, the bar, the fram
     expect((await r.allHeaders()).referer, `${SECURE} the tab API was sent a referrer`).toBeUndefined();
   // Nothing posted to the frame carries a token, key, signature, nonce, code or secret.
   expect(toFrame.length).toBeGreaterThan(0);
-  const text = JSON.stringify(toFrame);
-  for (const s of st.secrets) expect(text.includes(s), `${SECURE} a tab secret was posted to the frame`).toBe(false);
+  await noSecretPosted(toFrame, 'app');
   const init = toFrame.find((m) => m.data.t === 'init');
   expect(Object.keys(init?.data ?? {}).sort()).toEqual(['kind', 'machine_id', 'resource_id', 't', 'upstream', 'user_id', 'v']);
   for (const m of toFrame) expect(m.origin).toBe(await tabOf(RES.a1));
@@ -177,9 +194,9 @@ test('TS-02: a terminal in its own tab takes no path, and its frame is told noth
   expect(init?.data.path, `${SECURE} a terminal was given a path`).toBeUndefined();
   expect(init?.data.copy).toBe(false);
   expect(init?.data.copy_off).toBeUndefined();
-  const st = await tabState();
-  const text = JSON.stringify(toFrame);
-  for (const s of st.secrets) expect(text.includes(s), `${SECURE} a tab secret was posted to the terminal frame`).toBe(false);
+  // Whatever the shell posts while the tab is up, not only at its start.
+  await p.waitForTimeout(2000);
+  await noSecretPosted(toFrame, 'terminal');
   await expect(p.locator('iframe[title="Terminal: shell"]')).toHaveAttribute('allow', 'clipboard-write');
 });
 
@@ -223,22 +240,27 @@ test('TS-04: a code that lands where no open started is burnt at once, and opens
   const st = await tabState();
   expect(st.exchanges, `${SECURE} the code was not burnt`).toEqual([expect.objectContaining({ proof: false, ok: false, why: 'no_record' })]);
   expect(st.rows, `${SECURE} a tab session was made`).toEqual([]);
-  expect(reqs.filter((r) => /^[ar][a-z2-7]{20}\./.test(new URL(r.url()).host)), `${SECURE} a frame was loaded`).toEqual([]);
+  expect(labelRequests(reqs), `${SECURE} a frame was loaded`).toEqual([]);
   // Open again starts a fresh open of the user's own.
   await p.getByRole('button', { name: 'Open again' }).click();
+  await confirm(p);
   await live(p);
 });
 
 test("TS-05: a code bound to another open, under this window's open ID, is refused; a doubled fragment is burnt", async ({ page, context }) => {
   await signIn(page);
   const host = await hostOf(RES.a1);
-  // This window starts an open, held at the dashboard: its record waits.
-  await page.evaluate(() => localStorage.setItem('rt.tab.hold', '1'));
-  const p = await shellAt(context, RES.a1);
-  await expect(p.locator('#out')).toHaveText('held');
-  const minted = (await p.locator('#out').getAttribute('data-minted')) ?? '';
-  const i = new URLSearchParams(new URL(minted).hash.slice(1)).get('i') ?? '';
-  await page.evaluate(() => localStorage.removeItem('rt.tab.hold'));
+  // The bounce's fragment as the dashboard's page got it (it removes it
+  // before anything else runs): the victim's open ID.
+  await context.addInitScript(() => {
+    if (location.pathname.startsWith('/tab/')) (window as unknown as { __rtHash: string }).__rtHash = location.hash;
+  });
+  // This window starts an open, held at the dashboard's confirm page: its record waits.
+  const p = await shellAt(context, RES.a1, '/__lem/tab/start', U1, false);
+  await expect(p.getByTestId('own-tab-confirm')).toBeVisible({ timeout: 30_000 });
+  const hash = await p.evaluate(() => (window as unknown as { __rtHash: string }).__rtHash);
+  const i = new URLSearchParams(hash.slice(1)).get('i') ?? '';
+  expect(i).toMatch(/^[A-Za-z0-9_-]{22}$/);
   // Mallory's code, bound to her own o and key, under the victim's i.
   const { code } = (await (await rt('mint', { host, binding: b64(32), open_id: i })).json()) as { code: string };
   await p.goto(`https://${host}/__lem/tab/land#i=${i}&c=${code}`);
@@ -321,6 +343,7 @@ test('TS-07: an open in another window re-keys the tab session; a superseded key
     });
   });
   await p1.reload();
+  await confirm(p1);
   await live(p1);
   expect((await tabState()).rows[0]?.keys).toBe(3);
   expect(clearsOf(reqs), `${SECURE} a re-key cleared the app`).toEqual([]);
@@ -339,6 +362,7 @@ test('TS-08: signed out, the tab clears the app before it says so; expired keeps
   await expect(p.getByTestId('tab-ended')).toHaveText('Your Lem session ended');
   expect(clearsOf(reqs), `${SECURE} an expiry cleared the app`).toEqual([]);
   await p.getByRole('button', { name: 'Sign in' }).click();
+  await confirm(p);
   await live(p);
   expect(await canaries(await appContent(p, RES.a1)), `${SECURE} an expiry lost the app's data`).toContain('canary-ts08');
   // Signed out: cleared, then said.
@@ -348,6 +372,7 @@ test('TS-08: signed out, the tab clears the app before it says so; expired keeps
   expect(clearsOf(reqs).length, `${SECURE} a sign-out did not clear the app`).toBeGreaterThan(0);
   await signIn(page);
   await p.getByRole('button', { name: 'Sign in' }).click();
+  await confirm(p);
   await live(p);
   expect(await canaries(await appContent(p, RES.a1)), `${SECURE} the app kept its data past a sign-out`).toEqual([]);
 });
@@ -362,6 +387,7 @@ test('TS-09: a key no tab session holds clears, and the tab opens again', async 
   await expect(p.getByTestId('tab-ended')).toHaveAttribute('data-end', 'unknown', { timeout: 20_000 });
   expect(clearsOf(reqs).length, `${SECURE} an unknown key did not clear the app`).toBeGreaterThan(0);
   await p.getByRole('button', { name: 'Open again' }).click();
+  await confirm(p);
   await live(p);
   expect(await canaries(await appContent(p, RES.a1)), `${SECURE} the app kept its data past an unknown key`).toEqual([]);
 });
@@ -384,6 +410,39 @@ test('TS-10: program copy pushed to a terminal tab only ever goes down', async (
 
 test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {
   const toFrame = await watchFrames(context);
+  // Sharing on, and the share as the dashboard lists it to its grantee (the
+  // fake does not serve the sharing routes): the confirm page waits for it.
+  await context.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...((await res.json()) as object), sharing: true } });
+  });
+  await context.route(`${D}/v1/shares`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"shares":[]}' }));
+  await context.route(`${D}/v1/shared`, (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        shares: [
+          {
+            id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+            machine_id: RES.termA.machine,
+            machine_alias: 'alpha',
+            resource: RES.termA.id,
+            resource_label: RES.termA.label,
+            role: 'terminal.typist',
+            state: 'active',
+            lifetime: 86_400,
+            created_at: Date.now() - 3_600_000,
+            not_after: Date.now() + 3_600_000,
+            owner_id: U1,
+            owner_name: 'Ada',
+            owner_provider: 'Google',
+          },
+        ],
+        invitations_total: 0,
+      }),
+    }),
+  );
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
@@ -402,7 +461,7 @@ test('TS-12: a browser without Web Locks is refused plainly, and asks nothing', 
   await context.addInitScript(() => {
     if (location.hostname.startsWith('t')) Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined, configurable: true });
   });
-  const p = await shellAt(context, RES.a1);
+  const p = await shellAt(context, RES.a1, '/__lem/tab/start', U1, false);
   await expect(p.getByTestId('tab-refused'), `${SECURE} the shell ran without Web Locks`).toContainText("can't open Lem in its own tab");
   expect(new URL(p.url()).pathname).toBe('/');
   expect((await tabState()).requests, `${SECURE} the refused shell asked the tab API`).toEqual([]);
@@ -422,10 +481,18 @@ test('TS-13: the shell never reads the clipboard: none of its code names a read,
   expect(allow ?? '', `${SECURE} the terminal frame may read the clipboard`).not.toContain('clipboard-read');
 });
 
-test(`TS-14: ${kindOf(RES.a1)} frame origin comes from the tab session and must be this host's own`, async ({ page, context }) => {
+test("TS-14: a tab session that names another resource is refused: the frame is only ever this host's own", async ({ page, context }) => {
+  const reqs = watchRequests(context);
   await signIn(page);
+  // The tab session at app one's host answers me for app two, of the same
+  // user and machine: another core than this host's.
+  await rt('me-lie', { machine: RES.a2.machine, resource: RES.a2.id });
   const p = await shellAt(context, RES.a1);
-  await live(p);
-  const src = await p.locator('iframe[title="App: app one"]').getAttribute('src');
-  expect(src).toBe(`${await originOf(RES.a1)}/__bb/start`);
+  await expect(p.getByTestId('tab-failed'), `${SECURE} the shell took another resource's me`).toHaveText(
+    "This tab doesn't match what it was opened for. Open it again from Workspaces.",
+    { timeout: 30_000 },
+  );
+  await p.waitForTimeout(1000);
+  expect(labelRequests(reqs), `${SECURE} a frame was loaded for another resource`).toEqual([]);
+  await expect(p.locator('iframe')).toHaveCount(0);
 });

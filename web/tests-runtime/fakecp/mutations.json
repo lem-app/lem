@@ -761,25 +761,25 @@
     ]
   },
   "copy-ask-armed": {
-    "control": "ADR-0003 §7: the copy question's buttons take nothing until 800 ms after the later of it appearing and the last press, and only a press begun on them while armed counts",
+    "control": "ADR-0003 §7: the copy question's buttons (lib/arming.ts, shared with the tab shell and the dashboard's tab page) take nothing until 800 ms after the later of it appearing and the last press, and only a press begun on them while armed counts",
     "spec": "cannot be clicked by timing",
     "target": "dashboard",
     "edits": [
       {
-        "find": ".detail === 0 ? armedNow.current : pressed.current === which;",
+        "find": ".detail === 0 ? keyed2.current === name || keyed2.current === null && armedNow.current : pressed.current === name;",
         "replace": ".detail === 0 ? true : true;",
         "count": 2
       }
     ]
   },
   "copy-ask-rearm": {
-    "control": "ADR-0003 §7: every press starts the copy question's 800 ms again (a 'keep clicking here' lure)",
+    "control": "ADR-0003 §7: every press starts the copy question's 800 ms again (a 'keep clicking here' lure; lib/arming.ts)",
     "spec": "cannot be clicked by timing",
     "target": "dashboard",
     "edits": [
       {
-        "find": "document.addEventListener(\"pointerdown\", wait, true);",
-        "replace": "void 0;",
+        "find": "      keyed2.current = null;\n      wait();\n    };\n    const onKey",
+        "replace": "      keyed2.current = null;\n    };\n    const onKey",
         "count": 2
       }
     ]
@@ -1363,7 +1363,7 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": ".detail === 0 ? armedNow.current : pressed.current === which;",
+        "find": ".detail === 0 ? keyed2.current === name || keyed2.current === null && armedNow.current : pressed.current === name;",
         "replace": ".detail === 0 ? true : true;",
         "count": 2
       }
@@ -1378,6 +1378,28 @@
         "find": "acceptFrameEvent(e2, { source: w, origin: this.origin });",
         "replace": "acceptFrameEvent(e2, { source: e2.source, origin: this.origin });",
         "count": 2
+      }
+    ]
+  },
+  "shell-core-check": {
+    "control": "ADR-0014 §3.2: the tab shell frames only its own host's resource: the core of the tab session's IDs is this host's, and the kind is the ID's",
+    "spec": "TS-14",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (core !== cfg2.core || prefix !== (me.kind === \"app\" ? \"a\" : \"r\")) return null;",
+        "replace": "if (false) return null;"
+      }
+    ]
+  },
+  "shell-no-secret-to-frame": {
+    "control": "ADR-0014 §3.2 / OT-07: nothing the tab shell posts to its frame carries a tab secret (planted: the read token posted to the frame)",
+    "spec": "TS-01",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    this.starting = false;\n    this.set({ s: \"live\" });",
+        "replace": "    this.starting = false;\n    window.setInterval(() => void this.session.readToken().then((t2) => host.post({ v: 1, t: \"hello\", token: t2 })).catch(() => {}), 250);\n    this.set({ s: \"live\" });"
       }
     ]
   },
@@ -1443,8 +1465,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "    if (!guest) {\n      this.copy = new ProgramCopy(null, me.user_id);",
-        "replace": "    if (true) {\n      this.copy = new ProgramCopy(null, me.user_id);"
+        "find": "    if (!guest) {\n      this.copy = new ProgramCopy(null, me.user_id, { askFor: TAB_COPY_ASK_MS });",
+        "replace": "    if (true) {\n      this.copy = new ProgramCopy(null, me.user_id, { askFor: TAB_COPY_ASK_MS });"
       },
       {
         "find": "...guest ? { guest: { shareId: me.share_id ?? \"\" } } : this.copy === null ? {} : { copy: this.copy },",

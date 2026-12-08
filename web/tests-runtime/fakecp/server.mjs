@@ -384,7 +384,9 @@ async function api(req, res, url) {
             const u = { id: user.user_id, issuer: 'https://id.lem.test', name: user.display_name };
             if (user.email) u.email = user.email;
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
-                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid) });
+                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
+                // config.OwnTabs: the deployment's switch (the global hook).
+                ...(ownTab() ? { own_tab: true } : {}) });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
             // A session's hook engine:<machine>:<version> gives that machine
@@ -832,8 +834,6 @@ async function handle(req, res) {
     try {
         if (host === D_HOST) {
             if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/__rt/')) return await api(req, res, url);
-            if (lemShell() && (url.pathname.startsWith('/tab/') || url.pathname === '/__rt-dtab/d-tab.js'))
-                return tabs.dashboardPage(req, res, url, { 'Content-Security-Policy': CSP.d, 'Cross-Origin-Opener-Policy': 'same-origin' });
             return serveDashboard(req, res, url);
         }
         if (isOriginHost(host, SUFFIX)) return serveLabel(req, res, url, host);

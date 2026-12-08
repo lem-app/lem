@@ -40,12 +40,30 @@ import { decodeHttp, encodeHttp } from '@/api/wire';
 
 export const TAB_API = '/__lem/tab';
 const MAX_BODY = 64 * 1024;
-const LIMITED: Problem = {
-  type: 'about:blank',
-  title: 'Too many requests',
-  status: 429,
-  code: 'rate_limited',
-};
+/** The longest wait a Retry-After is taken for: past it, an hour. */
+const MAX_RETRY_S = 3600;
+
+/** A limit (429 rate_limited), with its Retry-After in seconds when the
+ * answer gave a usable one. */
+export class TabLimited extends ProblemError {
+  constructor(
+    problem: Problem,
+    readonly retryAfter: number | null,
+  ) {
+    super(problem);
+  }
+}
+
+/** Retry-After as delta-seconds or an HTTP date (RFC 9110 §10.2.3); null for
+ * anything else. */
+export function retryAfter(h: Pick<Headers, 'get'>, now = Date.now()): number | null {
+  const v = h.get('Retry-After')?.trim() ?? '';
+  if (/^\d{1,9}$/.test(v)) return Math.min(Number(v), MAX_RETRY_S);
+  if (!/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(v)) return null;
+  const at = Date.parse(v);
+  if (Number.isNaN(at)) return null;
+  return Math.min(Math.max(0, Math.ceil((at - now) / 1000)), MAX_RETRY_S);
+}
 
 /** What the shell asks of the tab API; tests use a fake. */
 export interface TabApiLike {
@@ -89,13 +107,10 @@ export class TabApi implements TabApiLike {
       try {
         problem = decodeHttp('problem', text);
       } catch {
-        // A 429 is a limit whatever its body says (a contract without the
-        // problem's scope member refuses scope "network"): said as the
-        // browser's own, never as the network's.
-        if (res.status === 429) throw new ProblemError(LIMITED);
         throw new Error(`unexpected ${res.status} from ${path}`);
       }
       if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
+      if (problem.code === 'rate_limited') throw new TabLimited(problem, retryAfter(res.headers));
       throw new ProblemError(problem);
     }
     if (expect === null) {

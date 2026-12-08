@@ -15,8 +15,9 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TabMeResponse } from '@/api/types';
+import type { PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
+import { PresenceStore } from '@/lib/presence-store';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { Interstitial, StopSharing, TabApp } from './TabApp';
 import type { TabShell } from './shell';
@@ -44,6 +45,8 @@ function press(el: Element) {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // lib/arming.ts waits only while the page is shown and has the focus.
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
@@ -139,17 +142,131 @@ function fakeConn() {
 
 const LIVE = { s: 'live' } as const;
 
-function liveShell(m: TabMeResponse, copy: ProgramCopy | null = null): TabShell {
+const NO_SHARES: readonly TabShare[] = [];
+
+function liveShell(
+  m: TabMeResponse,
+  copy: ProgramCopy | null = null,
+  presence: PresenceStore | null = null,
+  shares: readonly TabShare[] = NO_SHARES,
+): TabShell {
   return {
     subscribe: () => () => {},
     getScreen: () => LIVE,
+    subscribeShares: () => () => {},
+    getShares: () => shares,
+    stopSharing: vi.fn(async () => {}),
     me: m,
     conn: fakeConn(),
     copy,
-    presence: null,
+    presence,
     copyOff: vi.fn(),
   } as unknown as TabShell;
 }
+
+const OWNER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
+const BOB = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2';
+const CAROL = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U3';
+const SHARE_BOB: TabShare = {
+  id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+  grantee_id: BOB,
+  grantee_name: 'Bob',
+  role: 'app.user',
+  state: 'active',
+};
+
+/** A presence store whose answers list these people at the resource. */
+function presenceOf(self: string, people: { user_id: string; name: string }[]): PresenceStore {
+  const answer = async (): Promise<PresenceResponse> => ({
+    online: true,
+    attached_by: people.map((p) => ({
+      resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1',
+      mode: 'use' as const,
+      ...p,
+    })),
+  });
+  return new PresenceStore({ machinePresence: answer, sharedPresence: answer }, self);
+}
+
+/** Renders the bar with presence, reads once, and opens the panel. */
+async function panel(m: TabMeResponse, store: PresenceStore, shares: readonly TabShare[]) {
+  const shell = liveShell(m, null, store, shares);
+  render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  fireEvent.click(screen.getByTestId('tab-presence'));
+  return shell;
+}
+
+describe('the presence panel (§7.3)', () => {
+  it("[secure] puts Stop sharing on a line only where the owner's tab names that person's share", async () => {
+    const shell = await panel(
+      me({ owner_id: OWNER }),
+      presenceOf(OWNER, [
+        { user_id: BOB, name: 'Bob' },
+        { user_id: CAROL, name: 'Carol' },
+      ]),
+      [SHARE_BOB],
+    );
+    const stops = screen.getAllByTestId('tab-stop-sharing');
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.getAttribute('aria-label')).toBe('Stop sharing with Bob');
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    const b = stops[0];
+    if (b === undefined) throw new Error('no button');
+    press(b);
+    expect(shell.stopSharing).toHaveBeenCalledWith(SHARE_BOB.id);
+  });
+
+  it("[secure] shows no Stop sharing without shares (main's contract today), nor ever in a guest's tab", async () => {
+    await panel(me({ owner_id: OWNER }), presenceOf(OWNER, [{ user_id: BOB, name: 'Bob' }]), []);
+    expect(screen.queryByTestId('tab-stop-sharing')).toBe(null);
+    cleanup();
+    await panel(
+      me({ user_id: CAROL, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2', role: 'app.user' }),
+      presenceOf(CAROL, [{ user_id: BOB, name: 'Bob' }]),
+      [SHARE_BOB],
+    );
+    expect(screen.queryByTestId('tab-stop-sharing')).toBe(null);
+  });
+
+  it("marks the owner's line by owner_id, and none without it", async () => {
+    await panel(
+      me({ user_id: BOB, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
+      presenceOf(BOB, [{ user_id: OWNER, name: 'Ann' }]),
+      [],
+    );
+    expect(screen.getByTestId('tab-presence-line').textContent).toContain('owner');
+    cleanup();
+    await panel(
+      me({ user_id: BOB, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
+      presenceOf(BOB, [{ user_id: OWNER, name: 'Ann' }]),
+      [],
+    );
+    expect(screen.getByTestId('tab-presence-line').textContent).not.toContain('owner');
+  });
+});
+
+describe('a limit (§5.2)', () => {
+  it('Try again takes nothing before the Retry-After', () => {
+    const retry = vi.fn();
+    const FAILED = { s: 'failed', text: 'limited', retryAt: Date.now() + 30_000 } as const;
+    const shell = {
+      subscribe: () => () => {},
+      getScreen: () => FAILED,
+      retry,
+      resourceKind: null,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    const b = screen.getByTestId('tab-try-again');
+    expect(b.hasAttribute('disabled')).toBe(true);
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(b.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(b);
+    expect(retry).toHaveBeenCalled();
+  });
+});
 
 describe('the bar (§7.1)', () => {
   it('[secure] sets every name as text', () => {
@@ -215,6 +332,22 @@ describe('the bar (§7.1)', () => {
     render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
     fireEvent.click(screen.getByTestId('tab-copy-off'));
     expect(shell.copyOff).toHaveBeenCalled();
+  });
+});
+
+describe("the tab's copy question (§9)", () => {
+  it("goes after the frame's window, and a later ask shows it again", () => {
+    const copy = new ProgramCopy(null, 'u', { askFor: 15_000 });
+    copy.set('m', 'ask');
+    const c = { machineId: 'm', tell: vi.fn() } as unknown as Parameters<ProgramCopy['ask']>[0];
+    copy.ask(c);
+    expect(copy.asking(c)).toBe(true);
+    act(() => vi.advanceTimersByTime(14_999));
+    expect(copy.asking(c)).toBe(true);
+    act(() => vi.advanceTimersByTime(1));
+    expect(copy.asking(c)).toBe(false);
+    copy.ask(c);
+    expect(copy.asking(c)).toBe(true);
   });
 });
 
