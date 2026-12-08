@@ -505,20 +505,30 @@ func with(m map[string]any, k string, v any) map[string]any {
 	return out
 }
 
-// OT-25 (§5.2): at most 20 live codes per user; past it 429 for that user
-// only.
+// OT-25 (§5.2; review S2-3): at most 20 codes per user remembered at once,
+// spent and expired ones included; past it 429 for that user only. A user
+// who burns each code as it is minted is held to the same 20, so no one
+// user can fill the global bound and lock every other user out.
 func TestTabCodesPerUser(t *testing.T) {
 	w := tabWorld(t)
 	for i := 0; i < live.TabCodesPerUser; i++ {
-		mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
+		op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
+		burn := &tabClient{t: t, h: w.h, host: op.host, key: op.key, ip: "198.51.100.7"}
+		if r := burn.do(http.MethodPost, "/__lem/tab/session", map[string]string{"code": op.code}, nil); r.Error() != "not_found" {
+			t.Fatalf("burn %d", r.Status)
+		}
 	}
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""); r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: OT-25: 21st code %d %s", r.Status, r.Body)
+		t.Fatalf("SECURE: OT-25: a 21st code after 20 burnt: %d %s", r.Status, r.Body)
 	}
 	s := w.share(trm2, "terminal.viewer")
 	mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "") // another user is not held up
 	w.h.Clock.Advance(live.TabCodeTTL + time.Second)
-	mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "") // expired codes no longer count
+	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""); r.Error() != "rate_limited" {
+		t.Fatalf("SECURE: OT-25: expired codes still remembered stopped counting: %d", r.Status)
+	}
+	w.h.Clock.Advance(time.Minute)
+	mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "") // forgotten codes no longer count
 }
 
 // ---- OT-03, OT-04, OT-26: the exchange --------------------------------------
@@ -1383,6 +1393,8 @@ func withDashboard(t *testing.T) func(*cptest.Setup) {
 		"assets/dashboard.js":  "export {};",
 		"__lem/tab/sub/x.css":  "a{}",
 		"__lem/tab/noext":      "x",
+		"__lem/tab/page.html":  "<p>x",
+		"__lem/tab/pic.SVG":    "<svg/>",
 		"__lem/other/file.txt": "x",
 	} {
 		p := filepath.Join(dir, filepath.FromSlash(name))
@@ -1468,7 +1480,7 @@ func TestTabHostRouting(t *testing.T) {
 	}
 	for _, p := range []string{"/__bb/start", "/__bb/term", "/__bitbang__/lem-frame.js", "/__bitbang__/label-sw.js",
 		"/assets/dashboard.js", "/__lem/other/file.txt", "/__lem/tab/tab.html", "/__lem/tab/", "/__lem/tab/noext",
-		"/__lem/tab/../other/file.txt", "/__lem/tab/%2e%2e/other/file.txt"} {
+		"/__lem/tab/../other/file.txt", "/__lem/tab/%2e%2e/other/file.txt", "/__lem/tab/page.html", "/__lem/tab/pic.SVG"} {
 		refused(p, c.do(http.MethodGet, p, nil, http.Header{"Sec-Fetch-Dest": {"script"}}))
 	}
 	refused("a POST to the document", c.do(http.MethodPost, "/", []byte("x"), nav))
@@ -1476,7 +1488,8 @@ func TestTabHostRouting(t *testing.T) {
 	for _, p := range []string{"/__lem/tab/shell.js", "/__lem/tab/sub/x.css"} {
 		r := c.do(http.MethodGet, p, nil, http.Header{"Sec-Fetch-Dest": {"script"}})
 		if r.Status != http.StatusOK || r.Header.Get("X-Content-Type-Options") != "nosniff" ||
-			r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" {
+			r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" ||
+			r.Header.Get("Content-Security-Policy") != "default-src 'none'; frame-ancestors 'none'" {
 			t.Errorf("shell file %s: %d", p, r.Status)
 		}
 	}

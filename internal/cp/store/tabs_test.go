@@ -128,6 +128,19 @@ func TestTabCapReplacesOldest(t *testing.T) {
 	}
 }
 
+// Review S3-4: ending the tab sessions of more shares than SQLite takes
+// variables in one statement still works (the IDs go in chunks).
+func TestTabEndsOfManyShares(t *testing.T) {
+	w := tabSetup(t)
+	ids := make([]string, 40000)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("shr_%06d", i)
+	}
+	if _, err := w.db.EndTabsOfShares(context.Background(), ids, w.now); err != nil {
+		t.Fatalf("40000 share IDs: %v", err)
+	}
+}
+
 // §5.3: the end reason is written in the transaction that revokes the
 // parent: sign-out and revoke-all are signed_out, an expiry expired.
 func TestTabEndsWithParent(t *testing.T) {

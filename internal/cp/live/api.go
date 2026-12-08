@@ -125,6 +125,9 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	if !ok {
 		return
 	}
+	if f := h.ownerMinted.Load(); f != nil {
+		(*f)()
+	}
 	h.mu.Lock()
 	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now,

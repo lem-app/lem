@@ -417,12 +417,14 @@ func (s *Server) TabShell(w http.ResponseWriter, r *http.Request, origin, frame 
 }
 
 // TabFile serves one file of the tab shell's build (name below TabDir) to
-// a t host: never its document, which only TabShell serves, and nothing
-// outside TabDir. Anything else gets the refusal page.
+// a t host: never its document, which only TabShell serves, nothing
+// outside TabDir, and nothing a browser could render as a document of the
+// t origin (HTML, SVG, XML); each answer carries a CSP that runs nothing
+// and lets nothing frame it besides. Anything else gets the refusal page.
 func (s *Server) TabFile(w http.ResponseWriter, r *http.Request, name string) {
 	clean := path.Clean("/" + name)
 	if s.o.DashboardDir == "" || clean == "/" || clean == "/"+TabDocument || strings.Contains(clean, "..") ||
-		path.Ext(clean) == "" {
+		path.Ext(clean) == "" || tabDocumentExt[strings.ToLower(path.Ext(clean))] {
 		Refusal(w)
 		return
 	}
@@ -439,12 +441,18 @@ func (s *Server) TabFile(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", contentType(clean))
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, "", fi.ModTime(), bytes.NewReader(b))
 }
+
+// tabDocumentExt are the extensions TabFile never serves: what a browser
+// renders as a document.
+var tabDocumentExt = map[string]bool{".html": true, ".htm": true, ".xhtml": true, ".shtml": true, ".svg": true,
+	".svgz": true, ".xml": true, ".xsl": true, ".xslt": true, ".mht": true, ".mhtml": true, ".pdf": true}
 
 // dashPermissions is D's Permissions-Policy (ADR-0003 §9.2); the tab shell
 // adds clipboard-read=() (ADR-0014 §3.3).

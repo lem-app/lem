@@ -215,7 +215,7 @@ func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.E
 		}
 		if !rekeyed {
 			rows, err := tx.QueryContext(ctx, `SELECT `+tabCols+` FROM tab_sessions t
-				WHERE parent_sid = ? AND ended_at IS NULL ORDER BY created_at, rowid`, t.ParentSID)
+				WHERE parent_sid = ? AND ended_at IS NULL ORDER BY last_used_at, rowid`, t.ParentSID)
 			if err != nil {
 				return err
 			}
@@ -263,11 +263,18 @@ func (d *DB) EndTabs(ctx context.Context, ids []string, reason string, now time.
 // EndTabsOfShares ends the live tab sessions under these shares
 // (share_ended) and returns them.
 func (d *DB) EndTabsOfShares(ctx context.Context, shareIDs []string, now time.Time) ([]TabSession, error) {
-	if len(shareIDs) == 0 {
-		return nil, nil
+	var out []TabSession
+	for len(shareIDs) > 0 {
+		n := min(len(shareIDs), MaxIDsPerCall) // within SQLite's variable limit
+		ts, err := d.endTabsWhere(ctx, d.db, `share_id IN (`+placeholders(n)+`)`, TabShareEnded, now,
+			anys(shareIDs[:n])...)
+		out = append(out, ts...)
+		if err != nil {
+			return out, err
+		}
+		shareIDs = shareIDs[n:]
 	}
-	return d.endTabsWhere(ctx, d.db, `share_id IN (`+placeholders(len(shareIDs))+`)`, TabShareEnded, now,
-		anys(shareIDs)...)
+	return out, nil
 }
 
 // EndTabsOfMachine ends the live tab sessions of a machine (gone): it was
@@ -302,10 +309,25 @@ func (d *DB) endTabsWhere(ctx context.Context, q queryExecer, where, reason stri
 // live tab sessions of each parent sid, for its reason (ADR-0014 §5.3: the
 // reason is written in the transaction that revokes the parent, so a tab
 // that asks after it never reads another).
+//
+// A sign-out also rewrites the parent's rows that ended earlier as
+// replaced or gone, keeping their ended_at: the shell clears a frame's
+// data on signed_out (§8), and only the control plane knows that a tab
+// ended for another reason has since lost its sign-in. A tab that ended
+// with its share (share_ended) is already cleared; one that expired was
+// never signed out.
 func endTabsOfSessions(ctx context.Context, tx *sql.Tx, now time.Time, reasons map[string]string) error {
 	for sid, reason := range reasons {
 		if _, err := tx.ExecContext(ctx, `UPDATE tab_sessions SET ended_at = ?, end_reason = ?
 			WHERE parent_sid = ? AND ended_at IS NULL`, unix(now), reason, sid); err != nil {
+			return err
+		}
+		if reason != TabSignedOut {
+			continue
+		}
+		// The reasons are literals so that tab_sessions_parent_ended serves.
+		if _, err := tx.ExecContext(ctx, `UPDATE tab_sessions SET end_reason = ?
+			WHERE parent_sid = ? AND end_reason IN ('replaced', 'gone')`, TabSignedOut, sid); err != nil {
 			return err
 		}
 	}

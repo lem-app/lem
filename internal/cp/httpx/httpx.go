@@ -209,3 +209,23 @@ func ClientAddr(r *http.Request, trustProxy bool) (ip, key string) {
 	}
 	return a.String(), p.String()
 }
+
+// IsUpgrade reports a WebSocket handshake, or an attempt at one: an Upgrade
+// header naming websocket or a Connection header naming upgrade.
+func IsUpgrade(r *http.Request) bool {
+	for _, v := range r.Header.Values("Upgrade") {
+		for _, tok := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "websocket") {
+				return true
+			}
+		}
+	}
+	for _, v := range r.Header.Values("Connection") {
+		for _, tok := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}

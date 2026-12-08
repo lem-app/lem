@@ -41,6 +41,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -90,6 +91,9 @@ type Core struct {
 
 	now func() time.Time
 	mux *http.ServeMux
+	// labelRequest, if set (tests), sees each label host's request as it
+	// is handed on.
+	labelRequest atomic.Pointer[func(*http.Request)]
 }
 
 // Options are Open's optional inputs.
@@ -447,6 +451,9 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// No label host has a Lem cookie (ADR-0003 §8.3; ADR-0014 §4.3):
 		// none is read there, whatever an edge passes.
 		r.Header.Del("Cookie")
+		if f := c.labelRequest.Load(); f != nil {
+			(*f)(r)
+		}
 		if prefix := strings.ToLower(r.Host[:1]); prefix == protocol.TabPrefix {
 			c.serveTab(w, r)
 		} else {
@@ -588,7 +595,7 @@ var unboundRoutes = map[string]struct{}{"GET /v1/me": {}}
 // (an HTTP status before the upgrade it cannot): 4002 and 4003.
 func (c *Core) pageUserIs(w http.ResponseWriter, r *http.Request, user string) bool {
 	vs := r.Header.Values(UserHeader)
-	if isUpgrade(r) {
+	if httpx.IsUpgrade(r) {
 		vs = r.URL.Query()["user"]
 	}
 	named := len(vs) == 1 && vs[0] != ""
@@ -596,9 +603,9 @@ func (c *Core) pageUserIs(w http.ResponseWriter, r *http.Request, user string) b
 		return true
 	}
 	switch {
-	case isUpgrade(r) && named:
+	case httpx.IsUpgrade(r) && named:
 		c.closeUpgrade(w, r, wire.SignalingUserMismatch, "not this user")
-	case isUpgrade(r):
+	case httpx.IsUpgrade(r):
 		c.closeUpgrade(w, r, wire.SignalingProtocol, "no user")
 	case named:
 		httpx.Problem(w, "user_mismatch")
@@ -636,30 +643,11 @@ func (c *Core) browserChecks(w http.ResponseWriter, r *http.Request) bool {
 	// ADR-0002 §4: every cookie-authenticated non-GET request and every
 	// WebSocket upgrade carries the exact Origin. An upgrade is a GET, and
 	// a missing Sec-Fetch-Site must not be what lets one through (R4).
-	if (isUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)) && !c.OriginAllowed(r) {
+	if (httpx.IsUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)) && !c.OriginAllowed(r) {
 		httpx.Problem(w, "forbidden_origin")
 		return false
 	}
 	return true
-}
-
-// isUpgrade reports a WebSocket handshake (or an attempt at one).
-func isUpgrade(r *http.Request) bool {
-	for _, v := range r.Header.Values("Upgrade") {
-		for _, tok := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(tok), "websocket") {
-				return true
-			}
-		}
-	}
-	for _, v := range r.Header.Values("Connection") {
-		for _, tok := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // ownNavigation lets a sign-in or step-up start only from a navigation the

@@ -239,7 +239,13 @@ type Hub struct {
 	// after its permit is minted and before the connection is recorded,
 	// where a revocation of the share could land.
 	guestMinted atomic.Pointer[func()]
-	serving     sync.WaitGroup // the handlers of live, and what they started
+	// ownerMinted, if set (tests), is guestMinted for an owner's
+	// connection; beforeTabRegister runs in a tab socket's handler after
+	// its tab.auth was checked and before the socket is registered, where
+	// an end or a re-key of its tab session could land.
+	ownerMinted       atomic.Pointer[func()]
+	beforeTabRegister atomic.Pointer[func()]
+	serving           sync.WaitGroup // the handlers of live, and what they started
 	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).
 	tabs   *tabs

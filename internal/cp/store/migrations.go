@@ -563,6 +563,7 @@ CREATE INDEX tab_sessions_share ON tab_sessions (share_id) WHERE ended_at IS NUL
 CREATE INDEX tab_sessions_machine ON tab_sessions (machine_id) WHERE ended_at IS NULL;
 CREATE INDEX tab_sessions_host ON tab_sessions (host);
 CREATE INDEX tab_sessions_ended ON tab_sessions (ended_at) WHERE ended_at IS NOT NULL;
+CREATE INDEX tab_sessions_parent_ended ON tab_sessions (parent_sid) WHERE end_reason IN ('replaced', 'gone');
 -- Every key a row has held, the current one included, kept as long as the
 -- row: a superseded key is answered rekeyed, never unknown (§5.2, §8).
 CREATE TABLE tab_session_keys (
