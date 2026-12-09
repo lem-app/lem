@@ -1577,6 +1577,7 @@ func withDashboard(t *testing.T) func(*cptest.Setup) {
 		"__lem/tab/page.html":  "<p>x",
 		"__lem/tab/pic.SVG":    "<svg/>",
 		"__lem/other/file.txt": "x",
+		tabIconFile:            tabIconBytes,
 	} {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -1682,5 +1683,66 @@ func TestTabHostRouting(t *testing.T) {
 	}
 	if r := w.alice.Do(http.MethodGet, "/__lem/tab/tab.html", nil); r.Error() != "not_found" {
 		t.Fatalf("SECURE: OT-22: the dashboard served the shell: %d", r.Status)
+	}
+}
+
+// The shell's home-screen icon, as the build names it (tab.html's
+// apple-touch-icon, under the shell's assets).
+const (
+	tabIconFile  = "__lem/tab/assets/apple-touch-icon-Ab12Cd34.png"
+	tabIconBytes = "\x89PNG\r\n\x1a\nicon"
+)
+
+// The home-screen icon (ADR-0014 §13) is one of the shell's files: a t
+// host answers it the same, byte for byte and header for header, whoever
+// asks and on whichever t host: with the open tab's session or none, with
+// a cookie or none, and on a t host no open ever made. Its answer says
+// nothing of a label's existence, and sets no cookie.
+func TestTabHostIconSaysNothing(t *testing.T) {
+	w := tabWorld(t, withDashboard(t))
+	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
+	opened := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	// A t host of the same shape that no resource of anyone's has.
+	unknown := "t" + strings.Repeat("z", 20) + host[21:]
+	if !protocol.IsOriginHost(unknown, cptest.CrossSiteSuffix) || unknown == host {
+		t.Fatalf("the unknown host %q", unknown)
+	}
+	path := "/" + tabIconFile
+	type asked struct {
+		name string
+		c    *tabClient
+		hdr  http.Header
+	}
+	none := &tabClient{t: t, h: w.h, host: host, key: newTabKey(t), ip: "198.51.100.8"}
+	stranger := &tabClient{t: t, h: w.h, host: unknown, key: newTabKey(t), ip: "198.51.100.9"}
+	cases := []asked{
+		{"the open tab, its session", opened, http.Header{"Sec-Fetch-Dest": {"image"}}},
+		{"the same host, no session", none, http.Header{"Sec-Fetch-Dest": {"image"}}},
+		{"no Fetch Metadata (a home-screen fetch)", none, http.Header{"Sec-Fetch-Site": nil}},
+		{"a cookie", none, http.Header{"Cookie": {"__Host-lem_session=x"}}},
+		{"a t host no open made", stranger, http.Header{"Sec-Fetch-Dest": {"image"}}},
+	}
+	var first *cptest.Response
+	for _, k := range cases {
+		r := k.c.do(http.MethodGet, path, nil, k.hdr)
+		if r.Status != http.StatusOK || string(r.Body) != tabIconBytes || r.Header.Get("Content-Type") != "image/png" {
+			t.Fatalf("SECURE: %s: %d %q %q", k.name, r.Status, r.Header.Get("Content-Type"), r.Body)
+		}
+		if r.Header.Get("Set-Cookie") != "" {
+			t.Errorf("SECURE: %s: the icon set a cookie", k.name)
+		}
+		r.Header.Del("Date")
+		if first == nil {
+			first = r
+			continue
+		}
+		for name := range mergeHdr(first.Header, r.Header) {
+			if a, b := first.Header.Values(name), r.Header.Values(name); !slices.Equal(a, b) {
+				t.Errorf("SECURE: %s: %s = %q, the open tab's %q", k.name, name, b, a)
+			}
+		}
+	}
+	if csp := first.Header.Get("Content-Security-Policy"); csp != "default-src 'none'; frame-ancestors 'none'" {
+		t.Errorf("SECURE: the icon's CSP %q", csp)
 	}
 }

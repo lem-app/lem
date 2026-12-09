@@ -459,6 +459,9 @@ upstream built them. Lem does not modify, rename or sell the fonts.
 The Lem logo (drawn inline in `web/dashboard/src/components/brand.tsx`) and
 the icons in `web/dashboard/src/assets/brand/` are Lem's own brand assets,
 from the lem.gg website; they are not third-party material.
+`apple-touch-icon.png` (the home-screen icon of the dashboard and of an own
+tab) is lem.gg's, re-encoded as RGB with its alpha channel dropped: every
+pixel was already opaque, so the picture is the same.
 
 ## 5. Dashboard icons: Phosphor (bundled)
 

@@ -836,3 +836,20 @@ test("TS-18: a person's name in a join note is quoted and cut, and stays out of 
     expect(b.x + b.width, `${SECURE} ${id} was pushed off the bar`).toBeLessThanOrEqual(720 + 1);
   }
 });
+
+test('TS-19: Add to Home Screen gives Lem’s icon from the t host itself, named Lem, then the resource’s name; never a standalone app', async ({ page, context }) => {
+  await signIn(page);
+  const p = await shellAt(context, RES.a1);
+  const t = await tabOf(RES.a1);
+  await live(p);
+  const href = await p.locator('link[rel="apple-touch-icon"]').getAttribute('href');
+  expect(href).toMatch(/^\/__lem\/tab\/assets\/apple-touch-icon-[\w-]+\.png$/);
+  const icon = new URL(href ?? '', p.url());
+  expect(icon.origin, `${SECURE} the home-screen icon is not the t host's own`).toBe(t);
+  const r = await p.request.get(icon.href);
+  expect(r.status()).toBe(200);
+  expect(r.headers()['content-type']).toBe('image/png');
+  expect(r.headers()['set-cookie'], `${SECURE} the icon set a cookie`).toBeUndefined();
+  await expect(p.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute('content', 'app one');
+  await expect(p.locator('meta[name="apple-mobile-web-app-capable"], link[rel="manifest"]'), `${SECURE} a home-screen launch would hide the address bar`).toHaveCount(0);
+});
