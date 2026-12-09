@@ -821,6 +821,33 @@ test("TS-10f: a guest's interstitial on a phone, long names: the whose mark whol
   }
 });
 
+/** What the page last changed is on the screen. Chromium sends a press
+ * into an out-of-process frame by the regions it last drew (the
+ * compositor's hit test), not by the DOM: a backdrop in the DOM but not yet
+ * drawn does not stop it. A person presses what they see, so never in that
+ * window; a test must wait for the drawing as they do. Three frames: the
+ * change committed, drawn, and its regions the browser's. */
+async function drawn(p: Page): Promise<void> {
+  await p.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let n = 0;
+        const tick = () => (++n >= 3 ? done() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+  );
+}
+
+/** The terminal has the keys: its frame is the shell's focus, and in its
+ * own page its input is. The give is a focus and a message into the
+ * frame's process (FrameHost.focus), done a moment after the panel closes:
+ * a key typed in that moment lands in the shell, where it does nothing. */
+async function termHasKeys(p: Page, f: Frame): Promise<boolean> {
+  const shell = await p.evaluate(() => document.activeElement instanceof HTMLIFrameElement);
+  if (!shell) return false;
+  return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+}
+
 for (const opener of ['More', 'the whose mark'] as const) {
   test(`TS-10e: ${opener} over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it`, async ({ page, context }) => {
     // The screen's rows as text (lib/term-hook.ts).
@@ -854,18 +881,22 @@ for (const opener of ['More', 'the whose mark'] as const) {
     await expect(panel).toBeVisible();
     await p.keyboard.press('Escape');
     await expect(panel).toBeHidden();
+    await expect.poll(() => termHasKeys(p, f), { message: `the keys did not go back to the terminal after ${opener}` }).toBe(true);
     await p.keyboard.type('x');
     await expect.poll(() => typed(t0), { message: `the keys did not go back to the terminal after ${opener}` }).toBe('x');
-    // Closed by a press on the terminal's area: the press closes it and goes no further.
+    // Closed by a press on the terminal's area, once the panel is on the
+    // screen: the press closes it and goes no further.
     t0 = Date.now();
     await button.click();
     await expect(panel).toBeVisible();
+    await drawn(p);
     const area = await p.getByTestId('tab-frame').boundingBox();
     if (area === null) throw new Error('the frame has no box');
     await p.mouse.click(area.x + area.width / 2, area.y + area.height / 2);
     await expect(panel).toBeHidden();
     await p.waitForTimeout(500);
     expect(await typed(t0), `the press that closed ${opener} reached the program`).toBe('');
+    await expect.poll(() => termHasKeys(p, f), { message: `the keys did not go back to the terminal after ${opener}` }).toBe(true);
     await p.keyboard.type('y');
     await expect.poll(() => typed(t0), { message: `the keys did not go back to the terminal after ${opener}` }).toBe('y');
   });
