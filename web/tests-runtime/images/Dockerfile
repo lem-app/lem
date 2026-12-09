@@ -64,13 +64,17 @@ RUN apt-get update -qq \
 WORKDIR /rt/tests
 COPY web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --silent
-COPY web/tests-runtime/tests ./
 # The label derivation, for computing resource origins in the specs.
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /rt/runtime/
 COPY web/tests-runtime/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
-RUN pnpm exec tsc --noEmit -p .
-# The retry guard (lib/retry-reporter.ts) is tested on every build: meta/run.sh.
+# The retry guard (lib/retry-reporter.ts) is tested on every build that
+# changes it or what its test reads (lib/, meta/): meta/run.sh. Before the
+# specs are copied, so a change to a spec alone does not run it again.
+COPY web/tests-runtime/tests/lib ./lib
+COPY web/tests-runtime/tests/meta ./meta
 RUN sh meta/run.sh
+COPY web/tests-runtime/tests ./
+RUN pnpm exec tsc --noEmit -p .
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]
 
