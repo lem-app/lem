@@ -129,6 +129,70 @@ describe('program copy', () => {
     c.close();
   });
 
+  it("a tab's switch: paused asks nothing, and on gives back the mode exactly, Not now included", () => {
+    // A tab shell's copy: nothing stored (ADR-0014 §9).
+    const c = new ProgramCopy(null, 'u_1');
+    const told: (string | null)[] = [];
+    c.onDecision((m) => told.push(m));
+    c.set('m_a', 'allow');
+    told.length = 0;
+    c.pause('m_a', true);
+    expect(c.paused('m_a')).toBe(true);
+    expect(c.mode('m_a')).toBe('allow');
+    expect(told).toEqual(['m_a']);
+    const p = pane('m_a');
+    c.ask(p);
+    expect(c.asking(p)).toBe(false);
+    c.pause('m_a', false);
+    expect(c.paused('m_a')).toBe(false);
+    expect(c.allowed('m_a')).toBe(true);
+    // Ask first after Not now: still no question in this page once back on.
+    const d = new ProgramCopy(null, 'u_1');
+    d.set('m_a', 'ask');
+    d.notNow('m_a');
+    d.pause('m_a', true);
+    d.pause('m_a', false);
+    d.ask(p);
+    expect(d.asking(p)).toBe(false);
+    expect(d.mode('m_a')).toBe('ask');
+    // Ask first, no Not now: the question comes again once back on.
+    const e = new ProgramCopy(null, 'u_1');
+    e.set('m_a', 'ask');
+    e.pause('m_a', true);
+    e.ask(p);
+    expect(e.asking(p)).toBe(false);
+    e.pause('m_a', false);
+    e.ask(p);
+    expect(e.asking(p)).toBe(true);
+    for (const x of [c, d, e]) x.close();
+  });
+
+  it("[secure] a tab's switch never grants: it gives back Off as Off, and a lowering made while paused holds", () => {
+    const c = new ProgramCopy(null, 'u_1');
+    c.set('m_a', 'off');
+    c.pause('m_a', true);
+    c.pause('m_a', false);
+    expect(c.off('m_a')).toBe(true);
+    expect(c.allowed('m_a')).toBe(false);
+    // Allowed, paused, then a push lowers it (tab.copy): on gives back the
+    // lowered mode, not the one paused.
+    c.set('m_b', 'allow');
+    c.pause('m_b', true);
+    c.lower('m_b', 'ask');
+    c.pause('m_b', false);
+    expect(c.mode('m_b')).toBe('ask');
+    c.pause('m_b', true);
+    c.lower('m_b', 'off');
+    c.pause('m_b', false);
+    expect(c.mode('m_b')).toBe('off');
+    // Never seen: the switch makes no mode.
+    c.pause('m_c', true);
+    c.pause('m_c', false);
+    expect(c.allowed('m_c')).toBe(false);
+    expect(c.known('m_c')).toBe(false);
+    c.close();
+  });
+
   it('another tab of this browser revoking reaches this one', () => {
     const c = new ProgramCopy(localStorage, 'u_1');
     const seen: (string | null)[] = [];

@@ -66,6 +66,7 @@ web/dashboard/src/components/pages/SettingsPage.test.tsx	agent: 'Firefox on Linu
 web/tests-runtime/tests/specs/screens.spec.ts	agent: '(Chrome on Linux|Safari on iOS)'	session.list's member: the sign-in's browser
 web/dashboard/src/components/ui/kbd.tsx	userAgent	navigator.userAgent
 web/dashboard/src/lib/own-tab.ts	userAgent	navigator.userAgent: Safari's own-tab line is shown on WebKit only (ADR-0014 §13)
+web/tests-runtime/tests/specs/own-tab.spec.ts	(userAgent|user agent)	Playwright's userAgent: Safari's own-tab line on a phone, measured in Chromium (ADR-0014 §13)
 internal/control/web/term.js	(userAgent|a user agent|the user agent)	navigator.userAgent: telling an Apple device by it where navigator.platform is empty (the software-GL rule)
 internal/control/web/test/term.test.mjs	(userAgent|user agent)	navigator.userAgent: the software-GL rule's tests
 web/dashboard/src/components/ui/dialog.tsx	the user agent	the browser, as CSS calls it
