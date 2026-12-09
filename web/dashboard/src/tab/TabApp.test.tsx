@@ -784,15 +784,11 @@ describe("the bar's connection state opens the Workspace's Connection dialog (AD
     const conn = fakeConn({ status: 'open', path: 'direct' });
     render(<TabApp shell={liveShell(me(), null, null, NO_SHARES, conn)} workspace={WS} />);
     const status = screen.getByTestId('tab-status');
-    // Its words: in full from sm up, one word below (the chip on a phone).
-    const [short, full] = Array.from(status.querySelectorAll('span.truncate'));
-    expect(full?.textContent).toBe('Connected · direct');
-    expect(full?.className).toContain('sm:inline');
-    expect(short?.textContent).toBe('Direct');
-    expect(short?.className).toContain('sm:hidden');
+    expect(status.textContent).toBe('Connected · direct');
+    // On a phone the path alone: the prefix is what hides below sm.
+    expect(status.querySelector('.hidden')?.textContent).toBe('Connected · ');
     act(() => conn.set({ path: 'relay' }));
-    expect(full?.textContent).toBe('Connected · relayed');
-    expect(short?.textContent).toBe('Relayed');
+    expect(status.textContent).toBe('Connected · relayed');
     fireEvent.click(status);
     const dialog = screen.getByRole('dialog', { name: 'Connection' });
     expect(within(dialog).getByText('grafana on nas')).toBeTruthy();

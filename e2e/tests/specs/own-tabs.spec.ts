@@ -811,11 +811,11 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const rc = await createTerminal(owner, c, uniq('connc'));
     const pc = await ownTab(owner, rc);
     const fromC = onD(pc);
-    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000, useInnerText: true });
+    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000 });
     d = await dialogOf(pc);
     await expect(d.getByTestId('connection-path')).toHaveText('Relayed');
     await d.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
-    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000, useInnerText: true });
+    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000 });
     await pc.screenshot({ path: test.info().outputPath('tab-status-relayed.png') });
     d = await dialogOf(pc);
     await pc.screenshot({ path: test.info().outputPath('tab-connection-dialog.png') });

@@ -559,7 +559,8 @@ his phone) keep working with one armed click, and no URL reaches the app without
 - Paused, ended and signed-out states say what the Workspace says (ADR-0013 §11).
 - *2026-12-09: the connection's state is a chip, as the Workspace pane's: its dot and its words
   ("Connected · direct", "Connected · relayed", "Connected · relay only", "Connecting…"); on a phone,
-  its dot and one word ("Direct", "Relayed", "Connecting…"). It is a button that opens the Workspace's **Connection**
+  while connected, its dot and the path alone ("Direct", "Relayed", "Relay only"), any other state
+  in its words, cut to fit. It is a button that opens the Workspace's **Connection**
   dialog, the same component (`ConnectionDetails`): state, path, detail, reconnects left,
   **Reconnect (n)** and **Relay only** / **Allow direct**. Everything in it reads the tab's own
   `ResourceConnection` and acts through its `reconnect`, whose permit is the tab API's signed
@@ -569,7 +570,7 @@ his phone) keep working with one armed click, and no URL reaches the app without
   dialog. It is modal (the native `<dialog>`): keys typed while it is open, Escape included, stay
   out of the frame. A page the bfcache gives back closes it as its cover comes (§8).*
 - *2026-12-09: one row at every width, 32 px (plus the safe area at the top). Below 640 px: Lem's
-  mark, the whose mark, the resource's name (cut first), the status chip in one word, the account's
+  mark, the whose mark, the resource's name (cut first), the status chip, short, the account's
   name cut shorter, and **More**. The machine and role were already hidden there; **Workspaces**
   moves into **More**, and **Reconnect** leaves the row (the body says the state with its own
   **Reconnect**, and the chip's dialog has one). The account stays in the row, as above: it is never moved into a menu. **More**

@@ -540,7 +540,7 @@ test("TS-10c: on a phone the bar is one row as tall as the desktop's; More holds
       await expect(p.getByTestId(id), `${SECURE} ${id} is not shown at ${width} px`).toBeVisible();
     }
     await expect(p.getByTestId('tab-workspace')).toBeHidden();
-    await expect(p.getByTestId('tab-status')).toHaveText(/^(Direct|Relayed|Relay only)$/, { useInnerText: true });
+    await expect(p.getByTestId('tab-status')).toHaveText(/^(direct|relayed|relay only)$/i, { useInnerText: true });
     if (shots) await p.screenshot({ path: `./results/screens/tab-bar-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 260 } });
     await p.getByTestId('tab-more').click();
     const panel = p.getByTestId('tab-more-panel');

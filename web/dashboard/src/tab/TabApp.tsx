@@ -484,6 +484,7 @@ function Bar({
   // The connection's words in the status's title too (Detail shows them
   // while it is not open), as the Workspace's chip has them.
   const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
+  const path = snap.status === 'open' ? pathWord(snap) : null;
   return (
     <header
       className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1.5 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
@@ -504,7 +505,7 @@ function Bar({
           type="button"
           aria-haspopup="dialog"
           className={cn(
-            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium max-sm:max-w-32 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             chipTone[tone(snap)],
           )}
           data-testid="tab-status"
@@ -521,8 +522,16 @@ function Bar({
           }}
         >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
-          <span className="truncate sm:hidden">{statusWord(snap)}</span>
-          <span className="hidden truncate sm:inline">{statusLabel(snap)}</span>
+          {/* On a phone the path alone ("Direct"): the words are the same
+              text at every width, the prefix hidden below sm. */}
+          {path === null ? (
+            <span className="truncate">{statusLabel(snap)}</span>
+          ) : (
+            <>
+              <span className="hidden sm:inline">Connected · </span>
+              <span className="inline-block truncate max-sm:first-letter:uppercase">{path}</span>
+            </>
+          )}
         </button>
         {dialog && !checking && (
           <ConnectionDetails
@@ -581,18 +590,6 @@ function Bar({
 }
 
 const noSubscription = () => () => {};
-
-/** The status in one word, for the chip on a phone; the Connection dialog
- * and the chip's title say it in full. */
-export function statusWord(s: ConnSnapshot): string {
-  if (s.status === 'open') {
-    const p = pathWord(s);
-    return p === null ? 'Connected' : p.charAt(0).toUpperCase() + p.slice(1);
-  }
-  if (connecting(s)) return 'Connecting…';
-  if (s.reauth === true) return 'Sign in';
-  return 'Disconnected';
-}
 
 /**
  * The bar's More: an icon button and the panel it opens under it, at the
