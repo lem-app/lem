@@ -922,6 +922,7 @@ func examples() map[string][]example {
 		"frame/copy_supported": {ex("ok", wire.FrameCopySupported{FrameEnvelope: fenv()})},
 		"frame/view_size":      {ex("ok", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 120, Rows: 40}), ex("smallest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 2, Rows: 2}), ex("largest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 1000, Rows: 1000})},
 		"frame/stream_end":     {ex("refused", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "refused"}), ex("ended", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "ended"})},
+		"frame/content":        {ex("loading", wire.FrameContent{FrameEnvelope: fenv(), S: "loading"}), ex("loaded", wire.FrameContent{FrameEnvelope: fenv(), S: "loaded"}), ex("failed", wire.FrameContent{FrameEnvelope: fenv(), S: "failed"})},
 
 		// operation documents
 		"operation/terminal.create": {
@@ -1237,6 +1238,9 @@ func handRejects(channel string) []Case {
 			rj("view_size-string", "view_size", `{"v":1,"t":"view_size","cid":"`+cid+`","cols":"80","rows":24}`, "cols is a number"),
 			rj("stream_end-reason-other", "stream_end", `{"v":1,"t":"stream_end","cid":"`+cid+`","reason":"view guard"}`, "reason is refused or ended"),
 			rj("stream_end-message", "stream_end", `{"v":1,"t":"stream_end","cid":"`+cid+`","reason":"ended","message":"from the engine"}`, "no text from the engine"),
+			rj("content-other", "content", `{"v":1,"t":"content","s":"shown"}`, "s is loading, loaded or failed"),
+			rj("content-title", "content", `{"v":1,"t":"content","s":"loaded","title":"the app's"}`, "nothing of the app's"),
+			rj("content-url", "content", `{"v":1,"t":"content","s":"loaded","url":"https://a.example/"}`, "nothing of the app's"),
 			rj("offer-sdp-oversize", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"`+strings.Repeat("a", 65537)+`","ice_servers":[],"transport":"auto"}`, "SDP over 64 KiB"),
 			rj("ice-servers-9", "offer", `{"v":1,"t":"offer","cid":"`+cid+`","sdp":"v=0","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:s"]},`, 9), ",")+`],"transport":"auto"}`, "at most 8 ICE servers"),
 			rj("state-reconnect", "state", `{"v":1,"t":"state","cid":"`+cid+`","s":"reconnect"}`, ""),

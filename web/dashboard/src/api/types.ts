@@ -691,6 +691,10 @@ export type FrameIn =
   /** A view frame's stream ended: refused before the engine's SYN reply,
    * or ended after it. Display only. */
   | { v: 1; t: 'stream_end'; cid: string; reason: 'refused' | 'ended' }
+  /** An app frame's word of whether its content frame has shown a
+   * document yet. Display only, and forgeable by the app's script: never
+   * acted on but to show a hint. */
+  | { v: 1; t: 'content'; s: 'loading' | 'loaded' | 'failed' }
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 

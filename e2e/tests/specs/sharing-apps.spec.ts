@@ -331,6 +331,41 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
     .toBe(false);
 });
 
+// The field report of 2026-12-08: a guest on a phone, relay only, on his
+// first visit to the app's origin (no worker yet, empty storage), saw
+// "Connected · relayed" over a blank pane for good. Here the same first
+// load: his context is fresh, the app new (so its origin is too), every
+// permit relay only; once the tab says open, the app's content frame must
+// show within a bound, and his worker must control the connection frame.
+test('SA-17: a guest\'s first load of a shared app, relay only, on a fresh origin: the app shows within 15 s of open', async ({ people }) => {
+  test.skip(!CROSS_SITE, SHARED_ONLY);
+  test.setTimeout(240_000);
+  const { owner, grantee } = people;
+  const a = await machineId(owner, 'a');
+  const r = await connectApp(owner, a, uniq('first'));
+  await shareByEmail(owner, grantee, r);
+  await grantee.route(`${D}/v1/connections`, async (route) => {
+    const req = route.request();
+    if (req.method() !== 'POST') return route.continue();
+    const body = JSON.parse(req.postData() ?? '{}') as Record<string, unknown>;
+    await route.continue({ postData: JSON.stringify({ ...body, transport: 'relay' }) });
+  });
+  await openSharedTab(grantee, r);
+  const opened = Date.now();
+  await expect(tab(grantee, r)).toHaveAttribute('data-path', 'relay');
+  const conn = await resourceFrame(grantee, r);
+  // A first visit: the frame's start page was loaded before any worker.
+  await expect
+    .poll(() => grantee.frames().filter((f) => f.parentFrame() === conn).length, { timeout: 15_000, message: 'the content frame, made within 15 s of open' })
+    .toBeGreaterThan(0);
+  const f = await contentFrame(grantee, r);
+  const took = Date.now() - opened;
+  expect(took, `the app showed ${took} ms after the tab said open`).toBeLessThan(15_000);
+  expect(await conn.evaluate(() => navigator.serviceWorker.controller !== null), "the guest's worker controls the connection frame").toBe(true);
+  expect(await f.evaluate(() => navigator.serviceWorker.controller !== null), "the app's document came through his worker").toBe(true);
+  await expect(workspace(grantee).getByTestId('still-loading')).toHaveCount(0);
+});
+
 test('SA-07: a link share waits for Give access; a changed program pauses the guest until Continue sharing; with the app stopped, Give access says so', async ({ people, browserName }) => {
   test.skip(!CROSS_SITE, SHARED_ONLY);
   test.skip(browserName !== 'chromium', 'the owner-side pages, once (the probe covers the protocol on every lane)');

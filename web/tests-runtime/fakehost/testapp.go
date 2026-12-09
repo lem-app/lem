@@ -27,6 +27,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
@@ -39,6 +40,13 @@ import (
 // The port it claims to listen on is the one the fake inventory gives it.
 const appPort = 8080
 
+// While set (test API /app?never-image=1), the app's root page holds an image
+// whose response never ends: its headers come, its body never does, so the
+// document never fires load (an app with a stuck image or a camera stream).
+var neverImage atomic.Bool
+
+const neverImagePath = "/never-ends.png"
+
 func testApp(app string) http.Handler {
 	mux := http.NewServeMux()
 	page := func(w http.ResponseWriter, title, body string) {
@@ -47,7 +55,11 @@ func testApp(app string) http.Handler {
 			html.EscapeString(title), html.EscapeString(title), html.EscapeString(app), body)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		page(w, "Test app", `<p><a id=self href="/landed">same-origin link</a> <a id=ext href="https://evil.test/landing">external link</a></p>`)
+		extra := ""
+		if neverImage.Load() {
+			extra = `<img id=never alt="" src="` + neverImagePath + `">`
+		}
+		page(w, "Test app", `<p><a id=self href="/landed">same-origin link</a> <a id=ext href="https://evil.test/landing">external link</a></p>`+extra)
 	})
 	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -116,6 +128,12 @@ func (s *session) serveHTTP(id uint32, st *stream) {
 	logbook.add("upstream", map[string]any{"machine": s.c.m.id, "app": s.claims.Res, "method": method, "path": path,
 		"cookie": req.Header.Get("Cookie"), "origin": req.Header.Get("Origin"), "sent_origin": sentOrigin,
 		"referer": req.Header.Get("Referer"), "sent_referer": sentReferer})
+	if path == neverImagePath {
+		// Headers, and then nothing: no body, no FIN, ever.
+		meta, _ := json.Marshal(map[string]any{"status": 200, "headers": map[string]any{"Content-Type": "image/png"}})
+		s.send(id, flagSYN, meta)
+		return
+	}
 	rec := httptest.NewRecorder()
 	testApp(s.claims.Res).ServeHTTP(rec, req)
 	out := map[string]any{}
@@ -467,7 +485,12 @@ func main() {
 	})
 	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/stream", streamAPI)
+	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
+		neverImage.Store(r.URL.Query().Get("never-image") == "1")
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
+		neverImage.Store(false)
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}
 		logbook.mu.Unlock()

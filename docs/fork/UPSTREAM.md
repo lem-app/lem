@@ -478,6 +478,19 @@ they are byte for byte as before.
 
 No other imported file changes.
 
+### `Apps: a late worker claim still shows the app, and a pane that shows nothing says so`
+
+Reason: the field report of 2026-12-08 (`docs/adr/0003-implementation-notes.md` I). On a first
+visit to an app's origin the connection frame is controlled only by a claim; `waitForController`
+gave up 3 s after the session opened, the content frame was never made, and the dashboard said
+connected over a blank pane for good.
+
+| Files | Change |
+|---|---|
+| `internal/control/web/connection.js` | `waitForController(claim)` has no deadline and resolves (with nothing) once the page is controlled: it calls the caller's `claim` at once and every `CLAIM_AGAIN_MS` (2 s), and polls `navigator.serviceWorker.controller` every `CONTROLLER_POLL_MS` (250 ms) besides listening for `controllerchange`. Its comment says why; the header's list of kept pieces says "no deadline". Before, `waitForController(timeoutMs = 3000)` resolved `false` after 3 s. Its one caller is Lem's `app-frame.js`. Tests: `web/tests-runtime` FL-01, mutation `frame-controller-deadline`. |
+
+No other imported file changes.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

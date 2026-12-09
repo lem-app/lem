@@ -1086,6 +1086,14 @@ type FrameStreamEnd struct {
 	Reason string `json:"reason"`
 }
 
+// FrameContent is an app frame's word of whether its content frame has shown
+// a document yet: "loading", "loaded" or "failed". Display only, and nothing
+// of the app's.
+type FrameContent struct {
+	FrameEnvelope
+	S string `json:"s"`
+}
+
 // FrameCopyAsk is a terminal frame's request that D ask the user.
 type FrameCopyAsk struct{ FrameEnvelope }
 

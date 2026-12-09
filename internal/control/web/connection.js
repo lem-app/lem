@@ -20,7 +20,7 @@
  *                               the magic /__bitbang/ path is gone
  *   ContentFrame                the app's documents, same origin; no title,
  *                               icon or location goes to the dashboard
- *   registerLabelWorker, waitForController
+ *   registerLabelWorker, waitForController (Lem: no deadline)
  *
  * Deleted with the protocol ADR-0002 replaces: the RSA proof and PIN, the
  * signaling socket (the dashboard holds it), routing by LAN target, the
@@ -140,16 +140,37 @@ export async function startLabelWorker() {
 // clients.claim() in label-sw.js's activate handler does claim us, but it can
 // land after the frame has already navigated, so waiting for it is the fix.
 // (Lem: upstream reloaded itself once if the claim never came; a reload here
-// would lose the dashboard's init, so this resolves false and the content
-// frame is not made.)
-export async function waitForController(timeoutMs = 3000) {
-    if (navigator.serviceWorker.controller) return true;
+// would lose the dashboard's init.)
+//
+// Lem: the wait has no deadline. On a first visit to an app's origin the start
+// page loaded before any worker existed, so only a claim makes it controlled;
+// this used to give up after 3 s, and the content frame was then never made:
+// the dashboard said connected over a blank pane for good, even when the
+// claim came a moment later (the field report of 2026-12-08: an iPhone on its
+// first visit to a new frames domain). So `claim` (the caller's: it asks the
+// worker to claim again) is called at once and every CLAIM_AGAIN_MS, and the
+// controller is polled as well as listened for, since a controllerchange can
+// be missed. Resolves once this page is controlled.
+const CLAIM_AGAIN_MS = 2000;
+const CONTROLLER_POLL_MS = 250;
+export function waitForController(claim = () => {}) {
+    const sw = navigator.serviceWorker;
+    if (sw.controller) return Promise.resolve();
     return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(false), timeoutMs);
-        navigator.serviceWorker.addEventListener('controllerchange', () => {
-            clearTimeout(timer);
-            resolve(true);
-        }, { once: true });
+        let waited = 0;
+        const done = () => {
+            if (!sw.controller) return;
+            clearInterval(timer);
+            sw.removeEventListener('controllerchange', done);
+            resolve();
+        };
+        const timer = setInterval(() => {
+            waited += CONTROLLER_POLL_MS;
+            if (waited % CLAIM_AGAIN_MS === 0) claim();
+            done();
+        }, CONTROLLER_POLL_MS);
+        sw.addEventListener('controllerchange', done);
+        claim();
     });
 }
 

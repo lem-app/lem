@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import { chipTone, connecting, statusLabel, tone } from '@/components/workspace/conn';
+import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
@@ -423,6 +424,9 @@ function Live({
         <Detail conn={conn} />
         <div ref={area} className="relative min-h-0 flex-1" data-testid="tab-frame">
           <Down conn={conn} me={me} />
+          {me.kind === 'app' && (
+            <StillLoading conn={conn} label={resourceName(me)} className="absolute inset-x-0 top-0 z-10" />
+          )}
           {shell.copy !== null && (
             <CopyQuestion
               copy={shell.copy}
