@@ -34,6 +34,10 @@
 #             the frames' move, and the self-host minimum)
 # Every other lane's frames are under lemhost.test, another registrable
 # domain than the dashboard's app.lem.test (ADR-0013 §7.1).
+#   smoke:    enroll, the smoke set of the browser suite on Chromium
+#             (E2E_SMOKE_SPECS, default baseline signin workspace), egress:
+#             the pull-request gate (gate.yml, scripts/gate.sh); not part of
+#             the default set of lanes
 # E2E_LANES picks lanes ("chromium probe", say).
 #
 # One lane, or a single topology with E2E_PHASES / E2E_PROJECTS set:
@@ -303,8 +307,14 @@ run_lanes() {
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
       samesite) phases="enroll browsers probe egress" ;;
+      smoke) phases="enroll browsers egress" ;;
       *) echo "e2e: unknown lane $l" >&2; return 1 ;;
     esac
+    local projects="$l" pw="${PW_ARGS:-}"
+    if [ "$l" = smoke ]; then
+      projects=chromium
+      pw="$(for s in ${E2E_SMOKE_SPECS:-baseline signin workspace}; do printf 'specs/%s.spec.ts ' "$s"; done)$pw"
+    fi
     # The allowance lane: its own control configuration and probe tests.
     # The samesite lane: frames under u.lem.test, same-site with the
     # dashboard (the self-host minimum); every other lane's are under
@@ -320,7 +330,7 @@ run_lanes() {
     nets+=("$lan")
     say "lane $l: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
     E2E_LANE="$l" E2E_PROJECT="$E2E_PROJECT-$l" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$l" \
-      E2E_PHASES="$phases" E2E_PROJECTS="$l" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" E2E_SUFFIX="$suffix" \
+      E2E_PHASES="$phases" E2E_PROJECTS="$projects" PW_ARGS="$pw" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" E2E_SUFFIX="$suffix" \
       bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$l.log" 2>&1 &
     pids+=("$!")
     names+=("$l")
