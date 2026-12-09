@@ -45,15 +45,8 @@ describe('the sign-in page', () => {
     expect(screen.queryByText(/two-step verification/)).toBeNull();
   });
 
-  it('on a self-hosted control plane, links nowhere off-site and shows no terms', () => {
-    renderWith(null);
-    expect(screen.getByRole('img', { name: 'Lem' })).toBeTruthy();
-    expect(screen.queryByText(/By signing in, you agree/)).toBeNull();
-    expect(screen.queryByText(/two-step verification/)).toBeNull();
-    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
-      '/auth/login?issuer=google&return_to=%2F',
-    ]);
-  });
+  // Self-hosted (no hosted links, no terms): e2e/tests/specs/signin.spec.ts,
+  // on the real control plane.
 });
 
 describe('the sign-in page and own tabs (ADR-0014)', () => {
