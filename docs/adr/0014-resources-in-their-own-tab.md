@@ -558,8 +558,9 @@ his phone) keep working with one armed click, and no URL reaches the app without
   (ADR-0003 §5).
 - Paused, ended and signed-out states say what the Workspace says (ADR-0013 §11).
 - *2026-12-09: the connection's state is a chip, as the Workspace pane's: its dot and its words
-  ("Connected · direct", "Connected · relayed", "Connected · relay only", "Connecting…"), at every
-  width (the bar wraps on a phone, §9). It is a button that opens the Workspace's **Connection**
+  ("Connected · direct", "Connected · relayed", "Connected · relay only", "Connecting…"); on a phone,
+  while connected, its dot and the path alone ("Direct", "Relayed", "Relay only"), any other state
+  in its words, cut to fit. It is a button that opens the Workspace's **Connection**
   dialog, the same component (`ConnectionDetails`): state, path, detail, reconnects left,
   **Reconnect (n)** and **Relay only** / **Allow direct**. Everything in it reads the tab's own
   `ResourceConnection` and acts through its `reconnect`, whose permit is the tab API's signed
@@ -568,6 +569,32 @@ his phone) keep working with one armed click, and no URL reaches the app without
   identifiers. The machine's own Direct-only setting stays on its machine page, not in either
   dialog. It is modal (the native `<dialog>`): keys typed while it is open, Escape included, stay
   out of the frame. A page the bfcache gives back closes it as its cover comes (§8).*
+- *2026-12-09: one row at every width, 32 px (plus the safe area at the top). Below 640 px:
+  - **In the row:** Lem's mark, the whose mark, the resource's name, the status chip, the account's
+    name and **More**.
+    - **Shared with you** is never cut.
+    - The resource's name is cut, but never below 48 px, so it still says which resource.
+    - The account is cut shorter but never leaves the row.
+    - The chip shows the path alone ("Direct"); in a guest's row it shows its dot alone, its words
+      kept for a screen reader and in its title.
+    - In a guest's row below 360 px, Lem's mark goes, so that the whose mark, the resource and the
+      account fit. It says nothing of whose or which.
+  - **Out of the row, into More:** "by *Alice*", the machine, the role, the presence indicator
+    (a dot on More's button while anyone else is here), and **Workspaces**.
+  - **Reconnect** leaves the row: the body says the state with its own **Reconnect**, and the
+    chip's dialog has one.
+  - **More**, an icon button, opens a panel holding: the account's name in full; for a guest,
+    by whom, the machine and the role; the people here, with the owner's **Stop sharing**; the
+    Program copy switch (§9), where it applies; and **Workspaces**.
+  - The panel hangs from the bar's right end, bordered and shadowed, so it reads as part of the
+    bar, never as content. It holds no secret and no control that grants anything: the switch only
+    narrows.
+  - While the panel is open, a clear backdrop covers the page. The press that closes it goes no
+    further and never lands in the frame. If the frame had the keys when More was pressed, they go
+    back to it as the panel closes, as after the Connection dialog (ADR-0015 §6), unless the user
+    went to a field.
+  - From 640 px up, the row is as before. **More** holds the Program copy switch alone and shows
+    only where the switch applies.*
 
 ### 7.2 What a frame can do, and what it gains
 
@@ -686,9 +713,14 @@ the bar in full screen; read the shell's memory through a side channel where pro
     mode, the frame keeps the mode underneath and still lowers it only as above, and Not now or
     Allow given in the page hold as they were. A downgrade to Off while paused takes the switch
     away. A write held by the 250 ms rate limit is dropped when copy is paused or lowered, so an Off
-    then On inside that window releases nothing. The label shows at every width; on a phone the bar
-    wraps. The pause lives in the shell's page only (nothing stored, the CP not told): a reload of
-    the tab, or a new tab session, starts it on.
+    then On inside that window releases nothing. The pause lives in the shell's page only (nothing
+    stored, the CP not told): a reload of the tab, or a new tab session, starts it on.
+  - *2026-12-09: the switch is a row in the bar's **More**, at every width, with its label. While it
+    is off, a program's copy (OSC 52 from the program, or a watched pane's copy the engine hands on:
+    one sink in the frame) writes nothing and the frame says "A program tried to copy: Program copy
+    is off." once (kept up, not repeated, while the program goes on). The user's own copy (a
+    selection and Copy, a long press and the selection bar's Copy on a touch screen, Shift-drag over
+    a program that tracks the mouse) is not program copy and the switch does not govern it.*
   - **A downgrade reaches open tabs.** When `D` lowers a machine's mode (to Ask first or Off), it
     sends `POST /v1/tabs/copy {machine_id, copy}`; the CP lowers the mode of that session's live tab
     sessions for that machine (never raises it) and pushes `tab.copy {copy}` on their sockets; the

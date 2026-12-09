@@ -2255,14 +2255,20 @@ function main() {
     // Every write says so; while the line already says it, a write only
     // keeps it up, so a noisy program cannot make it flicker or be read out
     // again and again.
-    const copiedNote = () => {
-        if (!note.hidden && note.textContent === COPIED) {
+    // A note said once and kept up while it repeats: a noisy program
+    // cannot make it flicker or be read out again and again.
+    const keepSaying = (text) => {
+        if (!note.hidden && note.textContent === text) {
             clearTimeout(noteTimer);
             noteTimer = setTimeout(() => { note.hidden = true; }, 4000);
         } else {
-            say(COPIED);
+            say(text);
         }
     };
+    const copiedNote = () => keepSaying(COPIED);
+    // The tab's Program copy switch is off and a program copied: nothing
+    // was written, and the note says so, so the switch is seen working.
+    const PAUSED = 'A program tried to copy: Program copy is off.';
     // Where the browser refuses a write outside a user gesture (Safari;
     // Firefox once its activation has lapsed): the text is offered, and the
     // tap on Copy writes it.
@@ -2489,8 +2495,12 @@ function main() {
             return true;
         }
         if (!copyAllowed) {
-            // Paused by the tab's switch: dropped, and nothing is asked.
-            if (copyPaused) return true;
+            // Paused by the tab's switch: dropped, and nothing is asked;
+            // the note says so.
+            if (copyPaused) {
+                keepSaying(PAUSED);
+                return true;
+            }
             // The question is the dashboard's, in its own chrome: this frame
             // can ask for it, never answer it.
             if (copyPending === null || now - copyPending.at > PROGRAM_COPY.offerFor) copyPending = { text: r.text, at: now, stale: false };

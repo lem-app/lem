@@ -21,6 +21,7 @@
 
 import { expect, test, type BrowserContext, type Frame, type Page, type Request } from '@playwright/test';
 import { D, RES, SECURE, U1, U2, coreOf, cpState, hostLog, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
+import { hookContext } from '../lib/term-hook.ts';
 
 interface TabState {
   revokes: string[];
@@ -463,6 +464,7 @@ test('TS-10: program copy pushed to a terminal tab only ever goes down', async (
   await signIn(page);
   const p = await shellAt(context, RES.termA);
   await live(p);
+  await p.getByTestId('tab-more').click();
   await expect(p.getByTestId('tab-program-copy')).toBeVisible();
   await rt('copy', { copy: 'off' });
   await expect.poll(() => toFrame.filter((m) => m.data.t === 'copy').map((m) => m.data)).toEqual([{ v: 1, t: 'copy', allow: false, off: true }]);
@@ -479,7 +481,8 @@ test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives
   await signIn(page);
   const p = await shellAt(context, RES.termA);
   await live(p);
-  const sw = p.getByRole('switch', { name: 'Program copy' });
+  await p.getByTestId('tab-more').click();
+  const sw = p.getByTestId('tab-more-panel').getByRole('switch', { name: 'Program copy' });
   await expect(sw).toHaveAttribute('aria-checked', 'true');
   const copies = () => toFrame.filter((m) => m.data.t === 'copy').map((m) => m.data);
   await sw.click();
@@ -499,27 +502,172 @@ test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives
   expect(copies().some((m) => m.allow === true), `${SECURE} the Program copy switch said allow`).toBe(false);
 });
 
-test("TS-10c: on a phone the bar wraps and the Program copy switch keeps its label, inside the screen", async ({ page, context }) => {
+/** The bar's row: its height, whether anything wraps below it or leaves
+ * the screen, the page's sideways scroll; and each named part's box, and
+ * whether its words are cut. */
+async function measureBar(p: Page, ids: string[] = []) {
+  return p.evaluate((ids) => {
+    const bar = document.querySelector('[data-testid="tab-bar"]') as HTMLElement;
+    const w = document.documentElement.clientWidth;
+    const b = bar.getBoundingClientRect();
+    const kids = [...bar.querySelectorAll(':scope > *, [data-testid="tab-bar-right"] > *')]
+      .map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width > 0);
+    const parts: Record<string, { left: number; right: number; width: number; cut: boolean }> = {};
+    for (const id of ids) {
+      const e = bar.querySelector(`[data-testid="${id}"]`);
+      if (!(e instanceof HTMLElement)) continue;
+      const r = e.getBoundingClientRect();
+      parts[id] = { left: r.left, right: r.right, width: r.width, cut: e.scrollWidth > e.clientWidth + 0.5 };
+    }
+    return {
+      w,
+      bar: b.height,
+      out: kids.filter((r) => r.left < 0 || r.right > w + 0.5).length,
+      // A second row: anything below the bar's own box.
+      below: kids.filter((r) => r.bottom > b.bottom + 0.5 || r.top < b.top - 0.5).length,
+      sideways: document.documentElement.scrollWidth > w,
+      parts,
+    };
+  }, ids);
+}
+
+test("TS-10c: on a phone the bar is one row as tall as the desktop's; More holds Program copy and Workspaces; the account stays in the bar", async ({ page, context }) => {
   await signIn(page);
   const p = await shellAt(context, RES.termA);
   await live(p);
+  const shots = process.env.RT_SCREENS === '1';
+  const measure = () => measureBar(p);
+  await p.setViewportSize({ width: 1280, height: 720 });
+  await p.waitForTimeout(200);
+  const wide = await measure();
+  if (shots) await p.screenshot({ path: './results/screens/tab-bar-1280.png', clip: { x: 0, y: 0, width: 1280, height: 200 } });
   for (const width of [390, 320]) {
     await p.setViewportSize({ width, height: 844 });
     await p.waitForTimeout(200);
-    const label = p.getByTestId('tab-bar').getByText('Program copy', { exact: true });
-    await expect(label, `the switch's label at ${width} px`).toBeVisible();
-    const m = await p.evaluate(() => {
-      const bar = document.querySelector('[data-testid="tab-bar"]') as HTMLElement;
-      const w = document.documentElement.clientWidth;
-      const out = [...bar.querySelectorAll('[data-testid="tab-bar-right"] > *')]
-        .map((e) => e.getBoundingClientRect())
-        .filter((r) => r.width > 0 && (r.left < 0 || r.right > w + 0.5)).length;
-      return { out, sideways: document.documentElement.scrollWidth > w, bar: bar.getBoundingClientRect().height };
-    });
-    console.log(`the tab bar at ${width} px: ${m.bar} px tall`);
+    const m = await measure();
+    console.log(`the tab bar at ${width} px: ${m.bar} px tall (desktop ${wide.bar} px)`);
+    expect(m.bar, `the bar at ${width} px is not the desktop's height`).toBe(wide.bar);
+    expect(m.below, `the bar wraps at ${width} px`).toBe(0);
     expect(m.out, `a bar control is off the screen at ${width} px`).toBe(0);
     expect(m.sideways, `the tab page scrolls sideways at ${width} px`).toBe(false);
+    // [secure] whose and which, and the account, are in the bar itself.
+    for (const id of ['tab-resource', 'tab-account', 'tab-status']) {
+      await expect(p.getByTestId(id), `${SECURE} ${id} is not shown at ${width} px`).toBeVisible();
+    }
+    await expect(p.getByTestId('tab-workspace')).toBeHidden();
+    await expect(p.getByTestId('tab-status')).toHaveText(/^(direct|relayed|relay only)$/i, { useInnerText: true });
+    if (shots) await p.screenshot({ path: `./results/screens/tab-bar-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 260 } });
+    await p.getByTestId('tab-more').click();
+    const panel = p.getByTestId('tab-more-panel');
+    await expect(panel.getByText('Program copy', { exact: true }), `the switch's label at ${width} px`).toBeVisible();
+    await expect(panel.getByRole('switch', { name: 'Program copy' })).toBeVisible();
+    const link = panel.getByTestId('tab-more-workspace');
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute('href', `${D}/workspace?m=${RES.termA.machine}&r=${RES.termA.id}`);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link, `${SECURE} More's Workspaces link keeps an opener`).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(panel.getByTestId('tab-more-account')).toHaveText('Ada');
+    const box = await panel.boundingBox();
+    expect(box !== null && box.x >= 0 && box.x + box.width <= width + 0.5, `More's panel leaves the screen at ${width} px`).toBe(true);
+    if (shots) await p.screenshot({ path: `./results/screens/tab-bar-${width}-open.png`, clip: { x: 0, y: 0, width, height: 260 } });
+    await p.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
   }
+});
+
+// A guest's row has the most to hold: the whose mark, by whom, and long
+// names. At 390 and 320 px it is still one row on the screen; "Shared with
+// you" is whole, the resource keeps a width that says which, and the
+// account and More are on the screen (ADR-0014 §7.1).
+for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
+  test(`TS-10d: a guest's bar on a phone, long names, ${role}: one row, the whose mark whole, the resource named, the account and More on the screen`, async ({ page, context }) => {
+    await guestOf(context);
+    await rt('me-names', { role, owner_name: 'Alexandria Montgomery-Featherstonehaugh', resource_label: 'production-database-maintenance-shell', account_name: 'Bartholomew Fitzgerald-Wolcott' });
+    await rt('presence', { attached_by: [{ user_id: U1, mode: 'control', name: 'Alexandria' }] });
+    await signIn(page, 'u2');
+    const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
+    await live(p);
+    await expect(p.getByTestId('guest-marker')).toHaveText('Shared with you');
+    await p.setViewportSize({ width: 1280, height: 720 });
+    await p.waitForTimeout(200);
+    const wide = await measureBar(p);
+    const shots = process.env.RT_SCREENS === '1' && role === 'terminal.typist';
+    const ids = ['guest-marker', 'tab-resource', 'tab-status', 'tab-account', 'tab-more'];
+    for (const width of [390, 320]) {
+      await p.setViewportSize({ width, height: 844 });
+      await p.waitForTimeout(200);
+      const m = await measureBar(p, ids);
+      console.log(`a guest's bar at ${width} px (${role}): ${JSON.stringify(m.parts)}`);
+      expect(m.bar, `the bar at ${width} px is not the desktop's height`).toBe(wide.bar);
+      expect(m.below, `the bar wraps at ${width} px`).toBe(0);
+      expect(m.out, `${SECURE} a bar control (the account, More) is off the screen at ${width} px`).toBe(0);
+      expect(m.sideways, `the tab page scrolls sideways at ${width} px`).toBe(false);
+      for (const id of ids) {
+        const part = m.parts[id];
+        expect(part, `${SECURE} ${id} is not in the bar at ${width} px`).toBeDefined();
+        expect(part !== undefined && part.width > 0 && part.left >= 0 && part.right <= m.w + 0.5, `${SECURE} ${id} is not on the screen at ${width} px`).toBe(true);
+      }
+      expect(m.parts['guest-marker']?.cut, `${SECURE} "Shared with you" is cut at ${width} px`).toBe(false);
+      expect(m.parts['tab-resource']?.width ?? 0, `${SECURE} the resource's name is cut to nothing at ${width} px`).toBeGreaterThanOrEqual(40);
+      await expect(p.getByTestId('tab-account'), `${SECURE} the account at ${width} px`).toBeVisible();
+      if (shots) await p.screenshot({ path: `./results/screens/tab-bar-guest-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 300 } });
+      await p.getByTestId('tab-more').click();
+      const panel = p.getByTestId('tab-more-panel');
+      await expect(panel.getByTestId('tab-more-account')).toHaveText('Bartholomew Fitzgerald-Wolcott');
+      await expect(panel.getByTestId('tab-more-owner')).toContainText('by Alexandria Montgomery');
+      await expect(panel.getByTestId('tab-more-machine')).toHaveText(`alpha · ${role === 'terminal.viewer' ? 'View only' : 'Can type'}`);
+      await expect(panel.getByTestId('tab-presence-line')).toContainText('Alexandria');
+      await expect(panel.getByRole('switch'), `${SECURE} a guest's More offers program copy`).toHaveCount(0);
+      const box = await panel.boundingBox();
+      expect(box !== null && box.x >= 0 && box.x + box.width <= width + 0.5, `More's panel leaves the screen at ${width} px`).toBe(true);
+      if (shots) await p.screenshot({ path: `./results/screens/tab-bar-guest-${width}-open.png`, clip: { x: 0, y: 0, width, height: 300 } });
+      await p.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+    }
+  });
+}
+
+test('TS-10e: More over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it', async ({ page, context }) => {
+  // The screen's rows as text (lib/term-hook.ts).
+  await hookContext(context);
+  await signIn(page);
+  const p = await shellAt(context, RES.termA);
+  await live(p);
+  await p.setViewportSize({ width: 390, height: 844 });
+  let term: Frame | undefined;
+  await expect.poll(() => (term = p.frames().find((x) => x.url().includes('/__bb/term'))) !== undefined, { timeout: 30_000 }).toBe(true);
+  const f = term as Frame;
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await f.locator('.xterm').click();
+  // A program that tracks the mouse: a press in the terminal would reach it.
+  await p.keyboard.type('mouse\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
+  const typed = async (t0: number) =>
+    (await hostLog('stdin'))
+      .filter((l) => l.at >= t0 && l.terminal === RES.termA.id)
+      .map((l) => String(l.data))
+      .join('');
+  // Opened with the terminal holding the keys, closed by Escape: typing goes on with no tap.
+  let t0 = Date.now();
+  await p.getByTestId('tab-more').click();
+  await expect(p.getByTestId('tab-more-panel')).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(p.getByTestId('tab-more-panel')).toBeHidden();
+  await p.keyboard.type('x');
+  await expect.poll(() => typed(t0), { message: 'the keys did not go back to the terminal after More' }).toBe('x');
+  // Closed by a press on the terminal's area: the press closes it and goes no further.
+  t0 = Date.now();
+  await p.getByTestId('tab-more').click();
+  await expect(p.getByTestId('tab-more-panel')).toBeVisible();
+  const area = await p.getByTestId('tab-frame').boundingBox();
+  if (area === null) throw new Error('the frame has no box');
+  await p.mouse.click(area.x + area.width / 2, area.y + area.height / 2);
+  await expect(p.getByTestId('tab-more-panel')).toBeHidden();
+  await p.waitForTimeout(500);
+  expect(await typed(t0), 'the press that closed More reached the program').toBe('');
+  await p.keyboard.type('y');
+  await expect.poll(() => typed(t0), { message: 'the keys did not go back to the terminal after More' }).toBe('y');
 });
 
 test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {

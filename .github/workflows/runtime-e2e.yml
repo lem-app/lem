@@ -57,8 +57,9 @@ jobs:
         # for it here (the account's concurrent jobs are few, and the gate
         # shares them).
         exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"engine":"chromium"}]' || '[]') }}
-    # About 6 to 9 minutes of tests per part, plus the build.
-    timeout-minutes: 20
+    # About 6 to 9 minutes of tests per part, plus the build; the margin is
+    # for two browsers sharing one runner.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -60,6 +60,9 @@ export function ownTabs(x) {
     // Who the presence route lists (/__rt/tab/presence), besides nobody.
     let attachedBy = [];
     let meLie = null;
+    // /__rt/tab/me-names: names (and a share's role) put over me's, so a
+    // spec sees the bar hold long ones.
+    let meNames = null;
     let leakShares = [];
     // Own tabs switched off (/__rt/tab/off).
     let off = false;
@@ -175,6 +178,7 @@ export function ownTabs(x) {
             body.role = t.share.role;
             body.owner_name = USERS[m.owner].display_name;
         } else body.machine_alias = m.alias;
+        if (meNames !== null) Object.assign(body, meNames);
         return body;
     }
 
@@ -474,6 +478,12 @@ export function ownTabs(x) {
             off = body.off === true;
             return send(res, 204, '');
         }
+        if (p === '/__rt/tab/me-names') {
+            const pick = {};
+            for (const k of ['owner_name', 'resource_label', 'account_name', 'role']) if (typeof body[k] === 'string') pick[k] = body[k];
+            meNames = Object.keys(pick).length === 0 ? null : pick;
+            return send(res, 204, '');
+        }
         if (p === '/__rt/tab/me-lie') {
             meLie = body.resource === undefined ? null
                 : { machine: body.machine, resource: body.resource, kind: body.resource.startsWith('app_') ? 'app' : 'terminal' };
@@ -485,7 +495,7 @@ export function ownTabs(x) {
             return send(res, 204, '');
         }
         if (p === '/__rt/tab/reset') {
-            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null; leakShares = []; off = false;
+            codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null; meNames = null; leakShares = []; off = false;
             for (const r of rows) for (const ws of [...r.sockets]) ws.close(4001, 'reset');
             rows.length = 0;
             for (const k of Object.keys(tlog)) tlog[k] = [];
