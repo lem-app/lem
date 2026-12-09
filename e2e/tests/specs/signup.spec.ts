@@ -23,18 +23,19 @@
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import { D, PROVIDERS, me, sessionCookie, signIn, signInAttempt, type ProviderName } from '../lib/lem.ts';
 
-const notInvited: [string, ProviderName][] = [
+const notAllowed: [string, ProviderName][] = [
   ['carol', 'idp'], // no entry
   ['bob-gh', 'github'], // an email entry, but GitHub has not verified the address
 ];
 
-test('an identity not on the allowlist gets the not-invited page and no session, at every provider', async ({ browser }) => {
-  for (const [who, provider] of notInvited) {
+test('an identity not on the allowlist gets the no-access page and no session, at every provider', async ({ browser }) => {
+  for (const [who, provider] of notAllowed) {
     const context = await browser.newContext();
     const page = await context.newPage();
     await signInAttempt(page, who, provider);
-    await expect(page.getByRole('heading', { name: 'Not invited yet' }), `${SECURE} ${who} at ${provider} was not refused`).toBeVisible();
-    await expect(page.getByText('invite-only')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No access yet' }), `${SECURE} ${who} at ${provider} was not refused`).toBeVisible();
+    await expect(page.getByText('only admits accounts its operator has allowed')).toBeVisible();
+    await expect(page.getByText(/invite/i)).toHaveCount(0);
     expect(await sessionCookie(context), `${SECURE} ${who} at ${provider} got a session cookie`).toBe('');
     expect((await page.request.get(`${D}/v1/me`)).status(), `${SECURE} ${who} at ${provider} is signed in`).toBe(401);
     // The page links back to the sign-in page, which still offers every provider.
@@ -58,6 +59,6 @@ test('a refused sign-in leaves the session the browser already holds as it was',
   await signIn(page, 'bob');
   const bob = (await me(page)).user.id;
   await signInAttempt(page, 'carol', 'idp');
-  await expect(page.getByRole('heading', { name: 'Not invited yet' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No access yet' })).toBeVisible();
   expect((await me(page)).user.id, `${SECURE} a refused sign-in changed the browser's session`).toBe(bob);
 });

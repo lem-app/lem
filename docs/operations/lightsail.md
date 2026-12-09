@@ -43,7 +43,7 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
   Lightsail rights in this account can create an instance from a snapshot and read them all, or
   delete the snapshots (and deleting `lem-cp` deletes its automatic snapshots too). The account's
   other principals are therefore inside Lem's trust boundary.
-- **Recommended before sign-up opens beyond the allowlist:** move Lem to its own member account
+- **Recommended now that sign-up is open (the public alpha):** move Lem to its own member account
   (AWS Organizations, consolidated billing keeps one bill). The budget, contact methods, IAM and
   snapshots then mean Lem and nothing else.
 

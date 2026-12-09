@@ -14,6 +14,10 @@
 Scope: a **closed alpha** for a handful of allowlisted users. Anything that serves only public
 sign-up is collected in §11.3.
 
+*Note 2026-12-09:* the hosted service now runs `signup: "open"`, a public alpha; the closed alpha
+above is history, and the allowlist stays an option for self-hosters (§7.2). R2.4's refusal page,
+which only an allowlist shows, is titled "No access yet" and no longer says "invite-only".
+
 Evidence marks: **[V path:line]** read at trunk `06a6ad8`; **[W n]** a public source read on 2026-11-28
 (Appendix A); **[E]** an estimate; **[A]** assumed, each one measured in §10 or listed as work in §11.
 

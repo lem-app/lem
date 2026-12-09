@@ -1332,3 +1332,66 @@ func TestListen(t *testing.T) {
 		t.Fatal("the file was changed")
 	}
 }
+
+// The sign-up mode decides what the overview flags: with an allowlist, a
+// refused sign-up and an allowed address never used are someone waiting;
+// with sign-up open, nobody is refused and no entry is waited on, so
+// neither is flagged. The Sign-ups page carries the newest users and the
+// disabled ones in either mode, and the User page the mode.
+func TestSignupModes(t *testing.T) {
+	e := newEnv(t, nil, "")
+	codes := func() map[string]string {
+		out := map[string]string{}
+		for _, a := range e.get(t, "/admin/api/v1/overview")["attention"].([]any) {
+			m := a.(map[string]any)
+			out[m["code"].(string)] = m["title"].(string)
+		}
+		return out
+	}
+	allow := codes()
+	for _, c := range []string{"signups_refused", "invited_not_signed_in"} {
+		if allow[c] == "" {
+			t.Errorf("allowlist: no %s (all: %v)", c, allow)
+		}
+	}
+	for c, title := range allow {
+		if strings.Contains(strings.ToLower(title), "invite") {
+			t.Errorf("allowlist: %s talks of invitations: %q", c, title)
+		}
+	}
+	if u := e.get(t, "/admin/api/v1/users/"+e.seed.Users[0]); u["signup"] != config.SignUpAllowlist {
+		t.Errorf("user page mode %v", u["signup"])
+	}
+
+	e.cfg.SignUp = config.SignUpOpen
+	open := codes()
+	for _, c := range []string{"signups_refused", "invited_not_signed_in"} {
+		if _, ok := open[c]; ok {
+			t.Errorf("open: %s flagged: %q", c, open[c])
+		}
+	}
+	if u := e.get(t, "/admin/api/v1/users/"+e.seed.Users[0]); u["signup"] != config.SignUpOpen {
+		t.Errorf("user page mode %v", u["signup"])
+	}
+	s := e.get(t, "/admin/api/v1/signups")
+	if s["mode"] != config.SignUpOpen {
+		t.Errorf("signups mode %v", s["mode"])
+	}
+	ids := func(k string) []string {
+		var out []string
+		for _, u := range s[k].([]any) {
+			m := u.(map[string]any)
+			if m["provider"] == "" || m["user_email"] == nil {
+				t.Errorf("%s row %v", k, m)
+			}
+			out = append(out, m["user_id"].(string))
+		}
+		return out
+	}
+	if got := ids("recent_users"); len(got) != len(e.seed.Users) {
+		t.Errorf("recent users %v, want every one of %v", got, e.seed.Users)
+	}
+	if got := ids("disabled_users"); len(got) != 1 || got[0] != e.seed.Disabled {
+		t.Errorf("disabled users %v, want %s", got, e.seed.Disabled)
+	}
+}

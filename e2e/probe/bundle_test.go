@@ -357,7 +357,7 @@ func TestBundleSignUp(t *testing.T) {
 	cb := resp.Header.Get("Location")
 	resp, body := b.Raw(http.MethodGet, cb, nil, http.Header{"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"navigate"},
 		"Sec-Fetch-Dest": {"document"}, "X-Real-IP": {"203.0.113.77"}})
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "Not invited yet") {
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "<h1>No access yet</h1>") {
 		t.Fatalf("SECURE: carol, whom nobody allowed, signed in: %d %.200s", resp.StatusCode, body)
 	}
 	if st, _ := b.Me(); st != http.StatusUnauthorized {
