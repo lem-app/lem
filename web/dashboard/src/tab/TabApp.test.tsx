@@ -884,8 +884,10 @@ describe('the keys after the Connection dialog (ADR-0015 §6, #272)', () => {
     press(screen.getByTestId('tab-status'));
     close();
     act(() => vi.advanceTimersByTime(10));
-    // From the keyboard: a click with no detail.
+    // From the keyboard: a click with no detail, after a press that found
+    // the keys in the frame (so the detail alone decides).
     frame.focus();
+    fireEvent.pointerDown(screen.getByTestId('tab-status'));
     fireEvent.click(screen.getByTestId('tab-status'), { detail: 0 });
     close();
     act(() => vi.advanceTimersByTime(10));
@@ -961,9 +963,13 @@ describe("the bar's More (one row on a phone)", () => {
     expect(screen.getByTestId('guest-marker').className).not.toMatch(/hidden/);
     expect(screen.getByTestId('tab-owner').className).toContain('max-sm:hidden');
     expect(screen.getByTestId('tab-resource').className).toContain('min-w-12');
-    // The chip keeps its words for a reader; a phone shows its dot.
+    // The chip keeps its words for a reader; a phone shows its dot, with no
+    // pill around it.
     const status = screen.getByTestId('tab-status');
     expect(status.textContent).toBe('Connected · relayed');
+    expect(status.getAttribute('aria-label')).toBe('Connected · relayed');
+    for (const c of ['max-sm:border-transparent', 'max-sm:bg-transparent', 'max-sm:p-0', 'max-sm:h-8'])
+      expect(status.className).toContain(c);
     expect(status.querySelector('.max-sm\\:sr-only')?.textContent).toBe('relayed');
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
     const panel = screen.getByTestId('tab-more-panel');
@@ -971,7 +977,28 @@ describe("the bar's More (one row on a phone)", () => {
     expect(within(panel).getByTestId('tab-more-machine').textContent).toBe('nas · View only');
   });
 
-  it('on a phone the people here are in More, and a dot on its button says so', async () => {
+  it("[secure] a guest's role is marked in the whose mark on a phone: an icon named by the role's words", () => {
+    for (const [role, word] of [
+      ['terminal.viewer', 'View only'],
+      ['terminal.typist', 'Can type'],
+      ['app.user', 'Can use'],
+    ] as const) {
+      render(<TabApp shell={liveShell(me({ share_id: SHARE_BOB.id, role }))} workspace={WS} />);
+      const mark = within(screen.getByTestId('guest-marker')).getByRole('img', { name: word });
+      expect(mark.getAttribute('data-testid')).toBe('tab-role-mark');
+      // Shown below sm only: from sm up the words are in the row.
+      expect(mark.className).toContain('sm:hidden');
+      expect(mark.className).not.toMatch(/max-sm:hidden|(^| )hidden/);
+      // Lem's fixed words, never the owner's.
+      expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
+      cleanup();
+    }
+    // The user's own: no mark, no role.
+    render(<TabApp shell={liveShell(me())} workspace={WS} />);
+    expect(screen.queryByTestId('tab-role-mark')).toBeNull();
+  });
+
+  it('on a phone the people here are in More, and a count on its button says so', async () => {
     const store = presenceOf(OWNER, [{ user_id: BOB, name: 'Bob' }]);
     render(<TabApp shell={liveShell(me({ owner_id: OWNER }), null, store, [SHARE_BOB])} workspace={WS} />);
     await act(async () => {
@@ -979,7 +1006,9 @@ describe("the bar's More (one row on a phone)", () => {
     });
     expect(screen.getByTestId('tab-presence').parentElement?.className).toContain('max-sm:hidden');
     const more = screen.getByRole('button', { name: 'More' });
-    expect(more.querySelector('.sm\\:hidden')).not.toBeNull();
+    const count = within(more).getByTestId('tab-more-people');
+    expect(count.textContent).toBe('1');
+    expect(count.className).toContain('sm:hidden');
     fireEvent.click(more);
     const section = within(screen.getByTestId('tab-more-panel')).getByTestId('tab-more-presence');
     expect(section.className).toContain('sm:hidden');
@@ -1025,7 +1054,10 @@ describe('the keys after More (ADR-0015 §6)', () => {
     press(more());
     fireEvent.keyDown(document, { key: 'Escape' });
     act(() => vi.advanceTimersByTime(10));
+    // From the keyboard, after a press that found the keys in the frame:
+    // the detail alone decides.
     frame.focus();
+    fireEvent.pointerDown(more());
     fireEvent.click(more(), { detail: 0 });
     fireEvent.keyDown(document, { key: 'Escape' });
     act(() => vi.advanceTimersByTime(10));

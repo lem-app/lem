@@ -20,7 +20,14 @@
  * frame's.
  */
 
-import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon } from '@phosphor-icons/react';
+import {
+  ArrowSquareOutIcon,
+  CursorClickIcon,
+  DotsThreeIcon,
+  EyeIcon,
+  KeyboardIcon,
+  UsersIcon,
+} from '@phosphor-icons/react';
 import {
   useCallback,
   useEffect,
@@ -360,6 +367,9 @@ export function Interstitial({
 function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }) {
   const guest = me.share_id !== undefined;
   const owner = plain(me.owner_name ?? '');
+  // A guest's role, as an icon in the whose mark on a phone, where the
+  // role's words are not in the row (§7.1).
+  const role = guest ? me.role : undefined;
   return (
     <>
       {/* A guest's row at its narrowest has no room for Lem's mark beside
@@ -368,7 +378,7 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
       <LemLogo className={cn('h-3.5 shrink-0', guest && 'max-[22.5rem]:hidden')} />
       {/* The user's own: no mark, as in the Workspace. A share: Lem's own
           fixed words, then the owner's name outside them. */}
-      {guest && <GuestMarker />}
+      {guest && <GuestMarker>{role !== undefined && <RoleMark role={role} />}</GuestMarker>}
       {guest && owner !== '' && (
         <span
           className="min-w-0 max-w-40 shrink truncate text-muted-foreground max-sm:hidden"
@@ -393,6 +403,23 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
         </span>
       )}
     </>
+  );
+}
+
+/** A guest's role as an icon (the Workspace's: an eye, a keyboard, a
+ * pointer), named by its words; below sm only, where the words are not in
+ * the row. */
+function RoleMark({ role }: { role: ShareRole }) {
+  const Icon = role === 'terminal.viewer' ? EyeIcon : role === 'app.user' ? CursorClickIcon : KeyboardIcon;
+  return (
+    <span
+      role="img"
+      aria-label={ROLE_WORD[role]}
+      className="inline-flex shrink-0 sm:hidden"
+      data-testid="tab-role-mark"
+    >
+      <Icon className="size-3.5" aria-hidden="true" />
+    </span>
   );
 }
 
@@ -502,11 +529,11 @@ function Bar({
   const path = snap.status === 'open' ? pathWord(snap) : null;
   const shared = me.share_id !== undefined;
   const ownerName = plain(me.owner_name ?? '');
-  // The people besides the user: on a phone in More, a dot on its button.
+  // The people besides the user: on a phone in More, a count on its button.
   const people = usePresenceOf(source, me.resource, true)?.people ?? [];
   return (
     <header
-      className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1.5 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
+      className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
       data-testid="tab-bar"
     >
       <Marks me={me} machine />
@@ -519,7 +546,7 @@ function Bar({
           group shrinks no further than its parts (the chip to its dot), so
           nothing in it leaves the screen; the resource's name gives way
           first, to its minimum. */}
-      <span className="ml-auto flex items-center gap-1.5 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
+      <span className="ml-auto flex items-center gap-1 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
         {/* The connection's state, as the Workspace's chip: a button that
             opens the same Connection dialog (ADR-0014 §7). */}
@@ -529,7 +556,14 @@ function Bar({
           className={cn(
             'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium max-sm:max-w-32 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             chipTone[tone(snap)],
+            // A guest's phone row: the dot alone, no pill; the button the
+            // bar's height, its press area 32 px wide reaching into the
+            // gaps beside it.
+            shared &&
+              'max-sm:relative max-sm:h-8 max-sm:w-5 max-sm:shrink-0 max-sm:justify-center max-sm:rounded-md max-sm:border-transparent max-sm:bg-transparent max-sm:p-0 max-sm:before:absolute max-sm:before:inset-y-0 max-sm:before:-inset-x-2 max-sm:before:content-[""]',
           )}
+          // Its words for a reader wherever it shows its dot alone.
+          aria-label={shared ? statusLabel(snap) : undefined}
           data-testid="tab-status"
           data-status={snap.status}
           title={title}
@@ -587,9 +621,9 @@ function Bar({
             Reconnect
           </Button>
         )}
-        <Account me={me} className="max-sm:max-w-16" />
+        <Account me={me} className={shared ? 'max-sm:max-w-12' : 'max-sm:max-w-16'} />
         <WorkspaceLink href={workspacesHref(workspace, me)} className="hidden sm:inline-flex" />
-        <More hideWide={!copyRow} people={people.length > 0} keys={shell}>
+        <More hideWide={!copyRow} people={people.length} keys={shell}>
           <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
             {accountName(me)}
           </p>
@@ -668,7 +702,7 @@ function More({
 }: {
   children: ReactNode;
   hideWide: boolean;
-  people: boolean;
+  people: number;
   keys: Pick<TabShell, 'frame' | 'giveKeys'>;
 }) {
   const [open, setOpen] = useState(false);
@@ -719,7 +753,17 @@ function More({
         }}
       >
         <DotsThreeIcon aria-hidden="true" />
-        {people && <Dot tone="green" className="absolute right-0.5 top-0.5 sm:hidden" />}
+        {/* How many others are here, on a phone: a count, not a dot, so it
+            never reads as the connection's dot beside it. */}
+        {people > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-0.5 text-[10px] font-medium leading-none text-background sm:hidden"
+            data-testid="tab-more-people"
+          >
+            {people}
+          </span>
+        )}
       </Button>
       {open && (
         <>

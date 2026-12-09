@@ -1578,6 +1578,17 @@
       }
     ]
   },
+  "shell-role-mark": {
+    "control": "ADR-0014 §7.1: a guest's own tab on a phone shows the role, an icon in the whose mark, whole and named",
+    "spec": "TS-10d",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const role = guest ? me.role : void 0;",
+        "replace": "const role = void 0;"
+      }
+    ]
+  },
   "shell-guest-row-fit": {
     "control": "ADR-0014 §7.1: a guest's row at its narrowest drops Lem's mark, so the whose mark, the resource's name, the account and More all fit on the screen",
     "spec": "TS-10d",
