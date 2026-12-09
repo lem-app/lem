@@ -297,13 +297,13 @@
     ]
   },
   "own-tab-off-item": {
-    "control": "ADR-0014 §17: own_tab false: no menu item",
-    "file": "src/components/own-tab/OwnTab.tsx",
+    "control": "ADR-0014 §17: own_tab false: no pane-head item",
+    "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/own-tab/own-tab.test.tsx"],
     "edits": [
       {
-        "find": "  if (session.own_tab !== true) return null;\n  return {",
-        "replace": "  return {"
+        "find": "      : session.own_tab === true\n        ? {\n            name: OWN_TAB,",
+        "replace": "      : true\n        ? {\n            name: OWN_TAB,"
       }
     ]
   },
