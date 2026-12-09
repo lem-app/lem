@@ -17,7 +17,7 @@
 # ---------------------------------------------------------------------------
 # Removes each control in web/tests-runtime/fakecp/mutations.json in turn and
 # runs the spec that guards it (Chromium, or the entry's "project"): every run must FAIL, on a
-# [secure] assertion. Prints one line per mutation and exits non-zero if any
+# [secure] assertion (or the entry's "marker", e.g. [regression]). Prints one line per mutation and exits non-zero if any
 # mutation survived, or was not applied (BROKEN: an edit no longer matches).
 #
 #   scripts/runtime-mutations.sh                 # all
@@ -48,6 +48,11 @@ for name in "${names[@]}"; do
   block="$(awk -v n="  \"$name\": {" '$0 == n {f=1; next} f && /^  "/ {exit} f' "$FILE")"
   project="$(sed -nE 's/^    "project": "([a-z]+)",?$/\1/p' <<<"$block")"
   project="${project:-chromium}"
+  # The assertion the run must fail on: [secure], or the entry's "marker"
+  # for a control that is not a security one ([regression]: an app's first
+  # load, the field report of 2026-12-08).
+  marker="$(sed -nE 's/^    "marker": "\[([a-z]+)\]",?$/\1/p' <<<"$block")"
+  marker="${marker:-secure}"
   out="$(mktemp)"
   env_engines=()
   [ "$project" != chromium ] && env_engines=(RT_ALL_ENGINES=1)
@@ -61,7 +66,7 @@ for name in "${names[@]}"; do
   if ! grep -qF "MUTATION ACTIVE: $name (" "$dir/compose.log" 2>/dev/null; then
     echo "BROKEN   $name  (the fake CP did not apply it; see $dir/compose.log) rc=$rc"
     survived=1
-  elif [ "$rc" -ne 0 ] && grep -qE 'Error: \[secure\]' "$out"; then
+  elif [ "$rc" -ne 0 ] && grep -qE "Error: \\[$marker\\]" "$out"; then
     echo "killed   $name  ($spec)"
   else
     echo "SURVIVED $name  ($spec) rc=$rc"

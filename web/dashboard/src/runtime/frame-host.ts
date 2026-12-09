@@ -48,6 +48,7 @@ const F_TO_D = new Set([
   'copy_supported',
   'view_size',
   'stream_end',
+  'content',
 ]);
 
 /** What a connection needs of its frame; tests use a fake. */

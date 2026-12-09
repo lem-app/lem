@@ -39,7 +39,9 @@ what it serves (runtime files, the unminified dashboard bundle, or a CSP). Every
 entry must match what is served exactly `count` times (default 1), or the fake CP stops at startup,
 on every run: an edit that matches nothing, or fewer sites than it did (code put between its lines
 at one of them), would leave the control partly in place and a mutation run passing for the wrong
-reason. Each entry names the spec that must fail with it.
+reason. Each entry names the spec that must fail with it, on a `[secure]` assertion; an entry for a
+control that is not a security one names its own `marker` (`[regression]`: an app's first load,
+`specs/first-load.spec.ts`), and its spec's assertion starts with that.
 
 **Retries.** With `CI` set, and no `RT_MUTATE`, a failed test is retried once; locally, never. Any
 attempt that fails on a `[secure]` assertion fails the run whatever its retry does, and a test that
@@ -57,7 +59,10 @@ in the session's machine list (none otherwise): the terminal's touch scroll goes
 with `__LEM_OWN_TAB__` "on", and each label page's frame-ancestors naming its own `t<core>`, as
 `serve.go` does); `no-ancestors` drops frame-ancestors from the label pages, so a spec sees a
 frame's own parent check alone; `lem-shell` (with `own-tab`) serves Lem's own tab shell on `t<core>`
-hosts in place of the stand-in below. A spec that sets them sets `[]` after.
+hosts in place of the stand-in below; `sw-late-claim` serves the label worker with its
+`clients.claim()` (on activation and on `claim`) 20 s late, as a first visit on a slow browser can
+meet it, and `sw-missing` serves no worker at all (`specs/first-load.spec.ts`, Chromium and
+WebKit). A spec that sets them sets `[]` after.
 
 **Lem's tab shell.** Under `lem-shell` the fake CP (`fakecp/tabs.mjs`) serves the dashboard build's
 `dist/__lem/tab` on `t<core>` hosts, with the TabShell headers and frame-src `serve.go` sends, and

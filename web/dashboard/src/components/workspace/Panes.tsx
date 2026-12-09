@@ -50,6 +50,7 @@ import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
+import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
@@ -324,8 +325,11 @@ function Waiting({ at, children, action }: { at: string; children: string; actio
 export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const s = useConn(tab);
   const inv = useInventory();
-  if (s.status === 'open') return null;
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
+  if (s.status === 'open')
+    return tab.conn !== null && tab.ref.kind === 'app' ? (
+      <StillLoading conn={tab.conn} label={tab.label} className={at} />
+    ) : null;
   const where = `${tab.label} on ${tab.machineAlias}`;
   const again = (
     <Button size="sm" variant="outline" onClick={() => void inv.reload()}>

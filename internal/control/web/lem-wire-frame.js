@@ -77,6 +77,21 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "D ends the connection"
         },
+        "content": {
+          "adr": "ADR-0003 §5; 0003-implementation-notes.md I",
+          "dir": "frame→D",
+          "fields": {
+            "s": {
+              "enum": [
+                "loading",
+                "loaded",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "an app's connection frame: whether its content frame has shown a document yet, sent when that changes. loading: the content frame is being made or its document is on its way; loaded: a document of the app loaded in it; failed: the label worker did not come up, or the content frame's navigation went past the worker twice. Display only, and carries nothing of the app's (no title, location or URL): D only shows a hint with a Reload the user may press, and never reloads, reconnects or counts anything on it, since app script shares the connection frame's realm and can forge it"
+        },
         "copy": {
           "adr": "ADR-0003 §9.1",
           "dir": "D→frame",

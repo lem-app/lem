@@ -235,6 +235,24 @@ const conns = new Map();      // cid -> connection
 let globalHooks = new Set();
 // The own-tab deployment switch (ADR-0014): off unless the hook says on.
 const ownTab = () => globalHooks.has('own-tab');
+// Harness only, what a first visit on a slow browser can meet (the field
+// report of 2026-12-08): `sw-late-claim` serves the label worker with its
+// clients.claim() (on activation, and on the start page's `claim`) made
+// LATE_CLAIM_MS late; `sw-missing` serves no worker at all, so registering
+// it fails. Each edit must match, or the fake stops: drift fails the suite.
+const LATE_CLAIM_MS = 20000;
+function workerAsHooked(body) {
+    if (!globalHooks.has('sw-late-claim')) return body;
+    const edits = [
+        ['    await self.clients.claim();\n', `    setTimeout(() => self.clients.claim(), ${LATE_CLAIM_MS});\n`],
+        ['        event.waitUntil(self.clients.claim());\n', `        setTimeout(() => self.clients.claim(), ${LATE_CLAIM_MS});\n`],
+    ];
+    for (const [find, replace] of edits) {
+        if (body.split(find).length !== 2) throw new Error(`sw-late-claim: ${JSON.stringify(find)} is not in label-sw.js once`);
+        body = body.replace(find, replace);
+    }
+    return body;
+}
 const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
 // GET and PUT /v1/workspace: one document per user, with its revision. The
 // specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
@@ -679,10 +697,13 @@ function serveLabel(req, res, url, host) {
     if (p.startsWith('/__bitbang__/')) {
         const name = p.slice('/__bitbang__/'.length);
         if (!allowed(kind, name) || (url.search !== '' && name === 'label-sw.js')) return refuse(res);
+        if (name === 'label-sw.js' && globalHooks.has('sw-missing')) return refuse(res);
         let body;
         try { body = runtimeFile(name); } catch { return refuse(res); }
-        // The switch changes what is spliced: its own validator.
-        const etag = `"${BUILD}${ownTab() ? '-t' : ''}"`;
+        if (name === 'label-sw.js') body = workerAsHooked(body);
+        // The switch changes what is spliced, and the hooks the worker: their
+        // own validators.
+        const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}"`;
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
             'Cache-Control': 'no-cache', ETag: etag };
         if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';

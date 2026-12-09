@@ -19,7 +19,10 @@
  * which alone may name the content frame's first path (ADR-0014 §3.2). It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
- * documents (the content frame) in this same origin.
+ * documents (the content frame) in this same origin. It tells the dashboard,
+ * for display only, whether the content frame has shown a document yet
+ * (`content`: loading, loaded, failed); the dashboard never acts on it but to
+ * show a hint, since app script can forge it (see RESIDUAL).
  *
  * RESIDUAL (ADR-0003 §7, ADR-0001 defect 6, narrowed as far as the alpha
  * allows and no further). The app's script runs in the content frame, which
@@ -64,6 +67,25 @@ function jarCookies(path) {
     })).catch(() => '');
 }
 
+// Ask the worker to claim this page (label-sw.js `claim`). Through the
+// registration, so it works while this page is not controlled.
+function askClaim() {
+    navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'claim' })).catch(() => {});
+}
+
+// Whether a content frame's document is this start page, which the network
+// answers every a-host path with: the content frame's navigation went past
+// the worker. A document this frame cannot read (an app's own CSP sandbox
+// without allow-same-origin) is the app's.
+function isStartPage(iframe) {
+    try {
+        const doc = iframe.contentDocument;
+        return doc !== null && doc.querySelector('script[src="/__bitbang__/app-frame.js"]') !== null;
+    } catch {
+        return false;
+    }
+}
+
 function main() {
     // The network answers every path of an a-host it is asked for with this
     // page (label host rules), so a content frame that reached the network
@@ -73,6 +95,46 @@ function main() {
 
     let frame = null;
     const content = new ContentFrame();
+    // What the dashboard is told of the content frame (`content`, display
+    // only: loading, loaded, failed; nothing of the app's, no title or
+    // location), and only when it changes.
+    let said = null;
+    const say = (s) => {
+        if (s === said) return;
+        said = s;
+        frame.post({ v: 1, t: 'content', s });
+    };
+    let workerFailed = false;
+    let firstPath = '/';
+    let making = false;       // waiting for the controller to make the content frame
+    let renavigated = false;  // the start page, navigated again once
+    // A document in the content frame has loaded: the app's, or this start
+    // page if its navigation went past the worker. The start page is
+    // navigated again once, when this page is controlled; a second time it
+    // is a failure, which the dashboard shows.
+    const onContentLoad = async () => {
+        const el = content.el;
+        if (el === null) return;
+        let href = '';
+        try { href = el.contentWindow?.location.href ?? ''; } catch { /* the app's sandboxed document */ }
+        if (href === 'about:blank') return;
+        if (!isStartPage(el)) {
+            say('loaded');
+            return;
+        }
+        if (renavigated) {
+            say('failed');
+            return;
+        }
+        renavigated = true;
+        say('loading');
+        await waitForController(askClaim);
+        try {
+            el.contentWindow.location.replace(new URL(firstPath, location.origin).href);
+        } catch {
+            el.src = firstPath;
+        }
+    };
     const hooks = {
         resource: () => frame.resourceId,
         upstreamOrigin: () => frame.upstreamOrigin,
@@ -107,25 +169,43 @@ function main() {
                     if (event.ports && event.ports.length !== 0) return;
                     sockets.onPageMessage(event.data, event.source);
                 });
-                const reg = await startLabelWorker();
+                let reg = null;
+                try {
+                    reg = await startLabelWorker();
+                } catch (e) {
+                    // Kept and said, never swallowed: the connection may
+                    // still open, and the dashboard shows that the app
+                    // cannot load yet. The wait for a controller goes on
+                    // (onSession): a worker that comes up late still serves.
+                    console.error('[app-frame] label worker:', e);
+                    workerFailed = true;
+                    say('failed');
+                }
                 // The worker leaves this page's navigation to the network
                 // (the control plane requires Sec-Fetch-Dest: iframe), and
                 // Firefox then leaves the page uncontrolled: ask for a claim.
-                if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'claim' });
+                if (reg !== null && !navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'claim' });
                 // Only now, after a valid init, may the worker sweep session
                 // cookies (ADR-0003 App. B): a navigation to another app's
                 // start page must not drop that app's sessions.
-                reg.active?.postMessage({ type: 'started' });
+                reg?.active?.postMessage({ type: 'started' });
                 setInterval(() => {
                     navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'alive' })).catch(() => {});
                 }, ALIVE_EVERY_MS);
             },
             async onSession() {
                 open = true;
-                if (content.el) return;
+                if (content.el || making) return;
                 // The content frame's first fetch must reach the worker: on
                 // the network, an a-host answers every path with this page.
-                if (await waitForController()) content.create(appFirstPath(frame.init?.path, location.origin));
+                // However long the controller takes (waitForController).
+                making = true;
+                if (!workerFailed) say('loading');
+                await waitForController(askClaim);
+                firstPath = appFirstPath(frame.init?.path, location.origin);
+                content.create(firstPath);
+                content.el.addEventListener('load', () => void onContentLoad());
+                say('loading');
             },
             onStreamFrame(f) {
                 if (sockets.has(f.streamId)) sockets.onFrame(f);

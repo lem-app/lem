@@ -995,3 +995,51 @@ frame presenting a permit lives at the origin the permit's subject labels; the d
 the frame reports `location.origin` on its first SYN and the engine compares it with
 `AppOrigin(permit subject, machine, resource)`, is future work. A page from before the deploy
 fails as above until it is reloaded.
+
+## I. An app's first document, and the `content` word (2026-12-08)
+
+**The field report.** A guest on an iPhone opened a shared app ("Can use") about two hours after
+the hosted frames domain moved, so on his first visit to its new origin: the pane header said
+"Connected · relayed" over a blank body, for good, with nothing said. The server's logs had his
+`/__bb/start` once and never `device-shim.js` or `ws-shim.js`, which only a document the label
+worker built asks for: the content frame never got an app document.
+
+**The cause.** On a first visit the start page loads before any worker exists, so only
+`clients.claim()` makes it controlled (on activation, and on the start page's `claim`). The frame
+waited 3 s after the session opened for that, then gave up and never made the content frame, even
+when the claim landed a moment later; the dashboard had already been told `open`. Reproduced in
+`web/tests-runtime` with the claim made late, on Chromium and WebKit (FL-01). Why the claim was
+late or missing on that iPhone is not reproduced: Playwright's WebKit loads the app at once.
+
+**The fix.**
+- `waitForController` (connection.js) has no deadline: it asks the worker to claim again every
+  2 s and polls the controller as well as listening for `controllerchange`. The content frame is
+  made whenever the page is controlled. Mutation `frame-controller-deadline`, spec FL-01.
+- A label worker that does not come up (`startLabelWorker` throws) is kept and said (`content`
+  `failed`), not swallowed, while the frame still connects and still waits for a controller: a
+  worker that comes up late still serves. Mutation `frame-worker-failed-said`, spec FL-02.
+- A content frame that loaded the start page (its navigation went past the worker: the network
+  answers every a-host path with it) is navigated again once the page is controlled, once; a second
+  time is `failed`.
+- **Contract change:** frame→D `content {s: loading|loaded|failed}`, sent when it changes.
+  `loaded` is the content frame's `load` of a document other than the start page. It carries
+  nothing of the app's: no title, location or URL.
+- The dashboard keeps it in the connection's snapshot. A connected app pane that has not said
+  `loaded` for 8 s (at once on `failed`) shows "Still loading <name>…" and Reload, in the
+  Workspace's pane and in an app's own tab. Reload is the user's click only
+  (`ResourceConnection.reloadFrame`): the frame loaded again and a new connection, counted by the
+  reconnect limiter.
+
+**Residual.** App script shares the connection frame's realm (ADR-0003 §7, RESIDUAL in
+app-frame.js), so it can post `content` as that frame: any word, any number of times. That is
+display only by construction: the dashboard shows or hides the hint and does nothing else on it,
+no reload, reconnect, permit request or limiter count (FL-03 `[secure]`, mutation
+`dash-content-acts`; `connection.test.ts`). An app can therefore hide the hint over itself or show
+it over a page that loaded, which is no more than it can do by drawing its own page.
+
+**Not fixed: a body that stalls.** Once an app's response headers have arrived, a proxied
+response has no timeout (connection.js `ProxyRequests`: it relies on FIN or the channel closing),
+because server-sent events, long polls and slow downloads are quiet for long stretches by design.
+A navigation whose body stops after its headers can still leave a blank document; the hint then
+shows after 8 s, since its `load` never comes. A bounded wait for a navigation's first body byte
+is a follow-up, not done here: it needs the worker to tell navigations apart on the frame's side.

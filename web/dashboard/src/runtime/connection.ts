@@ -87,6 +87,11 @@
  *      counts that request, so a guest's own two connections are not used
  *      up by one the page gave up, which its host would otherwise hold
  *      until its handshake timed out (the field report of 2026-12-08).
+ *  15. an app's frame says whether its content frame has shown a document
+ *      (content: loading, loaded, failed). Display only: the pane's hint
+ *      and its Reload, which is the user's (reloadFrame: the frame loaded
+ *      again and a new connection, counted by the limiter). App script can
+ *      forge the word, so nothing else follows from it.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -169,6 +174,11 @@ export interface ConnSnapshot {
   /** A guest's access ended, as the control plane said (connection.closed
    * revoked, or the share gone while signaling was lost). */
   revoked?: true;
+  /** An app: whether its frame has shown a document yet, as the frame last
+   * said (content). Display only, and forgeable by the app's script: it
+   * shows a hint with a Reload the user may press, and nothing else. Absent:
+   * the frame has said nothing yet. */
+  content?: 'loading' | 'loaded' | 'failed';
 }
 
 /**
@@ -1064,6 +1074,13 @@ export class ResourceConnection {
         });
         return;
       }
+      case 'content':
+        // Display only (an app's): the hint over its pane, and nothing else.
+        // App script shares the connection frame's realm and can send this
+        // at will, so no reload, reconnect, permit or count ever follows it:
+        // Reload is the user's (reloadFrame).
+        if (this.d.resource.ref.kind === 'app' && this.initPosted && !this.closed) this.contentSaid(m.s);
+        return;
       case 'copy_ask':
         // A question only: the frame cannot grant itself anything. Shown in
         // the dashboard's own chrome (CopyAsk), where only the user answers.
@@ -1079,6 +1096,66 @@ export class ResourceConnection {
       default:
         return;
     }
+  }
+
+  /** The frame's content state, kept for display (one of three words). */
+  private contentSaid(word: 'loading' | 'loaded' | 'failed'): void {
+    if (word !== 'loading' && word !== 'loaded' && word !== 'failed') return;
+    if (this.snap.content === word) return;
+    this.set({ content: word });
+  }
+
+  /**
+   * The user's Reload of an app whose frame has not shown a document (the
+   * pane's hint): the frame is loaded again and connected anew, counted by
+   * the reconnect limiter as a reconnect is. Only ever a click: no frame
+   * message calls this.
+   */
+  async reloadFrame(): Promise<void> {
+    // Not before init, nor while a prepare is awaited (2): its fp belongs to
+    // the frame being replaced.
+    if (this.closed || !this.initPosted || this.prepared !== null) return;
+    const id = this.d.resource.ref.id;
+    if (!this.d.limiter.take(id)) {
+      this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
+      return;
+    }
+    const prev = this.attempt;
+    if (prev !== null && !prev.established) this.abandoned = prev.cid;
+    this.endAttempt('user');
+    const gen = ++this.generation;
+    this.relayed = false;
+    this.initPosted = false;
+    this.ready = false;
+    this.set({
+      status: 'connecting',
+      path: null,
+      detail: '',
+      content: undefined,
+      reauth: undefined,
+      viewSize: undefined,
+      viewEnd: undefined,
+      revoked: undefined,
+    });
+    let build: string;
+    try {
+      const loaded = this.waitReady();
+      this.d.host.reload();
+      build = await loaded;
+    } catch (e) {
+      if (gen !== this.generation || this.closed) return;
+      this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'The frame did not load.' });
+      return;
+    }
+    if (gen !== this.generation || this.closed) return;
+    if (build !== this.d.build) {
+      this.set({ status: 'stale', detail: 'The resource runtime is out of date. Reload the page.' });
+      return;
+    }
+    this.d.host.post(this.initMessage());
+    this.initPosted = true;
+    // Counted above: the connect spends nothing more.
+    await this.connect(false);
   }
 
   private endAttempt(reason: 'user' | 'host' | 'revoked' | 'signout' | 'error', keepWaiting = false): void {
