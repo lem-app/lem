@@ -1,10 +1,12 @@
 # ADR-0016: Direct-only connections
 
-- **Status:** **Proposed** 2026-12-09. Nothing is built. The design the owner approved on
-  2026-12-03 is made precise here against the code as it is on `main` at `c3bc2dd`, and extended
-  for what landed since: sharing (ADR-0010, ADR-0013), own tabs and their Connection dialog
-  (ADR-0014), the relay pools (ADR-0015 §8.4) and the reconnect limiter. §17 holds the questions
-  for the owner, each with a recommendation.
+- **Status:** **Proposed** 2026-12-09, revision 2. Nothing is built. The design the owner approved
+  on 2026-12-03 is made precise here against the code as it is on `main` at `c3bc2dd`, and
+  extended for what landed since: sharing (ADR-0010, ADR-0013), own tabs and their Connection
+  dialog (ADR-0014), the relay pools (ADR-0015 §8.4) and the reconnect limiter. Revision 2 answers
+  the review `adr-0016-direct-only-review.md` (five S2, seven S3; Appendix A) and records the
+  owner's decisions on the six questions (§17). The build is slated after v0.1.10; its engine
+  release is v0.1.11.
 - **Date:** 2026-12-09 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0015 workspaces and panes; 0016 is
   the next free number.
@@ -98,8 +100,8 @@ new control version as `grants` was, and a new state schema written only while a
   already reads both ends [V `lem-frame.js:443-461`].
 - The 8 s relay-acceptance grace for the ICE-controlling side [U `bitbang-cli/internal/peer/connection.go:40-45`],
   kept by Lem [V `conn.go:47-54`]; irrelevant under direct only (no relay pair to withhold).
-- p2claw's agent client reports `transport: "direct" | "relay" | "unknown"`
-  [U `p2claw-agent/libs/agent-client/ts/src/index.ts:29`], the same split as the frame's `path`.
+- p2claw's TypeScript client reports a connection's transport as `"direct"`, `"relay"` or
+  `"unknown"`, the same split as the frame's `path`.
 
 No upstream code is imported or changed by this design (§16, "Imported files").
 
@@ -115,18 +117,23 @@ No upstream code is imported or changed by this design (§16, "Imported files").
 3. **Where each lives.** The account default in the CP (a `users` column). Machine and resource
    settings in the engine's `state.json`, changed only by a signed owner operation
    `connection.set`, reported in `inventory.snapshot` from control version 5.
-4. **Enforced three times** (§5): the CP mints `trn=direct` and no TURN credential; the engine
-   enforces its own stored setting **whatever the permit says**, gathers no relay candidate,
-   ignores relayed remote candidates and closes on a pair with a relay end or a remote address of
-   Lem's relay; the frame gets no relay server and filters relay candidates both ways.
+4. **Enforced at three points** (§5): the CP mints `trn=direct` and no TURN credential; the
+   engine enforces its own stored setting **whatever the permit says**, gathers no relay
+   candidate, ignores relayed remote candidates and closes on a pair with a relay end or a remote
+   address of Lem's relay (the CP sends those addresses); the frame gets no relay server and
+   filters relay candidates both ways. **The account default (and a guest's own default) is not
+   known to the engine:** it is enforced by the CP alone, checked again by the connecting user's
+   dashboard against its own copy of the default (§5.4), and then by the frame, which keys off
+   what the CP returned (§13.1).
 5. **Never loosens itself.** No relay fallback under direct only; a relay-only request is refused,
    not rewritten; an engine too old to enforce is refused, not downgraded; state lost on the
    machine does not loosen the CP's view (§10.4).
 6. **Guests:** the owner's effective setting always governs; a guest's own default can only
    tighten it (ADR-0010 §6.4). Nothing a guest sends can loosen it (§8).
-7. **Honest UI, label-only controls** (§11): status says "direct only" wherever it is in force,
-   for a setting or for the allowance alike; a failure says there is no direct path and why, and
-   points the owner to the setting.
+7. **Label-only controls** (§11): text appears only as the reason for a state, or at the moment
+   of choosing when the choice has an effect now. Status says "direct only" wherever it is in
+   force, for a setting or for the allowance alike; a failure says there is no direct path and
+   why, and points the owner to the setting.
 
 ## 3. Semantics
 
@@ -173,8 +180,9 @@ owner's side and the guest's own default say direct, `owner` is reported: changi
 default would not help the guest.
 
 "Auto" at a narrower scope is an **exception**: a resource set to Auto on a machine set to Direct
-only may relay. That is the approved "most specific wins"; the machine page and the resource
-dialog show it (§11.3, §11.4). §17 Q1 asks the owner to confirm.
+only may relay. That is the approved "most specific wins" (§17 D1). The machine page lists every
+resource whose Auto overrides the machine's Direct only, and choosing Direct only on the machine
+names them at that moment (§11.3 C7, C8); the resource dialog says it too (C15).
 
 ### 3.4 The engine's own resolution
 
@@ -214,6 +222,18 @@ CP signed, except when the CP is stale, buggy or hostile, which is the case it e
 - `connection_floors (machine_id, resource_id, since)`: §10.4's floor after state loss
   (`resource_id` empty for the machine).
 
+### 4.3 Control plane configuration
+
+- `turn.relay_addrs`: the relay's **egress addresses**, every address a relayed packet can reach a
+  machine from, IPv4 and IPv6. The deployment renders it from the same values coturn's entrypoint
+  renders (`external-ip` is `LEM_TURN_PUBLIC_IP`, with `relay-ip` and `listening-ip` the private
+  address behind 1:1 NAT [V `deploy/turn/coturn-entrypoint.sh:17-22,116-118`]), plus the public
+  IPv6 address where one is configured.
+- **Start-up check.** When TURN is configured (a secret and a `turn:` or `turns:` URL), the CP
+  refuses to start if `relay_addrs` is empty, or if any address that the host of a `stun:`,
+  `turn:` or `turns:` URL resolves to (A and AAAA, at start) is not in it. A self-hosted
+  configuration with STUN on another host than TURN lists both hosts' addresses.
+
 ## 5. Enforcement
 
 ### 5.1 Control plane
@@ -225,7 +245,8 @@ after authorisation and the resource lookup and **before** `relayFor`:
 1. **Resolve** `effective` (§3.2) with one function, `resolveTransport(ctx, owner, grantee,
    machine, resource, request) (transport, by, problem)`, reading the machine's and resource's
    settings from the stored inventory (`inventoryItems` [V `internal/cp/live/inventory.go:146-160`]),
-   the floors (§10.4) and the two users' defaults.
+   the floors (§10.4, sessions at 5 only) and the two users' defaults. **This is the only place
+   the account defaults are enforced**; §5.4 checks it again in the dashboard (§13.1).
 2. `direct ∧ relay`: **409 `direct_only`**. Nothing minted, nothing charged.
 3. `effective == direct` on an engine session below control version 5 (`a.direct()`, as
    `a.appSharing()` [V `internal/cp/live/engine.go:121`]): **409 `engine_outdated`**, the code
@@ -236,17 +257,18 @@ after authorisation and the resource lookup and **before** `relayFor`:
    with `trn=direct` (`signing.ConnectionRequest.Transport` [V `internal/cp/signing/issue.go:37,114-120,158-174`]),
    and `ConnectionClaims.Validate` admits it (§6.1).
 5. The stored `conn` keeps `transport = effective`; `open` sends `connection.request` with
-   `transport: "direct"` and `hostICE(…, "direct")`, which already yields the STUN entries alone
-   [V `browser.go:243-247,280-300`].
+   `transport: "direct"`, `hostICE(…, "direct")`, which already yields the STUN entries alone
+   [V `browser.go:243-247,280-300`], and `relay_addrs` (§4.3, §6.2).
 6. The response says `transport: "direct"` and `direct_by` (§6.3).
 
 `resourceKind`'s existing check (the resource is on that machine) runs first, so a resource the
 inventory does not list is still the uniform `not_found`.
 
-**Tighten at once, loosen on inventory.** When an owner's `connection.set` succeeds
-(`operationResult` [V `api.go:472`]), the CP applies a tightening to its view at once, from the
-document it relayed; a loosening waits for the inventory that reports it. A permit minted in
-between is at worst stricter than the engine's state.
+**Tighten at once, loosen on inventory.** When an owner's `connection.set` result is
+`succeeded` (`operationResult` [V `api.go:472`]), and only then (never on `queued`, `running`,
+`failed` or a refusal), the CP applies a tightening to its view at once, from the document it
+relayed; a loosening waits for the inventory that reports it. A permit minted in between is at
+worst stricter than the engine's state.
 
 ### 5.2 Engine
 
@@ -266,23 +288,34 @@ All in `internal/engine/host/conn.go` and the verifier, none in an imported file
    drops a `typ relay` candidate under direct as it drops non-relay ones under relay
    [V `conn.go:340-349`].
 3. **Relayed remote candidates ignored.** `addRemote` [V `conn.go:331-336`] parses the candidate
-   type; under direct a `typ relay` candidate is not added, and its address is recorded (step 5).
-4. **The selected pair has no relay end.** `checkCertificate` [V `conn.go:373-400`] gains, under
-   direct, `selectedPairHasRelayEnd(pc)`: local **or** remote end of type relay (upstream's
-   `isRelay`, §1). Such a pair closes the connection before `established` with
-   `closeReason{wire: "transport", audit: ReasonTransport}`. The same check runs on every change
-   of the selected pair (`ICETransport.OnSelectedCandidatePairChange` [A: present in pion/webrtc
-   v4.2.29, step 2]), after establishment too.
+   type; under direct a `typ relay` candidate is not added, and its address joins **this
+   connection's** relay-address set (step 5). The set is per connection, never engine-wide: a
+   guest's fake `typ relay` candidate naming someone else's address affects only the guest's own
+   connection.
+4. **The selected pair has no relay end, checked at selection.** Under direct, the selected-pair
+   hook (`ICETransport.OnSelectedCandidatePairChange`, pion/webrtc v4.2.29 [V `go.mod:12`]) runs
+   `selectedPairIsRelayed(pc)` when a pair is selected, **before the DTLS handshake**, and on
+   every later change: local **or** remote end of type relay (upstream's `isRelay`, §1), or a
+   remote address in the connection's relay-address set (step 5). Such a pair closes the
+   connection with `closeReason{wire: "transport", audit: ReasonTransport}`. `checkCertificate`
+   [V `conn.go:373-400`] runs the same check again before `established`. [A, PR 2: the hook runs
+   before pion's DTLS transport answers the browser's first flight; if it does not, DTLS start is
+   held until the check has run.] Under direct the engine also sets pion's peer-reflexive
+   acceptance wait (`SettingEngine.SetPrflxAcceptanceMinWait` [A, PR 2]) so that a host or
+   server-reflexive pair is nominated first.
 5. **Lem's relay by another name.** A browser holding TURN credentials from another connection
    (theirs, minted within the TTL; credentials are per user and pool, not per connection
    [V `turn.go:144-168`]) can send its checks from the relay and withhold the relay candidate; the
-   engine then sees a peer-reflexive remote candidate at the relay's address. Under direct the
-   engine resolves the hosts of the `stun:` URLs it was sent (Lem's coturn serves STUN and TURN on
-   one host, [V `deploy/coturn/turnserver.conf:25-29`]) plus the addresses of relayed remote
-   candidates it dropped (step 3), and treats a selected pair whose remote IP is one of them as
-   relayed (step 4). [A: coturn's relayed address is its listening address in Lem's deployments
-   (no `relay-ip` set in the template); step 2 checks it in the e2e topology and records it in
-   `docs/operations`.] A relay Lem does not run is out of scope (§13.2).
+   engine then sees a peer-reflexive remote candidate at the relay's egress address. Under direct
+   the connection's relay-address set is: the `relay_addrs` the CP sent in `connection.request`
+   (§4.3, both families); the A and AAAA addresses of the host of every ICE server URL it was sent;
+   and the addresses of the relayed remote candidates it dropped (step 3). A `connection.request`
+   with `transport: "direct"` and no `relay_addrs` while it lists a `stun:` URL is refused
+   `transport`: the engine does not guess. (In production a relayed packet reaches a machine from
+   the public IPv4 that `LEM_TURN_HOST` names: coturn's `external-ip`
+   [V `deploy/turn/coturn-entrypoint.sh:21-22`], the STUN URL's host
+   [V `deploy/control/control.json.template:13-18`]; the explicit list keeps this from depending on
+   it.) A relay Lem does not run is out of scope (§13.2).
 6. **Tightening applies to live connections.** When `connection.set` tightens a scope (or a
    snapshot is rebuilt after load), the engine walks its connections in scope: one whose lease
    runs `relay` closes with `transport`; one running `auto` becomes `direct`, and closes with
@@ -307,14 +340,28 @@ In `internal/control/web/lem-frame.js` (Lem's file), on `offer` with `transport:
 The frame cannot verify what D tells it; these are defence in depth against a CP or dashboard bug
 that hands a TURN server to a direct connection, and the frame's mutations (§14.3) prove each.
 
-### 5.4 Dashboard (not an enforcement point)
+### 5.4 Dashboard: the account default's second check
+
+The engine does not know the account defaults (§3.4), so a CP bug that mints `auto` for a user
+whose own default is Direct only would pass the engine and the frame, which keys off what the CP
+returned. The connecting user's dashboard (and own-tab shell) checks it independently, from its
+own copy of the default (`me.response`'s `connection_default`, read at load and read again before
+a refusal): when that is `direct`, an attempt whose `connection.create.response` `transport` is
+not `direct`, whose permit's `trn` claim (read from the permit's payload; no verification is needed
+for this) is not `direct`, or whose `ice_servers` hold a `turn:` or `turns:` URL or a credential,
+is **refused before any offer reaches the frame**: the attempt is given up (named in `replaces` by
+the next one), and the pane shows C30 with Try again. DO-18 and the mutation
+`direct-default-check` prove it. This check and the CP's code are both served by the CP, so it
+defends against CP bugs, not against a compromised CP (§13.2).
+
+### 5.5 Dashboard behaviour
 
 `ResourceConnection` [V `connection.ts`] takes the response's `transport`:
 
 - under `direct` no 15 s fallback is armed (step 11's `offersRelay` is false already; the check is
   made explicit), and an attempt that ends **before** it was established is not reconnected
   automatically (it would fail the same way and spend the cap, N-30): it ends `failed` with §11's
-  words, and Try again is the user's. A close after establishment reconnects as today;
+  words (C25), and Try again is the user's. A close after establishment reconnects as today;
 - `connection.closed` with reason `transport` (a tightening, §5.2 step 6) reconnects once, without
   asking, under the new setting;
 - the frame's `offer` carries `transport: "direct"`.
@@ -344,16 +391,17 @@ permit vectors by `internal/protocol/vectorgen` into `protocol/permit-v1-vectors
 
 | Message | Change | Since |
 |---|---|---|
-| `connection.request` (cp→engine) | `transport` admits `direct` (new type `transport_eff`: `auto`, `relay`, `direct`) | sent with `direct` only on sessions at 5 |
+| `connection.request` (cp→engine) | `transport` admits `direct` (new type `transport_eff`: `auto`, `relay`, `direct`); new `relay_addrs` (array of IPv4 or IPv6 literals, at most 8), present with `direct` when the CP has TURN (§4.3, §5.2 step 5) | 5; `direct` sent only on sessions at 5 |
 | `connection.error` (engine→cp) | `reason` (`audit_reason`) admits `transport` | engine sends it only at 5 |
-| `connection.closed` (engine→cp, cp→browser) | `reason` admits `transport` | engine sends it only at 5; else `failed` |
+| `connection.closed` (engine→cp, cp→browser) | `reason` admits `transport` | engine sends it only at 5; else `failed`. The signaling value reaches only a dashboard of the same release: CP, runtime and dashboard ship as one image |
 | `inventory.snapshot` | top-level `connection` (`direct`, `auto`; absent: Use default); each `inventory_item` gains `connection`, the same | `"since": 5`, as `grants` has `"since": 2` [V `schema.json:149`] |
 | operation `connection.set` (browser→engine) | new: `{key, kind: "connection.set", target: {kind: machine|terminal|app, id}, args: {mode: "default"|"direct"|"auto"}}`; permit action `connection.set` | 5 |
 | `connection.create.response` | `transport` (`transport_eff`, the permit's `trn`) and `direct_by` (`resource`, `machine`, `account`, `owner`; present exactly when `transport` is `direct`); `relay` stays, absent under direct | optional: absent from an older CP means "as requested" |
 | `frame/offer` | `transport` admits `direct` | frame and CP deploy together; the frame's build check reloads a stale one |
 | `me.response` | `connection_default` (`auto`, `direct`) | |
-| `me.connection.request` (new) | `PUT /v1/me/connection {default}` → 204 | |
-| `machine.list.response` items | `connection` (`direct`, `auto`, absent) and `connection_lost` (bool, §10.4) | |
+| `me.connection.request` (new) | `PUT /v1/me/connection {default}` → 200 `me.connection.response {elsewhere}`: how many of the user's established connections in other sessions were minted with a `trn` other than `direct` and would now resolve direct (C4) | |
+| `machine.list.response` items | `connection` (`direct`, `auto`, absent), `connection_lost` (bool, §10.4) and `overrides` (the IDs of resources whose own setting is Auto while the machine's is Direct only, C7) | |
+| `connection.floor.clear.request` (new) | `POST /v1/machines/{machine_id}/connection/floor {resource?}` → 204; the owner's, live session, audited (§10.4) | |
 | problems | `direct_only` (409, new); `engine_outdated` (409, existing) on `POST /v1/connections` and the tab route | |
 
 `connection.create.request`, `tab.connection.create.request` and their signatures are unchanged
@@ -370,7 +418,10 @@ side is Auto). `owner`: anything on the owner's side, for a guest; a guest is no
 `VersionDirect = 5` [V `internal/protocol/wire/codec.go:57-77`]: `trn=direct`, the inventory
 members, `connection.set`, the reasons. Versions are cumulative, as 3 and 4 are. The engine adds 5
 to `supportedProto` [V `internal/engine/host/control.go:44-55`]; the CP adds it to `SharingProto`
-[V `engine.go:55-56`]. A CP with sharing off speaks 1 only today [V `engine.go:60-65`]; §17 Q6.
+[V `engine.go:55-56`]. A CP with sharing off speaks 1 only today [V `engine.go:60-65`]; it will
+negotiate up to 5 too (§17 D6): its sharing routes stay closed and it mints no `share.grant` or
+guest permit, so the engine admits only the owner. DO-20 exercises the version 2 to 4 inventory
+members (`grants`, `attached_by`) on a sharing-off CP at 5.
 
 ## 7. Inventory and the dashboard's view
 
@@ -395,7 +446,7 @@ to `supportedProto` [V `internal/engine/host/control.go:44-55`]; the CP adds it 
   which under direct is refused `direct_only`; a guest's harvested TURN credential (their shared
   pool's) does not get a pair through Lem's relay (§5.2 step 5).
 - **What a guest sees.** "Direct only" in the status, `direct_by: owner` as "Direct only: set by
-  {owner}." and, when it fails, §11.6's guest words with Try again only. A guest's Connection
+  {owner}." and, when it fails, C26's words with Try again only. A guest's Connection
   dialog has no Relay only button under direct only, as the owner's has none.
 - **Pools and limits.** A direct guest connection mints no TURN credential, so it spends nothing
   of the guest's shared pool (ADR-0015 §8.4) or quota. It still counts in the guest's two
@@ -403,7 +454,7 @@ to `supportedProto` [V `internal/engine/host/control.go:44-55`]; the CP adds it 
   before it connected is named in `replaces` as today [V `api.go:174-193`].
 - **Tightening.** The owner setting a shared resource to Direct only closes a guest's relayed
   connection (`transport`); the guest's page reconnects once, and the guest then sees either a
-  direct connection or §11.6's failure.
+  direct connection or C26's failure.
 
 ## 9. Own tabs
 
@@ -412,8 +463,8 @@ to `supportedProto` [V `internal/engine/host/control.go:44-55`]; the CP adds it 
   `direct_by` reach the shell through `tab/session.ts` [V `web/dashboard/src/tab/session.ts:283-293`]
   as through the dashboard's API.
 - The Connection dialog is the same component in the Workspace and the tab (ADR-0014 §7.1,
-  [V `web/dashboard/src/components/dialogs/ConnectionDetails.tsx:16-24`]); §11.5 applies to both.
-  Its "Connection setting" button opens the dashboard page that holds the setting (§11.5) in a new
+  [V `web/dashboard/src/components/dialogs/ConnectionDetails.tsx:16-24`]); §11.3 applies to both.
+  Its "Connection setting" button opens the dashboard page that holds the setting (C23) in a new
   tab from an own tab, since the tab is on the frames' domain; for a guest there is none.
 - The setting stays off the tab's bar and dialog, as ADR-0014 §7.1 decided.
 
@@ -423,10 +474,10 @@ to `supportedProto` [V `internal/engine/host/control.go:44-55`]; the CP adds it 
 
 - Machine and resource settings cannot exist on it (no `connection.set`, which the CP refuses
   `engine_outdated` on a session below 5, as `app.discover` [V `api.go:340-343`]). The machine
-  page shows the setting disabled with the update line (§11.3).
+  page shows the setting disabled with the update line (C10).
 - An account default of Direct only (or a guest's own) reaching it: **409 `engine_outdated`**, no
   permit. The user changes their default, or the machine is updated. This is the deliberate cost of
-  "never loosens itself" (§17 Q5 on deploy order).
+  "never loosens itself"; choosing the default names such machines first (C2, §17 D5).
 
 ### 10.2 Engine at 5, CP below
 
@@ -447,113 +498,124 @@ A corrupt `state.json` is renamed aside and a fresh state begins [V `state.go:16
 settings are gone, and it would report Use default. Under "never loosens itself" the CP does not
 follow: when a snapshot with a **new `state_id`** reports a looser machine or resource setting than
 the CP's stored one, the CP writes a `connection_floors` row for that scope and keeps resolving it
-as Direct only; `machine.list.response` says `connection_lost`, and the machine page asks the owner
-to set it again (§11.3). The owner's next `connection.set` on that scope, whatever value, clears
-the floor. The engine itself enforces only what it holds; the CP and the frame enforce the floor.
+as Direct only; `machine.list.response` says `connection_lost`, and the machine page says so (C12,
+C16). The engine itself enforces only what it holds; the CP and the frame enforce the floor.
+
+- **Only on sessions at 5.** A floor never applies to a session below 5: such an engine cannot
+  hold a setting, and the machine page already shows its outdated-engine state (C10). The row is
+  kept and applies again if the machine comes back at 5. This removes the lock-out the review
+  found (state lost **and** an older engine: Direct only resolved, `connection.set` refused, no way
+  back in through Lem).
+- **Cleared two ways.** The owner's next `connection.set` on the scope whose result is
+  `succeeded`, whatever its value; or the owner's **Use default** on the floored scope, which on a
+  floor is a CP action (`connection.floor.clear.request`) that needs no engine (offline, busy or
+  refusing) and is audited `connection.floor_cleared`. The engine already holds Use default after
+  its state was lost, so the action makes the CP's view match the engine's; it sets no new value.
+  The label is the setting's own: no third term.
+- **No other lock-out.** `connection.set` travels over the control session, not a WebRTC
+  connection, so a machine with no direct path can still be loosened; only the owner's own
+  engine's snapshots create a floor; a re-enrolled machine has a new `machine_id` and no floor.
 
 ## 11. Interface and copy
 
-Rules: controls are labelled and carry nothing else (no helper line under a control); the only
-secondary text is a consequence the user needs in order to decide, or the reason for a state. No
-hedging. "Direct only" is capitalised as a setting name, lower case inside a status phrase.
+**The rule.** Controls carry labels only. Text appears in two cases and no other:
 
-### 11.1 Vocabulary, one set for settings and the allowance
+1. **The reason for a state:** a failure, an outdated engine, a lost setting, an override ("Auto
+   (overrides {machine})").
+2. **The moment of choosing, when the choice has an effect now:** choosing Direct only on a
+   machine that has Auto overrides names them; choosing it as the account default while machines
+   run an engine below 5 names them; choosing it while panes are relayed says they reconnect. Said
+   once, in a confirmation or a toast at the choice, never left standing under a control.
+
+No section description, no heading that repeats the pressed button, no helper line under a
+control, no hedging. "Direct only" and "Auto" are capitalised as setting names; inside a status
+phrase "direct only" is lower case. The terms are the setting's values (**Use default**, **Direct
+only**, **Auto**) and the Connection dialog's existing per-connection buttons (**Relay only**,
+**Allow direct** [V `ConnectionDetails.tsx:111-122`]); "Allow relay" is not a term.
+
+### 11.1 The direct reason: one vocabulary for settings and the allowance
 
 `direct_by` (§6.3) and the allowance's `relay` note (`exhausted`, `unavailable`) are one input,
 the connection's **direct reason**; every surface reads it through one function (replacing
-`RELAY_NOTE`/`relayNote` [V `connection.ts:328-345`]):
+`RELAY_NOTE`/`relayNote` [V `connection.ts:328-345`]). `{owner}` is the share's owner name through
+`toastName` [V `web/dashboard/src/lib/sharing.ts:56`], as every owner name in a guest's view.
 
-| Reason | Words (`directWhy`) |
+| Reason | Words |
 |---|---|
 | `resource` | Direct only: set for this terminal. / Direct only: set for this app. |
 | `machine` | Direct only: set for {machine}. |
 | `account` | Direct only: your default. |
 | `owner` | Direct only: set by {owner}. |
-| `exhausted` (own pool) | Direct only: relay allowance for your machines used up. *(unchanged)* |
-| `exhausted` (shared pool) | Direct only: relay allowance for what is shared with you used up. *(unchanged)* |
+| `exhausted`, own pool | Direct only: relay allowance for your machines used up. *(unchanged)* |
+| `exhausted`, shared pool | Direct only: relay allowance for what is shared with you used up. *(unchanged)* |
 | `unavailable` | Direct only: the relay is unavailable right now. *(unchanged)* |
 
-`{owner}` is the share's owner name through `toastName` [V `web/dashboard/src/lib/sharing.ts:56`],
-as every other owner name in a guest's view.
+### 11.2 Where each setting lives
 
-### 11.2 Settings page: the account default
+- **Account default:** the Settings page, a row labelled **Default connection** before **Relay
+  usage** [V `web/dashboard/src/components/pages/SettingsPage.tsx:198-205`], with the button group
+  **Auto**, **Direct only** (`aria-pressed`, the program copy setting's shape
+  [V `ProgramCopySetting.tsx:63-77`]). No description, no heading echoing the value.
+- **Machine:** the machine page, a row labelled **Connections** beside program copy
+  [V `web/dashboard/src/components/MachineView.tsx:360`], owner only: **Use default**, **Direct
+  only**, **Auto**; a change is a `connection.set` operation through `operate.ts`, the pressed
+  button spinning until its result.
+- **Terminal or app:** the resource dialog [V `web/dashboard/src/components/dialogs/ResourceDialog.tsx:16-25`],
+  owner only, a row labelled **Connections** with the same three buttons.
+- Guests have none. The Connection dialog has none (ADR-0014 §7.1); it links to them (C23).
 
-A section **Connections**, before **Relay usage** [V `web/dashboard/src/components/pages/SettingsPage.tsx:198-205`]:
+### 11.3 The copy table
 
-- Section description (consequence, one line): "Direct only keeps connections off Lem's relay.
-  Some networks can't connect directly."
-- Heading: "Default connection: Auto" / "Default connection: Direct only".
-- Button group (`aria-label` "Default connection", `aria-pressed`, the program copy setting's
-  shape [V `ProgramCopySetting.tsx:63-77`]): **Auto**, **Direct only**.
-- A failed save: the page's existing error alert, "Couldn't save the default connection.".
-- After a change, this page's open panes whose path is `relay` and now resolve direct reconnect;
-  other browsers apply it at their next connection (§17 Q4).
+Every string the feature adds or changes. `{v}` is `v0.1.11`; `{update}` is
+`engineUpdateSentence` [V `engine-features.ts:102-115`].
 
-### 11.3 Machine page
+| # | Surface | When | Text | Controls |
+|---|---|---|---|---|
+| C1 | Settings | always | label "Default connection" | **Auto**, **Direct only** |
+| C2 | Settings | choosing **Direct only** while the user's machines include engines below 5 | confirmation titled "Direct only", body "{machine} and {machine} need Lem Engine {v} or later and won't connect until updated." | **Direct only**, **Cancel** |
+| C3 | Settings | the choice is made and panes in this browser were relayed and now resolve direct | toast "{n} open panes reconnect directly." | |
+| C4 | Settings | the choice is made and `elsewhere` (§6.2) is above 0 | toast "Connections open in other browsers keep their route until they reconnect." | |
+| C5 | Settings | the save failed | the page's error alert "Couldn't save the default connection." | |
+| C6 | Machine page | always (owner, engine at 5) | label "Connections" | **Use default**, **Direct only**, **Auto** |
+| C7 | Machine page | the machine is Direct only and resources override it | "Auto: {resource}, {resource}", each name a link to its resource dialog | |
+| C8 | Machine page | choosing **Direct only** while resources are set to Auto | confirmation titled "Direct only for {machine}", body "{resource} and {resource} stay on Auto." | **Direct only**, **Cancel** |
+| C9 | Machine page | choosing **Direct only** while panes in this browser to the machine are relayed | C8's body adds "{n} open panes reconnect directly."; without C8, a toast with that sentence | |
+| C10 | Machine page | engine below 5 | "Needs Lem Engine {v} or later. {update}" | the three buttons, disabled |
+| C11 | Machine page | machine offline | `title` "{machine} is offline" on the disabled buttons (the resource dialog's rule for Stop and Delete) | disabled |
+| C12 | Machine page | a floor (§10.4) | amber alert "{machine} lost its Direct only setting. Its connections stay direct only." | the three buttons; **Use default** clears the floor |
+| C13 | Machine page | the operation failed | the operation's error, as Stop and Delete show it | |
+| C14 | Resource dialog | always (owner, engine at 5) | label "Connections" | **Use default**, **Direct only**, **Auto** |
+| C15 | Resource dialog | Auto here while the machine is Direct only | "Auto (overrides {machine})" | |
+| C16 | Resource dialog | a floor on this resource | "Lost its Direct only setting. Its connections stay direct only." | as C12 |
+| C17 | Resource dialog | choosing **Direct only** while panes in this browser are relayed | toast "{n} open panes reconnect directly." | |
+| C18 | Connection dialog | State, direct only in force | "Connected · direct only" / "Connecting…" / "No direct path" | |
+| C19 | Connection dialog | Path | "Direct only"; not connected: "Direct only; not connected" | |
+| C20 | Connection dialog | Detail | the direct reason (§11.1) | |
+| C21 | Connection dialog | body | today's sentence, unchanged [V `ConnectionDetails.tsx:104-107`]; nothing added | |
+| C22 | Connection dialog | direct only in force, any reason | | **Relay only** and **Allow direct** hidden; **Reconnect (n)** as today |
+| C23 | Connection dialog | owner, reason `resource`, `machine` or `account` | | **Connection setting**: closes the dialog, opens the resource dialog, the machine page or Settings (from an own tab, in a new dashboard tab) |
+| C24 | Pane, own tab | direct, 15 s and not established | title "Connecting…", body "No direct path yet." | |
+| C25 | Pane, own tab | direct, failed before established | title "No direct path to {machine}", body the direct reason | **Try again**; owner, setting reasons: **Connection setting** |
+| C26 | Pane, own tab, guest | the same | title "No direct path to {owner}'s {terminal|app}", body "Direct only: set by {owner}." or "Direct only: your default." | **Try again** |
+| C27 | Pane, own tab | `engine_outdated`, owner | title "Couldn't connect", body "Direct only needs Lem Engine {v} or later on {machine}. {update}" | **Try again**, **Connection setting** (Settings) |
+| C28 | Pane, own tab | `engine_outdated`, guest | title "Couldn't connect", body "{owner} needs to update Lem Engine for Direct only." | **Connection setting** (Settings) |
+| C29 | Pane, own tab | `direct_only` (Relay only asked) | title "Relay only is off", body the direct reason | **Connect directly** (reconnect with `auto`) |
+| C30 | Pane, own tab | §5.4's check refused the attempt | title "Couldn't connect", body "Direct only was not applied." | **Try again** |
+| C31 | Pane, own tab | closed `transport` (a tightening) | title "Connecting…", body "Direct only is now on; reconnecting." | |
+| C32 | Status bar, pane chip | open, direct | "Connected directly (direct only)"; `pathWord` "direct only" | |
+| C33 | Status bar | open, allowance reason | as today: the allowance reason after the words | |
 
-A section beside **Program copy** [V `web/dashboard/src/components/MachineView.tsx:360`], owner only:
+The status bar does not repeat a setting reason while open (the Connection dialog has it)
+[V `web/dashboard/src/components/workspace/StatusBar.tsx:27-44`, `conn.ts:125-197`].
 
-- Heading: "Connections: Use default (Auto)" / "Connections: Use default (Direct only)" /
-  "Connections: Direct only" / "Connections: Auto".
-- Buttons: **Use default**, **Direct only**, **Auto**. A change is a `connection.set` operation
-  through `operate.ts`, the pressed button spinning until its result; a refusal shows the
-  operation's error as Stop and Delete do.
-- Machine offline: the buttons are disabled with `title` "{machine} is offline" (the resource
-  dialog's existing rule for Stop and Delete).
-- Engine below 5: the buttons are disabled; one line: "Needs Lem Engine {v} or later.
-  {engineUpdateSentence}" [V `engine-features.ts:102-115`].
-- Floor after state loss (§10.4): an amber alert "{machine} lost its Direct only setting.
-  Connections to it stay direct only until you set it again." above the same buttons.
+### 11.4 User guide
 
-### 11.4 Terminal or app: the resource dialog
-
-`ResourceDialog` [V `web/dashboard/src/components/dialogs/ResourceDialog.tsx:16-25`], owner only,
-a row **Connections**:
-
-- Value: "Direct only", "Auto", "Use default (Direct only)" or "Use default (Auto)"; for an Auto
-  that overrides the machine's Direct only: "Auto (overrides {machine})".
-- Buttons: **Use default**, **Direct only**, **Auto**, with §11.3's offline, outdated-engine and
-  spinner rules.
-
-### 11.5 The Connection dialog (Workspace and own tab)
-
-Under direct only, for any reason [V `ConnectionDetails.tsx:56-123`]:
-
-| Row or control | Shows |
-|---|---|
-| State | "Connected · direct only", "Connecting…", "No direct path" (§11.6) |
-| Path | "Direct only"; not connected: "Direct only; not connected" |
-| Detail | the direct reason (§11.1) |
-| Body text | "Direct only keeps this connection off Lem's relay. Lem's STUN server sees both public IP addresses, and each end sees the other's. The connection is end-to-end encrypted either way." (replaces today's route sentence) |
-| **Relay only** / **Allow direct** | **hidden** (a relay-only request would be refused; this unifies the allowance case, where today it shows and is refused `relay_exhausted`) |
-| **Reconnect (n)** | as today |
-| **Connection setting** | owner only, for `resource`, `machine`, `account`: closes the dialog and opens the resource dialog, the machine page or the Settings page; absent for a guest and for the allowance reasons |
-
-### 11.6 Pane and own tab states
-
-| State | Title | Body | Buttons |
-|---|---|---|---|
-| Connecting, 15 s and not established | Connecting… | No direct path yet. | |
-| Failed before established (handshake deadline, ICE failed, pair refused) | No direct path to {machine} | the direct reason (§11.1) | **Try again**; owner, setting reasons: **Connection setting** |
-| Guest, same | No direct path to {owner}'s {terminal|app} | Direct only: set by {owner}. | **Try again** |
-| `engine_outdated`, owner | Couldn't connect | Direct only needs Lem Engine {v} or later on {machine}. {engineUpdateSentence} | **Try again**, **Connection setting** (Settings) |
-| `engine_outdated`, guest | Couldn't connect | Direct only needs a newer Lem Engine on {owner}'s machine. | **Connection setting** (Settings) |
-| `direct_only` (relay only asked) | Relay only is off | the direct reason | **Connect directly** (reconnect with `auto`) |
-| Closed `transport` (tightened) | Connecting… | Direct only is now on; reconnecting. | |
-
-Status bar and pane chip [V `web/dashboard/src/components/workspace/StatusBar.tsx:27-44`,
-`conn.ts:125-197`]: `pathWord` is "direct only" whenever a direct reason exists; `connWords` reads
-"Connected directly (direct only)", mirroring "Connected through the relay (relay only)"; while
-open, the status bar does not repeat a setting reason (the dialog has it) and keeps the allowance
-reason as today.
-
-### 11.7 Docs
-
-The user guide's connection page gets three plain facts: some networks cannot connect directly
-(both ends behind symmetric NAT, UDP blocked); Lem's STUN server sees both public IP addresses and
-each end sees the other's, so Relay only, not Direct only, is the way to hide addresses from the
-other end; the connection is end-to-end encrypted (DTLS) either way, and the relay sees only
-encrypted bytes and their metadata.
+What is not a state's reason goes to the user guide, not the dashboard (build plan, PR 7): some
+networks cannot connect directly (both ends behind symmetric NAT, UDP blocked); Lem's STUN server
+sees both public IP addresses and each end sees the other's, so **Relay only**, not Direct only, is
+the way to hide addresses from the other end; the connection is end-to-end encrypted (DTLS) either
+way, and the relay sees only encrypted bytes and their metadata; the account default is applied by
+the control plane, machine and resource settings by the machine itself.
 
 ## 12. Audit
 
@@ -562,6 +624,7 @@ encrypted bytes and their metadata.
 | `user.connection_default` (new) | the user | `auto` or `direct` |
 | `connection.setting` (new, on `connection.set` succeeded) | the owner | `<machine|terminal|app>=<default|direct|auto>`, with the machine and resource columns |
 | `connection.setting_lost` (new, §10.4) | none | `machine` or the resource ID |
+| `connection.floor_cleared` (new, §10.4) | the owner | `machine` or the resource ID |
 | `permit.rejected_by_host` (existing) | | the new reason `transport` |
 
 ## 13. Threats
@@ -570,13 +633,15 @@ encrypted bytes and their metadata.
 
 | Adversary or fault | Control | Residual | Tests |
 |---|---|---|---|
-| The relay's operator, host provider or logs (encrypted bytes, IPs, timing, volume) | No TURN credential minted; no relay candidate gathered, sent or accepted, at three points | None for Lem's relay | DO-1..DO-6 |
-| CP bug or stale view minting `auto`/`relay`, or TURN credentials, for a direct scope | Engine's floor (§5.2), regardless of the permit; frame's filters (§5.3) | — | DO-3, DO-4, DO-7 |
-| Guest trying to loosen (request, permit replay, own TURN credentials from either pool) | Meet only tightens; `direct_only` refusal; relay-end and relay-address pair checks | A relay not run by Lem (§13.2) | DO-5, DO-12 |
+| The relay's operator, host provider or logs (encrypted bytes, IPs, timing, volume) | No TURN credential minted; no relay candidate gathered, sent or accepted; a relayed pair closed at selection, before DTLS | ICE connectivity checks a hostile browser sends through the relay before the pair is refused (no DTLS, no data) | DO-1..DO-6 |
+| CP bug or stale view minting `auto`/`relay`, or TURN credentials, for a **machine or resource** scope | Engine's floor (§5.2), regardless of the permit; frame's filters (§5.3) | — | DO-3, DO-4, DO-7 |
+| CP bug minting `auto` for a user whose **account default** (or a guest's own default) is Direct only | Enforced by the CP alone; the dashboard's second check (§5.4) refuses the offer. The engine does not know the account default, and the frame keys off the CP's answer | Both checks are code the CP serves: no defence against a compromised CP | DO-2, DO-18 |
+| Guest trying to loosen (request, permit replay, own TURN credentials from either pool) | Meet only tightens; `direct_only` refusal; relay-end and relay-address pair checks with the CP's `relay_addrs` | A relay not run by Lem (§13.2) | DO-5, DO-12 |
+| Guest poisoning the relay-address check (fake `typ relay` candidates naming another's address) | The set is per connection (§5.2 step 3) | Only the guest's own connection is affected | DO-5 |
 | Downgrade by version skew | CP refuses `engine_outdated`; engines below 5 refuse `trn=direct`; engine at 5 enforces under an old CP | — | DO-8, DO-9 |
 | Downgrade by engine rollback | Schema 4; degraded engine serves no stream; rollback floor | — | DO-10 |
-| Loosening by state loss | CP floor (§10.4) | The engine alone (no CP view) forgets | DO-11 |
-| Hostile script in the frame's origin altering the RTCPeerConnection | Engine enforcement | — | DO-4 |
+| Loosening by state loss | CP floor (§10.4), sessions at 5 | The engine alone (no CP view) forgets; an engine below 5 after state loss is not floored (it shows outdated) | DO-11 |
+| Hostile script in the frame's origin altering the RTCPeerConnection | Engine enforcement (machine and resource scopes) | Account default: as the third row | DO-4 |
 
 ### 13.2 What it does not protect
 
@@ -591,10 +656,20 @@ encrypted bytes and their metadata.
   (journaled by the engine, reported in inventory, audited), and it can already give the browser
   a fake host key (ADR-0002 §12 [V `docs/adr/0002-identity-enrollment-and-connection-permits.md:841-845`]).
   Direct only defends against CP **bugs**, as owner-only admission does; owner-signed operations
-  (ADR-0002 §14) are the seam that would close this. §17 Q2.
+  (ADR-0002 §14) are the seam that would close this (§17 D2). Until then a compromised CP
+  loosens it silently but for the engine's operation journal and the CP's audit.
 - **A relay Lem does not run.** A browser user's own TURN server appears to the engine as a
   peer-reflexive address it cannot tell from a NAT. The setting keeps traffic off **Lem's** relay;
   the user's own relay is their own path.
+- **A pair change after open.** If the engine's own ICE side re-selects a pair after the
+  connection is open, packets flow on the new pair until the hook closes the connection: bounded
+  by the callback, and reachable only through the engine's own re-selection (the engine is the
+  offerer and ICE-controlling, and Lem makes no ICE restart).
+- **A program change behind an app.** The setting belongs to the app entry the owner created (its
+  port), as its name does; a different program serving that port keeps the entry's setting. App
+  and terminal IDs are random and never reused, and `app.delete` removes the setting with the row.
+  An inherited Auto is the owner's statement about that entry; it is not reset on a program change
+  (the engine pins programs only for shared apps, ADR-0013 §5.2).
 - **On-path observers** see addresses either way; DTLS keeps content from all of them.
 
 ## 14. Tests
@@ -615,19 +690,22 @@ control. Security assertions start with `SECURE:` (Go) or `[secure]` (Playwright
 | ID | Where | What |
 |---|---|---|
 | DO-2 | `internal/cp/live` | precedence table §3.3 row by row, owner and guest; `direct_by` values |
-| DO-5 | `internal/engine/host` | `TestSecureDirectOnlyRemoteRelayIgnored`: remote `typ relay` candidates not added; a prflx remote at a `stun:` host's address closes the pair |
-| DO-6 | `internal/engine/host` | `TestDirectPairCheckBothEnds` (unit, upstream's `isRelay`), and the pair-change hook re-checks after establishment |
-| DO-7 | `internal/engine/host`, `internal/engine/resources` | tightening closes a relayed live connection (owner's and guest's) with `transport`; loosening closes nothing; `SECURE:` a guest's operation permit for `connection.set` is refused |
+| DO-5 | `internal/engine/host` | `TestSecureDirectOnlyRemoteRelayIgnored`: remote `typ relay` candidates not added; a prflx remote at a `relay_addrs` address (IPv4 and IPv6) or at a dropped candidate's address closes the pair; a dropped candidate's address in one connection does not affect another; `direct` without `relay_addrs` beside a `stun:` URL is refused |
+| DO-6 | `internal/engine/host` | `TestDirectPairCheckBothEnds` (unit, upstream's `isRelay`); `SECURE:` a relayed pair is closed at selection and the engine's DTLS transport never answers on it; the hook re-checks after establishment |
+| DO-7 | `internal/engine/host`, `internal/engine/resources` | tightening closes a relayed live connection (owner's and guest's) with `transport`; loosening closes nothing; `SECURE:` a guest's operation permit for `connection.set` is refused; `SECURE:` a terminal-scoped `connection.set` permit used on the machine target is refused (`inScope`) |
 | DO-8 | `internal/cp/live` | `SECURE:` account default direct, engine session at 4 → `engine_outdated`, no permit, no credential |
 | DO-9 | `internal/protocol` | vectors §6.1; `SECURE:` a request hint of `direct` never loosens a `relay` permit and a `relay` hint never loosens a `direct` one (both refused) |
 | DO-10 | `internal/engine/resources/state` | schema 4 written only with a setting; a schema-3 reader degrades |
-| DO-11 | `internal/cp/live` | a snapshot with a new `state_id` and a looser setting → floor kept, `connection_lost`, cleared by `connection.set` |
-| DO-12 | `e2e/probe` | `TestDirectOnlyHarvestedCredential`: the probe takes a direct permit for machine b, then connects through coturn with a credential minted for another of its connections, withholding the relay candidate → `SECURE:` never established, engine reason `transport` |
+| DO-11 | `internal/cp/live` | a snapshot with a new `state_id` and a looser setting → floor kept, `connection_lost`; cleared by a `succeeded` `connection.set` and by the owner's CP action (audited); a session below 5 is not floored, and the row applies again at 5 |
+| DO-12 | `e2e/probe` | `TestDirectOnlyHarvestedCredential`: the probe takes a direct permit for machine b, then connects through coturn with a credential minted for another of its connections, withholding the relay candidate → `SECURE:` never established, engine reason `transport`, closed before DTLS. Runs on the topology's address family (IPv4); DO-5 covers IPv6 and DO-19 a STUN host other than the TURN host |
 | DO-13 | `e2e/probe` | `TestDirectOnlyBehindNAT`: machine c (behind `nat`, which carries nothing between `lan` and the browsers or the probe [V `e2e/README.md:153-154`]) set Direct only → `SECURE:` no connection, zero coturn allocations for the user's handles; machine b → direct |
 | DO-14 | `e2e/probe` | guest S-20 / SA-13 / OT-23: the owner's resource Direct only and the guest's own default Direct only, through the dashboard route and the tab route |
 | DO-15 | `e2e/tests/specs/direct.spec.ts` (all three browser lanes) | owner sets c Direct only on the machine page; a terminal on c shows "No direct path to c" with "Direct only: set for c." after the handshake deadline, **no relay attempt after 15 s** (`[secure]`: no `POST /v1/connections` with `transport: relay`, no allocation); machine b shows "Connected · direct only"; the Connection dialog has no Relay only |
 | DO-16 | `e2e` `allowance` lane | a direct connection works while the user's allowance is used up and while the meter fails closed (no meter read) |
-| DO-17 | `web/dashboard` vitest | copy table §11 exactly; buttons hidden; no auto-reconnect before establishment; one reconnect on `transport` |
+| DO-17 | `web/dashboard` vitest | copy table §11.3 exactly, and nothing else on those surfaces; buttons hidden; no auto-reconnect before establishment; one reconnect on `transport`; C2, C4, C8 shown only when their condition holds |
+| DO-18 | `web/dashboard` vitest | `[secure]` the user's default is `direct` and the CP answers `transport: auto`, or a permit whose `trn` is `auto`, or a TURN entry → no offer is posted to the frame (C30); the same for a guest's own default and in the own-tab shell |
+| DO-19 | `internal/cp/config` | the start-up check (§4.3): TURN with empty `relay_addrs`, and a `stun:`/`turn:` host resolving to an address not listed (A and AAAA), each refuse to start |
+| DO-20 | `internal/cp/live` | a sharing-off CP negotiates 5; a snapshot carrying `grants` and `attached_by` is taken without admitting any guest: reconciliation revokes every grant, no guest permit is minted, sharing routes stay `not_found` [A: reconciliation runs with sharing off; PR 3 confirms it or adds it] |
 
 ### 14.3 Mutation entries
 
@@ -643,6 +721,7 @@ by DO-4's `[secure]` spec:
 
 - `direct-no-fallback`: arm the 15 s fallback under direct.
 - `direct-no-relay-button`: show Relay only under direct.
+- `direct-default-check`: remove §5.4's check (guarded by DO-18).
 
 Go controls are proven by the plant in each test (§14.1), as `TestSelectedPairMustBeRelayedWhenRequired`
 does with its hook [V `internal/engine/host/review_test.go:245-256`]: the engine harness gains a
@@ -682,18 +761,19 @@ PRs get an independent security review (§14.4).
 | # | PR | Scope | Files (main) | Tests | Release |
 |---|---|---|---|---|---|
 | 1 | **Wire and protocol** | `TransportDirect`, `Meet`, `ReasonTransport`; `ConnectionClaims.Validate` admits `direct`; `ConnBinding` enum; `VerifierConfig.Transport` (unused until PR 2: nil means no floor); schema §6.2 with `"since": 5`; `VersionDirect` defined but **not offered** by either side; codegen, `messages.md`, `lem-wire.js`/`.d.ts`, wire and permit vectors | `internal/protocol/{permit,verifier,authz}.go`, `internal/protocol/wire/{schema.json,codec.go,messages.go,gen/main.go}`, `internal/protocol/vectorgen/main.go`, `protocol/`, `docs/protocol/messages.md`, `internal/control/web/lem-wire*.{js,d.ts}` | DO-9; vectors; wire round trips | none |
-| 2 | **Engine** | state schema 4 (§4.1); `connection.set` (rename's single write, `share.grant`'s target rule); inventory members; the verifier floor; `conn.go` §5.2 steps 2-6; hello offers 5 | `internal/engine/resources/{state/state.go,state/store.go,ops.go,inventory.go,resource/resource.go,manager.go}`, `internal/engine/host/{conn.go,facade.go,control.go,engine.go}` | DO-3, DO-5, DO-6, DO-7, DO-10; `scripts/go-test.sh` | **engine release** (the first after v0.1.10; written v0.1.11 below) |
-| 3 | **Control plane** | migration 19; `SharingProto` adds 5; `resolveTransport`; `connect`/`createGuestConnection` §5.1; `opActions` and machine target for `connection.set`; tighten-on-result; `PUT /v1/me/connection`, `me.response`; machine list `connection`, `connection_lost`; floors (§10.4); audit §12 | `internal/cp/store/{migrations.go,store.go,reader.go}`, `internal/cp/live/{api.go,sharesapi.go,browser.go,inventory.go,engine.go}`, `internal/cp/signing/issue.go`, `internal/cp/auth/` (me), `internal/cp/audit/audit.go` | DO-1, DO-2, DO-8, DO-11 | CP deploy (schema 18 → 19, forward only: backup first) |
+| 2 | **Engine** | state schema 4 (§4.1); `connection.set` (rename's single write, `share.grant`'s target rule, `inScope` binding the target); inventory members; the verifier floor; `conn.go` §5.2 steps 2-6 (pair check at selection, per-connection relay-address set, `relay_addrs`); hello offers 5 | `internal/engine/resources/{state/state.go,state/store.go,ops.go,inventory.go,resource/resource.go,manager.go}`, `internal/engine/host/{conn.go,facade.go,control.go,engine.go}` | DO-3, DO-5, DO-6, DO-7, DO-10; `scripts/go-test.sh` | **engine release** (the first after v0.1.10; written v0.1.11 below) |
+| 3 | **Control plane** | migration 19; 5 negotiated with sharing on or off (§6.4); `resolveTransport`; `connect`/`createGuestConnection` §5.1; `relay_addrs` config, its start-up check, and `connection.request`; `opActions` and machine target for `connection.set`; tighten on `succeeded`; `PUT /v1/me/connection` with `elsewhere`, `me.response`; machine list `connection`, `connection_lost`, `overrides`; floors and their clear action (§10.4); audit §12; the deploy bundle renders `relay_addrs` | `internal/cp/store/{migrations.go,store.go,reader.go}`, `internal/cp/live/{api.go,sharesapi.go,browser.go,inventory.go,engine.go}`, `internal/cp/config/config.go`, `internal/cp/turn/turn.go`, `internal/cp/signing/issue.go`, `internal/cp/auth/` (me), `internal/cp/audit/audit.go`, `deploy/control/control.json.template` and its render step | DO-1, DO-2, DO-8, DO-11, DO-19, DO-20 | CP deploy (schema 18 → 19, forward only: backup first) |
 | 4 | **Browser frame** | `lem-frame.js` §5.3; fake CP and fake host gain a TURN-under-direct and a relayed-candidate mode | `internal/control/web/lem-frame.js`, `web/tests-runtime/{fakecp,fakehost}`, `web/tests-runtime/tests/specs/direct.spec.ts`, `web/tests-runtime/fakecp/mutations.json` | DO-4 and its four mutations; `scripts/runtime-e2e.sh`, `scripts/runtime-mutations.sh` | with the CP |
-| 5 | **Dashboard** | `connection.ts` §5.4; one direct-reason function replacing `RELAY_NOTE`; Settings section; machine page section; `ResourceDialog` row; Connection dialog; pane, own tab and status words; `ENGINE_FEATURES.directOnly = 'v0.1.11'`; tab shell reads the response members | `web/dashboard/src/runtime/connection.ts`, `src/components/{dialogs/ConnectionDetails.tsx,dialogs/ResourceDialog.tsx,workspace/conn.ts,workspace/Panes.tsx,workspace/StatusBar.tsx,own-tab/OwnTab.tsx,pages/SettingsPage.tsx,MachineView.tsx,shell/Sidebar.tsx,RelayUsage.tsx}`, a new `ConnectionSetting.tsx`, `src/lib/engine-features.ts`, `src/api/{client,types}.ts`, `src/tab/session.ts`, `web/dashboard/mutations.json` | DO-17; dashboard checks; `scripts/dashboard-mutations.sh` | with the CP |
-| 6 | **End to end** | probe and Playwright specs; a direct-only scenario per browser lane; allowance lane | `e2e/probe/probe_direct_test.go`, `e2e/tests/specs/direct.spec.ts`, `e2e/tests/lib/lem.ts`, `e2e/README.md` | DO-12 to DO-16 | none |
+| 5 | **Dashboard** | `connection.ts` §5.4 (the default's check) and §5.5; one direct-reason function replacing `RELAY_NOTE`; the three setting rows with their confirmations and toasts (C1-C17); Connection dialog; pane, own tab and status words; `ENGINE_FEATURES.directOnly = 'v0.1.11'`; the tab shell reads the response members and runs the same check | `web/dashboard/src/runtime/connection.ts`, `src/components/{dialogs/ConnectionDetails.tsx,dialogs/ResourceDialog.tsx,workspace/conn.ts,workspace/Panes.tsx,workspace/StatusBar.tsx,own-tab/OwnTab.tsx,pages/SettingsPage.tsx,MachineView.tsx,shell/Sidebar.tsx,RelayUsage.tsx}`, a new `ConnectionSetting.tsx`, `src/lib/engine-features.ts`, `src/api/{client,types}.ts`, `src/tab/session.ts`, `web/dashboard/mutations.json` | DO-17, DO-18; dashboard checks; `scripts/dashboard-mutations.sh` | with the CP |
+| 6 | **End to end** | probe and Playwright specs; a direct-only scenario per browser lane; allowance lane; the e2e control configs gain `relay_addrs` | `e2e/probe/probe_direct_test.go`, `e2e/tests/specs/direct.spec.ts`, `e2e/tests/lib/lem.ts`, `e2e/config/control*.json`, `e2e/README.md` | DO-12 to DO-16 | none |
+| 7 | **User guide** | the guide's first page, `docs/guide/connections.md`: §11.4's facts, the three settings and where they live, what each failure means; linked from the README | `docs/guide/connections.md`, `README.md` | `scripts/check-terms.sh` | with the CP deploy |
 
 **Order and the minimum engine version.** PR 1 and PR 2 merge first and the engine is released
 (v0.1.11, signed by the owner). An engine at 5 under today's CP behaves as before (it holds no
 setting; §10.2). Then PRs 3, 4 and 5 merge and deploy together (CP, runtime and dashboard ship as
 one image); PR 6's specs land with PR 3 if the reviewer prefers each PR to carry its e2e, since the
 harness builds the engine from the same checkout. Deploying the CP **before** the engine release
-would let a user set an account default that every machine answers with `engine_outdated` (§17 Q5).
+would let a user set an account default that every machine answers with `engine_outdated` (§17 D5).
 The feature needs **Lem Engine v0.1.11 or later** on a machine for machine and resource settings,
 and for any direct connection to it.
 
@@ -705,29 +785,27 @@ are Lem's. If a build step finds it must change any mapped path (`connection.js`
 likely one, if the frame's SWSP layer had to learn the close reason), that change gets its
 `docs/fork/UPSTREAM.md` entry in the same commit.
 
-## 17. Questions for the owner
+## 17. Decided (owner, 2026-12-09)
 
-1. **Resource "Auto" overrides a machine's "Direct only".** That is "most specific wins" as
-   approved; the UI marks it "Auto (overrides {machine})". *Recommendation: keep.* The per-app
-   exception is the reason a resource scope exists.
-2. **A local lock against a compromised CP.** A `lem connection lock` on the machine would make
-   Direct only unchangeable by any remote operation. *Recommendation: not now.* A compromised CP
-   can already intercept the connection (ADR-0002 §12); owner-signed operations (ADR-0002 §14)
-   are the general fix.
-3. **Re-authentication before loosening** (Direct only → Auto or Use default). *Recommendation:
-   no.* ADR-0007 asks for it only to approve or replace a machine; the change is the owner's own,
-   journaled on the engine and audited.
-4. **An account default change and connections already open.** *Recommendation:* new connections
-   follow it; this browser's relayed panes reconnect at once; other browsers apply it at their
-   next connection. Machine and resource changes close relayed connections everywhere, since the
-   engine knows the pair.
-5. **Deploy order.** *Recommendation:* release the engine (v0.1.11) before the CP and dashboard
-   that offer the setting, so nobody can choose an account default their machines cannot honour.
-6. **Self-hosted control planes with sharing off** speak control version 1 only
-   [V `engine.go:60-65`], and version 5 includes sharing's. *Recommendation:* such a CP negotiates
-   up to 5 as well; its sharing routes stay closed and it never mints `share.grant` or a guest
-   permit, so the engine still admits only the owner. The alternative is no Direct only on those
-   deployments.
+The six questions of revision 1 are settled. The build is slated for after v0.1.10; its engine
+release is v0.1.11.
+
+- **D1. A resource's Auto overrides its machine's Direct only: kept**, on the review's condition:
+  the machine page lists the overrides (C7) and choosing Direct only on the machine names them at
+  that moment (C8).
+- **D2. No local lock now.** A compromised CP can already intercept the connection (ADR-0002 §12);
+  owner-signed operations (ADR-0002 §14) are the general fix. §13.2 states what a compromised CP
+  can do meanwhile.
+- **D3. No re-authentication before loosening.** ADR-0007 asks for it only to approve or replace
+  a machine; the change is the owner's, journaled by the engine and audited by the CP.
+- **D4. An account default change applies to new connections.** This browser's relayed panes
+  reconnect at once (C3); other browsers' relayed connections stay relayed until they next
+  connect, said at the choice only when there are any (C4). Machine and resource changes close
+  relayed connections everywhere, since the engine knows the pair.
+- **D5. The engine is released first** (v0.1.11), then the CP and dashboard that offer the
+  setting. Choosing the Direct only default names the user's machines still below 5 (C2).
+- **D6. Sharing-off control planes negotiate 5**, with DO-20 testing the version 2 to 4 paths
+  there.
 
 ## 18. Changes to earlier decisions (on acceptance)
 
@@ -738,3 +816,21 @@ likely one, if the frame's SWSP layer had to learn the close reason), that chang
 - ADR-0010 §6.4 "Transport", ADR-0013 §8 "Direct only", ADR-0014 §10 "Direct only": made precise
   by §3 and §8 here; S-20, SA-13 and OT-23 are DO-14.
 - ADR-0015 §7.7: a direct-only pane holds no relay allocation.
+
+## Appendix A. Response to the review (`adr-0016-direct-only-review.md`)
+
+| Finding | Disposition |
+|---|---|
+| S2-1 the account default has one enforcement point | Accepted. §2 item 4, §5.1 step 1 and §13.1 say so plainly; the dashboard's second check added (§5.4, C30, DO-18, mutation `direct-default-check`) |
+| S2-2 the relay-address check depended on deployment accidents | Accepted. `relay_addrs` (both families) from CP configuration, sent in `connection.request` (§4.3, §5.2 step 5, §6.2); start-up check (DO-19); A and AAAA of every ICE URL host; per-connection dropped-candidate set; the production evidence corrected |
+| S2-3 the state-loss floor could lock an owner out | Accepted. No floor on a session below 5; the owner's audited CP action clears it without the engine (§10.4, C12, C16, DO-11). Its label is the setting's own **Use default**; "Allow relay" is not introduced |
+| S2-4 Auto overrides not shown on the machine page | Accepted. C7 lists them; C8 names them when Direct only is chosen; `overrides` in the machine list |
+| S2-5 §11 broke the copy rules | Accepted. §11 rewritten to the rule (labels only; text for a state's reason or a choice's effect now); Settings description, echo headings and the Connection dialog's STUN/IP paragraph removed; those facts moved to the user guide (§11.4, PR 7); full copy table C1-C33 |
+| S3-1 DTLS before the pair check | Accepted. Check at selection, before DTLS; prflx acceptance wait under direct (§5.2 step 4, DO-6) |
+| S3-2 data after a later pair change | Accepted. Stated in §13.2 |
+| S3-3 dropped-address list scope | Accepted. Per connection (§5.2 step 3, §13.1) |
+| S3-4 resource identity reuse | Documented (§13.2): the setting belongs to the app entry; IDs are never reused |
+| S3-5 what a guest learns | Accepted. C28 shortened to "{owner} needs to update Lem Engine for Direct only."; `direct_by: owner` kept, as the point of the copy |
+| S3-6 tighten only on `succeeded` | Accepted (§5.1) |
+| S3-7 `transport` to an old dashboard | Noted in §6.2 |
+| Tests to add | DO-5, DO-6, DO-7, DO-11, DO-12 sharpened; DO-18, DO-19, DO-20 added |
