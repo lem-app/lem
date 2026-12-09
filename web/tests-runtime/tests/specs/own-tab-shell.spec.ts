@@ -207,6 +207,7 @@ test('TS-01: an owner opens an app in its own tab: one way in, the bar, the fram
   await live(p);
   expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, `${SECURE} the tab's address is not /`).toBe('/');
   // The user's own: no mark at all, as in the Workspace.
+  await expect(p.getByTestId('tab-shared-mark'), `${SECURE} the user's own app was marked shared`).toHaveCount(0);
   await expect(p.getByTestId('guest-marker'), `${SECURE} the user's own app was marked shared`).toHaveCount(0);
   await expect(p.getByTestId('tab-resource')).toHaveText('app one');
   await expect(p.getByTestId('tab-machine')).toHaveText('alpha');
@@ -513,6 +514,14 @@ test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives
   expect(copies().some((m) => m.allow === true), `${SECURE} the Program copy switch said allow`).toBe(false);
 });
 
+/** The account's floor on a phone: its cap, less half a pixel for the
+ * engines' rounding (ADR-0014 §7.1). */
+const ACCOUNT_FLOOR = 63.5;
+
+/** A sharer's name at its longest: the wire's owner_name holds 128
+ * characters (tab.me.response). */
+const OWNER_LONG = 'Alexandria Montgomery-Featherstonehaugh '.repeat(4).slice(0, 127) + 'z';
+
 /** The bar's row: its height, whether anything wraps below it or leaves
  * the screen, the page's sideways scroll; and each named part's box, and
  * whether its words are cut. The live bar's, or another (the
@@ -553,6 +562,7 @@ test("TS-10c: on a phone the bar is one row as tall as the desktop's; More holds
   await p.setViewportSize({ width: 1280, height: 720 });
   await p.waitForTimeout(200);
   const wide = await measure();
+  await expect(p.getByTestId('tab-shared-mark'), `${SECURE} the user's own tab carries the whose mark at 1280 px`).toHaveCount(0);
   if (shots) await p.screenshot({ path: './results/screens/tab-bar-1280.png', clip: { x: 0, y: 0, width: 1280, height: 200 } });
   for (const width of [390, 320]) {
     await p.setViewportSize({ width, height: 844 });
@@ -563,6 +573,7 @@ test("TS-10c: on a phone the bar is one row as tall as the desktop's; More holds
     expect(m.below, `the bar wraps at ${width} px`).toBe(0);
     expect(m.out, `a bar control is off the screen at ${width} px`).toBe(0);
     expect(m.sideways, `the tab page scrolls sideways at ${width} px`).toBe(false);
+    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} the user's own tab carries the whose mark at ${width} px`).toHaveCount(0);
     // [secure] whose and which, and the account, are in the bar itself.
     for (const id of ['tab-resource', 'tab-account', 'tab-status']) {
       await expect(p.getByTestId(id), `${SECURE} ${id} is not shown at ${width} px`).toBeVisible();
@@ -589,47 +600,113 @@ test("TS-10c: on a phone the bar is one row as tall as the desktop's; More holds
 });
 
 // A guest's row has the most to hold: the whose mark, by whom, and long
-// names. At 390 and 320 px it is still one row on the screen; "Shared with
-// you" is whole, the resource keeps a width that says which, and the
-// account and More are on the screen (ADR-0014 §7.1).
+// names. At 1280, 390 and 320 px it is one row on the screen; the whose
+// mark, an icon mark, is there, whole and named in full, the resource keeps
+// a width that says which, and the account and More are on the screen
+// (ADR-0014 §7.1). Its words: a tooltip on hover, a panel on a press.
 for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
-  test(`TS-10d: a guest's bar on a phone, long names, ${role}: one row, the whose mark whole, the resource named, the account and More on the screen`, async ({ page, context }) => {
+  test(`TS-10d: a guest's bar, long names, ${role}: one row; the whose mark there at every width, whole and named; the resource named, the account and More on the screen`, async ({ page, context }) => {
     await guestOf(context);
-    await rt('me-names', { role, owner_name: 'Alexandria Montgomery-Featherstonehaugh', resource_label: 'production-database-maintenance-shell', account_name: 'Bartholomew Fitzgerald-Wolcott' });
+    await rt('me-names', { role, owner_name: OWNER_LONG, resource_label: 'production-database-maintenance-shell', account_name: 'Bartholomew Fitzgerald-Wolcott' });
     await rt('presence', { attached_by: [{ user_id: U1, mode: 'control', name: 'Alexandria' }] });
     await signIn(page, 'u2');
     const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
     await live(p);
-    await expect(p.getByTestId('guest-marker')).toHaveText('Shared with you');
+    const word = role === 'terminal.viewer' ? 'View only' : 'Can type';
+    // Lem's words and the role first, the sharer's name last (S2-1).
+    const words = `Shared with you · ${word} · by ${OWNER_LONG}`;
+    const short = role.split('.')[1];
     await p.setViewportSize({ width: 1280, height: 720 });
     await p.waitForTimeout(200);
     const wide = await measureBar(p);
-    await expect(p.getByTestId('tab-role-mark')).toBeHidden();
     const shots = process.env.RT_SCREENS === '1';
-    const ids = ['guest-marker', 'tab-role-mark', 'tab-resource', 'tab-status', 'tab-account', 'tab-more'];
-    const word = role === 'terminal.viewer' ? 'View only' : 'Can type';
-    for (const width of [390, 320]) {
-      await p.setViewportSize({ width, height: 844 });
+    const mark = p.getByTestId('tab-shared-mark');
+    for (const width of [1280, 390, 320]) {
+      const phone = width < 640;
+      await p.setViewportSize({ width, height: phone ? 844 : 720 });
       await p.waitForTimeout(200);
+      const ids = ['tab-shared-mark', 'tab-role-mark', 'tab-resource', 'tab-status', 'tab-account', ...(phone ? ['tab-more'] : [])];
       const m = await measureBar(p, ids);
       console.log(`a guest's bar at ${width} px (${role}): ${JSON.stringify(m.parts)}`);
       expect(m.bar, `the bar at ${width} px is not the desktop's height`).toBe(wide.bar);
       expect(m.below, `the bar wraps at ${width} px`).toBe(0);
-      expect(m.out, `${SECURE} a bar control (the account, More) is off the screen at ${width} px`).toBe(0);
+      expect(m.out, `${SECURE} a bar control (the whose mark, the account, More) is off the screen at ${width} px`).toBe(0);
       expect(m.sideways, `the tab page scrolls sideways at ${width} px`).toBe(false);
       for (const id of ids) {
         const part = m.parts[id];
         expect(part, `${SECURE} ${id} is not in the bar at ${width} px`).toBeDefined();
         expect(part !== undefined && part.width > 0 && part.left >= 0 && part.right <= m.w + 0.5, `${SECURE} ${id} is not on the screen at ${width} px`).toBe(true);
       }
-      expect(m.parts['guest-marker']?.cut, `${SECURE} "Shared with you" is cut at ${width} px`).toBe(false);
+      // The whose mark: Lem's, whole (both icons), named by the words in full.
+      await expect(mark, `${SECURE} the whose mark at ${width} px`).toBeVisible();
+      await expect(p.getByRole('button', { name: words }), `${SECURE} the whose mark is not named in full at ${width} px`).toBeVisible();
+      expect(m.parts['tab-shared-mark']?.cut, `${SECURE} the whose mark is cut at ${width} px`).toBe(false);
+      expect(m.parts['tab-role-mark']?.width ?? 0, `${SECURE} the role's icon is cut at ${width} px`).toBeGreaterThanOrEqual(13.5);
+      const inMark = await mark.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const i = el.querySelector('[data-testid="tab-role-mark"]')?.getBoundingClientRect();
+        return i !== undefined && i.left >= r.left && i.right <= r.right;
+      });
+      expect(inMark, `${SECURE} the role's icon is outside the whose mark at ${width} px`).toBe(true);
+      // Drawn, not only there: opaque, in its tint (toBeVisible passes opacity 0).
+      const look = await mark.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        let o = 1;
+        for (let e: Element | null = el; e !== null; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+        return { o, bg: cs.backgroundColor, color: cs.color, visibility: cs.visibility };
+      });
+      expect(look.o, `${SECURE} the whose mark is see-through at ${width} px`).toBeGreaterThanOrEqual(0.8);
+      expect(look.bg, `${SECURE} the whose mark has no tint at ${width} px`).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+      expect(look.color, `${SECURE} the whose mark's icons are not drawn at ${width} px`).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+      expect(look.visibility).toBe('visible');
+      // No words in the row: the owner's and the role's are the mark's.
+      await expect(p.getByTestId('guest-marker')).toHaveCount(0);
+      await expect(p.getByTestId('tab-owner')).toHaveCount(0);
       // ADR-0014 §7.1: never below 48 px (half a pixel for the engines' rounding).
       expect(m.parts['tab-resource']?.width ?? 0, `${SECURE} the resource's name is cut below 48 px at ${width} px`).toBeGreaterThanOrEqual(47.5);
-      // The role, an icon in the whose mark, whole, named by its words.
-      expect(m.parts['tab-role-mark']?.width ?? 0, `${SECURE} the role's mark is cut at ${width} px`).toBeGreaterThanOrEqual(13.5);
-      await expect(p.getByTestId('tab-role-mark'), `${SECURE} the role's mark at ${width} px`).toBeVisible();
-      await expect(p.getByTestId('tab-role-mark')).toHaveAttribute('aria-label', word);
-      await expect(p.getByRole('img', { name: word }), `${SECURE} the role is not named at ${width} px`).toBeVisible();
+      await expect(p.getByTestId('tab-account'), `${SECURE} the account at ${width} px`).toBeVisible();
+      // Cut, never narrower than its cap: its first letters say who is signed in.
+      expect(m.parts['tab-account']?.width ?? 0, `${SECURE} the account is narrower than its cap at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_FLOOR);
+      // A hover: the words, in the shell's own page, over the frame, on the
+      // screen; the role's words drawn inside it however long the sharer's
+      // name (S2-1, S3-5).
+      if (!phone && shots) await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 200 } });
+      await mark.hover();
+      const tip = p.getByTestId('tab-shared-tip');
+      await expect(tip).toBeVisible();
+      await expect(p.getByRole('tooltip'), `${SECURE} the tooltip's words, Lem's and the role first, at ${width} px`).toHaveText(words);
+      const drawn = await tip.evaluate((el) => {
+        const t = el.getBoundingClientRect();
+        const role = el.querySelector('[data-testid="tab-shared-tip-role"]');
+        const range = document.createRange();
+        if (role !== null) range.selectNodeContents(role);
+        const r = range.getBoundingClientRect();
+        return { tip: { left: t.left, right: t.right }, role: { left: r.left, right: r.right, width: r.width } };
+      });
+      console.log(`the tooltip at ${width} px: ${JSON.stringify(drawn)}`);
+      expect(drawn.role.width, `${SECURE} the role's words are not in the tooltip at ${width} px`).toBeGreaterThan(0);
+      expect(drawn.role.left >= drawn.tip.left && drawn.role.right <= drawn.tip.right + 0.5, `${SECURE} the sharer's name pushed the role's words out of the tooltip at ${width} px`).toBe(true);
+      expect(drawn.tip.left >= 0 && drawn.tip.right <= width + 0.5, `the tooltip leaves the screen at ${width} px`).toBe(true);
+      if (!phone) {
+        const tipBox = await tip.boundingBox();
+        const barBox = await p.getByTestId('tab-bar').boundingBox();
+        expect(tipBox !== null && barBox !== null && tipBox.y >= barBox.y + barBox.height - 0.5, 'the tooltip is not below the bar').toBe(true);
+        // Drawn on top: what is at its point is it (it takes no pointer
+        // events, so it is asked for them for the look alone).
+        const top = await tip.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          (el as HTMLElement).style.pointerEvents = 'auto';
+          const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2)?.closest('[data-testid="tab-shared-tip"]') === el;
+          (el as HTMLElement).style.pointerEvents = '';
+          return hit;
+        });
+        expect(top, 'the tooltip is under the frame').toBe(true);
+        if (shots) await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-hover.png`, clip: { x: 0, y: 0, width: 800, height: 200 } });
+      }
+      // Off it, along the bar: gone.
+      await p.mouse.move(width - 100, 16);
+      await expect(tip).toBeHidden();
+      if (!phone) continue;
       // The connection: its dot alone, no pill; named in full; pressed
       // anywhere in a 32 px square round it.
       const chip = await p.getByTestId('tab-status').evaluate((el) => {
@@ -645,10 +722,32 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
       expect(chip.bg, `a pill's background round the dot at ${width} px`).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
       expect(chip.hits, `the dot's press area is under 32 px at ${width} px`).toEqual([true, true, true, true]);
       await expect(p.getByRole('button', { name: 'Connected · relayed' }).or(p.getByRole('button', { name: 'Connected · direct' }))).toBeVisible();
-      await expect(p.getByTestId('tab-account'), `${SECURE} the account at ${width} px`).toBeVisible();
-      // Cut at 48 px, never narrower: its first letters say who is signed in.
-      expect(m.parts['tab-account']?.width ?? 0, `${SECURE} the account is narrower than 48 px at ${width} px`).toBeGreaterThanOrEqual(47.5);
-      if (shots) await p.screenshot({ path: `./results/screens/tab-bar-guest-${role.split('.')[1]}-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 300 } });
+      // The mark's own press area: the bar's height.
+      const pressH = await mark.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        return [cy - 15, cy + 15].map((y) => document.elementFromPoint(cx, y)?.closest('[data-testid="tab-shared-mark"]') === el);
+      });
+      expect(pressH, `the whose mark's press area is under 32 px tall at ${width} px`).toEqual([true, true]);
+      if (shots) {
+        // At rest: no focus ring left from the last width's Escape.
+        await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 300 } });
+      }
+      // A press (a phone has no hover): the words in full.
+      await mark.click();
+      const said = p.getByRole('group', { name: 'Shared with you' });
+      await expect(said).toBeVisible();
+      await expect(said).toContainText('Shared with you');
+      await expect(said.getByTestId('tab-shared-owner')).toContainText('by Alexandria Montgomery');
+      await expect(said.getByTestId('tab-shared-machine')).toHaveText('alpha');
+      await expect(said.getByTestId('tab-shared-role')).toHaveText(word);
+      const sb = await said.boundingBox();
+      expect(sb !== null && sb.x >= 0 && sb.x + sb.width <= width + 0.5, `the whose mark's panel leaves the screen at ${width} px`).toBe(true);
+      if (shots) await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-open.png`, clip: { x: 0, y: 0, width, height: 300 } });
+      await p.keyboard.press('Escape');
+      await expect(said).toBeHidden();
       await p.getByTestId('tab-more').click();
       const panel = p.getByTestId('tab-more-panel');
       await expect(panel.getByTestId('tab-more-account')).toHaveText('Bartholomew Fitzgerald-Wolcott');
@@ -658,12 +757,35 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
       await expect(panel.getByRole('switch'), `${SECURE} a guest's More offers program copy`).toHaveCount(0);
       const box = await panel.boundingBox();
       expect(box !== null && box.x >= 0 && box.x + box.width <= width + 0.5, `More's panel leaves the screen at ${width} px`).toBe(true);
-      if (shots) await p.screenshot({ path: `./results/screens/tab-bar-guest-${role.split('.')[1]}-${width}-open.png`, clip: { x: 0, y: 0, width, height: 300 } });
       await p.keyboard.press('Escape');
       await expect(panel).toBeHidden();
     }
   });
 }
+
+// A phone has no hover: a tap on the whose mark opens its panel, and no
+// tooltip comes, then or after (a touch's compatibility mouse events
+// included).
+test.describe('the whose mark, by touch', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("TS-10g: a tap on a guest's whose mark opens its panel, and shows no tooltip", async ({ page, context }) => {
+    await guestOf(context);
+    await signIn(page, 'u2');
+    const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
+    await live(p);
+    const mark = p.getByTestId('tab-shared-mark');
+    await mark.tap();
+    await expect(p.getByTestId('tab-shared-panel')).toBeVisible();
+    await expect(p.getByRole('tooltip'), 'a tap showed the tooltip').toHaveCount(0);
+    await p.getByTestId('tab-shared-backdrop').tap({ position: { x: 200, y: 400 } });
+    await p.waitForTimeout(300);
+    await expect(p.getByTestId('tab-shared-panel')).toBeHidden();
+    // A touch has no leave: a tooltip it raised would stay over the frame.
+    await expect(p.getByRole('tooltip'), `${SECURE} the tooltip came after a tap, and stays over the frame`).toHaveCount(0);
+  });
+});
 
 // The interstitial's bar is the live bar's marks (§7.1), the role's icon
 // with them: on a phone it keeps the live bar's rules, so a guest with long
@@ -674,7 +796,9 @@ test("TS-10f: a guest's interstitial on a phone, long names: the whose mark whol
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.a1, '/whoami?ts10f=1', U2);
   await expect(p.getByTestId('tab-interstitial')).toBeVisible({ timeout: 30_000 });
-  await expect(p.getByTestId('guest-marker')).toHaveText('Shared with you');
+  // Where the user decides: Lem's words, never only the icon mark.
+  await expect(p.getByTestId('guest-marker'), `${SECURE} a guest's interstitial is not marked in words`).toHaveText('Shared with you');
+  await expect(p.getByTestId('tab-shared-mark')).toHaveCount(0);
   const ids = ['guest-marker', 'tab-role-mark', 'tab-resource', 'tab-account'];
   for (const width of [360, 320]) {
     await p.setViewportSize({ width, height: 844 });
@@ -688,7 +812,7 @@ test("TS-10f: a guest's interstitial on a phone, long names: the whose mark whol
       expect(part !== undefined && part.width > 0 && part.left >= 0 && part.right <= m.w + 0.5, `${SECURE} ${id} is not on the screen at ${width} px`).toBe(true);
     }
     expect(m.parts['guest-marker']?.cut, `${SECURE} "Shared with you" is cut at ${width} px`).toBe(false);
-    expect(m.parts['tab-account']?.width ?? 0, `${SECURE} the account is narrower than 48 px at ${width} px`).toBeGreaterThanOrEqual(47.5);
+    expect(m.parts['tab-account']?.width ?? 0, `${SECURE} the account is narrower than its cap at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_FLOOR);
     for (const arm of ['tab-front', 'tab-open']) {
       const box = await p.locator(`[data-arm="${arm}"]`).boundingBox();
       expect(box !== null && box.x >= 0 && box.x + box.width <= width + 0.5, `${SECURE} ${arm} is off the screen at ${width} px`).toBe(true);
@@ -697,47 +821,86 @@ test("TS-10f: a guest's interstitial on a phone, long names: the whose mark whol
   }
 });
 
-test('TS-10e: More over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it', async ({ page, context }) => {
-  // The screen's rows as text (lib/term-hook.ts).
-  await hookContext(context);
-  await signIn(page);
-  const p = await shellAt(context, RES.termA);
-  await live(p);
-  await p.setViewportSize({ width: 390, height: 844 });
-  let term: Frame | undefined;
-  await expect.poll(() => (term = p.frames().find((x) => x.url().includes('/__bb/term'))) !== undefined, { timeout: 30_000 }).toBe(true);
-  const f = term as Frame;
-  await expect(f.locator('.lem-test-rows')).toContainText('$');
-  await f.locator('.xterm').click();
-  // A program that tracks the mouse: a press in the terminal would reach it.
-  await p.keyboard.type('mouse\r');
-  await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
-  const typed = async (t0: number) =>
-    (await hostLog('stdin'))
-      .filter((l) => l.at >= t0 && l.terminal === RES.termA.id)
-      .map((l) => String(l.data))
-      .join('');
-  // Opened with the terminal holding the keys, closed by Escape: typing goes on with no tap.
-  let t0 = Date.now();
-  await p.getByTestId('tab-more').click();
-  await expect(p.getByTestId('tab-more-panel')).toBeVisible();
-  await p.keyboard.press('Escape');
-  await expect(p.getByTestId('tab-more-panel')).toBeHidden();
-  await p.keyboard.type('x');
-  await expect.poll(() => typed(t0), { message: 'the keys did not go back to the terminal after More' }).toBe('x');
-  // Closed by a press on the terminal's area: the press closes it and goes no further.
-  t0 = Date.now();
-  await p.getByTestId('tab-more').click();
-  await expect(p.getByTestId('tab-more-panel')).toBeVisible();
-  const area = await p.getByTestId('tab-frame').boundingBox();
-  if (area === null) throw new Error('the frame has no box');
-  await p.mouse.click(area.x + area.width / 2, area.y + area.height / 2);
-  await expect(p.getByTestId('tab-more-panel')).toBeHidden();
-  await p.waitForTimeout(500);
-  expect(await typed(t0), 'the press that closed More reached the program').toBe('');
-  await p.keyboard.type('y');
-  await expect.poll(() => typed(t0), { message: 'the keys did not go back to the terminal after More' }).toBe('y');
-});
+/** What the page last changed is on the screen. Chromium sends a press
+ * into an out-of-process frame by the regions it last drew (the
+ * compositor's hit test), not by the DOM: a backdrop in the DOM but not yet
+ * drawn does not stop it. A person presses what they see, so never in that
+ * window; a test must wait for the drawing as they do. Three frames: the
+ * change committed, drawn, and its regions the browser's. */
+async function drawn(p: Page): Promise<void> {
+  await p.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let n = 0;
+        const tick = () => (++n >= 3 ? done() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+  );
+}
+
+/** The terminal has the keys: its frame is the shell's focus, and in its
+ * own page its input is. The give is a focus and a message into the
+ * frame's process (FrameHost.focus), done a moment after the panel closes:
+ * a key typed in that moment lands in the shell, where it does nothing. */
+async function termHasKeys(p: Page, f: Frame): Promise<boolean> {
+  const shell = await p.evaluate(() => document.activeElement instanceof HTMLIFrameElement);
+  if (!shell) return false;
+  return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+}
+
+for (const opener of ['More', 'the whose mark'] as const) {
+  test(`TS-10e: ${opener} over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it`, async ({ page, context }) => {
+    // The screen's rows as text (lib/term-hook.ts).
+    await hookContext(context);
+    const mark = opener === 'the whose mark';
+    if (mark) {
+      await guestOf(context);
+      await signIn(page, 'u2');
+    } else await signIn(page);
+    const p = await shellAt(context, RES.termA, '/__lem/tab/start', mark ? U2 : U1);
+    await live(p);
+    await p.setViewportSize({ width: 390, height: 844 });
+    const button = p.getByTestId(mark ? 'tab-shared-mark' : 'tab-more');
+    const panel = p.getByTestId(mark ? 'tab-shared-panel' : 'tab-more-panel');
+    let term: Frame | undefined;
+    await expect.poll(() => (term = p.frames().find((x) => x.url().includes('/__bb/term'))) !== undefined, { timeout: 30_000 }).toBe(true);
+    const f = term as Frame;
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
+    await f.locator('.xterm').click();
+    // A program that tracks the mouse: a press in the terminal would reach it.
+    await p.keyboard.type('mouse\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
+    const typed = async (t0: number) =>
+      (await hostLog('stdin'))
+        .filter((l) => l.at >= t0 && l.terminal === RES.termA.id)
+        .map((l) => String(l.data))
+        .join('');
+    // Opened with the terminal holding the keys, closed by Escape: typing goes on with no tap.
+    let t0 = Date.now();
+    await button.click();
+    await expect(panel).toBeVisible();
+    await p.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect.poll(() => termHasKeys(p, f), { message: `the keys did not go back to the terminal after ${opener}` }).toBe(true);
+    await p.keyboard.type('x');
+    await expect.poll(() => typed(t0), { message: `the keys did not go back to the terminal after ${opener}` }).toBe('x');
+    // Closed by a press on the terminal's area, once the panel is on the
+    // screen: the press closes it and goes no further.
+    t0 = Date.now();
+    await button.click();
+    await expect(panel).toBeVisible();
+    await drawn(p);
+    const area = await p.getByTestId('tab-frame').boundingBox();
+    if (area === null) throw new Error('the frame has no box');
+    await p.mouse.click(area.x + area.width / 2, area.y + area.height / 2);
+    await expect(panel).toBeHidden();
+    await p.waitForTimeout(500);
+    expect(await typed(t0), `the press that closed ${opener} reached the program`).toBe('');
+    await expect.poll(() => termHasKeys(p, f), { message: `the keys did not go back to the terminal after ${opener}` }).toBe(true);
+    await p.keyboard.type('y');
+    await expect.poll(() => typed(t0), { message: `the keys did not go back to the terminal after ${opener}` }).toBe('y');
+  });
+}
 
 test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {
   const toFrame = await watchFrames(context);
@@ -745,10 +908,9 @@ test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ 
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
-  await expect(p.getByTestId('guest-marker'), `${SECURE} a guest's tab is not marked shared`).toHaveText('Shared with you');
-  await expect(p.getByTestId('tab-owner')).toHaveText('by Ada');
+  await expect(p.getByTestId('tab-shared-mark'), `${SECURE} a guest's tab is not marked shared`).toHaveAccessibleName('Shared with you · Can type · by Ada');
   await expect(p.getByTestId('tab-resource')).toHaveText('shell');
-  await expect(p.getByTestId('tab-machine')).toHaveText('alpha · Can type');
+  await expect(p.getByTestId('tab-machine')).toHaveText('alpha');
   await expect(p.getByTestId('tab-account')).toHaveText('Bob');
   await expect(p.getByTestId('tab-program-copy'), `${SECURE} a guest's tab offers program copy`).toHaveCount(0);
   await expect.poll(() => toFrame.find((m) => m.data.t === 'init')?.data !== undefined).toBe(true);
