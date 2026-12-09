@@ -482,6 +482,10 @@ type ConnectionCreateRequest struct {
 	// ShareID names the share a guest connects under (ADR-0010 §6.4):
 	// present exactly for another user's terminal shared with the user.
 	ShareID string `json:"share_id,omitempty"`
+	// Replaces is the cid of an attempt this page gave up before it
+	// connected: the CP forgets it before counting, only if it is the
+	// caller's own and never established (schema.json).
+	Replaces string `json:"replaces,omitempty"`
 }
 
 type HostKey struct {
@@ -774,9 +778,11 @@ type TabMeResponse struct {
 type TabConnectionCreateRequest struct {
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
-	Nonce     string `json:"nonce"`
-	JKT       string `json:"jkt"`
-	Sig       string `json:"sig"`
+	// Replaces is ConnectionCreateRequest's, signed after transport.
+	Replaces string `json:"replaces,omitempty"`
+	Nonce    string `json:"nonce"`
+	JKT      string `json:"jkt"`
+	Sig      string `json:"sig"`
 }
 
 // TabRevokeRequest is POST /__lem/tab/shares/{share_id}/revoke.

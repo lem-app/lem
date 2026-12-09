@@ -375,7 +375,8 @@ Stop sharing) needs a **fresh signature by the current key** over a value the CP
   the purpose's own fields:
   - `session`: `base64url(SHA-256(code))` (the code is single use, so no nonce);
   - `token`: the nonce;
-  - `connect`: the nonce, `fp_b`, `transport`;
+  - `connect`: the nonce, `fp_b`, `transport`, and `replaces` after them when the request names
+    one (the attempt it replaces, `connection.create.request`'s; added 2026-12-08);
   - `socket`: the nonce the socket's first frame carried;
   - `revoke`: the nonce, `share_id`.
   Each names its purpose, its origin and a single-use value, so no signature can be replayed, used
@@ -410,7 +411,7 @@ Stop sharing) needs a **fresh signature by the current key** over a value the CP
 | `POST /__lem/tab/token` | A read token, or why the session ended | Signature `token` |
 | `GET /__lem/tab/me` | What `D` would put in `init` (IDs; an app's `upstream`; the owner's engine version, from which the shell derives a terminal's `scroll` with the dashboard's own table, so that table stays in one place), the bar's names (resource, machine alias, owner's name for a share), the signed-in account's name, `owner_id` (the signed-in user's own ID in the owner's tab, the share's owner in a guest's, as the Workspace's guest view has it), role, `held`, the copy mode | Read token |
 | `GET /__lem/tab/presence` | `presence.response` for this one resource, **filtered in the CP**: for the owner, the rows of `GET /v1/machines/{id}/presence` for this resource only, plus `shares`, the resource's active shares (`id`, `grantee_id`, `grantee_name`, `role`, `state`; at most 500, the first by ID), as the Workspace's owner view filters its sharing list, while sharing is on; for a guest, as `GET /v1/shared/{share_id}/presence`, never with `shares` | Read token |
-| `POST /__lem/tab/connections` | `connection.create` for the session's one resource: the body is `{fp_b, transport, nonce, jkt, sig}`, the rest comes from the tab session; the same CP code path and checks as `POST /v1/connections` | Signature `connect`, exact `Origin` |
+| `POST /__lem/tab/connections` | `connection.create` for the session's one resource: the body is `{fp_b, transport, replaces?, nonce, jkt, sig}`, the rest comes from the tab session; the same CP code path and checks as `POST /v1/connections` | Signature `connect`, exact `Origin` |
 | `GET /__lem/tab/signaling` | The signaling socket: connection messages and heartbeat for connections made under this tab session only, and `tab.copy` (§9) | Exact `Origin`; then signature `socket` |
 | `POST /__lem/tab/shares/{share_id}/revoke` | The owner's **Stop sharing** for a share of this resource, as `POST /v1/shares/{share_id}/revoke`; anything else `not_found` | Owner's tab session, signature `revoke`, exact `Origin` |
 

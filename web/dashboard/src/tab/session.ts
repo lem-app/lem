@@ -280,11 +280,22 @@ export class TabSession {
    * request. */
   async createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse> {
     try {
+      // replaces, when there is one, is signed after transport (the CP
+      // checks the same line).
+      const replaces = req.replaces;
       const r = await this.signed(
         'connect',
-        (n) => [n, req.fp_b, req.transport],
+        (n) =>
+          replaces === undefined ? [n, req.fp_b, req.transport] : [n, req.fp_b, req.transport, replaces],
         (nonce, jkt, sig) =>
-          this.d.api.connect({ fp_b: req.fp_b, transport: req.transport, nonce, jkt, sig }),
+          this.d.api.connect({
+            fp_b: req.fp_b,
+            transport: req.transport,
+            ...(replaces === undefined ? {} : { replaces }),
+            nonce,
+            jkt,
+            sig,
+          }),
       );
       return r.value;
     } catch (e) {

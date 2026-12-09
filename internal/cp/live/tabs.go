@@ -1310,6 +1310,11 @@ func (h *Hub) tabConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	req := v.(*wire.TabConnectionCreateRequest)
 	st, ok := h.signedKey(w, r, "not_found", req.Nonce, req.JKT, req.Sig, func(o string) string {
+		// replaces, when present, is signed after transport: a body that
+		// adds or drops it no longer matches its signature.
+		if req.Replaces != "" {
+			return tabSigned("connect", o, req.Nonce, req.FPB, req.Transport, req.Replaces)
+		}
 		return tabSigned("connect", o, req.Nonce, req.FPB, req.Transport)
 	})
 	if !ok {
@@ -1320,7 +1325,7 @@ func (h *Hub) tabConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.connect(w, r, p, &wire.ConnectionCreateRequest{UserID: st.UserID, MachineID: st.MachineID,
-		Resource: st.ResourceID, ShareID: st.ShareID, FPB: req.FPB, Transport: req.Transport},
+		Resource: st.ResourceID, ShareID: st.ShareID, FPB: req.FPB, Transport: req.Transport, Replaces: req.Replaces},
 		&tabRef{id: st.ID, jkt: st.JKT})
 }
 
