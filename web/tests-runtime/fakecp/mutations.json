@@ -256,8 +256,19 @@
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "    const copiedNote = () => {",
-        "replace": "    const copiedNote = () => { return;"
+        "find": "    const copiedNote = () => keepSaying(COPIED);",
+        "replace": "    const copiedNote = () => {};"
+      }
+    ]
+  },
+  "term-copy-paused": {
+    "control": "ADR-0014 §9: with the tab's Program copy switch off, a program's copy is dropped and nothing is asked",
+    "spec": "OT-09e: under the tab shell",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "            if (copyPaused) {\n                keepSaying(PAUSED);\n                return true;\n            }\n",
+        "replace": ""
       }
     ]
   },
@@ -1553,6 +1564,17 @@
       {
         "find": "rel: \"noopener noreferrer\", \"data-testid\": \"tab-workspace\"",
         "replace": "rel: \"opener\", \"data-testid\": \"tab-workspace\""
+      }
+    ]
+  },
+  "shell-more-workspace-noopener": {
+    "control": "ADR-0014 §7.1: More's Workspaces link (a phone's) opens the dashboard in a new tab without an opener",
+    "spec": "TS-10c",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "rel: \"noopener noreferrer\",\n                \"data-testid\": \"tab-more-workspace\"",
+        "replace": "rel: \"opener\",\n                \"data-testid\": \"tab-more-workspace\""
       }
     ]
   },

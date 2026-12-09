@@ -496,7 +496,10 @@ describe('the bar (§7.1)', () => {
       copy.set('m_alpha', mode);
       const shell = liveShell(me({ kind: 'terminal', upstream: undefined, copy: mode }), copy);
       render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
-      const sw = screen.getByRole('switch', { name: 'Program copy' });
+      // In the bar's More, at every width: no headline control.
+      expect(screen.queryByRole('switch')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      const sw = within(screen.getByTestId('tab-more-panel')).getByRole('switch', { name: 'Program copy' });
       expect(sw.getAttribute('data-testid')).toBe('tab-program-copy');
       // Its label only: no line or tooltip besides.
       expect(sw.getAttribute('title')).toBeNull();
@@ -527,6 +530,8 @@ describe('the bar (§7.1)', () => {
     const off = new ProgramCopy(null, 'u');
     off.set('m_alpha', 'off');
     render(<TabApp shell={liveShell(me(terminal), off)} workspace={ws} />);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByTestId('tab-more-panel')).toBeTruthy();
     expect(screen.queryByRole('switch')).toBeNull();
     cleanup();
     // A guest's tab: no program copy at all.
@@ -536,12 +541,15 @@ describe('the bar (§7.1)', () => {
         workspace={ws}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByTestId('tab-more-panel')).toBeTruthy();
     expect(screen.queryByRole('switch')).toBeNull();
     cleanup();
     // Lowered to Off while paused: the switch goes, and Off holds.
     const lowered = new ProgramCopy(null, 'u');
     lowered.set('m_alpha', 'allow');
     render(<TabApp shell={liveShell(me({ ...terminal, copy: 'allow' }), lowered)} workspace={ws} />);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Program copy' }));
     act(() => lowered.lower('m_alpha', 'off'));
     expect(screen.queryByRole('switch')).toBeNull();
@@ -776,11 +784,15 @@ describe("the bar's connection state opens the Workspace's Connection dialog (AD
     const conn = fakeConn({ status: 'open', path: 'direct' });
     render(<TabApp shell={liveShell(me(), null, null, NO_SHARES, conn)} workspace={WS} />);
     const status = screen.getByTestId('tab-status');
-    expect(status.textContent).toBe('Connected · direct');
-    // Its words at every width: nothing in it is hidden below sm.
-    expect(status.querySelector('.hidden')).toBeNull();
+    // Its words: in full from sm up, one word below (the chip on a phone).
+    const [short, full] = Array.from(status.querySelectorAll('span.truncate'));
+    expect(full?.textContent).toBe('Connected · direct');
+    expect(full?.className).toContain('sm:inline');
+    expect(short?.textContent).toBe('Direct');
+    expect(short?.className).toContain('sm:hidden');
     act(() => conn.set({ path: 'relay' }));
-    expect(status.textContent).toBe('Connected · relayed');
+    expect(full?.textContent).toBe('Connected · relayed');
+    expect(short?.textContent).toBe('Relayed');
     fireEvent.click(status);
     const dialog = screen.getByRole('dialog', { name: 'Connection' });
     expect(within(dialog).getByText('grafana on nas')).toBeTruthy();
@@ -891,5 +903,43 @@ describe('the keys after the Connection dialog (ADR-0015 §6, #272)', () => {
     act(() => vi.advanceTimersByTime(10));
     field.remove();
     expect(giveKeys).not.toHaveBeenCalled();
+  });
+});
+
+describe("the bar's More (one row on a phone)", () => {
+  const WS = 'https://app.lem.test/workspace';
+
+  it('[secure] holds Workspaces and the account in full on a phone; the account stays in the bar, cut shorter, never hidden', () => {
+    render(<TabApp shell={liveShell(me())} workspace={WS} />);
+    const account = screen.getByTestId('tab-account');
+    expect(account.className).toContain('max-sm:max-w-16');
+    // At no width: the bar always says whose session it is (§7.1).
+    expect(account.className, '[secure] the account is hidden at some width').not.toMatch(/hidden/);
+    expect(account.closest('[data-testid="tab-more-panel"]')).toBeNull();
+    // The bar's own Workspaces from sm up; More's below.
+    expect(screen.getByTestId('tab-workspace').className).toContain('hidden sm:inline-flex');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const panel = screen.getByTestId('tab-more-panel');
+    expect(within(panel).getByTestId('tab-more-account').textContent).toBe('Account');
+    const link = within(panel).getByTestId('tab-more-workspace');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    // An app's tab: no Program copy, so no More from sm up.
+    expect(screen.getByTestId('tab-more').parentElement?.className).toContain('sm:hidden');
+  });
+
+  it('closes on Escape, a press outside, and the page losing the focus', () => {
+    render(<TabApp shell={liveShell(me())} workspace={WS} />);
+    const more = screen.getByRole('button', { name: 'More' });
+    fireEvent.click(more);
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('tab-more-panel')).toBeNull();
+    fireEvent.click(more);
+    fireEvent.pointerDown(screen.getByTestId('tab-frame'));
+    expect(screen.queryByTestId('tab-more-panel')).toBeNull();
+    fireEvent.click(more);
+    fireEvent.blur(window);
+    expect(screen.queryByTestId('tab-more-panel')).toBeNull();
   });
 });

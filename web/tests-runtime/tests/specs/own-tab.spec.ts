@@ -25,6 +25,7 @@
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, U1, contentFrame, coreOf, hostLog, open, originOf, plant, probe, setGlobalHooks, signIn, storageOf, type Res } from '../lib/rt.ts';
+import { Finger, cellOf } from '../lib/touch.ts';
 
 interface Seen {
   origin: string;
@@ -447,6 +448,72 @@ test("OT-09e: under the tab shell, the Program copy switch off writes and asks n
     expect(await writes(t.f), `${SECURE} the Program copy switch granted copy to a tab opened ${JSON.stringify(extra)}`).toEqual([]);
     await t.p.close();
   }
+});
+
+// The field report of 2026-12-09: an iPhone, a terminal's own tab, a
+// program that tracks the mouse; "even when off I can still select, drag
+// and copy". On a phone, with the Program copy switch off: a program's copy
+// (OSC 52, as the fake host writes it and as the engine hands a watched
+// pane's copy on: one sink in the frame) writes nothing and shows nothing;
+// a long press, a drag and the selection bar's Copy are the user's own
+// copy, which the switch does not govern, over a mouse-tracking program
+// too.
+test.describe('Program copy off on a phone', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+  });
+
+  test("OT-09f: with the switch off a program's copy writes and shows nothing; the user's own selection Copy still copies", async ({ page, context, browserName }) => {
+    await countWrites(context);
+    // The user's Copy goes through a copy event first (setData).
+    await context.addInitScript(() => {
+      const w = window as unknown as { __writes: string[] };
+      const set = DataTransfer.prototype.setData;
+      DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
+        w.__writes.push(data);
+        set.call(this, type, data);
+      };
+    });
+    await setGlobalHooks(['own-tab']);
+    await signIn(page);
+    const to = await originOf(RES.termA);
+    const { p, f } = await terminalUnderTab(context, '', { copy: true });
+    if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: to });
+    await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
+    await p.waitForTimeout(300);
+    // A program that tracks the mouse, then its copy.
+    await p.keyboard.type('mouse\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
+    await p.keyboard.type('copy\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('copy done');
+    await p.waitForTimeout(1000);
+    expect(await writes(f), `${SECURE} a program copied with the tab's Program copy off`).toEqual([]);
+    await expect(f.locator('.lem-copy-offer:not(.lem-link-offer)'), `${SECURE} a program's copy was offered with Program copy off`).toBeHidden();
+    expect(await asks(p), `${SECURE} the frame asked with the tab's Program copy off`).toBe(0);
+    // Said instead: the switch is seen working, and no "Copied" is shown.
+    await expect(f.locator('.lem-note')).toHaveText('A program tried to copy: Program copy is off.');
+    // The user's own copy: a long press on text, moved along it, and the
+    // selection bar's Copy. Written: the switch is no part of it.
+    await p.keyboard.type('pick alpha-beta gamma\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('pick alpha-beta gamma');
+    const finger = await Finger.on(p, f, browserName);
+    const from = await cellOf(f, 'alpha-beta', 1);
+    const end = await cellOf(f, 'gamma', 4);
+    await finger.fire('start', [from]);
+    await p.waitForTimeout(700);
+    for (let i = 1; i <= 6; i++) {
+      await finger.fire('move', [{ x: from.x + ((end.x - from.x) * i) / 6, y: from.y }]);
+      await p.waitForTimeout(16);
+    }
+    await finger.fire('end', [end]);
+    const bar = f.locator('.lem-selbar');
+    await expect(bar).toBeVisible();
+    await bar.getByRole('button', { name: 'Copy' }).click();
+    await expect.poll(() => writes(f)).toEqual(['alpha-beta gamma']);
+    await expect(f.locator('.lem-note')).toHaveText('Copied');
+  });
 });
 
 test('OT-09d: under the tab shell, Off is never lifted, even as the answer to the frame\'s own ask', async ({ page, context }) => {

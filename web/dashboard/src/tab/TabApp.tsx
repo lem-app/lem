@@ -20,7 +20,7 @@
  * frame's.
  */
 
-import { ArrowSquareOutIcon, UsersIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
@@ -29,7 +29,7 @@ import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
-import { chipTone, connecting, statusLabel, tone } from '@/components/workspace/conn';
+import { chipTone, connecting, pathWord, statusLabel, tone } from '@/components/workspace/conn';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
@@ -382,9 +382,9 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
 }
 
 /** The signed-in account, in its own box. */
-function Account({ me }: { me: TabMeResponse }) {
+function Account({ me, className }: { me: TabMeResponse; className?: string }) {
   return (
-    <span className="max-w-32 truncate" data-testid="tab-account">
+    <span className={cn('max-w-32 truncate', className)} data-testid="tab-account">
       {accountName(me)}
     </span>
   );
@@ -476,25 +476,27 @@ function Bar({
   useEffect(() => {
     if (checking) setDialog(false);
   }, [checking]);
+  const copy = shell.copy;
+  const copyRow = useSyncExternalStore(copy?.subscribe ?? noSubscription, () =>
+    copy !== null && me.kind === 'terminal' ? !copy.off(me.machine_id) : false,
+  );
   const source = presenceSource(me);
   // The connection's words in the status's title too (Detail shows them
   // while it is not open), as the Workspace's chip has them.
   const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
   return (
     <header
-      className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-2 py-1 pt-[max(0.25rem,env(safe-area-inset-top))] text-xs sm:flex-nowrap sm:py-0 sm:pt-[env(safe-area-inset-top)]"
+      className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1.5 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
       data-testid="tab-bar"
     >
       <Marks me={me} machine />
       {/* Another person's words (their name), quoted and cut, in their own
           box outside Lem's right-hand group (S2-1). */}
       <PresenceNote source={source} resource={me.resource} />
-      {/* On a phone the right-hand group wraps under the marks, and within
-          itself, so every control keeps its words (Program copy's label). */}
-      <span
-        className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 sm:shrink-0 sm:flex-nowrap"
-        data-testid="tab-bar-right"
-      >
+      {/* One row at every width: below sm the status says one word, the
+          account is cut shorter (never hidden: §7.1), and Workspaces moves
+          into More with the Program copy switch. */}
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
         {/* The connection's state, as the Workspace's chip: a button that
             opens the same Connection dialog (ADR-0014 §7). */}
@@ -519,7 +521,8 @@ function Bar({
           }}
         >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
-          <span className="truncate">{statusLabel(snap)}</span>
+          <span className="truncate sm:hidden">{statusWord(snap)}</span>
+          <span className="hidden truncate sm:inline">{statusLabel(snap)}</span>
         </button>
         {dialog && !checking && (
           <ConnectionDetails
@@ -535,22 +538,111 @@ function Bar({
             }}
           />
         )}
+        {/* Below sm the tab's body says it is down, with its own Reconnect. */}
         {down && (
-          <Button size="xs" variant="outline" onClick={() => void conn.reconnect()}>
+          <Button
+            size="xs"
+            variant="outline"
+            className="hidden sm:inline-flex"
+            onClick={() => void conn.reconnect()}
+          >
             Reconnect
           </Button>
         )}
-        {shell.copy !== null && me.kind === 'terminal' && (
-          <ProgramCopySwitch
-            copy={shell.copy}
-            machineId={me.machine_id}
-            set={(on) => shell.programCopy(on)}
-          />
-        )}
-        <Account me={me} />
-        <WorkspaceLink href={workspacesHref(workspace, me)} />
+        <Account me={me} className="max-sm:max-w-16" />
+        <WorkspaceLink href={workspacesHref(workspace, me)} className="hidden sm:inline-flex" />
+        <More hideWide={!copyRow}>
+          <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
+            {accountName(me)}
+          </p>
+          {shell.copy !== null && copyRow && (
+            <ProgramCopySwitch
+              copy={shell.copy}
+              machineId={me.machine_id}
+              set={(on) => shell.programCopy(on)}
+            />
+          )}
+          {/* The bar's link, in More on a phone. */}
+          <Button asChild size="xs" variant="ghost" className="justify-start sm:hidden">
+            <a
+              href={workspacesHref(workspace, me)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="tab-more-workspace"
+            >
+              Workspaces
+              <ArrowSquareOutIcon aria-hidden="true" />
+            </a>
+          </Button>
+        </More>
       </span>
     </header>
+  );
+}
+
+const noSubscription = () => () => {};
+
+/** The status in one word, for the chip on a phone; the Connection dialog
+ * and the chip's title say it in full. */
+export function statusWord(s: ConnSnapshot): string {
+  if (s.status === 'open') {
+    const p = pathWord(s);
+    return p === null ? 'Connected' : p.charAt(0).toUpperCase() + p.slice(1);
+  }
+  if (connecting(s)) return 'Connecting…';
+  if (s.reauth === true) return 'Sign in';
+  return 'Disconnected';
+}
+
+/**
+ * The bar's More: an icon button and the panel it opens under it, at the
+ * right. Escape, a press outside, or the page losing the focus (a tap into
+ * the frame) closes it. hideWide: nothing in it from sm up (no Program
+ * copy row there), so no button either.
+ */
+function More({ children, hideWide }: { children: ReactNode; hideWide: boolean }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const press = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || !box.current?.contains(e.target)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const blur = () => setOpen(false);
+    document.addEventListener('pointerdown', press);
+    document.addEventListener('keydown', key);
+    window.addEventListener('blur', blur);
+    return () => {
+      document.removeEventListener('pointerdown', press);
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('blur', blur);
+    };
+  }, [open]);
+  return (
+    <span ref={box} className={cn('relative flex', hideWide && 'sm:hidden')}>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="size-7"
+        aria-label="More"
+        aria-expanded={open}
+        data-testid="tab-more"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <DotsThreeIcon aria-hidden="true" />
+      </Button>
+      {open && (
+        <div
+          className="absolute right-0 top-8 z-20 flex w-56 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-lg border border-border bg-surface p-1 shadow-sm"
+          data-testid="tab-more-panel"
+        >
+          {children}
+        </div>
+      )}
+    </span>
   );
 }
 
@@ -680,7 +772,7 @@ function ProgramCopySwitch({
   const paused = useSyncExternalStore(copy.subscribe, () => copy.paused(machineId));
   if (isOff) return null;
   return (
-    <label className="flex cursor-pointer items-center gap-1.5">
+    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-subtle">
       <span>Program copy</span>
       <Switch
         checked={!paused}
