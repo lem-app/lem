@@ -558,13 +558,21 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await openShared(grantee, r);
     const second = await grantee.context().newPage();
     await openShared(second, r);
-    const { p } = await ownTabRelayed(grantee, r, 'third');
+    // A third dashboard page's pane is refused too; the own tab is opened
+    // from that pane, so the two open places stay open whether or not the
+    // pane stays once its tab opens.
+    const third = await grantee.context().newPage();
+    await go(third, '/shared');
+    await third.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
+    await expect(tab(third, r)).toHaveAttribute('data-status', 'failed', { timeout: 45_000 });
+    const { p } = await ownTabRelayed(third, r, 'third');
     await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'failed', { timeout: 45_000 });
     const down = p.getByTestId('tab-down');
     await expect(down.getByTestId('tab-down-text')).toHaveText(
       'You already have this app open in two places. Close one of them, then reconnect.',
     );
     // As the text says: one closed, Reconnect connects, and the words go.
+    await third.close();
     await second.close();
     await down.getByRole('button', { name: 'Reconnect' }).click();
     await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
