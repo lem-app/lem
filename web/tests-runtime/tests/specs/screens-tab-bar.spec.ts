@@ -23,7 +23,8 @@
 //   scripts/preview.sh -g guest                 # the states whose name matches
 //   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens-tab-bar
 //
-// Images: <state>-<width>[-more].png under results/screens/preview/
+// Images: <state>-<width>[-more].png under results/screens/preview/, and a
+// guest's whose mark: its tooltip (-1280-tip) and its panel (-390-mark)
 // (scripts/preview.sh copies them to web/tests-runtime/preview-out/).
 // RT_PREVIEW_WIDTHS (comma-separated) replaces the widths.
 
@@ -53,6 +54,9 @@ async function soft(what: string, wait: () => Promise<unknown>): Promise<void> {
   }
 }
 
+/** No focus ring left on a control a picture closed (More, the mark). */
+const unfocus = (p: Page) => p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
 /** The bar at each width: closed, then with More open where there is one. */
 async function shootBar(p: Page, name: string, { more = true } = {}): Promise<void> {
   for (const width of WIDTHS) {
@@ -67,7 +71,27 @@ async function shootBar(p: Page, name: string, { more = true } = {}): Promise<vo
     await p.screenshot({ path: `${OUT}/${name}-${width}-more.png`, clip: { x: 0, y: 0, width, height: 300 } });
     await p.keyboard.press('Escape');
     await soft(`${name}: More closed at ${width} px`, () => expect(p.getByTestId('tab-more-panel')).toBeHidden({ timeout: 3_000 }));
+    await unfocus(p);
   }
+}
+
+/** A guest's whose mark: its hover tooltip at 1280 px (-tip), and the panel
+ * a press opens at 390 px (-mark), as a phone's tap does. */
+async function shootMark(p: Page, name: string): Promise<void> {
+  const mark = p.getByTestId('tab-shared-mark');
+  await p.setViewportSize({ width: 1280, height: heightOf(1280) });
+  await p.waitForTimeout(250);
+  await mark.hover();
+  await soft(`${name}: the tooltip at 1280 px`, () => expect(p.getByTestId('tab-shared-tip')).toBeVisible({ timeout: 3_000 }));
+  await p.screenshot({ path: `${OUT}/${name}-1280-tip.png`, clip: { x: 0, y: 0, width: 1280, height: 200 } });
+  await p.mouse.move(640, 600);
+  await p.setViewportSize({ width: 390, height: heightOf(390) });
+  await p.waitForTimeout(250);
+  await mark.click();
+  await soft(`${name}: the mark's panel at 390 px`, () => expect(p.getByTestId('tab-shared-panel')).toBeVisible({ timeout: 3_000 }));
+  await p.screenshot({ path: `${OUT}/${name}-390-mark.png`, clip: { x: 0, y: 0, width: 390, height: 300 } });
+  await p.keyboard.press('Escape');
+  await unfocus(p);
 }
 
 /** The Workspace page's header and tab strip at each width. */
@@ -133,7 +157,9 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
     await signIn(page, 'u2');
     const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
     await soft('the open bar', () => live(p));
-    await shootBar(p, `bar-guest-${role.split('.')[1]}-long`);
+    const name = `bar-guest-${role.split('.')[1]}-long`;
+    await shootBar(p, name);
+    await shootMark(p, name);
   });
 }
 

@@ -18,11 +18,14 @@
 # CMD) from web/dashboard, with no network:
 #
 #   sh scripts/check.sh                 # every check: tsc -b, eslint,
-#                                       # prettier, vitest, both builds, then
-#                                       # the admin-bundle check
-#   sh scripts/check.sh --quick FILE... # tsc -b, then eslint and prettier on
-#                                       # the files, and the vitest files
-#                                       # that import them (vitest related)
+#                                       # prettier, vitest, both builds; then
+#                                       # the admin-bundle check and
+#                                       # check-rules (its self-test first),
+#                                       # which read dist
+#   sh scripts/check.sh --quick FILE... # tsc -b, eslint and prettier on the
+#                                       # files, the vitest files that import
+#                                       # them (vitest related), check-rules
+#                                       # on the tree (no dist)
 #
 # The checks run at once, each into its own log; the logs are printed in a
 # fixed order once all have ended, and the check fails if any did. Every
@@ -56,6 +59,7 @@ if [ "${1:-}" = --quick ]; then
   [ -z "$lint" ] || run eslint pnpm exec eslint $lint
   run prettier pnpm exec prettier --check --ignore-unknown "$@"
   run vitest pnpm exec vitest related --run --passWithNoTests "$@"
+  run rules node scripts/check-rules.mjs
 else
   run tsc pnpm exec tsc -b --noEmit
   run eslint pnpm exec eslint .
@@ -74,10 +78,14 @@ for name in $names; do
   cat "$LOGS/$name.log"
   [ "$rc" = 0 ] || bad=1
 done
-# After both builds: the user dashboard's dist carries none of the admin bundle.
+# After both builds, on dist: the user dashboard's dist carries none of the
+# admin bundle; CLAUDE.md's dashboard rules hold (each check first shown to
+# fail on a planted tree), no external origin in dist included.
 if [ "$bad" = 0 ] && [ "$mode" = full ]; then
   echo "==> check-admin-bundle"
   node scripts/check-admin-bundle.mjs || bad=1
+  echo "==> check-rules"
+  { node scripts/check-rules.mjs --self-test && node scripts/check-rules.mjs; } || bad=1
 fi
 rm -rf "$LOGS"
 if [ "$bad" = 0 ]; then echo "==> dashboard check ($mode): ok"; else echo "==> dashboard check ($mode): FAILED (see the logs above)"; fi

@@ -44,7 +44,9 @@ RUN LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build \
 # this image and skips the build stage above. scripts/check.sh: tsc -b,
 # eslint, prettier, vitest and both builds at once, then the admin-bundle
 # check (the admin dashboard, ADR-0012 §4, is its own bundle, dist-admin:
-# the user dashboard's dist carries none of it). `--quick FILE...` is
-# scripts/dev.sh's inner loop.
+# the user dashboard's dist carries none of it) and check-rules (CLAUDE.md's
+# dashboard rules: no hand-written CSS, a reason on any disabled `any` or `!`
+# rule, tsc -b only, no external origin in dist; each first shown to fail on
+# a planted tree). `--quick FILE...` is scripts/dev.sh's inner loop.
 FROM src AS check
 CMD ["sh", "scripts/check.sh"]

@@ -15,7 +15,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
+import type { PresenceResponse, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { PresenceStore } from '@/lib/presence-store';
 import { PRESENCE_POLL_MS } from '@/lib/sharing';
@@ -421,9 +421,18 @@ describe('the bar (§7.1)', () => {
     expect(document.querySelector('img')).toBe(null);
     expect(document.querySelector('b')).toBe(null);
     expect(screen.getByTestId('tab-resource').textContent).toBe(HTML);
-    expect(screen.getByTestId('tab-owner').textContent).toBe(`by ${HTML}`);
-    expect(screen.getByTestId('tab-machine').textContent).toBe(`${HTML} · Can use`);
+    expect(screen.getByTestId('tab-machine').textContent).toBe(HTML);
     expect(screen.getByTestId('tab-account').textContent).toBe(HTML);
+    const mark = screen.getByTestId('tab-shared-mark');
+    expect(mark.getAttribute('aria-label')).toBe(`Shared with you · Can use · by ${HTML}`);
+    fireEvent.pointerEnter(mark.parentElement as HTMLElement);
+    expect(screen.getByRole('tooltip').textContent).toBe(`Shared with you · Can use · by ${HTML}`);
+    press(mark);
+    const panel = screen.getByTestId('tab-shared-panel');
+    expect(within(panel).getByTestId('tab-shared-owner').textContent).toBe(`by ${HTML}`);
+    expect(within(panel).getByTestId('tab-shared-machine').textContent).toBe(HTML);
+    expect(document.querySelector('img')).toBe(null);
+    expect(document.querySelector('b')).toBe(null);
   });
 
   it('[secure] marks a share Shared with you, by share_id alone, whatever the names say; the own has no mark', () => {
@@ -437,7 +446,9 @@ describe('the bar (§7.1)', () => {
         workspace="https://app.lem.test/workspace"
       />,
     );
-    expect(screen.queryByTestId('guest-marker'), "[secure] the user's own was marked shared").toBe(null);
+    expect(screen.queryByTestId('tab-shared-mark'), "[secure] the user's own was marked shared").toBe(null);
+    expect(screen.queryByRole('button', { name: /^Shared with you/ })).toBe(null);
+    expect(screen.queryByTestId('guest-marker')).toBe(null);
     expect(screen.queryByTestId('tab-owner')).toBe(null);
     expect(bar()).not.toContain('Yours');
     cleanup();
@@ -456,9 +467,11 @@ describe('the bar (§7.1)', () => {
         workspace="https://app.lem.test/workspace"
       />,
     );
-    expect(screen.getByTestId('guest-marker').textContent, '[secure] a share was not marked').toBe(
-      'Shared with you',
-    );
+    // Lem's fixed words, no owner: the mark's name, and no "by".
+    expect(
+      screen.getByRole('button', { name: 'Shared with you · View only' }).getAttribute('data-testid'),
+      '[secure] a share was not marked',
+    ).toBe('tab-shared-mark');
     expect(screen.queryByTestId('tab-owner')).toBe(null);
     cleanup();
     render(
@@ -474,9 +487,13 @@ describe('the bar (§7.1)', () => {
         workspace="https://app.lem.test/workspace"
       />,
     );
-    expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
-    expect(screen.getByTestId('tab-owner').textContent).toBe('by Ann');
-    expect(screen.getByTestId('tab-machine').textContent).toBe('nas · View only');
+    expect(screen.getByTestId('tab-shared-mark').getAttribute('aria-label')).toBe(
+      'Shared with you · View only · by Ann',
+    );
+    // In the live bar the words are the mark's, not the row's.
+    expect(screen.queryByTestId('guest-marker')).toBe(null);
+    expect(screen.queryByTestId('tab-owner')).toBe(null);
+    expect(screen.getByTestId('tab-machine').textContent).toBe('nas');
   });
 
   it('[secure] the Workspaces link opens the dashboard in a new tab, with no opener', () => {
@@ -640,7 +657,7 @@ describe("another person's words in the bar (§7.1, S2-1)", () => {
     expect(note.className).toContain('min-w-0');
     expect(screen.getByTestId('tab-presence-note-name').className).toContain('truncate');
     // Lem's marks are all still there.
-    expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
+    expect(screen.getByTestId('tab-shared-mark').getAttribute('aria-label')).toMatch(/^Shared with you/);
     expect(screen.getByTestId('tab-account').textContent).toBe('Account');
     expect(screen.getByTestId('tab-workspace')).toBeTruthy();
   });
@@ -695,7 +712,9 @@ describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
     // at 48 px, so the role's icon never pushes it off the screen.
     expect(bar.className).toContain('gap-1');
     expect(bar.className).toContain('sm:gap-2');
-    expect(screen.getByTestId('tab-account').className).toContain('max-sm:max-w-12');
+    expect(screen.getByTestId('tab-account').className).toContain('max-sm:max-w-16');
+    // Where the user decides, the words: never the icon mark.
+    expect(screen.queryByTestId('tab-shared-mark')).toBe(null);
     cleanup();
     render(<Interstitial me={me()} path="/x" choose={vi.fn()} />);
     expect(screen.queryByTestId('guest-marker')).toBe(null);
@@ -965,8 +984,8 @@ describe("the bar's More (one row on a phone)", () => {
         workspace={WS}
       />,
     );
-    expect(screen.getByTestId('guest-marker').className).not.toMatch(/hidden/);
-    expect(screen.getByTestId('tab-owner').className).toContain('max-sm:hidden');
+    expect(screen.getByTestId('tab-shared-mark').className).not.toMatch(/hidden/);
+    expect(screen.queryByTestId('tab-owner')).toBe(null);
     expect(screen.getByTestId('tab-resource').className).toContain('min-w-12');
     // The chip keeps its words for a reader; a phone shows its dot, with no
     // pill around it.
@@ -978,7 +997,7 @@ describe("the bar's More (one row on a phone)", () => {
     expect(status.querySelector('.max-sm\\:sr-only')?.textContent).toBe('relayed');
     // The account: cut at 48 px on a phone, and never shrunk below it.
     const account = screen.getByTestId('tab-account');
-    expect(account.className).toContain('max-sm:max-w-12');
+    expect(account.className).toContain('max-sm:max-w-16');
     expect(account.className).toContain('shrink-0');
     expect(account.className).not.toMatch(/(^| )shrink( |$)/);
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
@@ -987,25 +1006,158 @@ describe("the bar's More (one row on a phone)", () => {
     expect(within(panel).getByTestId('tab-more-machine').textContent).toBe('nas · View only');
   });
 
-  it("[secure] a guest's role is marked in the whose mark on a phone: an icon named by the role's words", () => {
+  it("[secure] a guest's whose mark at every width: icons, the role's among them, named by the words in full", () => {
     for (const [role, word] of [
       ['terminal.viewer', 'View only'],
       ['terminal.typist', 'Can type'],
       ['app.user', 'Can use'],
     ] as const) {
-      render(<TabApp shell={liveShell(me({ share_id: SHARE_BOB.id, role }))} workspace={WS} />);
-      const mark = within(screen.getByTestId('guest-marker')).getByRole('img', { name: word });
-      expect(mark.getAttribute('data-testid')).toBe('tab-role-mark');
-      // Shown below sm only: from sm up the words are in the row.
-      expect(mark.className).toContain('sm:hidden');
-      expect(mark.className).not.toMatch(/max-sm:hidden|(^| )hidden/);
-      // Lem's fixed words, never the owner's.
-      expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
+      render(
+        <TabApp shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ann', role }))} workspace={WS} />,
+      );
+      const mark = screen.getByRole('button', { name: `Shared with you · ${word} · by Ann` });
+      expect(mark.getAttribute('data-testid'), "[secure] a share's mark is not Lem's").toBe(
+        'tab-shared-mark',
+      );
+      // Never hidden, at any width; no words in the row.
+      expect(mark.className).not.toMatch(/(^| )([a-z-]+:)?hidden/);
+      expect(mark.textContent).toBe('');
+      const icon = within(mark).getByTestId('tab-role-mark');
+      expect(icon.className).not.toMatch(/hidden/);
+      expect(icon.querySelector('svg')).not.toBe(null);
+      // Its panel takes no focus: no dialog is announced.
+      expect(mark.getAttribute('aria-haspopup')).toBe(null);
+      expect(screen.queryByTestId('guest-marker')).toBe(null);
       cleanup();
     }
     // The user's own: no mark, no role.
     render(<TabApp shell={liveShell(me())} workspace={WS} />);
+    expect(screen.queryByTestId('tab-shared-mark')).toBeNull();
     expect(screen.queryByTestId('tab-role-mark')).toBeNull();
+  });
+
+  it('a role Lem does not know (a newer control plane) is no role: never "undefined"', () => {
+    const future = 'terminal.admin' as unknown as ShareRole;
+    render(
+      <TabApp
+        shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ann', role: future }))}
+        workspace={WS}
+      />,
+    );
+    const mark = screen.getByRole('button', { name: 'Shared with you · by Ann' });
+    expect(within(mark).queryByTestId('tab-role-mark')).toBe(null);
+    press(mark);
+    expect(screen.getByTestId('tab-shared-panel').textContent).not.toContain('undefined');
+    expect(screen.queryByTestId('tab-shared-role')).toBe(null);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByTestId('tab-more-machine').textContent).toBe('nas');
+  });
+
+  it("the whose mark's words: a tooltip on hover or keyboard focus, a panel on a press", () => {
+    render(
+      <TabApp
+        shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ada', role: 'terminal.typist' }))}
+        workspace={WS}
+      />,
+    );
+    const mark = screen.getByTestId('tab-shared-mark');
+    const trigger = mark.parentElement as HTMLElement;
+    expect(screen.queryByRole('tooltip')).toBe(null);
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+    const tip = screen.getByRole('tooltip');
+    expect(tip.textContent).toBe('Shared with you · Can type · by Ada');
+    // Lem's words and the role never give way; the owner's name, in its own
+    // isolated box, is what is cut.
+    expect(within(tip).getByTestId('tab-shared-tip-role').className).toContain('shrink-0');
+    const owner = within(tip).getByText('Ada');
+    expect(owner.tagName).toBe('BDI');
+    expect(owner.className).toContain('truncate');
+    expect(owner.className).toContain('min-w-0');
+    // Escape puts it away; leaving and coming back shows it again.
+    fireEvent.keyDown(mark, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBe(null);
+    fireEvent.pointerLeave(trigger);
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+    expect(screen.getByRole('tooltip')).toBeTruthy();
+    // A press: the panel, the words in full; no tooltip over it.
+    press(mark);
+    expect(mark.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByRole('tooltip')).toBe(null);
+    const panel = screen.getByRole('group', { name: 'Shared with you' });
+    expect(panel.getAttribute('data-testid')).toBe('tab-shared-panel');
+    expect(panel.textContent).toContain('Shared with you');
+    expect(within(panel).getByTestId('tab-shared-owner').textContent).toBe('by Ada');
+    expect(within(panel).getByTestId('tab-shared-machine').textContent).toBe('nas');
+    expect(within(panel).getByTestId('tab-shared-role').textContent).toBe('Can type');
+    expect(within(panel).getByText('Ada').tagName).toBe('BDI');
+    expect(within(panel).getByText('nas').tagName).toBe('BDI');
+    // Closed as More is: its backdrop, Escape, the page losing the focus.
+    const backdrop = screen.getByTestId('tab-shared-backdrop');
+    expect(backdrop.className).toContain('fixed inset-0');
+    expect(fireEvent.pointerDown(backdrop)).toBe(false);
+    fireEvent.click(backdrop);
+    expect(screen.queryByTestId('tab-shared-panel')).toBe(null);
+    press(mark);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('tab-shared-panel')).toBe(null);
+    press(mark);
+    fireEvent.blur(window);
+    expect(screen.queryByTestId('tab-shared-panel')).toBe(null);
+  });
+
+  describe('the tooltip, by pointer and focus', () => {
+    // jsdom has no PointerEvent, so a pointer's type would be lost.
+    class FakePointerEvent extends MouseEvent {
+      readonly pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerType = init.pointerType ?? '';
+      }
+    }
+    beforeEach(() => {
+      vi.stubGlobal('PointerEvent', FakePointerEvent);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    const guest = () =>
+      render(
+        <TabApp
+          shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ada', role: 'terminal.typist' }))}
+          workspace={WS}
+        />,
+      );
+
+    it('a touch shows none: a tap is the press', () => {
+      guest();
+      const trigger = screen.getByTestId('tab-shared-mark').parentElement as HTMLElement;
+      fireEvent.pointerEnter(trigger, { pointerType: 'touch' });
+      expect(screen.queryByRole('tooltip')).toBe(null);
+      fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+      expect(screen.getByRole('tooltip')).toBeTruthy();
+    });
+
+    it('after Escape closes a panel opened from the keyboard, it stays away until the focus leaves and comes back', () => {
+      // The keyboard's focus (jsdom cannot tell it from a pointer's).
+      const matches = Element.prototype.matches;
+      vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, s: string) {
+        return s === ':focus-visible' ? true : matches.call(this, s);
+      });
+      guest();
+      const mark = screen.getByTestId('tab-shared-mark');
+      act(() => mark.focus());
+      expect(screen.getByRole('tooltip')).toBeTruthy();
+      fireEvent.click(mark, { detail: 0 });
+      expect(screen.queryByRole('tooltip')).toBe(null);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByTestId('tab-shared-panel')).toBe(null);
+      expect(screen.queryByRole('tooltip'), 'the tooltip came back with the panel gone').toBe(null);
+      act(() => mark.blur());
+      act(() => mark.focus());
+      expect(screen.getByRole('tooltip')).toBeTruthy();
+    });
   });
 
   it('on a phone the people here are in More, and a count on its button says so', async () => {
@@ -1028,6 +1180,47 @@ describe("the bar's More (one row on a phone)", () => {
     expect(line.textContent).toContain('Bob');
     expect(within(line).getByTestId('tab-stop-sharing')).toBeTruthy();
     store.close();
+  });
+});
+
+describe("the keys after the whose mark's panel (ADR-0015 §6)", () => {
+  function framed() {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const giveKeys = vi.fn();
+    const shell = {
+      ...liveShell(me({ kind: 'terminal', share_id: SHARE_BOB.id, role: 'terminal.typist' })),
+      frame,
+      giveKeys,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    return { frame, giveKeys, mark: () => screen.getByTestId('tab-shared-mark') };
+  }
+  afterEach(() => {
+    for (const f of document.querySelectorAll('iframe')) f.remove();
+  });
+
+  it('back to the frame that had them at the press, by Escape or the backdrop; never from the keyboard', () => {
+    const { frame, giveKeys, mark } = framed();
+    frame.focus();
+    press(mark());
+    act(() => vi.advanceTimersByTime(10));
+    expect(giveKeys, 'the keys went to the frame while the panel was open').not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    act(() => vi.advanceTimersByTime(0));
+    expect(giveKeys).toHaveBeenCalledTimes(1);
+    frame.focus();
+    press(mark());
+    fireEvent.click(screen.getByTestId('tab-shared-backdrop'));
+    act(() => vi.advanceTimersByTime(0));
+    expect(giveKeys).toHaveBeenCalledTimes(2);
+    // From the keyboard, after a press that found the keys in the frame.
+    frame.focus();
+    fireEvent.pointerDown(mark());
+    fireEvent.click(mark(), { detail: 0 });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    act(() => vi.advanceTimersByTime(10));
+    expect(giveKeys).toHaveBeenCalledTimes(2);
   });
 });
 
