@@ -563,7 +563,7 @@
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
-        "find": "        <Marks me={me} />\n        <span className=\"ml-auto flex shrink-0 items-center gap-2\">\n          <Account me={me} />\n        </span>\n",
+        "find": "        <Marks me={me} />\n        <span className=\"ml-auto flex shrink-0 items-center gap-2\">\n          <Account me={me} className={accountCap(me)} />\n        </span>\n",
         "replace": ""
       }
     ]
@@ -574,8 +574,8 @@
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
-        "find": "<Account me={me} className={shared ? 'max-sm:max-w-12' : 'max-sm:max-w-16'} />",
-        "replace": "<Account me={me} className=\"max-sm:hidden\" />"
+        "find": "me.share_id !== undefined ? GUEST_ACCOUNT : 'max-sm:max-w-16'",
+        "replace": "'max-sm:hidden'"
       }
     ]
   },

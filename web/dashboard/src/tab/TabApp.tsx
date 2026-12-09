@@ -20,14 +20,7 @@
  * frame's.
  */
 
-import {
-  ArrowSquareOutIcon,
-  CursorClickIcon,
-  DotsThreeIcon,
-  EyeIcon,
-  KeyboardIcon,
-  UsersIcon,
-} from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon } from '@phosphor-icons/react';
 import {
   useCallback,
   useEffect,
@@ -40,6 +33,7 @@ import {
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
+import { ROLE_ICON } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -312,12 +306,12 @@ export function Interstitial({
       {/* The bar's own marks (§7.1, S3-4): Lem's, whose it is, and the
           account, before anything of the resource shows. */}
       <header
-        className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs"
+        className="flex h-8 shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
         data-testid="tab-interstitial-bar"
       >
         <Marks me={me} />
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <Account me={me} />
+          <Account me={me} className={accountCap(me)} />
         </span>
       </header>
       <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-auto p-6 text-center">
@@ -410,7 +404,7 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
  * pointer), named by its words; below sm only, where the words are not in
  * the row. */
 function RoleMark({ role }: { role: ShareRole }) {
-  const Icon = role === 'terminal.viewer' ? EyeIcon : role === 'app.user' ? CursorClickIcon : KeyboardIcon;
+  const Icon = ROLE_ICON[role];
   return (
     <span
       role="img"
@@ -422,6 +416,12 @@ function RoleMark({ role }: { role: ShareRole }) {
     </span>
   );
 }
+
+/** The account's width on a phone, the same in the live bar and the
+ * interstitial (§7.1): 48 px beside a guest's longer marks, 64 px for an
+ * owner. */
+const GUEST_ACCOUNT = 'max-sm:max-w-12';
+const accountCap = (me: TabMeResponse) => (me.share_id !== undefined ? GUEST_ACCOUNT : 'max-sm:max-w-16');
 
 /** The signed-in account, in its own box. */
 function Account({ me, className }: { me: TabMeResponse; className?: string }) {
@@ -557,8 +557,8 @@ function Bar({
             'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium max-sm:max-w-32 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             chipTone[tone(snap)],
             // A guest's phone row: the dot alone, no pill; the button the
-            // bar's height, its press area 32 px wide reaching into the
-            // gaps beside it.
+            // bar's height, its press area 34 px wide (the 18 px padding
+            // box and 8 px each side) reaching into the gaps beside it.
             shared &&
               'max-sm:relative max-sm:h-8 max-sm:w-5 max-sm:shrink-0 max-sm:justify-center max-sm:rounded-md max-sm:border-transparent max-sm:bg-transparent max-sm:p-0 max-sm:before:absolute max-sm:before:inset-y-0 max-sm:before:-inset-x-2 max-sm:before:content-[""]',
           )}
@@ -621,7 +621,7 @@ function Bar({
             Reconnect
           </Button>
         )}
-        <Account me={me} className={shared ? 'max-sm:max-w-12' : 'max-sm:max-w-16'} />
+        <Account me={me} className={accountCap(me)} />
         <WorkspaceLink href={workspacesHref(workspace, me)} className="hidden sm:inline-flex" />
         <More hideWide={!copyRow} people={people.length} keys={shell}>
           <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
@@ -691,8 +691,9 @@ const MORE_REL = 'noopener noreferrer';
  * the keys at the press that opened it, they go back to it as it closes,
  * as after the Connection dialog (ADR-0015 §6), unless the user went to a
  * field. hideWide: nothing in it from sm up (no Program copy row there), so
- * no button either. people: others are here (a dot on the button, on a
- * phone, where the presence button is in More).
+ * no button either. people: how many others are here (a count on the
+ * button, and in its name, on a phone, where the presence button is in
+ * More).
  */
 function More({
   children,
@@ -735,7 +736,7 @@ function More({
         size="icon-sm"
         variant="ghost"
         className="relative size-7"
-        aria-label="More"
+        aria-label={people > 0 ? `More, ${people} other ${people === 1 ? 'person' : 'people'} here` : 'More'}
         aria-expanded={open}
         data-testid="tab-more"
         onPointerDown={() => {

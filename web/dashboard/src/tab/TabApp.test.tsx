@@ -691,6 +691,11 @@ describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
       screen.getByTestId('tab-account').textContent,
       '[secure] the interstitial does not name the account',
     ).toBe('Bo');
+    // The live bar's phone rules (§7.1): the narrower gap, the account cut
+    // at 48 px, so the role's icon never pushes it off the screen.
+    expect(bar.className).toContain('gap-1');
+    expect(bar.className).toContain('sm:gap-2');
+    expect(screen.getByTestId('tab-account').className).toContain('max-sm:max-w-12');
     cleanup();
     render(<Interstitial me={me()} path="/x" choose={vi.fn()} />);
     expect(screen.queryByTestId('guest-marker')).toBe(null);
@@ -971,6 +976,11 @@ describe("the bar's More (one row on a phone)", () => {
     for (const c of ['max-sm:border-transparent', 'max-sm:bg-transparent', 'max-sm:p-0', 'max-sm:h-8'])
       expect(status.className).toContain(c);
     expect(status.querySelector('.max-sm\\:sr-only')?.textContent).toBe('relayed');
+    // The account: cut at 48 px on a phone, and never shrunk below it.
+    const account = screen.getByTestId('tab-account');
+    expect(account.className).toContain('max-sm:max-w-12');
+    expect(account.className).toContain('shrink-0');
+    expect(account.className).not.toMatch(/(^| )shrink( |$)/);
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
     const panel = screen.getByTestId('tab-more-panel');
     expect(within(panel).getByTestId('tab-more-owner').textContent).toBe('by Ada');
@@ -1005,7 +1015,8 @@ describe("the bar's More (one row on a phone)", () => {
       await vi.advanceTimersByTimeAsync(50);
     });
     expect(screen.getByTestId('tab-presence').parentElement?.className).toContain('max-sm:hidden');
-    const more = screen.getByRole('button', { name: 'More' });
+    // Its name says so too: the count is not read out.
+    const more = screen.getByRole('button', { name: 'More, 1 other person here' });
     const count = within(more).getByTestId('tab-more-people');
     expect(count.textContent).toBe('1');
     expect(count.className).toContain('sm:hidden');
