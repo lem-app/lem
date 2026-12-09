@@ -86,6 +86,26 @@ function isStartPage(iframe) {
     }
 }
 
+// What the content frame holds now: null while its document has not
+// committed (the initial about:blank, or still parsing), 'start' for this
+// start page, 'app' for any other document, or for one this frame cannot read
+// (the app's own CSP sandbox without allow-same-origin).
+function contentState(iframe) {
+    try {
+        const w = iframe.contentWindow;
+        if (w === null || w.location.href === 'about:blank') return null;
+        const doc = iframe.contentDocument;
+        if (doc === null) return 'app';
+        if (doc.readyState === 'loading') return null;
+        return isStartPage(iframe) ? 'start' : 'app';
+    } catch {
+        return 'app';
+    }
+}
+
+// How often the content frame is looked at until its document has committed.
+const COMMIT_POLL_MS = 250;
+
 function main() {
     // The network answers every path of an a-host it is asked for with this
     // page (label host rules), so a content frame that reached the network
@@ -108,6 +128,26 @@ function main() {
     let firstPath = '/';
     let making = false;       // waiting for the controller to make the content frame
     let renavigated = false;  // the start page, navigated again once
+    // `loaded` once a document of the app has committed (parsed: readyState
+    // past loading), not on its `load` event, which waits for every image,
+    // font and nested frame: an app with one that never finishes (a stuck
+    // image, a camera stream) is working, and must not carry the hint. The
+    // content frame is looked at every COMMIT_POLL_MS until then; its `load`
+    // is the fallback.
+    let watching = null;
+    const stopWatching = () => {
+        if (watching !== null) clearInterval(watching);
+        watching = null;
+    };
+    const watch = () => {
+        if (watching !== null) return;
+        watching = setInterval(() => {
+            if (content.el !== null && contentState(content.el) === 'app') {
+                stopWatching();
+                say('loaded');
+            }
+        }, COMMIT_POLL_MS);
+    };
     // A document in the content frame has loaded: the app's, or this start
     // page if its navigation went past the worker. The start page is
     // navigated again once, when this page is controlled; a second time it
@@ -115,19 +155,21 @@ function main() {
     const onContentLoad = async () => {
         const el = content.el;
         if (el === null) return;
-        let href = '';
-        try { href = el.contentWindow?.location.href ?? ''; } catch { /* the app's sandboxed document */ }
-        if (href === 'about:blank') return;
-        if (!isStartPage(el)) {
+        const now = contentState(el);
+        if (now === null) return;
+        if (now === 'app') {
+            stopWatching();
             say('loaded');
             return;
         }
         if (renavigated) {
+            stopWatching();
             say('failed');
             return;
         }
         renavigated = true;
         say('loading');
+        watch();
         await waitForController(askClaim);
         try {
             el.contentWindow.location.replace(new URL(firstPath, location.origin).href);
@@ -206,6 +248,7 @@ function main() {
                 content.create(firstPath);
                 content.el.addEventListener('load', () => void onContentLoad());
                 say('loading');
+                watch();
             },
             onStreamFrame(f) {
                 if (sockets.has(f.streamId)) sockets.onFrame(f);

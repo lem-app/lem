@@ -1022,24 +1022,40 @@ late or missing on that iPhone is not reproduced: Playwright's WebKit loads the 
   answers every a-host path with it) is navigated again once the page is controlled, once; a second
   time is `failed`.
 - **Contract change:** frame→D `content {s: loading|loaded|failed}`, sent when it changes.
-  `loaded` is the content frame's `load` of a document other than the start page. It carries
-  nothing of the app's: no title, location or URL.
-- The dashboard keeps it in the connection's snapshot. A connected app pane that has not said
-  `loaded` for 8 s (at once on `failed`) shows "Still loading <name>…" and Reload, in the
-  Workspace's pane and in an app's own tab. Reload is the user's click only
-  (`ResourceConnection.reloadFrame`): the frame loaded again and a new connection, counted by the
-  reconnect limiter.
+  `loaded` is said once a document other than the start page has committed in the content frame
+  (parsed: `readyState` past `loading`; one the frame cannot read, the app's own CSP sandbox,
+  counts), looked for every 250 ms, with the frame's `load` as the fallback. Not on `load` alone:
+  it waits for every image, font and nested frame, so an app with one that never finishes (a
+  stuck image, a camera stream) would carry the hint while it works (review of #273, S2-1; FL-01,
+  mutation `frame-loaded-on-commit`). It carries nothing of the app's: no title, location or URL.
+- The dashboard keeps it in the connection's snapshot, for an app only (FL-04, mutation
+  `dash-content-app-only`). A connected app pane that has not said `loaded` for 8 s (at once on
+  `failed`) shows "Still loading <name>…" and Reload, in the Workspace's pane and in an app's own
+  tab; never over the placeholder of a tab open in its own tab, which has no frame here. Reload
+  is the user's click only (`ResourceConnection.reloadFrame`): the frame loaded again and a new
+  connection, counted by the reconnect limiter. Over the cap (another tab took the last; the
+  button is disabled at 0) it does nothing and leaves the connection as it was.
+- The frame comes back in a new iframe element (`FrameHost.reload`), so the `ready` awaited is
+  the new document's: the outgoing one's, which its app script can forge, fails the source check,
+  and that document ends with its element. This holds for the build-mismatch reload too.
+- **An app's own tab comes back at its root after Reload.** The first path goes with the first
+  init only (the own-tab shell alone may name it, once: ADR-0014 §3.2), and the init after a
+  reload carries none. That is the intended behaviour, not a bug to fix by sending the path again.
 
 **Residual.** App script shares the connection frame's realm (ADR-0003 §7, RESIDUAL in
 app-frame.js), so it can post `content` as that frame: any word, any number of times. That is
 display only by construction: the dashboard shows or hides the hint and does nothing else on it,
 no reload, reconnect, permit request or limiter count (FL-03 `[secure]`, mutation
 `dash-content-acts`; `connection.test.ts`). An app can therefore hide the hint over itself or show
-it over a page that loaded, which is no more than it can do by drawing its own page.
+it over a page that loaded, which is no more than it can do by drawing its own page. Showing it
+does put the dashboard's Reload at a known place over the app, so a press within 500 ms of the
+hint appearing (each time it appears) does nothing: a forged `failed` cannot slip Reload under a
+click aimed at the app (`StillLoading.test.tsx`). A press after that is the user's, and costs one
+reconnect of that resource's budget.
 
 **Not fixed: a body that stalls.** Once an app's response headers have arrived, a proxied
 response has no timeout (connection.js `ProxyRequests`: it relies on FIN or the channel closing),
 because server-sent events, long polls and slow downloads are quiet for long stretches by design.
 A navigation whose body stops after its headers can still leave a blank document; the hint then
-shows after 8 s, since its `load` never comes. A bounded wait for a navigation's first body byte
+shows after 8 s, since that document never gets past `loading`. A bounded wait for a navigation's first body byte
 is a follow-up, not done here: it needs the worker to tell navigations apart on the frame's side.

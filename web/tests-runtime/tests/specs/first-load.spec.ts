@@ -17,17 +17,20 @@
 // (the field report of 2026-12-08: an iPhone said "Connected · relayed" over
 // a blank pane for good). The start page loaded before any worker existed,
 // so only a claim makes it controlled: a claim that comes late still makes
-// the content frame (FL-01, mutation frame-controller-deadline); a worker
-// that never comes up is said at once, with the pane's hint and its Reload
-// (FL-02, frame-worker-failed-said). The frame's `content`
-// word is display only: forged from the app's realm, it shows or hides the
-// hint and does nothing else (FL-03, dash-content-acts). Chromium and WebKit.
-// FL-01 and FL-02 guard no security control: their mutations' runs must fail
-// on a REGRESSION assertion (the entries' "marker").
+// the content frame, and an app whose document has committed carries no hint
+// though an image of it never finishes (FL-01, mutations
+// frame-controller-deadline and frame-loaded-on-commit); a worker that never
+// comes up is said at once, with the pane's hint and its Reload (FL-02,
+// frame-worker-failed-said). The frame's `content` word is display only:
+// forged from the app's realm, it shows or hides the hint and does nothing
+// else (FL-03, dash-content-acts), and a terminal's frame has none (FL-04,
+// dash-content-app-only). Chromium and WebKit. FL-01 and FL-02 guard no
+// security control: their mutations' runs must fail on a REGRESSION
+// assertion (the entries' "marker").
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, cpState, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, SECURE, cpState, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
 
 /** Every permit asked for relay only, as the guest in the field had. */
 async function relayOnly(page: Page): Promise<void> {
@@ -52,27 +55,37 @@ const REGRESSION = '[regression]';
 
 test.afterEach(async () => {
   await setGlobalHooks([]);
+  await fetch(`${HOST_API}/app?never-image=0`);
 });
 
-test('FL-01: a first visit whose worker claims late: the content frame is still made, and the app shows', async ({ page }) => {
-  test.setTimeout(90_000);
+// The pane's hint waits this long after open (StillLoading.tsx), plus a margin.
+const PAST_HINT_MS = 8_000 + 1_000;
+
+test('FL-01: a first visit whose worker claims late, to an app with an image that never finishes: the app shows, and no hint over it', async ({ page }) => {
+  test.setTimeout(60_000);
   await setGlobalHooks(['sw-late-claim']);
+  await fetch(`${HOST_API}/app?never-image=1`);
   await relayOnly(page);
   await signIn(page);
   await open(page, RES.a1);
   const opened = Date.now();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-path', 'relay');
-  // Connected, and nothing to show yet (the hint over it, after its wait,
-  // is FL-02's and StillLoading.test.tsx's: here the claim comes first).
+  // Connected, and nothing to show yet: the claim comes 5 s after the
+  // session opened (sw-late-claim).
   expect(await appShown(page), 'precondition: no app before the claim').toBe('');
-  // The claim comes (LATE_CLAIM_MS after the worker's activation): the
-  // content frame is made then, not given up on.
-  await expect.poll(() => appShown(page), { timeout: 30_000, message: `${REGRESSION} the app, once the late claim lands` }).toBe(RES.a1.id);
+  // The content frame is made then, not given up on.
+  await expect.poll(() => appShown(page), { timeout: 20_000, message: `${REGRESSION} the app, once the late claim lands` }).toBe(RES.a1.id);
   // The claim landed after the 3 s the frame used to wait past open, or this
   // test proves nothing: fail it rather than pass it meaningless.
   const took = Date.now() - opened;
-  expect(took, `precondition: the claim came ${took} ms after open, not past the old 3 s give-up`).toBeGreaterThan(3_500);
-  await expect(hint(page)).toBeHidden();
+  expect(took, `precondition: the claim came ${took} ms after open, not past the old 3 s give-up`).toBeGreaterThan(3_000);
+  // Its image never finishes, so its document never fires load; it is shown
+  // all the same, and past the hint's wait there is no hint over it.
+  const kid = (await resourceFrame(page, RES.a1)).childFrames()[0];
+  expect(await kid?.evaluate(() => (document.getElementById('never') as HTMLImageElement | null)?.complete), 'precondition: the image is still loading').toBe(false);
+  const left = opened + PAST_HINT_MS - Date.now();
+  if (left > 0) await page.waitForTimeout(left);
+  await expect(hint(page), `${REGRESSION} no hint over an app whose document has committed`).toBeHidden();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
 });
 
@@ -88,6 +101,8 @@ test('FL-02: a label worker that does not come up: the pane says so at once, and
     (window as unknown as { __fl02: number }).__fl02 = 1;
   });
   await setGlobalHooks([]);
+  // Reload takes a press only 500 ms after the hint appeared (ARM_MS).
+  await page.waitForTimeout(600);
   await hint(page).getByRole('button', { name: 'Reload' }).click();
   await expect.poll(() => appShown(page), { timeout: 30_000 }).toBe(RES.a1.id);
   await expect(hint(page)).toBeHidden();
@@ -125,4 +140,14 @@ test(`${SECURE} FL-03: a content word forged from the app's realm only shows or 
   await expect(hint(page), 'the forged failed shows the hint').toBeVisible();
   await conn.evaluate((d) => window.parent.postMessage({ v: 1, t: 'content', s: 'loaded' }, d), D);
   await expect(hint(page)).toBeHidden();
+});
+
+test(`${SECURE} FL-04: a terminal's frame has no content word: one posted from it shows nothing`, async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.termA);
+  const conn = await resourceFrame(page, RES.termA);
+  await conn.evaluate((d) => window.parent.postMessage({ v: 1, t: 'content', s: 'failed' }, d), D);
+  await page.waitForTimeout(1_000);
+  await expect(hint(page), `${SECURE} a hint over a terminal, from its frame's content word`).toHaveCount(0);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
 });

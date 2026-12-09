@@ -1115,17 +1115,18 @@ export class ResourceConnection {
    * The user's Reload of an app whose frame has not shown a document (the
    * pane's hint): the frame is loaded again and connected anew, counted by
    * the reconnect limiter as a reconnect is. Only ever a click: no frame
-   * message calls this.
+   * message calls this. The frame comes back in a new element (FrameHost
+   * reload), so the `ready` awaited is the new document's: the outgoing one's
+   * fails the source check. An app's own tab comes back at its root: the
+   * first path goes with the first init only (ADR-0014 §3.2).
    */
   async reloadFrame(): Promise<void> {
     // Not before init, nor while a prepare is awaited (2): its fp belongs to
     // the frame being replaced.
     if (this.closed || !this.initPosted || this.prepared !== null) return;
-    const id = this.d.resource.ref.id;
-    if (!this.d.limiter.take(id)) {
-      this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
-      return;
-    }
+    // Over the cap (another tab took the last one: the button is disabled
+    // at 0): nothing, and the connection as it was, which may be live.
+    if (!this.d.limiter.take(this.d.resource.ref.id)) return;
     const prev = this.attempt;
     if (prev !== null && !prev.established) this.abandoned = prev.cid;
     this.endAttempt('user');

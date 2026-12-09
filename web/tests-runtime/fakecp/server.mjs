@@ -236,16 +236,22 @@ let globalHooks = new Set();
 // The own-tab deployment switch (ADR-0014): off unless the hook says on.
 const ownTab = () => globalHooks.has('own-tab');
 // Harness only, what a first visit on a slow browser can meet (the field
-// report of 2026-12-08): `sw-late-claim` serves the label worker with its
-// clients.claim() (on activation, and on the start page's `claim`) made
-// LATE_CLAIM_MS late; `sw-missing` serves no worker at all, so registering
-// it fails. Each edit must match, or the fake stops: drift fails the suite.
-const LATE_CLAIM_MS = 12000;
+// report of 2026-12-08). `sw-late-claim` serves the label worker with no
+// clients.claim() on activation, and none on the start page's `claim` until
+// it has `started` (its init accepted); the first `claim` after that (the one
+// the frame sends as its session opens) is answered LATE_CLAIM_MS later. So
+// the start page is controlled that long after the session opened: past the
+// 3 s the frame used to wait (FL-01), and no longer. `sw-missing` serves no
+// worker at all, so registering it fails. Each edit must match, or the fake
+// stops: drift fails the suite.
+const LATE_CLAIM_MS = 5000;
 function workerAsHooked(body) {
     if (!globalHooks.has('sw-late-claim')) return body;
     const edits = [
-        ['    await self.clients.claim();\n', `    setTimeout(() => self.clients.claim(), ${LATE_CLAIM_MS});\n`],
-        ['        event.waitUntil(self.clients.claim());\n', `        setTimeout(() => self.clients.claim(), ${LATE_CLAIM_MS});\n`],
+        ['    await self.clients.claim();\n', ''],
+        ['        event.waitUntil(self.clients.claim());\n',
+            `        if (self.rtStarted === true && self.rtClaim === undefined) self.rtClaim = setTimeout(() => self.clients.claim(), ${LATE_CLAIM_MS});\n`],
+        ["    if (type === 'started') {\n", "    if (type === 'started') {\n        self.rtStarted = true;\n"],
     ];
     for (const [find, replace] of edits) {
         if (body.split(find).length !== 2) throw new Error(`sw-late-claim: ${JSON.stringify(find)} is not in label-sw.js once`);

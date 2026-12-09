@@ -124,3 +124,24 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
     expect(post).not.toHaveBeenCalled();
   });
 });
+
+describe('FrameHost: reload', () => {
+  it("[secure] the frame comes back in a new element: the outgoing document's messages (a forged ready) are not taken, the new one's are", () => {
+    const f = frame();
+    const before = f.host.el;
+    const old = before.contentWindow;
+    if (old === null) throw new Error('no frame window');
+    f.host.reload();
+    const now = f.host.el;
+    expect(now).not.toBe(before);
+    expect(before.isConnected).toBe(false);
+    expect(now.parentElement).toBe(f.parent);
+    expect(now.getAttribute('title')).toBe('Terminal: t');
+    expect(now.getAttribute('sandbox')).toBe(before.getAttribute('sandbox'));
+    expect(now.src).toBe(`${ORIGIN}/__bb/term`);
+    f.deliver({ v: 1, t: 'ready', build: 'abcdef012345' }, { source: old });
+    expect(f.got).toEqual([]);
+    f.deliver({ v: 1, t: 'ready', build: 'abcdef012345' }, { source: now.contentWindow });
+    expect(f.got.map((m) => m.t)).toEqual(['ready']);
+  });
+});

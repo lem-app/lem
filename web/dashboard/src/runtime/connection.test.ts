@@ -1870,11 +1870,13 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.limiter.left(app.ref.id)).toBe(left - 1);
   });
 
-  it('Reload over the cap is refused, and reloads nothing', async () => {
+  it('Reload over the cap (another tab took the last) does nothing, and leaves the live connection be', async () => {
     const s = await openApp();
     while (s.limiter.left(app.ref.id) > 0) s.limiter.take(app.ref.id);
+    const posted = s.posted.length;
     await s.conn.reloadFrame();
     expect(s.reloads()).toBe(0);
-    expect(s.conn.snapshot.status).toBe('limited');
+    expect(s.posted.length).toBe(posted);
+    expect(s.conn.snapshot.status).toBe('open');
   });
 });

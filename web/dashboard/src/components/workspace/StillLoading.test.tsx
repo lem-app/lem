@@ -20,7 +20,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnSnapshot, ResourceConnection } from '@/runtime/connection';
-import { STILL_LOADING_MS, StillLoading } from './StillLoading';
+import { ARM_MS, STILL_LOADING_MS, StillLoading } from './StillLoading';
 
 function fakeConn(start: Partial<ConnSnapshot>) {
   let snap: ConnSnapshot = {
@@ -102,6 +102,26 @@ describe('StillLoading', () => {
     }
     act(() => vi.advanceTimersByTime(STILL_LOADING_MS * 3));
     expect(f.reloadFrame).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(f.reloadFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it("[secure] a press within ARM_MS of the hint appearing does nothing: a forged failed cannot put Reload under the user's click", () => {
+    const f = fakeConn({ content: 'loaded' });
+    render(<StillLoading conn={f.conn} label="grafana" />);
+    // Forged at the moment the user clicks inside the app.
+    f.set({ content: 'failed' });
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    act(() => vi.advanceTimersByTime(ARM_MS - 1));
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(f.reloadFrame).not.toHaveBeenCalled();
+    // Hidden and shown again: unarmed again.
+    f.set({ content: 'loaded' });
+    f.set({ content: 'failed' });
+    act(() => vi.advanceTimersByTime(ARM_MS - 1));
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(f.reloadFrame).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     expect(f.reloadFrame).toHaveBeenCalledTimes(1);
   });

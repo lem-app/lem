@@ -1864,5 +1864,33 @@
         "count": 2
       }
     ]
+  },
+  "frame-loaded-on-commit": {
+    "control": "Review of #273 (S2-1): an app frame says loaded once a document of the app has committed, not on its load event, which waits for every image and nested frame",
+    "spec": "FL-01",
+    "target": "runtime:app-frame.js",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "            if (content.el !== null && contentState(content.el) === 'app') {\n",
+        "replace": "            if (false) {\n"
+      }
+    ]
+  },
+  "dash-content-app-only": {
+    "control": "Field report 2026-12-08: the content word is an app's: a terminal frame's is not kept, nor is the hint shown over a terminal (both places removed)",
+    "spec": "FL-04",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.d.resource.ref.kind === \"app\" && this.initPosted && !this.closed) this.contentSaid(m.s);",
+        "replace": "if (this.initPosted && !this.closed) this.contentSaid(m.s);",
+        "count": 2
+      },
+      {
+        "find": "tab.conn !== null && tab.ref.kind === \"app\" ?",
+        "replace": "tab.conn !== null ?"
+      }
+    ]
   }
 }

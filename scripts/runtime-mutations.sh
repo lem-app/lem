@@ -42,6 +42,9 @@ if [ "${#names[@]}" -eq 0 ]; then
 fi
 
 survived=0
+# Entries killed on another marker than [secure]: listed at the end, for the
+# reviewer (README: a security control's entry never names a marker).
+others=()
 for name in "${names[@]}"; do
   spec="$(grep -A2 "^  \"$name\": {" "$FILE" | sed -nE 's/^    "spec": "(.*)",$/\1/p')"
   # An entry may name the engine whose layer it guards ("project"); else Chromium.
@@ -53,6 +56,7 @@ for name in "${names[@]}"; do
   # load, the field report of 2026-12-08).
   marker="$(sed -nE 's/^    "marker": "\[([a-z]+)\]",?$/\1/p' <<<"$block")"
   marker="${marker:-secure}"
+  [ "$marker" != secure ] && others+=("$name [$marker]")
   out="$(mktemp)"
   env_engines=()
   [ "$project" != chromium ] && env_engines=(RT_ALL_ENGINES=1)
@@ -74,4 +78,5 @@ for name in "${names[@]}"; do
   fi
   rm -f "$out"
 done
+echo "not [secure] (${#others[@]}): ${others[*]:-none}"
 exit "$survived"

@@ -370,13 +370,12 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const s = useConn(tab);
   const inv = useInventory();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
-  // Open: an app's hint if it has shown nothing yet; never over a pane in
-  // its own tab (no frame here).
+  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} />;
+  // Open: an app's hint if it has shown nothing yet.
   if (s.status === 'open')
-    return tab.conn !== null && tab.ref.kind === 'app' && tab.elsewhere !== true ? (
+    return tab.conn !== null && tab.ref.kind === 'app' ? (
       <StillLoading conn={tab.conn} label={tab.label} className={at} />
     ) : null;
-  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} />;
   const where = `${tab.label} on ${tab.machineAlias}`;
   const again = (
     <Button size="sm" variant="outline" onClick={() => void inv.reload()}>
