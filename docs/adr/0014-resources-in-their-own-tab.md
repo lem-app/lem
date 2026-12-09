@@ -744,13 +744,14 @@ check app sharing uses (ADR-0013 §7.1): otherwise `POST /v1/tabs` and `/__lem/t
 
 Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is never shown by Lem.
 
-- **Where.** "Open in its own tab" on a Workspace tab's menu, for the owner and for a guest (today a
-  guest's tab gets none of the owner's items, Rename, Details or Share
-  [V `web/dashboard/src/components/workspace/Panes.tsx:161-163`]: this one is added for both), and
-  on the resource's Details. The menu item is its label only (2026-12-08: the line under it only
-  restated the label). For an app, the confirm page, and the Details button's tooltip, say "You
+- **Where.** "Open in its own tab" on a Workspace pane's head, for the owner and for a guest (a
+  guest's pane gets none of the owner's items, Rename, Details or Share: this one is there for
+  both), and on the resource's Details. On the head it is an icon button (ArrowSquareOut) named
+  "Open in its own tab: <label>", beside Full screen, and not in More as well (2026-12-09: one
+  entry for one action, one tap from the pane; it was More's first item). It is its label only
+  (2026-12-08: the line under the menu item only restated the label). For an app, the confirm page, and the Details button's tooltip, say "You
   sign in to the app once more there.", the one fact the label does not carry.
-- **A move.** From a pane (its menu, Safari's line), and from Details while the resource has a pane
+- **A move.** From a pane (its head's button, Safari's line), and from Details while the resource has a pane
   in that Workspace page, the open is a move. The intent says so (`move`). When the control plane
   mints the tab's code for it, the open page (`/tab/<label>`, the dashboard's origin) writes
   `lem.tab.moved.v1.<w>`. The Workspace page that opened the window hears that as a storage event
@@ -766,7 +767,7 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
     keeps the state per user and Workspace tab ID (`lem.workspace.elsewhere.v1.<user>.<tab id>` in
     `D`'s `localStorage`, removed at sign-out and when the tab is closed or leaves the stored
     workspace), so a reload connects no second copy. **Use here** connects the pane again; the pane
-    menu has **Use here** in place of "Open in its own tab", and its X closes it. From Details,
+    head's button is **Use here** (ArrowSquareIn) in place of "Open in its own tab", and its X closes it. From Details,
     every pane of the resource that is still connected lets go.
   - The own tab is left as it is when the pane is used again: `D` has no route that ends one tab
     session (`replaced` is the 65th row's eviction, not a target), so a terminal has two viewers
@@ -789,7 +790,7 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
 - **Home Screen:** Safari's "Add to Home Screen" works as a bookmark of the tab's `/`. No web app
   manifest: a standalone web app has storage of its own on iOS (M-6).
 - **Not available:** an engine too old for a guest app tab is the uniform not found, as in the
-  Workspace; a same-site deployment shows no menu item.
+  Workspace; a same-site deployment shows no such button.
 
 ## 14. Audit
 

@@ -62,7 +62,7 @@ const TITLES: Record<Route['name'], string> = {
   shared: 'Shared with me',
   invitation: 'Invitation',
   tab: 'Open in its own tab',
-  'not-found': 'Not found',
+  'not-found': 'Page not found',
 };
 
 type Crumb = { label: string; path?: string };

@@ -73,12 +73,11 @@ async function tabOriginOf(page: Page, r: Res): Promise<string> {
   return (await originOf(page, r)).replace(/^https:\/\/[ar]/, 'https://t');
 }
 
-/** The pane menu's "Open in its own tab" for r, in page's Workspace. */
+/** The pane head's "Open in its own tab" for r, in page's Workspace. */
 async function ownTabItem(page: Page, r: Res): Promise<Locator> {
   await go(page, '/workspace');
   await tab(page, r).click();
-  await workspace(page).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  return page.getByRole('menuitem', { name: /^Open in its own tab/ });
+  return workspace(page).getByRole('button', { name: `Open in its own tab: ${r.label}`, exact: true });
 }
 
 /** The bar is up and the connection open. */
@@ -87,7 +86,7 @@ async function live(p: Page): Promise<void> {
   await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
 }
 
-/** Opens r in its own tab from page's Workspace (the pane's More menu), as
+/** Opens r in its own tab from page's Workspace (the pane head's button), as
  * a person does: the window it opens goes to the t host's start, the
  * dashboard's /tab/<label> takes the Workspace's intent and mints, and the
  * land page exchanges the code. Resolves with the tab, live. */
@@ -438,7 +437,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     });
     const q = await stranger.context().newPage();
     await q.goto(url);
-    await expect(q.getByText('Nothing here')).toBeVisible({ timeout: 30_000 });
+    await expect(q.getByRole('heading', { name: 'Page not found' })).toBeVisible({ timeout: 30_000 });
     await sleep(2000);
     expect(mints.filter((s) => s < 300), `${SECURE} another user minted a code for the owner's tab`).toEqual([]);
     expect(reqs.filter((x) => labelHost(x.url())).map((x) => x.url()), `${SECURE} another user's profile reached the owner's resource origin`).toEqual([]);
@@ -533,6 +532,9 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(tab(owner, r).getByTestId('tab-elsewhere')).toBeVisible();
     await expect(tab(owner, r).getByRole('button').first()).toHaveAccessibleName(new RegExp(`^${r.label} machine-c In its own tab$`));
     await expect(workspace(owner).getByRole('button', { name: `Connection: ${r.label}` }), 'a connection chip on a pane with no connection').toHaveCount(0);
+    // The head's button is Use here now, in Open in its own tab's place.
+    await expect(workspace(owner).getByRole('button', { name: `Use here: ${r.label}`, exact: true })).toBeVisible();
+    await expect(workspace(owner).getByRole('button', { name: `Open in its own tab: ${r.label}`, exact: true })).toHaveCount(0);
     const placeholder = workspace(owner).getByTestId('pane-elsewhere');
     await expect(placeholder).toHaveText('In its own tabUse here');
     expect(await framed(owner, r), "the pane kept its frame").toBe(false);
@@ -569,6 +571,55 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect(await framed(owner, r)).toBe(true);
     await expect(workspace(owner).getByTestId('pane-elsewhere')).toHaveCount(0);
     await p.close();
+  });
+
+  test("OT-E13: the pane head: Open in its own tab is a button of its own, not in More too; at 390 and 320 px every control stays on one row and the name still shows", async ({ people: { owner } }) => {
+    test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
+    test.setTimeout(240_000);
+    const a = await machineId(owner, 'a');
+    const t = await createTerminal(owner, a, uniq('headterm'));
+    const app = await connectApp(owner, a, uniq('headapp'));
+    for (const r of [t, app]) {
+      await owner.setViewportSize({ width: 1280, height: 800 });
+      const own = await ownTabItem(owner, r);
+      await expect(own).toBeEnabled({ timeout: 15_000 });
+      await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+      // One entry for one action: More has no own-tab item.
+      await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
+      await expect(owner.getByRole('menu')).toBeVisible();
+      await expect(owner.getByRole('menuitem', { name: /own tab/ })).toHaveCount(0);
+      await owner.keyboard.press('Escape');
+      const head = workspace(owner).getByTestId('pane-head').filter({ has: owner.getByRole('button', { name: `Open in its own tab: ${r.label}`, exact: true }) });
+      const beside = head.getByTestId('pane-beside');
+      await expect(beside).toHaveAccessibleName(r.kind === 'app' ? `Open ${r.label} in another tab` : 'New terminal on machine-a');
+      const buttons = [
+        beside,
+        own,
+        head.getByRole('button', { name: `Full screen: ${r.label}`, exact: true }),
+        head.getByRole('button', { name: `More: ${r.label}`, exact: true }),
+      ];
+      for (const width of [1280, 390, 320]) {
+        await owner.setViewportSize({ width, height: 844 });
+        await sleep(400);
+        const box = await head.boundingBox();
+        if (box === null) throw new Error(`no pane head at ${width} px`);
+        expect(await head.evaluate((e) => e.scrollWidth - e.clientWidth), `the pane head overflows at ${width} px`).toBeLessThanOrEqual(0);
+        expect(box.x + box.width, `the pane head is wider than the screen at ${width} px`).toBeLessThanOrEqual(width);
+        // Every control on the head's one row, inside it.
+        for (const b of buttons) {
+          await expect(b).toBeVisible();
+          const bb = await b.boundingBox();
+          if (bb === null) throw new Error('a head button has no box');
+          expect(bb.x + bb.width, `a head button leaves the head at ${width} px`).toBeLessThanOrEqual(box.x + box.width + 0.5);
+          expect(Math.abs(bb.y + bb.height / 2 - (box.y + box.height / 2)), `a head button wrapped at ${width} px`).toBeLessThan(4);
+        }
+        // The name gives way last: some of it always shows.
+        const name = await head.getByTestId('pane-name').evaluate((e) => e.clientWidth);
+        expect(name, `the resource's name cut to nothing at ${width} px`).toBeGreaterThanOrEqual(40);
+        if (width !== 320) await owner.screenshot({ path: path.join(SCREENS, `pane-head-${r.kind}-${width === 1280 ? 'desktop' : width}.png`) });
+      }
+    }
+    await owner.setViewportSize({ width: 1280, height: 800 });
   });
 
   // The field report of 2026-12-08: a guest whose path needs the relay
@@ -706,11 +757,12 @@ test.describe('own tabs off (the samesite lane)', () => {
     await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
     await expect(owner.getByRole('menu')).toBeVisible();
     await expect(owner.getByRole('menuitem', { name: /^Open in its own tab/ }), `${SECURE} the Workspace offers an own tab where they are off`).toHaveCount(0);
+    await expect(workspace(owner).getByRole('button', { name: /^Open in its own tab/ }), `${SECURE} the Workspace offers an own tab where they are off`).toHaveCount(0);
     await owner.keyboard.press('Escape');
     const t = await tabOriginOf(owner, r);
     const label = new URL(t).hostname.split('.')[0] ?? '';
     await owner.goto(`${D}/tab/${label}`);
-    await expect(owner.getByText('Nothing here'), `${SECURE} /tab/<label> is a page where own tabs are off`).toBeVisible({ timeout: 20_000 });
+    await expect(owner.getByRole('heading', { name: 'Page not found' }), `${SECURE} /tab/<label> is a page where own tabs are off`).toBeVisible({ timeout: 20_000 });
     const top = await owner.context().newPage();
     const reqs = watchRequests(owner.context());
     await top.goto(`${t}/`);

@@ -15,7 +15,7 @@
 
 /**
  * "Open in its own tab" in the dashboard's chrome (ADR-0014 §13): the
- * Workspace tab's menu (the owner's and a guest's), the resource's Details,
+ * Workspace pane's head (the owner's and a guest's), the resource's Details,
  * and Safari's line over an app's pane. Each writes the intent and opens
  * the shell's start page in the click (lib/own-tab.ts). Where the resource
  * has a pane, the pane keeps its place and lets go of its connection once
@@ -32,7 +32,6 @@ import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import type { ResourceRef } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
-import type { MenuItem } from '@/components/ui/menu';
 import { dismissHint, hintDismissed, isWebKit, openOwnTab, tabLabelFor } from '@/lib/own-tab';
 import { pageStorage } from '@/runtime/persist';
 
@@ -90,21 +89,7 @@ export function useOpenOwnTab(
   return () => openOwnTab(pageStorage(), label, session.user.id, cfg, Date.now(), moved);
 }
 
-/** The Workspace tab menu's item, or null where own tabs are off: moved
- * lets the pane go once its tab is opened. */
-export function useOwnTabItem(machineId: string, ref: ResourceRef, moved?: () => void): MenuItem | null {
-  const { session } = useLem();
-  const open = useOpenOwnTab(machineId, ref.id, moved);
-  if (session.own_tab !== true) return null;
-  return {
-    label: OWN_TAB,
-    icon: <ArrowSquareOutIcon aria-hidden="true" />,
-    disabled: open === null,
-    onSelect: () => open?.(),
-  };
-}
-
-/** The resource's Details: the same, as a button. As the pane menu's,
+/** The resource's Details: the same, as a button. As the pane head's,
  * while the resource has a pane in this page's Workspace: once the tab's
  * code is minted its panes keep their place and let go of their
  * connections (Workspace.elsewhere); with none there is nothing to let go,

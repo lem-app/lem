@@ -211,13 +211,7 @@ export function UserPage({ id }: { id: string }) {
     </Link>
   );
   if (isNotFound(res.error))
-    return (
-      <NotFoundCard
-        text={`No user ${id} on this control plane.`}
-        back={`${BASE}/users`}
-        backLabel="Back to users"
-      />
-    );
+    return <NotFoundCard title="User not found" id={id} back={`${BASE}/users`} backLabel="Back to users" />;
   const d = res.data;
   return (
     <>
