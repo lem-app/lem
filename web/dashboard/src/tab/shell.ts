@@ -506,9 +506,10 @@ export class TabShell {
     this.set({ s: 'live' });
   }
 
-  /** Off for this tab (§9). */
-  copyOff(): void {
-    if (this.me !== null) this.copy?.set(this.me.machine_id, 'off');
+  /** The bar's Program copy switch (§9): off pauses program copy in this
+   * tab's page, on gives back the mode it paused (never more). */
+  programCopy(on: boolean): void {
+    if (this.me !== null) this.copy?.pause(this.me.machine_id, !on);
   }
 
   /** The bfcache gave the page back (pageshow persisted): it asks again

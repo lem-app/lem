@@ -78,7 +78,7 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "D ends the connection"
         },
         "copy": {
-          "adr": "ADR-0003 §9.1",
+          "adr": "ADR-0003 §9.1; ADR-0014 §9",
           "dir": "D→frame",
           "fields": {
             "allow": {
@@ -86,12 +86,16 @@ export const FRAME_CONTRACT = Object.freeze({
             },
             "off": {
               "type": "boolean"
+            },
+            "paused": {
+              "type": "boolean"
             }
           },
           "optional": [
-            "off"
+            "off",
+            "paused"
           ],
-          "when": "a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says (\"copy\":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D)"
+          "when": "a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says (\"copy\":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D). paused true: an own tab's Program copy switch is off (ADR-0014 §9): the frame writes and asks nothing, while allow and off still give the mode underneath, so the switch turned on again (paused absent) gives back exactly that mode and never more; absent is not paused"
         },
         "copy_ask": {
           "adr": "ADR-0003 §9.1",

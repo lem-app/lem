@@ -27,7 +27,7 @@
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
       {
-        "find": "it.label === label && ",
+        "find": "it.label !== label || ",
         "replace": ""
       }
     ]
@@ -38,7 +38,7 @@
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
       {
-        "find": "it.user === userId && ",
+        "find": "it.user !== userId || ",
         "replace": ""
       }
     ]
@@ -49,8 +49,8 @@
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
       {
-        "find": "&& fresh(it.at, now);",
-        "replace": ";"
+        "find": " || !fresh(it.at, now)) return 'none';",
+        "replace": ") return 'none';"
       }
     ]
   },
@@ -60,8 +60,8 @@
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
       {
-        "find": "    store.removeItem(key);\n    return it !== null",
-        "replace": "    return it !== null"
+        "find": "    store.removeItem(key);\n    if (it === null",
+        "replace": "    if (it === null"
       }
     ]
   },

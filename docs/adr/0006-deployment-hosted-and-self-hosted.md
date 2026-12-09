@@ -3,6 +3,8 @@
 - **Status:** Proposed, revision 5, for owner decision. Revisions 4-5 stage a per-user relay cap in
   §3.6, Appendix C and Q6 (owner, 2026-11-28; review 3). Appendix B: reviews 1-3. Design only.
 - **Date:** 2026-11-28 · **Deciders:** project owner, architect thread
+- *Amended 2026-12-09:* the hosted frames domain is `lemhosted.app`; `lemhost.app` is retired and
+  kept registered (§4, §5).
 - **Depends on:** PLAN P7 (gate: "clean self-host with upstream domains blocked") and YAGNI;
   ADR-0001; ADR-0002 §3, §4, §7, §10-§12, Q1, Q6; ADR-0003 §7, §8, §11.2, §12; ADR-0004 §9; ADR-0005
   (proposed, branch `adr/0005-install-release`). ADR-0005 §4.1 defines the release artifacts deployed
@@ -304,7 +306,8 @@ running. The instance reboots in a weekly window when `/var/run/reboot-required`
 ## 4. DNS and TLS
 
 *Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §7.3, §14):* a second zone, `lemhosted.app` (publications), gets its own wildcard certificate by DNS-01, CAA, the IAM policy extended to `_acme-challenge.lemhosted.app`, and its own nginx `server` block with its own rate limits; from ADR-0011's phase 2, nginx `stream` with `ssl_preread` and Caddy for custom domains. The frame domain `lemhost.app` (§5) gets the same treatment as `*.u.lem.gg` when frames move.
-*Withdrawn 2026-12-08 with ADR-0011:* none of this is planned for `lemhosted.app`, which is registered, unused and reserved, with no decision yet on another use: no certificate, records, IAM extension, `server` block, `stream` routing or Caddy. The last sentence, on `lemhost.app`, stands.
+*Withdrawn 2026-12-08 with ADR-0011:* none of this is planned for publications: no publication `server` block, `stream` routing or Caddy. The last sentence, on the frame domain, stands.
+*Amended 2026-12-09:* `lemhosted.app` is the frame domain instead (§5), with the frames' treatment, not the publications': a wildcard A record, CAA, `_acme-challenge.lemhosted.app` a CNAME into `lem.gg`'s zone, and one certificate with `app.lem.gg`. `lemhost.app`, the frame domain from 2026-12-07, is retired: its wildcard A and `_acme-challenge` CNAME are removed after a renewal cycle, then its CAA, and it stays registered ([`frame-domain.md`](../operations/frame-domain.md)).
 
 ### 4.1 Records (zone `lem.gg`)
 
@@ -449,6 +452,14 @@ CNAME into the dashboard's zone (`LEM_ORIGIN_ACME_CNAME`, a name of the shape `<
 kept for it), so lego's key never writes the frames' zone. While `lem.env`'s names differ from those
 the running nginx serves, `lem-renew` issues nothing unless run by hand with `--move`, and it
 reloads nginx only onto a certificate that covers the names nginx serves.
+
+*Amended 2026-12-09:* production's frames moved to `lemhost.app` on 2026-12-07 and, with own tabs
+([ADR-0014](0014-resources-in-their-own-tab.md)), to **`lemhosted.app`** on 2026-12-09, by the same
+runbook; publishing's withdrawal (2026-12-08, which also withdraws the 2026-12-04 note's last
+sentence) freed that domain. The hosted service's second
+registrable domain is `lemhosted.app`. `lemhost.app` is retired: it serves nothing and stays
+registered, because browsers still hold data for its origins that sign-out cannot clear
+([ADR-0003](0003-browser-origins-domains-and-runtime-isolation.md) §8.2).
 
 ### 5.1 What it buys
 

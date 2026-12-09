@@ -26,7 +26,7 @@ import { test } from 'node:test';
 import {
     FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, insertAsPaste, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
     gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
-    WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, touchScroll, wordAt,
+    WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, pausedCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser,
@@ -420,6 +420,47 @@ test('[secure] tabCopy: from the tab shell, copy only lowers, or answers the fra
     }
     // Allowed with off in the same message is Off.
     assert.deepEqual(tabCopy(allowed, { allow: true, off: true }, true), off);
+});
+
+// ADR-0014 §9: a tab's Program copy switch pauses the mode the frame holds
+// and gives back exactly that mode, never more. The frame's steps for each
+// copy message from the shell: the mode by tabCopy, then pausedCopy.
+test('[secure] pausedCopy: a tab\'s switch off writes nothing; on gives back the mode held, never more', () => {
+    const step = (held, m, asked = false) => {
+        const mode = tabCopy(held, m, asked);
+        return { mode, now: pausedCopy(mode, m.paused) };
+    };
+    const allowed = { allow: true, off: false };
+    const ask = { allow: false, off: false };
+    const off = { allow: false, off: true };
+    // Allowed: off writes nothing, and the mode is kept underneath.
+    let s = step(allowed, { allow: true, paused: true });
+    assert.deepEqual(s.now, { allow: false, off: false });
+    assert.deepEqual(s.mode, allowed);
+    // On again: Allowed, as before.
+    s = step(s.mode, { allow: true });
+    assert.deepEqual(s.now, allowed);
+    // Ask first: paused and back, still Ask first; the switch is no answer.
+    s = step(ask, { allow: false, paused: true });
+    assert.deepEqual(s.now, ask);
+    for (const asked of [false, true]) {
+        s = step(ask, { allow: false, paused: true }, asked);
+        s = step(s.mode, { allow: false }, asked);
+        assert.deepEqual(s.now, ask);
+    }
+    // The switch on is never a raise: a shell that says allow on the way
+    // back over Ask first or Off gets no more than the mode held.
+    assert.deepEqual(step(ask, { allow: true }).now, ask);
+    assert.deepEqual(step(off, { allow: true }).now, off);
+    assert.deepEqual(step(off, { allow: true, off: false }, true).now, off);
+    // A lowering while paused holds when the switch is on again.
+    s = step(allowed, { allow: true, paused: true });
+    s = step(s.mode, { allow: false, off: true, paused: true });
+    s = step(s.mode, { allow: true });
+    assert.deepEqual(s.now, off);
+    // Paused never lifts an Off, and never says the SYN takes copies.
+    assert.deepEqual(pausedCopy(off, true), off);
+    assert.deepEqual(pausedCopy(off, false), off);
 });
 
 // ADR-0014 §9 (and ADR-0003 §9.1): the clipboard stays write-only in the

@@ -16,13 +16,14 @@
 // Own tabs (ADR-0014, build step 6) against the real control plane, the
 // real engines and real browsers: a resource opened from the Workspace in
 // a tab of its own, on its t<core> host under the frames' suffix
-// (lemhost.test, another site than the dashboard, as lemhost.app is beside
+// (lemhost.test, another site than the dashboard, as lemhosted.app is beside
 // app.lem.gg), framing the resource's unchanged a or r origin. Where own
 // tabs are off (the samesite lane: the switch on, the frames same-site, so
 // the site check keeps them off) the dashboard offers none and the routes
 // answer as they did before the feature. The protocol side (OT-19, the
 // switch off on a cross-site control plane) is the probe's TestOwnTabs.
 
+import path from 'node:path';
 import type { BrowserContext, Frame, Locator, Page, Request } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/people.ts';
 import {
@@ -37,7 +38,6 @@ import {
   expectProbeSees,
   go,
   machineId,
-  open,
   originOf,
   plant,
   relayHandleOf,
@@ -105,6 +105,23 @@ async function ownTab(page: Page, r: Res): Promise<Page> {
   expect(u.pathname + u.search + u.hash, `${SECURE} the tab's address kept the code or the open`).toBe('/');
   return p;
 }
+
+/** The pane of r in page's Workspace, open in its own tab: Use here, and
+ * it is connected there again. */
+async function useHere(page: Page, r: Res): Promise<void> {
+  await go(page, '/workspace');
+  await tab(page, r).click();
+  await workspace(page).getByTestId('pane-elsewhere').getByRole('button', { name: 'Use here' }).click();
+  await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+}
+
+/** Whether page holds a frame of r (its pane's). */
+async function framed(page: Page, r: Res): Promise<boolean> {
+  const src = `${await originOf(page, r)}${r.kind === 'terminal' ? '/__bb/term' : '/__bb/start'}`;
+  return page.frames().some((f) => f.url() === src);
+}
+
+const SCREENS = path.resolve('results/own-tab-screens');
 
 /** r's terminal frame under the tab p. */
 async function termFrame(p: Page, page: Page, r: Res): Promise<Frame> {
@@ -216,10 +233,11 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const f = await termFrame(p, owner, r);
     const word = uniq('own');
     await typeIn(p, f, `echo ${word}-$((6*7))\r`, `${word}-42`);
-    // A move: its pane left the Workspace (OT-E12 has the rest). The same
-    // shell as the Workspace's: opened there again, what the tab ran is in it.
-    await expect(tab(owner, r)).toHaveCount(0, { timeout: 15_000 });
-    await open(owner, r);
+    // Its pane let go of its connection and kept its place (OT-E12 has the
+    // rest). The same shell as the Workspace's: used there again, what the
+    // tab ran is in it.
+    await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
+    await useHere(owner, r);
     const mine = await resourceFrame(owner, r);
     await expect(mine.locator('.lem-test-rows')).toContainText(`${word}-42`, { timeout: 20_000 });
     // N3: while the cover of a bfcache restore's check is up, the page under
@@ -456,8 +474,8 @@ test.describe('own tabs on (cross-site lanes)', () => {
       return last;
     };
     // The tab's allocation is a coturn session made after its click: the
-    // Workspace pane's (closed by the move, perhaps not yet released) was
-    // made before, and does not count.
+    // Workspace pane's (let go once the tab opened, perhaps not yet
+    // released) was made before, and does not count.
     await steady(own);
     const ownSeen = relaySessions(own).seen;
     const p = await ownTab(owner, r);
@@ -481,10 +499,14 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
   });
 
-  test("OT-E12: Open in its own tab is a move: a blocked window leaves the pane; an opened tab takes it, and the tab's Workspaces link does not bring it back", async ({ people: { owner } }) => {
+  test("OT-E12: Open in its own tab: a blocked window leaves the pane connected; an opened tab leaves it in place holding no connection and no relay, across a reload, until Use here", async ({ people: { owner, ids } }) => {
     test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
-    const a = await machineId(owner, 'a');
-    const r = await createTerminal(owner, a, uniq('moved'));
+    test.setTimeout(300_000);
+    // Machine c is behind NAT: the pane's connection is relayed, so letting
+    // it go shows on the owner's relay handle.
+    const c = await machineId(owner, 'c');
+    const r = await createTerminal(owner, c, uniq('moved'));
+    const own = relayHandleOf(ids.owner);
     // A blocked window, as a popup blocker answers: window.open gives null
     // and no window opens. The pane stays, connected.
     const item = await ownTabItem(owner, r);
@@ -498,23 +520,54 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect(owner.context().pages().length, 'a window opened where it was blocked').toBe(pages);
     await expect(tab(owner, r)).toHaveCount(1);
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'open');
-    // Opened: the tab is live, and the pane is gone from the Workspace and
-    // from the stored workspace.
+    // Opened: the tab is live; the pane keeps its place, in the Workspace
+    // and in the stored workspace, and holds no frame, no connection and no
+    // relay allocation.
     await owner.reload();
+    await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await expect.poll(() => relayHeld(own), { timeout: 30_000, message: "the pane's relayed connection" }).toBeGreaterThan(0);
+    const before = relaySessions(own).seen;
     const p = await ownTab(owner, r);
-    await expect(tab(owner, r)).toHaveCount(0, { timeout: 15_000 });
+    await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
+    // Its mark in place of the dot, named: the tab's button says it.
+    await expect(tab(owner, r).getByTestId('tab-elsewhere')).toBeVisible();
+    await expect(tab(owner, r).getByRole('button').first()).toHaveAccessibleName(new RegExp(`^${r.label} machine-c In its own tab$`));
+    await expect(workspace(owner).getByRole('button', { name: `Connection: ${r.label}` }), 'a connection chip on a pane with no connection').toHaveCount(0);
+    const placeholder = workspace(owner).getByTestId('pane-elsewhere');
+    await expect(placeholder).toHaveText('In its own tabUse here');
+    expect(await framed(owner, r), "the pane kept its frame").toBe(false);
     await expect
       .poll(async () => (await workspaceDoc(owner)).state.tabs.some((t) => t.ref === r.id), { timeout: 15_000 })
-      .toBe(false);
-    // The tab's Workspaces link opens the Workspace, without the pane.
+      .toBe(true);
+    await expect
+      .poll(() => relayHeld(own) - relayHeldSince(own, before), {
+        timeout: 60_000,
+        message: "the pane's relay allocation, released: only the tab's are held",
+      })
+      .toBe(0);
+    expect(relayHeldSince(own, before), "the tab's own allocation").toBeGreaterThan(0);
+    await owner.screenshot({ path: path.join(SCREENS, 'placeholder-desktop.png') });
+    await owner.setViewportSize({ width: 390, height: 844 });
+    await sleep(500);
+    await owner.screenshot({ path: path.join(SCREENS, 'placeholder-390.png') });
+    await owner.setViewportSize({ width: 1280, height: 800 });
+    // A reload connects no second copy.
+    await owner.reload();
+    await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 30_000 });
+    await sleep(3000);
+    expect(await framed(owner, r), 'a reload connected the pane again').toBe(false);
+    await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere');
+    // The tab's Workspaces link opens the Workspace, the pane in place, unconnected.
     const back = p.context().waitForEvent('page');
     await p.getByTestId('tab-workspace').click();
     const w = await back;
     await expect(w).toHaveURL(new RegExp(`^${D}/workspace`), { timeout: 30_000 });
-    await expect(workspace(w)).toBeAttached({ timeout: 30_000 });
-    await sleep(3000);
-    await expect(tab(w, r)).toHaveCount(0);
+    await expect(tab(w, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 30_000 });
     await w.close();
+    // Use here: the pane is connected again.
+    await useHere(owner, r);
+    expect(await framed(owner, r)).toBe(true);
+    await expect(workspace(owner).getByTestId('pane-elsewhere')).toHaveCount(0);
     await p.close();
   });
 
@@ -548,7 +601,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
   }
 
   for (const who of ['owner', 'guest'] as const) {
-    test(`OT-E09 (${who}): an app on a machine only the relay-only fallback reaches opens in its own tab from the Workspace, whose pane it takes`, async ({ people: { owner, grantee } }) => {
+    test(`OT-E09 (${who}): an app on a machine only the relay-only fallback reaches opens in its own tab from the Workspace, whose pane lets go of it`, async ({ people: { owner, grantee } }) => {
       test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
       test.setTimeout(300_000);
       const c = await machineId(owner, 'c');

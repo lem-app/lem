@@ -4,11 +4,16 @@
   recommended (§20). The build is gated on step 0's measurements, M-1 first (§17). Revisions 2 to 5
   answer the review `adr-0014-own-tab-review.md` and its verifications of revisions 2 to 4;
   Appendix A has the disposition of every finding. Nothing is built.
+  *Amended 2026-12-09:* the hosted frame domain, and so every `t`, `a` and `r` host below, is
+  `lemhosted.app`: production's frames and own tabs moved there from `lemhost.app` on 2026-12-09
+  ([`frame-domain.md`](../operations/frame-domain.md)), and `lemhost.app` is retired and kept
+  registered. Mentions of the domain are updated in place, except the owner's ruling D2 (§20),
+  which keeps the name it was made with.
 - **Date:** 2026-12-07 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0013 sharing apps; 0014 is the next
   free number.
 - **Scope:** an app or a terminal, the user's own or shared with them, opened **in its own tab**: a
-  top-level browser tab on the frame domain (hosted: `*.lemhost.app`), signed in, private to the
+  top-level browser tab on the frame domain (hosted: `*.lemhosted.app`), signed in, private to the
   people who may open the resource today. Nothing public: publishing (ADR-0011) stays postponed,
   and this ADR neither enables, depends on nor brings forward any part of it (§2 item 11).
   *Amended 2026-12-08:* ADR-0011 is withdrawn, so publishing is not planned at all; own tabs and
@@ -30,7 +35,8 @@ owner's decisions are §20's D1 to D11.
 
 **The motive.** WebKit keeps a cross-site frame's `localStorage` for one browser session only
 (ADR-0013 §7.1, measured; the harness asserts it, [V `e2e/tests/specs/frame-site.spec.ts:185`]).
-Since the frames moved to `lemhost.app`, cross-site with `app.lem.gg`, an app that keeps its login in
+Since the frames moved to a domain of their own (`lemhost.app` on 2026-12-07, `lemhosted.app` since
+2026-12-09), cross-site with `app.lem.gg`, an app that keeps its login in
 `localStorage` (a media server, say) signs its user out at every Safari restart, in the Workspace.
 At top level the same storage is first-party and persists.
 
@@ -94,7 +100,7 @@ At top level the same storage is first-party and persists.
 1. **Where the tab lives (Q1).** On a third label kind, `t<core>`: the **tab shell**, Lem's page at
    top level, for the resource whose core it is. It holds the bar and everything `D` holds today,
    and frames the resource's `a<core>` (app) or `r<core>` (terminal) exactly as `D` does. `t` is
-   same-site with `a` and `r` on `lemhost.app`, so an app's storage under the shell is its
+   same-site with `a` and `r` on `lemhosted.app`, so an app's storage under the shell is its
    first-party storage [to measure, M-1]; and every frame, terminals included, is cross-origin with
    the shell. `a` and `r` hosts are unchanged: they still refuse every top-level document (§3).
 2. **The tab is bound to a key, not a cookie (Q1, Q2).** The shell keeps a non-extractable signing
@@ -122,7 +128,7 @@ At top level the same storage is first-party and persists.
 9. **Same-site deployments (Q8):** off (§11).
 10. **Engine (Q9):** no change, no release, no control version (§12).
 11. **Publishing stays postponed.** The shell reuses ADR-0011 §6.2's page design (Lem at top level,
-    the app framed, a code in the fragment) on `lemhost.app` label hosts only. It serves nobody
+    the app framed, a code in the fragment) on `lemhosted.app` label hosts only. It serves nobody
     without a Lem session in that same browser and access to that resource (§4), adds nothing to
     `lemhosted.app`, no visitor permit, no public route, no edge, and ADR-0011's build order
     (ADR-0011 §20) is unchanged.
@@ -133,14 +139,14 @@ At top level the same storage is first-party and persists.
 
 ```
 App, in its own tab
-tab https://t<core>.lemhost.app/                  T   tab shell: bar, key, tab session, signaling,
-│                                                     permits, HP check (D's role); Lem code only
-└─ iframe https://a<core>.lemhost.app/__bb/start  A   connection frame, unchanged
-   └─ iframe https://a<core>.lemhost.app/<path>   A   content frame, unchanged; worker and jar
+tab https://t<core>.lemhosted.app/                  T   tab shell: bar, key, tab session, signaling,
+│                                                       permits, HP check (D's role); Lem code only
+└─ iframe https://a<core>.lemhosted.app/__bb/start  A   connection frame, unchanged
+   └─ iframe https://a<core>.lemhosted.app/<path>   A   content frame, unchanged; worker and jar
 
 Terminal, in its own tab
-tab https://t<core>.lemhost.app/                  T   tab shell
-└─ iframe https://r<core>.lemhost.app/__bb/term   R_t terminal frame, unchanged
+tab https://t<core>.lemhosted.app/                  T   tab shell
+└─ iframe https://r<core>.lemhosted.app/__bb/term   R_t terminal frame, unchanged
 ```
 
 `core` is the one of ADR-0003 §3, the viewing user's: a guest's tab is on the guest's labels. The
@@ -157,11 +163,11 @@ frame origin.
 | ADR-0003 §6.1 | Changes for `a` hosts | Changes for `r` hosts | Unchanged for `a` and `r`; `t` hosts serve only the shell |
 | ADR-0003 §12's reserved `r<core of an app>` | Free | Used | Free |
 | Label grammar | Unchanged | Unchanged | One more prefix, CP-side only (§12) |
-| PSL listing of `lemhost.app` | Unaffected | App storage partitioned again | App storage partitioned again |
+| PSL listing of `lemhosted.app` | Unaffected | App storage partitioned again | App storage partitioned again |
 
 **Decision: (B2).** It keeps every frame rule and the whole of ADR-0003 §6.1 for `a` and `r` hosts,
 keeps both app script and terminal output out of the shell, and reuses the topology `D` already
-drives. (A) is **not** a fallback: it gives app script the shell. So a listing of `lemhost.app`
+drives. (A) is **not** a fallback: it gives app script the shell. So a listing of `lemhosted.app`
 turns own tabs **off for apps** (terminal tabs keep working: their frame holds nothing that needs
 first-party storage), unless a new design is reviewed (§20 D2).
 
@@ -302,8 +308,8 @@ first-party storage), unless a new design is reviewed (§20 D2).
   exist only in her browser. The victim's shell has no record for her `i`, and its key is not hers:
   no tab session, no bar, no request to her app.
 - **Cookie tossing.** No Lem credential on a label host is a cookie: nginx strips `Cookie` there, as
-  today, and the CP reads none. A hostile app on another `lemhost.app` label can set
-  `Domain=lemhost.app` cookies, nameless ones or `__Host-` look-alikes on an engine with a prefix
+  today, and the CP reads none. A hostile app on another `lemhosted.app` label can set
+  `Domain=lemhosted.app` cookies, nameless ones or `__Host-` look-alikes on an engine with a prefix
   bypass [M-10, informational]; they reach nothing of Lem's. It cannot write `t<core>`'s IndexedDB,
   where the key and the per-open secrets are.
 - **Sending a victim to Mallory's label.** `t<mallory core>` starts an open; the victim's dashboard
@@ -496,7 +502,7 @@ restore) can stand in for that choice. **Two exceptions, by name:**
 
 - **`/` itself.** Any link can load a tab whose session is live; the app's front page then loads
   without a click, with the jar's cookies, as the Workspace loads it.
-- **ADR-0003 §6.2's unattributed `GET`**: another app in the same `lemhost.app` partition can frame
+- **ADR-0003 §6.2's unattributed `GET`**: another app in the same `lemhosted.app` partition can frame
   `a<core>/<path>`; that request carries no cookie and no `Origin`, and it rides the tab's open
   connection as it rides a Workspace connection today.
 
@@ -545,6 +551,8 @@ his phone) keep working with one armed click, and no URL reaches the app without
 - *2026-12-08: ADR-0015 §9 changes this link to **Workspaces**, opening the Workspace. A tab opened
   from a pane moved that pane out (§13), so the Workspace it opens no longer holds it; the
   resource opens there again from its machine page, or from **Shared with you** for a guest.*
+  *2026-12-09: the pane now stays in place, unconnected, with **Use here** (§13); the Workspace this
+  link opens shows it so.*
 - Names come from the CP (`/__lem/tab/me`) and are set as text, never markup, never from a frame;
   the document title is "*grafana* · *nas*". This replaces the chrome `D` draws around a frame today
   (ADR-0003 §5).
@@ -566,10 +574,10 @@ fed hostile output, ADR-0003 §4) in a terminal tab: both are cross-origin with 
 | Navigate the shell through a popup's `opener.top` | Blocked if M-3 holds; else a tabnab of the Lem tab, which then shows the attacker's address | COOP |
 | Draw a fake bar or a fake Lem sign-in inside its area | Possible, as today in the Workspace | The real bar stays above; Lem never asks for credentials outside `app.lem.gg` and the IdP |
 | Go full screen and hide the bar | Possible (`allow="fullscreen"`) | The browser's own exit notice |
-| Spectre-class reads of the shell | Possible: the shell is on `lemhost.app`, where any label, a hostile shared app's included, may share its process; `D` on `app.lem.gg` is site-isolated from them today. `Origin-Agent-Cluster: ?1` asks for separation [to measure, M-9] | Permits are bound to the certificate's fingerprint and single use. A read token gives the bar's names and presence for 300 s; TURN credentials give the user's relay allowance. Key material sits in the same process, so at worst the current key is read: it then gives that tab session's power, and keeps what it opened, until the next open in that browser or the parent session's end (§4.1) |
+| Spectre-class reads of the shell | Possible: the shell is on `lemhosted.app`, where any label, a hostile shared app's included, may share its process; `D` on `app.lem.gg` is site-isolated from them today. `Origin-Agent-Cluster: ?1` asks for separation [to measure, M-9] | Permits are bound to the certificate's fingerprint and single use. A read token gives the bar's names and presence for 300 s; TURN credentials give the user's relay allowance. Key material sits in the same process, so at worst the current key is read: it then gives that tab session's power, and keeps what it opened, until the next open in that browser or the parent session's end (§4.1) |
 
 **The shared resource's owner against the guest.** Everything above, plus what ADR-0013 §7.1 already
-records. New: a guest's app tab runs the owner's content first-party on `lemhost.app`, beside the
+records. New: a guest's app tab runs the owner's content first-party on `lemhosted.app`, beside the
 guest's own tabs; its cookies there reach nothing of Lem's (§4.3), and it can evict the guest's own
 apps' native cookies, as in the Workspace. In a guest's terminal tab, hostile output that exploits
 xterm owns only the terminal frame, as in the Workspace.
@@ -635,7 +643,7 @@ the bar in full screen; read the shell's memory through a side channel where pro
     which recovers by itself when the route answers again (PR #252 review, S2-2).
 - **No top-level hop at sign-out** through every tab's origin: it is one navigation per origin,
   fails half-way on a closed lid, and reaches only the tabs this sign-in opened (§20 D4).
-- **What `clear` cannot reach:** native cookies an app set with `Domain=lemhost.app` (`clear.js`
+- **What `clear` cannot reach:** native cookies an app set with `Domain=lemhosted.app` (`clear.js`
   expires only the host's own, path `/` [V `internal/control/web/clear.js:71-76`]), as today.
 - **On a shared computer:** after Lem sign-out, apps opened in their own tab but closed keep their
   data, the app's own sign-in included, in that browser profile until the tab's address is opened
@@ -659,8 +667,17 @@ the bar in full screen; read the shell's memory through a side channel where pro
     query or fragment can set it. **Off**: no question. **Ask first**: the question is asked in the
     bar under ADR-0003 §7's rules (the 800 ms arming, presses that began on the button, focus and
     the 3 s input window); **Allow** and **Not now** hold for that tab's page only, and nothing is
-    stored on a label host. **Allowed**: as in the Workspace. The bar also offers **Off for this
-    tab**.
+    stored on a label host. **Allowed**: as in the Workspace.
+  - **The bar's Program copy switch** (the machine page's name for the setting), shown while the
+    tab's mode is Ask first or Allowed, never in a guest's tab or under Off. Off pauses program copy
+    in that tab's page: the frame writes nothing and asks nothing (the shell's `copy` message says
+    `paused`). On gives back the mode it paused, as lowered since, never more: the pause is not a
+    mode, the frame keeps the mode underneath and still lowers it only as above, and Not now or
+    Allow given in the page hold as they were. A downgrade to Off while paused takes the switch
+    away. A write held by the 250 ms rate limit is dropped when copy is paused or lowered, so an Off
+    then On inside that window releases nothing. The label shows at every width; on a phone the bar
+    wraps. The pause lives in the shell's page only (nothing stored, the CP not told): a reload of
+    the tab, or a new tab session, starts it on.
   - **A downgrade reaches open tabs.** When `D` lowers a machine's mode (to Ask first or Off), it
     sends `POST /v1/tabs/copy {machine_id, copy}`; the CP lowers the mode of that session's live tab
     sessions for that machine (never raises it) and pushes `tab.copy {copy}` on their sockets; the
@@ -734,7 +751,7 @@ check app sharing uses (ADR-0013 §7.1): otherwise `POST /v1/tabs` and `/__lem/t
 
 ## 13. Interface
 
-Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhost.app` is never shown by Lem.
+Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is never shown by Lem.
 
 - **Where.** "Open in its own tab" on a Workspace tab's menu, for the owner and for a guest (today a
   guest's tab gets none of the owner's items, Rename, Details or Share
@@ -746,18 +763,43 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhost.app` is never
   in that Workspace page, the open is a move. The intent says so (`move`). When the control plane
   mints the tab's code for it, the open page (`/tab/<label>`, the dashboard's origin) writes
   `lem.tab.moved.v1.<w>`. The Workspace page that opened the window hears that as a storage event
-  of its `localStorage` and closes the pane, or the resource's panes from Details. It listens for
-  15 s; a later mark moves nothing and is pruned. The pane goes **when the code is minted**: before
-  the shell exchanges it and before the tab connects. If the tab fails after that, it shows its
-  failure, with **Open again** where the failure allows it and **Workspaces**. The way back to a
-  pane is one click: the machine page (the owner) or **Shared with you** (a guest). A terminal's
-  session and output are intact; an app frame's unsaved state went with the pane, as with its X.
-  A blocked window, an intent storage refused, a stale intent (the confirm page), a refused mint, or
-  an open from Details with no pane writes no mark, and nothing closes. Nothing crosses to the t
-  host.
-- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari forgets sign-ins
-  inside the Workspace. Open *grafana* in its own tab to stay signed in." **Open in its own tab** ·
-  **Dismiss**. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
+  of its `localStorage`. It listens for 15 s; a later mark moves nothing and is pruned.
+  - *2026-12-09, replacing "closes the pane":* the pane **keeps its place** and lets go of its
+    connection, as a picture-in-picture or popped-out window does. Its frame and connection are torn
+    down (no second connection, relay allocation, terminal size or guest place), and its body shows
+    "In its own tab" and **Use here**. In the tab strip, its entry shows an "open elsewhere"
+    mark in place of the connection's dot, named "In its own tab"; the status line says the
+    same. The state is worded apart from the action that caused it, so it does not read as a
+    control, and the pane head has no connection chip, there being no connection to show. Its
+    order, layout and stored entry stay. This browser
+    keeps the state per user and Workspace tab ID (`lem.workspace.elsewhere.v1.<user>.<tab id>` in
+    `D`'s `localStorage`, removed at sign-out and when the tab is closed or leaves the stored
+    workspace), so a reload connects no second copy. **Use here** connects the pane again; the pane
+    menu has **Use here** in place of "Open in its own tab", and its X closes it. From Details,
+    every pane of the resource that is still connected lets go. Opening the resource again from the
+    rail or its machine page shows its placeholder pane, as for any tab already open; it does not
+    connect it.
+  - Other Workspace pages of the same user in this browser follow: each hears the state's
+    `localStorage` key set (a storage event, with the same `storageArea` check as the mark's, and
+    for this user's keys only) and lets go of its pane of that tab. **Use here** is the page's own:
+    the key goes, and the other pages keep their placeholders until their own **Use here** or a
+    reload. No page's pane connects because of another page, so this path never makes two connected
+    panes.
+  - The own tab is left as it is when the pane is used again: `D` has no route that ends one tab
+    session (`replaced` is the 65th row's eviction, not a target), so a terminal has two viewers
+    until the tab is closed, and an app two frames with their own storage. Nor does `D` learn that
+    the tab closed (no channel crosses to the t host, and presence is read only for shared
+    resources and does not tell a tab from a pane), so the pane stays as it is until **Use here** or
+    its X.
+  The pane lets go **when the code is minted**: before the shell exchanges it and before the tab
+  connects. If the tab fails after that, it shows its failure, with **Open again** where the
+  failure allows it and **Workspaces**. A terminal's session and output are intact; an app frame's
+  unsaved state went with its frame. A blocked window, an intent storage refused, a stale intent
+  (the confirm page), a refused mint, or an open from Details with no connected pane writes no
+  mark, and the pane stays connected. Nothing crosses to the t host.
+- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari signs you out of
+  apps in the Workspace." **Open in its own tab** · an X named **Dismiss**; on a narrow pane the
+  buttons wrap under the sentence. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
   display only.
 - **Confirm page** (§4.2), **interstitial** (§6), **bar and panel** (§7), in the words given there.
 - **Sign-out page:** the line of §8.
@@ -786,10 +828,10 @@ the dashboard.
 | Actor | Target | Control | Residual |
 |---|---|---|---|
 | Another Lem user (Mallory) | Put her own app or terminal, under Lem's bar, in the victim's browser | Code bound to a per-open secret and a key that exist only in the minting browser; labels resolved by the victim's own dashboard, no redirect for an unknown label; the bar's whose mark and account (§4.3, §7.1) | — |
-| A hostile app on another `lemhost.app` label | Toss cookies at `t` hosts (`Domain=lemhost.app`, nameless, `__Host-` bypasses) | No cookie is a Lem credential on label hosts; nginx strips `Cookie`; the key and secrets are in `t<core>`'s IndexedDB (§4.3) | — |
+| A hostile app on another `lemhosted.app` label | Toss cookies at `t` hosts (`Domain=lemhosted.app`, nameless, `__Host-` bypasses) | No cookie is a Lem credential on label hosts; nginx strips `Cookie`; the key and secrets are in `t<core>`'s IndexedDB (§4.3) | — |
 | Another site | Mint a tab, choose its target | No `GET` mints; exact `Origin`, `Sec-Fetch-Site`, `Lem-User` on `POST /v1/tabs`; URL built by the CP (§4) | Lem's confirm page shown unprompted |
 | Another site | Ride the intent | `w` known only to `D` and the window it opened (§4.3) | — |
-| Another site, or another page | Close a Workspace pane (the move's mark, §13) | Only `D` writes `D`'s `localStorage`; the mark is written only after a mint for this page's own fresh moving intent, under its `w`, and heard only by the page watching that `w` in `localStorage`, for 15 s (§13) | Riding the intent (above) would also close the pane: a nuisance; a terminal's session survives, an app frame's unsaved state goes, as with the pane's X |
+| Another site, or another page | Disconnect a Workspace pane (the move's mark, §13) | Only `D` writes `D`'s `localStorage`; the mark is written only after a mint for this page's own fresh moving intent, under its `w`, and heard only by the page watching that `w` in `localStorage`, for 15 s (§13) | Riding the intent (above) would also leave the pane in place unconnected: a nuisance, undone by **Use here**; a terminal's session survives, an app frame's unsaved state goes |
 | Another site, mail or chat link | An app path with the user's cookies | Every non-`/` URL is removed and shown on the armed interstitial; `POST` refused (§6) | `/` loads unprompted; the user clicks **Open this page** on a hostile link, reading its path |
 | Another site | Double-click a Lem button | ADR-0003 §7's arming on the confirm, interstitial and Stop sharing buttons (§6) | — |
 | Network, logs, `Referer`, history sync, a screen share | The code, `b`, `i` | Fragment, removed before any request; `no-referrer`; a code is bound to `o` and a key, and a code that lands where no open started is burnt at once (§4.2 step 7) | A site that forged `#b=` with its own `o` and key, got the victim's armed **Open** on a confirm page for the victim's own resource, and reads the victim's address between landing and the burn (≤ 60 s if the page never runs) holds a code for that resource. Its exchange re-keys the victim's tab session to the attacker's key: the victim's tabs get `rekeyed`, lose their connections and re-open (nothing cleared), and the attacker holds that tab session until the victim's next open or the parent's end |
@@ -800,7 +842,8 @@ the dashboard.
 | App content | Persist after sign-out | Tab clears on `signed_out` and on an unknown end, open or at next load (§8) | Closed tabs' data on a shared computer until reopened |
 | Hostile terminal output | Type, read the clipboard | No URL input; write-only clipboard; copy rules of ADR-0003 §7; guests Off (§9) | As ADR-0003 §7 (pastejack) |
 | A link | Set program copy or type a command | Mode only from `D`'s `POST`; no URL member reaches `term.js` | — |
-| A program that abuses copy | Keep copying after the user turned it off | Downgrade pushed to open tabs (§9) | The seconds of delivery |
+| A program that abuses copy | Keep copying after the user turned it off | Downgrade pushed to open tabs (§9); the tab's Program copy switch, which the frame honours at once | The seconds of delivery |
+| The tab's Program copy switch | Grant copy a tab never had, or lift an Off | The switch pauses and gives back only the mode the frame holds; the frame takes no raise from it (`pausedCopy`, §9) | — |
 | Ex-guest | Keep using a tab | The row checks the share at every token and call; ending revokes its connections; engine expiry (§5.3) | What he already downloaded |
 | Owner | Not knowing who is in his shared resource while in a tab | Presence and Stop sharing in the bar (§7.3) | Disconnect one person is not built (ADR-0013 §9.1) |
 | Malware or a person with the unlocked profile | Use the key | Non-extractable; usable only by script on `t<core>` in that profile; replaced at every open; authorises nothing once the parent session ends | Until the next open or the parent session's end, for that one resource, as any open tab |
@@ -820,7 +863,7 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 | OT-02 | `POST /v1/tabs` with any URL, host, path or unknown member → `bad_request`; the answer's URL is always `https://t<core of that resource>…/__lem/tab/land#i=…&c=…` | §4.4 | `internal/cp` unit |
 | OT-03 | Exchange: code twice, after 61 s, at another `t` host, with `Origin` of `a<core>` or `r<core>`, after the parent signed out, a wrong `o`, a `jwk` whose thumbprint does not give `b`, a signature by another key, over another code or in DER form, a `jwk` with another curve, an off-curve point or a private member → `not_found`, `tab.exchange_refused` with that reason; `{code}` alone → code spent, `no_record`; `{code}` alone with a code that never existed → the same answer, no audit row | §4.2, §5.2 | `internal/cp` unit, fake clock |
 | OT-04 | `[secure]` **binding**: a code minted by user X (script, X's `o` and key) opened in a second browser context signed in as Y or not at all → `not_found`, no bar, the app sees nothing; Y sent to `t<X's core>` → Y's dashboard "Not found" and no navigation to any `t` host; a forged `#b=`/`#i=` on Y's dashboard, Y clicks **Open** → Y's land page burns the code before any other request, and the forger's exchange of it, with the forger's `o` and key, then fails | §4.2 step 7, §4.3 | probe; `own-tab.spec.ts`, two contexts |
-| OT-05 | `[secure]` **tossing**: a hostile app on the user's own label sets `Domain=lemhost.app` cookies named `__Host-lem_tab`, nameless (`=__Host-x=v`), case variants and 4 KB fillers; in the lanes (whose edge passes `Cookie`) the cookies reach the CP and change nothing: the user's tab still opens, refreshes and calls; through the deployed edge no `Cookie` reaches the CP on `t` hosts; a copied token or `jkt` of another browser gives nothing | §4.3, §5.2 | `own-tab.spec.ts`, three lanes; `scripts/bundle-test.sh` (deployed edge) |
+| OT-05 | `[secure]` **tossing**: a hostile app on the user's own label sets `Domain=lemhosted.app` cookies named `__Host-lem_tab`, nameless (`=__Host-x=v`), case variants and 4 KB fillers; in the lanes (whose edge passes `Cookie`) the cookies reach the CP and change nothing: the user's tab still opens, refreshes and calls; through the deployed edge no `Cookie` reaches the CP on `t` hosts; a copied token or `jkt` of another browser gives nothing | §4.3, §5.2 | `own-tab.spec.ts`, three lanes; `scripts/bundle-test.sh` (deployed edge) |
 | OT-06 | `[secure]` **power needs the key**: a valid read token used from another client (probe) on `connections`, `revoke` and the socket's `tab.auth` → refused, no permit; a signature for one purpose (`token`) presented for another (`connect`, `socket`, `revoke`), with another `fp_b` or `share_id`, at another host, with a reused or 61 s old nonce, a nonce whose MAC or host is wrong, a nonce whose first attempt failed its signature → refused; a socket answering with a nonce issued by the nonce route or on another socket → closed; `fp_b`, `share_id` or `transport` malformed or containing LF → refused before any signature check; a `jkt` with no row → `not_found`, a superseded one → `rekeyed` and no power; `me` and `presence` without a token, with an expired one, with another tab session's or host's → 401; socket without `tab.auth` in 5 s → closed 4002, nothing sent; a socket whose tab session ends → closed, its connections revoked; API headers present | §5.2 | `internal/cp` unit; probe |
 | OT-07 | `[secure]` after `start` and `land`: no fragment in `location`; the upstream's requests, `document.referrer` in the content frame and every request but the exchange carry no code, `o`, `b`, `i`, `w` | §4.4 | `own-tab.spec.ts`, three lanes |
 | OT-08 | `[secure]` hostile app in its own tab: `top.document`, IndexedDB of `t<core>`, the tab API and socket with and without credentials, `top.location`, `history.back()`, `window.open('')` then `opener.top.location`, forged `init`/`copy` posted to the shell → each fails; the bar's text and box unchanged | §7.2 | `hostile.spec.ts` in a tab, three lanes |
@@ -870,7 +913,7 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 | M-7 | `replaceState` before any request keeps the fragment and a foreign path out of the session history entry on every engine | **Stop**: §6 needs it |
 | M-8 | A reload, back and forward, and a session restore of a tab load `/` | **Stop**: §6 needs it |
 | M-9 | Whether `Origin-Agent-Cluster: ?1` gives the shell and the frames separate processes (informational) | The §7.2 residual stands as written |
-| M-10 | Cookie tossing at a `t` host from another label: `Domain=lemhost.app`, nameless and case-variant `__Host-` names, per engine (informational: no Lem credential is a cookie on label hosts) | Nothing to change; OT-05 holds either way |
+| M-10 | Cookie tossing at a `t` host from another label: `Domain=lemhosted.app`, nameless and case-variant `__Host-` names, per engine (informational: no Lem credential is a cookie on label hosts) | Nothing to change; OT-05 holds either way |
 
 ## 18. Non-goals
 
@@ -932,7 +975,7 @@ Each has a one-line pointer, dated 2026-12-07, where it lives.
 | ADR-0003 §9.4 | Sign-out clears every recorded app origin | Plus tabs clear on `signed_out` or an unknown end, open or at their next load (§8) |
 | ADR-0002 §10 | Lease tied to the session and the signaling socket that opened the connection | For a tab connection: the tab session, its parent and the tab socket (§5.2) |
 | ADR-0011 §6.2 | The bootstrap design for publications | Its page design reused for own tabs on label hosts; publishing unchanged and postponed (withdrawn 2026-12-08) |
-| ADR-0013 §7.1 | `Domain=lemhost.app` cookies "flood nothing that matters" | Still true with own tabs: no Lem credential on label hosts is a cookie (§4.3); a listing turns own tabs for apps off |
+| ADR-0013 §7.1 | `Domain=lemhosted.app` cookies "flood nothing that matters" | Still true with own tabs: no Lem credential on label hosts is a cookie (§4.3); a listing turns own tabs for apps off |
 | ADR-0013 Q4 | Apply for the listing now | Not while own tabs for apps are wanted (§20 D2) |
 
 ## Appendix A. Response to the review

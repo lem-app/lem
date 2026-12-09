@@ -33,9 +33,9 @@ one**: rendered as text only, never as HTML, Markdown or part of a URL or style.
 
 *(The two struck rows are withdrawn 2026-12-08 with ADR-0011.)*
 
-No screen shows `lemhost.app` (where frames of your own and shared apps live); published apps show
-their `lemhosted.app` address. *(Withdrawn 2026-12-08: there are no published apps in this sense,
-and `lemhosted.app` is registered, unused and reserved, with no decision yet on another use.)*
+No screen shows `lemhosted.app`, where the frames of your own and shared apps and their own tabs
+live (since 2026-12-09; `lemhost.app` before, now retired). *(Withdrawn 2026-12-08: published apps
+were to show a `lemhosted.app` address; there are no published apps in this sense.)*
 
 ## 2. Flow: share a terminal (owner)
 
@@ -305,7 +305,7 @@ people only.)*
 | Where | Text |
 |---|---|
 | Share on a machine whose engine is too old | "laptop runs Lem Engine 0.1.4. Sharing needs 0.1.N or later. Update it with `lem update`." |
-| Share an app before app frames move to `lemhost.app` (phase 1b) | The app's Share dialog has no People section; it says "Sharing apps with people who use Lem is coming." |
+| Share an app before app frames are on a domain of their own (phase 1b; `lemhosted.app` on the hosted service) | The app's Share dialog has no People section; it says "Sharing apps with people who use Lem is coming." |
 | Limit reached | "You have 20 open invitations. Cancel one, or wait for one to be accepted." |
 | Link reused or expired | "This invitation has already been used or has expired. Ask Alice for a new one." |
 | Grantee re-authentication for Can type | "Confirm it's you to type in Alice's terminal." → re-authentication → back |

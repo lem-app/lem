@@ -804,17 +804,30 @@ export const WATCH_WHEN_ASKING = true;
  * ADR-0014 §9: what a copy message from the tab shell leaves this frame
  * with. A tab's program-copy mode comes from the dashboard's own chrome
  * through the control plane (init); afterwards the shell only lowers it (a
- * downgrade the control plane pushed, or Off for this tab), and raises it to
- * allowed only as the answer to this frame's own question (copy_ask, the
- * bar's armed Allow under Ask first). Off is never lifted from a tab: a raise
- * reaches tabs opened after it. held: { allow, off } now; asked: this frame
- * asked, no copy message came since, and the question is still open
- * (askAnswered). Messages from D are taken as they are.
+ * downgrade the control plane pushed), and raises it to allowed only as the
+ * answer to this frame's own question (copy_ask, the bar's armed Allow under
+ * Ask first). Off is never lifted from a tab: a raise reaches tabs opened
+ * after it. The bar's Program copy switch is no mode: it pauses the mode
+ * held (pausedCopy). held: { allow, off } now; asked: this frame asked, no
+ * copy message came since, and the question is still open (askAnswered).
+ * Messages from D are taken as they are.
  */
 export function tabCopy(held, m, asked) {
     const off = held.off === true || m.off === true;
     const allow = !off && m.allow === true && (held.allow === true || asked === true);
     return { allow, off };
+}
+
+/**
+ * ADR-0014 §9: what a frame does with the mode it holds while a tab's
+ * Program copy switch is off (a copy message's paused). Paused: nothing is
+ * written and nothing is asked. The SYN still says the mode (an Off one
+ * declines copies), so that the switch turned on again works on the stream
+ * already open. The mode underneath is kept as it is, so the switch gives
+ * back exactly that, never more: a pause only narrows.
+ */
+export function pausedCopy(held, paused) {
+    return { allow: paused !== true && held.allow === true, off: held.off === true };
 }
 
 /**
@@ -2227,6 +2240,9 @@ function main() {
     // copyOff: this browser has program copy Off for the machine (init's
     // copy_off, then copy messages' off); the next SYN declines copies.
     let copyOff = false;
+    // copyPaused: a tab's Program copy switch is off (copy messages'
+    // paused): nothing is written or asked (pausedCopy).
+    let copyPaused = false;
     // { text, at, stale }: stale once a later write came while asking, so
     // Allow never writes a text other than the one that asked.
     let copyPending = null;
@@ -2448,6 +2464,13 @@ function main() {
         if (wait <= 0) go();
         else writeTimer = setTimeout(go, wait);
     };
+    // A held write is dropped when copy stops being allowed (paused,
+    // lowered): an Off then On inside PROGRAM_COPY.every releases nothing.
+    const dropWrite = () => {
+        if (writeTimer !== 0) clearTimeout(writeTimer);
+        writeTimer = 0;
+        writeNext = null;
+    };
     // OSC 52 from the program: written only with the machine allowed, this
     // frame focused and shown, and the user's own input here moments ago;
     // otherwise dropped without a word. A read ('?') is never answered:
@@ -2466,6 +2489,8 @@ function main() {
             return true;
         }
         if (!copyAllowed) {
+            // Paused by the tab's switch: dropped, and nothing is asked.
+            if (copyPaused) return true;
             // The question is the dashboard's, in its own chrome: this frame
             // can ask for it, never answer it.
             if (copyPending === null || now - copyPending.at > PROGRAM_COPY.offerFor) copyPending = { text: r.text, at: now, stale: false };
@@ -3663,8 +3688,9 @@ function main() {
         hideLink();
         // A view keeps less of its own scrollback: each resize reflows it.
         term.options.scrollback = on ? 1000 : 5000;
-        copyAllowed = on ? false : dCopyAllowed;
-        copyOff = on ? true : dCopyOff;
+        const p = pausedCopy({ allow: dCopyAllowed, off: dCopyOff }, copyPaused);
+        copyAllowed = on ? false : p.allow;
+        copyOff = on ? true : p.off;
         copyPending = null;
         askAt = null;
         term.options.disableStdin = on;
@@ -3704,6 +3730,7 @@ function main() {
                 byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
                 dCopyAllowed = init.copy === true;
                 dCopyOff = init.copy_off === true;
+                copyPaused = false;
                 copyAllowed = dCopyAllowed;
                 copyOff = dCopyOff;
             },
@@ -3719,11 +3746,16 @@ function main() {
                 askAt = null;
                 dCopyAllowed = d.allow;
                 dCopyOff = d.off;
+                // The mode is decided above as before; the pause only
+                // narrows it (pausedCopy).
+                copyPaused = m.paused === true;
+                if (copyPaused || !d.allow) dropWrite();
                 if (viewMode) return;
-                copyAllowed = d.allow;
+                const now = pausedCopy(d, copyPaused);
+                copyAllowed = now.allow;
                 // Off takes effect at the next attachment (a reconnect):
                 // the engine reads the SYN once.
-                copyOff = d.off;
+                copyOff = now.off;
                 const p = copyPending;
                 copyPending = null;
                 if (copyAllowed && p !== null && !p.stale && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {

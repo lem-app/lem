@@ -16,7 +16,7 @@
 // The frames' site (ADR-0003 §8.2, ADR-0006 §5.3, ADR-0013 §7.1 and §14
 // PR 1). The harness runs the resource frames on lemhost.test, another
 // registrable domain than the dashboard's app.lem.test, as the hosted
-// service runs them on lemhost.app beside app.lem.gg: on every browser lane
+// service runs them on lemhosted.app beside app.lem.gg: on every browser lane
 // (chromium, firefox, webkit). The samesite lane runs this file against a
 // control plane whose frames are under u.lem.test (control-samesite.json),
 // the self-host minimum, where the same checks show what that layout keeps

@@ -72,7 +72,7 @@ const CP = 'https://app.lem.test';
 const D_HOST = 'app.lem.test';
 // The label hosts' suffix: same-site with the dashboard here by default;
 // ADR-0015's measurements (scripts/panes-measure.sh) serve them on another
-// site, as lemhost.app is to app.lem.gg.
+// site, as lemhosted.app is to app.lem.gg.
 const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 const TURN = process.env.TURN_URL ?? 'turn:172.30.232.20:3478?transport=udp';
 const HOST_API = process.env.HOST_API ?? 'http://fakehost:8091';

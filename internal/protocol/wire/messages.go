@@ -1060,6 +1060,9 @@ type FrameCopy struct {
 	FrameEnvelope
 	Allow bool  `json:"allow"`
 	Off   *bool `json:"off,omitempty"`
+	// Paused: an own tab's Program copy switch is off (ADR-0014 §9);
+	// Allow and Off are the mode underneath.
+	Paused *bool `json:"paused,omitempty"`
 }
 
 // FrameKeys is a terminal frame's word that its window took the keys or
