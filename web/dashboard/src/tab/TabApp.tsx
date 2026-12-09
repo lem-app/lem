@@ -455,6 +455,16 @@ function Bar({
   );
   const down = snap.status !== 'open' && !connecting(snap);
   const [dialog, setDialog] = useState(false);
+  // A page the bfcache gave back asks first whether its session lives
+  // (§8): the dialog goes as the cover comes, so the cover is what shows,
+  // and it does not come back after.
+  const checking = useSyncExternalStore(shell.subscribe, () => {
+    const s = shell.getScreen();
+    return (s.s === 'live' || s.s === 'interstitial') && s.checking === true;
+  });
+  useEffect(() => {
+    if (checking) setDialog(false);
+  }, [checking]);
   const source = presenceSource(me);
   // The connection's words in the status's title too (Detail shows them
   // while it is not open), as the Workspace's chip has them.
@@ -492,7 +502,7 @@ function Bar({
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
           <span className="truncate">{statusLabel(snap)}</span>
         </button>
-        {dialog && (
+        {dialog && !checking && (
           <ConnectionDetails
             tab={{ conn, idle: null, label: resourceName(me), machineAlias: machineAlias(me) }}
             close={() => setDialog(false)}

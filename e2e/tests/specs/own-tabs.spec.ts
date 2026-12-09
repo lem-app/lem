@@ -690,7 +690,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await third.close();
   });
 
-  test("OT-E13: the tab bar's connection state opens the Workspace's Connection dialog: direct on machine a, relayed on machine c; Reconnect and Relay only work, on the tab's own routes", async ({ people: { owner } }) => {
+  test("OT-E14: the tab bar's connection state opens the Workspace's Connection dialog: direct on machine a, relayed on machine c; Reconnect and Relay only work, on the tab's own routes", async ({ people: { owner } }) => {
     test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
     test.setTimeout(300_000);
     // What the tab's page asks of the dashboard's origin (D, where the
@@ -715,6 +715,20 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const fromA = onD(p);
     const status = p.getByTestId('tab-status');
     await expect(status).toHaveText('Connected · direct', { timeout: 30_000 });
+    // Keys while the dialog is open stay out of the terminal: the terminal
+    // has the focus (its shell answers), the dialog opens from the chip, a
+    // word and Escape are typed; the dialog closes and the shell never saw
+    // the word.
+    const f = await termFrame(p, owner, r);
+    await typeIn(p, f, `echo focus-$((6*7))\r`, 'focus-42');
+    await status.click();
+    await expect(p.getByRole('dialog', { name: 'Connection' })).toBeVisible();
+    const kept = uniq('kept');
+    await p.keyboard.type(kept);
+    await p.keyboard.press('Escape');
+    await expect(p.getByRole('dialog', { name: 'Connection' }), 'Escape left the dialog open').toBeHidden();
+    await p.waitForTimeout(1000);
+    await expect(f.locator('.lem-test-rows'), `${SECURE} keys typed into the dialog reached the terminal`).not.toContainText(kept);
     let d = await dialogOf(p);
     await expect(d.getByTestId('connection-path')).toHaveText('Direct');
     await expect(d).toContainText(`${r.label} on machine-a`);

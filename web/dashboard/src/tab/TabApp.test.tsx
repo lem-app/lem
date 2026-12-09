@@ -731,6 +731,35 @@ describe('a page the bfcache gives back (§8, S3-3)', () => {
     expect(document.activeElement, 'the focus went back where it was').toBe(had);
     expect(shell.conn?.start, '[secure] the connection was started again').toHaveBeenCalledTimes(1);
   });
+
+  it('closes an open Connection dialog as the cover comes, so the cover is what shows; it does not come back', () => {
+    let current: Screen = { s: 'live' };
+    const fns = new Set<() => void>();
+    const shell = {
+      ...liveShell(me(), null, null, NO_SHARES, fakeConn({ status: 'open', path: 'direct' })),
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      getScreen: () => current,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    const show = (s: Screen) => {
+      current = s;
+      act(() => {
+        for (const fn of fns) fn();
+      });
+    };
+    fireEvent.click(screen.getByTestId('tab-status'));
+    expect(screen.getByRole('dialog', { name: 'Connection' })).toBeTruthy();
+    show({ s: 'live', checking: true });
+    expect(screen.queryByRole('dialog', { name: 'Connection' }), 'the dialog over the cover').toBe(null);
+    expect(screen.getByTestId('tab-checking')).toBeTruthy();
+    show({ s: 'live' });
+    expect(screen.queryByRole('dialog', { name: 'Connection' }), 'the dialog came back after the check').toBe(
+      null,
+    );
+  });
 });
 
 describe("the bar's connection state opens the Workspace's Connection dialog (ADR-0014 §7)", () => {

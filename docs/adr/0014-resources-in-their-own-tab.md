@@ -566,7 +566,8 @@ his phone) keep working with one armed click, and no URL reaches the app without
   `POST /__lem/tab/connections` with the transport chosen (§5.2): no route of `D`'s, and no new one.
   A guest's dialog is the one a guest's Workspace shows: the resource's and machine's names, no
   identifiers. The machine's own Direct-only setting stays on its machine page, not in either
-  dialog.*
+  dialog. It is modal (the native `<dialog>`): keys typed while it is open, Escape included, stay
+  out of the frame. A page the bfcache gives back closes it as its cover comes (§8).*
 
 ### 7.2 What a frame can do, and what it gains
 
