@@ -50,12 +50,13 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_ADMIN_RELAY_BUDGET` | display only: your relay's `LEM_BYTE_STOP_GB` as `900GB`, the admin pages' relay budget line, or empty |
 | `LEM_SHARING` | `on` to let users share a terminal with another Lem user (ADR-0010); `off` (the default). On needs `LEM_PLANS` `free` or `unlimited` and `LEM_ABUSE_CONTACT` set |
 | `LEM_OWN_TABS` | `on` to let a terminal or app open in a browser tab of its own (ADR-0014); `off` (the default). It takes effect only with the frames on a domain of their own ([`frame-domain.md`](frame-domain.md)): under the dashboard's domain they stay off and `lem-render` warns. A guest's tab needs `LEM_SHARING=on` too |
-| `LEM_PLANS` | no default: `free` for the hosted service's sharing and publishing limits, `unlimited` for none, or empty for no `plans` block (below) |
+| `LEM_PLANS` | no default: `free` for the hosted service's sharing limits, `unlimited` for none, or empty for no `plans` block (below) |
 | `LEM_ABUSE_CONTACT` | your abuse mailbox, an email address that every refused abuse report names, or empty |
 | `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
 | `LEM_TURN_SHARED_ALLOWANCE` | each user's relayed bytes per month to what others shared with them, metered apart from their own machines' (ADR-0015 §8.4); empty for the same as `LEM_TURN_ALLOWANCE`. CP only, and only with `LEM_TURN_ALLOWANCE` set. To cut one user's relay, set both `relay=` and `relay_shared=` for them (`lem-admin entitle`) |
 
-Sharing and publishing limits are `LEM_PLANS`, which has no default. `free` gives every user the
+Sharing limits are `LEM_PLANS`, which has no default (publishing, ADR-0011, was withdrawn on
+2026-12-08; its keys stay in the block and limit nothing). `free` gives every user the
 hosted service's free plan (ADR-0011 §10.1) through `control.json`'s `plans` block; the hosted
 deployment sets it. `unlimited` writes a block that limits nothing. Empty writes no block: nothing
 is limited and `lem-control` logs a warning at every start. Any other value is refused. Relay is

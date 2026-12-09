@@ -2,15 +2,25 @@
 
 - **Status:** Accepted 2026-12-04, with the owner's decisions in §14. **Nothing here is built.**
   The phase plan is §11; the build order shared with publishing is ADR-0011 §20.
+  *Amended 2026-12-08 ([ADR-0011](0011-publishing-apps.md) withdrawn):* publishing is not planned.
+  Every passage below about publications, visitors, the visitor permit, the grantee kinds `link`,
+  `people` and `public`, `lemhosted.app` or the seam with ADR-0011 describes the withdrawn design
+  and carries a dated mark where it stands; grants have `user` grantees only. What ADR-0011 built
+  for sharing stays in force: its limits table's sharing and "Both" rows and the entitlements
+  lookup (§10.1, §10.3), and the report categories, abuse mailbox, retention and legal hold of
+  §12.2-§12.5. Sharing's build order is §11 here, with ADR-0011 §20's steps 1-4.
 - **Date:** 2026-12-04
 - **Deciders:** project owner
 - **Number:** ADR-0009 is taken by the post-quantum draft (PR #169); the publishing half is
   [ADR-0011](0011-publishing-apps.md), accepted with this one. This ADR owns the grant model, the
   permit family, the audit vocabulary and block and report, which both use; ADR-0011 owns the
-  limits table and the entitlements lookup, which both use.
+  limits table and the entitlements lookup, which both use. *(Withdrawn 2026-12-08 with ADR-0011:
+  there is no publishing half; ADR-0011's limits table and entitlements lookup stay in force for
+  sharing.)*
 - **Scope:** user A, signed in to Lem, gives user B, also a Lem user, access to one of A's
   **terminals**, **apps** or (later) **machines**. Publishing an app to people who are not signed
   in to Lem (the public edge, domains, TLS, abuse at the edge) is ADR-0011; §12 states the seam.
+  *(Withdrawn 2026-12-08 with ADR-0011: publishing is not planned and Lem has no public edge.)*
 - **Depends on:** PLAN decision 8 (sharing post-alpha, enabled from the dashboard); ADR-0002 §4
   (users, tenants), §8 (permits), §10 (lease and revocation), §12 (threats), §14 (the sharing
   seam); ADR-0003 §3 (labels carry the viewing user), §7 (residuals), §8.2 (the second registrable
@@ -26,15 +36,18 @@
 |---|---|---|
 | **Your own apps** (and terminals) | Only you, signed in to Lem | Your dashboard on `app.lem.gg` |
 | **Shared apps** (and shared terminals) | Named Lem users you shared with, signed in to Lem (this ADR) | Their own dashboard on `app.lem.gg`, under **Shared with me** |
-| **Publications**, "published apps" | People without a Lem account: anyone with the link, named people who sign in with Google or GitHub but have no Lem account, or the public (ADR-0011) | `<name>.lemhosted.app`, or the owner's own domain |
+| ~~**Publications**, "published apps"~~ | ~~People without a Lem account: anyone with the link, named people who sign in with Google or GitHub but have no Lem account, or the public (ADR-0011)~~ (withdrawn 2026-12-08 with ADR-0011) | ~~`<name>.lemhosted.app`, or the owner's own domain~~ |
 
 A **share** and a **publication** are both **grants** (§5.1). Two domains, both owned, both `.app`
 (on the HSTS preload list as a whole):
+*(Amended 2026-12-08, ADR-0011 withdrawn: there are no publications; a share is the only grant.)*
 
 - **`lemhost.app`** holds the **frames** of your own and shared apps: ADR-0003 §8.2's second
   registrable domain. Frames move to it from `*.u.lem.gg` before app sharing ships (§7.4). Users
   never see this name.
 - **`lemhosted.app`** (registered 2026-12-04) holds **publications only** (ADR-0011 §7.1).
+  *Amended 2026-12-08 (ADR-0011 withdrawn):* registered, unused and reserved; no decision yet on
+  another use.
 
 Evidence marks:
 
@@ -101,7 +114,7 @@ or isolates with a separate OS user or container (§3).
    | Terminal | **Can type** | `terminal.view`, `terminal.attach` | 1 |
    | App | **Can use** | `app.open` | 1b (after frames move to `lemhost.app`, §7.4) |
    | Machine | **Can use this machine** | open any terminal or app, create terminals and apps | 3 |
-   | App (publication, ADR-0011) | **Visitor** | `app.visit` | ADR-0011 phase 1 |
+   | ~~App (publication, ADR-0011)~~ | ~~**Visitor**~~ | ~~`app.visit`~~ | ~~ADR-0011 phase 1~~ (withdrawn 2026-12-08 with ADR-0011) |
 
    No role can rename, remove or replace a machine, change its settings, enroll, read the
    machine's notices or audit, see resources not shared with it, stop or delete the owner's
@@ -118,7 +131,7 @@ or isolates with a separate OS user or container (§3).
    (`policy.revoke{grants}`), never give it.** This defends against bugs in the CP's
    connection-permit path and database tampering; it does not defend against a compromised CP,
    which can already act as the owner (§6). Publications use the same list, operation and
-   revocation (§12).
+   revocation (§12). *(Withdrawn 2026-12-08 with ADR-0011: there are no publications.)*
 5. **Terminal honesty.** "Can type" is labelled as what it is: *"Bob can run any command as you
    on this machine, read your files, and reach your other terminals there."* It needs
    re-authentication, has a 24-hour default expiry, and shows who is connected at all times.
@@ -253,10 +266,15 @@ Grant {
 }
 ```
 
+*Amended 2026-12-08 (ADR-0011 withdrawn):* the grantee kinds `link`, `people` and `public`, the role
+`app.visitor` and the `publication` block are not planned. A grant's grantee is `user:` only, as
+the wire already has it (`share_grantee`'s `kind` is the constant `"user"`).
+
 - **Grantee kinds and resources.** `user:` applies to terminals and apps (machines in phase 3).
   `link`, `people` and `public` apply to apps only; the engine refuses them on a terminal or a
   machine (S-05, ADR-0011 P-02). An email invitation is **not** a grantee: it is a CP-only state
   before a `user:` grant exists (§5.2), and nothing reaches the engine until the owner confirms.
+  *(Withdrawn 2026-12-08 with ADR-0011: there are no `link`, `people` or `public` grantees.)*
 - **By ID, never by name.** Terminal and app names are unique per machine and reusable (ADR-0004
   §3.1). A terminal stopped and recreated under the same name is a new resource with no grants.
 - **A grant dies with its resource.** When the engine deletes a resource row, it deletes the
@@ -284,7 +302,8 @@ invited ──accept──► accepted ──owner confirms──► active ─�
 - `ended`: the resource or machine is gone, or the machine was replaced (§8.4).
 - A **publication** has no invitation: the owner creates it directly, with re-authentication, and
   it is `active` once the engine acknowledges `share.grant` (ADR-0011 §8.2). It ends as `revoked`
-  (unpublished), `expired`, `ended` or `taken_down` (ADR-0011 §12.2).
+  (unpublished), `expired`, `ended` or `taken_down` (ADR-0011 §12.2). *(Withdrawn 2026-12-08 with
+  ADR-0011: there are no publications.)*
 
 ### 5.3 Who the grantee is
 
@@ -302,6 +321,8 @@ invited ──accept──► accepted ──owner confirms──► active ─�
 - **Visitors are the one exception.** A "specific people" publication (ADR-0011 §6.4) matches
   visitors by verified email, because a visitor has no Lem user ID. It applies the same
   email-trusted-issuer rule as above, and it can only ever reach one app's HTTP (`app.visit`).
+  *(Withdrawn 2026-12-08 with ADR-0011: there are no visitors, so there is no exception; the
+  grantee is always a Lem user ID.)*
 - **Link-only invitation.** For people whose provider asserts no verified email (Microsoft personal
   accounts, ADR-0007 §3.1): the link can be accepted by **any** signed-in user, once. The owner's
   confirmation is what binds it.
@@ -327,8 +348,8 @@ check (`ten` is the owner's tenant) is unchanged; `sub` names the acting user.
 
 | | Holds | Role |
 |---|---|---|
-| CP `shares` table | Invitations, their state, bound user, the confirmed grant's mirror, history; every publication's mirror too, with its side tables (ADR-0011 §14) | Workflow, display, the decision to mint a permit |
-| Engine state (ADR-0004 §8) | Active grants: `id, resource, grantee, role, not_after, display, publication, op_id` | **The authority** |
+| CP `shares` table | Invitations, their state, bound user, the confirmed grant's mirror, history; ~~every publication's mirror too, with its side tables (ADR-0011 §14)~~ (withdrawn 2026-12-08 with ADR-0011) | Workflow, display, the decision to mint a permit |
+| Engine state (ADR-0004 §8) | Active grants: `id, resource, grantee, role, not_after, display, publication, op_id` (`publication` withdrawn 2026-12-08 with ADR-0011) | **The authority** |
 | Inventory (`inventory.snapshot`) | The engine's grants and who is attached to each terminal | Mirror back to the CP |
 
 **Why the engine holds them, honestly.**
@@ -366,6 +387,9 @@ one of two shapes, and both name the grant that admits them (`grt`):
 | `who, gen, vid, eml` | absent | absent | `who` (`link`, `people`, `public`), `gen`, `vid` required; `eml` for `people` only |
 | `pv` | the current number | the next free number (below) | `1`: the first version of its own `typ` |
 
+*Amended 2026-12-08 (ADR-0011 withdrawn):* the visitor permit column is not planned; non-owners get
+the guest permit only. "One permit family" is the owner and guest permits.
+
 - **The guest permit** is the owner's connection permit plus `grt`, which is **required when `sub`
   is not the owner and forbidden when it is**, and the new action `terminal.view`. The CP mints
   the new `pv` only for grantees and only to an engine that negotiated sharing's protocol version
@@ -374,6 +398,7 @@ one of two shapes, and both name the grant that admits them (`grt`):
   Whichever of the two lands second takes the next number, and each number keeps every claim of
   the one before: `grt` arrives as `pv: 2` if sharing lands first, `pv: 3` otherwise. If `hpk` is
   adopted, it applies to visitor permits the same way, from their first version after it.
+  *(Visitor permits withdrawn 2026-12-08 with ADR-0011.)*
 
 ```json
 {"iss":"https://app.lem.gg","aud":"lem:machine:m_01J…","sub":"u_BOB…","ten":"t_ALICE…",
@@ -390,10 +415,13 @@ publication. The same `grant_id` with the same grantee kind (and `sub`), resourc
 **updates** it: a new `not_after` (renew or shorten) and, for a publication, new `people`, `hosts`,
 `hide_address` or `gen`; the engine closes at once every connection the new values no longer
 admit. Any other change is a new grant. It is the only operation that adds or widens access.
+*(Amended 2026-12-08, ADR-0011 withdrawn: there is no `publication?` member and no publish step;
+`share.grant` serves shares only.)*
 
 **`policy.revoke` gains `grants`** (array of `shr_` IDs, 0..1000). The engine deletes them,
 persists a tombstone for 180 s of CP time (as for `permit_ids`, ADR-0002 §10), and closes every
 connection admitted under them. Stop sharing, leave, block, unpublish and takedown all use it.
+*(Unpublish withdrawn 2026-12-08 with ADR-0011.)*
 
 **`inventory.snapshot`** gains `grants` (0..256: `id, resource, grantee, role, not_after`, and for
 a publication its `hosts` and `gen`) and, on terminal items, `attached_by` (0..16: `{sub, mode:
@@ -404,7 +432,8 @@ a publication its `hosts` and `gen`) and, on terminal items, `attached_by` (0..1
 The engine lists the next free `proto` version in `hello.proto`; that version defines
 `share.grant`, `policy.revoke.grants`, the inventory members above and `terminal.view`. The CP
 offers sharing, and sends any of these, only on a control session that negotiated it. Publishing
-takes the version after it (ADR-0011 §8.3).
+takes the version after it (ADR-0011 §8.3). *(Withdrawn 2026-12-08 with ADR-0011: no publishing
+version is planned, and no `hosts` or `gen` in the inventory.)*
 
 ### 6.3 Engine checks
 
@@ -421,7 +450,7 @@ ADR-0002 §8.3 items 1–8 are unchanged. Item 9 and ADR-0004 §6.3 step 2 becom
    A visitor permit (`lem-visit+jwt`) takes the same steps 1, 3, 4 and 5 against a grant whose
    grantee is `link`, `people` or `public`, and ADR-0011 §8.2's publication checks in place of
    step 2. Any failure is the uniform `not_found` / `rejected`, with the reason in the audit code
-   only.
+   only. *(The visitor permit's path is withdrawn 2026-12-08 with ADR-0011.)*
 
 - **Every SYN re-checks** the grant, not only the permit at `connection.request`. A revoked or
   expired grant ends the connection's streams and the connection (`Lease.Done()`).
@@ -430,7 +459,7 @@ ADR-0002 §8.3 items 1–8 are unchanged. Item 9 and ADR-0004 §6.3 step 2 becom
 - **Operations:** `share.grant` is admitted only for the owner principal. Every other operation
   kind remains owner-only in phases 1 and 2. A `share.grant` naming the owner as grantee, a
   resource that does not exist, or a `link`, `people` or `public` grantee on anything but an app
-  is refused.
+  is refused. *(Amended 2026-12-08, ADR-0011 withdrawn: any grantee kind but `user` is refused.)*
 - **SYN mode** must match the action: `terminal.view` admits only `mode: "view"`;
   `terminal.attach` admits `"control"` or `"view"`.
 
@@ -467,8 +496,8 @@ dynamically [P22]. Lem's 60-second permits plus targeted revocation of live conn
 
 | Event | Mechanism | Bound |
 |---|---|---|
-| Owner stops sharing, grantee leaves, owner disconnects a person, block, report; unpublish, takedown (ADR-0011) | `policy.revoke{grants}` (stop, leave, block, unpublish, takedown) or `{permit_ids}` (disconnect only); CP stops minting and extending at once | Seconds (healthy) |
-| Publication narrowed: link rotated, a person removed, address hidden (ADR-0011) | `share.grant` update; the engine closes what the new values no longer admit | Seconds (healthy) |
+| Owner stops sharing, grantee leaves, owner disconnects a person, block, report; ~~unpublish, takedown (ADR-0011)~~ (withdrawn 2026-12-08 with ADR-0011) | `policy.revoke{grants}` (stop, leave, block, unpublish, takedown) or `{permit_ids}` (disconnect only); CP stops minting and extending at once | Seconds (healthy) |
+| ~~Publication narrowed: link rotated, a person removed, address hidden (ADR-0011)~~ (withdrawn 2026-12-08 with ADR-0011) | ~~`share.grant` update; the engine closes what the new values no longer admit~~ | ~~Seconds (healthy)~~ |
 | Engine partitioned from the CP | No `lease.extend` | ≤ 300 s (ADR-0002 §10) |
 | Grant expiry | Engine timer, CP time | At `not_after`, no CP needed |
 | Machine offline at revocation | Reconciliation on `hello` before any routing | Before the first new connection |
@@ -589,6 +618,8 @@ viewer's browser from sending what the engine would drop.
   B-4, B-6 and B-8 pass in the cross-site profile on the lab instance (ADR-0006 §5.3). If they
   fail on a supported browser, app sharing waits for the owner's ruling under ADR-0006 §5.3; it
   does not ship same-site. Publications are a third site, `lemhosted.app` (ADR-0011 §7.1).
+  *(Withdrawn 2026-12-08 with ADR-0011: there are no publications; `lemhosted.app` is registered,
+  unused and reserved, with no decision yet on another use.)*
   *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**. The control plane says `app_sharing` in `/v1/me` only when the frames are cross-site.
 
 ## 8. Lifecycle and UX
@@ -602,7 +633,8 @@ The flows and screens are in [`docs/design/sharing.md`](../design/sharing.md). T
    link to send. B, if already signed up with that verified email, also sees it under **Shared
    with me → Invitations**. It is one **Share** dialog per resource: people at the top (this ADR),
    and, on an app, **General access** below it (publishing, ADR-0011;
-   [`docs/design/publishing.md`](../design/publishing.md) §2).
+   [`docs/design/publishing.md`](../design/publishing.md) §2). *(General access withdrawn
+   2026-12-08 with ADR-0011: the dialog has people only.)*
 2. **Accept.** B opens the link or the invitation → the page shows who invites (name, verified
    email and provider, as the CP knows them, never free text), what (machine alias, resource name,
    kind), the role in plain words, the expiry, and what B's connection reveals (below) → Accept,
@@ -627,13 +659,16 @@ The flows and screens are in [`docs/design/sharing.md`](../design/sharing.md). T
 
 Renewal before expiry is an owner action from the sharing list (a `share.grant` update with the
 same ID, after re-authentication, §6.2). These expiries are fixed safety rules, not plan limits;
-publications have their own (ADR-0011 §10.1).
+publications have their own (ADR-0011 §10.1). *(Publications withdrawn 2026-12-08 with ADR-0011.)*
 
 ### 8.3 Visibility and notices
 
 - **Owner:** a *Shared* badge on the machine, terminal and app rows; one **Sharing** page under
   Settings & security listing every grant (shares and publications), invitation and its history;
   on each shared tab, the people connected now.
+  *Amended 2026-12-08 (ADR-0011 withdrawn):* in this section and the next, every mention of
+  publications (in the Sharing page, the per-grant notice, "Sign out everywhere", takedown notices)
+  is withdrawn; grants are shares only.
 - **A notice per grant** (share or publication) on every owner session for 14 days, as for
   machines added (ADR-0007 §3.4): "*build* on *laptop* shared with Bob (can type) DATE from
   NETWORK. Not you?", or "*notes* on *laptop* published DATE from NETWORK. Not you?", with
@@ -652,7 +687,8 @@ publications have their own (ADR-0011 §10.1).
 - **No email in phase 1** (decided, §14 item 4). ADR-0007 §3.4: Lem has no email channel. Notices
   are in-app, publication takedowns included (ADR-0011 §12.2); the owner sends the link
   themselves. An email channel (invitations, "access granted", takedown notices) is one later
-  decision for both ADRs (phase 2).
+  decision for both ADRs (phase 2). *(Amended 2026-12-08, ADR-0011 withdrawn: the email channel is
+  sharing's decision alone.)*
 
 ### 8.4 Events that end or change a share
 
@@ -687,6 +723,13 @@ The engine journals grant changes, grantee attaches and visitor admissions in it
 journal (ADR-0004 §3.4). The owner reads a grant's history on the Sharing page; a grantee reads
 their own.
 
+*Amended 2026-12-08 (ADR-0011 withdrawn):* the vocabulary is sharing's alone. Not planned: the
+grantee kinds `link`, `people` and `public`; `share.visited`; `publishing.switched`; visitor
+admissions in the journal; the publication senses of `share.granted`, `share.updated` and
+`share.revoked`. `share.taken_down` and `share.restored` were for ADR-0011's takedown command, which
+is not built and not planned at this time (§9). `report.received` and `entitlement.set` are built and
+stay.
+
 ## 9. Abuse and limits
 
 - **Unwanted invitations.** Invitations appear only in the invitee's own Lem account and through
@@ -699,12 +742,17 @@ their own.
   have **one table** (`reports`: reporter, a user or an anonymous visitor; subject, a user or a
   grant; reason; text; time) and one command, `lem-control admin reports` (no network admin API,
   ADR-0006 R-2's pattern). ADR-0011's anonymous report form writes to the same table (§12.3).
+  *(Amended 2026-12-08, ADR-0011 withdrawn: the anonymous report form is not planned; the table
+  as built still allows a report with no reporter.)*
 - **Operator action.** `lem-control admin takedown <shr_id|host>` (ADR-0011 §12.2) works on any
   grant, a share as well as a publication: it sends `policy.revoke{grants}`, and the terms reserve
-  the right to do it on abuse reports (below).
+  the right to do it on abuse reports (below). *(Amended 2026-12-08, ADR-0011 withdrawn: the
+  command is not built and no longer comes with publishing. Admin takedown of a share is not
+  planned at this time; the operator can end a share by other means if needed.)*
 - **Limits** (in-memory rate limits as ADR-0006 §9.3, counts in the database): **one table for
   shares and publications, in ADR-0011 §10.1**, read through one entitlements lookup (ADR-0011
-  §10.3). The rows for shares are invitations created, pending invitations, incoming invitations
+  §10.3). *(Amended 2026-12-08: ADR-0011 is withdrawn, but its sharing rows and the lookup stay in
+  force; its publication rows limit nothing.)* The rows for shares are invitations created, pending invitations, incoming invitations
   shown, active shares, people per shared resource, guest connections at once, failed link
   attempts and share expiry (§8.2).
 
@@ -748,13 +796,16 @@ Every row plants the attack and must fail when the named control is removed (`SE
 
 The order across both ADRs, and which steps need an engine release (each signed by the owner,
 ADR-0005 §5.4), is ADR-0011 §20. This table is sharing's part of it.
+*Amended 2026-12-08 (ADR-0011 withdrawn):* ADR-0011 §20 has lost its publishing steps; this table
+is the whole order, with ADR-0011 §20's steps 1-4 as its record of the shared groundwork, the
+frame-domain move and app sharing (ADR-0013 for phase 1b).
 
 | Phase | Ships | Engine (release?) | CP and wire | Dashboard |
 |---|---|---|---|---|
 | 0 | Decided 2026-12-04 (§14). Left: the `pv` number, settled by whichever of this and ADR-0009 lands second (§6.2) | — | — | — |
 | **1** | **Share one terminal with one named Lem user, "Can view" or "Can type", revocable, with presence** | **Release** speaking the next `proto` version: grant list, `share.grant`, the guest permit (`grt`), `terminal.view` (three layers), `policy.revoke{grants}`, expiry timer, `attached_by`, tmux join message; admission of `app.open` under a grant, ready for phase 1b | Migration (next free number, checksummed): `shares`, `user_blocks`, `reports`, and the shared entitlements groundwork (`users.plan`, `entitlement_overrides`, `entitlements.For`, ADR-0011 §10.3); schema.json changes; grantee authorization; invite, accept, confirm; reconciliation; lease conditions; notices; audit; the share rows of ADR-0011 §10.1 | The Share dialog's people section, invitation and accept pages, Shared with me, presence on tabs, Sharing page, notices, block, report |
 | 1b | Share an app ("Can use") | None (phase 1's release already admits `app.open` under a grant) | App frames on `lemhost.app`, after B-4, B-6 and B-8 pass (§7.4; ADR-0011 §20 step 3) | Share on apps |
-| 2 | Renewal reminders, "Request access" (grantee asks; owner approves: Teleport access requests [P14]), "last input by", optional recording on the machine, an email channel (one decision with ADR-0011), engine-local `lem share list|revoke` (with ADR-0004 §10's local API) | **Release**: input attribution, local CLI | Email channel, if decided | — |
+| 2 | Renewal reminders, "Request access" (grantee asks; owner approves: Teleport access requests [P14]), "last input by", optional recording on the machine, an email channel (~~one decision with ADR-0011~~ sharing's decision alone, 2026-12-08), engine-local `lem share list|revoke` (with ADR-0004 §10's local API) | **Release**: input attribution, local CLI | Email channel, if decided | — |
 | 3 | "Can use this machine"; per-guest container shells (a real boundary for typing) | **Release**: machine grants; container provider (ADR-0004 §4.3) | Inheritance rule (§4) | — |
 
 **Review points.** Independent adversarial review (implementer → reviewer → the same reviewer
@@ -765,6 +816,15 @@ external review of the peer-binding protocol. The end-to-end harness gains a thi
 browser) in the probe and in Playwright; phase 1 merges only with the gate green on every lane.
 
 ## 12. Seam with publishing (ADR-0011)
+
+*Withdrawn 2026-12-08 with ADR-0011:* there is no publishing, so there is no seam; the table is kept
+as history. What still holds, for sharing alone: one grant shape and store with `user` grantees
+only; created or widened only by `share.grant`, removed by `policy.revoke{grants}` or expiry; the
+guest permit as the one non-owner permit; one Share dialog with people only and one Sharing page;
+one audit vocabulary (§8.5, as amended); one limits table and one entitlements lookup (ADR-0011
+§10.1's sharing rows and §10.3, built and in force); one `reports` table (built). Takedown on any
+grant is not built and not planned at this time (§9). `lemhosted.app` is registered, unused and reserved, with no decision yet
+on another use.
 
 Each fact is stated once; this list says where.
 
@@ -825,6 +885,7 @@ The owner accepted every recommendation as written. Recorded with each:
    Terminal sharing ships without it.
 4. **Email: none in phase 1** (in-app plus a link the owner sends). An email channel is one later
    decision with ADR-0011, since both would add a sending domain and SES (ADR-0007 §3.2 costs).
+   *(Amended 2026-12-08, ADR-0011 withdrawn: the decision is sharing's alone.)*
 5. **"Can type" in phase 1: yes**, with the honest copy, re-authentication on both sides, 24-hour
    default and presence. Pair work is the main reason to share a terminal.
 6. **The grantee's network shown to the owner: yes**, at /24 or /48 as on the sign-ins page,
@@ -832,7 +893,8 @@ The owner accepted every recommendation as written. Recorded with each:
 7. **Participants see each other: yes.**
 8. **Machine-level sharing: phase 3**, after demand, and ideally with per-guest container shells.
 9. **Recording: not in phase 1**; later opt-in, stored only on the owner's machine.
-10. **Free limits:** the one table of ADR-0011 §10.1.
+10. **Free limits:** the one table of ADR-0011 §10.1. *(Its sharing rows stay in force after
+    ADR-0011's withdrawal, 2026-12-08.)*
 11. **Sign-up gate:** invitations never bypass it (ADR-0006 R-2).
 
 ## 15. Alternatives considered

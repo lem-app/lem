@@ -285,7 +285,7 @@ default. Leave it unset and `control.json` keeps no `plans` block, as before: no
 and `lem-control` logs a warning at every start. The hosted deployment adds `LEM_PLANS=free`
 before `lem-up`; a self-hosted one may add `free` or `unlimited`. Any other value makes `lem-up`
 refuse. The same release reads `LEM_ABUSE_CONTACT`, the mailbox every refused abuse report names;
-the hosted deployment adds `LEM_ABUSE_CONTACT=abuse@lemhosted.app`. [`deploy.md`](deploy.md), "Limits and abuse reports", has the blocks each value writes.
+the hosted deployment adds `LEM_ABUSE_CONTACT=abuse@lem.gg`. [`deploy.md`](deploy.md), "Limits and abuse reports", has the blocks each value writes.
 
 ## The monthly image bumps (pins.env)
 

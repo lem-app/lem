@@ -107,6 +107,8 @@ The fork's browser runtime works as follows.
      (owned). Resource frames move to it from `*.u.lem.gg` after B-4, B-6 and B-8 pass in profile X
      (ADR-0006 §5.3), and before app sharing ships. Publications use a third domain,
      `lemhosted.app` ([ADR-0011](0011-publishing-apps.md) §7.1).
+     *Withdrawn in part 2026-12-08 with ADR-0011:* there are no publications; `lemhosted.app` is
+     registered, unused and reserved, with no decision yet on another use.
      *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**.
    - Every value is configured. Nothing is derived from the first dot.
 6. **Assets and cleanup.**
@@ -161,6 +163,8 @@ Labels appear in DNS and SNI. Certificate Transparency sees only the wildcard.
 the grantee as the viewing user, as this section already provides. Publication origins on
 `lemhosted.app` are not labels: they are named by the owner or random, never derived from IDs, and
 the label regex never matches them; the CP refuses overlapping configuration (ADR-0011 P-21).
+*Withdrawn in part 2026-12-08 with ADR-0011:* the shared-app labelling stands; there are no
+publication origins.
 
 *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* a third prefix,
 `t<core>`, names a resource's top-level tab shell, never a frame origin; the CP's Host regex
@@ -214,6 +218,8 @@ tab https://app.lem.gg/…                         D   session cookie, signaling
 *Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §6.2):* a visitor to a publication has no `D`: the bootstrap that holds
 the connection and the app's frame share one origin, `https://<name>.lemhosted.app`. This layout
 applies to `lemhosted.app` only.
+*Withdrawn 2026-12-08 with ADR-0011:* there are no visitors or publications; §4 holds as
+written. (ADR-0014 reuses the page design for own tabs; that stands on its own.)
 
 ## 5. Messages
 
@@ -294,6 +300,8 @@ same.
 with the publication's bootstrap, not the refusal page; the worker sends `/__lem/*` to the
 network; `X-Frame-Options` and `frame-ancestors` are rewritten for the one same-origin content
 frame. Label hosts (`*.u.lem.gg`, later `lemhost.app`) keep this rule unchanged.
+*Withdrawn 2026-12-08 with ADR-0011:* nothing is served on `lemhosted.app`; the rule
+above holds as written, with ADR-0014's amendment below.
 
 *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* `a` and `r`
 hosts keep this rule; a third kind, `t<core>`, serves only Lem's tab shell to a top-level

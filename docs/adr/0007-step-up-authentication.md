@@ -133,6 +133,7 @@ public sign-up if people without either ask (Q2). If built, an email account is
   sudo mode and Tailscale's check mode in kind, and exceeds the other products surveyed.
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.2, §6.6, §8.2; [ADR-0011](0011-publishing-apps.md) §8.2):* the same rule gates every `share.grant`: confirming a share, a "Can type" invitation, publishing, and every change to a publication. A grantee connecting to a "Can type" terminal needs a sign-in or step-up within 12 hours (Tailscale's check mode). Visitor sign-in for a "specific people" publication reuses the Google and GitHub clients without creating a Lem user, and only an email-trusted issuer's verified email counts (§3.1).
+*Withdrawn in part 2026-12-08 with ADR-0011:* the rule gates every `share.grant` for a share and the 12-hour rule for "Can type" stands; publishing, changes to a publication and visitor sign-in are not planned.
 
 ### 3.4 What Lem does itself
 
@@ -168,6 +169,7 @@ service's sign-in page now names its Terms and Privacy Policy instead.) What Lem
   dismissed or not.
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §8.3):* every new grant, a share or a publication, raises the same 14-day notice on every owner session ("*build* on *laptop* shared with Bob (can type) DATE from NETWORK. Not you?"), and sign out everywhere offers to stop the grants made in the last 14 days. There is still no email channel: a takedown notice is in-app too.
+*Withdrawn in part 2026-12-08 with ADR-0011:* a grant is a share; there are no publications or publication takedowns.
 
 ### 3.5 Risk accepted, stated plainly
 
