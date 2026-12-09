@@ -38,7 +38,9 @@ export default defineConfig({
   testDir: './specs',
   outputDir: './results/artifacts',
   globalSetup: './lib/global-setup.ts',
-  // Serial: the specs read the fakes' shared logs.
+  // Serial: the specs read the fakes' shared logs and set their hooks. The
+  // parallel run is sharding (scripts/runtime-e2e.sh: RT_SHARD across CI's
+  // runners, RT_SPLIT within one), each runner against fakes of its own.
   fullyParallel: false,
   workers: 1,
   // One retry in CI, none locally nor in a mutation run (RT_MUTATE: the
