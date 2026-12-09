@@ -25,7 +25,7 @@
  */
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { ResourceConnection } from '@/runtime/connection';
@@ -67,9 +67,10 @@ export function StillLoading({
   const late = useHeld(waiting, STILL_LOADING_MS);
   const shown = waiting && (late || s.content === 'failed');
   // When the hint last appeared (each time again: a flapping word keeps
-  // Reload unarmed).
+  // Reload unarmed). Set before the browser paints it, so no press can land
+  // on a Reload drawn with the old time.
   const since = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shown) since.current = Date.now();
   }, [shown]);
   if (!shown) return null;

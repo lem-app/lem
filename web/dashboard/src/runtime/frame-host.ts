@@ -67,6 +67,7 @@ export class FrameHost implements FrameHostLike {
   readonly kind: FrameKind;
   /** The frame's element: a new one on each reload (reload). */
   private frameEl: HTMLIFrameElement;
+  private readonly elementWatchers = new Set<(el: HTMLIFrameElement, was: HTMLIFrameElement) => void>();
   onMessage: ((m: FrameIn) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
 
@@ -126,10 +127,26 @@ export class FrameHost implements FrameHostLike {
    */
   reload(): void {
     const old = this.frameEl;
+    // Not in the page: no document to replace, and an element swapped here
+    // would read as never mounted (start() would run again). Its src only.
+    if (old.parentElement === null) {
+      old.src = this.origin + ENTRY[this.kind];
+      return;
+    }
     const fresh = this.make(old.getAttribute('title') ?? '');
     this.frameEl = fresh;
     fresh.src = this.origin + ENTRY[this.kind];
     old.replaceWith(fresh);
+    for (const fn of [...this.elementWatchers]) fn(fresh, old);
+  }
+
+  /**
+   * Told when the frame's element is replaced (reload): what tracks frames
+   * by element (focus) follows it. Returns the unsubscribe.
+   */
+  onElement(fn: (el: HTMLIFrameElement, was: HTMLIFrameElement) => void): () => void {
+    this.elementWatchers.add(fn);
+    return () => this.elementWatchers.delete(fn);
   }
 
   focus(): void {
