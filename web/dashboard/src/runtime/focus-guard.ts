@@ -79,6 +79,12 @@ export const GIVE_MS = 1000;
  * Measured: 23 to 55 ms after the hide, up to three times in a row, locally
  * and on CI. */
 export const LAND_MS = 200;
+/** The frame a give leaves, still found with the keys this long after the
+ * give (ms), while they have been seen nowhere else since: the give landing
+ * late (Chromium, WebKit: RETAKE_AT's last, 160 ms, and LAND_MS's 200 ms,
+ * measured), not its act. Past it, or once the keys were elsewhere, the
+ * frame holds them on its own (review of c7cac03d, R4-S2-1). */
+export const LEAVE_MS = 250;
 /** An app found with the keys is hidden this long (ms): past the last
  * re-take (RETAKE_AT). */
 export const HIDE_MS = 300;
@@ -173,9 +179,10 @@ export class FocusGuard {
   private readonly hiddenAt = new Map<HTMLIFrameElement, number>();
   /** D's own focus call under way: its focusin is not where the user was. */
   private reclaiming = false;
-  /** The frame whose grant a give to another frame ended, while that give
-   * is under way: the keys may not have left it yet (judge). */
-  private leaving: HTMLIFrameElement | null = null;
+  /** The frame whose grant a give to another frame ended, and that give
+   * (its time), while the keys have been read nowhere else since: they may
+   * not have left it yet (judge). Ends once they are seen anywhere else. */
+  private leaving: { el: HTMLIFrameElement; at: number } | null = null;
   private stopped = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private timerMs = 0;
@@ -259,6 +266,9 @@ export class FocusGuard {
     const onFocusIn = (e: Event) => {
       // Into a field, by the user (not D taking the keys back to it).
       if (!this.reclaiming && e.target instanceof HTMLElement && typable(e.target)) this.hooks.userField();
+      // The keys reached another element (the frame given them, say), if
+      // only for a moment no read saw: the frame left lost them.
+      if (this.leaving !== null && e.target !== this.leaving.el) this.leaving = null;
       if (e.target instanceof HTMLIFrameElement || this.reclaiming) this.schedule();
       else this.check();
     };
@@ -323,6 +333,7 @@ export class FocusGuard {
   check = (): void => {
     if (this.stopped) return;
     const a = this.doc.activeElement;
+    if (this.leaving !== null && a !== this.leaving.el) this.leaving = null;
     if (a instanceof HTMLIFrameElement) {
       const f = this.frames.find((x) => x.el === a);
       if (f === undefined) {
@@ -352,26 +363,38 @@ export class FocusGuard {
   private judge(f: GuardFrame): void {
     if (this.grantedId === f.id) {
       if (f.shown && !this.givenElsewhere(f.el)) return;
-      if (f.shown) {
-        // D gave another frame the keys since (the user pressed its cover):
-        // this frame's grant ended with that act, whether or not the keys
-        // have left it yet. A frame given them that pushes them straight
-        // back finds this one not granted, so not armed again by its keys
-        // message (keys) and struck (review of f30f65a9, R3-S2-1). Not
-        // struck while that give is under way: Chromium lands the keys in
-        // the frame given them late (RETAKE_AT).
-        this.setGranted(null);
-        this.leaving = f.el;
+      if (!f.shown) {
+        // The pane it was given in stopped being shown by no act here (the
+        // user went to another page, another device's layout): the keys
+        // come back to D, and nothing is struck.
+        this.reclaim(f.el, null);
         return;
       }
-      // The pane it was given in stopped being shown by no act here (the
-      // user went to another page, another device's layout): the keys come
-      // back to D, and nothing is struck.
-      this.reclaim(f.el, null);
+      // D gave another frame the keys since (the user pressed its cover):
+      // this frame's grant ended with that act, whether or not the keys
+      // have left it yet. A frame given them that pushes them straight back
+      // finds this one not granted, so not armed again by its keys message
+      // (keys) (review of f30f65a9, R3-S2-1).
+      this.setGranted(null);
+      this.leaving = { el: f.el, at: given?.at ?? this.now() };
+    }
+    const l = this.leaving;
+    if (l !== null && l.el === f.el) {
+      // Read nowhere else since that give, still under way: it may land
+      // late (LEAVE_MS). Tied to that give: a later one gives no new grace.
+      if (given !== null && given.at === l.at && this.now() - l.at < LEAVE_MS) return;
+      this.leaving = null;
+      // A terminal (Lem's own code) the give never took the keys from: the
+      // give did not land in time (a slow device), and the terminal kept
+      // what was its own. The keys come back to D, with no strike or note
+      // (review of c7cac03d, R4-S3-2). An app that keeps them past
+      // LEAVE_MS is struck: it read what the user typed for the frame
+      // given them (R4-S2-1), and never its own give's late answer (it
+      // never let go of the keys, answered).
+      if (f.kind === 'terminal') this.reclaim(f.el, null);
+      else this.strike(f);
       return;
     }
-    if (this.leaving === f.el && this.givenElsewhere(f.el)) return;
-    this.leaving = null;
     if (f.shown && this.wasGiven(f.el)) {
       this.answered = { el: f.el, at: given?.at ?? this.now() };
       given = null;

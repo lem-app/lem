@@ -133,6 +133,17 @@ describe('A pane open in its own tab', () => {
     expect(localStorage.getItem(elsewhereKey('u_1', a))).toBeNull();
   });
 
+  it('Use here asks the keys for its frame once drawn, as a tab shown does; the user going to a field drops that (ADR-0015 §6)', async () => {
+    const { ws, a } = await two();
+    ws.elsewhere(a);
+    ws.gaveKeys();
+    expect(ws.wantsKeys()).toBeNull();
+    ws.useHere(a);
+    expect(ws.wantsKeys()).toBe(a);
+    ws.dropKeys();
+    expect(ws.wantsKeys()).toBeNull();
+  });
+
   it('a reload keeps it so: adopted from the document, shown and confirmed, it does not connect; the other does', async () => {
     const { ws, a } = await two();
     ws.elsewhere(a);

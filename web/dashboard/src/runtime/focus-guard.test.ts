@@ -25,6 +25,7 @@ import {
   GIVE_MS,
   HIDE_MS,
   LAND_MS,
+  LEAVE_MS,
   markGiven,
   POLL_MS,
   RETAKE_AT,
@@ -561,7 +562,7 @@ describe("a terminal's keys message (ADR-0015 §6.6)", () => {
 });
 
 describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)', () => {
-  it('[secure] the user presses the app’s cover, and the app pushes the keys straight back into the terminal before D reads: the terminal is not armed again, and is struck', () => {
+  it('[secure] the user presses the app’s cover, and the app pushes the keys straight back into the terminal before D reads: the terminal is not armed again, and the keys come back to D', () => {
     const w = setup();
     give(w.term);
     // D's give to the app (its cover pressed); the app's push lands the keys
@@ -573,12 +574,14 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
       '[secure] the terminal left was armed again: the typing meant for the app goes to its shell',
     ).toEqual([]);
     expect(w.guard.granted, '[secure] the terminal left is still the one uncovered').toBeNull();
-    // Not struck while the give is under way (Chromium lands it late)...
+    // Not taken while the give is under way (Chromium lands it late)...
     expect(w.strikes).toEqual([]);
-    // ...then, still in the terminal by no act of D's: struck, and named.
-    vi.advanceTimersByTime(GIVE_MS);
-    expect(w.strikes.map((s) => s.frame)).toEqual(['term']);
-    expect(document.activeElement).toBe(w.home);
+    expect(document.activeElement).toBe(w.term);
+    // ...then, read nowhere else since, the keys come back to D: as D sees
+    // it, a give that never landed (R4-S3-2), so the terminal is not named.
+    vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
+    expect(document.activeElement, '[secure] the terminal left kept the keys past the give').toBe(w.home);
+    expect(w.strikes).toEqual([]);
     w.guard.keys('term', true);
     expect(w.rearms).toEqual([]);
   });
@@ -598,6 +601,99 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     vi.advanceTimersByTime(GIVE_MS);
     expect(w.strikes).toEqual([]);
     expect(w.rearms).toEqual([]);
+  });
+
+  it('[secure] an app that keeps the keys through the user’s press on another cover, and hands them on at 500 ms, is struck (review of c7cac03d, R4-S2-1)', () => {
+    const w = setup();
+    give(w.app);
+    // Past its own give's late answer (answered).
+    vi.advanceTimersByTime(GIVE_MS);
+    expect(w.guard.granted).toBe('app');
+    // The user presses the terminal's cover; the app holds on to the keys,
+    // reading what the user types for the terminal...
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBeNull();
+    expect(w.strikes).toEqual([]);
+    vi.advanceTimersByTime(500 - POLL_MS);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] an app kept the keys meant for the frame the user pressed, unstruck, until it handed them on',
+    ).toEqual(['app']);
+    expect(document.activeElement).not.toBe(w.app);
+    // ...and then hands them on: the terminal has them by the user's give.
+    w.term.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBe('term');
+    expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
+  });
+
+  it('[secure] the keys reaching the frame given them, if only between two reads, end the grace: the frame left that takes them back is struck at once (R4-S2-1)', () => {
+    const w = setup();
+    give(w.app);
+    // Past its own give's late answer (answered).
+    vi.advanceTimersByTime(GIVE_MS);
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBeNull();
+    // The give lands; the app takes the keys back before the next read.
+    w.term.focus();
+    w.app.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] the app took the keys back from the frame the user gave them to, unstruck',
+    ).toEqual(['app']);
+  });
+
+  it('[secure] the grace is the give’s that ended the grant: a later give to another frame gives the frame left none (R4-S3-1)', () => {
+    const w = setup();
+    give(w.app);
+    // Past its own give's late answer (answered).
+    vi.advanceTimersByTime(GIVE_MS);
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBeNull();
+    // The user presses the other app's cover too; the app left still holds
+    // the keys at the next read.
+    markGiven(w.other, Date.now());
+    vi.advanceTimersByTime(POLL_MS);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] a give the app had no part in excused it',
+    ).toEqual(['app']);
+  });
+
+  it('[secure] the keys read anywhere else end the grace: in D’s body, then back in the app left within LEAVE_MS, struck (R4-S3-1)', () => {
+    const w = setup();
+    give(w.app);
+    // Past its own give's late answer (answered).
+    vi.advanceTimersByTime(GIVE_MS);
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBeNull();
+    // The keys leave the app for D's body (no element of D's has them, so no
+    // focusin), are read there, and the app takes them again.
+    w.app.blur();
+    vi.advanceTimersByTime(POLL_MS);
+    grab(w.app);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] the app took the keys back from D, unstruck',
+    ).toEqual(['app']);
+  });
+
+  it('a give that does not land within LEAVE_MS (a slow device) takes the keys back from the terminal left with no strike or note; the give landing later is granted (R4-S3-2)', () => {
+    const w = setup();
+    give(w.term);
+    markGiven(w.app, Date.now());
+    vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
+    expect(w.strikes).toEqual([]);
+    expect(document.activeElement).toBe(w.home);
+    w.app.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBe('app');
+    expect(w.strikes).toEqual([]);
   });
 
   it('a give to the frame that has the keys (full screen, its own pane again) keeps its grant', () => {

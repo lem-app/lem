@@ -710,6 +710,10 @@ export class Workspace {
     const t = this.view.tabs.find((x) => x.id === tabId);
     if (t === undefined || t.elsewhere !== true || t.idle === null) return;
     writeElsewhere(this.store, this.userId, t.id, false);
+    // The user's act on this device: its frame gets the keys once drawn,
+    // as a tab shown does (wantsKeys; dropped as any held give is, focus
+    // guard's userField).
+    this.keysTo = { id: tabId, at: performance.now() };
     const here: IdleTab = { ...t };
     delete here.elsewhere;
     this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? here : x)) });

@@ -106,6 +106,9 @@ a key in one (`FocusGuard`'s `userField`; review of f30f65a9, R3-S2-2). Otherwis
 seconds after its open took the keys out of search or a rename field, armed (§1.8), and the rest of
 the line and its Enter ran in the new shell. A button is no field: a menu handing the keys back to
 its trigger as the tab opens drops nothing, so the give the user asked for still lands.
+A pane open in its own tab (ADR-0014 §13) holds no frame: nothing to give, strike or cover. Its
+Use here frames the tab again and asks the keys for it once drawn, as a tab shown does, through the
+same held give and the same field rule.
 
 **The press.** The cover cancels its `pointerdown`, which leaves the press no mouse events: a tap's
 come after its `pointerup`, when the cover is gone, and its `mousedown` put the keys back on the
@@ -325,11 +328,12 @@ open nothing in `D` (spec "keys typed right after a strike"), all three engines.
 
 Every control has a test that fails without it.
 
-**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (60 in all)
+**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (64 in all)
 are all killed by vitest. Added in the third round: `focus-cover-a11y`, `focus-land-once`,
 `focus-land-chromium`, `focus-keys-granted`, `focus-keys-read`, `focus-term-told`,
 `focus-tab-rearm-named`, `focus-tab-rearm-cover`; in the fourth: `focus-give-supersedes`,
-`focus-field-focusin`, `focus-field-key`, `focus-field-wait`, `focus-field-shown`. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
+`focus-field-focusin`, `focus-field-key`, `focus-field-wait`, `focus-field-shown`; in the fifth:
+`focus-leave-bound`, `focus-leave-reached`, `focus-leave-seen`, `focus-leave-give`. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
 `term.test.mjs` and guarded by the runtime entries below.
 
 **Runtime (`web/tests-runtime/fakecp/mutations.json`).** An entry is kept only where a runtime spec
@@ -394,14 +398,29 @@ now refuses them itself (`term.js`, `KeyGate`):
   frame ends the grant at once, before the keys leave (review of f30f65a9, R3-S2-1): the user presses
   app H's cover while typing in terminal T, and H pushes the keys straight back into T before `D`'s
   first read. That read finds T no longer granted, so T is not armed again and the typing meant for
-  H does not reach T's shell. T is not struck while the give to H is under way (Chromium lands the
-  keys in H late), and is struck once it is over if T still has them. On a blur it sends
+  H does not reach T's shell (for T left with the keys, see the next item). On a blur it sends
   `has: false`, and `D` reads at once rather than at its next poll. `keys` is not in ADR §6.7's
   table; it follows its rule (terminal frames only: `FrameHost` drops it from apps).
+- **The frame a give leaves** (review of c7cac03d, R4-S2-1 to S3-2). Found with the keys while the
+  give to H is under way, it is excused, as Chromium and WebKit land a give late (160 to 200 ms,
+  measured; `LEAVE_MS`, 250 ms), and only while:
+  - that give is the one that ended its grant (a later give to a third frame excuses nothing);
+  - the keys have been seen nowhere else since: neither read elsewhere, `D`'s body included, nor
+    moved to another element (a `focusin` in `D`'s document, which marks the keys reaching H even
+    between two reads).
+
+  Past that, an app still holding the keys is struck: it read what the user typed for H (up to
+  `LEAVE_MS`, where it was `GIVE_MS`, 1 s, before), and handing them to H after does not undo the
+  strike. A terminal that never let go is no push: as `D` sees it, the give did not land in time (a
+  slow device), and the terminal (Lem's own code) kept its own keys, so they come back to `D` with
+  no strike or note. If they were seen elsewhere first, its taking them back is a push and is struck
+  as before.
 - **Own tabs.** The tab shell holds no other frame that could push the keys, so it arms its terminal
   again whenever its page names the frame and no restore's cover is up (`tab/shell.ts`). A word
   refused under the cover of a back-forward cache restore is not sent again, so the shell arms the
-  frame itself once the check is good, if the page names it (review of f30f65a9, R3-S3-1). A press
+  frame itself once the check is good, if the page names it (review of f30f65a9, R3-S3-1). That
+  re-arm goes on `D`'s reading alone, not the frame's word, which holds only while the shell has one
+  frame: a shell with more must arm as the Workspace does (R4-S3-3). A press
   arms it as in the Workspace. An own tab works as before: a click in the terminal; back from
   another window, the keys work again.
 - **The note.** A push into a terminal is struck and named (`The keyboard was moved to your

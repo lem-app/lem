@@ -1255,6 +1255,50 @@
       }
     ]
   },
+  "focus-leave-bound": {
+    "control": "Review of c7cac03d, R4-S2-1: the frame a give leaves is excused only for LEAVE_MS (the measured late landing): removed (GIVE_MS), an app keeps the keys through the user's press on another cover, reads up to a second of typing, and hands them on unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "this.now() - l.at < LEAVE_MS) return;",
+        "replace": "this.now() - l.at < GIVE_MS) return;"
+      }
+    ]
+  },
+  "focus-leave-reached": {
+    "control": "Review of c7cac03d, R4-S2-1: the keys reaching another element end the grace of the frame left, even between two reads: removed, an app takes them back from the frame given them before D reads, unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      if (this.leaving !== null && e.target !== this.leaving.el) this.leaving = null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-leave-seen": {
+    "control": "Review of c7cac03d, R4-S3-1: the keys read anywhere else (D's body) end the grace of the frame left: removed, an app takes them back from D within LEAVE_MS, unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "    if (this.leaving !== null && a !== this.leaving.el) this.leaving = null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-leave-give": {
+    "control": "Review of c7cac03d, R4-S3-1: the grace of the frame left is the give's that ended its grant: removed, a later give to another frame excuses the app left again",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (given !== null && given.at === l.at && this.now()",
+        "replace": "if (given !== null && this.now()"
+      }
+    ]
+  },
   "focus-field-focusin": {
     "control": "Review of f30f65a9, R3-S2-2: the user going to a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the keys out of the field",
     "file": "src/runtime/focus-guard.ts",
