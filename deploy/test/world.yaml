@@ -87,7 +87,7 @@ services:
         app.lem.test=${BUNDLE_NET}.20 *.u.lem.test=${BUNDLE_NET}.20 turn.lem.test=${BUNDLE_NET}.30
         *.lemhost.test=${BUNDLE_NET}.20
       # The frames' own domain (ADR-0013 §7.1), as the hosted service's
-      # lemhost.app beside lem.gg: another zone, not this Route 53 account's;
+      # lemhosted.app beside lem.gg: another zone, not this Route 53 account's;
       # its _acme-challenge is a CNAME into lem.test, where lego's key may
       # write (docs/operations/frame-domain.md). *.u.lem.test: the same-site
       # layout the move's rollback returns to.

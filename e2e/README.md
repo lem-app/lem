@@ -56,7 +56,7 @@ and never deleted by the scripts; remove it when you no longer need it.
 
 **The frames' site.** Every lane but `samesite` runs the resource frames on
 `*.lemhost.test`, another registrable domain than the dashboard's
-`app.lem.test`, as the hosted service runs them on `*.lemhost.app` beside
+`app.lem.test`, as the hosted service runs them on `*.lemhosted.app` beside
 `app.lem.gg` (ADR-0013 §7.1): the cross-site layout is the default
 (ADR-0003's profile X). The `samesite` lane keeps the same-site layout
 (profile S, `*.u.lem.test`) in the gate: terminals and the owner's own apps,
@@ -67,9 +67,9 @@ The suites read the lane's suffix from `LEM_E2E_SUFFIX` (`E2E_SUFFIX` to
 
 **Own tabs** (ADR-0014) are on in `control.json` (`own_tabs`), so in every
 lane on it: a resource's own tab is on `t<core>.lemhost.test`, cross-site
-with the dashboard as production's `t<core>.lemhost.app` is with
+with the dashboard as production's `t<core>.lemhosted.app` is with
 `app.lem.gg`, and same-site with the `a`/`r` frame it holds, as there
-(`lemhost.app` is not on the public suffix list, ADR-0014 §20 D2; nor is
+(`lemhosted.app` is not on the public suffix list, ADR-0014 §20 D2; nor is
 `lemhost.test`). The samesite lane turns the switch on with its frames
 same-site, so the site check keeps own tabs off there; the allowance lane
 leaves the switch off on the cross-site layout. `scripts/e2e.sh` tells the

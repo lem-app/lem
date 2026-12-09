@@ -16,7 +16,7 @@
 // Own tabs (ADR-0014, build step 6) against the real control plane, the
 // real engines and real browsers: a resource opened from the Workspace in
 // a tab of its own, on its t<core> host under the frames' suffix
-// (lemhost.test, another site than the dashboard, as lemhost.app is beside
+// (lemhost.test, another site than the dashboard, as lemhosted.app is beside
 // app.lem.gg), framing the resource's unchanged a or r origin. Where own
 // tabs are off (the samesite lane: the switch on, the frames same-site, so
 // the site check keeps them off) the dashboard offers none and the routes

@@ -18,7 +18,7 @@
 # teardown). Nothing here is ever committed. One leaf covers the dashboard
 # (app.lem.test), the resource origins in both layouts, one level as the
 # runtime labels need (*.lemhost.test, another registrable domain than the
-# dashboard's: the default, as the hosted service's lemhost.app; and
+# dashboard's: the default, as the hosted service's lemhosted.app; and
 # *.u.lem.test, the same-site self-host layout of the samesite lane), the
 # fake issuers (idp.lem.test, github.lem.test), evil.test and turn.test. The
 # CA key is deleted as soon as the leaf is signed.

@@ -25,7 +25,7 @@ import { expect, test, type BrowserContext, type Frame, type Locator, type Page,
 export const D = 'https://app.lem.test';
 /** The resource origins' suffix the control plane serves (e2e/compose.yaml):
  * lemhost.test, another registrable domain than D's (the default, as the
- * hosted service's lemhost.app), or u.lem.test, the same-site self-host
+ * hosted service's lemhosted.app), or u.lem.test, the same-site self-host
  * layout (the samesite lane). */
 export const SUFFIX = process.env.LEM_E2E_SUFFIX ?? 'lemhost.test';
 /** Whether url is on a frame host (a name under SUFFIX), whatever its port. */

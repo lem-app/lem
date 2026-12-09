@@ -18,8 +18,12 @@
     door, shares (ADR-0010); `CLAUDE.md`'s closing line is restored. The amendments this ADR made to
     ADR-0002, ADR-0003, ADR-0004, ADR-0006, ADR-0007 and ADR-0010 each carry a dated note saying
     they are withdrawn and what holds. §20's build order loses its publishing steps (marked there).
-  - **`lemhosted.app`** (§7.1): registered 2026-12-04, unused and reserved; no decision yet on another
-    use. The Public Suffix List application for it (§7.2), the DMCA designation, the
+  - **`lemhosted.app`** (§7.1): registered 2026-12-04 for publications, which it never held.
+    *Amended 2026-12-09:* it is the hosted frames domain, for your own and shared apps' frames and
+    own tabs ([ADR-0003](0003-browser-origins-domains-and-runtime-isolation.md) §8.2), in place of
+    `lemhost.app`, which is retired and kept registered. The text below, which keeps the two
+    domains apart, is the record of the withdrawn design.
+    The Public Suffix List application for it as a publication domain (§7.2), the DMCA designation, the
     acceptable-use policy and takedown process for a public edge, and the hour of counsel (§12.5,
     §20 step 0) are no longer planned.
 - **Original status:** Accepted 2026-12-04, with the owner's decisions in §17. **Design only; nothing is
@@ -42,8 +46,8 @@ apps" (people without a Lem account: anyone with the link, named people who sign
 GitHub without a Lem account, or the public; this ADR). Frames of your own and shared apps live on
 **`lemhost.app`** once they move there (ADR-0010 §7.4); publications live on **`lemhosted.app`**,
 registered 2026-12-04 for publications only (§7.1). Both are owned; users never see `lemhost.app`.
-*(Withdrawn 2026-12-08: there are no publications; `lemhosted.app` is registered, unused and
-reserved, with no decision yet on another use.)*
+*(Withdrawn 2026-12-08: there are no publications. Amended 2026-12-09: the frames of your own and
+shared apps are on `lemhosted.app`; `lemhost.app` is retired and kept registered.)*
 
 Evidence marks: **[V path]** read in this tree at `3485b20`; **[U n]** read in the upstream
 checkouts (`~/dev/lem-upstream`, MIT); **[S-x]**, **[T-x]**, **[P-x]**, **[L-x]** a public source in
@@ -486,8 +490,9 @@ The connection counts come from the entitlement, carried in the publication's gr
 
 ### 7.1 A separate registrable domain, not `lem.gg`
 
-*Withdrawn 2026-12-08:* `lemhosted.app` is registered, unused and reserved, with no decision yet on
-another use; the rest of this section is the withdrawn design.
+*Withdrawn 2026-12-08:* the rest of this section is the withdrawn design.
+*Amended 2026-12-09:* `lemhosted.app` is the hosted frames domain, in `lemhost.app`'s place
+([ADR-0003](0003-browser-origins-domains-and-runtime-isolation.md) §8.2).
 
 Publications go on **`lemhosted.app`**, registered on 2026-12-04 for this purpose only, never under
 `lem.gg` and never under the frame domain of your own and shared apps (`*.u.lem.gg` today,
@@ -1346,7 +1351,7 @@ which steps need one. Steps on the same line of the "after" column can run in pa
 
 | Step | What ships | After | Engine release |
 |---|---|---|---|
-| 0 | **Owner actions, open:** ~~the PSL application for `lemhosted.app` (§7.2); the DMCA designation, the acceptable-use policy and takedown process, and an hour of counsel (§12.5)~~ (no longer planned, 2026-12-08). Settled: both ADRs accepted, `lemhost.app` owned, `lemhosted.app` registered (now unused and reserved) | — | No |
+| 0 | **Owner actions, open:** ~~the PSL application for `lemhosted.app` (§7.2); the DMCA designation, the acceptable-use policy and takedown process, and an hour of counsel (§12.5)~~ (no longer planned, 2026-12-08). Settled: both ADRs accepted, `lemhost.app` owned, `lemhosted.app` registered (the hosted frames domain since 2026-12-09; `lemhost.app` retired and kept registered) | — | No |
 | 1 | **Shared groundwork, control plane:** `entitlements.For` with `users.plan` and `entitlement_overrides`, the relay allowance moved onto it (§10.3); the `reports` table and `lem-control admin reports` (ADR-0010 §9) | — | No |
 | 2 | **Sharing phase 1, ships first:** one terminal with one named Lem user, "Can view" or "Can type", with presence and revocation (ADR-0010 §11). Brings the **grant store** (engine list, `shares` table, `share.grant`, `policy.revoke{grants}`, reconciliation), the guest permit and sharing's `proto` version. Before any limit is enforced (added 2026-12-04, with step 1): a deployment-level default for self-hosters (a `plans` configuration, or "self-hosted means unlimited", §10.3), and report intake limits (per reporter, per source network, per subject, a daily cap, a check that a reported grant exists, the retention job of §12.4, `admin reports --since/--limit`) | 1 | **Yes** |
 | 3 | **Frame-domain move:** B-4, B-6 and B-8 in the cross-site profile on the lab instance (ADR-0006 §5.3), then `*.u.lem.gg` → `*.lemhost.app` (configuration, DNS, certificate; app storage resets once) | — (parallel with 1-2) | No |

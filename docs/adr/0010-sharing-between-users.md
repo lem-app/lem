@@ -9,6 +9,9 @@
   for sharing stays in force: its limits table's sharing and "Both" rows and the entitlements
   lookup (§10.1, §10.3), and the report categories, abuse mailbox, retention and legal hold of
   §12.2-§12.5. Sharing's build order is §11 here, with ADR-0011 §20's steps 1-4.
+  *Amended 2026-12-09:* the hosted frames domain is `lemhosted.app`; `lemhost.app` is retired and
+  kept registered. Dated decisions below keep the name they were made with and carry a note;
+  present-tense statements naming the frames' domain are corrected in place.
 - **Date:** 2026-12-04
 - **Deciders:** project owner
 - **Number:** ADR-0009 is taken by the post-quantum draft (PR #169); the publishing half is
@@ -45,9 +48,14 @@ A **share** and a **publication** are both **grants** (§5.1). Two domains, both
 - **`lemhost.app`** holds the **frames** of your own and shared apps: ADR-0003 §8.2's second
   registrable domain. Frames move to it from `*.u.lem.gg` before app sharing ships (§7.4). Users
   never see this name.
+  *Amended 2026-12-09:* the frames moved there on 2026-12-07 and on to `lemhosted.app` on
+  2026-12-09. `lemhost.app` is retired: it serves nothing and stays registered, because browsers
+  still hold data for its origins (ADR-0003 §8.2).
 - **`lemhosted.app`** (registered 2026-12-04) holds **publications only** (ADR-0011 §7.1).
-  *Amended 2026-12-08 (ADR-0011 withdrawn):* registered, unused and reserved; no decision yet on
-  another use.
+  *Amended 2026-12-08 (ADR-0011 withdrawn):* there are no publications.
+  *Amended 2026-12-09:* `lemhosted.app` holds the **frames** of your own and shared apps, and own
+  tabs ([ADR-0014](0014-resources-in-their-own-tab.md)), in `lemhost.app`'s place. Users never
+  see this name.
 
 Evidence marks:
 
@@ -513,7 +521,7 @@ dynamically [P22]. Lem's 60-second permits plus targeted revocation of live conn
 | A grantee's browser | Use the grantee's shares until revoked or expired: read a viewed screen; type, for "Can type" | Reach any other resource, the owner's dashboard or other users; re-share | Per-resource origin (ADR-0003); permit `cnf`; no re-share; expiry; presence |
 | A grantee's account | The same, plus accept invitations addressed to the grantee, which since §18 (2026-12-06) gives the access the owner invited that address to | Activate an invitation by link (the owner confirms); see the owner's other resources | Confirm step (links); the bound address (§18); grantee re-authentication for "Can type" (below); presence; expiry |
 | The owner's account | Share everything to an attacker's account: **persistence** that survives the owner's "sign out everywhere" | Do it unseen: notices on every session, the sharing list, engine-reported grants | Re-authentication to confirm; a notice per share (ADR-0007 §3.4 pattern); sign out everywhere offers to stop recent shares (§8.3); LATER engine-local `lem share list|revoke` |
-| A malicious owner, against the grantee | Serve hostile terminal output (escape sequences, OSC 8 links, OSC 52 clipboard writes); serve a hostile app (§7.4); send unwanted invitations | Run code in the grantee's dashboard origin; reach the grantee's machines | xterm on its own origin (ADR-0003); OSC 52 off for shared terminals unless the grantee allows it (§7.3); frames on `lemhost.app` (§7.4); block, report, limits (§9) |
+| A malicious owner, against the grantee | Serve hostile terminal output (escape sequences, OSC 8 links, OSC 52 clipboard writes); serve a hostile app (§7.4); send unwanted invitations | Run code in the grantee's dashboard origin; reach the grantee's machines | xterm on its own origin (ADR-0003); OSC 52 off for shared terminals unless the grantee allows it (§7.3); frames on their own domain, `lemhosted.app` (§7.4); block, report, limits (§9) |
 | A malicious "Can type" grantee, against the owner | Anything the owner's OS account can do on that machine | Reach the owner's other machines or dashboard (except by stealing secrets stored on that machine) | Honest consent copy; default 24 h; presence; LATER per-guest container |
 | A malicious "Can view" grantee | Read what is on screen and in scrollback | Type, resize, switch session, detach others, run tmux commands | Three layers (§7.2) |
 
@@ -618,9 +626,11 @@ viewer's browser from sending what the engine would drop.
   B-4, B-6 and B-8 pass in the cross-site profile on the lab instance (ADR-0006 §5.3). If they
   fail on a supported browser, app sharing waits for the owner's ruling under ADR-0006 §5.3; it
   does not ship same-site. Publications are a third site, `lemhosted.app` (ADR-0011 §7.1).
-  *(Withdrawn 2026-12-08 with ADR-0011: there are no publications; `lemhosted.app` is registered,
-  unused and reserved, with no decision yet on another use.)*
+  *(Withdrawn 2026-12-08 with ADR-0011: there are no publications.)*
   *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**. The control plane says `app_sharing` in `/v1/me` only when the frames are cross-site.
+  *Amended 2026-12-09:* production's frames moved to `lemhost.app` on 2026-12-07 and to
+  `lemhosted.app` on 2026-12-09 ([`frame-domain.md`](../operations/frame-domain.md)); app frames
+  are on `lemhosted.app`, cross-site with `app.lem.gg`.
 
 ## 8. Lifecycle and UX
 
@@ -823,8 +833,8 @@ only; created or widened only by `share.grant`, removed by `policy.revoke{grants
 guest permit as the one non-owner permit; one Share dialog with people only and one Sharing page;
 one audit vocabulary (§8.5, as amended); one limits table and one entitlements lookup (ADR-0011
 §10.1's sharing rows and §10.3, built and in force); one `reports` table (built). Takedown on any
-grant is not built and not planned at this time (§9). `lemhosted.app` is registered, unused and reserved, with no decision yet
-on another use.
+grant is not built and not planned at this time (§9). `lemhosted.app` holds no publications;
+since 2026-12-09 it is the hosted frames domain (§7.4, amended 2026-12-09).
 
 Each fact is stated once; this list says where.
 
@@ -883,6 +893,8 @@ The owner accepted every recommendation as written. Recorded with each:
 3. **App sharing before frames leave `lem.gg`: no.** The second registrable domain is
    `lemhost.app`, already owned; frames move to it after ADR-0003 B-4, B-6 and B-8 (§7.4).
    Terminal sharing ships without it.
+   *Amended 2026-12-09:* the frames moved to `lemhost.app` on 2026-12-07 and on to
+   `lemhosted.app` on 2026-12-09; `lemhost.app` is retired and kept registered.
 4. **Email: none in phase 1** (in-app plus a link the owner sends). An email channel is one later
    decision with ADR-0011, since both would add a sending domain and SES (ADR-0007 §3.2 costs).
    *(Amended 2026-12-08, ADR-0011 withdrawn: the decision is sharing's alone.)*

@@ -2,6 +2,8 @@
 
 - **Status:** Proposed, revision 2. It answers `adr-0003-review-1.md`; Appendix A has the
   disposition of every finding.
+  *Amended 2026-12-09:* the hosted frames domain is `lemhosted.app`; `lemhost.app` is retired and
+  kept registered (§2 item 5, §8.2).
 - **Date:** 2026-11-28
 - **Deciders:** project owner, architect thread
 - **Depends on:**
@@ -107,9 +109,13 @@ The fork's browser runtime works as follows.
      (owned). Resource frames move to it from `*.u.lem.gg` after B-4, B-6 and B-8 pass in profile X
      (ADR-0006 §5.3), and before app sharing ships. Publications use a third domain,
      `lemhosted.app` ([ADR-0011](0011-publishing-apps.md) §7.1).
-     *Withdrawn in part 2026-12-08 with ADR-0011:* there are no publications; `lemhosted.app` is
-     registered, unused and reserved, with no decision yet on another use.
+     *Withdrawn in part 2026-12-08 with ADR-0011:* there are no publications.
      *Status 2026-12-06 ([ADR-0013](0013-sharing-apps.md) §14 PR 1):* the move is implemented as configuration (`LEM_ORIGIN_SUFFIX`, [`frame-domain.md`](../operations/frame-domain.md)) and the harness runs cross-site by default; production's move is **pending**.
+     *Amended 2026-12-09:* production's frames moved to `lemhost.app` on 2026-12-07, then, with
+     own tabs ([ADR-0014](0014-resources-in-their-own-tab.md)), to **`lemhosted.app`** on
+     2026-12-09 ([`frame-domain.md`](../operations/frame-domain.md)), the domain the withdrawal of
+     publishing freed. The hosted frames domain is `lemhosted.app`. `lemhost.app` is retired: it
+     serves nothing and stays registered, because browsers still hold data for its origins (§8.2).
    - Every value is configured. Nothing is derived from the first dot.
 6. **Assets and cleanup.**
    - No third-party script.
@@ -682,6 +688,12 @@ WebKit (`e2e/tests/specs/frame-site.spec.ts`); iOS, private windows and Brave st
 The move's residual: sign-out (§9.4) cannot clear what the old-suffix origins kept, app session
 jars included, because nothing serves those hosts after the move to load `/__bb/clear` from
 ([`frame-domain.md`](../operations/frame-domain.md), "What users notice").
+*Amended 2026-12-09:* production moved its frames on 2026-12-07 (`*.u.lem.gg` → `*.lemhost.app`)
+and again on 2026-12-09 (`*.lemhost.app` → `*.lemhosted.app`, with own tabs). The second move has
+the same residual on `*.lemhost.app`: what browsers hold for those origins is unreachable, and
+sign-out cannot clear it. `lemhost.app` therefore stays registered and serves nothing, so that
+nobody else can ever serve those origins and read it; its records are removed after a renewal
+cycle, the CAA last (`frame-domain.md`, "Afterwards: retiring a frames domain").
 
 **Gains:**
 
@@ -727,7 +739,7 @@ each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox
   S2-2, frame-domain-move-2 N1):* a suffix that is a public suffix of the list's ICANN section
   (`co.uk`), which no operator owns, is always refused. A private-section entry is refused too,
   unless the configuration says it is the operator's own listing (`origin_suffix_owned`, as for
-  `lemhost.app`, ADR-0013 Q4): on a platform's entry (`github.io`) anyone may register a label's
+  the hosted frames domain, `lemhosted.app` since 2026-12-09, ADR-0013 Q4): on a platform's entry (`github.io`) anyone may register a label's
   name. An owned listing is accepted: it puts every label on a site of its own, which is more
   separation, not less. The site check that gates app sharing (ADR-0013 §7.1) takes a label
   host's registrable domain, not the suffix's, so a listing leaves sharing on; and it says
@@ -1024,6 +1036,8 @@ One remains:
    because moving the suffix resets every app's jar. Until then, run on `*.u.lem.gg`.
    *Answered 2026-12-04 (ADR-0010 §14 item 3):* `lemhost.app`; the move follows B-4, B-6 and B-8
    and precedes app sharing.
+   *Amended 2026-12-09:* the frames moved there on 2026-12-07 and on to `lemhosted.app` on
+   2026-12-09; `lemhost.app` is retired and kept registered (§8.2).
 
 ---
 
