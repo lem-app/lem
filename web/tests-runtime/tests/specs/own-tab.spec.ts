@@ -369,6 +369,60 @@ test('OT-09c: under the tab shell, an allow long after the frame asked is no ans
   await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} a late allow from the tab shell raised the mode` }).toBe(2);
 });
 
+/** Counts, in every frame from its first script, each clipboard write. */
+async function countWrites(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const w = window as unknown as { __writes: string[] };
+    w.__writes = [];
+    const clip = navigator.clipboard as Clipboard | undefined;
+    if (clip === undefined) return;
+    const write = clip.writeText.bind(clip);
+    clip.writeText = (t: string) => {
+      w.__writes.push(t);
+      return write(t);
+    };
+  });
+}
+
+const writes = (f: Frame) => f.evaluate(() => (window as unknown as { __writes: string[] }).__writes);
+
+test("OT-09e: under the tab shell, the Program copy switch off writes and asks nothing; on gives back Allowed, and never more than the tab had", async ({ page, context }) => {
+  await countWrites(context);
+  await signIn(page);
+  await setGlobalHooks(['own-tab']);
+  const to = await originOf(RES.termA);
+  // Allowed at open.
+  const { p, f } = await terminalUnderTab(context, '', { copy: true });
+  await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
+  await p.waitForTimeout(300);
+  await p.keyboard.type('copy\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy done');
+  await p.waitForTimeout(1000);
+  expect(await writes(f), `${SECURE} a program copied with the tab's Program copy off`).toEqual([]);
+  expect(await asks(p), `${SECURE} the frame asked with the tab's Program copy off`).toBe(0);
+  // On again: Allowed, as at open.
+  await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
+  await p.waitForTimeout(300);
+  await f.locator('.xterm').click();
+  await p.keyboard.type('copy\r');
+  await expect.poll(() => writes(f), { timeout: 5000, message: "the tab's Program copy on again did not give back Allowed" }).toEqual(['copied by a program']);
+  await p.close();
+  // Off at open, and Ask first at open: the switch on (allow said, paused
+  // gone) is no raise.
+  for (const extra of [{ copy_off: true }, {}]) {
+    const t = await terminalUnderTab(context, '', extra);
+    await t.p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
+    await t.p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
+    await t.p.waitForTimeout(300);
+    await t.f.locator('.xterm').click();
+    await t.p.keyboard.type('copy\r');
+    await expect(t.f.locator('.lem-test-rows')).toContainText('copy done');
+    await expect.poll(() => asks(t.p), { timeout: 5000 }).toBe(1);
+    expect(await writes(t.f), `${SECURE} the Program copy switch granted copy to a tab opened ${JSON.stringify(extra)}`).toEqual([]);
+    await t.p.close();
+  }
+});
+
 test('OT-09d: under the tab shell, Off is never lifted, even as the answer to the frame\'s own ask', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);

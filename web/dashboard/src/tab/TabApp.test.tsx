@@ -174,7 +174,8 @@ function liveShell(
     conn,
     copy,
     presence,
-    copyOff: vi.fn(),
+    // As the shell's: the switch pauses the tab's copy, or gives it back.
+    programCopy: vi.fn((on: boolean) => copy?.pause(m.machine_id, !on)),
   } as unknown as TabShell;
 }
 
@@ -480,13 +481,64 @@ describe('the bar (§7.1)', () => {
     expect(a.getAttribute('rel')).toBe('noopener noreferrer');
   });
 
-  it('offers Off for this tab on a terminal whose copy is not Off', () => {
-    const copy = new ProgramCopy(null, 'u');
-    copy.set('m_alpha', 'ask');
-    const shell = liveShell(me({ kind: 'terminal', upstream: undefined, copy: 'ask' }), copy);
-    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
-    fireEvent.click(screen.getByTestId('tab-copy-off'));
-    expect(shell.copyOff).toHaveBeenCalled();
+  it('Program copy: a switch on a terminal whose copy is not Off, which turns it off and on again', () => {
+    for (const mode of ['ask', 'allow'] as const) {
+      const copy = new ProgramCopy(null, 'u');
+      copy.set('m_alpha', mode);
+      const shell = liveShell(me({ kind: 'terminal', upstream: undefined, copy: mode }), copy);
+      render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+      const sw = screen.getByRole('switch', { name: 'Program copy' });
+      expect(sw.getAttribute('data-testid')).toBe('tab-program-copy');
+      // Its label only: no line or tooltip besides.
+      expect(sw.getAttribute('title')).toBeNull();
+      expect(sw.closest('label')?.textContent).toBe('Program copy');
+      expect(sw.getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(sw);
+      expect(shell.programCopy).toHaveBeenLastCalledWith(false);
+      expect(sw.getAttribute('aria-checked')).toBe('false');
+      expect(copy.paused('m_alpha')).toBe(true);
+      expect(copy.allowed('m_alpha')).toBe(mode === 'allow');
+      // Still there, and back: the mode as it was.
+      fireEvent.click(screen.getByTestId('tab-program-copy'));
+      expect(shell.programCopy).toHaveBeenLastCalledWith(true);
+      expect(sw.getAttribute('aria-checked')).toBe('true');
+      expect(copy.paused('m_alpha')).toBe(false);
+      expect(copy.mode('m_alpha')).toBe(mode);
+      cleanup();
+      copy.close();
+    }
+  });
+
+  it('[secure] no Program copy switch where the tab has no program copy to give back', () => {
+    const terminal = { kind: 'terminal', upstream: undefined } as const;
+    const ws = 'https://app.lem.test/workspace';
+    // Off at open.
+    const off = new ProgramCopy(null, 'u');
+    off.set('m_alpha', 'off');
+    render(<TabApp shell={liveShell(me(terminal), off)} workspace={ws} />);
+    expect(screen.queryByRole('switch')).toBeNull();
+    cleanup();
+    // A guest's tab: no program copy at all.
+    render(
+      <TabApp
+        shell={liveShell(me({ ...terminal, share_id: SHARE_BOB.id, role: 'terminal.viewer' }))}
+        workspace={ws}
+      />,
+    );
+    expect(screen.queryByRole('switch')).toBeNull();
+    cleanup();
+    // Lowered to Off while paused: the switch goes, and Off holds.
+    const lowered = new ProgramCopy(null, 'u');
+    lowered.set('m_alpha', 'allow');
+    render(<TabApp shell={liveShell(me({ ...terminal, copy: 'allow' }), lowered)} workspace={ws} />);
+    fireEvent.click(screen.getByRole('switch', { name: 'Program copy' }));
+    act(() => lowered.lower('m_alpha', 'off'));
+    expect(screen.queryByRole('switch')).toBeNull();
+    act(() => lowered.pause('m_alpha', false));
+    expect(lowered.off('m_alpha')).toBe(true);
+    expect(screen.queryByRole('switch')).toBeNull();
+    lowered.close();
+    off.close();
   });
 });
 

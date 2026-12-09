@@ -917,7 +917,7 @@ func examples() map[string][]example {
 		"frame/clear":          {ex("ok", wire.FrameClear{FrameEnvelope: fenv()})},
 		"frame/cleared":        {ex("ok", wire.FrameCleared{FrameEnvelope: fenv()})},
 		"frame/clear_failed":   {ex("ok", wire.FrameClearFailed{FrameEnvelope: fenv()})},
-		"frame/copy":           {ex("allow", wire.FrameCopy{FrameEnvelope: fenv(), Allow: true}), ex("ask", wire.FrameCopy{FrameEnvelope: fenv()}), ex("off", wire.FrameCopy{FrameEnvelope: fenv(), Off: ptr(true)})},
+		"frame/copy":           {ex("allow", wire.FrameCopy{FrameEnvelope: fenv(), Allow: true}), ex("ask", wire.FrameCopy{FrameEnvelope: fenv()}), ex("off", wire.FrameCopy{FrameEnvelope: fenv(), Off: ptr(true)}), ex("paused", wire.FrameCopy{FrameEnvelope: fenv(), Allow: true, Paused: ptr(true)})},
 		"frame/copy_ask":       {ex("ok", wire.FrameCopyAsk{FrameEnvelope: fenv()})},
 		"frame/copy_supported": {ex("ok", wire.FrameCopySupported{FrameEnvelope: fenv()})},
 		"frame/view_size":      {ex("ok", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 120, Rows: 40}), ex("smallest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 2, Rows: 2}), ex("largest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 1000, Rows: 1000})},

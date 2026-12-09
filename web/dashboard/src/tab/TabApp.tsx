@@ -26,6 +26,7 @@ import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/ty
 import { Dot, LemLogo } from '@/components/brand';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import { connecting, statusLabel, tone } from '@/components/workspace/conn';
 import { useArming } from '@/lib/arming';
@@ -482,7 +483,11 @@ function Bar({
           </Button>
         )}
         {shell.copy !== null && me.kind === 'terminal' && (
-          <CopyOff copy={shell.copy} machineId={me.machine_id} off={() => shell.copyOff()} />
+          <ProgramCopySwitch
+            copy={shell.copy}
+            machineId={me.machine_id}
+            set={(on) => shell.programCopy(on)}
+          />
         )}
         <Account me={me} />
         <WorkspaceLink href={workspacesHref(workspace, me)} />
@@ -601,20 +606,31 @@ export function StopSharing({ who, stop }: { who: string; stop: () => Promise<vo
   );
 }
 
-/** Off for this tab (§9), while program copy is not Off already. */
-function CopyOff({ copy, machineId, off }: { copy: ProgramCopy; machineId: string; off: () => void }) {
+/** Program copy for this tab (§9): on while programs here may copy (Allowed
+ * or Ask first), off once paused here. None while the machine is Off in this
+ * page (at open, or lowered since): there is nothing to give back. */
+function ProgramCopySwitch({
+  copy,
+  machineId,
+  set,
+}: {
+  copy: ProgramCopy;
+  machineId: string;
+  set: (on: boolean) => void;
+}) {
   const isOff = useSyncExternalStore(copy.subscribe, () => copy.off(machineId));
+  const paused = useSyncExternalStore(copy.subscribe, () => copy.paused(machineId));
   if (isOff) return null;
   return (
-    <Button
-      size="xs"
-      variant="ghost"
-      onClick={off}
-      data-testid="tab-copy-off"
-      title="Programs in this terminal can't copy to your clipboard from this tab"
-    >
-      Copy: off for this tab
-    </Button>
+    <label className="flex cursor-pointer items-center gap-1.5">
+      <span className="hidden sm:inline">Program copy</span>
+      <Switch
+        checked={!paused}
+        onCheckedChange={set}
+        aria-label="Program copy"
+        data-testid="tab-program-copy"
+      />
+    </label>
   );
 }
 

@@ -381,6 +381,12 @@
       "ok": true
     },
     {
+      "id": "copy-paused",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":true}",
+      "ok": true
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
