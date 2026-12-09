@@ -21,7 +21,7 @@ import { PaneHead } from '@/components/workspace/Panes';
 import { INTENT_PREFIX, MOVED_PREFIX, MOVED_WATCH_MS, tabNav, takeIntent } from '@/lib/own-tab';
 import type { IdleTab } from '@/runtime/workspace';
 import { fakeWorkspace, list, machine, renderSignedIn } from '@/test-utils';
-import { OwnTabCopySync, SafariLine } from './OwnTab';
+import { OwnTabButton, OwnTabCopySync, SafariLine } from './OwnTab';
 
 vi.mock('@lem/runtime/lem-label.js', () => ({
   resourceOrigin: async () => 'https://rabcdefghijklmnopqrst.u.lem.test',
@@ -92,11 +92,16 @@ function head(t: IdleTab, ownTab: boolean, close: (id: string) => void = () => {
 
 /** The open page in the window, as another page of this origin: its mark,
  * and the storage event this page hears for it. */
-function openPageSaysMoved(w: string) {
+function openPageSaysMoved(w: string, storageArea: Storage = localStorage) {
   const key = MOVED_PREFIX + w;
   const newValue = String(Date.now());
-  localStorage.setItem(key, newValue);
-  window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+  storageArea.setItem(key, newValue);
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea }));
+}
+
+/** The intent the last window was opened with, as stored. */
+function intentOf(w: string): Record<string, unknown> {
+  return JSON.parse(localStorage.getItem(INTENT_PREFIX + w) ?? 'null') as Record<string, unknown>;
 }
 
 /** Opens the menu of the pane and clicks its own-tab item; the w it opened. */
@@ -189,10 +194,13 @@ describe('Open in its own tab is a move', () => {
     head(tab(APP, true), true, close);
     const w = await clickOwnTab('grafana', open);
     expect(w).not.toBe('');
+    // The intent asks for the mark.
+    expect(intentOf(w).move).toBe(true);
     // The window is open; its tab is not yet: the pane stays.
     expect(close).not.toHaveBeenCalled();
-    // Another open's mark is not this one's.
+    // Another open's mark is not this one's; nor is one in another storage.
     openPageSaysMoved('AAAAAAAAAAAAAAAAAAAAAA');
+    openPageSaysMoved(w, sessionStorage);
     expect(close).not.toHaveBeenCalled();
     openPageSaysMoved(w);
     expect(close).toHaveBeenCalledTimes(1);
@@ -227,6 +235,44 @@ describe('Open in its own tab is a move', () => {
     );
     expect(open).toHaveBeenCalledTimes(1);
     expect(w).toBe('');
+    expect(close).not.toHaveBeenCalled();
+  });
+});
+
+describe('Open in its own tab, from Details', () => {
+  function details(panes: IdleTab[], close: (id: string) => void) {
+    const ws = { ...fakeWorkspace(), snapshot: { waiting: 0, tabs: panes, full: null }, close };
+    return renderSignedIn(<OwnTabButton machineId={ALPHA.machine_id} resource={APP} />, {
+      api: {},
+      lem: { cfg: CFG as never, session: SESSION(true), workspace: ws as never },
+    });
+  }
+  async function click(open: { mock: { calls: unknown[][] } }): Promise<string> {
+    const btn = screen.getByRole('button', { name: 'Open in its own tab' });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(btn);
+    return /#w=([A-Za-z0-9_-]{22})$/.exec(String(open.mock.calls[0]?.[0] ?? ''))?.[1] ?? '';
+  }
+
+  it('with a pane of the resource in this page: a move, as the menu’s; another resource’s pane stays', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    const close = vi.fn();
+    const other: IdleTab = { ...tab(TRM), id: 'tab_2' };
+    details([tab(APP), other], close);
+    const w = await click(open);
+    expect(intentOf(w).move).toBe(true);
+    openPageSaysMoved(w);
+    expect(close.mock.calls).toEqual([['tab_1']]);
+  });
+
+  it('with none: nothing to move, and no mark asked for', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    const close = vi.fn();
+    details([], close);
+    const w = await click(open);
+    expect(w).not.toBe('');
+    expect(intentOf(w)).not.toHaveProperty('move');
+    openPageSaysMoved(w);
     expect(close).not.toHaveBeenCalled();
   });
 });

@@ -39,6 +39,7 @@ import {
   tabOrigin,
   tabPathLabel,
   takeIntent,
+  takeIntentKind,
   watchMoved,
   writeIntent,
 } from './own-tab';
@@ -226,6 +227,20 @@ describe('the Workspace’s intent', () => {
     expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1', 6)).toBe(true);
   });
 
+  it('an intent that moves a pane says so, and only as move: true', () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1', 5, true) ?? '';
+    expect(takeIntentKind(localStorage, w, LABEL, 'u_1', 6)).toBe('move');
+    const v = writeIntent(localStorage, LABEL, 'u_1', 5) ?? '';
+    expect(takeIntentKind(localStorage, v, LABEL, 'u_1', 6)).toBe('open');
+    expect(takeIntentKind(localStorage, W, LABEL, 'u_1', 6)).toBe('none');
+    for (const move of [false, 'yes', 1, null]) {
+      localStorage.setItem(INTENT_PREFIX + W, JSON.stringify({ label: LABEL, user: 'u_1', at: 5, move }));
+      expect(takeIntentKind(localStorage, W, LABEL, 'u_1', 6)).toBe('none');
+    }
+    const s = writeIntent(localStorage, LABEL, 'u_1', 5, true) ?? '';
+    expect(takeIntentKind(localStorage, s, LABEL, 'u_2', 6)).toBe('none');
+  });
+
   it('a moved mark: only for a w of its syntax; one no page took goes with the next intent past its wait, and at sign-out', () => {
     const marks = () => Object.keys(localStorage).filter((k) => k.startsWith(MOVED_PREFIX));
     markMoved(localStorage, 'x/../y', 5);
@@ -243,12 +258,16 @@ describe('the Workspace’s intent', () => {
 
   it('a move calls moved once for its own w, and stops: the window that never says so moves nothing', () => {
     vi.spyOn(tabNav, 'open').mockImplementation(() => {});
-    const say = (key: string) => window.dispatchEvent(new StorageEvent('storage', { key, newValue: '1' }));
+    const say = (key: string, storageArea: Storage = localStorage) =>
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: '1', storageArea }));
     const moved = vi.fn();
     const stop = watchMoved(localStorage, W, moved);
     say(`${MOVED_PREFIX}${I}`);
     say(`${INTENT_PREFIX}${W}`);
-    window.dispatchEvent(new StorageEvent('storage', { key: `${MOVED_PREFIX}${W}`, newValue: null }));
+    say(`${MOVED_PREFIX}${W}`, sessionStorage);
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: `${MOVED_PREFIX}${W}`, newValue: null, storageArea: localStorage }),
+    );
     expect(moved).not.toHaveBeenCalled();
     say(`${MOVED_PREFIX}${W}`);
     say(`${MOVED_PREFIX}${W}`);

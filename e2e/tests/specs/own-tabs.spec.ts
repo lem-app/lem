@@ -41,6 +41,8 @@ import {
   plant,
   relayHandleOf,
   relayHeld,
+  relayHeldSince,
+  relaySessions,
   resourceFrame,
   seen,
   sleep,
@@ -452,23 +454,29 @@ test.describe('own tabs on (cross-site lanes)', () => {
         .toBe(true);
       return last;
     };
+    // The tab's allocation is a coturn session made after its click: the
+    // Workspace pane's (closed by the move, perhaps not yet released) was
+    // made before, and does not count.
     await steady(own);
+    const ownSeen = relaySessions(own).seen;
     const p = await ownTab(owner, r);
     await typeIn(p, await termFrame(p, owner, r), `echo relay-$((40+2))\r`, 'relay-42');
-    // Opening the tab is a move: the Workspace's connection to r went with
-    // its pane, so what the owner holds on c from here is the tab's.
-    await expect(tab(owner, r)).toHaveCount(0, { timeout: 15_000 });
-    expect(await steady(own), "the owner's tab's allocation, on his own handle").toBeGreaterThan(0);
+    await expect
+      .poll(() => relayHeldSince(own, ownSeen), { timeout: 20_000, message: "the owner's tab's allocation, a new session on his own handle" })
+      .toBeGreaterThan(0);
     await openShared(grantee, r);
     const sharedBefore = await steady(hisShared);
     expect(sharedBefore, "precondition: the guest's Workspace connection is relayed on his shared handle").toBeGreaterThan(0);
+    const hisSeen = relaySessions(hisShared).seen;
     const g = await ownTab(grantee, r);
     const word = uniq('guest');
     await typeIn(p, await termFrame(p, owner, r), `echo ${word}\r`, word);
     await expect((await termFrame(g, grantee, r)).locator('.lem-test-rows'), "the owner's output in the guest's relayed tab").toContainText(word, { timeout: 20_000 });
-    // His pane moved to the tab too: what he holds now is the tab's.
-    await expect(tab(grantee, r)).toHaveCount(0, { timeout: 15_000 });
-    expect(await steady(hisShared), "the guest's tab's allocation, on his shared handle").toBeGreaterThan(0);
+    // The guest's tab is relayed, on his shared handle: so the check below,
+    // that his own pool holds nothing, is about a relayed tab.
+    await expect
+      .poll(() => relayHeldSince(hisShared, hisSeen), { timeout: 20_000, message: "the guest's tab's allocation, a new session on his shared handle" })
+      .toBeGreaterThan(0);
     expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
   });
 

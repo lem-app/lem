@@ -161,13 +161,21 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
     expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
     expect(hasOpened(localStorage)).toBe(true);
-    // Its pane in the Workspace moves here: the mark the Workspace waits for.
+    // An intent that moves no pane (Details with none): no mark for nobody.
+    expect(Object.keys(localStorage).filter((k) => k.startsWith(MOVED_PREFIX))).toEqual([]);
+  });
+
+  it('a moving intent (from a pane): the minted code marks it, the mark its Workspace waits for', async () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    page({});
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
     expect(localStorage.getItem(`${MOVED_PREFIX}${w}`)).not.toBeNull();
   });
 
   it('no tab opened, no move: a refused mint, an unexpected land URL, or the confirm page leave no mark', async () => {
     const marks = () => Object.keys(localStorage).filter((k) => k.startsWith(MOVED_PREFIX));
-    let w = writeIntent(localStorage, LABEL, 'u_1');
+    let w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
     arrive(`#i=${I}&b=${B}&w=${w}`);
     page({
       createTab: async () => {
@@ -178,7 +186,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(marks()).toEqual([]);
     cleanup();
     resetTabOpen();
-    w = writeIntent(localStorage, LABEL, 'u_1');
+    w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
     arrive(`#i=${I}&b=${B}&w=${w}`);
     page({ url: `https://evil.test/__lem/tab/land#i=${I}&c=${CODE}` });
     await screen.findByText('Lem answered an unexpected address.');
@@ -187,7 +195,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     resetTabOpen();
     // A stale intent: the confirm page, whose Open mints for the person
     // who confirmed here, not for a Workspace click; no pane moves.
-    w = writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000);
+    w = writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000, true);
     arrive(`#i=${I}&b=${B}&w=${w}`);
     page({});
     await screen.findByTestId('own-tab-confirm');

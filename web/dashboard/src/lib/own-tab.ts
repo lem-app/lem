@@ -19,16 +19,21 @@
  * does. It only:
  *
  *   - writes the Workspace's intent (lem.tab.intent.v1.<w>: the label, the
- *     user, the time; single use, 60 s) and opens
- *     https://t<core>…/__lem/tab/start#w=<w> with noopener, in the click;
+ *     user, the time, and move when the open moves a pane; single use,
+ *     60 s) and opens https://t<core>…/__lem/tab/start#w=<w> with noopener,
+ *     in the click;
  *   - at /tab/<label>#i=<i>&b=<b>[&w=<w>] (the shell's bounce), reads and
  *     removes the fragment before anything else, resolves the label through
  *     the control plane, and with a fresh intent of its own (or the confirm
  *     page's armed Open) mints a code bound to b and goes to the land URL
  *     the control plane built, with location.replace;
- *   - when that code was minted for the Workspace's intent, writes
- *     lem.tab.moved.v1.<w>, and the Workspace page that opened the window
- *     closes the pane it came from (the open is a move: watchMoved).
+ *   - when that code was minted for a moving intent, writes
+ *     lem.tab.moved.v1.<w>, and the Workspace page that opened the window,
+ *     listening 15 s, closes the pane (watchMoved). That is at the mint:
+ *     before the shell exchanges the code and before the tab connects. A
+ *     tab that fails after it shows its failure, with Open again where it
+ *     can and Workspaces; the pane comes back in one click, from the
+ *     machine page or, for a guest, Shared with you (ADR-0014 §13).
  *
  * Nothing from a fragment is rendered or put in a URL but i (echoed by the
  * control plane in the land URL, which is checked to be exactly that) and
@@ -118,6 +123,8 @@ export interface TabOpenRecord {
   /** The intent of the fragment's w, taken (removed) once: whether it was
    * a fresh one for this label and user; null until taken. */
   intent: boolean | null;
+  /** That intent moves a pane: a minted code marks it (markMoved). */
+  move: boolean;
   /** A code was asked for, or a restart sent: never again in this page. */
   used: boolean;
 }
@@ -137,7 +144,7 @@ export function captureTabOpen(
   if (!loc.pathname.startsWith(TAB_PATH_PREFIX)) return null;
   const frag = parseTabFragment(loc.hash);
   if (loc.hash !== '' || loc.search !== '') hist.replaceState(null, '', loc.pathname);
-  captured = { path: loc.pathname, frag, intent: null, used: false };
+  captured = { path: loc.pathname, frag, intent: null, move: false, used: false };
   return frag;
 }
 
@@ -145,7 +152,7 @@ export function captureTabOpen(
  * without a load) one with no fragment. */
 export function tabOpenFor(path: string): TabOpenRecord {
   if (captured === null || captured.path !== path)
-    captured = { path, frag: { kind: 'none' }, intent: null, used: false };
+    captured = { path, frag: { kind: 'none' }, intent: null, move: false, used: false };
   return captured;
 }
 
@@ -160,14 +167,16 @@ export const INTENT_PREFIX = 'lem.tab.intent.v1.';
 export const INTENT_TTL_MS = 60_000;
 /**
  * The open page's word to the Workspace that opened it (markMoved,
- * watchMoved): the tab its intent w named was opened (the control plane
- * minted its code), so the pane it came from closes. Same origin, this
+ * watchMoved): the control plane minted the code of the tab a moving
+ * intent w named, so the pane it came from closes. Same origin, this
  * browser's localStorage: the Workspace's page hears it as a storage
  * event. Nothing crosses to t<core>.
  */
 export const MOVED_PREFIX = 'lem.tab.moved.v1.';
-/** How long the Workspace waits for it: the intent's 60 s, then the mint. */
-export const MOVED_WATCH_MS = 2 * INTENT_TTL_MS;
+/** How long the Workspace waits for it. An open takes a second or two; a
+ * pane never goes long after the click (a popup allowed late, say): a
+ * later mark moves nothing, and is pruned. */
+export const MOVED_WATCH_MS = 15_000;
 /** Intents kept at once, at most: the oldest go first. */
 const MAX_INTENTS = 8;
 
@@ -175,6 +184,8 @@ interface Intent {
   label: string;
   user: string;
   at: number;
+  /** The open moves a pane (watchMoved); absent otherwise. */
+  move?: true;
 }
 
 function readIntent(raw: string | null): Intent | null {
@@ -183,12 +194,13 @@ function readIntent(raw: string | null): Intent | null {
     const v: unknown = JSON.parse(raw);
     if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
     const keys = Object.keys(v);
-    if (keys.length !== 3) return null;
-    const { label, user, at } = v as Record<string, unknown>;
+    const { label, user, at, move } = v as Record<string, unknown>;
+    // Exactly label, user and at, and move only as true.
+    if (keys.length !== (move === undefined ? 3 : 4) || (move !== undefined && move !== true)) return null;
     if (typeof label !== 'string' || !TAB_LABEL_RE.test(label)) return null;
     if (typeof user !== 'string' || user === '') return null;
     if (typeof at !== 'number' || !Number.isSafeInteger(at)) return null;
-    return { label, user, at };
+    return move === true ? { label, user, at, move } : { label, user, at };
   } catch {
     return null;
   }
@@ -225,18 +237,21 @@ function pruneIntents(store: Storage, now: number, room: number): void {
  * The Workspace's "Open in its own tab", in its click: an intent for the
  * label, under a w that exists only here and in the URL of the window it
  * opens. Null when storage refuses it (the open then gets the confirm page).
+ * With move, the open moves a pane: its minted code is marked (markMoved).
  */
 export function writeIntent(
   store: Storage | null,
   label: string,
   userId: string,
   now = Date.now(),
+  move = false,
 ): string | null {
   if (store === null || !TAB_LABEL_RE.test(label)) return null;
   try {
     pruneIntents(store, now, MAX_INTENTS - 1);
     const w = encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)));
-    store.setItem(INTENT_PREFIX + w, JSON.stringify({ label, user: userId, at: now }));
+    const it: Intent = move ? { label, user: userId, at: now, move: true } : { label, user: userId, at: now };
+    store.setItem(INTENT_PREFIX + w, JSON.stringify(it));
     return w;
   } catch {
     return null;
@@ -245,9 +260,30 @@ export function writeIntent(
 
 /**
  * Takes the intent named by `w` (any w found is removed, whatever the
- * outcome): true only for an intent of this label and user, at most 60 s
- * old. A w of any other syntax names nothing and touches nothing.
+ * outcome): 'open' or, for one that moves a pane, 'move', only for an
+ * intent of this label and user, at most 60 s old; 'none' otherwise. A w
+ * of any other syntax names nothing and touches nothing.
  */
+export function takeIntentKind(
+  store: Storage | null,
+  w: string,
+  label: string,
+  userId: string,
+  now = Date.now(),
+): 'none' | 'open' | 'move' {
+  if (store === null || !ID16_RE.test(w)) return 'none';
+  try {
+    const key = INTENT_PREFIX + w;
+    const it = readIntent(store.getItem(key));
+    store.removeItem(key);
+    if (it === null || it.label !== label || it.user !== userId || !fresh(it.at, now)) return 'none';
+    return it.move === true ? 'move' : 'open';
+  } catch {
+    return 'none';
+  }
+}
+
+/** takeIntentKind, as whether the intent was this label's and user's. */
 export function takeIntent(
   store: Storage | null,
   w: string,
@@ -255,15 +291,7 @@ export function takeIntent(
   userId: string,
   now = Date.now(),
 ): boolean {
-  if (store === null || !ID16_RE.test(w)) return false;
-  try {
-    const key = INTENT_PREFIX + w;
-    const it = readIntent(store.getItem(key));
-    store.removeItem(key);
-    return it !== null && it.label === label && it.user === userId && fresh(it.at, now);
-  } catch {
-    return false;
-  }
+  return takeIntentKind(store, w, label, userId, now) !== 'none';
 }
 
 /** Sign-out: every intent goes, and every moved mark. */
@@ -278,7 +306,7 @@ export function forgetIntents(store: Storage): void {
 
 // ---- "Open in its own tab" is a move -----------------------------------------
 
-/** The open page, once its code is minted for the Workspace's intent w. */
+/** The open page, once its code is minted for the moving intent w. */
 export function markMoved(store: Storage | null, w: string, now = Date.now()): void {
   if (store === null || !ID16_RE.test(w)) return;
   try {
@@ -289,15 +317,16 @@ export function markMoved(store: Storage | null, w: string, now = Date.now()): v
 }
 
 /**
- * The Workspace, after its click opened a window for intent w: calls
- * moved once if that tab is opened within MOVED_WATCH_MS, never if the
- * window was blocked, the open refused or the tab never got that far.
- * Returns the stop.
+ * The Workspace, after its click opened a window for the moving intent w:
+ * calls moved once if that tab's code is minted within MOVED_WATCH_MS
+ * (before the tab connects: ADR-0014 §13), never if the window was
+ * blocked, the open refused or the tab never got that far. Only a mark
+ * in store (this origin's localStorage) counts. Returns the stop.
  */
 export function watchMoved(store: Storage | null, w: string, moved: () => void): () => void {
   const key = MOVED_PREFIX + w;
   const onStorage = (e: StorageEvent) => {
-    if (e.key !== key || e.newValue === null) return;
+    if (store === null || e.storageArea !== store || e.key !== key || e.newValue === null) return;
     stop();
     try {
       store?.removeItem(key);
@@ -402,8 +431,8 @@ export const tabNav = {
  * "Open in its own tab" in the Workspace's chrome, in the click (the popup
  * needs it): the intent, then the window. The label must be known already
  * (useTabLabel): an await here would lose the click. With moved, the open
- * is a move: moved runs once that tab is opened (watchMoved), and not at
- * all when it is not.
+ * is a move: moved runs once that tab's code is minted (watchMoved), and
+ * not at all when it is not; without, no mark is asked for.
  */
 export function openOwnTab(
   store: Storage | null,
@@ -413,7 +442,8 @@ export function openOwnTab(
   now = Date.now(),
   moved?: () => void,
 ): void {
-  const w = writeIntent(store, label, userId, now);
+  // Only an open that moves a pane asks for the mark: none is left for nobody.
+  const w = writeIntent(store, label, userId, now, moved !== undefined);
   // Before the window: its open page may answer before open returns.
   if (w !== null && moved !== undefined) watchMoved(store, w, moved);
   tabNav.open(startUrl(label, cfg, w));

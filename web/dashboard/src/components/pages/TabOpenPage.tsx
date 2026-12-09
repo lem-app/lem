@@ -65,7 +65,7 @@ import {
   tabLabelFor,
   tabNav,
   tabOpenFor,
-  takeIntent,
+  takeIntentKind,
   type TabOpenRecord,
 } from '@/lib/own-tab';
 import { navigate } from '@/lib/router';
@@ -131,8 +131,9 @@ async function mint(lem: Lem, rec: TabOpenRecord, label: string, target: Target)
   if (!landUrlOk(url, label, lem.cfg, frag.i))
     return { s: 'failed', message: 'Lem answered an unexpected address.' };
   markOpened(pageStorage());
-  // The Workspace's own click: its pane moves here (watchMoved).
-  if (rec.intent === true && frag.w !== null) markMoved(pageStorage(), frag.w);
+  // The Workspace's own click from a pane: the pane moves here at this
+  // mint, before the tab connects (watchMoved; ADR-0014 §13).
+  if (rec.intent === true && rec.move && frag.w !== null) markMoved(pageStorage(), frag.w);
   tabNav.replace(url);
   return { s: 'opening' };
 }
@@ -153,11 +154,14 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
     let live = true;
     const show = (s: Step) => live && setStep(s);
     // 1. Any w found is removed, whatever the outcome; taken once.
-    if (r.intent === null)
-      r.intent =
-        r.frag.kind !== 'none' &&
-        r.frag.w !== null &&
-        takeIntent(pageStorage(), r.frag.w, label, session.user.id);
+    if (r.intent === null) {
+      const kind =
+        r.frag.kind !== 'none' && r.frag.w !== null
+          ? takeIntentKind(pageStorage(), r.frag.w, label, session.user.id)
+          : 'none';
+      r.intent = kind !== 'none';
+      r.move = kind === 'move';
+    }
     // 2. Only a t label is asked about.
     if (!TAB_LABEL_RE.test(label)) {
       show({ s: 'not-found' });
