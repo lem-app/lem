@@ -22,6 +22,8 @@
 
 import {
   ArrowClockwiseIcon,
+  ArrowSquareInIcon,
+  ArrowSquareOutIcon,
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
   CircleNotchIcon,
@@ -58,6 +60,7 @@ import { cn } from '@/lib/utils';
 import type { Layout, Tab } from '@/runtime/workspace';
 import {
   chipTone,
+  ELSEWHERE_TEXT,
   connecting,
   overText,
   statusLabel,
@@ -159,11 +162,21 @@ export function PaneHead({
   const tooOld = newerEngineNeeded(app ? 'appSharing' : 'sharing', engine) !== null;
   // Apps only where the deployment shares them (me.app_sharing).
   const shareable = app ? appsOn : sharing && tab.ref.kind === 'terminal';
-  // In its own tab, for the owner and a guest alike (ADR-0014 §13): a move,
-  // so this pane closes once the tab is opened, and stays when it is not.
+  // In its own tab, for the owner and a guest alike (ADR-0014 §13): once
+  // the tab is opened this pane keeps its place and lets go of its
+  // connection (elsewhere), and stays connected when it is not. Open in its
+  // own tab, the item is Use here.
   const { workspace } = useLem();
-  const moved = () => workspace.close(tab.id);
-  const ownTab = useOwnTabItem(tab.machineId, tab.ref, moved);
+  const moved = () => workspace.elsewhere(tab.id);
+  const ownTabItem = useOwnTabItem(tab.machineId, tab.ref, moved);
+  const ownTab: MenuItem | null =
+    tab.elsewhere === true
+      ? {
+          label: USE_HERE,
+          icon: <ArrowSquareInIcon aria-hidden="true" />,
+          onSelect: () => workspace.useHere(tab.id),
+        }
+      : ownTabItem;
   const more: MenuItem[] = guest
     ? ownTab === null
       ? []
@@ -211,19 +224,23 @@ export function PaneHead({
             <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
           </span>
         </span>
-        <button
-          type="button"
-          aria-label={`Connection: ${label}`}
-          title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
-          className={cn(
-            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            chipTone[t],
-          )}
-          onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
-        >
-          <Dot tone={t} pulse={connecting(s)} />
-          <span className="truncate">{statusLabel(s)}</span>
-        </button>
+        {/* In its own tab: the card and the status line say so; no chip, as
+            there is no connection to show. */}
+        {s.status !== 'elsewhere' && (
+          <button
+            type="button"
+            aria-label={`Connection: ${label}`}
+            title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
+            className={cn(
+              'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              chipTone[t],
+            )}
+            onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
+          >
+            <Dot tone={t} pulse={connecting(s)} />
+            <span className="truncate">{statusLabel(s)}</span>
+          </button>
+        )}
         <span className="ml-auto flex shrink-0 gap-1">
           {!guest && (
             <Button
@@ -320,12 +337,40 @@ function Waiting({ at, children, action }: { at: string; children: string; actio
   );
 }
 
+/** What brings a pane open in its own tab back (ADR-0014 §13). */
+export const USE_HERE = 'Use here';
+
+/** A pane whose tab is open in its own tab: its state, and Use here. */
+function Elsewhere({ tab, at }: { tab: Tab; at: string }) {
+  const { workspace } = useLem();
+  return (
+    <div className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')} data-testid="pane-elsewhere">
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
+        <span
+          aria-hidden="true"
+          className="grid size-10 place-items-center rounded-full bg-muted text-secondary-foreground"
+        >
+          <ArrowSquareOutIcon className="size-5" weight="regular" />
+        </span>
+        <p className="font-medium" role="status">
+          {ELSEWHERE_TEXT}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => workspace.useHere(tab.id)}>
+          <ArrowSquareInIcon aria-hidden="true" />
+          {USE_HERE}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** Over a pane that is not connected: what happened, and what to do. */
 export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const s = useConn(tab);
   const inv = useInventory();
   if (s.status === 'open') return null;
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
+  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} />;
   const where = `${tab.label} on ${tab.machineAlias}`;
   const again = (
     <Button size="sm" variant="outline" onClick={() => void inv.reload()}>

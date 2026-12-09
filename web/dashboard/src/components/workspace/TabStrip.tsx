@@ -22,6 +22,7 @@
 
 import {
   AppWindowIcon,
+  ArrowSquareOutIcon,
   PlusIcon,
   SidebarSimpleIcon,
   SquareIcon,
@@ -39,7 +40,7 @@ import { Button } from '@/components/ui/button';
 import { TabPresence } from '@/components/sharing/Presence';
 import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
-import { connecting, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
+import { connecting, ELSEWHERE_TEXT, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
 
 export const kindIcon = (tab: Tab): Icon =>
   tab.ref.kind === 'terminal' ? TerminalWindowIcon : AppWindowIcon;
@@ -92,9 +93,18 @@ function TabButton({
         <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
         <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
         <TabPresence tab={tab} shown={false} />
-        <Dot tone={tone(s)} pulse={connecting(s)} />
+        {s.status === 'elsewhere' ? (
+          // Open in its own tab: its mark in place of the connection's dot.
+          <ArrowSquareOutIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-muted-foreground"
+            data-testid="tab-elsewhere"
+          />
+        ) : (
+          <Dot tone={tone(s)} pulse={connecting(s)} />
+        )}
         <span className="sr-only">
-          {STATUS_TEXT[s.status]}
+          {s.status === 'elsewhere' ? ELSEWHERE_TEXT : STATUS_TEXT[s.status]}
           {s.path !== null ? `, ${s.path}` : ''}
         </span>
         {s.path === 'relay' && (
