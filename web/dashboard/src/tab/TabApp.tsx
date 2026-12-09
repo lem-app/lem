@@ -20,8 +20,16 @@
  * frame's.
  */
 
-import { ArrowSquareOutIcon, UsersIcon } from '@phosphor-icons/react';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon } from '@phosphor-icons/react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
@@ -29,7 +37,7 @@ import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
-import { chipTone, connecting, statusLabel, tone } from '@/components/workspace/conn';
+import { chipTone, connecting, pathWord, statusLabel, tone } from '@/components/workspace/conn';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
@@ -354,16 +362,23 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
   const owner = plain(me.owner_name ?? '');
   return (
     <>
-      <LemLogo className="h-3.5 shrink-0" />
+      {/* A guest's row at its narrowest has no room for Lem's mark beside
+          the whose mark, the resource and the account (§7.1): the mark goes
+          first, never those. */}
+      <LemLogo className={cn('h-3.5 shrink-0', guest && 'max-[22.5rem]:hidden')} />
       {/* The user's own: no mark, as in the Workspace. A share: Lem's own
           fixed words, then the owner's name outside them. */}
       {guest && <GuestMarker />}
       {guest && owner !== '' && (
-        <span className="min-w-0 max-w-40 shrink truncate text-muted-foreground" data-testid="tab-owner">
+        <span
+          className="min-w-0 max-w-40 shrink truncate text-muted-foreground max-sm:hidden"
+          data-testid="tab-owner"
+        >
           by {owner}
         </span>
       )}
-      <span className="min-w-0 max-w-64 truncate font-medium" data-testid="tab-resource">
+      {/* Never cut to nothing: it says which resource. */}
+      <span className="min-w-12 max-w-64 truncate font-medium" data-testid="tab-resource">
         {resourceName(me)}
       </span>
       {machine && (
@@ -382,9 +397,9 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
 }
 
 /** The signed-in account, in its own box. */
-function Account({ me }: { me: TabMeResponse }) {
+function Account({ me, className }: { me: TabMeResponse; className?: string }) {
   return (
-    <span className="max-w-32 truncate" data-testid="tab-account">
+    <span className={cn('max-w-32 shrink-0 truncate', className)} data-testid="tab-account">
       {accountName(me)}
     </span>
   );
@@ -476,25 +491,35 @@ function Bar({
   useEffect(() => {
     if (checking) setDialog(false);
   }, [checking]);
+  const copy = shell.copy;
+  const copyRow = useSyncExternalStore(copy?.subscribe ?? noSubscription, () =>
+    copy !== null && me.kind === 'terminal' ? !copy.off(me.machine_id) : false,
+  );
   const source = presenceSource(me);
   // The connection's words in the status's title too (Detail shows them
   // while it is not open), as the Workspace's chip has them.
   const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
+  const path = snap.status === 'open' ? pathWord(snap) : null;
+  const shared = me.share_id !== undefined;
+  const ownerName = plain(me.owner_name ?? '');
+  // The people besides the user: on a phone in More, a dot on its button.
+  const people = usePresenceOf(source, me.resource, true)?.people ?? [];
   return (
     <header
-      className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-2 py-1 pt-[max(0.25rem,env(safe-area-inset-top))] text-xs sm:flex-nowrap sm:py-0 sm:pt-[env(safe-area-inset-top)]"
+      className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1.5 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
       data-testid="tab-bar"
     >
       <Marks me={me} machine />
       {/* Another person's words (their name), quoted and cut, in their own
           box outside Lem's right-hand group (S2-1). */}
       <PresenceNote source={source} resource={me.resource} />
-      {/* On a phone the right-hand group wraps under the marks, and within
-          itself, so every control keeps its words (Program copy's label). */}
-      <span
-        className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 sm:shrink-0 sm:flex-nowrap"
-        data-testid="tab-bar-right"
-      >
+      {/* One row at every width (§7.1). Below sm: the chip says the path
+          alone (a guest's, its dot), the account is cut shorter (never
+          hidden), and Workspaces and the people here move into More. The
+          group shrinks no further than its parts (the chip to its dot), so
+          nothing in it leaves the screen; the resource's name gives way
+          first, to its minimum. */}
+      <span className="ml-auto flex items-center gap-1.5 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
         {/* The connection's state, as the Workspace's chip: a button that
             opens the same Connection dialog (ADR-0014 §7). */}
@@ -502,7 +527,7 @@ function Bar({
           type="button"
           aria-haspopup="dialog"
           className={cn(
-            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium max-sm:max-w-32 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             chipTone[tone(snap)],
           )}
           data-testid="tab-status"
@@ -519,7 +544,23 @@ function Bar({
           }}
         >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
-          <span className="truncate">{statusLabel(snap)}</span>
+          {/* On a phone the path alone ("Direct"): the words are the same
+              text at every width, the prefix hidden below sm. */}
+          {path === null ? (
+            <span className={cn('truncate', shared && 'max-sm:sr-only')}>{statusLabel(snap)}</span>
+          ) : (
+            <>
+              <span className="hidden sm:inline">Connected · </span>
+              <span
+                className={cn(
+                  'inline-block truncate max-sm:first-letter:uppercase',
+                  shared && 'max-sm:sr-only',
+                )}
+              >
+                {path}
+              </span>
+            </>
+          )}
         </button>
         {dialog && !checking && (
           <ConnectionDetails
@@ -535,22 +576,169 @@ function Bar({
             }}
           />
         )}
+        {/* Below sm the tab's body says it is down, with its own Reconnect. */}
         {down && (
-          <Button size="xs" variant="outline" onClick={() => void conn.reconnect()}>
+          <Button
+            size="xs"
+            variant="outline"
+            className="hidden sm:inline-flex"
+            onClick={() => void conn.reconnect()}
+          >
             Reconnect
           </Button>
         )}
-        {shell.copy !== null && me.kind === 'terminal' && (
-          <ProgramCopySwitch
-            copy={shell.copy}
-            machineId={me.machine_id}
-            set={(on) => shell.programCopy(on)}
-          />
-        )}
-        <Account me={me} />
-        <WorkspaceLink href={workspacesHref(workspace, me)} />
+        <Account me={me} className="max-sm:max-w-16" />
+        <WorkspaceLink href={workspacesHref(workspace, me)} className="hidden sm:inline-flex" />
+        <More hideWide={!copyRow} people={people.length > 0} keys={shell}>
+          <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
+            {accountName(me)}
+          </p>
+          {shared && ownerName !== '' && (
+            <p className="truncate px-2 text-muted-foreground sm:hidden" data-testid="tab-more-owner">
+              by {ownerName}
+            </p>
+          )}
+          {shared && (
+            <p className="truncate px-2 pb-1 text-muted-foreground sm:hidden" data-testid="tab-more-machine">
+              {machineAlias(me)}
+              {me.role !== undefined && ` · ${ROLE_WORD[me.role]}`}
+            </p>
+          )}
+          {people.length > 0 && (
+            <div className="border-t border-border px-2 py-1 sm:hidden" data-testid="tab-more-presence">
+              <p
+                className="flex items-center gap-1.5 py-0.5"
+                aria-label={`${people.length} other ${people.length === 1 ? 'person' : 'people'} here`}
+              >
+                <Dot tone="green" />
+                <UsersIcon aria-hidden="true" className="size-3.5" />
+                {people.length}
+              </p>
+              <ul>
+                <PresenceLines me={me} shell={shell} people={people} />
+              </ul>
+            </div>
+          )}
+          {shell.copy !== null && copyRow && (
+            <ProgramCopySwitch
+              copy={shell.copy}
+              machineId={me.machine_id}
+              set={(on) => shell.programCopy(on)}
+            />
+          )}
+          {/* The bar's link, in More on a phone. */}
+          <Button asChild size="xs" variant="ghost" className="justify-start sm:hidden">
+            <a
+              href={workspacesHref(workspace, me)}
+              target="_blank"
+              rel={MORE_REL}
+              data-testid="tab-more-workspace"
+            >
+              Workspaces
+              <ArrowSquareOutIcon aria-hidden="true" />
+            </a>
+          </Button>
+        </More>
       </span>
     </header>
+  );
+}
+
+const noSubscription = () => () => {};
+
+/** More's Workspaces link opens the dashboard with no opener (§7.1). */
+const MORE_REL = 'noopener noreferrer';
+
+/**
+ * The bar's More: an icon button and the panel it opens under it, at the
+ * right, attached to the bar. While it is open a clear backdrop covers the
+ * page, so the press that closes it (or Escape, or the page losing the
+ * focus) does nothing else: it never lands in the frame. If the frame had
+ * the keys at the press that opened it, they go back to it as it closes,
+ * as after the Connection dialog (ADR-0015 §6), unless the user went to a
+ * field. hideWide: nothing in it from sm up (no Program copy row there), so
+ * no button either. people: others are here (a dot on the button, on a
+ * phone, where the presence button is in More).
+ */
+function More({
+  children,
+  hideWide,
+  people,
+  keys,
+}: {
+  children: ReactNode;
+  hideWide: boolean;
+  people: boolean;
+  keys: Pick<TabShell, 'frame' | 'giveKeys'>;
+}) {
+  const [open, setOpen] = useState(false);
+  const had = useRef(false);
+  const back = useRef(false);
+  const close = useCallback(() => {
+    setOpen(false);
+    if (!back.current) return;
+    back.current = false;
+    keysBack(
+      () => keys.frame,
+      () => keys.giveKeys(),
+    );
+  }, [keys]);
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('keydown', key);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('blur', close);
+    };
+  }, [open, close]);
+  return (
+    <span className={cn('relative flex', hideWide && 'sm:hidden')}>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="relative size-7"
+        aria-label="More"
+        aria-expanded={open}
+        data-testid="tab-more"
+        onPointerDown={() => {
+          const f = keys.frame;
+          had.current = f !== null && document.activeElement === f;
+        }}
+        onClick={(e) => {
+          if (open) {
+            close();
+            return;
+          }
+          back.current = e.detail !== 0 && had.current;
+          had.current = false;
+          setOpen(true);
+        }}
+      >
+        <DotsThreeIcon aria-hidden="true" />
+        {people && <Dot tone="green" className="absolute right-0.5 top-0.5 sm:hidden" />}
+      </Button>
+      {open && (
+        <>
+          <div
+            className="fixed inset-0 z-30"
+            data-testid="tab-more-backdrop"
+            // The press stays here: no focus moves, nothing under it acts.
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={close}
+          />
+          <div
+            className="absolute right-0 top-8 z-40 flex w-56 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-lg border border-border bg-surface p-1 shadow-sm"
+            data-testid="tab-more-panel"
+          >
+            {children}
+          </div>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -680,7 +868,7 @@ function ProgramCopySwitch({
   const paused = useSyncExternalStore(copy.subscribe, () => copy.paused(machineId));
   if (isOff) return null;
   return (
-    <label className="flex cursor-pointer items-center gap-1.5">
+    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-subtle">
       <span>Program copy</span>
       <Switch
         checked={!paused}
@@ -707,13 +895,12 @@ function PresenceIndicator({
   me: TabMeResponse;
   shell: Pick<TabShell, 'subscribeShares' | 'getShares' | 'stopSharing'>;
 }) {
-  const shares = useSyncExternalStore(shell.subscribeShares, shell.getShares);
   const p = usePresenceOf(presenceSource(me), me.resource, true);
   const [open, setOpen] = useState(false);
   const people = p?.people ?? [];
   if (people.length === 0) return null;
   return (
-    <span className="relative flex items-center gap-1">
+    <span className="relative flex items-center gap-1 max-sm:hidden">
       {people.length > 0 && (
         <Button
           size="xs"
@@ -733,31 +920,46 @@ function PresenceIndicator({
           className="absolute right-0 top-7 z-20 w-72 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-surface p-2 shadow-sm"
           data-testid="tab-presence-panel"
         >
-          {people.map((e, i) => {
-            // The owner's tab only (a guest's has no shares): this line's
-            // own share, tied by its grantee as the Workspace ties them.
-            const share =
-              me.share_id === undefined && e.user_id !== undefined
-                ? shares.find((s) => s.grantee_id === e.user_id)
-                : undefined;
-            return (
-              <li
-                key={`${e.user_id ?? '?'}:${e.mode}:${i}`}
-                className="flex items-center justify-between gap-3 py-0.5"
-                data-testid="tab-presence-line"
-              >
-                <span className="min-w-0 flex-1 truncate">{personName(e)}</span>
-                <span className="shrink-0 text-muted-foreground">{roleWord(e, me.owner_id)}</span>
-                {share !== undefined && (
-                  <StopSharing who={shareName(share)} stop={() => shell.stopSharing(share.id)} />
-                )}
-              </li>
-            );
-          })}
+          <PresenceLines me={me} shell={shell} people={people} />
         </ul>
       )}
     </span>
   );
+}
+
+/** Each person by name and mode, with the owner's Stop sharing on a
+ * guest's line (§7.3): the bar's presence panel, and More on a phone. */
+function PresenceLines({
+  me,
+  shell,
+  people,
+}: {
+  me: TabMeResponse;
+  shell: Pick<TabShell, 'subscribeShares' | 'getShares' | 'stopSharing'>;
+  people: readonly PresenceEntry[];
+}) {
+  const shares = useSyncExternalStore(shell.subscribeShares, shell.getShares);
+  return people.map((e, i) => {
+    // The owner's tab only (a guest's has no shares): this line's own
+    // share, tied by its grantee as the Workspace ties them.
+    const share =
+      me.share_id === undefined && e.user_id !== undefined
+        ? shares.find((s) => s.grantee_id === e.user_id)
+        : undefined;
+    return (
+      <li
+        key={`${e.user_id ?? '?'}:${e.mode}:${i}`}
+        className="flex items-center justify-between gap-3 py-0.5"
+        data-testid="tab-presence-line"
+      >
+        <span className="min-w-0 flex-1 truncate">{personName(e)}</span>
+        <span className="shrink-0 text-muted-foreground">{roleWord(e, me.owner_id)}</span>
+        {share !== undefined && (
+          <StopSharing who={shareName(share)} stop={() => shell.stopSharing(share.id)} />
+        )}
+      </li>
+    );
+  });
 }
 
 /** Whose presence the tab reads: its share's, or the owner's machine's. */

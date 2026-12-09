@@ -568,6 +568,17 @@
       }
     ]
   },
+  "tab-account-phone": {
+    "control": "ADR-0014 §7.1: the bar shows the signed-in account at every width; on a phone it is cut shorter, never hidden or moved into More",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "<Account me={me} className=\"max-sm:max-w-16\" />",
+        "replace": "<Account me={me} className=\"max-sm:hidden\" />"
+      }
+    ]
+  },
   "arming-layout": {
     "control": "PR #252 S3-1: new content disarms in the commit that shows it (a layout effect): no click lands in the gap before a passive effect",
     "file": "src/lib/arming.ts",

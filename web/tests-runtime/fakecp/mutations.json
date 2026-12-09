@@ -256,8 +256,19 @@
     "target": "runtime:term.js",
     "edits": [
       {
-        "find": "    const copiedNote = () => {",
-        "replace": "    const copiedNote = () => { return;"
+        "find": "    const copiedNote = () => keepSaying(COPIED);",
+        "replace": "    const copiedNote = () => {};"
+      }
+    ]
+  },
+  "term-copy-paused": {
+    "control": "ADR-0014 §9: with the tab's Program copy switch off, a program's copy is dropped and nothing is asked",
+    "spec": "OT-09e: under the tab shell",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "            if (copyPaused) {\n                keepSaying(PAUSED);\n                return true;\n            }\n",
+        "replace": ""
       }
     ]
   },
@@ -1553,6 +1564,28 @@
       {
         "find": "rel: \"noopener noreferrer\", \"data-testid\": \"tab-workspace\"",
         "replace": "rel: \"opener\", \"data-testid\": \"tab-workspace\""
+      }
+    ]
+  },
+  "shell-more-workspace-noopener": {
+    "control": "ADR-0014 §7.1: More's Workspaces link (a phone's) opens the dashboard in a new tab without an opener",
+    "spec": "TS-10c",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const MORE_REL = \"noopener noreferrer\";",
+        "replace": "const MORE_REL = \"opener\";"
+      }
+    ]
+  },
+  "shell-guest-row-fit": {
+    "control": "ADR-0014 §7.1: a guest's row at its narrowest drops Lem's mark, so the whose mark, the resource's name, the account and More all fit on the screen",
+    "spec": "TS-10d",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "guest && \"max-[22.5rem]:hidden\"",
+        "replace": "false"
       }
     ]
   },
