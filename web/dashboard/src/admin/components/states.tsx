@@ -78,22 +78,37 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof AdminError && error.kind === 'not_found';
 }
 
+/** The control plane's ids (token.NewID): the prefix, then a ULID in
+ * upper-case Crockford base32. */
+const ID_RE: Record<'user' | 'machine', RegExp> = {
+  user: /^u_[0-7][0-9A-HJKMNP-TV-Z]{25}$/,
+  machine: /^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$/,
+};
+
 /** The not-found page, as the dashboard's (lem.gg's 404): its title, what
- * was not found where there is something to name (an id), and a way back. */
+ * was not found, and a way back. The id comes from the address, which
+ * anyone can write: it is named, in a sentence, only when it has the shape
+ * of one of the control plane's ids; anything else (long text, bidi
+ * controls, words) is not shown at all. */
 export function NotFoundCard({
   title,
-  id,
+  what,
   back,
   backLabel,
 }: {
   title?: string;
-  id?: string;
+  what?: { kind: 'user' | 'machine'; id: string };
   back: string;
   backLabel: string;
 }) {
+  const named = what !== undefined && ID_RE[what.kind].test(what.id) ? what : undefined;
   return (
     <NotFoundPage title={title} backLabel={backLabel} onBack={() => navigate(back)} className="mt-8">
-      {id !== undefined && <code className="font-mono text-[13px]">{id}</code>}
+      {named !== undefined && (
+        <span data-testid="not-found-id">
+          No {named.kind} <code className="font-mono text-[13px]">{named.id}</code> on this control plane.
+        </span>
+      )}
     </NotFoundPage>
   );
 }

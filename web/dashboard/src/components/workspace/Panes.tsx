@@ -26,8 +26,8 @@ import {
   ArrowSquareOutIcon,
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
+  BrowsersIcon,
   CircleNotchIcon,
-  CopyIcon,
   DotsThreeIcon,
   EyeSlashIcon,
   HourglassIcon,
@@ -115,7 +115,8 @@ export const PANE_NAME: Record<'split' | 'stack', readonly [string, string]> = {
 
 /** A pane head's "another one beside": another tab like the one in the
  * pane, next to it. For an app, the same app again (its own frame and
- * connection): a duplicate, drawn as Copy. For a terminal, a new terminal on
+ * connection): a duplicate, drawn as two windows (Browsers; never Copy, which
+ * reads as the clipboard). For a terminal, a new terminal on
  * the same machine (a fresh shell, never a second view of this one): drawn
  * as a terminal prompt. Never a plus: the tab strip's `+` (Add to
  * workspace) is the only one. */
@@ -275,7 +276,7 @@ export function PaneHead({
               onClick={beside.run}
               data-testid="pane-beside"
             >
-              {app ? <CopyIcon aria-hidden="true" /> : <TerminalIcon aria-hidden="true" />}
+              {app ? <BrowsersIcon aria-hidden="true" /> : <TerminalIcon aria-hidden="true" />}
             </Button>
           )}
           {ownTab !== null && (

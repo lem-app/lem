@@ -313,8 +313,9 @@ row counts per table. Live: engines connected, browsers, connections, operations
   through the SSH tunnel" (ADR-0012 §2.3). The tunnel down (fetch fails): "Cannot reach the control
   plane. Is the SSH tunnel still open?".
 - **Not found** (an id that does not exist, or no such admin page): the dashboard's not-found page
-  (lem.gg's 404 look): "User not found" or "Machine not found" with the id, or "Page not found", and
-  one button back.
+  (lem.gg's 404 look): "User not found" or "Machine not found", or "Page not found", and one button
+  back. The id comes from the address, so it is named ("No user u_… on this control plane.") only
+  when it has the control plane's id shape (`u_` or `m_` and a ULID); anything else is not shown.
 
 ### 4.2 Times
 

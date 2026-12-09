@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { CopyIcon, PlusIcon, TerminalIcon } from '@phosphor-icons/react';
+import { BrowsersIcon, CopyIcon, PlusIcon, TerminalIcon } from '@phosphor-icons/react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
@@ -645,7 +645,7 @@ describe("A pane's another-one-beside button", () => {
     });
   }
 
-  it('is never a plus (the tab strip’s Add is the only one): an app’s draws Copy, a terminal’s a prompt', async () => {
+  it('is never a plus (the tab strip’s Add is the only one) nor the clipboard’s Copy: an app’s draws two windows, a terminal’s a prompt', async () => {
     // Each icon as Phosphor draws it, to compare the buttons' with.
     const drawn = (icon: ReactNode) => {
       const r = render(<>{icon}</>);
@@ -655,6 +655,7 @@ describe("A pane's another-one-beside button", () => {
     };
     const PLUS = drawn(<PlusIcon aria-hidden="true" />);
     const COPY = drawn(<CopyIcon aria-hidden="true" />);
+    const WINDOWS = drawn(<BrowsersIcon aria-hidden="true" />);
     const PROMPT = drawn(<TerminalIcon aria-hidden="true" />);
     const pluses = () =>
       screen
@@ -663,7 +664,8 @@ describe("A pane's another-one-beside button", () => {
         .map((b) => b.getAttribute('aria-label'));
     const { ws } = setup();
     await open(ws, WEB);
-    expect(screen.getByRole('button', { name: 'Open web in another tab' }).innerHTML).toBe(COPY);
+    expect(screen.getByRole('button', { name: 'Open web in another tab' }).innerHTML).toBe(WINDOWS);
+    expect(screen.getAllByRole('button').filter((b) => b.innerHTML === COPY)).toEqual([]);
     expect(pluses()).toEqual(['Add to workspace']);
     await open(ws, SHELL);
     expect(screen.getByRole('button', { name: 'New terminal on alpha' }).innerHTML).toBe(PROMPT);

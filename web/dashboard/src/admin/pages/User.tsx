@@ -211,7 +211,14 @@ export function UserPage({ id }: { id: string }) {
     </Link>
   );
   if (isNotFound(res.error))
-    return <NotFoundCard title="User not found" id={id} back={`${BASE}/users`} backLabel="Back to users" />;
+    return (
+      <NotFoundCard
+        title="User not found"
+        what={{ kind: 'user', id }}
+        back={`${BASE}/users`}
+        backLabel="Back to users"
+      />
+    );
   const d = res.data;
   return (
     <>

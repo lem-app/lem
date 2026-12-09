@@ -85,7 +85,7 @@ export function MachinePage({ id }: { id: string }) {
     return (
       <NotFoundCard
         title="Machine not found"
-        id={id}
+        what={{ kind: 'machine', id }}
         back={`${BASE}/machines`}
         backLabel="Back to machines"
       />

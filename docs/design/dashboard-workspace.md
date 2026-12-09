@@ -186,7 +186,7 @@ security behaviour unchanged. Changes:
   everything, with its state. Nothing to open: "Nothing running to open." Under it `Connect app`
   and `New terminal`.
 - **Pane head**: name and machine, the connection chip (state and path; a button, opens
-  `connection`), another one beside (Copy for an app, a prompt for a terminal: never a `+`, which
+  `connection`), another one beside (two windows for an app, a prompt for a terminal: never a `+`, which
   is the tab strip's `Add to workspace` alone), `Open in its own tab` (where own tabs are on;
   `Use here` while the pane's tab is in its own tab, ADR-0014 §13), `Full screen`, `More` (a
   menu, `components/ui/menu.tsx`: `Rename…` opens `rename`, `Details` opens `resource`). Below
