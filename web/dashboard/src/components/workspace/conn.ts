@@ -18,6 +18,7 @@
 import { useRef, useSyncExternalStore, type MouseEvent } from 'react';
 import type { Tone } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
+import { grantMark } from '@/runtime/focus-guard';
 import type { ShareItem } from '@/api/types';
 import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
@@ -203,25 +204,27 @@ export const chipTone: Record<Tone, string> = {
 
 /**
  * A press on a pane's connection status opens its Connection dialog. The
- * pane's frame had the keys just before (read at pointerdown, before the
- * press moves them to the button): the dialog gives them back as it closes,
- * so typing goes on without a click (ConnectionDialog). From the keyboard
- * (a click with no detail) the frame had none.
+ * pane's frame had the keys by the dashboard's give just before (the
+ * guard's grant, read at pointerdown, before the press moves them to the
+ * button; not merely holding them: review of 48c7f94b, V5-S3-1): the dialog
+ * gives them back as it closes, so typing goes on without a click, unless
+ * the frame was struck meanwhile (ConnectionDialog). From the keyboard (a
+ * click with no detail) the frame had none.
  */
 export function useConnectionOpen(tab: Tab): {
   onPointerDown: () => void;
   onClick: (e: MouseEvent) => void;
 } {
   const dialogs = useDialogs();
-  const had = useRef(false);
+  const had = useRef<number | null>(null);
   return {
     onPointerDown: () => {
-      had.current = tab.idle === null && tab.host.el.ownerDocument.activeElement === tab.host.el;
+      had.current = tab.idle === null ? grantMark(tab.id) : null;
     },
     onClick: (e) => {
-      const keys = e.detail !== 0 && had.current;
-      had.current = false;
-      dialogs.open({ kind: 'connection', tabId: tab.id, ...(keys ? { keys: true as const } : {}) });
+      const struck = e.detail !== 0 ? had.current : null;
+      had.current = null;
+      dialogs.open({ kind: 'connection', tabId: tab.id, ...(struck === null ? {} : { keys: { struck } }) });
     },
   };
 }

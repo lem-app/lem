@@ -28,7 +28,7 @@ import type { WorkspaceDoc } from '@/runtime/workspace-doc';
 import { FULL_NOTICE, Workspace, WorkspaceFull, type Tab } from '@/runtime/workspace';
 import { SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
-import { LAND_MS, POLL_MS } from '@/runtime/focus-guard';
+import { GIVE_MS, LAND_MS, POLL_MS } from '@/runtime/focus-guard';
 import { ARM_MS as STILL_ARM_MS } from './StillLoading';
 import { FrameHost } from '@/runtime/frame-host';
 import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
@@ -1462,6 +1462,61 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     expect(document.activeElement, 'the keys left the field the user went to').toBe(field);
     field.remove();
+  });
+
+  it('[secure] the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing (review of 48c7f94b, V5-S3-1)', async () => {
+    const { web } = await typing();
+    const chip = screen.getByRole('button', { name: 'Connection: web' });
+    // The app takes the keys itself, and the press on its status lands
+    // before the guard's next read.
+    act(() => {
+      el(web).focus();
+      fireEvent.pointerDown(chip);
+      chip.focus();
+      fireEvent.click(chip, { detail: 1 });
+    });
+    await wait(POLL_MS * 3);
+    act(() => {
+      const d = screen.getByRole('dialog', { name: 'Connection' });
+      fireEvent.click(within(d).getByRole('button', { name: 'Close' }));
+    });
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, '[secure] a frame that took the keys itself was given them').not.toBe(
+      el(web),
+    );
+    expect(cover(web)).toBeTruthy();
+  });
+
+  it('[secure] a frame struck while its Connection dialog is open gets nothing back when it closes (V5-S3-1)', async () => {
+    const { web } = await typing();
+    press(cover(web));
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(web));
+    const chip = screen.getByRole('button', { name: 'Connection: web' });
+    act(() => {
+      fireEvent.pointerDown(chip);
+      chip.focus();
+      fireEvent.click(chip, { detail: 1 });
+    });
+    await wait(POLL_MS * 3);
+    // The app grabs the keys while the dialog is open, past its own give's
+    // late answer (GIVE_MS): struck.
+    await wait(GIVE_MS);
+    act(() => el(web).focus());
+    await wait(POLL_MS * 3);
+    expect(screen.getAllByTestId('toast')).toHaveLength(1);
+    // Past its hide (HIDE_MS).
+    await wait(350);
+    act(() => {
+      const d = screen.getByRole('dialog', { name: 'Connection' });
+      fireEvent.click(within(d).getByRole('button', { name: 'Close' }));
+    });
+    await wait(POLL_MS * 3);
+    expect(
+      document.activeElement,
+      '[secure] a frame struck since the dialog opened was given the keys',
+    ).not.toBe(el(web));
+    expect(cover(web)).toBeTruthy();
   });
 
   it('[secure] a pane’s Type in gives its frame the keys', async () => {

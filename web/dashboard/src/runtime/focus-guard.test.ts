@@ -604,7 +604,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(w.rearms).toEqual([]);
   });
 
-  it('[secure] an app that keeps the keys through the user’s press on another cover, and hands them on at 500 ms, is struck (review of c7cac03d, R4-S2-1)', () => {
+  it('[secure] an app that keeps the keys through the user’s press on another cover loses them at LEAVE_MS, so it has none to hand on at 500 ms; taking them again is struck (reviews of c7cac03d, R4-S2-1, and 48c7f94b, V5-S3-2)', () => {
     const w = setup();
     give(w.app);
     // Past its own give's late answer (answered).
@@ -615,18 +615,41 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     markGiven(w.term, Date.now());
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBeNull();
+    expect(document.activeElement).toBe(w.app);
+    // ...for LEAVE_MS at most: then the keys are D's, uncounted (as D sees
+    // it, a give that never landed).
+    vi.advanceTimersByTime(LEAVE_MS);
+    expect(
+      document.activeElement,
+      '[secure] an app kept the keys meant for the frame the user pressed past LEAVE_MS',
+    ).toBe(w.home);
     expect(w.strikes).toEqual([]);
-    vi.advanceTimersByTime(500 - POLL_MS);
+    vi.advanceTimersByTime(500 - LEAVE_MS - POLL_MS);
+    expect(document.activeElement).toBe(w.home);
+    // Taking them again to hand them on is its own act: struck.
+    grab(w.app);
     expect(
       w.strikes.map((s) => s.frame),
-      '[secure] an app kept the keys meant for the frame the user pressed, unstruck, until it handed them on',
+      '[secure] the app took the keys back from D, unstruck',
     ).toEqual(['app']);
-    expect(document.activeElement).not.toBe(w.app);
-    // ...and then hands them on: the terminal has them by the user's give.
+    // The terminal has them by the user's give, landing late.
     w.term.focus();
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBe('term');
-    expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
+  });
+
+  it('[secure] an app the keys were taken back from at LEAVE_MS, right after its own give, is not excused by that give’s late answer: taking them again is struck (V5-S3-2)', () => {
+    const w = setup();
+    give(w.app);
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
+    expect(document.activeElement).toBe(w.home);
+    expect(w.strikes).toEqual([]);
+    grab(w.app);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] its own give excused the app taking the keys again',
+    ).toEqual(['app']);
   });
 
   it('[secure] the keys reaching the frame given them, if only between two reads, end the grace: the frame left that takes them back is struck at once (R4-S2-1)', () => {
@@ -656,13 +679,10 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBeNull();
     // The user presses the other app's cover too; the app left still holds
-    // the keys at the next read.
+    // the keys at the next read: taken back at once, not at LEAVE_MS.
     markGiven(w.other, Date.now());
     vi.advanceTimersByTime(POLL_MS);
-    expect(
-      w.strikes.map((s) => s.frame),
-      '[secure] a give the app had no part in excused it',
-    ).toEqual(['app']);
+    expect(document.activeElement, '[secure] a give the app had no part in excused it').toBe(w.home);
   });
 
   it('[secure] the keys read anywhere else end the grace: in D’s body, then back in the app left within LEAVE_MS, struck (R4-S3-1)', () => {
@@ -684,7 +704,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     ).toEqual(['app']);
   });
 
-  it('a give that does not land within LEAVE_MS (a slow device) takes the keys back from the terminal left with no strike or note; the give landing later is granted (R4-S3-2)', () => {
+  it('a give that does not land within LEAVE_MS (a slow device) takes the keys back from the frame left, terminal or app, with no strike or note; the give landing later is granted (R4-S3-2, V5-S3-2)', () => {
     const w = setup();
     give(w.term);
     markGiven(w.app, Date.now());
@@ -694,6 +714,15 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     w.app.focus();
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBe('app');
+    // The same with the app left behind.
+    vi.advanceTimersByTime(GIVE_MS);
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
+    expect(document.activeElement).toBe(w.home);
+    expect(w.strikes, 'an app that never let go was struck').toEqual([]);
+    w.term.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBe('term');
     expect(w.strikes).toEqual([]);
   });
 

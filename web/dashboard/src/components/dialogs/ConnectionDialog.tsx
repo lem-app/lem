@@ -20,7 +20,7 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
-import { keysBack } from '@/runtime/focus-guard';
+import { keysBack, struckSince } from '@/runtime/focus-guard';
 import { ConnectionDetails } from './ConnectionDetails';
 import type { DialogProps } from './controller';
 
@@ -33,21 +33,24 @@ export function ConnectionDialog({ request, close }: DialogProps<'connection'>) 
   useEffect(() => {
     if (tab === undefined) close();
   }, [tab, close]);
-  // Opened from a pane whose frame had the keys: they go back to it, by
-  // D's give, once the dialog has closed (ADR-0015 §6).
-  const keys = request.keys === true;
+  // Opened from a pane whose frame had the keys by D's give: they go back to
+  // it, by D's give, once the dialog has closed (ADR-0015 §6), unless it was
+  // struck meanwhile (an app grabbing while the dialog was open: V5-S3-1).
+  const mark = request.keys?.struck ?? null;
   const id = request.tabId;
   const done = useCallback(() => {
     close();
-    if (!keys) return;
+    if (mark === null) return;
     const framed = () => {
       const t = workspace.snapshot.tabs.find((x) => x.id === id);
       return t !== undefined && t.idle === null ? t : null;
     };
     keysBack(
       () => framed()?.host.el ?? null,
-      () => framed()?.host.focus(),
+      () => {
+        if (!struckSince(id, mark)) framed()?.host.focus();
+      },
     );
-  }, [close, keys, id, workspace]);
+  }, [close, mark, id, workspace]);
   return tab === undefined ? null : <ConnectionDetails tab={tab} close={done} />;
 }

@@ -121,11 +121,14 @@ neither a give nor a strike.
 
 **The Connection dialog** (the pane's status, the status bar, the own tab's bar). A modal dialog
 holds the keys while open, so the frame's window blurs and a terminal's gate disarms: nothing typed
-reaches it (OT-E14). If the frame had the keys at the press that opened the dialog (read at
-`pointerdown`, before the press moves them), the dialog gives them back by `D`'s own give once it
-has closed and handed the focus back to its opener (`keysBack`), so typing goes on without a
-click. Not from the keyboard (the frame had none), not if the user is in a field of `D`'s by then,
-and not under an own tab's restore cover.
+reaches it (OT-E14). If the frame had the keys at the press that opened the dialog, the dialog
+gives them back by `D`'s own give once it has closed and handed the focus back to its opener
+(`keysBack`), so typing goes on without a click. In the Workspace, "had the keys" means the guard's
+grant read at `pointerdown`, before the press moves the keys, not merely holding them: a frame that
+took them itself, unread yet, gets nothing. Nor does a frame struck while the dialog was open
+(review of 48c7f94b, V5-S3-1). The own tab's single frame goes on the page's reading (R4-S3-3).
+Never from the keyboard (the frame had none), if the user is in a field of `D`'s by then, or under
+an own tab's restore cover.
 
 **The press.** The cover cancels its `pointerdown`, which leaves the press no mouse events: a tap's
 come after its `pointerup`, when the cover is gone, and its `mousedown` put the keys back on the
@@ -345,13 +348,14 @@ open nothing in `D` (spec "keys typed right after a strike"), all three engines.
 
 Every control has a test that fails without it.
 
-**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (66 in all)
+**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (70 in all)
 are all killed by vitest. Added in the third round: `focus-cover-a11y`, `focus-land-once`,
 `focus-land-chromium`, `focus-keys-granted`, `focus-keys-read`, `focus-term-told`,
 `focus-tab-rearm-named`, `focus-tab-rearm-cover`; in the fourth: `focus-give-supersedes`,
 `focus-field-focusin`, `focus-field-key`, `focus-field-wait`, `focus-field-shown`; in the fifth:
 `focus-leave-bound`, `focus-leave-reached`, `focus-leave-seen`, `focus-leave-give`; with the merge of
-#272 and #273: `focus-reload-follow`, `focus-keys-back-field`. A reloaded frame's grant not carried over has no
+#272 and #273: `focus-reload-follow`, `focus-keys-back-field`; then `focus-leave-reclaim`,
+`focus-leave-answered`, `focus-keys-back-grant`, `focus-keys-back-struck` (review of 48c7f94b). A reloaded frame's grant not carried over has no
 entry of its own: the old element leaves the page with the keys, so the read that follows ends
 the grant anyway. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
 `term.test.mjs` and guarded by the runtime entries below.
@@ -429,12 +433,18 @@ now refuses them itself (`term.js`, `KeyGate`):
     moved to another element (a `focusin` in `D`'s document, which marks the keys reaching H even
     between two reads).
 
-  Past that, an app still holding the keys is struck: it read what the user typed for H (up to
-  `LEAVE_MS`, where it was `GIVE_MS`, 1 s, before), and handing them to H after does not undo the
-  strike. A terminal that never let go is no push: as `D` sees it, the give did not land in time (a
-  slow device), and the terminal (Lem's own code) kept its own keys, so they come back to `D` with
-  no strike or note. If they were seen elsewhere first, its taking them back is a push and is struck
-  as before.
+  Past that, the keys come back to `D` at once, with no strike or note, terminal or app (review of
+  48c7f94b, V5-S3-2). As `D` sees it, the give did not land in time (a loaded phone, a busy main
+  thread), and the frame did nothing `D` can tell from that, so an innocent app collects no strikes
+  on a slow device. The frame now has no keys to hand on to H, and its own give's late answer no
+  longer excuses it, so taking them again is struck. If the keys were seen elsewhere first, the
+  frame found with them took them back: a push into a terminal, a grab by an app, struck as before.
+
+  What this leaves an app: it reads what is typed for up to `LEAVE_MS` (250 ms) after each press of
+  another pane's cover made while it holds the keys by the user's give, and nothing after it. The
+  reclaim is uncounted, so repeating this never closes the app. But each time needs the user to
+  give it the keys first (a press on its own cover) and then press another pane. Without strikes,
+  the `LEAVE_MS` bound is what limits it (R4-S2-1).
 - **Own tabs.** The tab shell holds no other frame that could push the keys, so it arms its terminal
   again whenever its page names the frame and no restore's cover is up (`tab/shell.ts`). A word
   refused under the cover of a back-forward cache restore is not sent again, so the shell arms the

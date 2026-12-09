@@ -82,8 +82,9 @@ export const LAND_MS = 200;
 /** The frame a give leaves, still found with the keys this long after the
  * give (ms), while they have been seen nowhere else since: the give landing
  * late (Chromium, WebKit: RETAKE_AT's last, 160 ms, and LAND_MS's 200 ms,
- * measured), not its act. Past it, or once the keys were elsewhere, the
- * frame holds them on its own (review of c7cac03d, R4-S2-1). */
+ * measured), not its act. Past it the keys are taken back to D, uncounted;
+ * once they were elsewhere, the frame found with them took them back on its
+ * own, and is struck (reviews of c7cac03d, R4-S2-1, and 48c7f94b, V5-S3-2). */
 export const LEAVE_MS = 250;
 /** An app found with the keys is hidden this long (ms): past the last
  * re-take (RETAKE_AT). */
@@ -128,6 +129,21 @@ export function keysBack(el: () => HTMLIFrameElement | null, give: () => void): 
     if (a instanceof HTMLElement && typable(a)) return;
     give();
   }, 0);
+}
+
+/** The guard started last (the Workspace's), until it stops. */
+let active: FocusGuard | null = null;
+
+/** The Workspace's guard reading, for a press on a pane's connection status
+ * (V5-S3-1): whether the tab's frame has the keys by D's give (granted),
+ * and if so its strikes so far; null: it has not. */
+export function grantMark(id: string): number | null {
+  return active !== null && active.granted === id ? active.struckTimes(id) : null;
+}
+
+/** Whether the tab's frame was struck since grantMark gave `mark`. */
+export function struckSince(id: string, mark: number): boolean {
+  return active === null || active.struckTimes(id) !== mark;
 }
 
 export interface GuardFrame {
@@ -208,6 +224,9 @@ export class FocusGuard {
   /** One-off timers (later), cleared by the stop. */
   private readonly pending = new Set<ReturnType<typeof setTimeout>>();
   private readonly strikes = new Map<string, number[]>();
+  /** Every strike of each tab's frame, terminals too: a dialog opened from
+   * its pane gives it nothing back after one (struckTimes). */
+  private readonly struck = new Map<string, number>();
   /** Apps hidden for HIDE_MS. */
   private readonly hidden = new Set<HTMLIFrameElement>();
   private holderId: string | null = null;
@@ -232,6 +251,11 @@ export class FocusGuard {
   /** The tab whose frame has the keys now, as last read; null: none. */
   get holder(): string | null {
     return this.holderId;
+  }
+
+  /** How many times the tab's frame was struck since the guard started. */
+  struckTimes(id: string): number {
+    return this.struck.get(id) ?? 0;
   }
 
   /** The tab whose frame has the keys by D's call: the one not covered. */
@@ -302,6 +326,10 @@ export class FocusGuard {
     const doc = this.doc;
     const win = doc.defaultView;
     this.stopped = false;
+    // Not an alias for this method's use: the started guard, read by a
+    // press on a pane's connection status (grantMark).
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    active = this;
     // A frame's element: the next read judges it. D's own focus() while it
     // takes the keys back: read once that is done (reclaim).
     const onFocusIn = (e: Event) => {
@@ -326,6 +354,7 @@ export class FocusGuard {
     this.check();
     return () => {
       this.stopped = true;
+      if (active === this) active = null;
       doc.removeEventListener('focusin', onFocusIn, true);
       doc.removeEventListener('focusout', onFocusOut, true);
       doc.removeEventListener('visibilitychange', this.check);
@@ -425,15 +454,15 @@ export class FocusGuard {
       // late (LEAVE_MS). Tied to that give: a later one gives no new grace.
       if (given !== null && given.at === l.at && this.now() - l.at < LEAVE_MS) return;
       this.leaving = null;
-      // A terminal (Lem's own code) the give never took the keys from: the
-      // give did not land in time (a slow device), and the terminal kept
-      // what was its own. The keys come back to D, with no strike or note
-      // (review of c7cac03d, R4-S3-2). An app that keeps them past
-      // LEAVE_MS is struck: it read what the user typed for the frame
-      // given them (R4-S2-1), and never its own give's late answer (it
-      // never let go of the keys, answered).
-      if (f.kind === 'terminal') this.reclaim(f.el, null);
-      else this.strike(f);
+      // Past it, the keys read nowhere else since the give: as D sees it,
+      // the give did not land in time (a slow device, a busy main thread),
+      // and the frame did nothing D can tell from that, terminal or app. The
+      // keys come back to D at once, with no strike or note (reviews of
+      // c7cac03d, R4-S3-2, and of 48c7f94b, V5-S3-2): an app that kept them
+      // reads nothing typed after (R4-S2-1). Its own give's late answer no
+      // longer excuses it: taking them again is struck (answered).
+      if (this.answered?.el === f.el) this.answered = null;
+      this.reclaim(f.el, null);
       return;
     }
     if (f.shown && this.wasGiven(f.el)) {
@@ -476,6 +505,7 @@ export class FocusGuard {
 
   private strike(f: GuardFrame): void {
     const t = this.now();
+    this.struck.set(f.id, (this.struck.get(f.id) ?? 0) + 1);
     const had = this.grantedId !== null && this.grantedId !== f.id ? this.grantedId : null;
     const from = this.seen;
     let count = 0;

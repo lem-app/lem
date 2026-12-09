@@ -37,9 +37,10 @@ export type DialogRequest =
   | { kind: 'rename'; machineId: string; ref: ResourceRef }
   | { kind: 'rename-machine'; machineId: string }
   /** A workspace tab's connection (Tab.id of runtime/workspace.ts). keys:
-   * its frame had the keys when the press opened it: they go back to it as
-   * the dialog closes (focus-guard.ts keysBack). */
-  | { kind: 'connection'; tabId: string; keys?: true }
+   * its frame had the keys by the dashboard's give when the press opened it
+   * (struck: its strikes then): they go back to it as the dialog closes,
+   * unless it was struck since (focus-guard.ts keysBack, grantMark). */
+  | { kind: 'connection'; tabId: string; keys?: { struck: number } }
   | { kind: 'search' }
   | { kind: 'activity' }
   /** Share a terminal or an app (the owner's): who has it, and inviting

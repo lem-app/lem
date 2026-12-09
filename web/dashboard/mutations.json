@@ -1299,6 +1299,28 @@
       }
     ]
   },
+  "focus-leave-reclaim": {
+    "control": "Review of 48c7f94b, V5-S3-2: the frame a give leaves, still holding the keys past LEAVE_MS, loses them at once (uncounted): removed, an app keeps reading what the user types for the frame the user pressed",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (this.answered?.el === f.el) this.answered = null;\n      this.reclaim(f.el, null);\n      return;",
+        "replace": "if (this.answered?.el === f.el) this.answered = null;\n      return;"
+      }
+    ]
+  },
+  "focus-leave-answered": {
+    "control": "Review of 48c7f94b, V5-S3-2: an app the keys were taken back from at LEAVE_MS is not excused by its own give's late answer: removed, right after its own give it takes the keys again unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      if (this.answered?.el === f.el) this.answered = null;\n",
+        "replace": ""
+      }
+    ]
+  },
   "focus-reload-follow": {
     "control": "Merge of #273: the guard follows a frame reloaded in a new element (FrameHost onElement): removed, a press on a reloaded pane's cover gives the keys to an element the guard does not know, and they are taken back",
     "file": "src/components/WorkspaceView.tsx",
@@ -1322,6 +1344,28 @@
       {
         "find": "    if (a instanceof HTMLElement && typable(a)) return;\n    give();",
         "replace": "    give();"
+      }
+    ]
+  },
+  "focus-keys-back-grant": {
+    "control": "Review of 48c7f94b, V5-S3-1: the Connection dialog gives the keys back only to a frame granted them at the press: removed (holding them is enough), a frame that took the keys itself is given them",
+    "file": "src/components/workspace/conn.ts",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "had.current = tab.idle === null ? grantMark(tab.id) : null;",
+        "replace": "had.current = tab.idle === null && tab.host.el.ownerDocument.activeElement === tab.host.el ? 0 : null;"
+      }
+    ]
+  },
+  "focus-keys-back-struck": {
+    "control": "Review of 48c7f94b, V5-S3-1: a frame struck while its Connection dialog is open gets nothing back: removed, an app that grabbed while the dialog was open is given the keys as it closes",
+    "file": "src/components/dialogs/ConnectionDialog.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "if (!struckSince(id, mark)) framed()?.host.focus();",
+        "replace": "framed()?.host.focus();"
       }
     ]
   },
