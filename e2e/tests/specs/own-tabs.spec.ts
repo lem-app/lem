@@ -626,14 +626,15 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(down.getByTestId('tab-down-text')).toHaveText(
       'You already have this app open in two places. Close one of them, then reconnect.',
     );
-    // As the text says: one closed, Reconnect connects, and the words go.
-    await third.close();
+    // As the text says: one of the two closed (the third page, whose pane
+    // holds nothing, stays), Reconnect connects, and the words go.
     await second.close();
     await down.getByRole('button', { name: 'Reconnect' }).click();
     await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     await expect(down).toHaveCount(0);
     await contentFrame(p, r);
     await p.close();
+    await third.close();
   });
 });
 
