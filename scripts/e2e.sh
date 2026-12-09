@@ -140,6 +140,56 @@ deal() {
     }'
 }
 
+# deal_check N WEIGHTS: of the items on stdin, every one of N shards is
+# dealt (none empty), and together they hold every item exactly once. Each
+# shard runs it before taking its own: a deal that dropped or repeated an
+# item would fail every shard, not pass one short.
+deal_check() {
+  local n="$1" w="$2" items k got all=""
+  items="$(sed '/^$/d' | sort -u)"
+  for ((k = 1; k <= n; k++)); do
+    got="$(deal "$k" "$n" "$w" <<<"$items")" || return 1
+    all+="$got"$'\n'
+  done
+  if [ "$(sed '/^$/d' <<<"$all" | sort)" != "$items" ]; then
+    echo "e2e: the $n shards do not hold every item exactly once" >&2
+    return 1
+  fi
+}
+
+# spec_list LOG: the spec files (each name without .spec.ts) in Playwright's
+# --list output. Every line between "Listing tests:" and "Total: T tests in
+# F files" must be "  [project] › name.spec.ts:line:col › title", and the
+# lines and files read must be T and F: a line it cannot read fails, never
+# drops a spec.
+spec_list() {
+  local line on=0 n=0 total="" re='^  \[[^]]+\] › ([a-z0-9-]+)\.spec\.ts:[0-9]+:[0-9]+ › '
+  local -A seen=()
+  while IFS= read -r line; do
+    if [ "$on" = 0 ]; then
+      [ "$line" != "Listing tests:" ] || on=1
+      continue
+    fi
+    if [[ $line =~ ^Total:\ ([0-9]+)\ tests?\ in\ ([0-9]+)\ files?$ ]]; then
+      total="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+      break
+    fi
+    if [[ $line =~ $re ]]; then
+      seen[${BASH_REMATCH[1]}]=1
+      n=$((n + 1))
+      continue
+    fi
+    echo "e2e: a line of Playwright's list that is not a test this script can read: $line" >&2
+    return 1
+  done <"$1"
+  [ -n "$total" ] || { echo "e2e: Playwright's list has no \"Listing tests:\" ... \"Total:\" block" >&2; return 1; }
+  if [ "$n ${#seen[@]}" != "$total" ]; then
+    echo "e2e: read $n tests in ${#seen[@]} files from Playwright's list, which says ${total% *} in ${total#* }" >&2
+    return 1
+  fi
+  printf '%s\n' "${!seen[@]}" | sort
+}
+
 # The protocol suite's shard i of n: an anchored -test.run of e2e/probe's
 # tests (all but TestZZEgress, the egress phase's).
 probe_shard() {
@@ -147,6 +197,7 @@ probe_shard() {
   tests="$( (grep -ho '^func Test[A-Za-z0-9_]*' "$REPO_ROOT"/e2e/probe/*_test.go || true) | sed 's/^func //' | (grep -vx TestZZEgress || true) | sort -u)"
   [ -n "$tests" ] || { echo "e2e: no tests in e2e/probe" >&2; return 1; }
   w="PROBE_SECONDS_${E2E_LANE:-}"
+  deal_check "$2" "${!w:-$PROBE_SECONDS}" <<<"$tests" || return 1
   got="$(deal "$1" "$2" "${!w:-$PROBE_SECONDS}" <<<"$tests")" || return 1
   printf '^(%s)$\n' "$(paste -sd'|' <<<"$got")"
 }
@@ -495,10 +546,10 @@ fi
 spec_shard() {
   local i="${E2E_SHARD%/*}" n="${E2E_SHARD#*/}" specs w got
   phase list playwright pnpm exec playwright test --list "${projects[@]}"
-  # Its lines: "[project] › name.spec.ts:line:col › title".
-  specs="$( (grep -oE '[a-z0-9-]+\.spec\.ts:[0-9]+:[0-9]+' "$OUT/list.log" || true) | sed 's#\.spec\.ts:.*##' | sort -u)"
+  specs="$(spec_list "$OUT/list.log")" || exit 1
   [ -n "$specs" ] || { echo "e2e: Playwright listed no spec for ${PROJECTS}" >&2; exit 1; }
   w="SPEC_SECONDS_${E2E_LANE:-}"
+  deal_check "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs" || exit 1
   # From the other end: a lane with both suites gives its heaviest protocol
   # shard the lightest browser shard.
   got="$(deal "$((n + 1 - i))" "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs")" || exit 1

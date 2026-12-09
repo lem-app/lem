@@ -19,7 +19,9 @@
 # It fails closed. A path that no suite claims and the inert list does not
 # name runs everything, and so does any change to CI itself (.github/, this
 # script, scripts/gate.sh, scripts/lib/, the harness scripts and their
-# tests). A rename counts as both its paths (--no-renames).
+# tests). The checks and hooks the harness tests cover (scripts/check-*.sh,
+# scripts/hooks/, .claude/) run those tests and the licence headers only.
+# A rename counts as both its paths (--no-renames).
 #
 #   scripts/ci-paths.sh                 # this checkout vs origin/main: committed,
 #                                       # staged, unstaged and untracked changes
@@ -33,6 +35,7 @@
 #
 # The gate, on every pull request (scripts/gate.sh locally):
 #   go          build, vet, unit tests without -race, the harness tests
+#   harness     the harness tests alone, where go does not run
 #   go_race_cp  go test -race over the control plane and protocol packages
 #               (where go_full does not run the whole race pass)
 #   dashboard   tsc -b, eslint, prettier, vitest, build
@@ -40,6 +43,10 @@
 #   e2e         the end-to-end smoke lane, where e2e_cp does not run
 #   e2e_cp      the control plane's set: every e2e spec on Chromium and the
 #               protocol suite, both sharded, the allowance and samesite lanes
+#               (the control plane, and the dashboard's sharing, admin and
+#               own-tab code, which only e2e tests against a real one). The
+#               bundle's production header and rate-limit tests stay in the
+#               full tier: its two parts take 18-23 minutes.
 # The full tier (on a pull request, inside the gate's verdict; on main, every
 # push; some of it nightly too):
 #   risky        paths where the engines differ (the frame runtime, the
@@ -62,14 +69,14 @@ shopt -s inherit_errexit
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-KEYS="go go_race_cp dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
+KEYS="go go_race_cp harness dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
 
-# Everything: the smoke lane and the control plane's race pass are inside
-# e2e_cp and go_full.
+# Everything: the smoke lane, the control plane's race pass and the harness
+# tests alone are inside e2e_cp, go_full and go.
 everything() {
   local k
   for k in $KEYS; do
-    case "$k" in e2e | go_race_cp) echo "$k=false" ;; *) echo "$k=true" ;; esac
+    case "$k" in e2e | go_race_cp | harness) echo "$k=false" ;; *) echo "$k=true" ;; esac
   done
   echo "plan_ok=true"
 }
@@ -94,7 +101,10 @@ fi
 # CI itself and the harnesses' own code: everything. Every script under
 # scripts/ is a harness's or CI's, but those SCRIPTS_CLAIMED names.
 CI_SELF='^(\.github/|scripts/|docker/harness-test\.Dockerfile)'
-SCRIPTS_CLAIMED='^scripts/((check-license-headers|check-terms|fork-upstream|release-build|release-publish|installer-plant)\.sh$|release/)'
+SCRIPTS_CLAIMED='^scripts/((fork-upstream|release-build|release-publish|installer-plant)\.sh$|release/)'
+# The checks and hooks the harness tests cover (scripts/test/harness-test.sh
+# runs each against planted trees): those tests and the licence headers.
+HARNESS_ONLY='^(scripts/check-[^/]+\.sh$|scripts/hooks/|\.claude/)'
 # Inert: read by no check. Markdown is inert but where the loop names it.
 INERT='(^|/)\.gitignore$|^docs/assets/'
 
@@ -112,22 +122,24 @@ MACOS_INSTALLER='^(install\.sh$|cmd/lem/|internal/install/|internal/release/|int
 # Where the engines differ, or the engine changes; and the control plane.
 ENGINE='^(go\.(mod|sum)$|cmd/lem/|internal/engine/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
 BROWSER='^(internal/control/web/|internal/cp/serve/|web/dashboard/(package\.json|pnpm-lock\.yaml|[^/]+\.html|vite[^/]*\.config\.ts)$|web/dashboard/src/(main|App)\.tsx$|web/dashboard/src/(runtime|tab|session|components/(own-tab|workspace|shell|dialogs))/|web/dashboard/src/lib/(viewport|own-tab|root-lock|open-resource)\.ts$|web/dashboard/src/(index|theme)\.css$)'
-CP='^(internal/cp/|cmd/lem-control/|internal/control/web/)'
+CP='^(internal/cp/|cmd/lem-control/|internal/control/web/|web/dashboard/src/(components/sharing|admin|tab)/|web/dashboard/admin\.html$|web/dashboard/vite\.admin\.config\.ts$)'
+# Go packages among them: the race pass is theirs.
+CP_GO='^(internal/cp/|cmd/lem-control/)'
 
 # What only a full-tier suite tests: it runs whenever these change.
 OWN_RUNTIME='^web/tests-runtime/'
 OWN_E2E='^(e2e/(compose\.yaml|config|fakeoidc|images|probe|testapp|tests|userd)(/|$)|e2e/known-failing\.txt$|deploy/coturn/|deploy/pins\.env$)'
 OWN_GO='^(docker/go\.Dockerfile|internal/engine/resources/internal/tmux/)'
 OWN_BUNDLE='^(deploy/|scripts/release/|LICENSE$)'
-OWN_INSTALLER='^(install\.sh$|e2e/installer/|docker/(installer|release)|scripts/((release-build|release-publish|installer-plant)\.sh$|release/)|LICENSE$)'
+OWN_INSTALLER='^(install\.sh$|lem-release\.pub$|e2e/installer/|docker/(installer|release)|scripts/((release-build|release-publish|installer-plant)\.sh$|release/)|LICENSE$)'
 OWN_MACOS='_darwin(_test)?\.go$'
 OWN_MACOS_INSTALLER='^(e2e/macos/|docker/macos-test-release\.Dockerfile|scripts/release/|LICENSE$)'
 
 SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
-CLASSES="ENGINE BROWSER CP OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
+CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
 # A regex bash cannot compile would match nothing: refuse it instead.
-for v in CI_SELF SCRIPTS_CLAIMED INERT $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY INERT $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -137,6 +149,10 @@ declare -A hit=()
 all=0
 while IFS= read -r f; do
   [ -n "$f" ] || continue
+  if [[ $f =~ $HARNESS_ONLY ]]; then
+    hit[HARNESS]=1
+    continue
+  fi
   if [[ $f =~ $CI_SELF ]] && ! [[ $f =~ $SCRIPTS_CLAIMED ]]; then
     all=1
     continue
@@ -184,10 +200,13 @@ if [ "$e2e_full" = true ]; then e2e_cp=true; fi
 smoke=false
 if [ "$e2e_cp" = false ] && h E2E; then smoke=true; fi
 race_cp=false
-if [ "$go_full" = false ] && h CP; then race_cp=true; fi
+if [ "$go_full" = false ] && h CP_GO; then race_cp=true; fi
+harness=false
+if ! h GO && h HARNESS; then harness=true; fi
 
 echo "go=$(tf h GO)"
 echo "go_race_cp=$race_cp"
+echo "harness=$harness"
 echo "dashboard=$(tf h DASH)"
 echo "runtime=$(tf h RUNTIME)"
 echo "e2e=$smoke"

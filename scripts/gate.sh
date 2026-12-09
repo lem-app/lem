@@ -18,12 +18,14 @@
 # The pull-request gate, locally: what gate.yml runs itself for the paths
 # this checkout changes against origin/main (scripts/ci-paths.sh: committed,
 # staged, unstaged and untracked), each in containers, at once:
-#   always     licence headers, vocabulary, the retry-reporter copies
+#   always     licence headers, vocabulary, the patch ledger, the retry-reporter copies
 #   dashboard  the dashboard image's check (tsc -b, eslint, prettier, vitest,
-#              build), with no network
+#              build, the dashboard rules), with no network
 #   go         scripts/go-test.sh without the race pass (LEM_GO_TEST_RACE=0),
 #              for a control-plane change then the race pass over the control
 #              plane and protocol packages (=cp), then scripts/harness-test.sh
+#   harness    scripts/harness-test.sh alone, when only the checks and hooks
+#              it covers changed (where go runs, go runs it)
 #   runtime    the runtime suite, every spec on Chromium, split between two
 #              runners here (RT_SPLIT=2; CI uses four machines instead)
 #   e2e        the end-to-end smoke lane (E2E_LANES=smoke)
@@ -32,7 +34,8 @@
 #              shards, the allowance and samesite lanes, each topology at once
 #
 #   scripts/gate.sh              # what the change needs
-#   scripts/gate.sh --all        # every gate check, whatever changed
+#   scripts/gate.sh --all        # every check above, whatever changed (not
+#                                # the full tier: that is CI's)
 #   scripts/gate.sh --dry-run    # say what would run, run nothing
 #   GATE_ONLY="go runtime" scripts/gate.sh   # just those (of what is needed)
 #
@@ -77,6 +80,7 @@ run_check() {
         { [ "$RACE" != cp ] || LEM_GO_TEST_RACE=cp scripts/go-test.sh; } &&
         scripts/harness-test.sh
       ;;
+    harness) scripts/harness-test.sh ;;
     runtime) RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-2}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh ;;
     e2e) E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
     e2e_cp) E2E_LANES="$E2E_CP_LANES" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
@@ -105,7 +109,7 @@ grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no 
 need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
 checks=()
-for c in dashboard go runtime e2e e2e_cp; do need "$c" && checks+=("$c"); done
+for c in dashboard go harness runtime e2e e2e_cp; do need "$c" && checks+=("$c"); done
 RACE=0
 grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
 echo "==> gate: always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
@@ -118,9 +122,10 @@ mkdir -p "$LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, vocabulary, retry-reporter copies"
+echo "==> always: licence headers, vocabulary, patch ledger, retry-reporter copies"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-patch-ledger.sh >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 

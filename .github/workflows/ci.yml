@@ -35,9 +35,25 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
+
+      # The patch-ledger rule (docs/fork/UPSTREAM.md): an imported file that
+      # changed comes with a ledger entry. On a push, against the commit the
+      # push moved main from; it needs the history (fetch-depth 0).
+      - name: Patch ledger (scripts/check-patch-ledger.sh)
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            ./scripts/check-patch-ledger.sh "$BEFORE"
+          else
+            ./scripts/check-patch-ledger.sh
+          fi
 
       # The software on a machine is Lem Engine, "the engine": its earlier
       # name may appear only where check-terms.sh's allowlist gives a reason.

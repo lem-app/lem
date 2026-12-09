@@ -758,6 +758,21 @@ for k in go_full e2e_full installer macos bundle; do
   check "ci-paths: the engine runs $k" has "$k" cmd/lem/main.go
 done
 check "ci-paths: an engine change is not 'full'" lacks full cmd/lem/main.go
+for f in .claude/settings.json scripts/hooks/host-guard.sh scripts/check-patch-ledger.sh scripts/check-terms.sh; do
+  check "ci-paths: $f runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(plan "$f")"
+done
+check "ci-paths: a check script beside Go code: go runs the harness tests, no job of its own" \
+  bash -c '[[ " $1 " == *" go "* && " $1 " != *" harness "* ]]' _ "$(plan scripts/check-terms.sh internal/cp/auth/auth.go)"
+check "ci-paths: a check script beside an unknown path still runs everything" is_all scripts/check-terms.sh newdir/x
+for k in go installer; do
+  check "ci-paths: lem-release.pub runs $k (and so the release pipeline)" has "$k" lem-release.pub
+done
+for f in web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/admin/App.tsx \
+  web/dashboard/src/tab/main.tsx web/dashboard/admin.html; do
+  check "ci-paths: $f gets the control plane's e2e set" has e2e_cp "$f"
+done
+check "ci-paths: the dashboard's sharing code needs no -race pass" lacks go_race_cp web/dashboard/src/components/sharing/ShareDialog.tsx
+check "ci-paths: the frame runtime needs no -race pass" lacks go_race_cp internal/control/web/term.js
 # A rename lists both paths (--no-renames), in a real repository.
 G=/tmp/cp-git
 gitr() { /usr/bin/git -C "$G" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null; }
@@ -809,6 +824,42 @@ alive=0
 for f in "$GT"/child-*; do kill -0 "$(cat "$f")" 2>/dev/null && alive=$((alive + 1)); done
 check "gate: nothing a check started is left running" test "$alive" = 0
 check "gate: it says it stopped" grep -q 'gate: stopped' "$GT/gate.log"
+
+# ---- 15. scripts/e2e.sh's shards drop nothing (review pr-280 verification) -----
+# deal, deal_check and spec_list, from the script itself.
+eval "$(sed -n '/^deal() {/,/^}/p; /^deal_check() {/,/^}/p; /^spec_list() {/,/^}/p' scripts/e2e.sh)"
+ITEMS="$(printf 'T%02d\n' $(seq 1 41))"
+W="T01=332 T02=316 T03=180 T04=77"
+dealt() { deal_check "$1" "$W" <<<"$ITEMS"; }
+not_dealt() { ! dealt "$@" 2>/dev/null; }
+for n in 1 2 3 4 7 41; do
+  check "e2e shards: $n shards of 41 items hold each exactly once" dealt "$n"
+done
+check "e2e shards: more shards than items fails" not_dealt 42
+# Planted: a deal that loses an item, then one that repeats one.
+eval "real_$(declare -f deal)"
+deal() { real_deal "$@" | grep -vx T41; }
+check "e2e shards: a deal that drops an item fails the check" not_dealt 3
+deal() { real_deal "$@"; [ "$1" != 2 ] || echo T01; }
+check "e2e shards: a deal that repeats an item fails the check" not_dealt 3
+eval "$(declare -f real_deal | sed '1s/^real_//')"
+SL=/tmp/sl
+mkdir -p "$SL"
+{
+  echo 'Listing tests:'
+  echo '  [chromium] › admin.spec.ts:140:1 › every admin page loads'
+  echo '  [chromium] › admin.spec.ts:260:1 › the public listener serves no admin path'
+  echo '  [chromium] › own-tabs.spec.ts:10:1 › OT-E01 a terminal in its own tab'
+  echo 'Total: 3 tests in 2 files'
+} >"$SL/good"
+check "e2e shards: Playwright's list read whole" bash -c '[ "$1" = "admin own-tabs " ]' _ "$(spec_list "$SL/good" | tr '\n' ' ')"
+unread() { ! spec_list "$1" >/dev/null 2>&1; }
+sed 's#own-tabs.spec.ts#tabs/own.spec.ts#' "$SL/good" >"$SL/subdir"
+check "e2e shards: a listed file the script cannot read fails, not dropped" unread "$SL/subdir"
+sed '/:260:/d' "$SL/good" >"$SL/short"
+check "e2e shards: fewer tests read than Playwright's Total fails" unread "$SL/short"
+grep -v '^Total' "$SL/good" >"$SL/nototal"
+check "e2e shards: a list with no Total line fails" unread "$SL/nototal"
 
 echo "harness-test: $fails failed"
 [ "$fails" = 0 ]

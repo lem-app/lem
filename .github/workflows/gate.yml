@@ -5,12 +5,15 @@
 # require. The plan (scripts/ci-paths.sh, on the pull request's merge commit
 # against its base) says what the change needs; it fails closed (a path no
 # suite claims, or CI itself, runs everything). Then, all at once:
-#   - always: licence headers, vocabulary, the retry-reporter copies;
-#   - the dashboard check (tsc -b, eslint, prettier, vitest, build);
+#   - always: licence headers, vocabulary, the patch ledger, the
+#     retry-reporter copies;
+#   - the dashboard check (tsc -b, eslint, prettier, vitest, build, the
+#     dashboard rules of scripts/check-rules.mjs);
 #   - Go: build, vet, darwin cross-checks, node --test, every package's
 #     tests once, the harness scripts' tests; for a control-plane change
 #     also go test -race over the control plane and protocol packages, a
-#     job of its own;
+#     job of its own; the harness tests alone when only the checks and
+#     hooks they cover changed;
 #   - the browser runtime suite, every spec on Chromium, in four shards
 #     (scripts/runtime-e2e.sh, RT_SHARD), each split between two Playwright
 #     runners (RT_SPLIT), each with its own fakes;
@@ -58,6 +61,7 @@ jobs:
     outputs:
       go: ${{ steps.paths.outputs.go }}
       go_race_cp: ${{ steps.paths.outputs.go_race_cp }}
+      harness: ${{ steps.paths.outputs.harness }}
       dashboard: ${{ steps.paths.outputs.dashboard }}
       runtime: ${{ steps.paths.outputs.runtime }}
       e2e: ${{ steps.paths.outputs.e2e }}
@@ -102,9 +106,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
+      # The patch-ledger rule (docs/fork/UPSTREAM.md): an imported file that
+      # changed since the merge base with the PR's base comes with a ledger
+      # entry; it needs the history (fetch-depth 0).
+      - name: Patch ledger (scripts/check-patch-ledger.sh)
+        run: ./scripts/check-patch-ledger.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
       - name: The two retry-reporter.ts copies are identical
@@ -151,13 +161,17 @@ jobs:
       - name: Build
         if: '!cancelled()'
         run: pnpm run build
-      - name: No external origins in the build
+      # CLAUDE.md's dashboard rules (scripts/check-rules.mjs): no hand-written
+      # CSS, a reason on any disabled `any` or `!` rule, tsc -b only, and no
+      # external origin in dist (ADR-0003 §9.1: the allowed strings load
+      # nothing), each first shown to fail on a planted tree. dist must exist
+      # here, or the origins check would not run.
+      - name: Dashboard rules (scripts/check-rules.mjs)
         if: '!cancelled()'
         run: |
-          if grep -rhEo 'https?://[a-zA-Z0-9.-]+' dist | grep -vxE 'https?://(www\.w3\.org|react\.dev|tailwindcss\.com|a)' ; then
-            echo "dist references an external origin" >&2
-            exit 1
-          fi
+          test -d dist
+          node scripts/check-rules.mjs --self-test
+          node scripts/check-rules.mjs
 
   go:
     name: go (gate)
@@ -178,6 +192,22 @@ jobs:
         run: ./scripts/go-test.sh
       - name: Harness script tests (scripts/harness-test.sh)
         if: '!cancelled()'
+        run: ./scripts/harness-test.sh
+
+  # The checks and hooks the harness tests cover changed, and nothing Go
+  # reads (where go runs, its job runs these tests too).
+  harness:
+    name: harness tests
+    needs: plan
+    if: needs.plan.outputs.harness == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Harness script tests (scripts/harness-test.sh)
         run: ./scripts/harness-test.sh
 
   go-race-cp:
@@ -325,7 +355,7 @@ jobs:
   gate:
     name: ${{ ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)) && 'gate' || 'gate (nothing to test, a label or an edit)' }}
     if: always()
-    needs: [plan, license-headers, dashboard, go, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer]
+    needs: [plan, license-headers, dashboard, go, harness, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -350,7 +380,7 @@ jobs:
             case "$(out "$k")" in true | false) ;; *) no "plan output $k is '$(out "$k")', not true or false" ;; esac
           done
           # job:plan output
-          for p in dashboard:dashboard go:go go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
+          for p in dashboard:dashboard go:go harness:harness go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
             go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer; do
             j="${p%%:*}" k="${p#*:}" want="$(out "${p#*:}")" got="$(result "${p%%:*}")"
             echo "$j: plan $k=$want, $got"

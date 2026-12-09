@@ -41,7 +41,8 @@ it; another meaning of the old word needs an allowlist entry there with its reas
 
 ```bash
 scripts/gate.sh                     # the local loop: what the PR gate runs itself for the paths you
-                                    # changed, in containers (--dry-run says what, --all everything)
+                                    # changed, in containers (--dry-run says what; --all every check
+                                    # the gate runs itself, not the full tier)
 scripts/ci-paths.sh                 # what a change needs (the gate's plan; fails closed)
 scripts/go-test.sh                  # Go: build, vet, node --test, go test (-race where race-clean)
 scripts/go-test.sh -run TestFoo -v  # extra arguments go to `go test`

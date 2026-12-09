@@ -73,14 +73,14 @@ jobs:
         if: '!cancelled()'
         run: pnpm run build
 
-      # ADR-0003 §9.1: no built asset may reference an external origin. The
-      # allowed strings load nothing: XML namespaces, React's error-message
-      # links, Tailwind's licence comment, and the `https://a${core}` template
-      # that builds app origins.
-      - name: No external origins in the build
+      # CLAUDE.md's dashboard rules (scripts/check-rules.mjs): no hand-written
+      # CSS, a reason on any disabled `any` or `!` rule, tsc -b only, and no
+      # external origin in dist (ADR-0003 §9.1: the allowed strings load
+      # nothing), each first shown to fail on a planted tree. dist must exist
+      # here, or the origins check would not run.
+      - name: Dashboard rules (scripts/check-rules.mjs)
         if: '!cancelled()'
         run: |
-          if grep -rhEo 'https?://[a-zA-Z0-9.-]+' dist | grep -vxE 'https?://(www\.w3\.org|react\.dev|tailwindcss\.com|a)' ; then
-            echo "dist references an external origin" >&2
-            exit 1
-          fi
+          test -d dist
+          node scripts/check-rules.mjs --self-test
+          node scripts/check-rules.mjs
