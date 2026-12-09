@@ -225,7 +225,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('ownt'));
     const p = await ownTab(owner, r);
-    await expect(p.getByTestId('guest-marker'), `${SECURE} the owner's own terminal was marked shared`).toHaveCount(0);
+    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} the owner's own terminal was marked shared`).toHaveCount(0);
     await expect(p.getByTestId('tab-resource')).toHaveText(r.label);
     await expect(p.getByTestId('tab-machine')).toContainText('machine-a');
     await expect(p).toHaveTitle(`${r.label} · machine-a`);
@@ -272,7 +272,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const a = await machineId(owner, 'a');
     const r = await connectApp(owner, a, uniq('owna'));
     const p = await ownTab(owner, r);
-    await expect(p.getByTestId('guest-marker'), `${SECURE} the owner's own app was marked shared`).toHaveCount(0);
+    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} the owner's own app was marked shared`).toHaveCount(0);
     const frame = p.locator(`iframe[title="App: ${r.label}"]`);
     await expect(frame).toHaveAttribute('src', `${await originOf(owner, r)}/__bb/start`);
     let app = await contentFrame(p, r);
@@ -324,9 +324,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await openShared(grantee, r);
     const p = await ownTab(grantee, r);
     const reqs = watchRequests(p.context());
-    await expect(p.getByTestId('guest-marker'), `${SECURE} a guest's tab is not marked shared`).toHaveText('Shared with you');
-    await expect(p.getByTestId('tab-owner')).toHaveText('by Alice');
-    await expect(p.getByTestId('tab-machine')).toContainText('Can use');
+    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} a guest's tab is not marked shared`).toHaveAccessibleName('Shared with you by Alice · Can use');
     await expect(p.getByTestId('tab-account')).toHaveText('Bob');
     await expect(p.getByTestId('tab-stop-sharing'), `${SECURE} a guest's tab offers Stop sharing`).toHaveCount(0);
     // On his own label, never the owner's.
@@ -356,8 +354,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await share(owner, grantee, r, /Can view/);
     await openShared(grantee, r);
     const p = await ownTab(grantee, r);
-    await expect(p.getByTestId('guest-marker')).toHaveText('Shared with you');
-    await expect(p.getByTestId('tab-machine')).toContainText('View only');
+    await expect(p.getByTestId('tab-shared-mark')).toHaveAccessibleName('Shared with you by Alice · View only');
     const theirs = await termFrame(p, grantee, r);
     const mine = await resourceFrame(owner, r);
     const shown = uniq('shown');

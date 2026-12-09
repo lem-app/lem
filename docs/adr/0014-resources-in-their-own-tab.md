@@ -547,7 +547,9 @@ his phone) keep working with one armed click, and no URL reaches the app without
   (**Can use**, **Can type**, **View only**); **the signed-in Lem account's name**; the presence
   indicator (§7.3); the connection's state and **Reconnect**; **Workspace**, a link that opens
   `app.lem.gg/workspace` in a new tab. On a narrow screen the names shorten first; the whose mark
-  and the account do not.
+  and the account do not. *2026-12-10: the whose mark is always present on a share and never
+  hidden or pushed out of the row. In the live bar it is an icon mark at every width, its words
+  one hover or tap away; on the confirm page and the interstitial it is the words (below).*
 - *2026-12-08: ADR-0015 §9 changes this link to **Workspaces**, opening the Workspace. A tab opened
   from a pane moved that pane out (§13), so the Workspace it opens no longer holds it; the
   resource opens there again from its machine page, or from **Shared with you** for a guest.*
@@ -572,18 +574,15 @@ his phone) keep working with one armed click, and no URL reaches the app without
 - *2026-12-09: one row at every width, 32 px (plus the safe area at the top). Below 640 px:
   - **In the row:** Lem's mark, the whose mark, the resource's name, the status chip, the account's
     name and **More**.
-    - **Shared with you** is never cut. In a guest's row it ends with the role as an icon (an eye
-      for View only, a keyboard for Can type, a pointer for Can use, as the Workspace's role
-      badges), named by the role's words for a screen reader, since the role's words are not in the
-      row there.
+    - The whose mark is never cut (*2026-12-10:* the icon mark below).
     - The resource's name is cut, but never below 48 px, so it still says which resource.
-    - The account is cut shorter (64 px, 48 px in a guest's row) but never leaves the row. The
-      interstitial's bar, the same marks, keeps these rules too.
+    - The account is cut shorter (*2026-12-10:* 64 px, a guest's too; it was 48 px in a guest's
+      row) but never leaves the row. The interstitial's bar, the same marks, keeps these rules too.
     - The chip shows the path alone ("Direct"). In a guest's row it is the dot alone, with no pill:
       a button the bar's height whose press area is 34 px wide, its words kept for a screen reader
       and in its title. It has a focus ring on keyboard focus only.
-    - In a guest's row below 360 px, Lem's mark goes, so that the whose mark, the resource and the
-      account fit. It says nothing of whose or which.
+    - *2026-12-10: Lem's mark stays at every width (it went from a guest's row below 360 px while
+      the whose mark was words).*
   - **Out of the row, into More:** "by *Alice*", the machine, the role in words, the presence indicator
     (a count on More's button while anyone else is here, and in its name, not a dot, so it is
     never read as the connection's dot), and **Workspaces**.
@@ -601,6 +600,20 @@ his phone) keep working with one armed click, and no URL reaches the app without
     went to a field.
   - From 640 px up, the row is as before. **More** holds the Program copy switch alone and shows
     only where the switch applies.*
+- *2026-12-10: the whose mark in the live bar, at every width.*
+  - *It is an icon mark: a pill in the Workspace's guest-mark tint and border, holding the people
+    icon and the role's icon (an eye for View only, a keyboard for Can type, a pointer for Can use,
+    as the Workspace's role badges). No words in the row: "by *Alice*" and the role's words leave
+    it, at every width. The machine's name stays from 640 px up.*
+  - *It is a button named by the words in full: "Shared with you by *Alice* · View only". Hover or
+    keyboard focus shows them as a tooltip under it. A press (a phone has no hover) opens a panel
+    under it: **Shared with you**, "by *Alice*", the machine and the role in words. The panel
+    closes as More's does (a clear backdrop, Escape, the page losing the focus), and the keys go
+    back to the frame as after More. The tooltip and the panel are the shell's, drawn over the
+    frame, never in it.*
+  - *Its press area is the bar's height. It is never on the user's own tab.*
+  - *Where the user decides, the words stay: the confirm page (§4.2) and the interstitial (§6)
+    show **Shared with you** and the owner as before. More's panel keeps its words.*
 
 ### 7.2 What a frame can do, and what it gains
 
@@ -1012,6 +1025,10 @@ the build is gated on step 0's measurements, M-1 first (§17).
 | D9 | Does using a tab keep the dashboard session from idling out? | **No** (§5.1) |
 | D10 | Own tabs for guests? | **Yes, apps and terminals** (§7.2, §9) |
 | D11 | Two sign-ins to the app (Workspace and tab)? | **Accepted**, and said in the menu (§13) |
+
+*2026-12-10:* the owner asked for the bar's "Shared with you" badge to be an icon with a hover
+state, to save space (§7.1). The tap panel, the words kept on the confirm page and the
+interstitial, and the role's icon at every width are the implementer's design, not owner rulings.
 
 ## 21. Changes to earlier decisions
 

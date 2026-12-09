@@ -563,7 +563,7 @@
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
-        "find": "        <Marks me={me} />\n        <span className=\"ml-auto flex shrink-0 items-center gap-2\">\n          <Account me={me} className={accountCap(me)} />\n        </span>\n",
+        "find": "        <Marks me={me} />\n        <span className=\"ml-auto flex shrink-0 items-center gap-2\">\n          <Account me={me} className={ACCOUNT_CAP} />\n        </span>\n",
         "replace": ""
       }
     ]
@@ -574,19 +574,74 @@
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
-        "find": "me.share_id !== undefined ? GUEST_ACCOUNT : 'max-sm:max-w-16'",
-        "replace": "'max-sm:hidden'"
+        "find": "const ACCOUNT_CAP = 'max-sm:max-w-16';",
+        "replace": "const ACCOUNT_CAP = 'max-sm:hidden';"
       }
     ]
   },
   "tab-role-mark": {
-    "control": "ADR-0014 §7.1: a guest's own tab says the role on a phone: an icon in the whose mark, named by the role's words",
+    "control": "ADR-0014 §7.1: a guest's own tab shows the role: an icon in the whose mark (the live bar's at every width, the interstitial's on a phone)",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
         "find": "  const role = guest ? me.role : undefined;\n",
         "replace": "  const role = undefined;\n"
+      }
+    ]
+  },
+  "tab-shared-mark": {
+    "control": "ADR-0014 §7.1: a guest's live bar carries the whose mark, Lem's icon mark, at every width",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "{guest && live !== undefined && <SharedMark",
+        "replace": "{false && live !== undefined && <SharedMark"
+      }
+    ]
+  },
+  "tab-shared-mark-owner": {
+    "control": "ADR-0014 §7.1: the user's own tab never carries the whose mark",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "  const guest = me.share_id !== undefined;\n  const owner = plain(",
+        "replace": "  const guest = true;\n  const owner = plain("
+      }
+    ]
+  },
+  "tab-shared-mark-name": {
+    "control": "ADR-0014 §7.1: the whose mark is named by its words in full (Shared with you, by whom, the role)",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "          aria-label={words}\n",
+        "replace": ""
+      }
+    ]
+  },
+  "tab-shared-mark-phone": {
+    "control": "ADR-0014 §7.1: the whose mark is never hidden on a phone",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "const SHARED_MARK =\n  'relative inline-flex",
+        "replace": "const SHARED_MARK =\n  'max-sm:hidden relative inline-flex"
+      }
+    ]
+  },
+  "tab-shared-mark-wide": {
+    "control": "ADR-0014 §7.1: the whose mark is never hidden from sm up",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "const SHARED_MARK =\n  'relative inline-flex",
+        "replace": "const SHARED_MARK =\n  'sm:hidden relative inline-flex"
       }
     ]
   },
