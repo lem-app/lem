@@ -163,6 +163,29 @@ beforeEach(() => {
     title: '',
     addEventListener: () => {},
     removeEventListener: () => {},
+    querySelector: () => null,
+  });
+});
+
+describe('Add to Home Screen (§13)', () => {
+  it('names the icon after the resource once the shell knows it, as the title starts', async () => {
+    const meta = { content: 'Lem', setAttribute: vi.fn((_: string, v: string) => (meta.content = v)) };
+    const doc = {
+      visibilityState: 'visible',
+      title: '',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      querySelector: (q: string) => (q === 'meta[name="apple-mobile-web-app-title"]' ? meta : null),
+    };
+    vi.stubGlobal('document', doc);
+    const w = await world({ ...APP, resource_label: 'grafana', machine_alias: 'nas' });
+    await opened(w);
+    const { shell } = shellOf(w);
+    await shell.run();
+    await vi.waitFor(() => expect(shell.screen.s).toBe('live'));
+    expect(doc.title).toBe('grafana · nas');
+    expect(meta.content).toBe('grafana');
+    expect(meta.setAttribute).toHaveBeenCalledWith('content', 'grafana');
   });
 });
 afterEach(() => {

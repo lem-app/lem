@@ -424,6 +424,7 @@ export class TabShell {
     this.kind = me.kind;
     this.me = me;
     document.title = `${resourceName(me)} · ${machineName(me)}`;
+    homeScreenName(resourceName(me));
     // §6: an app's path only after the interstitial's click; a terminal
     // takes none (§9).
     let path: string | undefined;
@@ -616,6 +617,13 @@ export function watchShown(target: Pick<Window, 'addEventListener'>, shell: Pick
 }
 
 /** The resource's name as text (never markup: React sets it as text). */
+/** The name Add to Home Screen gives the icon (tab.html's
+ * apple-mobile-web-app-title, "Lem" until now): the resource's, as the
+ * title starts with it. */
+export function homeScreenName(name: string): void {
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', name);
+}
+
 export function resourceName(me: TabMeResponse): string {
   return plain(me.resource_label ?? '') || (me.kind === 'app' ? 'App' : 'Terminal');
 }

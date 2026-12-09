@@ -867,7 +867,12 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
 - **Confirm page** (§4.2), **interstitial** (§6), **bar and panel** (§7), in the words given there.
 - **Sign-out page:** the line of §8.
 - **Home Screen:** Safari's "Add to Home Screen" works as a bookmark of the tab's `/`. No web app
-  manifest: a standalone web app has storage of its own on iOS (M-6).
+  manifest and no `apple-mobile-web-app-capable`: a standalone web app has storage of its own on
+  iOS (M-6), and has no address bar to show whose origin it is. *2026-12-09:* the shell's document
+  gives Lem's icon (`apple-touch-icon`, the dashboard's, an opaque 180 px PNG served among the
+  shell's own files under `/__lem/tab/assets/`, the same bytes and headers on any t host, with or
+  without a session) and the name "Lem", then the resource's once the shell knows it
+  (`apple-mobile-web-app-title`); before, iOS drew a letter.
 - **Not available:** an engine too old for a guest app tab is the uniform not found, as in the
   Workspace; a same-site deployment shows no such button.
 

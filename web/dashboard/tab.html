@@ -47,6 +47,16 @@
     <meta name="theme-color" content="#fcfbf7" />
     <link rel="icon" type="image/png" sizes="32x32" href="/src/assets/brand/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/src/assets/brand/favicon-16x16.png" />
+    <!--
+      Add to Home Screen (§13): Lem's icon, served by this t host among the
+      shell's own files (/__lem/tab/assets/), the same to anyone on any t
+      host. Its name is "Lem" until the shell knows the resource, then the
+      resource's (src/tab/shell.ts). Never apple-mobile-web-app-capable or
+      a manifest: a home-screen launch stays a Safari tab, its address bar
+      showing whose origin it is.
+    -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/src/assets/brand/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Lem" />
     <title>Lem</title>
   </head>
   <body class="h-full overflow-hidden overscroll-none">
