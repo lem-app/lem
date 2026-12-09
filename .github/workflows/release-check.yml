@@ -91,7 +91,7 @@ jobs:
           fi
           missing=0
           for want in 'runtime-e2e (chromium ' 'runtime-e2e (webkit ' 'runtime-e2e (firefox ' \
-            'e2e (chromium)' 'e2e (firefox)' 'e2e (webkit)' 'e2e (probe)' 'e2e (allowance)' 'e2e (samesite)' \
+            'e2e (chromium probe)' 'e2e (firefox webkit allowance samesite)' \
             'go' 'go (tmux 3.8)' 'go (tmux 3.2a)' 'bundle (part 1)' 'bundle (part 2)' \
             'installer (debian12)' 'installer (ubuntu2204)' 'installer (alma9)' 'release pipeline' \
             'dashboard' 'license-headers'; do

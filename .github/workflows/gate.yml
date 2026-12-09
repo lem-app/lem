@@ -10,8 +10,9 @@
 #     tests once, the harness scripts' tests; the race-detector pass is the
 #     full tier's (go.yml);
 #   - the browser runtime suite, every spec on Chromium, in four shards
-#     (scripts/runtime-e2e.sh, RT_SHARD), each on its own runner with its
-#     own fakes;
+#     (scripts/runtime-e2e.sh, RT_SHARD), each on its own runner, split
+#     between two Playwright runners there (RT_SPLIT), each with its own
+#     fakes;
 #   - the end-to-end smoke lane: real engines and control plane, enrolment,
 #     the smoke set of the browser suite on Chromium, and the egress check
 #     (scripts/e2e.sh, E2E_LANES=smoke).
@@ -139,6 +140,9 @@ jobs:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_PROJECT: chromium
           RT_SHARD: ${{ matrix.shard }}/4
+          # Two runners per shard, each with fakes of its own: eight parts,
+          # so no runner holds Playwright's heaviest quarter (8 min alone).
+          RT_SPLIT: "2"
         run: ./scripts/runtime-e2e.sh
       - name: Retried tests to the job summary
         if: always()
