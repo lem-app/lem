@@ -481,73 +481,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
   });
 
-  test("OT-E13: the tab bar's connection state opens the Workspace's Connection dialog: direct on machine a, relayed on machine c; Reconnect and Relay only work, on the tab's own routes", async ({ people: { owner } }) => {
-    test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
-    test.setTimeout(300_000);
-    // What the tab's page asks of the dashboard's origin (D, where the
-    // cookie session lives) while its dialog works: nothing.
-    const onD = (p: Page): string[] => {
-      const seen: string[] = [];
-      p.on('request', (q) => {
-        if (new URL(q.url()).origin === D) seen.push(`${q.method()} ${q.url()}`);
-      });
-      return seen;
-    };
-    const dialogOf = async (p: Page) => {
-      await p.getByTestId('tab-status').click();
-      const d = p.getByRole('dialog', { name: 'Connection' });
-      await expect(d).toBeVisible();
-      return d;
-    };
-    // Machine a: direct.
-    const a = await machineId(owner, 'a');
-    const r = await createTerminal(owner, a, uniq('connt'));
-    const p = await ownTab(owner, r);
-    const fromA = onD(p);
-    const status = p.getByTestId('tab-status');
-    await expect(status).toHaveText('Connected · direct', { timeout: 30_000 });
-    let d = await dialogOf(p);
-    await expect(d.getByTestId('connection-path')).toHaveText('Direct');
-    await expect(d).toContainText(`${r.label} on machine-a`);
-    // Relay only: the tab reconnects through the relay.
-    await d.getByRole('button', { name: 'Relay only' }).click();
-    await expect(d).toBeHidden();
-    await expect(status).toHaveText('Connected · relay only', { timeout: 45_000 });
-    await typeIn(p, await termFrame(p, owner, r), `echo relay-only-$((6*7))\r`, 'relay-only-42');
-    // Allow direct, then Reconnect: connected again each time, and the shell
-    // still answers.
-    d = await dialogOf(p);
-    await expect(d.getByTestId('connection-path')).toHaveText('Relay only');
-    await d.getByRole('button', { name: 'Allow direct' }).click();
-    await expect(status).toHaveText('Connected · direct', { timeout: 45_000 });
-    d = await dialogOf(p);
-    await d.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
-    await expect(d).toBeHidden();
-    await expect(status).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-    await typeIn(p, await termFrame(p, owner, r), `echo again-$((6*7))\r`, 'again-42');
-    expect(fromA, `${SECURE} the tab's dialog called the dashboard's cookie origin`).toEqual([]);
-    await p.close();
-    // Machine c, behind NAT: relayed.
-    const c = await machineId(owner, 'c');
-    const rc = await createTerminal(owner, c, uniq('connc'));
-    const pc = await ownTab(owner, rc);
-    const fromC = onD(pc);
-    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000 });
-    d = await dialogOf(pc);
-    await expect(d.getByTestId('connection-path')).toHaveText('Relayed');
-    await d.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
-    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000 });
-    await pc.screenshot({ path: test.info().outputPath('tab-status-relayed.png') });
-    d = await dialogOf(pc);
-    await pc.screenshot({ path: test.info().outputPath('tab-connection-dialog.png') });
-    await pc.setViewportSize({ width: 390, height: 844 });
-    await pc.keyboard.press('Escape');
-    await expect(pc.getByTestId('tab-status')).toBeVisible();
-    await pc.screenshot({ path: test.info().outputPath('tab-bar-390.png') });
-    expect(fromC, `${SECURE} the tab's dialog called the dashboard's cookie origin`).toEqual([]);
-    await pc.close();
-  });
-
   test("OT-E12: Open in its own tab is a move: a blocked window leaves the pane; an opened tab takes it, and the tab's Workspaces link does not bring it back", async ({ people: { owner } }) => {
     test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
     const a = await machineId(owner, 'a');
@@ -702,6 +635,73 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await contentFrame(p, r);
     await p.close();
     await third.close();
+  });
+
+  test("OT-E13: the tab bar's connection state opens the Workspace's Connection dialog: direct on machine a, relayed on machine c; Reconnect and Relay only work, on the tab's own routes", async ({ people: { owner } }) => {
+    test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
+    test.setTimeout(300_000);
+    // What the tab's page asks of the dashboard's origin (D, where the
+    // cookie session lives) while its dialog works: nothing.
+    const onD = (p: Page): string[] => {
+      const seen: string[] = [];
+      p.on('request', (q) => {
+        if (new URL(q.url()).origin === D) seen.push(`${q.method()} ${q.url()}`);
+      });
+      return seen;
+    };
+    const dialogOf = async (p: Page) => {
+      await p.getByTestId('tab-status').click();
+      const d = p.getByRole('dialog', { name: 'Connection' });
+      await expect(d).toBeVisible();
+      return d;
+    };
+    // Machine a: direct.
+    const a = await machineId(owner, 'a');
+    const r = await createTerminal(owner, a, uniq('connt'));
+    const p = await ownTab(owner, r);
+    const fromA = onD(p);
+    const status = p.getByTestId('tab-status');
+    await expect(status).toHaveText('Connected · direct', { timeout: 30_000 });
+    let d = await dialogOf(p);
+    await expect(d.getByTestId('connection-path')).toHaveText('Direct');
+    await expect(d).toContainText(`${r.label} on machine-a`);
+    // Relay only: the tab reconnects through the relay.
+    await d.getByRole('button', { name: 'Relay only' }).click();
+    await expect(d).toBeHidden();
+    await expect(status).toHaveText('Connected · relay only', { timeout: 45_000 });
+    await typeIn(p, await termFrame(p, owner, r), `echo relay-only-$((6*7))\r`, 'relay-only-42');
+    // Allow direct, then Reconnect: connected again each time, and the shell
+    // still answers.
+    d = await dialogOf(p);
+    await expect(d.getByTestId('connection-path')).toHaveText('Relay only');
+    await d.getByRole('button', { name: 'Allow direct' }).click();
+    await expect(status).toHaveText('Connected · direct', { timeout: 45_000 });
+    d = await dialogOf(p);
+    await d.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
+    await expect(d).toBeHidden();
+    await expect(status).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await typeIn(p, await termFrame(p, owner, r), `echo again-$((6*7))\r`, 'again-42');
+    expect(fromA, `${SECURE} the tab's dialog called the dashboard's cookie origin`).toEqual([]);
+    await p.close();
+    // Machine c, behind NAT: relayed.
+    const c = await machineId(owner, 'c');
+    const rc = await createTerminal(owner, c, uniq('connc'));
+    const pc = await ownTab(owner, rc);
+    const fromC = onD(pc);
+    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000 });
+    d = await dialogOf(pc);
+    await expect(d.getByTestId('connection-path')).toHaveText('Relayed');
+    await d.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
+    await expect(pc.getByTestId('tab-status')).toHaveText('Connected · relayed', { timeout: 45_000 });
+    await pc.screenshot({ path: test.info().outputPath('tab-status-relayed.png') });
+    d = await dialogOf(pc);
+    await pc.screenshot({ path: test.info().outputPath('tab-connection-dialog.png') });
+    await pc.setViewportSize({ width: 390, height: 844 });
+    await pc.keyboard.press('Escape');
+    await expect(pc.getByTestId('tab-status')).toBeVisible();
+    await pc.screenshot({ path: test.info().outputPath('tab-bar-390.png') });
+    expect(fromC, `${SECURE} the tab's dialog called the dashboard's cookie origin`).toEqual([]);
+    await pc.close();
   });
 });
 
