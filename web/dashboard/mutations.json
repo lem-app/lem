@@ -563,7 +563,7 @@
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
-        "find": "        <Marks me={me} />\n        <span className=\"ml-auto flex shrink-0 items-center gap-2\">\n          <Account me={me} />\n        </span>\n",
+        "find": "        <Marks me={me} />\n        <span className=\"ml-auto flex shrink-0 items-center gap-2\">\n          <Account me={me} className={accountCap(me)} />\n        </span>\n",
         "replace": ""
       }
     ]
@@ -574,8 +574,52 @@
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
-        "find": "<Account me={me} className=\"max-sm:max-w-16\" />",
-        "replace": "<Account me={me} className=\"max-sm:hidden\" />"
+        "find": "me.share_id !== undefined ? GUEST_ACCOUNT : 'max-sm:max-w-16'",
+        "replace": "'max-sm:hidden'"
+      }
+    ]
+  },
+  "tab-role-mark": {
+    "control": "ADR-0014 §7.1: a guest's own tab says the role on a phone: an icon in the whose mark, named by the role's words",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "  const role = guest ? me.role : undefined;\n",
+        "replace": "  const role = undefined;\n"
+      }
+    ]
+  },
+  "tab-chip-keys-keyboard": {
+    "control": "ADR-0015 §6: the tab's Connection dialog opened from the keyboard gives no keys to the frame as it closes",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "keys.current = e.detail !== 0 && had.current;",
+        "replace": "keys.current = had.current;"
+      }
+    ]
+  },
+  "tab-more-keys-keyboard": {
+    "control": "ADR-0015 §6: the tab bar's More opened from the keyboard gives no keys to the frame as it closes",
+    "file": "src/tab/TabApp.tsx",
+    "tests": ["src/tab/TabApp.test.tsx"],
+    "edits": [
+      {
+        "find": "back.current = e.detail !== 0 && had.current;",
+        "replace": "back.current = had.current;"
+      }
+    ]
+  },
+  "ws-chip-keys-keyboard": {
+    "control": "ADR-0015 §6: the Workspace's Connection dialog opened from the keyboard gives no keys to the pane as it closes",
+    "file": "src/components/workspace/conn.ts",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "const struck = e.detail !== 0 ? had.current : null;",
+        "replace": "const struck = had.current;"
       }
     ]
   },

@@ -33,6 +33,7 @@ import {
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
+import { ROLE_ICON } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -305,12 +306,12 @@ export function Interstitial({
       {/* The bar's own marks (§7.1, S3-4): Lem's, whose it is, and the
           account, before anything of the resource shows. */}
       <header
-        className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs"
+        className="flex h-8 shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
         data-testid="tab-interstitial-bar"
       >
         <Marks me={me} />
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <Account me={me} />
+          <Account me={me} className={accountCap(me)} />
         </span>
       </header>
       <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-auto p-6 text-center">
@@ -360,6 +361,9 @@ export function Interstitial({
 function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }) {
   const guest = me.share_id !== undefined;
   const owner = plain(me.owner_name ?? '');
+  // A guest's role, as an icon in the whose mark on a phone, where the
+  // role's words are not in the row (§7.1).
+  const role = guest ? me.role : undefined;
   return (
     <>
       {/* A guest's row at its narrowest has no room for Lem's mark beside
@@ -368,7 +372,7 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
       <LemLogo className={cn('h-3.5 shrink-0', guest && 'max-[22.5rem]:hidden')} />
       {/* The user's own: no mark, as in the Workspace. A share: Lem's own
           fixed words, then the owner's name outside them. */}
-      {guest && <GuestMarker />}
+      {guest && <GuestMarker>{role !== undefined && <RoleMark role={role} />}</GuestMarker>}
       {guest && owner !== '' && (
         <span
           className="min-w-0 max-w-40 shrink truncate text-muted-foreground max-sm:hidden"
@@ -395,6 +399,29 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
     </>
   );
 }
+
+/** A guest's role as an icon (the Workspace's: an eye, a keyboard, a
+ * pointer), named by its words; below sm only, where the words are not in
+ * the row. */
+function RoleMark({ role }: { role: ShareRole }) {
+  const Icon = ROLE_ICON[role];
+  return (
+    <span
+      role="img"
+      aria-label={ROLE_WORD[role]}
+      className="inline-flex shrink-0 sm:hidden"
+      data-testid="tab-role-mark"
+    >
+      <Icon className="size-3.5" aria-hidden="true" />
+    </span>
+  );
+}
+
+/** The account's width on a phone, the same in the live bar and the
+ * interstitial (§7.1): 48 px beside a guest's longer marks, 64 px for an
+ * owner. */
+const GUEST_ACCOUNT = 'max-sm:max-w-12';
+const accountCap = (me: TabMeResponse) => (me.share_id !== undefined ? GUEST_ACCOUNT : 'max-sm:max-w-16');
 
 /** The signed-in account, in its own box. */
 function Account({ me, className }: { me: TabMeResponse; className?: string }) {
@@ -502,11 +529,11 @@ function Bar({
   const path = snap.status === 'open' ? pathWord(snap) : null;
   const shared = me.share_id !== undefined;
   const ownerName = plain(me.owner_name ?? '');
-  // The people besides the user: on a phone in More, a dot on its button.
+  // The people besides the user: on a phone in More, a count on its button.
   const people = usePresenceOf(source, me.resource, true)?.people ?? [];
   return (
     <header
-      className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1.5 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
+      className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
       data-testid="tab-bar"
     >
       <Marks me={me} machine />
@@ -519,7 +546,7 @@ function Bar({
           group shrinks no further than its parts (the chip to its dot), so
           nothing in it leaves the screen; the resource's name gives way
           first, to its minimum. */}
-      <span className="ml-auto flex items-center gap-1.5 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
+      <span className="ml-auto flex items-center gap-1 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
         {/* The connection's state, as the Workspace's chip: a button that
             opens the same Connection dialog (ADR-0014 §7). */}
@@ -529,7 +556,14 @@ function Bar({
           className={cn(
             'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium max-sm:max-w-32 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             chipTone[tone(snap)],
+            // A guest's phone row: the dot alone, no pill; the button the
+            // bar's height, its press area 34 px wide (the 18 px padding
+            // box and 8 px each side) reaching into the gaps beside it.
+            shared &&
+              'max-sm:relative max-sm:h-8 max-sm:w-5 max-sm:shrink-0 max-sm:justify-center max-sm:rounded-md max-sm:border-transparent max-sm:bg-transparent max-sm:p-0 max-sm:before:absolute max-sm:before:inset-y-0 max-sm:before:-inset-x-2 max-sm:before:content-[""]',
           )}
+          // Its words for a reader wherever it shows its dot alone.
+          aria-label={shared ? statusLabel(snap) : undefined}
           data-testid="tab-status"
           data-status={snap.status}
           title={title}
@@ -587,9 +621,9 @@ function Bar({
             Reconnect
           </Button>
         )}
-        <Account me={me} className="max-sm:max-w-16" />
+        <Account me={me} className={accountCap(me)} />
         <WorkspaceLink href={workspacesHref(workspace, me)} className="hidden sm:inline-flex" />
-        <More hideWide={!copyRow} people={people.length > 0} keys={shell}>
+        <More hideWide={!copyRow} people={people.length} keys={shell}>
           <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
             {accountName(me)}
           </p>
@@ -657,8 +691,9 @@ const MORE_REL = 'noopener noreferrer';
  * the keys at the press that opened it, they go back to it as it closes,
  * as after the Connection dialog (ADR-0015 §6), unless the user went to a
  * field. hideWide: nothing in it from sm up (no Program copy row there), so
- * no button either. people: others are here (a dot on the button, on a
- * phone, where the presence button is in More).
+ * no button either. people: how many others are here (a count on the
+ * button, and in its name, on a phone, where the presence button is in
+ * More).
  */
 function More({
   children,
@@ -668,7 +703,7 @@ function More({
 }: {
   children: ReactNode;
   hideWide: boolean;
-  people: boolean;
+  people: number;
   keys: Pick<TabShell, 'frame' | 'giveKeys'>;
 }) {
   const [open, setOpen] = useState(false);
@@ -701,7 +736,7 @@ function More({
         size="icon-sm"
         variant="ghost"
         className="relative size-7"
-        aria-label="More"
+        aria-label={people > 0 ? `More, ${people} other ${people === 1 ? 'person' : 'people'} here` : 'More'}
         aria-expanded={open}
         data-testid="tab-more"
         onPointerDown={() => {
@@ -719,7 +754,17 @@ function More({
         }}
       >
         <DotsThreeIcon aria-hidden="true" />
-        {people && <Dot tone="green" className="absolute right-0.5 top-0.5 sm:hidden" />}
+        {/* How many others are here, on a phone: a count, not a dot, so it
+            never reads as the connection's dot beside it. */}
+        {people > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-0.5 text-[10px] font-medium leading-none text-background sm:hidden"
+            data-testid="tab-more-people"
+          >
+            {people}
+          </span>
+        )}
       </Button>
       {open && (
         <>
