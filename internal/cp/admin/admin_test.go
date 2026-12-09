@@ -67,16 +67,21 @@ func signIn(b *cptest.Browser, issuer, sub string) *cptest.Response {
 }
 
 // refused checks that a sign-in as sub at issuer ended on a refusal page
-// ("Not invited yet", or "No access" for a disabled user) and got no
+// ("No access yet", or "No access" for a disabled user) and got no
 // session.
 func refused(t *testing.T, h *cptest.Harness, issuer, sub string) {
 	t.Helper()
 	b := h.NewBrowser()
 	resp := signIn(b, issuer, sub)
 	page := string(resp.Body)
-	if resp.Status != http.StatusForbidden || !strings.Contains(page, "Not invited yet") && !strings.Contains(page, "No access") ||
+	if resp.Status != http.StatusForbidden || !strings.Contains(page, "<h1>No access yet</h1>") && !strings.Contains(page, "<h1>No access</h1>") ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 		t.Fatalf("SECURE: %s at %s was not refused: %d %s", sub, issuer, resp.Status, resp.Body)
+	}
+	// A self-hosted allowlist is not an invitation scheme, and the hosted
+	// service is a public alpha: the page never says "invite".
+	if strings.Contains(strings.ToLower(page), "invite") {
+		t.Errorf("the refusal page talks of invitations: %s", page)
 	}
 	if b.Jar[cptestSession] != "" {
 		t.Fatalf("SECURE: a refused sign-in of %s at %s got a session cookie", sub, issuer)
@@ -474,7 +479,7 @@ func TestOpenSignUpAndBan(t *testing.T) {
 		t.Fatalf("SECURE: banned bob: /v1/me %d", st)
 	}
 	resp := signIn(h.NewBrowser(), "idp", cptest.Bob.Subject)
-	if resp.Status != http.StatusForbidden || !strings.Contains(string(resp.Body), "No access") {
+	if resp.Status != http.StatusForbidden || !strings.Contains(string(resp.Body), "<h1>No access</h1>") {
 		t.Fatalf("SECURE: banned bob signed in: %d %s", resp.Status, resp.Body)
 	}
 	h.NewBrowser().Login("idp", cptest.Alice.Subject) // open: no entry needed

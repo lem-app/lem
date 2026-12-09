@@ -642,9 +642,11 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 // script, style or other origin, and nothing of the provider's answer.
 func noAccess(w http.ResponseWriter, provider string, disabled bool) {
 	p := html.EscapeString(provider)
-	title, body := "Not invited yet", "Lem is invite-only for now, and the "+p+" account you signed in with "+
-		"is not on the list. Nothing was created for it. If you expected access, ask the person who runs "+
-		"this Lem to allow your account, then sign in again."
+	// Only signup "allowlist" refuses a sign-up ("open" admits any identity
+	// a provider signs in), so the page says what is true of an allowlist.
+	title, body := "No access yet", "This Lem only admits accounts its operator has allowed, and the "+p+
+		" account you signed in with is not one of them. Nothing was created for it. If you expected access, "+
+		"ask the person who runs this Lem to allow your account, then sign in again."
 	if disabled {
 		title, body = "No access", "The "+p+" account you signed in with no longer has access to this Lem. "+
 			"Ask the person who runs it if you think that is a mistake."

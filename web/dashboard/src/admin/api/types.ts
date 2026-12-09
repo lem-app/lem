@@ -202,6 +202,7 @@ export interface UserDetail {
     /** The user's plan ("free", ...). */
     plan: string;
   };
+  signup: 'allowlist' | 'open';
   allow_entries: { id: string; kind: 'email' | 'subject'; created_ms: Ms; bound_ms: Ms | null }[];
   /** The command that disallows this account, for copying. */
   disallow_command: string;
@@ -339,13 +340,20 @@ export interface Signups {
     in_7d: number;
     kept_max: number;
   };
-  without_entry: {
-    user_id: string;
-    user_email: string;
-    provider: string;
-    status: UserStatus;
-    created_ms: Ms;
-  }[];
+  /** Users no entry admits. */
+  without_entry: SignupUser[];
+  /** The newest 50 users, entry or not. */
+  recent_users: SignupUser[];
+  /** The newest 500 disabled users. */
+  disabled_users: SignupUser[];
+}
+
+export interface SignupUser {
+  user_id: string;
+  user_email: string;
+  provider: string;
+  status: UserStatus;
+  created_ms: Ms;
 }
 
 export interface Relay {

@@ -18,6 +18,7 @@
 // server. Commands are shown for copying, never run.
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
+import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { SessionRow, UserDetail, UserMachine } from '../api/types';
@@ -200,6 +201,28 @@ function RelaySection({ d }: { d: UserDetail }) {
   );
 }
 
+function AllowEntries({ d }: { d: UserDetail }) {
+  if (d.allow_entries.length === 0)
+    return <span className="text-muted-foreground">No entry admits this account</span>;
+  return (
+    <span className="flex flex-col gap-1">
+      {d.allow_entries.map((e) => (
+        <span key={e.id} className="inline-flex flex-wrap items-center gap-x-2">
+          <Id id={e.id} />
+          <span className="text-muted-foreground">
+            {e.kind === 'email' ? 'email entry' : 'account entry'}
+            {e.bound_ms !== null && (
+              <>
+                , bound <Time ms={e.bound_ms} now={d.now_ms} />
+              </>
+            )}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function UserPage({ id }: { id: string }) {
   const res = useResource(`user:${id}`, (api, s) => api.user(id, s));
   const back = (
@@ -270,28 +293,10 @@ export function UserPage({ id }: { id: string }) {
                 ['Created', <FullTime ms={d.user.created_ms} now={d.now_ms} />],
                 ['Tenant', <Id id={d.user.tenant_id} full />],
                 ['Plan', <Badge variant="outline">{d.user.plan}</Badge>],
-                [
-                  'Allowlist',
-                  d.allow_entries.length === 0 ? (
-                    <span className="text-muted-foreground">No entry admits this account</span>
-                  ) : (
-                    <span className="flex flex-col gap-1">
-                      {d.allow_entries.map((e) => (
-                        <span key={e.id} className="inline-flex flex-wrap items-center gap-x-2">
-                          <Id id={e.id} />
-                          <span className="text-muted-foreground">
-                            {e.kind === 'email' ? 'email entry' : 'account entry'}
-                            {e.bound_ms !== null && (
-                              <>
-                                , bound <Time ms={e.bound_ms} now={d.now_ms} />
-                              </>
-                            )}
-                          </span>
-                        </span>
-                      ))}
-                    </span>
-                  ),
-                ],
+                // With sign-up open, an entry is shown only if one exists.
+                ...(d.signup === 'open' && d.allow_entries.length === 0
+                  ? []
+                  : [['Allowlist', <AllowEntries d={d} />] satisfies [string, ReactNode]]),
                 [
                   'Workspace',
                   d.workspace === null ? (
@@ -307,7 +312,9 @@ export function UserPage({ id }: { id: string }) {
             />
             <div className="mt-5 flex flex-col gap-1.5">
               <p className="text-[13px] font-medium text-secondary-foreground">
-                To disallow this account, on the host:
+                {d.signup === 'open'
+                  ? 'To disable this account, on the host:'
+                  : 'To disallow this account, on the host:'}
               </p>
               <AdminCommand command={d.disallow_command} />
             </div>

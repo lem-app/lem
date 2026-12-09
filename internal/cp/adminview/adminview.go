@@ -336,8 +336,9 @@ type Refusal struct {
 	Network string `json:"network"`
 }
 
-// UserWithoutEntry is a user no allowlist entry admits.
-type UserWithoutEntry struct {
+// SignupUser is a user as the Sign-ups page lists them: one no allowlist
+// entry admits, one of the newest, or a disabled one.
+type SignupUser struct {
 	UserID    string `json:"user_id"`
 	UserEmail string `json:"user_email"`
 	Provider  string `json:"provider"`
@@ -352,7 +353,11 @@ type Signups struct {
 	EntriesTruncated bool
 	Recent           []Refusal
 	In24h, In7d      int
-	WithoutEntry     []UserWithoutEntry
+	WithoutEntry     []SignupUser
+	// RecentUsers are the newest 50 users, entry or not; DisabledUsers the
+	// newest 500 disabled ones.
+	RecentUsers   []SignupUser
+	DisabledUsers []SignupUser
 }
 
 // RelayTotal is one month's relayed bytes over every user.

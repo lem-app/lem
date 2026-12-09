@@ -649,7 +649,8 @@ func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) (
 
 // Signups reads the Sign-ups page: entries without their own email (with
 // the email of the user each is bound to), the newest refusals (when and
-// from which network), the users no entry admits (with their emails).
+// from which network), the users no entry admits, the newest users and the
+// disabled ones (with their emails).
 func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups, error) {
 	var s adminview.Signups
 	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.issuer, a.email IS NOT NULL, coalesce(a.subject,''), a.created_at, a.bound_at,
@@ -702,23 +703,39 @@ func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups,
 		WHERE type = 'signup.refused'`, unix(now.Add(-24*time.Hour)), unix(now.Add(-7*24*time.Hour))).Scan(&s.In24h, &s.In7d); err != nil {
 		return s, err
 	}
-	rows, err = r.db.QueryContext(ctx, `SELECT id, email, issuer, status, created_at FROM users u WHERE NOT EXISTS
-		(SELECT 1 FROM allowlist a WHERE a.issuer = u.issuer AND a.subject = u.subject) ORDER BY created_at DESC, id LIMIT 500`)
-	if err != nil {
+	const users = `SELECT id, email, issuer, status, created_at FROM users u `
+	if s.WithoutEntry, err = r.signupUsers(ctx, users+`WHERE NOT EXISTS
+		(SELECT 1 FROM allowlist a WHERE a.issuer = u.issuer AND a.subject = u.subject) ORDER BY created_at DESC, id LIMIT 500`); err != nil {
 		return s, err
 	}
+	if s.RecentUsers, err = r.signupUsers(ctx, users+`ORDER BY created_at DESC, id LIMIT 50`); err != nil {
+		return s, err
+	}
+	if s.DisabledUsers, err = r.signupUsers(ctx, users+`WHERE status = 'disabled' ORDER BY created_at DESC, id LIMIT 500`); err != nil {
+		return s, err
+	}
+	return s, nil
+}
+
+// signupUsers reads a list of users for the Sign-ups page: q selects id,
+// email, issuer, status and created_at.
+func (r *Reader) signupUsers(ctx context.Context, q string) ([]adminview.SignupUser, error) {
+	rows, err := r.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
-	s.WithoutEntry = []adminview.UserWithoutEntry{}
+	out := []adminview.SignupUser{}
 	for rows.Next() {
-		var u adminview.UserWithoutEntry
+		var u adminview.SignupUser
 		var c int64
 		if err := rows.Scan(&u.UserID, &u.UserEmail, &u.Issuer, &u.Status, &c); err != nil {
-			return s, err
+			return nil, err
 		}
 		u.CreatedMs = ms(c)
-		s.WithoutEntry = append(s.WithoutEntry, u)
+		out = append(out, u)
 	}
-	return s, rows.Err()
+	return out, rows.Err()
 }
 
 // EntryEmail is one allowlist entry's email ("" for an (iss, sub) entry).
