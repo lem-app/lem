@@ -113,18 +113,22 @@ function intentOf(w: string): Record<string, unknown> {
   return JSON.parse(localStorage.getItem(INTENT_PREFIX + w) ?? 'null') as Record<string, unknown>;
 }
 
-/** Opens the menu of the pane and clicks its own-tab item; the w it opened. */
+/** The pane head's Open in its own tab, once enabled (its label computed). */
+async function ownTabButton(name: string): Promise<HTMLButtonElement> {
+  return waitFor(() => {
+    const el = screen.getByRole('button', { name: `Open in its own tab: ${name}` }) as HTMLButtonElement;
+    expect(el.disabled).toBe(false);
+    return el;
+  });
+}
+
+/** Clicks the pane head's own-tab button; the w it opened. */
 async function clickOwnTab(
   name: string,
   open: { mock: { calls: unknown[][] } },
   beforeClick: () => void = () => {},
 ): Promise<string> {
-  fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
-  const item = await waitFor(() => {
-    const el = screen.getByRole('menuitem', { name: 'Open in its own tab' });
-    expect(el.getAttribute('aria-disabled')).toBeNull();
-    return el;
-  });
+  const item = await ownTabButton(name);
   beforeClick();
   fireEvent.click(item);
   const url = String(open.mock.calls[0]?.[0] ?? '');
@@ -139,18 +143,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Open in its own tab, in the Workspace tab’s menu', () => {
+describe('Open in its own tab, a button of the Workspace pane’s head', () => {
   it('the owner’s terminal: writes the intent and opens the shell’s start page, in the click', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(TRM), true);
+    // Disabled until its label is computed, then its label only: an icon,
+    // named, with no line beside it.
+    const item = await ownTabButton('shell');
+    expect(item.textContent).toBe('');
+    expect(item.title).toBe('Open in its own tab');
+    expect(item.dataset.testid).toBe('pane-own-tab');
+    // One entry for one action: not in More as well.
     fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
-    const item = await waitFor(() => {
-      const el = screen.getByRole('menuitem', { name: /Open in its own tab/ });
-      expect(el.getAttribute('aria-disabled')).toBeNull();
-      return el;
-    });
-    // Its label only: no line under it.
-    expect(item.textContent).toBe('Open in its own tab');
+    const items = await waitFor(() => screen.getAllByRole('menuitem'));
+    expect(items.map((e) => e.textContent)).toEqual(['Rename…', 'Details']);
     fireEvent.click(item);
     expect(open).toHaveBeenCalledTimes(1);
     const url = open.mock.calls[0]?.[0] ?? '';
@@ -161,31 +167,31 @@ describe('Open in its own tab, in the Workspace tab’s menu', () => {
     expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1')).toBe(true);
   });
 
-  it('a guest’s app: the one item of the menu, its label only', async () => {
+  it('a guest’s app: the button, and no More (it held nothing else)', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(APP, true), true);
-    fireEvent.click(screen.getByRole('button', { name: 'More: grafana' }));
-    const items = await waitFor(() => {
-      const els = screen.getAllByRole('menuitem');
-      expect(els[0]?.getAttribute('aria-disabled')).toBeNull();
-      return els;
-    });
-    expect(items.map((e) => e.textContent)).toEqual(['Open in its own tab']);
-    fireEvent.click(items[0] as HTMLElement);
+    const item = await ownTabButton('grafana');
+    expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
+    fireEvent.click(item);
     expect(open.mock.calls[0]?.[0]).toMatch(
       /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=/,
     );
   });
 
-  it('[secure] with own tabs off: no item, for the owner or a guest, and nothing written', async () => {
+  it('[secure] with own tabs off: no button and no item, for the owner or a guest, and nothing written', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(TRM), false);
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: /own tab/ })).toBeNull();
+    expect(screen.queryByTestId('pane-own-tab')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
     await act(async () => {});
     expect(screen.queryByRole('menuitem', { name: /own tab/ })).toBeNull();
     cleanup();
     head(tab(APP, true), false);
     await act(async () => {});
+    expect(screen.queryByRole('button', { name: /own tab/ })).toBeNull();
+    expect(screen.queryByTestId('pane-own-tab')).toBeNull();
     expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
     expect(open).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
@@ -222,13 +228,17 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     expect(elsewhere).toHaveBeenCalledTimes(1);
   });
 
-  it('a pane open in its own tab: its menu says Use here in place of Open in its own tab, and nothing else is new', async () => {
+  it('a pane open in its own tab: the head’s button is Use here in place of Open in its own tab, and nothing else is new', async () => {
     const useHere = vi.fn();
     head({ ...tab(TRM), elsewhere: true }, true, () => {}, { useHere });
+    expect(screen.queryByRole('button', { name: /^Open in its own tab/ })).toBeNull();
+    const back = screen.getByRole('button', { name: 'Use here: shell' });
+    expect(back.dataset.testid).toBe('pane-own-tab');
+    expect(back.title).toBe('Use here');
     fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
     const items = await waitFor(() => screen.getAllByRole('menuitem'));
-    expect(items.map((e) => e.textContent)).toEqual(['Use here', 'Rename…', 'Details']);
-    fireEvent.click(items[0] as HTMLElement);
+    expect(items.map((e) => e.textContent)).toEqual(['Rename…', 'Details']);
+    fireEvent.click(back);
     expect(useHere).toHaveBeenCalledWith('tab_1');
     // No connection chip: there is no connection, and the state is not
     // worded as the action that caused it.

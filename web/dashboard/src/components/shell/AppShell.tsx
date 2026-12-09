@@ -20,23 +20,20 @@
  * every page (hidden off it), so its frames never reload.
  */
 
-import { ArrowLeftIcon } from '@phosphor-icons/react';
 import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { LemContext, useLem, type Lem } from '@/app-context';
-import { Eyebrow } from '@/components/brand';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { EnrollPage } from '@/components/EnrollPage';
 import { MachineList } from '@/components/MachineList';
 import { MachineNotices } from '@/components/MachineNotices';
 import { MachineView } from '@/components/MachineView';
+import { NotFoundPage } from '@/components/NotFound';
 import { OwnTabCopySync } from '@/components/own-tab/OwnTab';
 import { AppsPage } from '@/components/pages/AppsPage';
 import { HomePage } from '@/components/pages/HomePage';
 import { TabOpenPage } from '@/components/pages/TabOpenPage';
 import { TerminalsPage } from '@/components/pages/TerminalsPage';
 import { SettingsPage } from '@/components/pages/SettingsPage';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
 import { InvitationPage } from '@/components/sharing/Invitation';
 import { ShareResume, SharingSignals } from '@/components/sharing/OwnerSharing';
@@ -54,21 +51,7 @@ import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
 function NotFound() {
-  return (
-    <Card className="mx-auto max-w-md">
-      <CardHeader className="items-center p-8 pb-2 text-center">
-        <Eyebrow>404</Eyebrow>
-        <CardTitle className="text-xl">Nothing here</CardTitle>
-        <CardDescription>This address is not a page of Lem.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex justify-center p-8 pt-4">
-        <Button variant="outline" onClick={() => navigate('/')}>
-          <ArrowLeftIcon aria-hidden="true" />
-          Back to home
-        </Button>
-      </CardContent>
-    </Card>
-  );
+  return <NotFoundPage onBack={() => navigate('/')} />;
 }
 
 function Page({ route }: { route: Route }) {

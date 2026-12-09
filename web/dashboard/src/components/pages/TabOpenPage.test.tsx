@@ -182,7 +182,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
         throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
       },
     });
-    await screen.findByText('Nothing here');
+    await screen.findByRole('heading', { name: 'Page not found' });
     expect(marks()).toEqual([]);
     cleanup();
     resetTabOpen();
@@ -245,7 +245,7 @@ describe('/tab/<label>: the label', () => {
   it('[secure] a label that is not the user’s: Not found, and nothing else (no code, no navigation)', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab, resolveTab } = page({ resolve: null });
-    await screen.findByText('Nothing here');
+    await screen.findByRole('heading', { name: 'Page not found' });
     expect(resolveTab).toHaveBeenCalledWith(LABEL);
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
@@ -255,7 +255,7 @@ describe('/tab/<label>: the label', () => {
     for (const label of ['x', `a${CORE}`, `${LABEL}x`, `${LABEL.toUpperCase()}`, `${LABEL}/..`]) {
       arrive(`#i=${I}&b=${B}`, label);
       const { createTab, resolveTab } = page({ label });
-      await screen.findByText('Nothing here');
+      await screen.findByRole('heading', { name: 'Page not found' });
       expect(resolveTab).not.toHaveBeenCalled();
       expect(createTab).not.toHaveBeenCalled();
       cleanup();
@@ -267,7 +267,7 @@ describe('/tab/<label>: the label', () => {
   it('[secure] a control plane answer naming a resource whose label is another: Not found', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({ resolve: { machine_id: 'm_a', resource: ELSE } });
-    await screen.findByText('Nothing here');
+    await screen.findByRole('heading', { name: 'Page not found' });
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
@@ -275,7 +275,7 @@ describe('/tab/<label>: the label', () => {
   it('[secure] with own tabs off: the ordinary Not found, nothing asked', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab, resolveTab } = page({ ownTab: false });
-    await screen.findByText('Nothing here');
+    await screen.findByRole('heading', { name: 'Page not found' });
     await act(async () => {});
     expect(resolveTab).not.toHaveBeenCalled();
     expect(createTab).not.toHaveBeenCalled();
@@ -603,7 +603,7 @@ describe('/tab/<label>: the confirm page', () => {
         throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
       },
     });
-    await screen.findByText('Nothing here');
+    await screen.findByRole('heading', { name: 'Page not found' });
     expect(replace).not.toHaveBeenCalled();
   });
 });

@@ -84,7 +84,8 @@ export function MachinePage({ id }: { id: string }) {
   if (isNotFound(res.error))
     return (
       <NotFoundCard
-        text={`No machine ${id} on this control plane.`}
+        title="Machine not found"
+        what={{ kind: 'machine', id }}
         back={`${BASE}/machines`}
         backLabel="Back to machines"
       />

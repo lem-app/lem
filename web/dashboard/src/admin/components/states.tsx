@@ -17,19 +17,10 @@
 // frame renders at once with skeletons; an empty list says what would be
 // there; a failure says what failed and what to try.
 
-import { ArrowLeftIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
-import { Eyebrow } from '@/components/brand';
+import { NotFoundPage } from '@/components/NotFound';
 import { Button } from '@/components/ui/button';
-import {
-  Alert,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Skeleton,
-} from '@/components/ui/card';
+import { Alert, Skeleton } from '@/components/ui/card';
 import { AdminError, describeError } from '../api/client';
 import { navigate } from '../router';
 
@@ -87,21 +78,37 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof AdminError && error.kind === 'not_found';
 }
 
-/** "No user u_… on this control plane." with a way back. */
-export function NotFoundCard({ text, back, backLabel }: { text: string; back: string; backLabel: string }) {
+/** The control plane's ids (token.NewID): the prefix, then a ULID in
+ * upper-case Crockford base32. */
+const ID_RE: Record<'user' | 'machine', RegExp> = {
+  user: /^u_[0-7][0-9A-HJKMNP-TV-Z]{25}$/,
+  machine: /^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$/,
+};
+
+/** The not-found page, as the dashboard's (lem.gg's 404): its title, what
+ * was not found, and a way back. The id comes from the address, which
+ * anyone can write: it is named, in a sentence, only when it has the shape
+ * of one of the control plane's ids; anything else (long text, bidi
+ * controls, words) is not shown at all. */
+export function NotFoundCard({
+  title,
+  what,
+  back,
+  backLabel,
+}: {
+  title?: string;
+  what?: { kind: 'user' | 'machine'; id: string };
+  back: string;
+  backLabel: string;
+}) {
+  const named = what !== undefined && ID_RE[what.kind].test(what.id) ? what : undefined;
   return (
-    <Card className="mx-auto mt-8 max-w-md">
-      <CardHeader className="items-center p-8 pb-2 text-center">
-        <Eyebrow>404</Eyebrow>
-        <CardTitle className="text-xl">Not found</CardTitle>
-        <CardDescription className="break-all">{text}</CardDescription>
-      </CardHeader>
-      <CardContent className="flex justify-center p-8 pt-4">
-        <Button variant="outline" onClick={() => navigate(back)}>
-          <ArrowLeftIcon aria-hidden="true" />
-          {backLabel}
-        </Button>
-      </CardContent>
-    </Card>
+    <NotFoundPage title={title} backLabel={backLabel} onBack={() => navigate(back)} className="mt-8">
+      {named !== undefined && (
+        <span data-testid="not-found-id">
+          No {named.kind} <code className="font-mono text-[13px]">{named.id}</code> on this control plane.
+        </span>
+      )}
+    </NotFoundPage>
   );
 }
