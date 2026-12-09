@@ -25,7 +25,15 @@ import { ProblemError } from '@/api/client';
 import type { InventoryItem, MeResponse, TabCreateRequest, TabResolveResponse } from '@/api/types';
 import { TabRoute } from '@/components/shell/AppShell';
 import { ARM_MS } from '@/lib/arming';
-import { captureTabOpen, hasOpened, INTENT_PREFIX, resetTabOpen, tabNav, writeIntent } from '@/lib/own-tab';
+import {
+  captureTabOpen,
+  hasOpened,
+  INTENT_PREFIX,
+  MOVED_PREFIX,
+  resetTabOpen,
+  tabNav,
+  writeIntent,
+} from '@/lib/own-tab';
 import { SharingStore } from '@/lib/share-store';
 import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { HOSTILE, share } from '@/test-sharing';
@@ -153,6 +161,40 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
     expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
     expect(hasOpened(localStorage)).toBe(true);
+    // Its pane in the Workspace moves here: the mark the Workspace waits for.
+    expect(localStorage.getItem(`${MOVED_PREFIX}${w}`)).not.toBeNull();
+  });
+
+  it('no tab opened, no move: a refused mint, an unexpected land URL, or the confirm page leave no mark', async () => {
+    const marks = () => Object.keys(localStorage).filter((k) => k.startsWith(MOVED_PREFIX));
+    let w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    page({
+      createTab: async () => {
+        throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
+      },
+    });
+    await screen.findByText('Nothing here');
+    expect(marks()).toEqual([]);
+    cleanup();
+    resetTabOpen();
+    w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    page({ url: `https://evil.test/__lem/tab/land#i=${I}&c=${CODE}` });
+    await screen.findByText('Lem answered an unexpected address.');
+    expect(marks()).toEqual([]);
+    cleanup();
+    resetTabOpen();
+    // A stale intent: the confirm page, whose Open mints for the person
+    // who confirmed here, not for a Workspace click; no pane moves.
+    w = writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000);
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    page({});
+    await screen.findByTestId('own-tab-confirm');
+    await armed();
+    click(openButton());
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
+    expect(marks()).toEqual([]);
   });
 
   it('[secure] a stale, replayed, other label’s or other user’s intent skips nothing: the confirm page, and the intent is gone', async () => {

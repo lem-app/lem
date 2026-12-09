@@ -46,7 +46,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProblemError } from '@/api/client';
 import type { ShareItem, ShareRole, TabResolveResponse } from '@/api/types';
 import { useLem, type Lem } from '@/app-context';
-import { ownTabDetail } from '@/components/own-tab/OwnTab';
+import { ownTabCost } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
 import { GuestMarker } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
@@ -55,6 +55,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import {
   landUrlOk,
+  markMoved,
   markOpened,
   mayRestart,
   restartAnswered,
@@ -130,6 +131,8 @@ async function mint(lem: Lem, rec: TabOpenRecord, label: string, target: Target)
   if (!landUrlOk(url, label, lem.cfg, frag.i))
     return { s: 'failed', message: 'Lem answered an unexpected address.' };
   markOpened(pageStorage());
+  // The Workspace's own click: its pane moves here (watchMoved).
+  if (rec.intent === true && frag.w !== null) markMoved(pageStorage(), frag.w);
   tabNav.replace(url);
   return { s: 'opening' };
 }
@@ -368,7 +371,7 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
             Lem could not find this share. It may have ended.
           </CardDescription>
         )}
-        <CardDescription>{ownTabDetail(app ? 'app' : 'terminal')}</CardDescription>
+        {app && <CardDescription data-testid="own-tab-cost">{ownTabCost('app')}</CardDescription>}
         <CardDescription data-testid="own-tab-account">
           Signed in as <Text wrap value={user.name} className="font-medium text-foreground" />
           {user.email !== undefined && (

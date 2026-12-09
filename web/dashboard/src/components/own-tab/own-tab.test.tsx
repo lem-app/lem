@@ -18,9 +18,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MeResponse, ResourceRef } from '@/api/types';
 import { PaneHead } from '@/components/workspace/Panes';
-import { INTENT_PREFIX, tabNav, takeIntent } from '@/lib/own-tab';
+import { INTENT_PREFIX, MOVED_PREFIX, MOVED_WATCH_MS, tabNav, takeIntent } from '@/lib/own-tab';
 import type { IdleTab } from '@/runtime/workspace';
-import { list, machine, renderSignedIn } from '@/test-utils';
+import { fakeWorkspace, list, machine, renderSignedIn } from '@/test-utils';
 import { OwnTabCopySync, SafariLine } from './OwnTab';
 
 vi.mock('@lem/runtime/lem-label.js', () => ({
@@ -76,7 +76,7 @@ function tab(ref: ResourceRef, guest = false): IdleTab {
 const TRM: ResourceRef = { kind: 'terminal', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW' };
 const APP: ResourceRef = { kind: 'app', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW' };
 
-function head(t: IdleTab, ownTab: boolean) {
+function head(t: IdleTab, ownTab: boolean, close: (id: string) => void = () => {}) {
   return renderSignedIn(
     <PaneHead
       tab={t}
@@ -85,9 +85,36 @@ function head(t: IdleTab, ownTab: boolean) {
     />,
     {
       api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
-      lem: { cfg: CFG as never, session: SESSION(ownTab) },
+      lem: { cfg: CFG as never, session: SESSION(ownTab), workspace: { ...fakeWorkspace(), close } as never },
     },
   );
+}
+
+/** The open page in the window, as another page of this origin: its mark,
+ * and the storage event this page hears for it. */
+function openPageSaysMoved(w: string) {
+  const key = MOVED_PREFIX + w;
+  const newValue = String(Date.now());
+  localStorage.setItem(key, newValue);
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+}
+
+/** Opens the menu of the pane and clicks its own-tab item; the w it opened. */
+async function clickOwnTab(
+  name: string,
+  open: { mock: { calls: unknown[][] } },
+  beforeClick: () => void = () => {},
+): Promise<string> {
+  fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
+  const item = await waitFor(() => {
+    const el = screen.getByRole('menuitem', { name: 'Open in its own tab' });
+    expect(el.getAttribute('aria-disabled')).toBeNull();
+    return el;
+  });
+  beforeClick();
+  fireEvent.click(item);
+  const url = String(open.mock.calls[0]?.[0] ?? '');
+  return /#w=([A-Za-z0-9_-]{22})$/.exec(url)?.[1] ?? '';
 }
 
 beforeEach(() => {
@@ -108,7 +135,8 @@ describe('Open in its own tab, in the Workspace tab’s menu', () => {
       expect(el.getAttribute('aria-disabled')).toBeNull();
       return el;
     });
-    expect(item.textContent).toBe('Open in its own tabOpens without the Workspace.');
+    // Its label only: no line under it.
+    expect(item.textContent).toBe('Open in its own tab');
     fireEvent.click(item);
     expect(open).toHaveBeenCalledTimes(1);
     const url = open.mock.calls[0]?.[0] ?? '';
@@ -119,7 +147,7 @@ describe('Open in its own tab, in the Workspace tab’s menu', () => {
     expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1')).toBe(true);
   });
 
-  it('a guest’s app: the one item of the menu, saying the app is signed in to again', async () => {
+  it('a guest’s app: the one item of the menu, its label only', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(APP, true), true);
     fireEvent.click(screen.getByRole('button', { name: 'More: grafana' }));
@@ -128,9 +156,7 @@ describe('Open in its own tab, in the Workspace tab’s menu', () => {
       expect(els[0]?.getAttribute('aria-disabled')).toBeNull();
       return els;
     });
-    expect(items.map((e) => e.textContent)).toEqual([
-      'Open in its own tabOpens without the Workspace. You sign in to the app once more there.',
-    ]);
+    expect(items.map((e) => e.textContent)).toEqual(['Open in its own tab']);
     fireEvent.click(items[0] as HTMLElement);
     expect(open.mock.calls[0]?.[0]).toMatch(
       /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=/,
@@ -149,6 +175,59 @@ describe('Open in its own tab, in the Workspace tab’s menu', () => {
     expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
     expect(open).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
+  });
+});
+
+describe('Open in its own tab is a move', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('the pane closes once the open page says its tab was opened, and the mark goes', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    const close = vi.fn();
+    head(tab(APP, true), true, close);
+    const w = await clickOwnTab('grafana', open);
+    expect(w).not.toBe('');
+    // The window is open; its tab is not yet: the pane stays.
+    expect(close).not.toHaveBeenCalled();
+    // Another open's mark is not this one's.
+    openPageSaysMoved('AAAAAAAAAAAAAAAAAAAAAA');
+    expect(close).not.toHaveBeenCalled();
+    openPageSaysMoved(w);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith('tab_1');
+    expect(localStorage.getItem(MOVED_PREFIX + w)).toBeNull();
+    // Once only.
+    openPageSaysMoved(w);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('the pane stays when the tab was not opened: a blocked window, a refused open, or one never finished', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    const close = vi.fn();
+    head(tab(TRM), true, close);
+    const w = await clickOwnTab('shell', open, () => vi.useFakeTimers());
+    expect(open).toHaveBeenCalledTimes(1);
+    // Nothing comes: no page took the intent (blocked) or none minted
+    // (refused, cancelled). Past the wait, a late mark moves nothing.
+    vi.advanceTimersByTime(MOVED_WATCH_MS + 1);
+    openPageSaysMoved(w);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('where storage refuses the intent: no w, so no move; the pane stays', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    const close = vi.fn();
+    head(tab(TRM), true, close);
+    const w = await clickOwnTab('shell', open, () =>
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('QuotaExceededError');
+      }),
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(w).toBe('');
+    expect(close).not.toHaveBeenCalled();
   });
 });
 

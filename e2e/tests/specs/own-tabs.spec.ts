@@ -36,6 +36,7 @@ import {
   expectProbeSees,
   go,
   machineId,
+  open,
   originOf,
   plant,
   relayHandleOf,
@@ -48,6 +49,7 @@ import {
   typeIn,
   uniq,
   workspace,
+  workspaceDoc,
   type Res,
 } from '../lib/lem.ts';
 
@@ -211,7 +213,10 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const f = await termFrame(p, owner, r);
     const word = uniq('own');
     await typeIn(p, f, `echo ${word}-$((6*7))\r`, `${word}-42`);
-    // The same shell as the Workspace's: what the tab ran is in its pane.
+    // A move: its pane left the Workspace (OT-E12 has the rest). The same
+    // shell as the Workspace's: opened there again, what the tab ran is in it.
+    await expect(tab(owner, r)).toHaveCount(0, { timeout: 15_000 });
+    await open(owner, r);
     const mine = await resourceFrame(owner, r);
     await expect(mine.locator('.lem-test-rows')).toContainText(`${word}-42`, { timeout: 20_000 });
     // N3: while the cover of a bfcache restore's check is up, the page under
@@ -447,10 +452,13 @@ test.describe('own tabs on (cross-site lanes)', () => {
         .toBe(true);
       return last;
     };
-    const ownBefore = await steady(own);
+    await steady(own);
     const p = await ownTab(owner, r);
     await typeIn(p, await termFrame(p, owner, r), `echo relay-$((40+2))\r`, 'relay-42');
-    await expect.poll(() => relayHeld(own), { timeout: 20_000, message: "the owner's tab's allocation, on his own handle" }).toBeGreaterThan(ownBefore);
+    // Opening the tab is a move: the Workspace's connection to r went with
+    // its pane, so what the owner holds on c from here is the tab's.
+    await expect(tab(owner, r)).toHaveCount(0, { timeout: 15_000 });
+    expect(await steady(own), "the owner's tab's allocation, on his own handle").toBeGreaterThan(0);
     await openShared(grantee, r);
     const sharedBefore = await steady(hisShared);
     expect(sharedBefore, "precondition: the guest's Workspace connection is relayed on his shared handle").toBeGreaterThan(0);
@@ -458,8 +466,47 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const word = uniq('guest');
     await typeIn(p, await termFrame(p, owner, r), `echo ${word}\r`, word);
     await expect((await termFrame(g, grantee, r)).locator('.lem-test-rows'), "the owner's output in the guest's relayed tab").toContainText(word, { timeout: 20_000 });
-    await expect.poll(() => relayHeld(hisShared), { timeout: 20_000, message: "the guest's tab's allocation, on his shared handle" }).toBeGreaterThan(sharedBefore);
+    // His pane moved to the tab too: what he holds now is the tab's.
+    await expect(tab(grantee, r)).toHaveCount(0, { timeout: 15_000 });
+    expect(await steady(hisShared), "the guest's tab's allocation, on his shared handle").toBeGreaterThan(0);
     expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
+  });
+
+  test("OT-E12: Open in its own tab is a move: a blocked window leaves the pane; an opened tab takes it, and the tab's Workspaces link does not bring it back", async ({ people: { owner } }) => {
+    test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
+    const a = await machineId(owner, 'a');
+    const r = await createTerminal(owner, a, uniq('moved'));
+    // A blocked window, as a popup blocker answers: window.open gives null
+    // and no window opens. The pane stays, connected.
+    const item = await ownTabItem(owner, r);
+    await expect(item).toBeEnabled({ timeout: 15_000 });
+    await owner.evaluate(() => {
+      window.open = () => null;
+    });
+    const pages = owner.context().pages().length;
+    await item.click();
+    await sleep(3000);
+    expect(owner.context().pages().length, 'a window opened where it was blocked').toBe(pages);
+    await expect(tab(owner, r)).toHaveCount(1);
+    await expect(tab(owner, r)).toHaveAttribute('data-status', 'open');
+    // Opened: the tab is live, and the pane is gone from the Workspace and
+    // from the stored workspace.
+    await owner.reload();
+    const p = await ownTab(owner, r);
+    await expect(tab(owner, r)).toHaveCount(0, { timeout: 15_000 });
+    await expect
+      .poll(async () => (await workspaceDoc(owner)).state.tabs.some((t) => t.ref === r.id), { timeout: 15_000 })
+      .toBe(false);
+    // The tab's Workspaces link opens the Workspace, without the pane.
+    const back = p.context().waitForEvent('page');
+    await p.getByTestId('tab-workspace').click();
+    const w = await back;
+    await expect(w).toHaveURL(new RegExp(`^${D}/workspace`), { timeout: 30_000 });
+    await expect(workspace(w)).toBeAttached({ timeout: 30_000 });
+    await sleep(3000);
+    await expect(tab(w, r)).toHaveCount(0);
+    await w.close();
+    await p.close();
   });
 });
 

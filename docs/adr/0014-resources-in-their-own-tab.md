@@ -731,8 +731,14 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhost.app` is never
 - **Where.** "Open in its own tab" on a Workspace tab's menu, for the owner and for a guest (today a
   guest's tab gets none of the owner's items, Rename, Details or Share
   [V `web/dashboard/src/components/workspace/Panes.tsx:161-163`]: this one is added for both), and
-  on the resource's Details. Its description: "Opens without the Workspace. You sign in to the app
-  once more there."
+  on the resource's Details. The menu item is its label only (2026-12-08: the line under it only
+  restated the label). For an app, the confirm page, and the Details button's tooltip, say "You
+  sign in to the app once more there.", the one fact the label does not carry. From a pane (its
+  menu, Safari's line) the open is a **move**: once the tab is opened, the open page
+  (`/tab/<label>`, the dashboard's origin) writes `lem.tab.moved.v1.<w>` for the intent it took, and
+  the Workspace page that opened the window, hearing it as a storage event, closes that pane. A
+  blocked window, a refused mint or the confirm page writes nothing, and the pane stays. Nothing
+  crosses to the t host.
 - **Safari, once per app:** a line over the app's pane in the Workspace: "Safari forgets sign-ins
   inside the Workspace. Open *grafana* in its own tab to stay signed in." **Open in its own tab** ·
   **Dismiss**. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
