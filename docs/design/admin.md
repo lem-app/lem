@@ -241,7 +241,11 @@ are hidden; `Show text` reveals them in that row (one audited read per report, Â
 with every character the wire's display-text rule refuses (controls, bidirectional controls, line
 and paragraph separators, zero-width and other invisible characters, tags) shown as U+FFFD, so
 that a reporter's text cannot disguise itself on the page. The page says how to act: `lem-control admin disallow` the
-user, or `entitle <user> publications=0` to suspend publishing.
+user, or `entitle <user> publications=0` to suspend publishing. *Amended 2026-12-08:* publishing
+is withdrawn with ADR-0011; the `publications` key still exists in `entitle` but limits nothing, so
+the page's second suggestion (built, `Reports.tsx`) suspends nothing. An "anonymous visitor"
+reporter came with ADR-0011's report form, which is not planned; the column still shows one if a
+row has no reporter.
 
 ### 3.8 Relay `/admin/relay`
 

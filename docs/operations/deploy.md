@@ -389,12 +389,18 @@ unknown-handle reports at Warn.
 
 ### Limits and abuse reports (ADR-0011 §10.3, ADR-0010 §9)
 
-Every user has a plan (`free`, the only one). The relay allowance of the free plan is
-`LEM_TURN_ALLOWANCE`, as above; its other limits are for sharing (ADR-0010, behind `LEM_SHARING`)
-and publishing (not built yet). They come from the **`plans` block** of `control.json` (decided
-2026-12-04, ADR-0011 §10.3):
+ADR-0011 (publishing) was withdrawn on 2026-12-08; its sections on limits and reports cited here
+stay in force for sharing. Publishing will not be built.
 
-- **No `plans` block: sharing and publishing are not limited.** This is what an unset `LEM_PLANS`
+Every user has a plan (`free`, the only one). The relay allowance of the free plan is
+`LEM_TURN_ALLOWANCE`, as above; its other limits are for sharing (ADR-0010, behind `LEM_SHARING`).
+The block also holds publishing's keys (`publications`, `publication_creates_per_day`,
+`publication_days`, `visitors_per_publication`, `visitors_per_engine`, `visitor_relay`,
+`people_per_publication`, `warning_page`, `custom_hostnames`, `api_access`): they are still
+required and checked, and nothing enforces them. They come from the **`plans` block** of
+`control.json` (decided 2026-12-04, ADR-0011 §10.3):
+
+- **No `plans` block: sharing is not limited.** This is what an unset `LEM_PLANS`
   gives (below), as before this release: every count is `unlimited`, `publication_days` is 90
   (the engine's longest grant), the warning page is on and API access off. `lem-admin entitle`
   says "this deployment configures no plans". Relay is still metered by `LEM_TURN_ALLOWANCE` alone.
@@ -405,8 +411,8 @@ and publishing (not built yet). They come from the **`plans` block** of `control
   plan's limits, never unlimited. An unknown key, a missing key, a key written twice (in any case)
   or a bad value stops `lem-control` and every `lem-admin` command at start, with the reason.
 - **Without a `plans` block, `lem-control` logs a warning at every start** ("no plans block in the
-  configuration: sharing and publishing are not limited"), so a hosted `control.json` that lost its
-  block does not go unnoticed.
+  configuration: sharing and publishing are not limited"; publishing is withdrawn, so this means
+  sharing), so a hosted `control.json` that lost its block does not go unnoticed.
 - **Sharing needs explicit choices.** A deployment that turns sharing on (the bundle's
   `LEM_SHARING=on`, which renders `"sharing": {"enabled": true}`; `sharing.enabled` or
   `LEM_SHARING_ENABLED` by hand) must set `LEM_PLANS` to `free` or `unlimited` and `LEM_ABUSE_CONTACT`
@@ -477,7 +483,8 @@ database, so rolling that upgrade back is restoring the snapshot taken before it
 `entitlement.set`, with the user and what was set (`relay=20GB`, `relay.cleared`, `plan=free`);
 the note stays in `entitlement_overrides`.
 
-**Abuse reports** (from Lem users and, with publishing, from anyone) are kept in the database for a
+**Abuse reports** (from Lem users; publishing, which would have taken them from anyone, is
+withdrawn) are kept in the database for a
 year (ADR-0011 §12.4; the control plane deletes older ones every hour) and read with `lem-admin
 reports`:
 
@@ -490,8 +497,8 @@ sudo /opt/lem/deploy/bin/lem-admin reports --since 2026-12-01T00:00:00Z --limit 
 `--since` takes a number of days (`7d`) or an RFC 3339 time; `--limit` is 1 to 1000 (default 100).
 The list holds the newest `--limit` reports made since `--since`, printed oldest first, and its last
 line says when older ones were left out. Each report: id, time, category, reporter (`anonymous` for
-a visitor), the user or grant reported, and the reporter's text, printed with control and bidi
-characters removed. The categories are `phishing`, `malware`, `csam`, `copyright`, `spam` (an
+one not signed in), the user or grant reported, and the reporter's text, printed with control and
+bidi characters removed. The categories are `phishing`, `malware`, `csam`, `copyright`, `spam` (an
 unwanted invitation or share), `impersonation` (someone posing as another person or as Lem),
 `harassment` (abuse aimed at the reporter) and `other`.
 
@@ -525,8 +532,8 @@ While the hourly one is full, anonymous reports from the networks it does not ho
 hour**, and a signed-in reporter is held by their own limit. The control plane logs once a day when
 the table fills or the `csam` ceiling is reached.
 
-This release has no way to file a report yet (ADR-0011 §20: sharing and publishing bring the report
-buttons and form); the list is empty until then.
+This release has no way to file a report yet (ADR-0011 §20: sharing brings the report action;
+publishing's anonymous form is withdrawn with it); the list is empty until then.
 
 The control plane logs new reports as a warning, at most once an hour, with the count since the last
 line, and once a day if the daily cap is reached:

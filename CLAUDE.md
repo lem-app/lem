@@ -2,7 +2,7 @@
 
 **Purpose**: the rules for AI assistants and developers working in this repository. Kept short on purpose.
 
-**Last updated**: 2026-11-28
+**Last updated**: 2026-12-08
 
 ---
 
@@ -152,7 +152,6 @@ automatically. Moving a pin is its own reviewed change.
 
 ---
 
-and dont forget, YAGNI: no scheduler, plugin system, native QUIC or own IdP; a public edge only as
-[ADR-0011](./docs/adr/0011-publishing-apps.md) §2 bounds it.
+and dont forget, YAGNI: no scheduler, plugin system, public edge, native QUIC or own IdP.
 
 **End of Coding Standards** — Keep it short, keep it scanned.

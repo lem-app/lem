@@ -74,6 +74,8 @@ connection. The host must verify a key-bound permit itself.
    *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §2, [ADR-0011](0011-publishing-apps.md) §4.1):* after the alpha, authorisation is the owner's, or
    an active grant's on one resource: a share to a named Lem user, or a publication to visitors
    without a Lem account. Tenants stay personal.
+   *Withdrawn in part 2026-12-08 (ADR-0011 withdrawn):* there are no publications or visitors;
+   a non-owner's authorisation is an active share to a named Lem user (ADR-0010).
 2. **Enrollment:** RFC 8628-style codes with the device key bound at start.
    - A signed-in human approves.
    - The **engine then displays who approved and into which tenant, and requires local confirmation**
@@ -129,6 +131,8 @@ browsers are given.
 publications), the authority for every non-owner. A new party, the **visitor** browser on a
 publication's origin, holds a visitor session cookie for that one publication and, per
 connection, a visitor permit; never a Lem session, a private key or a provider token.
+*Withdrawn in part 2026-12-08 (ADR-0011 withdrawn):* the grant list holds shares only, and there is no
+visitor party.
 
 ## 4. Users, sessions, tenants
 
@@ -525,6 +529,8 @@ grant that admits a non-owner) and the action `terminal.view`, at the next free 
 `hpk` competes for the same number, and whichever lands second takes the next one. A third type,
 `lem-visit+jwt`, carries **visitors** to a publication: `act: "app.visit"`, `grt`, and no `sub`,
 `ten` or `sid`. ADR-0010 §6.2 tabulates the family.
+*Withdrawn in part 2026-12-08 (ADR-0011 withdrawn):* the guest permit stands; the visitor permit
+(`lem-visit+jwt`, `app.visit`) is not planned.
 
 **Transport:** `trn` is `auto` or `relay`. With `relay`, the host gathers and sends only relay
 candidates, whatever the unsigned request says.
@@ -611,6 +617,8 @@ code to the CP for audit.
    grant in the engine's own list for that user, resource and action. A visitor permit has no
    `ten`, so item 5's tenant binding does not apply to it, and the publication checks replace this
    item.
+   *Withdrawn in part 2026-12-08 (ADR-0011 withdrawn):* the visitor permit and publication checks
+   are not planned; the non-owner case is the guest permit's live grant only.
 
 ## 9. Connect and peer binding
 
@@ -875,6 +883,8 @@ database write no longer equals granting access, because grants live on the engi
 owner operation adds one. A new party, the **visitor** (a browser without a Lem session, on a
 publication's origin on `lemhosted.app`), is authenticated by the CP and bounded by the engine to
 published apps; the bootstrap Lem serves there joins "malicious bootstrap origin".
+*Withdrawn in part 2026-12-08 (ADR-0011 withdrawn):* publishing is not planned, so there is no
+visitor party and no bootstrap on `lemhosted.app`; sharing's part of the amendment stands.
 
 ## 13. Required tests
 

@@ -1,6 +1,28 @@
 # ADR-0011: Publishing apps at public and custom URLs
 
-- **Status:** Accepted 2026-12-04, with the owner's decisions in §17. **Design only; nothing is
+- **Status:** **Withdrawn 2026-12-08**, withdrawn by the owner before any of it was built; sharing
+  between Lem users ([ADR-0010](0010-sharing-between-users.md),
+  [ADR-0013](0013-sharing-apps.md)) and own tabs ([ADR-0014](0014-resources-in-their-own-tab.md))
+  cover the product's needs. Publishing is not planned. The text below is kept as the record of the
+  design and is not edited to match; where it says "will", "is" or "ships", read "was planned to".
+  Before that: accepted 2026-12-04, with the owner's decisions in §17, and postponed by ADR-0014
+  §2 item 11 (2026-12-07).
+  - **What stays in force:** only the shared groundwork already built for sharing and used by it
+    (§20, the status notes at its end): §10.1's sharing rows and its "Both" rows, the entitlements
+    lookup, `plans` block and `LEM_PLANS` ruling of §10.3, and the abuse-report intake: §12.2's
+    report categories, §12.3's abuse mailbox (`abuse_contact`), §12.4's one-year retention of
+    reports and §12.5's legal hold on a report. Code cites these sections and keeps doing so until
+    its comments move. The publication rows of §10.1 exist in code as entitlement keys that nothing
+    enforces; they are remnants, not a plan.
+  - **Undone with it:** PLAN.md's YAGNI line is "no public edge" again, and its decision 8 has one
+    door, shares (ADR-0010); `CLAUDE.md`'s closing line is restored. The amendments this ADR made to
+    ADR-0002, ADR-0003, ADR-0004, ADR-0006, ADR-0007 and ADR-0010 each carry a dated note saying
+    they are withdrawn and what holds. §20's build order loses its publishing steps (marked there).
+  - **`lemhosted.app`** (§7.1): registered 2026-12-04, unused and reserved; no decision yet on another
+    use. The Public Suffix List application for it (§7.2), the DMCA designation, the
+    acceptable-use policy and takedown process for a public edge, and the hour of counsel (§12.5,
+    §20 step 0) are no longer planned.
+- **Original status:** Accepted 2026-12-04, with the owner's decisions in §17. **Design only; nothing is
   built.** The phase plan is §14; the build order for this ADR and ADR-0010 together is §20.
 - **Date:** 2026-12-04 · **Deciders:** project owner, architect thread
 - **Depends on:** [`PLAN.md`](../reorientation/PLAN.md) (decision 8 and the YAGNI line, both
@@ -20,6 +42,8 @@ apps" (people without a Lem account: anyone with the link, named people who sign
 GitHub without a Lem account, or the public; this ADR). Frames of your own and shared apps live on
 **`lemhost.app`** once they move there (ADR-0010 §7.4); publications live on **`lemhosted.app`**,
 registered 2026-12-04 for publications only (§7.1). Both are owned; users never see `lemhost.app`.
+*(Withdrawn 2026-12-08: there are no publications; `lemhosted.app` is registered, unused and
+reserved, with no decision yet on another use.)*
 
 Evidence marks: **[V path]** read in this tree at `3485b20`; **[U n]** read in the upstream
 checkouts (`~/dev/lem-upstream`, MIT); **[S-x]**, **[T-x]**, **[P-x]**, **[L-x]** a public source in
@@ -76,6 +100,8 @@ reverses that line for publishing.** It is justified now because:
 
 `CLAUDE.md`'s closing YAGNI line and PLAN.md's were edited on acceptance (2026-12-04) to "no
 scheduler, plugin system, native QUIC or own IdP; a public edge only as ADR-0011 bounds it".
+*Withdrawn 2026-12-08 with this ADR:* both lines are back to "no public edge"; the reversal and its
+bounds above no longer hold.
 
 ## 3. What comparable products do
 
@@ -460,6 +486,9 @@ The connection counts come from the entitlement, carried in the publication's gr
 
 ### 7.1 A separate registrable domain, not `lem.gg`
 
+*Withdrawn 2026-12-08:* `lemhosted.app` is registered, unused and reserved, with no decision yet on
+another use; the rest of this section is the withdrawn design.
+
 Publications go on **`lemhosted.app`**, registered on 2026-12-04 for this purpose only, never under
 `lem.gg` and never under the frame domain of your own and shared apps (`*.u.lem.gg` today,
 **`lemhost.app`** from the move of ADR-0010 §7.4, ADR-0003 §8.2's second registrable domain).
@@ -508,6 +537,8 @@ work around rate limits, and had a record 762 pull requests in 2026 with 495 clo
 - **Apply in phase 0** (the `_psl` TXT record; a registration more than two years out, as the
   guidelines require [S-psl-guide]), and re-apply once there is real use. **An owner action, not
   done** (§20).
+  *No longer planned (2026-12-08, this ADR withdrawn):* nothing is published on `lemhosted.app`,
+  so it has nothing to list.
 - **Design so nothing depends on it.** What (c) already isolates without the PSL:
   - *App cookies.* The app's cookies live in the worker's jar (ADR-0003 §6.2, BitBang's design
     [U1]), not in the browser's cookie store, so a `Domain=lemhosted.app` cookie that one app's script sets
@@ -947,6 +978,11 @@ visitors. The privacy policy gains a "people who visit a published app" section 
 
 ### 12.5 Legal set-up (flags for counsel, not legal advice)
 
+*No longer planned (2026-12-08, this ADR withdrawn):* the DMCA designation, the notice-and-takedown
+and acceptable-use policies for a public edge, and the hour of counsel before phase 1 were for
+publishing. Sharing between Lem users has its own report and block (ADR-0010 §9). The report
+categories and the legal hold on a report (built, `hold-report`) stay in force.
+
 - **US DMCA §512:** register a designation in the Copyright Office's DMCA directory ($6, renewed every three
   years, or the safe harbour lapses), publish a notice-and-takedown and repeat-infringer policy
   [L-dmca].
@@ -1300,21 +1336,27 @@ coverage by Shield Standard (community answers only); memory footprints of Caddy
 
 ## 20. Combined build order (this ADR and ADR-0010)
 
+*Withdrawn in part 2026-12-08, with this ADR:* the publishing steps are struck through below and are
+not planned: step 0's PSL application and legal items, step 5, and publishing's halves of steps 6
+and 7. Steps 1-4 and sharing's halves of 6 and 7 stand as sharing's order (ADR-0010 §11; ADR-0013
+for step 4).
+
 Engine releases are signed by the owner only (ADR-0005 §5.4); the "Engine release" column says
 which steps need one. Steps on the same line of the "after" column can run in parallel.
 
 | Step | What ships | After | Engine release |
 |---|---|---|---|
-| 0 | **Owner actions, open:** the PSL application for `lemhosted.app` (§7.2); the DMCA designation, the acceptable-use policy and takedown process, and an hour of counsel (§12.5). Settled: both ADRs accepted, `lemhost.app` owned, `lemhosted.app` registered | — | No |
+| 0 | **Owner actions, open:** ~~the PSL application for `lemhosted.app` (§7.2); the DMCA designation, the acceptable-use policy and takedown process, and an hour of counsel (§12.5)~~ (no longer planned, 2026-12-08). Settled: both ADRs accepted, `lemhost.app` owned, `lemhosted.app` registered (now unused and reserved) | — | No |
 | 1 | **Shared groundwork, control plane:** `entitlements.For` with `users.plan` and `entitlement_overrides`, the relay allowance moved onto it (§10.3); the `reports` table and `lem-control admin reports` (ADR-0010 §9) | — | No |
 | 2 | **Sharing phase 1, ships first:** one terminal with one named Lem user, "Can view" or "Can type", with presence and revocation (ADR-0010 §11). Brings the **grant store** (engine list, `shares` table, `share.grant`, `policy.revoke{grants}`, reconciliation), the guest permit and sharing's `proto` version. Before any limit is enforced (added 2026-12-04, with step 1): a deployment-level default for self-hosters (a `plans` configuration, or "self-hosted means unlimited", §10.3), and report intake limits (per reporter, per source network, per subject, a daily cap, a check that a reported grant exists, the retention job of §12.4, `admin reports --since/--limit`) | 1 | **Yes** |
 | 3 | **Frame-domain move:** B-4, B-6 and B-8 in the cross-site profile on the lab instance (ADR-0006 §5.3), then `*.u.lem.gg` → `*.lemhost.app` (configuration, DNS, certificate; app storage resets once) | — (parallel with 1-2) | No |
 | 4 | **Sharing phase 1b:** "Can use" on apps | 2 and 3 | No |
-| 5 | **Publishing phase 1:** "Publish a link" on `lemhosted.app` (§14). Extends the grant store with `link`, `people`, `public` and the visitor permit; publishing's `proto` version | 2, and step 0's legal items done | **Yes** |
-| 6 | Publishing phase 2 (custom domains); sharing phase 2 (requests, reminders, input attribution, local CLI, an email channel if decided) | 5; 2 | No; **yes** for sharing phase 2 |
-| 7 | On demand only: publishing phase 3 (the opt-in edge, never free by default), sharing phase 3 (machine sharing, container shells), publishing phase 4 | 6 | No for publishing phase 3; **yes** for sharing phase 3 |
+| 5 | ~~**Publishing phase 1:** "Publish a link" on `lemhosted.app` (§14). Extends the grant store with `link`, `people`, `public` and the visitor permit; publishing's `proto` version~~ (withdrawn 2026-12-08) | ~~2, and step 0's legal items done~~ | ~~**Yes**~~ |
+| 6 | ~~Publishing phase 2 (custom domains);~~ sharing phase 2 (requests, reminders, input attribution, local CLI, an email channel if decided) | ~~5;~~ 2 | ~~No;~~ **yes** for sharing phase 2 |
+| 7 | On demand only: ~~publishing phase 3 (the opt-in edge, never free by default),~~ sharing phase 3 (machine sharing, container shells)~~, publishing phase 4~~ | 6 | ~~No for publishing phase 3;~~ **yes** for sharing phase 3 |
 
-Publishing phase 1 does not wait for step 3: publications are on their own site. App sharing does.
+~~Publishing phase 1 does not wait for step 3: publications are on their own site.~~ App sharing
+waits for step 3.
 
 **Status (2026-12-04):** step 1 is built (migration 13, `internal/cp/entitlements`,
 `lem-control admin entitle` and `admin reports`; `docs/operations/deploy.md`, "Limits and abuse

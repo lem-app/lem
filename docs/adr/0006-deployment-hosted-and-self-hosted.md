@@ -103,6 +103,7 @@ coturn needs UDP, a stable address and a relay port range; SQLite needs a local 
 | RDS | The code is SQLite-only (L22) |
 
 *Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §2, §16):* "PLAN rules out a public edge" no longer holds: PLAN now allows a public edge only as ADR-0011 bounds it, for publications on `lemhosted.app`. The rejection of a managed TLS edge in front of the CP stands on its other ground (a TLS terminator is CP-equivalent).
+*Withdrawn 2026-12-08 with ADR-0011:* PLAN rules out a public edge again, so the row above holds on both grounds.
 
 ### 3.3 coturn and the trust model
 
@@ -270,6 +271,7 @@ switch: the auto connection's host allocation, released when the dashboard close
 with the host on STUN for `auto` it is gone.
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.4, [ADR-0011](0011-publishing-apps.md) §10.2):* a grantee spends the grantee's own allowance, as above; visitors to a publication spend the publisher's separate visitor pool (Appendix C), never the publisher's own.
+*Withdrawn in part 2026-12-08 with ADR-0011:* the grantee rule stands; there are no visitors and no visitor pool.
 
 ### 3.7 Versions and patching
 
@@ -302,6 +304,7 @@ running. The instance reboots in a weekly window when `/var/run/reboot-required`
 ## 4. DNS and TLS
 
 *Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §7.3, §14):* a second zone, `lemhosted.app` (publications), gets its own wildcard certificate by DNS-01, CAA, the IAM policy extended to `_acme-challenge.lemhosted.app`, and its own nginx `server` block with its own rate limits; from ADR-0011's phase 2, nginx `stream` with `ssl_preread` and Caddy for custom domains. The frame domain `lemhost.app` (§5) gets the same treatment as `*.u.lem.gg` when frames move.
+*Withdrawn 2026-12-08 with ADR-0011:* none of this is planned for `lemhosted.app`, which is registered, unused and reserved, with no decision yet on another use: no certificate, records, IAM extension, `server` block, `stream` routing or Caddy. The last sentence, on `lemhost.app`, stands.
 
 ### 4.1 Records (zone `lem.gg`)
 
@@ -699,6 +702,7 @@ means restoring the pre-upgrade snapshot (L22).
 ### 9.3 Logs, audit, monitoring and alerting
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §9, [ADR-0011](0011-publishing-apps.md) §10.1, §12):* sharing and publishing add per-account limits (one table, ADR-0011 §10.1, read through `entitlements.For`), a `reports` table read with `lem-control admin reports`, `lem-control admin takedown|restore|publishing|suspend-publishing|entitle`, and logs on `lemhosted.app` with no path or query and truncated client addresses (ADR-0011 §12.4).
+*Withdrawn in part 2026-12-08 with ADR-0011:* what was built for sharing stands: the limits read through `entitlements.For`, the `reports` table, `lem-control admin reports`, `entitle` and `hold-report`. `admin takedown|restore|publishing|suspend-publishing` and logs on `lemhosted.app` were for publishing and are not planned.
 
 **Logs and audit.** `lem-control`'s JSON log, nginx's access log (no query strings) and coturn's log
 stay local, in `json-file` rotation for 14 days; stage 2 adds coturn's `log-file` (Appendix C). The
@@ -1611,6 +1615,7 @@ option (d), stage 1 now, is the default (§3.6, Q6); `turn.go:122`.
 ## Appendix C. Stage 2: the per-user monthly allowance (R-8)
 
 *Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §10.2-§10.3):* each user gets a second relay handle and pool for visitors to their publications (5 GB a month on the free plan), metered by the same meter; a grantee on a share relays on the grantee's own allowance (§3.6, unchanged). Every allowance is read through `entitlements.For(user)`.
+*Withdrawn in part 2026-12-08 with ADR-0011:* there is no visitor handle or pool; a user's own allowance is read through `entitlements.For(user)` (built), and a grantee relays on the grantee's own.
 
 Ready to build; it answers `adr-0006-3.md` M1-M3 and its notes. coturn 4.19.2 [W27]: usage deltas
 every 4,096 packets and at close, none skipped under `no-tcp-relay`

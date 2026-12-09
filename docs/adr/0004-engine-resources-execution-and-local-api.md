@@ -142,6 +142,7 @@ type Meta struct {
 There is no audience field in the ALPHA: every resource is owner-only by construction. Sharing adds an audience field later, additively (§6.4).
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §5.1, §13):* not an audience field. Grants (shares, and the publications of [ADR-0011](0011-publishing-apps.md)) live in one separate engine list keyed by resource ID, so there is one place to revoke, expire, reconcile and report; a resource's grants are deleted in the same write as the resource.
+*Withdrawn in part 2026-12-08 with ADR-0011:* the list holds shares only; there are no publications.
 
 ### 3.2 Terminal session (ALPHA)
 
@@ -226,6 +227,7 @@ The app row also stores `ListenerUID *uint32`, the UID pinned at creation (§4.2
 ### 3.4 Operation (ALPHA)
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.2):* a fifth kind, `share.grant`, owner-only, is the only operation that adds or widens access, for shares and publications alike; access is removed by `policy.revoke{grants}`, never by an operation.
+*Withdrawn in part 2026-12-08 with ADR-0011:* `share.grant` is for shares only; there are no publications.
 
 ```go
 type OpKind string
@@ -628,6 +630,7 @@ Two rules settle the remaining cases:
 A host binding served by a root-owned `docker-proxy` goes through the same pinned-listener-UID approval as any other UID. Rootless Podman's `rootlessport`/`pasta` runs as the user and passes without approval.
 
 *Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §6.4):* for a visitor connection the engine first strips any incoming `X-Forwarded-*` and `Lem-Visitor-*` headers, then sets `X-Forwarded-Proto: https`, `X-Forwarded-Host` and, for a "specific people" publication, `Lem-Visitor-Email` and `Lem-Visitor-Issuer`. They are trustworthy only because the upstream is loopback-only.
+*Withdrawn 2026-12-08 with ADR-0011:* there are no visitor connections, so the engine sets none of these headers; the strip of `Lem-*` on every app request that ADR-0013 §3 F4 added stands on its own.
 
 ### 4.3 LATER: workloads (sketch; adds nothing to §4.1 or §4.2)
 
@@ -974,6 +977,7 @@ Both run the same checks in order:
 In the ALPHA, `mode` must be `control`; `view` gives `unsupported`.
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.3, §7.2; [ADR-0011](0011-publishing-apps.md) §8.2):* `view` is supported for a grantee holding `terminal.view` or `terminal.attach`, with the three independent layers of ADR-0010 §7.2. Step 2 admits, besides the owner, a grantee whose `grt` names a live grant in the engine's list for that user, resource and action, and a visitor (`lem-visit+jwt`) for `app.visit`, which is `http` and `websocket` only, under a publication's grant. Every SYN re-checks the grant. `policy.revoke{grants}` changes local state only by removing grants, so the one-way rule below still holds for anything that adds access. The app state `published` (§5) means registered with the engine; it is not a publication.
+*Withdrawn in part 2026-12-08 with ADR-0011:* the visitor (`lem-visit+jwt`, `app.visit`) is not planned; step 2 admits the owner and a grantee with a live grant only.
 
 When `Lease.Done()` fires, or a resource is stopped or deleted, every affected stream is closed, and so are the attach processes behind them (§4.1.3). The pattern is the fork's `pollPeers` [V `serve_peer.go:157`], driven by events instead of a timer.
 
@@ -997,6 +1001,7 @@ Facts that bind that design, from review 1:
 - **A shared `control` attachment is owner authority on that machine.** The shell runs as the owner's UID and can reach the tmux and engine sockets.
 
 *Amended 2026-12-04:* decided by [ADR-0010](0010-sharing-between-users.md): engine-held grants added only by the owner operation `share.grant`, removed by `policy.revoke{grants}`; the CP can revoke, never grant. Publications ([ADR-0011](0011-publishing-apps.md)) are grants in the same list. Both facts above bind ADR-0010 §7.1-§7.2.
+*Withdrawn in part 2026-12-08 with ADR-0011:* there are no publications; the list holds shares only.
 
 ### 6.5 Stream limits (ALPHA; added at integration, made fair after it)
 
@@ -1049,6 +1054,7 @@ Slots and bytes are given back when the stream ends, however it ends; a resource
 only while one of its connections does.
 
 *Amended 2026-12-04 ([ADR-0011](0011-publishing-apps.md) §6.7):* visitor connections get a separate pool, which can never refuse the owner a stream, nor one publication another publication's share; its connection counts come from the entitlement carried in the publication's grant.
+*Withdrawn 2026-12-08 with ADR-0011:* there are no visitor connections and no visitor pool; the limits above hold as written, with ADR-0013's per-user pools for guests.
 
 ## 7. Error taxonomy (ALPHA)
 
@@ -1218,6 +1224,7 @@ The transport and its authentication are ADR-0002's (`WSS /v1/engine/control`).
 **Local journal.** `journal.log` (0600, kept 30 days, rotated at 10 MiB to `.1` and `.2`, so at most 30 MiB) records every operation with its args, its principal, admission decisions (resource, action, outcome, permit ID) and error detail. An admitted `app.open`, one per HTTP request, is journalled once per lease (permit and resource); every refusal is journalled. Terminal bytes never reach the journal or journald: the mirrors are nil (§4.1.3).
 
 *Amended 2026-12-04 ([ADR-0010](0010-sharing-between-users.md) §6.2, [ADR-0011](0011-publishing-apps.md) §8.3):* `policy.revoke` gains `grants`; `inventory.snapshot` gains `grants` (publications included) and, on terminals, `attached_by`; `share.grant` and the visitor permit arrive. Each comes in a new `proto` version (sharing's, then publishing's), never as a new `hello` capability, since `hello` is frozen at v1.
+*Withdrawn in part 2026-12-08 with ADR-0011:* sharing's version stands; the visitor permit and publishing's `proto` version are not planned.
 
 ## 10. Local API and `lem` CLI (P5; not in the ALPHA)
 
