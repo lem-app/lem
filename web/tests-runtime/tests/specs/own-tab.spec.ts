@@ -438,3 +438,47 @@ test('OT-09d: under the tab shell, Off is never lifted, even as the answer to th
   await p.keyboard.type('copy\r');
   await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} the tab shell lifted Off` }).toBe(2);
 });
+
+// ADR-0014 §13: Safari's line over an app's pane, on a phone. Chromium with
+// Safari's user agent (the line's detection is display only): the sentence
+// keeps a row of its own, the buttons wrap under it, nothing is cut and
+// nothing scrolls sideways, from 320 px up.
+test.describe("Safari's line on a phone", () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', 'the layout, measured once');
+  test.use({
+    viewport: { width: 390, height: 844 },
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  });
+
+  test('OT-S1: Safari\'s line holds at 320 and 390 px: its sentence whole on one row, the buttons beside or under it', async ({ page }) => {
+    await signIn(page);
+    await setGlobalHooks(['own-tab']);
+    await open(page, RES.a1);
+    const line = page.getByTestId('own-tab-safari');
+    await expect(line).toBeVisible();
+    await expect(line.locator('p')).toHaveText('Safari signs you out of apps in the Workspace.');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.waitForTimeout(200);
+      const m = await line.evaluate((el) => {
+        const p = el.querySelector('p') as HTMLElement;
+        const lh = parseFloat(getComputedStyle(p).lineHeight);
+        return {
+          line: el.getBoundingClientRect().height,
+          text: p.getBoundingClientRect().height,
+          lh,
+          clipped: p.scrollWidth > p.clientWidth || el.scrollWidth > el.clientWidth,
+          sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          size: getComputedStyle(p).fontSize,
+        };
+      });
+      console.log(`Safari's line at ${width} px: ${m.line} px tall, its sentence ${m.text} px (${m.text / m.lh} rows)`);
+      expect(m.text, `the sentence takes more than one row at ${width} px`).toBeLessThanOrEqual(m.lh * 1.5);
+      expect(m.line, `the line is taller than two rows of controls at ${width} px`).toBeLessThanOrEqual(72);
+      expect(m.clipped, `the line is cut at ${width} px`).toBe(false);
+      expect(m.sideways, `the page scrolls sideways at ${width} px`).toBe(false);
+      expect(m.size).toBe('12px');
+    }
+  });
+});

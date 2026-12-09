@@ -768,9 +768,9 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
   A blocked window, an intent storage refused, a stale intent (the confirm page), a refused mint, or
   an open from Details with no pane writes no mark, and nothing closes. Nothing crosses to the t
   host.
-- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari forgets sign-ins
-  inside the Workspace. Open *grafana* in its own tab to stay signed in." **Open in its own tab** ·
-  **Dismiss**. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
+- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari signs you out of
+  apps in the Workspace." **Open in its own tab** · an X named **Dismiss**; on a narrow pane the
+  buttons wrap under the sentence. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
   display only.
 - **Confirm page** (§4.2), **interstitial** (§6), **bar and panel** (§7), in the words given there.
 - **Sign-out page:** the line of §8.
