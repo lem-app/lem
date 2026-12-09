@@ -462,13 +462,16 @@ export class FocusGuard {
       // reads nothing typed after (R4-S2-1). Its own give's late answer no
       // longer excuses it: taking them again is struck (answered).
       if (this.answered?.el === f.el) this.answered = null;
-      this.reclaim(f.el, null);
       // The give the user made, still live, again (D's own, as LAND_MS's):
       // the keys go to the pane the user pressed, not the Workspace
-      // (review of 5164667a, V6-S3-1).
+      // (review of 5164667a, V6-S3-1). Then no re-takes of the Workspace
+      // (RETAKE_AT): on Chromium D's document names it while that give
+      // lands, and a re-take would undo the give (V7-S3-1).
       const g = given;
       const pane = g === null ? undefined : this.frames.find((x) => x.el === g.el && x.shown);
-      if (g !== null && pane !== undefined && this.now() - g.at < GIVE_MS) {
+      const again = g !== null && pane !== undefined && this.now() - g.at < GIVE_MS;
+      this.reclaim(f.el, null, false, !again);
+      if (again) {
         this.hooks.give(pane.id);
         this.schedule();
       }
@@ -548,8 +551,9 @@ export class FocusGuard {
    * nothing; never a button, which the next Enter typed for a terminal would
    * press, ADR §6.3 rule 3), else D's body: off the Workspace's page it is
    * not drawn, and WebKit leaves the keys in a frame whose element is
-   * blurred (measured, CI's WebKit lanes). */
-  private reclaim(el: HTMLIFrameElement, back: HTMLElement | null, any = false): void {
+   * blurred (measured, CI's WebKit lanes). retakes: RETAKE_AT's on the
+   * Workspace, unless D gives a frame the keys right after. */
+  private reclaim(el: HTMLIFrameElement, back: HTMLElement | null, any = false, retakes = true): void {
     this.reclaiming = true;
     try {
       const field =
@@ -561,7 +565,7 @@ export class FocusGuard {
       if (this.doc.activeElement === el) this.toBody();
       // Off and on again only on the Workspace: on a field it would cancel
       // an input method's composition.
-      if (home !== null) for (const ms of RETAKE_AT) this.later(() => this.retake(home), ms);
+      if (home !== null && retakes) for (const ms of RETAKE_AT) this.later(() => this.retake(home), ms);
     } finally {
       this.reclaiming = false;
     }

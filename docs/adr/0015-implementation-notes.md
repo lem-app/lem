@@ -151,7 +151,9 @@ terminal. On a phone with the chrome stepped aside for typing, the chrome came b
 `pointerdown`, the pressed button moved, and its click was lost (`guest-phone.spec`, Full screen,
 WebKit, every run once the spec waited for the layout to settle). The chrome now does not move
 during a press in the dashboard: it changes from the task after the release (`useStillWhilePressed`,
-`lib/viewport.ts`; unit-tested).
+`lib/viewport.ts`; unit-tested). A press the dashboard never sees end still ends: at a lost pointer
+capture, a `pointercancel`, the page hidden or left, the window's blur, a move with no button down,
+and in any case after `PRESS_MAX_MS` (3 s) (review of 43d6a444, V7-S3-2).
 
 ### 1.2 Reads
 
@@ -448,6 +450,8 @@ now refuses them itself (`term.js`, `KeyGate`):
   longer excuses it, so taking them again is struck. The give the user made is then made again to
   the pane they pressed, if it is still live (within `GIVE_MS`) and that pane shown, as for a late
   landing: the keys go where the user meant, not to the Workspace (review of 5164667a, V6-S3-1).
+  That take-back then makes no re-takes of the Workspace (`RETAKE_AT`): on Chromium `D`'s document
+  names the Workspace while the give lands, and a re-take would undo it (V7-S3-1).
   If the keys were seen elsewhere first, the frame found with them took them back: a push into a
   terminal, a grab by an app, struck as before.
 

@@ -1305,8 +1305,8 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "if (this.answered?.el === f.el) this.answered = null;\n      this.reclaim(f.el, null);\n",
-        "replace": "if (this.answered?.el === f.el) this.answered = null;\n"
+        "find": "      this.reclaim(f.el, null, false, !again);\n",
+        "replace": ""
       }
     ]
   },

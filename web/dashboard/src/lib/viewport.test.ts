@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   chromeAway,
   KEYBOARD_MIN,
+  PRESS_MAX_MS,
   keyboardState,
   keyboardUpNow,
   keyboardViewport,
@@ -275,6 +276,66 @@ describe('useStillWhilePressed', () => {
     expect(result.current).toBe(true);
     press('pointermove');
     act(() => vi.advanceTimersByTime(0));
+    expect(result.current).toBe(false);
+  });
+
+  // Review of 43d6a444, V7-S3-2: a press the dashboard never sees end
+  // keeps nothing still for long.
+  const held = () => {
+    vi.useFakeTimers();
+    const hook = renderHook(({ v }) => useStillWhilePressed(v), { initialProps: { v: true } });
+    press('pointerdown', 1);
+    hook.rerender({ v: false });
+    expect(hook.result.current).toBe(true);
+    return hook;
+  };
+
+  it('a press ends when its pointer capture is lost', () => {
+    const { result } = held();
+    press('lostpointercapture');
+    act(() => vi.advanceTimersByTime(0));
+    expect(result.current).toBe(false);
+  });
+
+  it("a press ends with the window's blur, not with an element's", () => {
+    const { result } = held();
+    const a = document.createElement('button');
+    const b = document.createElement('button');
+    document.body.append(a, b);
+    a.focus();
+    act(() => b.focus());
+    expect(result.current, "an element's blur ended the press").toBe(true);
+    act(() => {
+      window.dispatchEvent(new FocusEvent('blur'));
+    });
+    expect(result.current).toBe(false);
+    a.remove();
+    b.remove();
+  });
+
+  it('a press ends when the page is hidden or left', () => {
+    const { result, rerender } = held();
+    const vis = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(result.current).toBe(false);
+    vis.mockRestore();
+    rerender({ v: true });
+    press('pointerdown', 1);
+    rerender({ v: false });
+    expect(result.current).toBe(true);
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(result.current).toBe(false);
+  });
+
+  it('no press keeps the layout still past PRESS_MAX_MS', () => {
+    const { result } = held();
+    act(() => vi.advanceTimersByTime(PRESS_MAX_MS - 1));
+    expect(result.current).toBe(true);
+    act(() => vi.advanceTimersByTime(1));
     expect(result.current).toBe(false);
   });
 });
