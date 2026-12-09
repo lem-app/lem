@@ -25,6 +25,7 @@ import {
   takesText,
   useHeld,
   useKeyboardUp,
+  useStillWhilePressed,
 } from './viewport';
 
 describe('keyboardViewport', () => {
@@ -225,5 +226,55 @@ describe('useHeld', () => {
     expect(result.current).toBe(false);
     act(() => vi.advanceTimersByTime(200));
     expect(result.current).toBe(true);
+  });
+});
+
+describe('useStillWhilePressed', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+  const press = (type: string, buttons = 0) =>
+    act(() => {
+      window.dispatchEvent(new MouseEvent(type, { buttons }));
+    });
+
+  it('follows v, but not between a press and the task after its release', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(({ v }) => useStillWhilePressed(v), {
+      initialProps: { v: true },
+    });
+    expect(result.current).toBe(true);
+    // The press takes the focus from the terminal: the chrome would come
+    // back under the pointer, and the click land beside what was pressed.
+    press('pointerdown', 1);
+    rerender({ v: false });
+    expect(result.current).toBe(true);
+    press('pointerup');
+    expect(result.current).toBe(true);
+    act(() => vi.advanceTimersByTime(0));
+    expect(result.current).toBe(false);
+    // Nor the other way.
+    press('pointerdown', 1);
+    rerender({ v: true });
+    expect(result.current).toBe(false);
+    press('pointercancel');
+    act(() => vi.advanceTimersByTime(0));
+    expect(result.current).toBe(true);
+  });
+
+  it('a press released over a frame ends at the next move with no button down', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(({ v }) => useStillWhilePressed(v), {
+      initialProps: { v: true },
+    });
+    press('pointerdown', 1);
+    rerender({ v: false });
+    press('pointermove', 1);
+    act(() => vi.advanceTimersByTime(0));
+    expect(result.current).toBe(true);
+    press('pointermove');
+    act(() => vi.advanceTimersByTime(0));
+    expect(result.current).toBe(false);
   });
 });

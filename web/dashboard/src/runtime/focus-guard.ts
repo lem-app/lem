@@ -463,6 +463,15 @@ export class FocusGuard {
       // longer excuses it: taking them again is struck (answered).
       if (this.answered?.el === f.el) this.answered = null;
       this.reclaim(f.el, null);
+      // The give the user made, still live, again (D's own, as LAND_MS's):
+      // the keys go to the pane the user pressed, not the Workspace
+      // (review of 5164667a, V6-S3-1).
+      const g = given;
+      const pane = g === null ? undefined : this.frames.find((x) => x.el === g.el && x.shown);
+      if (g !== null && pane !== undefined && this.now() - g.at < GIVE_MS) {
+        this.hooks.give(pane.id);
+        this.schedule();
+      }
       return;
     }
     if (f.shown && this.wasGiven(f.el)) {

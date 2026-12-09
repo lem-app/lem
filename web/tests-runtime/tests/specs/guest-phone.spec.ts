@@ -66,12 +66,37 @@ const keyBar = (f: Frame) => f.getByRole('toolbar', { name: 'Terminal keys' });
 
 type Box = { x: number; y: number; width: number; height: number };
 
-/** Whether the element under the centre of b (page coordinates) is el or in it: nothing covers it, nothing cuts it there. */
-const hitAt = (el: Locator, b: Box) =>
-  el.evaluate((n, p) => {
-    const at = document.elementFromPoint(p.x, p.y);
+/** Whether the element under el's centre is el or in it: nothing covers it, nothing cuts it there. Its box is read
+ * in the same task as the hit, so a layout moving in between (WebKit's scroll to the focused grid) cannot put the
+ * point beside it. */
+const hitAt = (el: Locator) =>
+  el.evaluate((n) => {
+    const r = n.getBoundingClientRect();
+    const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     return at !== null && (at === n || n.contains(at));
-  }, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  });
+
+/**
+ * The layout settles after a resize before el is measured or pressed: el is
+ * still for 600 ms. On a phone the chrome steps aside 200 ms after the
+ * keyboard comes up (CHROME_AWAY_AFTER), and on WebKit the Workspace then
+ * scrolls to the terminal's grid when it has the keys (a guest's pane opens
+ * with them), 200 to 420 ms after the resize (measured on this branch; main's
+ * grid never had them on WebKit, and nothing scrolled). A box read, or a
+ * click aimed, before that lands beside el.
+ */
+async function settled(page: Page, el: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const seen: (Box | null)[] = [];
+      for (let i = 0; i < 4; i++) {
+        if (i > 0) await page.waitForTimeout(200);
+        seen.push(await el.boundingBox());
+      }
+      return seen.every((x) => x !== null && x.x === seen[0]?.x && x.y === seen[0]?.y);
+    }, { timeout: 15_000 })
+    .toBe(true);
+}
 
 /**
  * The guest's line (the pane head's, or full screen's bar): Lem's mark,
@@ -87,16 +112,7 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   const badge = line.getByTestId(/^(view-only|can-type)$/);
   await expect(line).toHaveAttribute('data-compact', 'true');
   await expect(marker, `${SECURE} ${what}: no mark of someone else's terminal`).toBeVisible();
-  // The layout settles first: on WebKit a resize scrolls the page to the
-  // terminal's grid when it has the keys (a guest's pane opens with them).
-  await expect
-    .poll(async () => {
-      const a = await marker.boundingBox();
-      await page.waitForTimeout(150);
-      const b = await marker.boundingBox();
-      return a !== null && b !== null && a.x === b.x && a.y === b.y;
-    })
-    .toBe(true);
+  await settled(page, marker);
   await expect(marker).toHaveText('Shared with you');
   await expect(owner, `${SECURE} ${what}: the owner's name is not shown`).toBeVisible();
   await expect(owner).toHaveText('Shared by Alice Martin');
@@ -114,7 +130,7 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   const inLine = (x: Box) => x.x >= l.x - 0.5 && x.x + x.width <= l.x + l.width + 0.5;
   for (const [name, el, box] of [['mark', marker, m], ['badge', badge, b]] as const) {
     expect(onScreen(box) && inLine(box), `${SECURE} ${what}: the ${name} runs off the screen or the line: ${JSON.stringify({ box, l, vp })}`).toBe(true);
-    expect(await hitAt(el, box), `${SECURE} ${what}: the ${name} is covered or cut at its centre`).toBe(true);
+    expect(await hitAt(el), `${SECURE} ${what}: the ${name} is covered or cut at its centre`).toBe(true);
     expect(box.y + box.height <= s.y + 0.5, `${SECURE} ${what}: the ${name} is not above the frame: ${JSON.stringify({ box, s })}`).toBe(true);
   }
   expect(onScreen(o) && inLine(o) && o.width >= 40, `${SECURE} ${what}: the owner's name runs off the screen or is cut to nothing: ${JSON.stringify({ o, vp })}`).toBe(true);
@@ -130,7 +146,12 @@ async function fullScreen(page: Page): Promise<Locator> {
     Element.prototype.requestFullscreen = () => Promise.reject(new Error('no fullscreen on this phone'));
   });
   const ws = workspace(page);
-  await ws.getByRole('button', { name: `Full screen: ${T.label}` }).click();
+  const button = ws.getByRole('button', { name: `Full screen: ${T.label}` });
+  // Pressed with the chrome away, it stays away until the press ends (the
+  // press takes the focus from the terminal: lib/viewport.ts,
+  // useStillWhilePressed), so the click lands on the button.
+  await settled(page, button);
+  await button.click();
   await expect(ws).toHaveAttribute('data-full', 'page');
   const bar = ws.getByTestId('guest-bar');
   await expect(bar).toBeVisible();
@@ -146,7 +167,7 @@ async function exitReachable(page: Page, bar: Locator, what: string): Promise<vo
   if (vp === null || e === null) throw new Error('no box');
   expect(e.x >= 0 && e.y >= 0 && e.x + e.width <= vp.width + 0.5 && e.y + e.height <= vp.height + 0.5,
     `${what}: Exit full screen runs off the screen: ${JSON.stringify({ e, vp })}`).toBe(true);
-  expect(await hitAt(exit, e), `${what}: Exit full screen is covered or cut at its centre`).toBe(true);
+  expect(await hitAt(exit), `${what}: Exit full screen is covered or cut at its centre`).toBe(true);
 }
 
 test.describe('a guest on a phone', () => {

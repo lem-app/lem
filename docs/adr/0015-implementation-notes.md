@@ -145,6 +145,14 @@ keys, touch (a tap on a cover gives the keys), the mobile key bar, IME
 composition in a terminal (Chromium, through CDP), full screen, the copy question and its Allow. Today's split has no drag-resize handle (ADR §5's comes with the tiling), so there is none to
 break.
 
+The Workspace's section takes the keys when no frame is to have them (`tabIndex` -1), so a press on
+anything in it that takes no focus itself (a button, on WebKit) now moves the keys there from the
+terminal. On a phone with the chrome stepped aside for typing, the chrome came back at that press's
+`pointerdown`, the pressed button moved, and its click was lost (`guest-phone.spec`, Full screen,
+WebKit, every run once the spec waited for the layout to settle). The chrome now does not move
+during a press in the dashboard: it changes from the task after the release (`useStillWhilePressed`,
+`lib/viewport.ts`; unit-tested).
+
 ### 1.2 Reads
 
 `D` reads `document.activeElement` every 20 ms (`POLL_MS`) while its window is focused and a frame
@@ -437,8 +445,11 @@ now refuses them itself (`term.js`, `KeyGate`):
   48c7f94b, V5-S3-2). As `D` sees it, the give did not land in time (a loaded phone, a busy main
   thread), and the frame did nothing `D` can tell from that, so an innocent app collects no strikes
   on a slow device. The frame now has no keys to hand on to H, and its own give's late answer no
-  longer excuses it, so taking them again is struck. If the keys were seen elsewhere first, the
-  frame found with them took them back: a push into a terminal, a grab by an app, struck as before.
+  longer excuses it, so taking them again is struck. The give the user made is then made again to
+  the pane they pressed, if it is still live (within `GIVE_MS`) and that pane shown, as for a late
+  landing: the keys go where the user meant, not to the Workspace (review of 5164667a, V6-S3-1).
+  If the keys were seen elsewhere first, the frame found with them took them back: a push into a
+  terminal, a grab by an app, struck as before.
 
   What this leaves an app: it reads what is typed for up to `LEAVE_MS` (250 ms) after each press of
   another pane's cover made while it holds the keys by the user's give, and nothing after it. The

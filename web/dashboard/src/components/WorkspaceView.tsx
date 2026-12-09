@@ -67,6 +67,7 @@ import {
   useKeyboardUp,
   useKeyboardViewport,
   useNarrow,
+  useStillWhilePressed,
 } from '@/lib/viewport';
 import { WorkspaceFull, narrowTab, type Layout, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
@@ -211,7 +212,8 @@ function EmptyWorkspace() {
  * chrome over the workspace steps aside so the terminal keeps its rows
  * (lib/viewport.ts, chromeAway). It goes once the frame has had time to
  * see the keyboard (CHROME_AWAY_AFTER: its key bar shows), and comes back
- * at once with the keyboard's going or the focus's leaving the terminal.
+ * at once with the keyboard's going or the focus's leaving the terminal,
+ * but never during a press (useStillWhilePressed).
  * onWorkspace: the workspace is the page; full: a tab is full screen.
  */
 export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
@@ -224,7 +226,9 @@ export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
       (t) => t.ref.kind === 'terminal' && t.host !== null && t.host.el === focused,
     ),
   );
-  return useHeld(chromeAway({ onWorkspace, full, compact, keyboard, terminal }), CHROME_AWAY_AFTER);
+  return useStillWhilePressed(
+    useHeld(chromeAway({ onWorkspace, full, compact, keyboard, terminal }), CHROME_AWAY_AFTER),
+  );
 }
 
 export function WorkspaceView({

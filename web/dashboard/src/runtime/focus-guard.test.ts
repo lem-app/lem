@@ -50,6 +50,8 @@ interface World {
   strikes: Strike[];
   /** The frames D armed again (hooks.rearm). */
   rearms: string[];
+  /** D's own gives the guard asked for (hooks.give). */
+  gives: string[];
   /** How many times the user was seen going to a field of D's (hooks.userField). */
   fields: () => number;
   frames: GuardFrame[];
@@ -88,13 +90,14 @@ function setup(lateLanding = false): World {
   onScreen(field);
   const strikes: Strike[] = [];
   const rearms: string[] = [];
+  const gives: string[] = [];
   let fields = 0;
   const guard = new FocusGuard(
     document,
     {
       onStrike: (s) => strikes.push(s),
       home: () => home,
-      give: () => {},
+      give: (id) => gives.push(id),
       rearm: (id) => rearms.push(id),
       userField: () => fields++,
     },
@@ -120,6 +123,7 @@ function setup(lateLanding = false): World {
     home,
     strikes,
     rearms,
+    gives,
     fields: () => fields,
     frames,
     stop,
@@ -720,6 +724,9 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
     expect(document.activeElement).toBe(w.home);
     expect(w.strikes, 'an app that never let go was struck').toEqual([]);
+    // The user's give, still live, made again: the keys go to the pane
+    // pressed, not the Workspace (review of 5164667a, V6-S3-1).
+    expect(w.gives).toEqual(['app', 'term']);
     w.term.focus();
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBe('term');
