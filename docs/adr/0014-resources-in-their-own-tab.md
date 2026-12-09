@@ -244,7 +244,8 @@ first-party storage), unless a new design is reviewed (§20 D2).
 
 1. **Start.** Any load of a `t` host without a live tab session (§5.2) starts an open:
    - the Workspace's "Open in its own tab" first writes an **intent** in `D`'s `localStorage`
-     (`lem.tab.intent.v1.<w>`: the label and the time; `w` 16 random bytes; single use; 60 s), then
+     (`lem.tab.intent.v1.<w>`: the label, the user and the time, and `move` when it moves a pane,
+     §13; `w` 16 random bytes; single use; 60 s), then
      calls `window.open('https://t<core>…/__lem/tab/start#w=<w>', '_blank', 'noopener')` in the
      click;
    - a bookmark, a typed address, history or a link loads the shell at whatever path, which keeps
@@ -541,8 +542,9 @@ his phone) keep working with one armed click, and no URL reaches the app without
   indicator (§7.3); the connection's state and **Reconnect**; **Workspace**, a link that opens
   `app.lem.gg/workspace` in a new tab. On a narrow screen the names shorten first; the whose mark
   and the account do not.
-- *2026-12-08: ADR-0015 §9 changes this link to **Workspaces**, opening the workspace that holds
-  the resource's pane.*
+- *2026-12-08: ADR-0015 §9 changes this link to **Workspaces**, opening the Workspace. A tab opened
+  from a pane moved that pane out (§13), so the Workspace it opens no longer holds it; the
+  resource opens there again from its machine page, or from **Shared with you** for a guest.*
 - Names come from the CP (`/__lem/tab/me`) and are set as text, never markup, never from a frame;
   the document title is "*grafana* · *nas*". This replaces the chrome `D` draws around a frame today
   (ADR-0003 §5).
@@ -737,8 +739,22 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhost.app` is never
 - **Where.** "Open in its own tab" on a Workspace tab's menu, for the owner and for a guest (today a
   guest's tab gets none of the owner's items, Rename, Details or Share
   [V `web/dashboard/src/components/workspace/Panes.tsx:161-163`]: this one is added for both), and
-  on the resource's Details. Its description: "Opens without the Workspace. You sign in to the app
-  once more there."
+  on the resource's Details. The menu item is its label only (2026-12-08: the line under it only
+  restated the label). For an app, the confirm page, and the Details button's tooltip, say "You
+  sign in to the app once more there.", the one fact the label does not carry.
+- **A move.** From a pane (its menu, Safari's line), and from Details while the resource has a pane
+  in that Workspace page, the open is a move. The intent says so (`move`). When the control plane
+  mints the tab's code for it, the open page (`/tab/<label>`, the dashboard's origin) writes
+  `lem.tab.moved.v1.<w>`. The Workspace page that opened the window hears that as a storage event
+  of its `localStorage` and closes the pane, or the resource's panes from Details. It listens for
+  15 s; a later mark moves nothing and is pruned. The pane goes **when the code is minted**: before
+  the shell exchanges it and before the tab connects. If the tab fails after that, it shows its
+  failure, with **Open again** where the failure allows it and **Workspaces**. The way back to a
+  pane is one click: the machine page (the owner) or **Shared with you** (a guest). A terminal's
+  session and output are intact; an app frame's unsaved state went with the pane, as with its X.
+  A blocked window, an intent storage refused, a stale intent (the confirm page), a refused mint, or
+  an open from Details with no pane writes no mark, and nothing closes. Nothing crosses to the t
+  host.
 - **Safari, once per app:** a line over the app's pane in the Workspace: "Safari forgets sign-ins
   inside the Workspace. Open *grafana* in its own tab to stay signed in." **Open in its own tab** ·
   **Dismiss**. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
@@ -773,6 +789,7 @@ the dashboard.
 | A hostile app on another `lemhost.app` label | Toss cookies at `t` hosts (`Domain=lemhost.app`, nameless, `__Host-` bypasses) | No cookie is a Lem credential on label hosts; nginx strips `Cookie`; the key and secrets are in `t<core>`'s IndexedDB (§4.3) | — |
 | Another site | Mint a tab, choose its target | No `GET` mints; exact `Origin`, `Sec-Fetch-Site`, `Lem-User` on `POST /v1/tabs`; URL built by the CP (§4) | Lem's confirm page shown unprompted |
 | Another site | Ride the intent | `w` known only to `D` and the window it opened (§4.3) | — |
+| Another site, or another page | Close a Workspace pane (the move's mark, §13) | Only `D` writes `D`'s `localStorage`; the mark is written only after a mint for this page's own fresh moving intent, under its `w`, and heard only by the page watching that `w` in `localStorage`, for 15 s (§13) | Riding the intent (above) would also close the pane: a nuisance; a terminal's session survives, an app frame's unsaved state goes, as with the pane's X |
 | Another site, mail or chat link | An app path with the user's cookies | Every non-`/` URL is removed and shown on the armed interstitial; `POST` refused (§6) | `/` loads unprompted; the user clicks **Open this page** on a hostile link, reading its path |
 | Another site | Double-click a Lem button | ADR-0003 §7's arming on the confirm, interstitial and Stop sharing buttons (§6) | — |
 | Network, logs, `Referer`, history sync, a screen share | The code, `b`, `i` | Fragment, removed before any request; `no-referrer`; a code is bound to `o` and a key, and a code that lands where no open started is burnt at once (§4.2 step 7) | A site that forged `#b=` with its own `o` and key, got the victim's armed **Open** on a confirm page for the victim's own resource, and reads the victim's address between landing and the burn (≤ 60 s if the page never runs) holds a code for that resource. Its exchange re-keys the victim's tab session to the attacker's key: the victim's tabs get `rekeyed`, lose their connections and re-open (nothing cleared), and the attacker holds that tab session until the victim's next open or the parent's end |

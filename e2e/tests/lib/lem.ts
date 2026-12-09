@@ -117,16 +117,32 @@ export async function relayHandle(page: Page): Promise<string> {
  * its `closed (2nd stage)` (ADR-0006 §3.6). Other identities of the lane
  * (the sign-in specs) are not counted. */
 export function relayHeld(handle: string): number {
+  return relaySessions(handle).held.size;
+}
+
+/** coturn's sessions for the handle: every one allocated so far (seen),
+ * and those not closed yet (held). */
+export function relaySessions(handle: string): { seen: Set<string>; held: Set<string> } {
+  const seen = new Set<string>();
   const held = new Set<string>();
   const mine = `:${handle}>`;
   for (const l of log('coturn.log').split('\n')) {
     if (!l.includes(mine)) continue;
     const s = /\(session (\d+)\)$/.exec(l)?.[1];
     if (s === undefined) continue;
-    if (l.includes(' allocation new, ')) held.add(s);
-    else if (l.includes(' closed (2nd stage), ')) held.delete(s);
+    if (l.includes(' allocation new, ')) {
+      seen.add(s);
+      held.add(s);
+    } else if (l.includes(' closed (2nd stage), ')) held.delete(s);
   }
-  return held.size;
+  return { seen, held };
+}
+
+/** The handle's allocations held now that were not yet made when
+ * `before` (relaySessions(handle).seen) was taken: a new connection's
+ * own, told apart from one that is still closing. */
+export function relayHeldSince(handle: string, before: Set<string>): number {
+  return [...relaySessions(handle).held].filter((s) => !before.has(s)).length;
 }
 
 /** Waits until the signed-in user holds no relay allocation, so that a

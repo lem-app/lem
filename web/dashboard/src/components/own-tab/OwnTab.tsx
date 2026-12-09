@@ -17,15 +17,17 @@
  * "Open in its own tab" in the dashboard's chrome (ADR-0014 §13): the
  * Workspace tab's menu (the owner's and a guest's), the resource's Details,
  * and Safari's line over an app's pane. Each writes the intent and opens
- * the shell's start page in the click (lib/own-tab.ts). Only where the
- * control plane offers own tabs (me.response own_tab); nowhere else.
+ * the shell's start page in the click (lib/own-tab.ts). Where the resource
+ * has a pane, the open is a move: the pane closes once the tab's code is
+ * minted (watchMoved). Only where the control plane offers own tabs
+ * (me.response own_tab); nowhere else.
  *
  * Also here: lowering program copy for a machine tells its open tabs
  * (POST /v1/tabs/copy, ADR-0014 §9), and the Yours mark.
  */
 
 import { ArrowSquareOutIcon, XIcon } from '@phosphor-icons/react';
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import type { ResourceRef } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -35,11 +37,11 @@ import { pageStorage } from '@/runtime/persist';
 
 export const OWN_TAB = 'Open in its own tab';
 
-/** What the menu item says under its name (ADR-0014 §13; §20 D11). */
-export function ownTabDetail(kind: ResourceRef['kind']): string {
-  return kind === 'app'
-    ? 'Opens without the Workspace. You sign in to the app once more there.'
-    : 'Opens without the Workspace.';
+/** What opening an app in its own tab costs, where it can still be
+ * declined (the confirm page, Details): null for a terminal. The menu item
+ * is its label only. */
+export function ownTabCost(kind: ResourceRef['kind']): string | null {
+  return kind === 'app' ? 'You sign in to the app once more there.' : null;
 }
 
 /** Computed t labels, so a click can open its window at once. Keyed by
@@ -73,29 +75,37 @@ export function useTabLabel(machineId: string, resourceId: string): string | nul
 }
 
 /** Opens the resource in its own tab now, in the click; false until its
- * label is known, or where own tabs are off. */
-export function useOpenOwnTab(machineId: string, resourceId: string): (() => void) | null {
+ * label is known, or where own tabs are off. From a pane, moved closes
+ * it once the tab is opened (a move), and never when it is not. */
+export function useOpenOwnTab(
+  machineId: string,
+  resourceId: string,
+  moved?: () => void,
+): (() => void) | null {
   const { cfg, session } = useLem();
   const label = useTabLabel(machineId, resourceId);
   if (label === null) return null;
-  return () => openOwnTab(pageStorage(), label, session.user.id, cfg);
+  return () => openOwnTab(pageStorage(), label, session.user.id, cfg, Date.now(), moved);
 }
 
-/** The Workspace tab menu's item, or null where own tabs are off. */
-export function useOwnTabItem(machineId: string, ref: ResourceRef): MenuItem | null {
+/** The Workspace tab menu's item, or null where own tabs are off: moved
+ * closes the pane once its tab is opened. */
+export function useOwnTabItem(machineId: string, ref: ResourceRef, moved?: () => void): MenuItem | null {
   const { session } = useLem();
-  const open = useOpenOwnTab(machineId, ref.id);
+  const open = useOpenOwnTab(machineId, ref.id, moved);
   if (session.own_tab !== true) return null;
   return {
     label: OWN_TAB,
     icon: <ArrowSquareOutIcon aria-hidden="true" />,
-    description: ownTabDetail(ref.kind),
     disabled: open === null,
     onSelect: () => open?.(),
   };
 }
 
-/** The resource's Details: the same, as a button. */
+/** The resource's Details: the same, as a button. A move, as the pane
+ * menu's, while the resource has a pane in this page's Workspace (its
+ * panes close once the tab's code is minted); with none there is nothing
+ * to move, and no mark is asked for. */
 export function OwnTabButton({
   machineId,
   resource,
@@ -105,14 +115,17 @@ export function OwnTabButton({
   resource: ResourceRef;
   onOpened?: () => void;
 }) {
-  const { session } = useLem();
-  const open = useOpenOwnTab(machineId, resource.id);
+  const { session, workspace } = useLem();
+  const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
+  const panes = tabs.filter((t) => t.machineId === machineId && t.ref.id === resource.id).map((t) => t.id);
+  const moved = panes.length === 0 ? undefined : () => panes.forEach((id) => workspace.close(id));
+  const open = useOpenOwnTab(machineId, resource.id, moved);
   if (session.own_tab !== true) return null;
   return (
     <Button
       variant="outline"
       disabled={open === null}
-      title={ownTabDetail(resource.kind)}
+      title={ownTabCost(resource.kind) ?? undefined}
       onClick={() => {
         open?.();
         onOpened?.();
@@ -134,15 +147,18 @@ export function SafariLine({
   resource,
   label,
   browser,
+  moved,
 }: {
   machineId: string;
   resource: ResourceRef;
   /** The app's name, as the tab has it. */
   label: string;
   browser?: string;
+  /** Closes the pane once the tab is opened (the menu item's move). */
+  moved?: () => void;
 }) {
   const { session } = useLem();
-  const open = useOpenOwnTab(machineId, resource.id);
+  const open = useOpenOwnTab(machineId, resource.id, moved);
   const [dismissed, setDismissed] = useState(() =>
     hintDismissed(pageStorage(), session.user.id, resource.id),
   );

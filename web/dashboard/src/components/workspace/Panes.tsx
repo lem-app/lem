@@ -159,8 +159,11 @@ export function PaneHead({
   const tooOld = newerEngineNeeded(app ? 'appSharing' : 'sharing', engine) !== null;
   // Apps only where the deployment shares them (me.app_sharing).
   const shareable = app ? appsOn : sharing && tab.ref.kind === 'terminal';
-  // In its own tab, for the owner and a guest alike (ADR-0014 §13).
-  const ownTab = useOwnTabItem(tab.machineId, tab.ref);
+  // In its own tab, for the owner and a guest alike (ADR-0014 §13): a move,
+  // so this pane closes once the tab is opened, and stays when it is not.
+  const { workspace } = useLem();
+  const moved = () => workspace.close(tab.id);
+  const ownTab = useOwnTabItem(tab.machineId, tab.ref, moved);
   const more: MenuItem[] = guest
     ? ownTab === null
       ? []
@@ -259,7 +262,7 @@ export function PaneHead({
         </span>
       </div>
       {sharing && <SharedLine tab={tab} shown={shown} />}
-      <SafariLine machineId={tab.machineId} resource={tab.ref} label={label} />
+      <SafariLine machineId={tab.machineId} resource={tab.ref} label={label} moved={moved} />
     </>
   );
 }

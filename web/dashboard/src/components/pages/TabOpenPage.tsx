@@ -46,7 +46,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProblemError } from '@/api/client';
 import type { ShareItem, ShareRole, TabResolveResponse } from '@/api/types';
 import { useLem, type Lem } from '@/app-context';
-import { ownTabDetail } from '@/components/own-tab/OwnTab';
+import { ownTabCost } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
 import { GuestMarker } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
@@ -55,6 +55,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import {
   landUrlOk,
+  markMoved,
   markOpened,
   mayRestart,
   restartAnswered,
@@ -64,7 +65,7 @@ import {
   tabLabelFor,
   tabNav,
   tabOpenFor,
-  takeIntent,
+  takeIntentKind,
   type TabOpenRecord,
 } from '@/lib/own-tab';
 import { navigate } from '@/lib/router';
@@ -130,6 +131,9 @@ async function mint(lem: Lem, rec: TabOpenRecord, label: string, target: Target)
   if (!landUrlOk(url, label, lem.cfg, frag.i))
     return { s: 'failed', message: 'Lem answered an unexpected address.' };
   markOpened(pageStorage());
+  // The Workspace's own click from a pane: the pane moves here at this
+  // mint, before the tab connects (watchMoved; ADR-0014 §13).
+  if (rec.intent === true && rec.move && frag.w !== null) markMoved(pageStorage(), frag.w);
   tabNav.replace(url);
   return { s: 'opening' };
 }
@@ -150,11 +154,14 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
     let live = true;
     const show = (s: Step) => live && setStep(s);
     // 1. Any w found is removed, whatever the outcome; taken once.
-    if (r.intent === null)
-      r.intent =
-        r.frag.kind !== 'none' &&
-        r.frag.w !== null &&
-        takeIntent(pageStorage(), r.frag.w, label, session.user.id);
+    if (r.intent === null) {
+      const kind =
+        r.frag.kind !== 'none' && r.frag.w !== null
+          ? takeIntentKind(pageStorage(), r.frag.w, label, session.user.id)
+          : 'none';
+      r.intent = kind !== 'none';
+      r.move = kind === 'move';
+    }
     // 2. Only a t label is asked about.
     if (!TAB_LABEL_RE.test(label)) {
       show({ s: 'not-found' });
@@ -368,7 +375,7 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
             Lem could not find this share. It may have ended.
           </CardDescription>
         )}
-        <CardDescription>{ownTabDetail(app ? 'app' : 'terminal')}</CardDescription>
+        {app && <CardDescription data-testid="own-tab-cost">{ownTabCost('app')}</CardDescription>}
         <CardDescription data-testid="own-tab-account">
           Signed in as <Text wrap value={user.name} className="font-medium text-foreground" />
           {user.email !== undefined && (
