@@ -572,15 +572,21 @@ his phone) keep working with one armed click, and no URL reaches the app without
 - *2026-12-09: one row at every width, 32 px (plus the safe area at the top). Below 640 px:
   - **In the row:** Lem's mark, the whose mark, the resource's name, the status chip, the account's
     name and **More**.
-    - **Shared with you** is never cut.
+    - **Shared with you** is never cut. In a guest's row it ends with the role as an icon (an eye
+      for View only, a keyboard for Can type, a pointer for Can use, as the Workspace's role
+      badges), named by the role's words for a screen reader, since the role's words are not in the
+      row there.
     - The resource's name is cut, but never below 48 px, so it still says which resource.
-    - The account is cut shorter but never leaves the row.
-    - The chip shows the path alone ("Direct"); in a guest's row it shows its dot alone, its words
-      kept for a screen reader and in its title.
+    - The account is cut shorter (64 px, 48 px in a guest's row) but never leaves the row. The
+      interstitial's bar, the same marks, keeps these rules too.
+    - The chip shows the path alone ("Direct"). In a guest's row it is the dot alone, with no pill:
+      a button the bar's height whose press area is 34 px wide, its words kept for a screen reader
+      and in its title. It has a focus ring on keyboard focus only.
     - In a guest's row below 360 px, Lem's mark goes, so that the whose mark, the resource and the
       account fit. It says nothing of whose or which.
-  - **Out of the row, into More:** "by *Alice*", the machine, the role, the presence indicator
-    (a dot on More's button while anyone else is here), and **Workspaces**.
+  - **Out of the row, into More:** "by *Alice*", the machine, the role in words, the presence indicator
+    (a count on More's button while anyone else is here, and in its name, not a dot, so it is
+    never read as the connection's dot), and **Workspaces**.
   - **Reconnect** leaves the row: the body says the state with its own **Reconnect**, and the
     chip's dialog has one.
   - **More**, an icon button, opens a panel holding: the account's name in full; for a guest,

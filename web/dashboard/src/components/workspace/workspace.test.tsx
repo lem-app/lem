@@ -1434,8 +1434,10 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     expect(document.activeElement, 'typing does not go on in the pane after the dialog').toBe(el(shell));
     expect(screen.queryByTestId(`cover-${shell.ref.id}`)).toBeNull();
-    // From the keyboard: nothing given back.
+    // From the keyboard: nothing given back, even after a press that found
+    // the keys in the pane (so the detail alone decides).
     act(() => {
+      fireEvent.pointerDown(chip());
       chip().focus();
       fireEvent.click(chip(), { detail: 0 });
     });

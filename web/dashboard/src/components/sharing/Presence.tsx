@@ -591,8 +591,9 @@ export function FullPresence({ tab }: { tab: Tab | null }) {
 }
 
 /** Lem's own mark of a terminal or app shared with the user: fixed words,
- * never the owner's (their name or the resource's can say anything). */
-export function GuestMarker({ className }: { className?: string }) {
+ * never the owner's (their name or the resource's can say anything).
+ * children: Lem's own marks after the words (the own tab's role, §7.1). */
+export function GuestMarker({ className, children }: { className?: string; children?: ReactNode }) {
   return (
     <span
       className={cn(
@@ -603,6 +604,7 @@ export function GuestMarker({ className }: { className?: string }) {
     >
       <UsersThreeIcon className="size-3" aria-hidden="true" />
       Shared with you
+      {children}
     </span>
   );
 }
