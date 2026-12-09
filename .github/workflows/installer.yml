@@ -14,46 +14,40 @@
 #   guards (R-09, R-11), the tarballs as built (R-13), the verification gate
 #   and release-publish.sh with a throwaway key and a fake gh.
 #
-# Scoped to the reorientation trunk, like go.yml. Pull requests run it when
-# they touch the build contexts of docker/installer-test.Dockerfile and
-# docker/release-test.Dockerfile (the module, scripts/, install.sh, the
-# notices the tarballs ship, e2e/installer/) or the Dockerfiles; pushes to
-# the trunk always do. Why a path filter is safe: ci.yml. No
-# `continue-on-error`: a red gate must be red.
+# No `continue-on-error`: a red gate must be red.
 
 name: Installer
 
+# The full tier (gate.yml says what a pull request gets): every push to
+# main, and a pull request that carries the `full-ci` label or whose paths
+# need it (scripts/ci-paths.sh, through plan.yml, output `installer`).
+#
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-    paths:
-      - go.mod
-      - go.sum
-      - cmd/**
-      - internal/**
-      - install.sh
-      - lem-release.pub
-      - LICENSE
-      - scripts/**
-      - docker/**
-      - e2e/installer/**
-      - .github/workflows/installer.yml
-      - "!**/*.md"
-      # Shipped in every tarball (scripts/release/package.sh).
-      - THIRD_PARTY_NOTICES.md
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
+# A label other than full-ci gets a group of its own: it neither cancels a
+# running full tier nor starts one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    uses: ./.github/workflows/plan.yml
+
   installer:
     name: installer (${{ matrix.distro }})
+    needs: plan
+    if: needs.plan.outputs.installer == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -94,6 +88,8 @@ jobs:
 
   release:
     name: release pipeline
+    needs: plan
+    if: needs.plan.outputs.installer == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

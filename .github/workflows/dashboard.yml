@@ -7,25 +7,15 @@
 # modules and internal/protocol/wire/schema.json as they are, so a change to
 # either is checked here too.
 #
-# Scoped to the reorientation trunk, like go.yml. Pull requests run it when
-# they touch the dashboard or what it imports (internal/control/web, the wire
-# schema, protocol/'s vectors); pushes to the trunk always do. Why a path
-# filter is safe: ci.yml. No `continue-on-error`: a red gate must be red.
+# On main; a pull request runs the same steps in gate.yml (job dashboard)
+# when it touches the dashboard or what it imports (scripts/ci-paths.sh).
+# No `continue-on-error`: a red gate must be red.
 
 name: Dashboard
 
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - web/dashboard/**
-      - internal/control/web/**
-      - internal/protocol/wire/schema.json
-      - protocol/**
-      - .github/workflows/dashboard.yml
-      - "!**/*.md"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

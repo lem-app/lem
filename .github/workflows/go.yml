@@ -11,12 +11,11 @@
 # container on an `--internal` Docker network, so nothing under test can
 # reach the internet. Go is deliberately not installed on the runner itself.
 #
-# Scoped to the trunk, main, which is where the
-# Go module lives. Pull requests run it when they touch what it reads (the
-# build context of docker/go.Dockerfile: the module, docs/protocol/ and
-# README.md, which tests compare against the code; the scripts and
-# deploy/bin/ for the harness tests); pushes to the trunk always do. Why a
-# path filter is safe here: ci.yml.
+# The full tier: every push to main, the schedule, and a pull request that
+# carries the `full-ci` label or whose paths need it (scripts/ci-paths.sh,
+# through plan.yml: the engine, its wire, Go's dependencies, this workflow).
+# A pull request's Go gate is gate.yml's: the same script without the race
+# pass (LEM_GO_TEST_RACE=0).
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -27,35 +26,29 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    paths:
-      - go.mod
-      - go.sum
-      - cmd/**
-      - internal/**
-      - protocol/**
-      - install.sh
-      - lem-release.pub
-      - scripts/**
-      - deploy/bin/**
-      - docker/go.Dockerfile*
-      - docker/harness-test.Dockerfile*
-      - .github/workflows/go.yml
-      # Markdown is not code, except what the tests read.
-      - "!**/*.md"
-      - README.md
-      - docs/protocol/**
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "11 3 * * *"
+  workflow_dispatch:
 
-# Same policy as ci.yml: cancel superseded runs, never on the trunk itself.
+# A label other than full-ci gets a group of its own: it neither cancels a
+# running full tier nor starts one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    uses: ./.github/workflows/plan.yml
+
   go:
     name: go
+    needs: plan
+    if: needs.plan.outputs.go_full == 'true'
     runs-on: ubuntu-24.04
     # Image build plus a full test run is a few minutes; the handler and
     # pion e2e packages account for most of it.
@@ -81,6 +74,8 @@ jobs:
   # them.
   go-tmux:
     name: go (tmux 3.8)
+    needs: plan
+    if: needs.plan.outputs.go_full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -93,6 +88,8 @@ jobs:
   # The oldest tmux supported (Ubuntu 22.04's), beside the newest above.
   go-tmux-32a:
     name: go (tmux 3.2a)
+    needs: plan
+    if: needs.plan.outputs.go_full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

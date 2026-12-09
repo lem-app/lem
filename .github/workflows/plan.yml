@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Which checks this event needs (scripts/ci-paths.sh), for gate.yml and the
+# full tier's workflows: one reusable job, so every workflow reads the same
+# answer. On a pull request: the paths the pull request changes (its merge
+# commit against the base), unless it carries the `full-ci` label, which
+# turns everything on. Anything else (a push to main, the schedule, a manual
+# run): everything.
+
+name: Plan
+
+on:
+  workflow_call:
+    outputs:
+      go: { value: "${{ jobs.plan.outputs.go }}" }
+      dashboard: { value: "${{ jobs.plan.outputs.dashboard }}" }
+      runtime: { value: "${{ jobs.plan.outputs.runtime }}" }
+      e2e: { value: "${{ jobs.plan.outputs.e2e }}" }
+      risky: { value: "${{ jobs.plan.outputs.risky }}" }
+      runtime_full: { value: "${{ jobs.plan.outputs.runtime_full }}" }
+      e2e_full: { value: "${{ jobs.plan.outputs.e2e_full }}" }
+      go_full: { value: "${{ jobs.plan.outputs.go_full }}" }
+      bundle: { value: "${{ jobs.plan.outputs.bundle }}" }
+      installer: { value: "${{ jobs.plan.outputs.installer }}" }
+      macos: { value: "${{ jobs.plan.outputs.macos }}" }
+      macos_installer: { value: "${{ jobs.plan.outputs.macos_installer }}" }
+      full: { value: "${{ jobs.plan.outputs.full }}" }
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.paths.outputs.go }}
+      dashboard: ${{ steps.paths.outputs.dashboard }}
+      runtime: ${{ steps.paths.outputs.runtime }}
+      e2e: ${{ steps.paths.outputs.e2e }}
+      risky: ${{ steps.paths.outputs.risky }}
+      runtime_full: ${{ steps.paths.outputs.runtime_full }}
+      e2e_full: ${{ steps.paths.outputs.e2e_full }}
+      go_full: ${{ steps.paths.outputs.go_full }}
+      bundle: ${{ steps.paths.outputs.bundle }}
+      installer: ${{ steps.paths.outputs.installer }}
+      macos: ${{ steps.paths.outputs.macos }}
+      macos_installer: ${{ steps.paths.outputs.macos_installer }}
+      full: ${{ steps.paths.outputs.full }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its first parent, the base it merges into.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: What this event needs (scripts/ci-paths.sh)
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
+            scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+            echo "full=false" | tee -a "$GITHUB_OUTPUT"
+          else
+            CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
+            echo "full=true" | tee -a "$GITHUB_OUTPUT"
+          fi

@@ -12,6 +12,15 @@
 # darwin/arm64 tarball too: while the darwin gate is closed it is built
 # into unreleased/ and listed in SHA256SUMS only, so R-08 compares it
 # before any release ships it (scripts/release/package.sh).
+#
+# And the tagged commit must be on main with the full tier green on it
+# (job full-green): every check run GitHub holds for that commit (the
+# push to main's runs, and the schedule's if any) completed, none failed or
+# was cancelled, and each of the full tier's suites is among them (the
+# runtime shards on all three engines, every e2e lane, go with -race and
+# both tmux jobs, the bundle, the installers, the dashboard, the licence
+# headers). A tag pushed before main's runs finish fails it: re-run the job
+# once they are green. Read-only, like the rebuild.
 
 name: Release check
 
@@ -51,3 +60,44 @@ jobs:
             ${{ runner.temp }}/release/lem-release.txt
           retention-days: 90
           if-no-files-found: error
+
+  full-green:
+    name: full tier green on the tagged commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: On main, every check run completed and green, every suite present
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # On main: main is the tagged commit or ahead of it.
+          st="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
+          case "$st" in identical | behind) ;; *) echo "release-check: $SHA is not on main ($st)" >&2; exit 1 ;; esac
+          runs="$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+            --jq '.check_runs[] | [.name, .status, (.conclusion // "-")] | @tsv')"
+          # This workflow's own jobs are not the full tier.
+          runs="$(grep -Ev '^(rebuild the tagged commit|full tier green on the tagged commit)'$'\t' <<<"$runs" || true)"
+          printf '%s\n' "$runs"
+          bad="$(awk -F'\t' '$2 != "completed" || ($3 != "success" && $3 != "skipped" && $3 != "neutral")' <<<"$runs")"
+          if [ -n "$bad" ]; then
+            printf 'release-check: not green (yet) on %s:\n%s\n' "$SHA" "$bad" >&2
+            exit 1
+          fi
+          missing=0
+          for want in 'runtime-e2e (chromium ' 'runtime-e2e (webkit ' 'runtime-e2e (firefox ' \
+            'e2e (chromium)' 'e2e (firefox)' 'e2e (webkit)' 'e2e (probe)' 'e2e (allowance)' 'e2e (samesite)' \
+            'go' 'go (tmux 3.8)' 'go (tmux 3.2a)' 'bundle (part 1)' 'bundle (part 2)' \
+            'installer (debian12)' 'installer (ubuntu2204)' 'installer (alma9)' 'release pipeline' \
+            'dashboard' 'license-headers'; do
+            if ! awk -F'\t' -v w="$want" '$3 == "success" && (w ~ / $/ ? index($1, w) == 1 : $1 == w) {f = 1} END {exit !f}' <<<"$runs"; then
+              echo "release-check: no green run of \"$want\" on $SHA" >&2
+              missing=1
+            fi
+          done
+          exit "$missing"

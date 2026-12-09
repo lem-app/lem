@@ -34,40 +34,36 @@
 
 name: macOS installer
 
+# The full tier (gate.yml says what a pull request gets): every push to
+# main, and a pull request that carries the `full-ci` label or whose paths
+# need it (scripts/ci-paths.sh, through plan.yml, output `macos_installer`).
+#
 on:
-  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-    paths:
-      - 'install.sh'
-      - 'cmd/lem/**'
-      - 'internal/install/**'
-      - 'internal/release/**'
-      # The whole tmux package, not only units/: the engine makes run/copy
-      # (DefaultCopyDir, platform_darwin.go; copies.go) inside the library,
-      # which lem uninstall must take (#206 changed it and this job did not run).
-      - 'internal/engine/resources/internal/tmux/**'
-      - 'scripts/release/**'
-      - 'e2e/macos/**'
-      - 'e2e/installer/fixture/**'
-      - '.github/workflows/release-verify.yml'
-      - 'docker/macos-test-release.Dockerfile*'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/macos-installer.yml'
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
+# A label other than full-ci gets a group of its own: it neither cancels a
+# running full tier nor starts one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    uses: ./.github/workflows/plan.yml
+
   release:
     name: test releases with the darwin tarball (ubuntu)
+    needs: plan
+    if: needs.plan.outputs.macos_installer == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

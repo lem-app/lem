@@ -18,47 +18,36 @@
 
 name: Bundle
 
+# The full tier (gate.yml says what a pull request gets): every push to
+# main, and a pull request that carries the `full-ci` label or whose paths
+# need it (scripts/ci-paths.sh, through plan.yml, output `bundle`).
+#
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-    # What the test builds or runs: the Go module (lem-control, the engine on
-    # the machines, the fakes, the probe and the test release are built from
-    # cmd/ and internal/), the dashboard and protocol files the images hold,
-    # the e2e images it reuses, deploy/ (the bundle and the test), the
-    # release scripts and install.sh (the test release), the harness scripts.
-    paths:
-      - ".github/workflows/bundle.yml"
-      - "go.mod"
-      - "go.sum"
-      - "cmd/**"
-      - "internal/**"
-      - "protocol/**"
-      - "web/dashboard/**"
-      - "deploy/**"
-      - "e2e/images/**"
-      - "e2e/probe/**"
-      - "e2e/userd/**"
-      - "e2e/testapp/**"
-      - "e2e/config/**"
-      - "scripts/bundle-test.sh"
-      - "scripts/lib/**"
-      - "scripts/release/**"
-      - "install.sh"
-      - "LICENSE"
-      - "THIRD_PARTY_NOTICES.md"
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
+# A label other than full-ci gets a group of its own: it neither cancels a
+# running full tier nor starts one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    uses: ./.github/workflows/plan.yml
+
   bundle:
     name: bundle (part ${{ matrix.part }})
+    needs: plan
+    if: needs.plan.outputs.bundle == 'true'
     runs-on: ubuntu-24.04
     strategy:
       # Both halves run to the end: one failing says nothing about the other.

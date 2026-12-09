@@ -1,0 +1,222 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The pull-request gate: every pull request's verdict in about 10 minutes.
+# Each check runs only where the pull request's paths reach it
+# (scripts/ci-paths.sh, through plan.yml), all in parallel:
+#   - licence headers, vocabulary, the retry-reporter copies (always);
+#   - the dashboard check (tsc -b, eslint, prettier, vitest, build);
+#   - Go: build, vet, darwin cross-checks, node --test, every package's
+#     tests once, the harness scripts' tests; the race-detector pass is the
+#     full tier's (go.yml);
+#   - the browser runtime suite, every spec on Chromium, in four shards
+#     (scripts/runtime-e2e.sh, RT_SHARD), each on its own runner with its
+#     own fakes;
+#   - the end-to-end smoke lane: real engines and control plane, enrolment,
+#     the smoke set of the browser suite on Chromium, and the egress check
+#     (scripts/e2e.sh, E2E_LANES=smoke).
+# `gate` is the one job to require: it passes when every job above passed
+# or was not needed.
+#
+# The full tier (WebKit and Firefox runtime shards, every e2e lane, go
+# -race and tmux, bundle, installers, macOS) runs on every push to main, on
+# its schedule, and on a pull request that carries the `full-ci` label or
+# touches paths where the engines differ or the engine changes
+# (scripts/ci-paths.sh says which). scripts/gate.sh runs this gate locally.
+#
+# No `continue-on-error`: a red gate must be red.
+
+name: Gate
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    uses: ./.github/workflows/plan.yml
+
+  license-headers:
+    name: license-headers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check SPDX license headers
+        run: ./scripts/check-license-headers.sh
+      - name: Check Lem's vocabulary (scripts/check-terms.sh)
+        run: ./scripts/check-terms.sh
+      - name: The two retry-reporter.ts copies are identical
+        run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
+
+  dashboard:
+    name: dashboard
+    needs: plan
+    if: needs.plan.outputs.dashboard == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web/dashboard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/dashboard/package.json
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: web/dashboard/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Type check (tsc --build --noEmit)
+        if: '!cancelled()'
+        run: pnpm exec tsc -b --noEmit
+      - name: Lint (eslint)
+        if: '!cancelled()'
+        run: pnpm exec eslint .
+      - name: Format (prettier --check)
+        if: '!cancelled()'
+        run: pnpm exec prettier --check .
+      - name: Tests (vitest)
+        if: '!cancelled()'
+        run: pnpm exec vitest run
+      - name: Build
+        if: '!cancelled()'
+        run: pnpm run build
+      - name: No external origins in the build
+        if: '!cancelled()'
+        run: |
+          if grep -rhEo 'https?://[a-zA-Z0-9.-]+' dist | grep -vxE 'https?://(www\.w3\.org|react\.dev|tailwindcss\.com|a)' ; then
+            echo "dist references an external origin" >&2
+            exit 1
+          fi
+
+  go:
+    name: go (no -race)
+    needs: plan
+    if: needs.plan.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build, vet and test in Docker, without the race pass (scripts/go-test.sh)
+        env:
+          LEM_GO_TEST_RACE: "0"
+        run: ./scripts/go-test.sh
+      - name: Harness script tests (scripts/harness-test.sh)
+        if: '!cancelled()'
+        run: ./scripts/harness-test.sh
+
+  runtime:
+    name: runtime (chromium ${{ matrix.shard }}/4)
+    needs: plan
+    if: needs.plan.outputs.runtime == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run the runtime harness (scripts/runtime-e2e.sh)
+        env:
+          RT_OUT: ${{ runner.temp }}/rt-out
+          RT_PROJECT: chromium
+          RT_SHARD: ${{ matrix.shard }}/4
+        run: ./scripts/runtime-e2e.sh
+      - name: Retried tests to the job summary
+        if: always()
+        env:
+          RT_OUT: ${{ runner.temp }}/rt-out
+          WHAT: chromium ${{ matrix.shard }}/4
+        run: |
+          f="$RT_OUT/playwright/retried.txt"
+          if [ -s "$f" ]; then
+            { echo "### Runtime E2E ($WHAT): retried tests"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::warning title=retried test ($WHAT)::$l"; done <"$f"
+          else
+            echo "no test needed a retry"
+          fi
+      - name: Upload logs and Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-runtime-chromium-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rt-out
+          retention-days: 14
+          if-no-files-found: warn
+
+  e2e-smoke:
+    name: e2e (smoke)
+    needs: plan
+    if: needs.plan.outputs.e2e == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The smoke lane (scripts/e2e.sh, E2E_LANES=smoke)
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
+          E2E_LANES: smoke
+        run: ./scripts/e2e.sh
+      - name: Retried tests to the job summary
+        if: always()
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
+        run: |
+          found=0
+          for f in "$E2E_OUT"/*/playwright-*/retried.txt; do
+            [ -s "$f" ] || continue
+            [ "$found" = 1 ] || { echo "### E2E smoke: retried tests"; echo; } >>"$GITHUB_STEP_SUMMARY"
+            found=1
+            sed "s/^/- /" "$f" >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::warning title=retried test (smoke)::$l"; done <"$f"
+          done
+          [ "$found" = 1 ] || echo "no test needed a retry"
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-e2e-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out
+          retention-days: 14
+          if-no-files-found: warn
+
+  # The one check to require: green when every job above passed or was not
+  # needed by this pull request's paths.
+  gate:
+    name: gate
+    if: always()
+    needs: [plan, license-headers, dashboard, go, runtime, e2e-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every gate job passed or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad="$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")')"
+          if [ -n "$bad" ]; then
+            echo "gate: not green: $bad" >&2
+            exit 1
+          fi
+          # The plan itself must have run: a skipped plan skips everything.
+          [ "$(echo "$RESULTS" | jq -r '.plan.result')" = success ]

@@ -25,42 +25,41 @@
 # it may only do on a GitHub-hosted runner (checked first). The tests run
 # with CGO_ENABLED=0, as the release binary is built.
 #
-# Runs on pushes to the trunk and on PRs that touch darwin-relevant paths
-# (ADR-0008 §12 Q7). No `continue-on-error`: a red gate must be red.
+# Darwin-relevant paths (ADR-0008 §12 Q7) are scripts/ci-paths.sh's MACOS.
+# No `continue-on-error`: a red gate must be red.
 
 name: macOS
 
+# The full tier (gate.yml says what a pull request gets): every push to
+# main, and a pull request that carries the `full-ci` label or whose paths
+# need it (scripts/ci-paths.sh, through plan.yml, output `macos`).
+#
 on:
-  # By hand too: the job checks an undocumented image property, worth
-  # re-checking when GitHub ships a new macos-15 image.
-  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-    paths:
-      - '**/*_darwin.go'
-      - '**/*_darwin_test.go'
-      - 'cmd/lem/**'
-      - 'internal/engine/resources/**'
-      - 'internal/engine/streamtype/**'
-      - 'internal/install/**'
-      - 'internal/release/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/macos.yml'
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
-# Same policy as go.yml: cancel superseded runs, never on the trunk itself.
+# A label other than full-ci gets a group of its own: it neither cancels a
+# running full tier nor starts one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    uses: ./.github/workflows/plan.yml
+
   darwin:
     name: darwin unit tests (macos-15 arm64)
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 20
     steps:
