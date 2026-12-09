@@ -49,7 +49,8 @@ checkout, then map each path with `scripts/fork-upstream.sh map`.
 **Every change to an imported file is listed below with its reason**, in the
 same commit as the change. "Imported file" means any Lem path printed by
 `scripts/fork-upstream.sh map`. A change without a ledger entry is incomplete
-and should not pass review. The set of files `status` reports as modified or
+and should not pass review; `scripts/check-patch-ledger.sh` fails a branch
+that changes an imported file and not this one. The set of files `status` reports as modified or
 absent must equal the set the ledger accounts for.
 
 Group entries by commit. Name files individually unless a single mechanical

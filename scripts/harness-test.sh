@@ -19,7 +19,9 @@
 # container: the output-directory guard against planted values (HOME, /,
 # .., a symlink to HOME, an unmarked directory), --stale's evidence that a
 # checkout is gone, and every Docker listing failing closed, with a fake
-# `docker`. No network, no Docker socket, no bind mount, an unprivileged
+# `docker`; and the checks built as scripts: the host guard hook
+# (scripts/hooks/host-guard.sh), check-terms.sh, check-patch-ledger.sh.
+# No network, no Docker socket, no bind mount, an unprivileged
 # user. Nothing here touches the host's Docker objects except this
 # checkout's own test image (lem-harness-test:local-<checkout id>).
 #

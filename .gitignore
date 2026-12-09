@@ -35,7 +35,9 @@ out/
 
 # Local-only files (not pushed to GitHub)
 working
-.claude
+/.claude/*
+# The project's Claude Code settings: the host guard hook (scripts/hooks/).
+!/.claude/settings.json
 
 # Go (the module at the repository root: engine and control plane).
 # `go build` output at the root; anchored so the cmd/<name>/ sources stay

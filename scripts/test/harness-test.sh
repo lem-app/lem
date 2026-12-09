@@ -36,6 +36,13 @@
 #      allowlist allows, and an allowed spelling covers only itself.
 #   9. lem.env's LEM_ORIGIN_ACME_CNAME takes only a name kept for the frames'
 #      challenge, and the certificate guard fails closed without openssl.
+#  10. scripts/hooks/host-guard.sh (the Claude Code hook): a table of command
+#      lines it refuses and lets pass, its JSON input, and its wiring in
+#      .claude/settings.json.
+#  11. scripts/check-patch-ledger.sh fails on an imported file changed
+#      without docs/fork/UPSTREAM.md, in a scratch repository (real git).
+#  12. scripts/check-license-headers.sh fails on an AGPL header on an
+#      imported file, as on a Lem file without one.
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -440,7 +447,7 @@ check "coturn log: over the size bound, rotated (the previous turn.log.1 gone)" 
   test ! -e "$R/turn.log" -a "$(stat -c %s "$R/turn.log.1")" = 3000000
 
 # ---- 8. scripts/check-terms.sh: Lem's vocabulary ---------------------------------------
-# DIR mode over a planted tree (this image has no git). The old word is
+# DIR mode over a planted tree (git here is the fake). The old word is
 # built at run time, so this file never contains it.
 T=/tmp/ht/terms
 w="ag""ent"
@@ -489,7 +496,218 @@ nossl() {
 out="$(nossl)"
 check "certificate guard: without openssl, not covered" bash -c '[ "$1" != 0 ] && [ "$2" = "cannot be checked: openssl is not installed on this host" ]' _ "$?" "$out"
 
-# ---- 10. scripts/ci-paths.sh fails closed (review pr-280 S1-2) ----------------
+# ---- 10. the host guard: Claude Code's PreToolUse hook -----------------------------------
+# Each line: the verdict (block: exit 2, allow: exit 0), then the command
+# line as typed. HOME is /home/t here; the working directory /work/repo.
+# A refusal is exit 2 with the guard's own reason (bash's own exit 2, a
+# syntax error, says something else).
+guard() {
+  local err rc
+  err="$(bash scripts/hooks/host-guard.sh --command "$1" 2>&1 >/dev/null)"
+  rc=$?
+  [ "$rc" != 2 ] || grep -q '^host-guard (scripts/hooks/host-guard.sh): refused: ' <<<"$err" || rc=99
+  return "$rc"
+}
+export -f guard
+guard_table() {
+  local verdict cmd rc
+  while read -r verdict cmd; do
+    [ -z "$verdict" ] || [ "${verdict:0:1}" = '#' ] && continue
+    guard "$cmd"
+    rc=$?
+    case "$verdict" in
+      block) check "host guard refuses: $cmd" test "$rc" = 2 ;;
+      allow) check "host guard allows: $cmd" test "$rc" = 0 ;;
+    esac
+  done
+}
+guard_table <<'EOF'
+# Go and Node on the host, however started.
+block go test ./...
+block go build ./cmd/lem
+block go vet ./...
+block go run ./cmd/lem
+block go install ./cmd/lem
+block GOFLAGS=-mod=mod go test ./internal/...
+block /usr/local/go/bin/go test ./...
+block gofmt -l .
+block cd web/dashboard && pnpm install
+block npm ci
+block npx playwright test
+block yarn
+block node --test
+block tsc --noEmit
+block playwright test
+block sudo -u t go test ./...
+block env -i PATH=/usr/bin go test ./...
+block timeout 60 go test ./...
+block nice -n 10 go build ./...
+block bash -c 'go test ./...'
+block sh -ec "pnpm exec tsc -b"
+block eval "go vet ./..."
+block git status; go test ./...
+block true && node x.js
+block false || npx tsc
+block ls | xargs -0 gofmt -l
+block find . -name '*.go' -exec gofmt -l {} +
+block echo "$(go env GOPATH) $(go test ./...)"
+block echo `npm --version`
+block (cd web/dashboard; pnpm test)
+block for f in a b; do go vet ./$f; done
+block if go build ./...; then echo ok; fi
+block command go test ./...
+# Docker prunes that are not Lem's alone.
+block docker system prune -af
+block docker --context default system prune
+block docker image prune -a
+block docker image prune -a --filter label!=org.lem.harness
+block docker container prune -f
+block docker volume prune
+block docker network prune
+block docker builder prune -af
+block docker buildx prune --all
+# Bind mounts of $HOME, above it, or ~/.lem.
+block docker run --rm -v $HOME:/h debian ls
+block docker run --rm -v "$HOME/.lem:/data" debian ls
+block docker run --rm -v ~/.lem/state:/s debian ls
+block docker run --rm -v ~:/h debian ls
+block docker run --rm --volume=/home/t:/h debian ls
+block docker run --rm -v /home/t/:/h:ro debian ls
+block docker run --rm -v /home:/h debian ls
+block docker run --rm -v /:/host debian ls
+block docker run --rm -v /home/t/dev/../.lem:/x debian ls
+block docker run --rm --mount type=bind,source=/home/t,target=/h debian ls
+block docker container run -v ${HOME}:/h debian
+block docker create -v $HOME:/h debian
+block docker compose run -v ~/:/h svc
+block docker-compose run -v $HOME:/h svc
+# What passes: the repo's scripts, builds, harness images, git, gh, and
+# words that only look like a command.
+allow scripts/go-test.sh -run TestFoo -v
+allow scripts/e2e.sh
+allow E2E_LANES=chromium scripts/e2e.sh
+allow bash scripts/harness-test.sh
+allow scripts/e2e-clean.sh --mine --yes
+allow scripts/check-terms.sh && scripts/check-license-headers.sh
+allow deploy/bin/lem-up
+allow id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" && docker run --rm --network none "$id"
+allow docker run --rm --network none lem-dashboard:local pnpm exec vitest run
+allow docker exec ctr go test ./...
+allow docker image prune -f --filter label=org.lem.harness
+allow docker image prune --filter=label=org.lem.harness.checkout=abc
+allow docker buildx prune --builder lem -f
+allow docker run --rm -v lemdata:/d debian ls
+allow docker run --rm -v "$v:/d" debian ls
+allow docker run --rm -v /home/t/dev/lem/out:/out debian ls
+allow docker run --rm -v /tmp/x:/x debian ls
+allow git commit -m "Run go test in containers; pnpm install never on the host"
+allow git log --grep 'npm'
+allow gh pr create --title t --body "never run node on the host"
+allow grep -rn "go test" docs
+allow rg 'pnpm|npx' web
+allow echo go build
+allow command -v node
+allow which pnpm
+allow go version
+allow go env GOPATH
+allow docker ps
+allow ls # go test ./...
+allow df -h /
+EOF
+# Heredoc bodies are data, also inside $(...) in a quoted argument, and a
+# lone ")" in the body does not end the substitution.
+check "host guard allows: a commit message from a heredoc" guard "$(printf '%s\n' \
+  'git commit -m "$(cat <<'"'"'EOF'"'"'' 'Keep go test in containers' '' '1) node, pnpm: containers only' \
+  'go test ./... is scripts/go-test.sh' 'EOF' ')"')"
+check "host guard allows: a file written from a heredoc" guard "$(printf '%s\n' "cat <<'EOF' >/tmp/x" 'go test ./...' 'npm ci' 'EOF')"
+check "host guard refuses: a command after the heredoc" bash -c 'guard "$1"; [ $? = 2 ]' _ "$(printf '%s\n' "cat <<EOF >/tmp/x" 'text' 'EOF' 'go vet ./...')"
+check "host guard refuses: a second line" bash -c 'guard "$1"; [ $? = 2 ]' _ "$(printf '%s\n' 'ls' 'pnpm install')"
+
+# The hook's input: JSON on stdin, the command at tool_input.command, the
+# working directory at cwd (relative bind sources resolve against it).
+hook() { printf '%s' "$1" | bash scripts/hooks/host-guard.sh 2>"$T/err"; }
+export T=/tmp/ht/guard
+export -f hook
+mkdir -p "$T"
+hook '{"session_id":"s","cwd":"/work/repo","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"go test ./...","description":"Run the tests"}}'
+check "host guard hook: refuses with exit 2 and says what to run instead" \
+  bash -c '[ "$1" = 2 ] && grep -q "scripts/go-test.sh" "$2"' _ "$?" "$T/err"
+check "host guard hook: an escaped quote stays inside the string" \
+  hook '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"go test \\\"x\\\"\"","description":"d"}}'
+check "host guard hook: a key-like text in another member is not the command" \
+  hook '{"tool_name":"Bash","tool_input":{"description":"\"command\":\"go test\"","command":"ls"}}'
+check "host guard hook: \\n in the string is a new line" \
+  bash -c 'hook "$1"; [ $? = 2 ]' _ '{"tool_name":"Bash","tool_input":{"command":"ls\ngo vet ./..."}}'
+check "host guard hook: \\u escapes decode" \
+  bash -c 'hook "$1"; [ $? = 2 ]' _ '{"tool_name":"Bash","tool_input":{"command":"\u0067o test ./..."}}'
+check "host guard hook: a relative bind source resolves against cwd (home: refused)" \
+  bash -c 'hook "$1"; [ $? = 2 ]' _ '{"cwd":"/home/t","tool_name":"Bash","tool_input":{"command":"docker run -v .:/w debian"}}'
+check "host guard hook: a relative bind source resolves against cwd (below home: allowed)" \
+  hook '{"cwd":"/home/t/dev","tool_name":"Bash","tool_input":{"command":"docker run -v .:/w debian"}}'
+check "host guard hook: no command, nothing to refuse" hook '{"tool_name":"Bash","tool_input":{}}'
+
+# Wired: .claude/settings.json runs this script on every Bash call.
+check "host guard: .claude/settings.json runs it before Bash" bash -c '
+  test -x scripts/hooks/host-guard.sh &&
+  tr -d " \n" <.claude/settings.json | grep -qF "\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"\$CLAUDE_PROJECT_DIR\\\"/scripts/hooks/host-guard.sh\""'
+
+# ---- 11. the patch-ledger check --------------------------------------------------------
+# A scratch repository with real git (the fake one is first on PATH).
+L=/tmp/ht/ledger
+rm -rf "$L"
+mkdir -p "$L/scripts" "$L/third_party/bitbang" "$L/docs/fork"
+cp scripts/check-patch-ledger.sh "$L/scripts/"
+lgit() { (cd "$L" && PATH=/usr/bin:/bin git -c user.name=t -c user.email=t@example.invalid "$@") >/dev/null 2>&1; }
+ledger() { (cd "$L" && PATH=/usr/bin:/bin bash scripts/check-patch-ledger.sh "$@") 2>&1; }
+export L
+export -f ledger
+printf '%s\n' imported.go gone.go >"$L/third_party/bitbang/imported-paths.txt"
+echo a >"$L/imported.go"
+echo a >"$L/gone.go"
+echo a >"$L/lem.go"
+echo ledger >"$L/docs/fork/UPSTREAM.md"
+lgit init -q -b main && lgit add -A && lgit commit -q -m base && lgit tag base
+echo b >"$L/lem.go"
+check "patch ledger: a Lem file changed, no entry needed" ledger base
+echo b >"$L/imported.go"
+out="$(ledger base)"
+check "patch ledger: an imported file changed (uncommitted) without the ledger fails, naming it" \
+  bash -c '[ "$1" != 0 ] && grep -q "^  imported.go$" <<<"$2"' _ "$?" "$out"
+lgit commit -q -am change
+check "patch ledger: committed, still fails" bash -c '! ledger base >/dev/null'
+echo entry >>"$L/docs/fork/UPSTREAM.md"
+lgit commit -q -am entry
+check "patch ledger: with the ledger changed in the range, passes" ledger base
+lgit checkout -q -b drop base
+rm "$L/gone.go"
+echo imported.go >"$L/third_party/bitbang/imported-paths.txt"
+lgit commit -q -am drop
+out="$(ledger base)"
+check "patch ledger: an import removed (and unlisted) without the ledger fails" \
+  bash -c '[ "$1" != 0 ] && grep -q "^  gone.go$" <<<"$2"' _ "$?" "$out"
+check "patch ledger: no base fails, never passes by default" bash -c '! ledger nosuchrev >/dev/null'
+check "patch ledger: no origin/main to merge with fails" bash -c '! ledger >/dev/null'
+
+# ---- 12. licence headers: an imported file keeps its own ---------------------------------
+not() { ! "$@"; }
+H=/tmp/ht/headers
+rm -rf "$H"
+mkdir -p "$H/scripts" "$H/third_party/bitbang"
+cp scripts/check-license-headers.sh "$H/scripts/"
+hgit() { (cd "$H" && PATH=/usr/bin:/bin git "$@") >/dev/null 2>&1; }
+headers() { (cd "$H" && PATH=/usr/bin:/bin bash scripts/check-license-headers.sh) >/dev/null 2>&1; }
+echo up.go >"$H/third_party/bitbang/imported-paths.txt"
+printf '// Copyright (c) upstream, MIT\npackage up\n' >"$H/up.go"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage lem\n' >"$H/lem.go"
+hgit init -q && hgit add -A
+check "license headers: Lem's file with it, the imported one without, pass" headers
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage up\n' >"$H/up.go"
+check "license headers: an AGPL header on an imported file fails" not headers
+printf 'package lem\n' >"$H/lem.go"
+printf '// Copyright (c) upstream, MIT\npackage up\n' >"$H/up.go"
+check "license headers: a Lem file without it fails" not headers
+
+# ---- 13. scripts/ci-paths.sh fails closed (review pr-280 S1-2) ----------------
 # plan PATH...: the true keys for a change of those paths, sorted, one line.
 CP=/tmp/cp
 mkdir -p "$CP"
@@ -559,7 +777,7 @@ check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = 
 # A broken diff (an unknown base) fails the plan: no plan_ok.
 check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$G"
 
-# ---- 11. scripts/gate.sh: Ctrl-C stops every check and its teardown runs (S2-5)
+# ---- 14. scripts/gate.sh: Ctrl-C stops every check and its teardown runs (S2-5)
 # A fake check (gate.sh's test seam): it starts a "harness" child that
 # ignores TERM, as compose would outlive a signal to its parent alone, and
 # on TERM tears it down (KILL) and records it.

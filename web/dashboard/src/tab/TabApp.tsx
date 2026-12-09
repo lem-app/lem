@@ -20,7 +20,7 @@
  * frame's.
  */
 
-import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon, UsersThreeIcon } from '@phosphor-icons/react';
 import {
   useCallback,
   useEffect,
@@ -28,15 +28,18 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
-import { ROLE_ICON } from '@/components/sharing/bits';
+import { ROLE_ICON, Text } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
+import { Popover } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
+import { Tooltip } from '@/components/ui/tooltip';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import { chipTone, connecting, pathWord, statusLabel, tone } from '@/components/workspace/conn';
 import { StillLoading } from '@/components/workspace/StillLoading';
@@ -311,7 +314,7 @@ export function Interstitial({
       >
         <Marks me={me} />
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <Account me={me} className={accountCap(me)} />
+          <Account me={me} className={ACCOUNT_CAP} />
         </span>
       </header>
       <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-auto p-6 text-center">
@@ -353,27 +356,28 @@ export function Interstitial({
 }
 
 /**
- * The bar's left-hand marks (§7.1): Lem's logo, and for a share Lem's
- * fixed "Shared with you" (shrink-0), then each name another person chose
- * in its own box that truncates, so none can push a mark of Lem's aside
- * (S2-1). The role words are Lem's and keep their place.
+ * The bar's left-hand marks (§7.1): Lem's logo, and for a share the whose
+ * mark (shrink-0), then each name another person chose in its own box
+ * that truncates, so none can push a mark of Lem's aside (S2-1). live: the
+ * live bar's, where the whose mark is the icon mark (SharedMark), its words
+ * a hover or a tap away; else (the interstitial, where the user decides)
+ * Lem's fixed words "Shared with you", and the owner's name from sm up.
  */
-function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }) {
+function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' | 'giveKeys'> }) {
   const guest = me.share_id !== undefined;
   const owner = plain(me.owner_name ?? '');
-  // A guest's role, as an icon in the whose mark on a phone, where the
-  // role's words are not in the row (§7.1).
-  const role = guest ? me.role : undefined;
+  // A guest's role, as an icon in the whose mark (§7.1).
+  const role = guest ? knownRole(me.role) : undefined;
   return (
     <>
-      {/* A guest's row at its narrowest has no room for Lem's mark beside
-          the whose mark, the resource and the account (§7.1): the mark goes
-          first, never those. */}
-      <LemLogo className={cn('h-3.5 shrink-0', guest && 'max-[22.5rem]:hidden')} />
+      <LemLogo className="h-3.5 shrink-0" />
       {/* The user's own: no mark, as in the Workspace. A share: Lem's own
-          fixed words, then the owner's name outside them. */}
-      {guest && <GuestMarker>{role !== undefined && <RoleMark role={role} />}</GuestMarker>}
-      {guest && owner !== '' && (
+          mark, then the owner's name outside it. */}
+      {guest && live !== undefined && <SharedMark me={me} owner={owner} role={role} keys={live} />}
+      {guest && live === undefined && (
+        <GuestMarker>{role !== undefined && <RoleMark role={role} />}</GuestMarker>
+      )}
+      {guest && live === undefined && owner !== '' && (
         <span
           className="min-w-0 max-w-40 shrink truncate text-muted-foreground max-sm:hidden"
           data-testid="tab-owner"
@@ -385,24 +389,146 @@ function Marks({ me, machine = false }: { me: TabMeResponse; machine?: boolean }
       <span className="min-w-12 max-w-64 truncate font-medium" data-testid="tab-resource">
         {resourceName(me)}
       </span>
-      {machine && (
+      {/* The role's words are in the mark's name, tooltip and panel. */}
+      {live !== undefined && (
         <span
-          className="hidden min-w-0 items-center gap-1 text-muted-foreground sm:flex"
+          className="hidden min-w-0 max-w-40 truncate text-muted-foreground sm:inline"
           data-testid="tab-machine"
         >
-          <span className="min-w-0 max-w-40 truncate">{machineAlias(me)}</span>
-          {/* A space for the text alone: flex lays out no text between. */}
-          {me.role !== undefined && ' '}
-          {me.role !== undefined && <span className="shrink-0">· {ROLE_WORD[me.role]}</span>}
+          {machineAlias(me)}
         </span>
       )}
     </>
   );
 }
 
-/** A guest's role as an icon (the Workspace's: an eye, a keyboard, a
- * pointer), named by its words; below sm only, where the words are not in
- * the row. */
+/** A role Lem has words and an icon for; any other (a newer control
+ * plane's) is no role here, never "undefined". */
+function knownRole(role: string | undefined): ShareRole | undefined {
+  return role !== undefined && isRole(role) ? role : undefined;
+}
+function isRole(role: string): role is ShareRole {
+  return Object.hasOwn(ROLE_WORD, role);
+}
+
+/** " · <the role's words>", or nothing for no role Lem knows. */
+function roleSuffix(role: string | undefined): string {
+  const r = knownRole(role);
+  return r === undefined ? '' : ` · ${ROLE_WORD[r]}`;
+}
+
+/** The shared mark's name: Lem's words and the role first, the owner's
+ * name, another person's words, last, so it can never push them out. */
+function sharedWords(owner: string, role: ShareRole | undefined): string {
+  return `Shared with you${roleSuffix(role)}${owner === '' ? '' : ` · by ${owner}`}`;
+}
+
+/** The shared mark's look: the Workspace's guest mark, its words gone; the
+ * button the pill, its press area the bar's height. */
+const SHARED_MARK =
+  'relative inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-1.5 text-sky-950 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring before:absolute before:inset-x-0 before:-inset-y-[7px] before:content-[""]';
+
+/**
+ * A guest's whose mark in the live bar (§7.1), at every width: a tinted
+ * pill of icons, the people and the role's, a button named by the words
+ * in full ("Shared with you by Ann · View only"). Hover or keyboard focus
+ * shows the words; a press (a phone has no hover) opens a panel with them
+ * in full, closed as More's is, the keys back to the frame after.
+ */
+function SharedMark({
+  me,
+  owner,
+  role,
+  keys,
+}: {
+  me: TabMeResponse;
+  owner: string;
+  role: ShareRole | undefined;
+  keys: Pick<TabShell, 'frame' | 'giveKeys'>;
+}) {
+  const { open, close, press } = useBarPanel(keys);
+  const words = sharedWords(owner, role);
+  const RoleIcon = role === undefined ? undefined : ROLE_ICON[role];
+  // The tooltip, one line: Lem's words and the role never cut; the
+  // owner's name in its own box, cut to what is left (S2-1).
+  const lemPart = (
+    <span key="lem" className="shrink-0">
+      Shared with you
+    </span>
+  );
+  const rolePart =
+    role === undefined ? null : (
+      <span key="role" className="shrink-0 whitespace-pre" data-testid="tab-shared-tip-role">
+        {roleSuffix(role)}
+      </span>
+    );
+  const ownerPart =
+    owner === '' ? null : (
+      <span key="owner" className="flex min-w-0 whitespace-pre">
+        {' · by '}
+        <Text value={owner} className="min-w-0" />
+      </span>
+    );
+  return (
+    <span className="relative flex h-8 shrink-0 items-center">
+      <Tooltip
+        content={<span className="flex min-w-0">{[lemPart, rolePart, ownerPart]}</span>}
+        hidden={open}
+        testId="tab-shared-tip"
+      >
+        <button
+          type="button"
+          className={SHARED_MARK}
+          aria-label={words}
+          data-testid="tab-shared-mark"
+          {...press}
+        >
+          <UsersThreeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          {RoleIcon !== undefined && (
+            <span className="inline-flex shrink-0" data-testid="tab-role-mark">
+              <RoleIcon className="size-3.5" aria-hidden="true" />
+            </span>
+          )}
+        </button>
+      </Tooltip>
+      <Popover
+        open={open}
+        onClose={close}
+        align="start"
+        label="Shared with you"
+        testId="tab-shared-panel"
+        backdropTestId="tab-shared-backdrop"
+      >
+        <p className="flex items-center gap-1.5 px-2 py-1 font-medium">
+          <UsersThreeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          Shared with you
+        </p>
+        {owner !== '' && (
+          <p
+            className="flex min-w-0 whitespace-pre px-2 text-muted-foreground"
+            data-testid="tab-shared-owner"
+          >
+            {'by '}
+            <Text value={owner} className="min-w-0" />
+          </p>
+        )}
+        <p className="flex min-w-0 px-2 text-muted-foreground" data-testid="tab-shared-machine">
+          <Text value={machineAlias(me)} className="min-w-0" />
+        </p>
+        {role !== undefined && RoleIcon !== undefined && (
+          <p className="flex items-center gap-1.5 px-2 py-1" data-testid="tab-shared-role">
+            <RoleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            {ROLE_WORD[role]}
+          </p>
+        )}
+      </Popover>
+    </span>
+  );
+}
+
+/** A guest's role as an icon in the interstitial's "Shared with you"
+ * (the Workspace's: an eye, a keyboard, a pointer), named by its words;
+ * below sm only. */
 function RoleMark({ role }: { role: ShareRole }) {
   const Icon = ROLE_ICON[role];
   return (
@@ -418,10 +544,8 @@ function RoleMark({ role }: { role: ShareRole }) {
 }
 
 /** The account's width on a phone, the same in the live bar and the
- * interstitial (§7.1): 48 px beside a guest's longer marks, 64 px for an
- * owner. */
-const GUEST_ACCOUNT = 'max-sm:max-w-12';
-const accountCap = (me: TabMeResponse) => (me.share_id !== undefined ? GUEST_ACCOUNT : 'max-sm:max-w-16');
+ * interstitial, a guest's or not (§7.1): 64 px. */
+const ACCOUNT_CAP = 'max-sm:max-w-16';
 
 /** The signed-in account, in its own box. */
 function Account({ me, className }: { me: TabMeResponse; className?: string }) {
@@ -536,7 +660,7 @@ function Bar({
       className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
       data-testid="tab-bar"
     >
-      <Marks me={me} machine />
+      <Marks me={me} live={shell} />
       {/* Another person's words (their name), quoted and cut, in their own
           box outside Lem's right-hand group (S2-1). */}
       <PresenceNote source={source} resource={me.resource} />
@@ -621,7 +745,7 @@ function Bar({
             Reconnect
           </Button>
         )}
-        <Account me={me} className={accountCap(me)} />
+        <Account me={me} className={ACCOUNT_CAP} />
         <WorkspaceLink href={workspacesHref(workspace, me)} className="hidden sm:inline-flex" />
         <More hideWide={!copyRow} people={people.length} keys={shell}>
           <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
@@ -635,7 +759,7 @@ function Bar({
           {shared && (
             <p className="truncate px-2 pb-1 text-muted-foreground sm:hidden" data-testid="tab-more-machine">
               {machineAlias(me)}
-              {me.role !== undefined && ` · ${ROLE_WORD[me.role]}`}
+              {roleSuffix(me.role)}
             </p>
           )}
           {people.length > 0 && (
@@ -685,12 +809,9 @@ const MORE_REL = 'noopener noreferrer';
 
 /**
  * The bar's More: an icon button and the panel it opens under it, at the
- * right, attached to the bar. While it is open a clear backdrop covers the
- * page, so the press that closes it (or Escape, or the page losing the
- * focus) does nothing else: it never lands in the frame. If the frame had
- * the keys at the press that opened it, they go back to it as it closes,
- * as after the Connection dialog (ADR-0015 §6), unless the user went to a
- * field. hideWide: nothing in it from sm up (no Program copy row there), so
+ * right, attached to the bar (a Popover: the press that closes it never
+ * lands in the frame), the keys back as it closes (useBarPanel).
+ * hideWide: nothing in it from sm up (no Program copy row there), so
  * no button either. people: how many others are here (a count on the
  * button, and in its name, on a phone, where the presence button is in
  * More).
@@ -706,30 +827,7 @@ function More({
   people: number;
   keys: Pick<TabShell, 'frame' | 'giveKeys'>;
 }) {
-  const [open, setOpen] = useState(false);
-  const had = useRef(false);
-  const back = useRef(false);
-  const close = useCallback(() => {
-    setOpen(false);
-    if (!back.current) return;
-    back.current = false;
-    keysBack(
-      () => keys.frame,
-      () => keys.giveKeys(),
-    );
-  }, [keys]);
-  useEffect(() => {
-    if (!open) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', key);
-    window.addEventListener('blur', close);
-    return () => {
-      document.removeEventListener('keydown', key);
-      window.removeEventListener('blur', close);
-    };
-  }, [open, close]);
+  const { open, close, press } = useBarPanel(keys);
   return (
     <span className={cn('relative flex', hideWide && 'sm:hidden')}>
       <Button
@@ -737,21 +835,8 @@ function More({
         variant="ghost"
         className="relative size-7"
         aria-label={people > 0 ? `More, ${people} other ${people === 1 ? 'person' : 'people'} here` : 'More'}
-        aria-expanded={open}
         data-testid="tab-more"
-        onPointerDown={() => {
-          const f = keys.frame;
-          had.current = f !== null && document.activeElement === f;
-        }}
-        onClick={(e) => {
-          if (open) {
-            close();
-            return;
-          }
-          back.current = e.detail !== 0 && had.current;
-          had.current = false;
-          setOpen(true);
-        }}
+        {...press}
       >
         <DotsThreeIcon aria-hidden="true" />
         {/* How many others are here, on a phone: a count, not a dot, so it
@@ -766,25 +851,50 @@ function More({
           </span>
         )}
       </Button>
-      {open && (
-        <>
-          <div
-            className="fixed inset-0 z-30"
-            data-testid="tab-more-backdrop"
-            // The press stays here: no focus moves, nothing under it acts.
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={close}
-          />
-          <div
-            className="absolute right-0 top-8 z-40 flex w-56 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-lg border border-border bg-surface p-1 shadow-sm"
-            data-testid="tab-more-panel"
-          >
-            {children}
-          </div>
-        </>
-      )}
+      <Popover open={open} onClose={close} testId="tab-more-panel" backdropTestId="tab-more-backdrop">
+        {children}
+      </Popover>
     </span>
   );
+}
+
+/**
+ * A bar button that opens a panel under it (More, the shared mark): its
+ * open state, and its press. If the frame had the keys at the pointer
+ * press that opened it, they go back to it as the panel closes, as after
+ * the Connection dialog (ADR-0015 §6), unless the user went to a field;
+ * never after a press from the keyboard.
+ */
+function useBarPanel(keys: Pick<TabShell, 'frame' | 'giveKeys'>) {
+  const [open, setOpen] = useState(false);
+  const had = useRef(false);
+  const back = useRef(false);
+  const close = useCallback(() => {
+    setOpen(false);
+    if (!back.current) return;
+    back.current = false;
+    keysBack(
+      () => keys.frame,
+      () => keys.giveKeys(),
+    );
+  }, [keys]);
+  const press = {
+    'aria-expanded': open,
+    onPointerDown: () => {
+      const f = keys.frame;
+      had.current = f !== null && document.activeElement === f;
+    },
+    onClick: (e: ReactMouseEvent) => {
+      if (open) {
+        close();
+        return;
+      }
+      back.current = e.detail !== 0 && had.current;
+      had.current = false;
+      setOpen(true);
+    },
+  };
+  return { open, close, press };
 }
 
 /** The two-places limit's next step, after the connection's own words. */
