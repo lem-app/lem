@@ -24,11 +24,12 @@ import { ArrowSquareOutIcon, UsersIcon } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
+import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
-import { connecting, statusLabel, tone } from '@/components/workspace/conn';
+import { chipTone, connecting, statusLabel, tone } from '@/components/workspace/conn';
 import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
@@ -453,6 +454,17 @@ function Bar({
     () => conn.snapshot,
   );
   const down = snap.status !== 'open' && !connecting(snap);
+  const [dialog, setDialog] = useState(false);
+  // A page the bfcache gave back asks first whether its session lives
+  // (§8): the dialog goes as the cover comes, so the cover is what shows,
+  // and it does not come back after.
+  const checking = useSyncExternalStore(shell.subscribe, () => {
+    const s = shell.getScreen();
+    return (s.s === 'live' || s.s === 'interstitial') && s.checking === true;
+  });
+  useEffect(() => {
+    if (checking) setDialog(false);
+  }, [checking]);
   const source = presenceSource(me);
   // The connection's words in the status's title too (Detail shows them
   // while it is not open), as the Workspace's chip has them.
@@ -473,15 +485,29 @@ function Bar({
         data-testid="tab-bar-right"
       >
         <PresenceIndicator me={me} shell={shell} />
-        <span
-          className="flex items-center gap-1"
+        {/* The connection's state, as the Workspace's chip: a button that
+            opens the same Connection dialog (ADR-0014 §7). */}
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className={cn(
+            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            chipTone[tone(snap)],
+          )}
           data-testid="tab-status"
           data-status={snap.status}
           title={title}
+          onClick={() => setDialog(true)}
         >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
-          <span className="hidden sm:inline">{statusLabel(snap)}</span>
-        </span>
+          <span className="truncate">{statusLabel(snap)}</span>
+        </button>
+        {dialog && !checking && (
+          <ConnectionDetails
+            tab={{ conn, idle: null, label: resourceName(me), machineAlias: machineAlias(me) }}
+            close={() => setDialog(false)}
+          />
+        )}
         {down && (
           <Button size="xs" variant="outline" onClick={() => void conn.reconnect()}>
             Reconnect
