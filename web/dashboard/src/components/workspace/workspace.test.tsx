@@ -29,6 +29,7 @@ import { FULL_NOTICE, Workspace, WorkspaceFull, type Tab } from '@/runtime/works
 import { SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { LAND_MS, POLL_MS } from '@/runtime/focus-guard';
+import { ARM_MS as STILL_ARM_MS } from './StillLoading';
 import { FrameHost } from '@/runtime/frame-host';
 import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
 import { list, machine, renderSignedIn } from '@/test-utils';
@@ -52,9 +53,14 @@ const { FakeConn, made, create } = vi.hoisted(() => {
     private readonly host: {
       el: HTMLElement;
       post?: (m: { v: 1; t: 'init' } & Record<string, unknown>) => void;
+      reload?: () => void;
     };
     constructor(d: {
-      host: { el: HTMLElement; post?: (m: { v: 1; t: 'init' } & Record<string, unknown>) => void };
+      host: {
+        el: HTMLElement;
+        post?: (m: { v: 1; t: 'init' } & Record<string, unknown>) => void;
+        reload?: () => void;
+      };
       resource: { ref: { id: string } };
     }) {
       this.host = d.host;
@@ -83,6 +89,12 @@ const { FakeConn, made, create } = vi.hoisted(() => {
     });
     close = vi.fn();
     reconnect = vi.fn(async () => {});
+    // The "Still loading" Reload (ResourceConnection.reloadFrame): the frame
+    // in a new element (FrameHost.reload), and its init once up.
+    reloadFrame = vi.fn(async () => {
+      this.host.reload?.();
+      this.host.post?.({ v: 1, t: 'init', kind: 'app', user_id: 'u_1', machine_id: 'm', resource_id: 'r' });
+    });
   }
   // terminal.create, as the dialogs' create path runs it.
   const create = vi.fn<(machineId: string, doc: { kind: string; args: unknown }) => Promise<CreateOutcome>>();
@@ -1342,6 +1354,114 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     for (const go of up) act(go);
     await wait(POLL_MS * 3);
     expect(document.activeElement).toBe(el(next));
+  });
+
+  it('[secure] an app pane reloaded by its "Still loading" Reload: the Reload is outside its cover and neither gives nor strikes; a press on the cover then gives the new frame the keys, and it keeps them', async () => {
+    const { web, toasts } = await typing();
+    const before = el(web);
+    // The app has shown nothing: the hint, with its Reload, over the pane.
+    act(() => fake(web).set({ content: 'failed' }));
+    const hint = screen.getByTestId('still-loading');
+    const reload = within(hint).getByRole('button', { name: 'Reload' });
+    expect(cover(web).contains(reload), '[secure] Reload under the cover').toBe(false);
+    expect(slotOf(web).contains(reload), '[secure] Reload in the covered slot').toBe(false);
+    expect(reload.closest('.pointer-events-auto'), 'Reload takes no press').not.toBeNull();
+    // Past its arming (StillLoading ARM_MS).
+    await wait(STILL_ARM_MS + 50);
+    press(reload);
+    act(() => reload.focus());
+    act(() => reload.click());
+    await wait(POLL_MS * 3);
+    expect(fake(web).reloadFrame).toHaveBeenCalledTimes(1);
+    expect(el(web), 'the frame did not come back in a new element').not.toBe(before);
+    expect(document.activeElement, 'the Reload gave the keys').toBe(reload);
+    expect(toasts.getSnapshot(), 'the Reload was struck').toEqual([]);
+    expect(cover(web)).toBeTruthy();
+    // The app is up: the user presses its pane.
+    act(() => fake(web).set({ content: 'loaded' }));
+    press(cover(web));
+    await wait(POLL_MS * 6);
+    expect(document.activeElement, '[secure] the reloaded frame lost the keys the user gave it').toBe(
+      el(web),
+    );
+    expect(screen.queryByTestId(`cover-${web.ref.id}`)).toBeNull();
+    expect(toasts.getSnapshot(), 'the frame given the keys was struck').toEqual([]);
+  });
+
+  it('[secure] a terminal reloaded in a new element (a build mismatch at its open): a press on its cover gives it the keys, and it keeps them', async () => {
+    const { shell, web, toasts } = await typing();
+    press(cover(web));
+    await wait(POLL_MS * 3);
+    const before = el(shell);
+    act(() => shell.host?.reload());
+    expect(el(shell)).not.toBe(before);
+    act(() =>
+      shell.host?.post({
+        v: 1,
+        t: 'init',
+        kind: 'terminal',
+        user_id: 'u_1',
+        machine_id: 'm',
+        resource_id: 'r',
+      } as never),
+    );
+    press(cover(shell));
+    await wait(POLL_MS * 6);
+    expect(document.activeElement, '[secure] the reloaded terminal lost the keys the user gave it').toBe(
+      el(shell),
+    );
+    expect(screen.queryByTestId(`cover-${shell.ref.id}`)).toBeNull();
+    expect(toasts.getSnapshot()).toEqual([]);
+  });
+
+  it('[secure] the Connection dialog opened from the pane with the keys gives them back as it closes; not from the keyboard, nor out of a field the user is in', async () => {
+    const { shell } = await typing();
+    const chip = () => screen.getByRole('button', { name: 'Connection: shell' });
+    const closeDialog = () => {
+      const d = screen.getByRole('dialog', { name: 'Connection' });
+      fireEvent.click(within(d).getByRole('button', { name: 'Close' }));
+    };
+    expect(document.activeElement).toBe(el(shell));
+    act(() => {
+      fireEvent.pointerDown(chip());
+      chip().focus();
+      fireEvent.click(chip(), { detail: 1 });
+    });
+    await wait(POLL_MS * 3);
+    expect(screen.getByRole('dialog', { name: 'Connection' })).toBeTruthy();
+    expect(document.activeElement).not.toBe(el(shell));
+    act(() => closeDialog());
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, 'typing does not go on in the pane after the dialog').toBe(el(shell));
+    expect(screen.queryByTestId(`cover-${shell.ref.id}`)).toBeNull();
+    // From the keyboard: nothing given back.
+    act(() => {
+      chip().focus();
+      fireEvent.click(chip(), { detail: 0 });
+    });
+    await wait(POLL_MS * 3);
+    act(() => closeDialog());
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).not.toBe(el(shell));
+    // The user in a field as it closes: the keys stay there.
+    press(cover(shell));
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(shell));
+    act(() => {
+      fireEvent.pointerDown(chip());
+      chip().focus();
+      fireEvent.click(chip(), { detail: 1 });
+    });
+    await wait(POLL_MS * 3);
+    const field = document.createElement('input');
+    document.body.append(field);
+    act(() => {
+      closeDialog();
+      field.focus();
+    });
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, 'the keys left the field the user went to').toBe(field);
+    field.remove();
   });
 
   it('[secure] a pane’s Type in gives its frame the keys', async () => {

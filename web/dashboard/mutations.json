@@ -1299,6 +1299,32 @@
       }
     ]
   },
+  "focus-reload-follow": {
+    "control": "Merge of #273: the guard follows a frame reloaded in a new element (FrameHost onElement): removed, a press on a reloaded pane's cover gives the keys to an element the guard does not know, and they are taken back",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "t.idle === null ? [t.host.onElement((el, was) => guard.swap(was, el))] : [],",
+        "replace": "t.idle === null ? [t.host.onElement(() => {})] : [],"
+      }
+    ]
+  },
+  "focus-keys-back-field": {
+    "control": "Merge of #272: the keys go back to a frame after its Connection dialog only if the user is in no field of the dashboard's: removed, the rest of a line typed in a field goes into the terminal",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": [
+      "src/runtime/focus-guard.test.ts",
+      "src/tab/TabApp.test.tsx",
+      "src/components/workspace/workspace.test.tsx"
+    ],
+    "edits": [
+      {
+        "find": "    if (a instanceof HTMLElement && typable(a)) return;\n    give();",
+        "replace": "    give();"
+      }
+    ]
+  },
   "focus-field-focusin": {
     "control": "Review of f30f65a9, R3-S2-2: the user going to a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the keys out of the field",
     "file": "src/runtime/focus-guard.ts",

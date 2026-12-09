@@ -406,6 +406,15 @@ export function WorkspaceView({
       : [],
   );
   useEffect(() => guard.setFrames(guarded));
+  // A frame reloaded in a new element (the "Still loading" Reload, a build
+  // mismatch at the open): the guard follows it at once, not at the next
+  // render, or it takes the next give to it for an unknown frame's grab.
+  useEffect(() => {
+    const stops = slots.flatMap((t) =>
+      t.idle === null ? [t.host.onElement((el, was) => guard.swap(was, el))] : [],
+    );
+    return () => stops.forEach((stop) => stop());
+  }, [guard, slots]);
   // The tab the user showed here gets the keys, once its frame is drawn.
   useEffect(() => {
     const id = workspace.wantsKeys();

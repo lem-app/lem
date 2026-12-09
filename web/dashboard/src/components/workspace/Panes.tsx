@@ -68,6 +68,7 @@ import {
   statusLabel,
   tone,
   useConn,
+  useConnectionOpen,
   viewEndText,
   type TabStatus,
 } from './conn';
@@ -154,6 +155,7 @@ export function PaneHead({
 }) {
   const s = useConn(tab);
   const dialogs = useDialogs();
+  const openConn = useConnectionOpen(tab);
   const inv = useInventory();
   const sharing = useSharing().state === 'on';
   const appsOn = useAppSharing();
@@ -259,7 +261,8 @@ export function PaneHead({
               'inline-flex min-w-0 shrink-[8] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               chipTone[t],
             )}
-            onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
+            onPointerDown={openConn.onPointerDown}
+            onClick={openConn.onClick}
           >
             <Dot tone={t} pulse={connecting(s)} />
             <span className="truncate">{statusLabel(s)}</span>

@@ -258,6 +258,8 @@ export class TabShell {
   /** Arms the terminal frame again if the page names it and no cover is up
    * (ADR-0015 §6.6); null: no frame. */
   private rearm: (() => void) | null = null;
+  /** The frame's host while live; null: none. */
+  private host: FrameHost | null = null;
 
   constructor(private readonly d: ShellDeps) {
     this.now = d.now ?? Date.now;
@@ -488,6 +490,7 @@ export class TabShell {
       if (has) rearm();
     };
     this.rearm = rearm;
+    this.host = host;
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,
@@ -504,6 +507,22 @@ export class TabShell {
     });
     this.starting = false;
     this.set({ s: 'live' });
+  }
+
+  /** The frame's element (null: none): whether it has the keys is the
+   * page's reading (document.activeElement). */
+  get frame(): HTMLIFrameElement | null {
+    return this.host?.el ?? null;
+  }
+
+  /** The page's own give to its frame (FrameHost.focus): after the bar's
+   * Connection dialog closes, if the frame had the keys when it was opened.
+   * Not under a restore's cover. */
+  giveKeys(): void {
+    const s = this.screen;
+    if (s.s !== 'live' && s.s !== 'interstitial') return;
+    if (s.checking === true) return;
+    this.host?.focus();
   }
 
   /** The bar's Program copy switch (§9): off pauses program copy in this
@@ -543,6 +562,7 @@ export class TabShell {
     this.recoverTimer = null;
     this.interstitial = null;
     this.rearm = null;
+    this.host = null;
     this.conn?.close('signout');
     this.conn = null;
     this.socket?.close();

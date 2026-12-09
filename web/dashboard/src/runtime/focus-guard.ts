@@ -111,6 +111,25 @@ export function markGiven(el: HTMLIFrameElement, at: number = performance.now())
   gaveAt.set(el, at);
 }
 
+/**
+ * After a modal dialog of D's closed (Connection, opened from a pane's or
+ * the tab's own status): the keys back to the frame that had them when it
+ * was opened (the caller's reading, at the press that opened it, before the
+ * press moved them), by D's own give, so typing goes on without a click.
+ * Once the dialog has handed the focus back to its opener. Not if the user
+ * put the keys in a field of D's meanwhile, nor to a frame no longer in the
+ * page.
+ */
+export function keysBack(el: () => HTMLIFrameElement | null, give: () => void): void {
+  setTimeout(() => {
+    const f = el();
+    if (f === null || !f.isConnected) return;
+    const a = f.ownerDocument.activeElement;
+    if (a instanceof HTMLElement && typable(a)) return;
+    give();
+  }, 0);
+}
+
 export interface GuardFrame {
   /** The tab's ID. */
   id: string;
@@ -238,6 +257,28 @@ export class FocusGuard {
     this.frames = frames;
     for (const id of [...this.strikes.keys()]) if (!frames.some((f) => f.id === id)) this.strikes.delete(id);
     if (this.grantedId !== null && !frames.some((f) => f.id === this.grantedId)) this.setGranted(null);
+    this.check();
+  }
+
+  /**
+   * A frame's element replaced by a new one (FrameHost reload: the "Still
+   * loading" Reload, a build mismatch at the open): the tab's frame is the
+   * new element from now on, or the guard would take every give to it for
+   * an unknown frame's grab. What the guard held of the old element goes:
+   * its grant (a new document, given nothing yet), a give to it, its late
+   * landing and its hide. The tab's strikes stay: they are the tab's.
+   */
+  swap(was: HTMLIFrameElement, el: HTMLIFrameElement): void {
+    if (this.stopped) return;
+    const f = this.frames.find((x) => x.el === was);
+    if (f === undefined) return;
+    this.frames = this.frames.map((x) => (x.el === was ? { ...x, el } : x));
+    if (this.grantedId === f.id) this.setGranted(null);
+    if (given?.el === was) given = null;
+    if (this.answered?.el === was) this.answered = null;
+    if (this.leaving?.el === was) this.leaving = null;
+    this.hiddenAt.delete(was);
+    if (this.hidden.delete(was)) was.hidden = false;
     this.check();
   }
 
@@ -612,7 +653,7 @@ function heldModifier(e: KeyboardEvent): boolean {
 }
 
 /** A D element the keys may go back to: one to type in, not a button. */
-function typable(el: HTMLElement): boolean {
+export function typable(el: HTMLElement): boolean {
   if (el.isContentEditable || el instanceof HTMLTextAreaElement) return !el.matches(':disabled');
   if (!(el instanceof HTMLInputElement)) return false;
   const notText = [

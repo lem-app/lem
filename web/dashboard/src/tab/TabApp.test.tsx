@@ -828,3 +828,68 @@ describe("the bar's connection state opens the Workspace's Connection dialog (AD
       expect(text, `the guest's dialog showed ${secret}`).not.toContain(secret);
   });
 });
+
+describe('the keys after the Connection dialog (ADR-0015 §6, #272)', () => {
+  /** A live tab whose frame is an iframe in the page; giveKeys spied. */
+  function framed() {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const giveKeys = vi.fn();
+    const shell = {
+      ...liveShell(
+        me({ kind: 'terminal' }),
+        null,
+        null,
+        NO_SHARES,
+        fakeConn({ status: 'open', path: 'direct' }),
+      ),
+      frame,
+      giveKeys,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    const close = () => {
+      const dialog = screen.getByRole('dialog', { name: 'Connection' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    };
+    return { frame, giveKeys, close };
+  }
+  afterEach(() => {
+    for (const f of document.querySelectorAll('iframe')) f.remove();
+  });
+
+  it('the frame had the keys when the chip was pressed: they go back to it, by the page’s give, once the dialog has closed', () => {
+    const { frame, giveKeys, close } = framed();
+    frame.focus();
+    press(screen.getByTestId('tab-status'));
+    expect(screen.getByRole('dialog', { name: 'Connection' })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(10));
+    expect(giveKeys, 'the keys went to the frame while the dialog was open').not.toHaveBeenCalled();
+    close();
+    expect(giveKeys, 'given before the dialog handed the focus back').not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(0));
+    expect(giveKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('[secure] not when the frame did not have them, nor opened from the keyboard, nor if the user went to a field of the page meanwhile', () => {
+    const { frame, giveKeys, close } = framed();
+    // The keys elsewhere at the press.
+    press(screen.getByTestId('tab-status'));
+    close();
+    act(() => vi.advanceTimersByTime(10));
+    // From the keyboard: a click with no detail.
+    frame.focus();
+    fireEvent.click(screen.getByTestId('tab-status'), { detail: 0 });
+    close();
+    act(() => vi.advanceTimersByTime(10));
+    // A field of the page has the keys once the dialog is gone.
+    frame.focus();
+    press(screen.getByTestId('tab-status'));
+    close();
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    act(() => vi.advanceTimersByTime(10));
+    field.remove();
+    expect(giveKeys).not.toHaveBeenCalled();
+  });
+});

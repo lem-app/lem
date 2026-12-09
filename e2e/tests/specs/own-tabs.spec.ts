@@ -780,6 +780,11 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(p.getByRole('dialog', { name: 'Connection' }), 'Escape left the dialog open').toBeHidden();
     await p.waitForTimeout(1000);
     await expect(f.locator('.lem-test-rows'), `${SECURE} keys typed into the dialog reached the terminal`).not.toContainText(kept);
+    // The dialog gone, the keys are back in the terminal, which had them
+    // when it opened: typing goes on without a click (ADR-0015 §6).
+    await expect.poll(() => f.evaluate(() => document.hasFocus()), { timeout: 5_000 }).toBe(true);
+    await p.keyboard.type(`echo back-$((6*7))\r`);
+    await expect(f.locator('.lem-test-rows'), 'typing after the dialog closed did not reach the terminal').toContainText('back-42');
     let d = await dialogOf(p);
     await expect(d.getByTestId('connection-path')).toHaveText('Direct');
     await expect(d).toContainText(`${r.label} on machine-a`);

@@ -26,6 +26,7 @@ import {
   HIDE_MS,
   LAND_MS,
   LEAVE_MS,
+  keysBack,
   markGiven,
   POLL_MS,
   RETAKE_AT,
@@ -919,5 +920,75 @@ describe('the reads', () => {
     expect(seen.at(-1)).toEqual([null, null]);
     expect(seen).toContainEqual(['term', 'term']);
     expect(seen).toContainEqual(['app', 'app']);
+  });
+});
+
+describe('a frame reloaded in a new element (FrameHost reload, #273)', () => {
+  /** The app's frame replaced by a new element in its place, as FrameHost
+   * reload does, and the guard told (swap). */
+  function reload(w: World): HTMLIFrameElement {
+    const fresh = document.createElement('iframe');
+    fresh.title = w.app.title;
+    w.app.replaceWith(fresh);
+    w.guard.swap(w.app, fresh);
+    return fresh;
+  }
+
+  it('[secure] the new element is the tab’s frame: D’s give to it is granted, not taken for an unknown frame’s grab', () => {
+    const w = setup();
+    give(w.term);
+    const fresh = reload(w);
+    give(fresh);
+    expect(document.activeElement, '[secure] the reloaded frame lost the keys D gave it').toBe(fresh);
+    expect(w.guard.granted).toBe('app');
+    expect(w.strikes).toEqual([]);
+  });
+
+  it('[secure] its grant does not carry over (a new document, given nothing): the new element taking the keys itself is struck', () => {
+    const w = setup();
+    give(w.app);
+    expect(w.guard.granted).toBe('app');
+    const fresh = reload(w);
+    expect(w.guard.granted, '[secure] the reloaded frame kept the grant').toBeNull();
+    // Past the old element's give (answered).
+    vi.advanceTimersByTime(GIVE_MS);
+    grab(fresh);
+    expect(w.strikes.map((x) => x.frame)).toEqual(['app']);
+  });
+
+  it('[secure] the tab’s strikes carry over: a reload does not wipe them', () => {
+    const w = setup();
+    give(w.term);
+    grab(w.app);
+    vi.advanceTimersByTime(HIDE_MS);
+    const fresh = reload(w);
+    give(w.term);
+    grab(fresh);
+    vi.advanceTimersByTime(HIDE_MS);
+    give(w.term);
+    grab(fresh);
+    expect(w.strikes.map((x) => x.count)).toEqual([1, 2, 3]);
+    expect(w.strikes.at(-1)?.last, '[secure] a reload reset the strikes').toBe(true);
+  });
+});
+
+describe('the keys back after a modal dialog of D’s (keysBack, #272)', () => {
+  it('[secure] gives once the dialog has handed the focus back, to a frame still in the page; not if the user is in a field, nor to a frame gone', () => {
+    const w = setup();
+    const give = vi.fn();
+    keysBack(() => w.term, give);
+    expect(give, 'given before the dialog closed').not.toHaveBeenCalled();
+    vi.advanceTimersByTime(0);
+    expect(give).toHaveBeenCalledTimes(1);
+    keysBack(() => w.term, give);
+    w.field.focus();
+    vi.advanceTimersByTime(0);
+    expect(give, 'the keys pulled out of a field the user went to').toHaveBeenCalledTimes(1);
+    w.button.focus();
+    keysBack(() => null, give);
+    const gone = document.createElement('iframe');
+    keysBack(() => gone, give);
+    vi.advanceTimersByTime(0);
+    expect(give).toHaveBeenCalledTimes(1);
   });
 });

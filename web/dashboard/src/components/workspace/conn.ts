@@ -15,8 +15,9 @@
 
 /** A tab's connection, in words and tones, for the workspace and its dialog. */
 
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore, type MouseEvent } from 'react';
 import type { Tone } from '@/components/brand';
+import { useDialogs } from '@/components/dialogs/controller';
 import type { ShareItem } from '@/api/types';
 import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
@@ -199,3 +200,28 @@ export const chipTone: Record<Tone, string> = {
   red: 'border-red-200 bg-red-50 text-red-700',
   grey: 'border-border bg-subtle text-secondary-foreground',
 };
+
+/**
+ * A press on a pane's connection status opens its Connection dialog. The
+ * pane's frame had the keys just before (read at pointerdown, before the
+ * press moves them to the button): the dialog gives them back as it closes,
+ * so typing goes on without a click (ConnectionDialog). From the keyboard
+ * (a click with no detail) the frame had none.
+ */
+export function useConnectionOpen(tab: Tab): {
+  onPointerDown: () => void;
+  onClick: (e: MouseEvent) => void;
+} {
+  const dialogs = useDialogs();
+  const had = useRef(false);
+  return {
+    onPointerDown: () => {
+      had.current = tab.idle === null && tab.host.el.ownerDocument.activeElement === tab.host.el;
+    },
+    onClick: (e) => {
+      const keys = e.detail !== 0 && had.current;
+      had.current = false;
+      dialogs.open({ kind: 'connection', tabId: tab.id, ...(keys ? { keys: true as const } : {}) });
+    },
+  };
+}

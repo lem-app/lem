@@ -110,6 +110,23 @@ A pane open in its own tab (ADR-0014 §13) holds no frame: nothing to give, stri
 Use here frames the tab again and asks the keys for it once drawn, as a tab shown does, through the
 same held give and the same field rule.
 
+**A frame reloaded in a new element** (`FrameHost.reload`: the "Still loading" hint's Reload, a
+build mismatch at the open). The guard knows frames by element, so it follows the swap
+(`FrameHost.onElement`, `FocusGuard.swap`) the moment it happens, not at the next render: else a
+press on the pane's cover gives the keys to an element the guard does not know, and it takes them
+back. The old element's grant, a give to it, its late landing and its hide go (a new document is
+given nothing); the tab's strikes stay. The hint's Reload is a dashboard button over the pane,
+outside its cover and its covered slot: a press on it moves the keys to the button, and is
+neither a give nor a strike.
+
+**The Connection dialog** (the pane's status, the status bar, the own tab's bar). A modal dialog
+holds the keys while open, so the frame's window blurs and a terminal's gate disarms: nothing typed
+reaches it (OT-E14). If the frame had the keys at the press that opened the dialog (read at
+`pointerdown`, before the press moves them), the dialog gives them back by `D`'s own give once it
+has closed and handed the focus back to its opener (`keysBack`), so typing goes on without a
+click. Not from the keyboard (the frame had none), not if the user is in a field of `D`'s by then,
+and not under an own tab's restore cover.
+
 **The press.** The cover cancels its `pointerdown`, which leaves the press no mouse events: a tap's
 come after its `pointerup`, when the cover is gone, and its `mousedown` put the keys back on the
 Workspace (every tap test on the emulated phone failed so).
@@ -328,12 +345,15 @@ open nothing in `D` (spec "keys typed right after a strike"), all three engines.
 
 Every control has a test that fails without it.
 
-**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (64 in all)
+**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (66 in all)
 are all killed by vitest. Added in the third round: `focus-cover-a11y`, `focus-land-once`,
 `focus-land-chromium`, `focus-keys-granted`, `focus-keys-read`, `focus-term-told`,
 `focus-tab-rearm-named`, `focus-tab-rearm-cover`; in the fourth: `focus-give-supersedes`,
 `focus-field-focusin`, `focus-field-key`, `focus-field-wait`, `focus-field-shown`; in the fifth:
-`focus-leave-bound`, `focus-leave-reached`, `focus-leave-seen`, `focus-leave-give`. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
+`focus-leave-bound`, `focus-leave-reached`, `focus-leave-seen`, `focus-leave-give`; with the merge of
+#272 and #273: `focus-reload-follow`, `focus-keys-back-field`. A reloaded frame's grant not carried over has no
+entry of its own: the old element leaves the page with the keys, so the read that follows ends
+the grant anyway. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
 `term.test.mjs` and guarded by the runtime entries below.
 
 **Runtime (`web/tests-runtime/fakecp/mutations.json`).** An entry is kept only where a runtime spec
