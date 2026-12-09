@@ -551,6 +551,16 @@ his phone) keep working with one armed click, and no URL reaches the app without
 - *2026-12-08: ADR-0015 §9 changes this link to **Workspaces**, opening the Workspace. A tab opened
   from a pane moved that pane out (§13), so the Workspace it opens no longer holds it; the
   resource opens there again from its machine page, or from **Shared with you** for a guest.*
+- *2026-12-09: the connection's state is a chip, as the Workspace pane's: its dot and its words
+  ("Connected · direct", "Connected · relayed", "Connected · relay only", "Connecting…"), at every
+  width (the bar wraps on a phone, §9). It is a button that opens the Workspace's **Connection**
+  dialog, the same component (`ConnectionDetails`): state, path, detail, reconnects left,
+  **Reconnect (n)** and **Relay only** / **Allow direct**. Everything in it reads the tab's own
+  `ResourceConnection` and acts through its `reconnect`, whose permit is the tab API's signed
+  `POST /__lem/tab/connections` with the transport chosen (§5.2): no route of `D`'s, and no new one.
+  A guest's dialog is the one a guest's Workspace shows: the resource's and machine's names, no
+  identifiers. The machine's own Direct-only setting stays on its machine page, not in either
+  dialog.*
 - Names come from the CP (`/__lem/tab/me`) and are set as text, never markup, never from a frame;
   the document title is "*grafana* · *nas*". This replaces the chrome `D` draws around a frame today
   (ADR-0003 §5).
