@@ -64,7 +64,15 @@ import { stamp } from '@/lib/stamp';
 import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
-import { pageStorage, pruneElsewhere, readElsewhere, readRail, writeElsewhere, writeRail } from './persist';
+import {
+  elsewhereKey,
+  pageStorage,
+  pruneElsewhere,
+  readElsewhere,
+  readRail,
+  writeElsewhere,
+  writeRail,
+} from './persist';
 import { ProgramCopy } from './program-copy';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { ReconnectLimiter } from './reconnect';
@@ -256,6 +264,22 @@ export class Workspace {
     this.store = store;
     this.view = { ...this.view, rail: readRail(store, userId) };
     this.copy = new ProgramCopy(store, userId);
+    // Another Workspace page of this user, in this browser, put a pane in
+    // its own tab: this page's pane of that tab lets go too (ADR-0014 §13).
+    // Use here there is that page's own: here the pane stays as it is, so
+    // this path never makes a second connected pane.
+    if (store !== null && typeof window !== 'undefined') {
+      const mine = elsewhereKey(userId, '');
+      window.addEventListener(
+        'storage',
+        (e: StorageEvent) => {
+          if (e.storageArea !== store || e.key === null || !e.key.startsWith(mine) || e.newValue !== '1')
+            return;
+          this.elsewhere(e.key.slice(mine.length));
+        },
+        { signal: this.signal },
+      );
+    }
   }
 
   get snapshot(): WorkspaceView {

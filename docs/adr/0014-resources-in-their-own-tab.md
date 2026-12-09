@@ -767,7 +767,15 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
     `D`'s `localStorage`, removed at sign-out and when the tab is closed or leaves the stored
     workspace), so a reload connects no second copy. **Use here** connects the pane again; the pane
     menu has **Use here** in place of "Open in its own tab", and its X closes it. From Details,
-    every pane of the resource that is still connected lets go.
+    every pane of the resource that is still connected lets go. Opening the resource again from the
+    rail or its machine page shows its placeholder pane, as for any tab already open; it does not
+    connect it.
+  - Other Workspace pages of the same user in this browser follow: each hears the state's
+    `localStorage` key set (a storage event, with the same `storageArea` check as the mark's, and
+    for this user's keys only) and lets go of its pane of that tab. **Use here** is the page's own:
+    the key goes, and the other pages keep their placeholders until their own **Use here** or a
+    reload. No page's pane connects because of another page, so this path never makes two connected
+    panes.
   - The own tab is left as it is when the pane is used again: `D` has no route that ends one tab
     session (`replaced` is the 65th row's eviction, not a target), so a terminal has two viewers
     until the tab is closed, and an app two frames with their own storage. Nor does `D` learn that
