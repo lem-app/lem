@@ -4,9 +4,11 @@
   on 2026-12-03 is made precise here against the code as it is on `main` at `c3bc2dd`, and
   extended for what landed since: sharing (ADR-0010, ADR-0013), own tabs and their Connection
   dialog (ADR-0014), the relay pools (ADR-0015 §8.4) and the reconnect limiter. Revision 2 answers
-  the review `adr-0016-direct-only-review.md` (five S2, seven S3; Appendix A) and records the
-  owner's decisions on the six questions (§17). The build is slated after v0.1.10; its engine
-  release is v0.1.11.
+  the review `adr-0016-direct-only-review.md` (five S2, seven S3; Appendix A) and turns the six
+  questions into working decisions (§17), each marked with its source: the owner ruled on the
+  feature (2026-12-03, a narrower Auto overriding included) and on the schedule (2026-12-09: the
+  build comes after v0.1.10; its engine release is v0.1.11); the rest are recommendations the
+  independent reviewer agreed with, which the owner has seen and not yet ruled on.
 - **Date:** 2026-12-09 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0015 workspaces and panes; 0016 is
   the next free number.
@@ -180,7 +182,7 @@ owner's side and the guest's own default say direct, `owner` is reported: changi
 default would not help the guest.
 
 "Auto" at a narrower scope is an **exception**: a resource set to Auto on a machine set to Direct
-only may relay. That is the approved "most specific wins" (§17 D1). The machine page lists every
+only may relay. That is the approved "most specific wins" (owner, 2026-12-03; §17 D1). The machine page lists every
 resource whose Auto overrides the machine's Direct only, and choosing Direct only on the machine
 names them at that moment (§11.3 C7, C8); the resource dialog says it too (C15).
 
@@ -785,27 +787,34 @@ are Lem's. If a build step finds it must change any mapped path (`connection.js`
 likely one, if the frame's SWSP layer had to learn the close reason), that change gets its
 `docs/fork/UPSTREAM.md` entry in the same commit.
 
-## 17. Decided (owner, 2026-12-09)
+## 17. Working decisions
 
-The six questions of revision 1 are settled. The build is slated for after v0.1.10; its engine
-release is v0.1.11.
+Each item names its source. **Owner** means the owner ruled on it; **recommended** means the tech
+lead recommended it and the independent reviewer agreed, and the owner has seen it and **not yet
+ruled**. Recommended items stand as the working design until the owner rules.
 
-- **D1. A resource's Auto overrides its machine's Direct only: kept**, on the review's condition:
-  the machine page lists the overrides (C7) and choosing Direct only on the machine names them at
-  that moment (C8).
-- **D2. No local lock now.** A compromised CP can already intercept the connection (ADR-0002 §12);
-  owner-signed operations (ADR-0002 §14) are the general fix. §13.2 states what a compromised CP
-  can do meanwhile.
-- **D3. No re-authentication before loosening.** ADR-0007 asks for it only to approve or replace
-  a machine; the change is the owner's, journaled by the engine and audited by the CP.
-- **D4. An account default change applies to new connections.** This browser's relayed panes
-  reconnect at once (C3); other browsers' relayed connections stay relayed until they next
-  connect, said at the choice only when there are any (C4). Machine and resource changes close
-  relayed connections everywhere, since the engine knows the pair.
+- **D0. Schedule.** *Owner, 2026-12-09.* The build comes after v0.1.10; its engine release is
+  v0.1.11.
+- **D1. A resource's Auto overrides its machine's Direct only.** *Owner, 2026-12-03* (part of the
+  approved feature: three scopes, most specific wins). The review's condition, recommended and
+  reviewer-agreed, owner not yet ruled: the machine page lists the overrides (C7) and choosing
+  Direct only on the machine names them at that moment (C8).
+- **D2. No local lock now.** *Recommended, reviewer agreed, owner has not ruled.* A compromised CP
+  can already intercept the connection (ADR-0002 §12); owner-signed operations (ADR-0002 §14) are
+  the general fix. §13.2 states what a compromised CP can do meanwhile.
+- **D3. No re-authentication before loosening.** *Recommended, reviewer agreed, owner has not
+  ruled.* ADR-0007 asks for it only to approve or replace a machine; the change is the owner's,
+  journaled by the engine and audited by the CP.
+- **D4. An account default change applies to new connections.** *Recommended, reviewer agreed,
+  owner has not ruled.* This browser's relayed panes reconnect at once (C3); other browsers'
+  relayed connections stay relayed until they next connect, said at the choice only when there
+  are any (C4). Machine and resource changes close relayed connections everywhere, since the
+  engine knows the pair.
 - **D5. The engine is released first** (v0.1.11), then the CP and dashboard that offer the
-  setting. Choosing the Direct only default names the user's machines still below 5 (C2).
+  setting; choosing the Direct only default names the user's machines still below 5 (C2).
+  *Recommended, reviewer agreed, owner has not ruled* (the owner's schedule, D0, is compatible).
 - **D6. Sharing-off control planes negotiate 5**, with DO-20 testing the version 2 to 4 paths
-  there.
+  there. *Recommended, reviewer agreed, owner has not ruled.*
 
 ## 18. Changes to earlier decisions (on acceptance)
 
@@ -834,3 +843,4 @@ release is v0.1.11.
 | S3-6 tighten only on `succeeded` | Accepted (§5.1) |
 | S3-7 `transport` to an old dashboard | Noted in §6.2 |
 | Tests to add | DO-5, DO-6, DO-7, DO-11, DO-12 sharpened; DO-18, DO-19, DO-20 added |
+| The six questions | Recorded as working decisions (§17) with their sources: D0 (schedule) and D1's override rule are the owner's; D1's condition and D2 to D6 are the review's recommendations, which the owner has not yet ruled on |
