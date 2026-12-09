@@ -74,10 +74,9 @@ readonly -a ALLOWLIST=()
 
 # Emit a GitHub Actions annotation when running in CI, otherwise stay quiet.
 annotate_error() {
-  local file="$1"
+  local file="$1" title="${2:-Missing license header}" msg="${3:-"$1 is missing '$SPDX_TAG'"}"
   if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-    printf '::error file=%s,line=1,title=Missing license header::%s\n' \
-      "$file" "$file is missing '$SPDX_TAG'"
+    printf '::error file=%s,line=1,title=%s::%s\n' "$file" "$title" "$msg"
   fi
 }
 
@@ -124,6 +123,12 @@ has_header() {
 # The list is the import mapping itself, so it cannot drift: a NEW file is not
 # in the mapping and still needs the header.
 declare -A IMPORTED=()
+# Imported paths whose file docs/fork/UPSTREAM.md records as rewritten as Lem
+# code, no upstream line left: they carry the AGPL header.
+declare -A REWRITTEN=(
+  ['cmd/lem/main.go']=1
+  ['cmd/lem-control/main.go']=1
+)
 load_imported() {
   # The list is committed (third_party/bitbang/imported-paths.txt) so the gate
   # works without the upstream checkouts, e.g. on a CI runner. When the
@@ -179,7 +184,7 @@ main() {
   load_imported
   load_vendored
   local checked=0 skipped=0 file
-  local -a missing=()
+  local -a missing=() relicensed=()
 
   if [[ ${#vendored_drift[@]} -gt 0 ]]; then
     printf '\n%s\n' "Vendored file(s) missing or not matching $VENDORED_MANIFEST:"
@@ -214,6 +219,9 @@ main() {
 
     if [[ -n "${IMPORTED[$file]:-}" || -n "${VENDORED[$file]:-}" ]]; then
       skipped=$((skipped + 1))
+      # They keep their own licence: an AGPL header there is a mistake,
+      # unless the ledger records the file as rewritten (REWRITTEN).
+      has_header "$file" && [[ -z "${REWRITTEN[$file]:-}" ]] && relicensed+=("$file")
       continue
     fi
 
@@ -233,6 +241,16 @@ main() {
       missing+=("$file")
     fi
   done < <(git ls-files -z -- "${SOURCE_GLOBS[@]}")
+
+  if [[ ${#relicensed[@]} -gt 0 ]]; then
+    printf '\n%s\n' "'$SPDX_TAG' in ${#relicensed[@]} imported or vendored file(s):"
+    for file in "${relicensed[@]}"; do
+      printf '  %s\n' "$file"
+      annotate_error "$file" 'AGPL header on a file with its own licence' "$file keeps its own licence: remove '$SPDX_TAG'"
+    done
+    printf '\n%s\n' "Files imported from BitBang keep their MIT licence, vendored files theirs (THIRD_PARTY_NOTICES.md): remove the AGPL header."
+    return 1
+  fi
 
   if [[ ${#missing[@]} -gt 0 ]]; then
     printf '\n%s\n' "Missing '$SPDX_TAG' in ${#missing[@]} file(s):"
