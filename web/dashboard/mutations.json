@@ -975,7 +975,7 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "this.swallow = { until: t + SWALLOW_MS, held: new Set() };",
+        "find": "    if (back === null || this.doc.activeElement !== back)\n      this.swallow = { until: t + SWALLOW_MS, held: new Set() };\n",
         "replace": ""
       }
     ]
@@ -1010,6 +1010,94 @@
       {
         "find": "covered={t.id !== granted}",
         "replace": "covered={false}"
+      }
+    ]
+  },
+  "focus-cover-a11y": {
+    "control": "S2 (review of d8ed92b9): a covered frame is out of the accessibility tree until given the keys: removed, a screen reader's activation in it is a strike",
+    "file": "src/components/workspace/Panes.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "aria-hidden={cover ? 'true' : undefined}",
+        "replace": "aria-hidden={undefined}"
+      }
+    ]
+  },
+  "focus-land-once": {
+    "control": "S3-1: a late landing goes unstruck once per hide: removed, a hidden frame grabs unstruck again and again within LAND_MS",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      this.hiddenAt.delete(f.el);\n      const to",
+        "replace": "      const to"
+      }
+    ]
+  },
+  "focus-land-chromium": {
+    "control": "S3-1: only Chromium lands late: removed, on WebKit a hidden frame's own grab right after its hide goes unstruck",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "this.lateLanding && !f.shown",
+        "replace": "!f.shown"
+      }
+    ]
+  },
+  "focus-keys-granted": {
+    "control": "ADR-0015 §6.6: a terminal that took the keys is armed again only if D gave it them: removed, a terminal pushed into is armed and its shell gets the keys",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (has && this.grantedId === id) this.hooks.rearm(id);",
+        "replace": "if (has) this.hooks.rearm(id);"
+      }
+    ]
+  },
+  "focus-keys-read": {
+    "control": "ADR-0015 §6.6: a terminal's keys message is read at once: removed, a move out of it waits for the next poll",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "    if (this.stopped) return;\n    this.check();\n    if (has",
+        "replace": "    if (this.stopped) return;\n    if (has"
+      }
+    ]
+  },
+  "focus-tab-rearm-named": {
+    "control": "ADR-0015 §6.6: the tab shell arms its terminal again only while the page names it: removed, the frame's own word arms it",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "if (has && live && document.activeElement === host.el) host.rearm();",
+        "replace": "if (has && live) host.rearm();"
+      }
+    ]
+  },
+  "focus-tab-rearm-cover": {
+    "control": "ADR-0015 §6.6, ADR-0014 §8: no arming under a restore's cover: removed, keys typed under it reach the shell",
+    "file": "src/tab/shell.ts",
+    "tests": ["src/tab/shell.test.ts"],
+    "edits": [
+      {
+        "find": "&& s.checking !== true",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-term-told": {
+    "control": "Review of d8ed92b9 (S1): a push into a terminal names its pane, from wherever the keys were; only a give's late answer is silent: removed, a push burst from nowhere is never told",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": " && t - (gaveAt.get(f.el) ?? -Infinity) < GIVE_MS) return;",
+        "replace": ") return;"
       }
     ]
   },

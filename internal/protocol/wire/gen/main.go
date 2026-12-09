@@ -921,6 +921,7 @@ func examples() map[string][]example {
 		"frame/copy":           {ex("allow", wire.FrameCopy{FrameEnvelope: fenv(), Allow: true}), ex("ask", wire.FrameCopy{FrameEnvelope: fenv()}), ex("off", wire.FrameCopy{FrameEnvelope: fenv(), Off: ptr(true)})},
 		"frame/copy_ask":       {ex("ok", wire.FrameCopyAsk{FrameEnvelope: fenv()})},
 		"frame/copy_supported": {ex("ok", wire.FrameCopySupported{FrameEnvelope: fenv()})},
+		"frame/keys":           {ex("has", wire.FrameKeys{FrameEnvelope: fenv(), Has: true}), ex("lost", wire.FrameKeys{FrameEnvelope: fenv()})},
 		"frame/view_size":      {ex("ok", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 120, Rows: 40}), ex("smallest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 2, Rows: 2}), ex("largest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 1000, Rows: 1000})},
 		"frame/stream_end":     {ex("refused", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "refused"}), ex("ended", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "ended"})},
 

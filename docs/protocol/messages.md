@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 22 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 13 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 18 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 19 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 8 | 16 KiB | the carrying channel's |
-| **total** | **115** | | |
+| **total** | **116** | | |
 
 ## control
 
@@ -162,6 +162,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `copy_ask` | frame→D | a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome | none | — | ADR-0003 §9.1 |
 | `view_size` | frame→D | a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7 (ADR-0010 §16 item 18). Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them | `cid` `id16`; `cols` integer 2..1000; `rows` integer 2..1000 | — | ADR-0010 §16 item 19 |
 | `stream_end` | frame→D | a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal | `cid` `id16`; `reason` `"refused"` \| `"ended"` | — | ADR-0010 §16 item 19 |
+| `keys` | frame→D | a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it (ADR-0015 §6.6). On false D reads where the keys went at once. It grants nothing | `has` boolean | — | ADR-0015 §6.6 |
 | `copy_supported` | frame→D | a terminal's: the engine said in its SYN reply that it carries program copies ("copy":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing | none | — | ADR-0003 §7, §9.1 |
 | `clear` | D→clear page | sign-out cleanup; acted on only from window.parent === window.top with origin D | none | — | ADR-0003 §9.4 |
 | `cleared` | clear page→D | the origin's storage was cleared: caches and IndexedDB read back empty | none | — | ADR-0003 §9.4 |

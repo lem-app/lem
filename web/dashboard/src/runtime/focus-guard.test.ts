@@ -46,6 +46,8 @@ interface World {
   field: HTMLInputElement;
   home: HTMLElement;
   strikes: Strike[];
+  /** The frames D armed again (hooks.rearm). */
+  rearms: string[];
   frames: GuardFrame[];
   stop: () => void;
 }
@@ -65,7 +67,8 @@ function onScreen(el: HTMLElement): void {
   Object.defineProperty(el, 'getClientRects', { value: () => [{}], configurable: true });
 }
 
-function setup(): World {
+/** lateLanding: the guard as on Chromium (LAND_MS). */
+function setup(lateLanding = false): World {
   const term = frame('Terminal: shell');
   const app = frame('App: hostile');
   const other = frame('App: other');
@@ -80,10 +83,12 @@ function setup(): World {
   onScreen(button);
   onScreen(field);
   const strikes: Strike[] = [];
+  const rearms: string[] = [];
   const guard = new FocusGuard(
     document,
-    { onStrike: (s) => strikes.push(s), home: () => home, give: () => {} },
+    { onStrike: (s) => strikes.push(s), home: () => home, give: () => {}, rearm: (id) => rearms.push(id) },
     () => Date.now(),
+    lateLanding,
   );
   const stop = guard.start();
   const frames: GuardFrame[] = [
@@ -93,7 +98,7 @@ function setup(): World {
     { id: 'hidden', el: hiddenApp, kind: 'app', shown: false },
   ];
   guard.setFrames(frames);
-  world = { guard, term, app, hiddenApp, other, button, field, home, strikes, frames, stop };
+  world = { guard, term, app, hiddenApp, other, button, field, home, strikes, rearms, frames, stop };
   return world;
 }
 
@@ -205,8 +210,8 @@ describe('the rule: a frame has the keys only by D’s call', () => {
     ).toEqual(['app']);
   });
 
-  it('[secure] a tab D has just hidden, found with the keys (Chromium’s late landing): no strike, each time within LAND_MS, the keys back to the tab given them', () => {
-    const w = setup();
+  it('[secure] a tab D has just hidden, found with the keys (Chromium’s late landing): no strike, once per hide within LAND_MS, the keys back to the tab given them', () => {
+    const w = setup(true);
     give(w.app);
     // The user switches the pane to another tab: the app's frame is hidden,
     // the other's shown and given the keys.
@@ -220,19 +225,30 @@ describe('the rule: a frame has the keys only by D’s call', () => {
       if (f !== undefined) give(f.el);
     });
     w.guard.hooks = { ...w.guard.hooks, give: back };
-    // Up to three landings in a row (measured).
-    for (let i = 0; i < 3; i++) {
-      w.app.focus();
-      vi.advanceTimersByTime(POLL_MS);
-    }
-    expect(back.mock.calls, 'the keys did not go back to the tab given them').toEqual([
-      ['other'],
-      ['other'],
-      ['other'],
-    ]);
+    w.app.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    expect(back.mock.calls, 'the keys did not go back to the tab given them').toEqual([['other']]);
     expect(document.activeElement).toBe(w.other);
     expect(w.guard.granted).toBe('other');
     expect(w.strikes, 'Chromium’s late landing was struck').toEqual([]);
+    // A second time, still within LAND_MS of the hide: the frame's own.
+    grab(w.app);
+    expect(document.activeElement, '[secure] the hidden app kept the keys at its second landing').not.toBe(
+      w.app,
+    );
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] a second landing within LAND_MS of one hide was not struck',
+    ).toEqual(['app']);
+  });
+
+  it('[secure] a tab D has just hidden, its grab past LAND_MS: struck', () => {
+    const w = setup(true);
+    give(w.app);
+    w.guard.setFrames(
+      w.frames.map((f) => (f.id === 'app' || f.id === 'other' ? { ...f, shown: f.id === 'other' } : f)),
+    );
+    give(w.other);
     // Past LAND_MS from the hide: the frame's own act (WebKit allows a
     // hidden frame's focus()).
     vi.advanceTimersByTime(LAND_MS);
@@ -245,21 +261,34 @@ describe('the rule: a frame has the keys only by D’s call', () => {
   });
 
   it('[secure] the page left: a hidden frame landing with the keys goes back to D, no strike', () => {
-    const w = setup();
+    const w = setup(true);
     give(w.app);
     w.button.focus();
     vi.advanceTimersByTime(GIVE_MS);
     w.guard.setFrames(w.frames.map((f) => ({ ...f, shown: false })));
-    for (let i = 0; i < 3; i++) {
-      w.app.focus();
-      vi.advanceTimersByTime(POLL_MS);
-    }
+    w.app.focus();
+    vi.advanceTimersByTime(POLL_MS);
     expect(document.activeElement, 'the keys stayed in the hidden frame').not.toBe(w.app);
     expect(w.strikes, 'Chromium’s late landing was struck').toEqual([]);
   });
 
+  it('[secure] off Chromium nothing lands late: a frame D has just hidden, found with the keys, is struck', () => {
+    const w = setup(false);
+    give(w.app);
+    w.guard.setFrames(
+      w.frames.map((f) => (f.id === 'app' || f.id === 'other' ? { ...f, shown: f.id === 'other' } : f)),
+    );
+    give(w.other);
+    grab(w.app);
+    expect(document.activeElement, '[secure] the hidden app kept the keys').not.toBe(w.app);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] a just-hidden frame’s grab off Chromium was taken for a late landing',
+    ).toEqual(['app']);
+  });
+
   it('[secure] a frame hidden all along (never hidden by D here): its grab is struck', () => {
-    const w = setup();
+    const w = setup(true);
     grab(w.hiddenApp);
     expect(document.activeElement, '[secure] the hidden app kept the keys').not.toBe(w.hiddenApp);
     expect(
@@ -453,17 +482,79 @@ describe('strikes', () => {
     expect(w.app.hidden, '[secure] the app stayed out of the page after the stop').toBe(false);
   });
 
-  it('[secure] a terminal is never counted and never last; taken from nowhere (its own focus as it connects), no note', () => {
+  it('[secure] a terminal is never counted and never last; pushed into from nowhere, still told', () => {
     const w = setup();
     grab(w.term);
     expect(document.activeElement).toBe(w.home);
-    expect(w.strikes, 'a terminal focusing itself from nowhere is told').toEqual([]);
+    // A terminal never takes the keys itself (term.js), so this is a push:
+    // the note names its pane even when the keys were on no element (and no
+    // give of D's to it is within GIVE_MS).
+    expect(w.strikes, '[secure] a push into a terminal from nowhere was not told').toEqual([
+      { frame: 'term', kind: 'terminal', count: 0, had: null, last: false },
+    ]);
     for (let i = 0; i < STRIKES + 1; i++) {
       give(w.app);
       grab(w.term);
     }
     expect(w.strikes.every((s) => s.kind === 'terminal' && s.count === 0 && !s.last)).toBe(true);
-    expect(w.strikes).toHaveLength(STRIKES + 1);
+    expect(w.strikes).toHaveLength(STRIKES + 2);
+  });
+});
+
+describe("a terminal's keys message (ADR-0015 §6.6)", () => {
+  it('[secure] took the keys: armed again only as the frame D gave them to, shown, still named', () => {
+    const w = setup();
+    give(w.term);
+    // Back from another window: D's document named the terminal throughout.
+    w.guard.keys('term', true);
+    expect(w.rearms).toEqual(['term']);
+    // Pushed into, the keys on an app D gave them to: struck, not armed.
+    give(w.app);
+    w.term.focus();
+    w.guard.keys('term', true);
+    expect(w.rearms, '[secure] a terminal pushed into was armed').toEqual(['term']);
+    expect(w.strikes.map((s) => s.frame)).toEqual(['term']);
+    // Given, then hidden by D: not armed.
+    give(w.term);
+    w.guard.setFrames(w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)));
+    w.term.focus();
+    w.guard.keys('term', true);
+    expect(w.rearms, '[secure] a terminal not shown was armed').toEqual(['term']);
+  });
+
+  it('[secure] either way D reads at once: a move out of the terminal is acted on before the next poll', () => {
+    const w = setup();
+    give(w.term);
+    // The app takes the keys; no event of D's tells it (jsdom, as a browser).
+    w.app.focus();
+    expect(w.strikes).toEqual([]);
+    w.guard.keys('term', false);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] the move was read only at the poll',
+    ).toEqual(['app']);
+    expect(document.activeElement).toBe(w.home);
+  });
+});
+
+describe('a terminal found with the keys from nowhere', () => {
+  it("within GIVE_MS of a give of D's to it: its late answer, taken back with no note", () => {
+    const w = setup();
+    markGiven(w.term, Date.now());
+    // D moved the keys on (another give, used) before the answer landed.
+    give(w.app);
+    w.app.blur();
+    vi.advanceTimersByTime(POLL_MS);
+    grab(w.term);
+    expect(document.activeElement).not.toBe(w.term);
+    expect(w.strikes.filter((s) => s.frame === 'term')).toEqual([]);
+    // Past GIVE_MS from that give: told.
+    vi.advanceTimersByTime(GIVE_MS);
+    grab(w.term);
+    expect(
+      w.strikes.map((s) => s.frame),
+      '[secure] a push into a terminal from nowhere was not told',
+    ).toEqual(['term']);
   });
 });
 
@@ -518,6 +609,18 @@ describe('the keys typed after a strike', () => {
     key('keydown', { key: 'a', code: 'KeyA' });
     vi.advanceTimersByTime(SWALLOW_MS + SWALLOW_MAX_MS);
     expect(key('keydown', { key: 'b', code: 'KeyB' }).defaultPrevented).toBe(false);
+  });
+
+  it('nothing is swallowed when the keys go back to the field the user was typing in', () => {
+    const w = setup();
+    w.field.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    grab(w.app);
+    expect(document.activeElement).toBe(w.field);
+    expect(
+      key('keydown', { key: 'a', code: 'KeyA' }).defaultPrevented,
+      'the next key typed in the field',
+    ).toBe(false);
   });
 
   it('nothing is swallowed with no strike', () => {

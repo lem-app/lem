@@ -96,10 +96,13 @@ export const SWALLOW_MAX_MS = 5000;
 /** D's last give, until used: one at a time, so a give the frame never
  * answered ends at the next. */
 let given: { el: HTMLIFrameElement; at: number } | null = null;
+/** When D last gave each frame the keys, used or not. */
+const gaveAt = new WeakMap<HTMLIFrameElement, number>();
 
 /** D's own code gives `el` the keys (frame-host.ts focus). */
 export function markGiven(el: HTMLIFrameElement, at: number = performance.now()): void {
   given = { el, at };
+  gaveAt.set(el, at);
 }
 
 export interface GuardFrame {
@@ -134,6 +137,9 @@ export interface GuardHooks {
   /** D's own give to the tab's frame (FrameHost.focus: its window, and its
    * `focus` message, so a terminal's grid has the keys again). */
   give(id: string): void;
+  /** The tab's frame armed again by D's `focus` message alone
+   * (FrameHost.rearm): it has the keys by D's give still (keys). */
+  rearm(id: string): void;
 }
 
 /** Where the keys were at the last read. */
@@ -173,10 +179,19 @@ export class FocusGuard {
   private swallow: { until: number; held: Set<string> } | null = null;
   private readonly listeners = new Set<() => void>();
 
-  constructor(doc: Document, hooks: GuardHooks, now: () => number = () => performance.now()) {
+  /** Whether this browser lands a frame's focus late (LAND_MS): Chromium. */
+  private readonly lateLanding: boolean;
+
+  constructor(
+    doc: Document,
+    hooks: GuardHooks,
+    now: () => number = () => performance.now(),
+    lateLanding: boolean = chromium(doc),
+  ) {
     this.doc = doc;
     this.hooks = hooks;
     this.now = now;
+    this.lateLanding = lateLanding;
   }
 
   /** The tab whose frame has the keys now, as last read; null: none. */
@@ -208,6 +223,21 @@ export class FocusGuard {
     for (const id of [...this.strikes.keys()]) if (!frames.some((f) => f.id === id)) this.strikes.delete(id);
     if (this.grantedId !== null && !frames.some((f) => f.id === this.grantedId)) this.setGranted(null);
     this.check();
+  }
+
+  /**
+   * A terminal's keys message (ADR-0015 §6.6): its window took the keys
+   * (has) or lost them. Either way read now, not at the next poll: a push
+   * into it is taken back within a message's time. Took them: armed again
+   * (hooks.rearm) only if, read now, it is the frame D gave the keys to
+   * (shown, and named by D's document, or the read took that away): the
+   * user back from another window. A push finds it not granted, and it
+   * stays unarmed (its shell gets nothing).
+   */
+  keys(id: string, has: boolean): void {
+    if (this.stopped) return;
+    this.check();
+    if (has && this.grantedId === id) this.hooks.rearm(id);
   }
 
   /** Listens; returns the stop. */
@@ -334,13 +364,15 @@ export class FocusGuard {
       return;
     }
     const hid = this.hiddenAt.get(f.el);
-    if (!f.shown && hid !== undefined && this.now() - hid < LAND_MS) {
+    if (this.lateLanding && !f.shown && hid !== undefined && this.now() - hid < LAND_MS) {
       // A frame D has just hidden (a tab switched away, the page left),
       // found with the keys: Chromium's late landing (LAND_MS), no strike.
       // The keys go back to the frame given them (D's own give again: the
       // window alone left a terminal's grid without them, CI's SA-07),
-      // else where the user had them. Each time within
-      // LAND_MS: a landing can follow D's own taking back.
+      // else where the user had them. Once per hide: a second time is the
+      // frame's own. Not on Firefox or WebKit, which land nothing late
+      // (WebKit lets a hidden frame focus itself: its grab is struck).
+      this.hiddenAt.delete(f.el);
       const to = this.frames.find((x) => x.id === this.grantedId && x.shown);
       if (to !== undefined) {
         this.hooks.give(to.id);
@@ -362,15 +394,22 @@ export class FocusGuard {
       this.strikes.set(f.id, list);
       count = list.length;
     }
-    this.swallow = { until: t + SWALLOW_MS, held: new Set() };
-    this.reclaim(f.el, from === 'd' ? this.lastD : null);
+    const back = from === 'd' ? this.lastD : null;
+    this.reclaim(f.el, back);
+    // Back in the field the user was typing in, the keys typed next were
+    // meant for it: nothing is swallowed. Anywhere else, the frame's.
+    if (back === null || this.doc.activeElement !== back)
+      this.swallow = { until: t + SWALLOW_MS, held: new Set() };
     // Once the keys are back: hidden while it held them, on Firefox the app
     // was struck again at the next reads and closed at its first grab
     // (measured).
     if (f.kind === 'app') this.hide(f.el);
-    // A terminal taking the keys from nowhere is its own focus() as it
-    // connects (Lem's code): taken back, no note.
-    if (f.kind === 'terminal' && from === 'none') return;
+    // A terminal is told too, wherever the keys were: it never takes them
+    // itself (term.js gives its grid the keys only while its window has
+    // them), so this is a push, and its shell got none of them (its gate).
+    // Except from nowhere within GIVE_MS of a give of D's to it: its answer
+    // to that give, landing after D moved the keys on.
+    if (f.kind === 'terminal' && from === 'none' && t - (gaveAt.get(f.el) ?? -Infinity) < GIVE_MS) return;
     this.hooks.onStrike({ frame: f.id, kind: f.kind, count, had, last: count >= STRIKES });
   }
 
@@ -498,6 +537,12 @@ export class FocusGuard {
   private notify(): void {
     for (const fn of this.listeners) fn();
   }
+}
+
+/** Chromium (Chrome, Edge, Opera...), by the browser's name string: the one engine
+ * whose focus lands late (LAND_MS). */
+function chromium(doc: Document): boolean {
+  return /\bChrom(e|ium)\//.test(doc.defaultView?.navigator.userAgent ?? '');
 }
 
 /** A modifier set on a key event that is not that modifier's own press:

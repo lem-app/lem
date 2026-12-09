@@ -1144,6 +1144,24 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(screen.queryByTestId('toast')).toBeNull();
   });
 
+  it('[secure] a covered frame is out of the accessibility tree until given the keys; its Type in is the way in', async () => {
+    const { shell, web } = await typing();
+    const hidden = (t: Tab) => (el(t).parentElement as Element).getAttribute('aria-hidden');
+    // A screen reader's activation inside a covered frame would be the frame
+    // taking the keys: a strike, the third closing the app.
+    expect(hidden(web), '[secure] a covered frame is in the accessibility tree').toBe('true');
+    expect(hidden(shell), 'the frame with the keys is out of the accessibility tree').toBeNull();
+    act(() =>
+      within(slotOf(web))
+        .getByRole('button', { name: /^Type in / })
+        .click(),
+    );
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(web));
+    expect(hidden(web), 'the frame given the keys stayed out of the accessibility tree').toBeNull();
+    expect(hidden(shell), '[secure] a covered frame is in the accessibility tree').toBe('true');
+  });
+
   it('[secure] the cover stays for the rest of a press: its mousedown cannot give the Workspace the keys', async () => {
     const { shell, web } = await typing();
     down(cover(web));

@@ -471,6 +471,16 @@ export class TabShell {
       origin,
       FrameHost.title(me.kind, resource.label),
     );
+    // A terminal arms itself by a press in it, or by this page's word
+    // (ADR-0015 §6.6). This page holds no other frame that could push the
+    // keys into it, so its window taking them is the user's (back from
+    // another window, the cover of a restore gone): armed again while the
+    // page names the frame and no cover is up.
+    host.onKeys = (has) => {
+      const s = this.screen;
+      const live = (s.s === 'live' || s.s === 'interstitial') && s.checking !== true;
+      if (has && live && document.activeElement === host.el) host.rearm();
+    };
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,

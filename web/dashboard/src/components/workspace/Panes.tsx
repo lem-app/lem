@@ -651,8 +651,14 @@ export function FrameSlot({
           the dashboard here (the user's own act), never straight across. */}
       {tab.idle === null && <TypeIn tab={tab} onGive={onGive} />}
       {/* Covered, the frame takes no pointer (ADR-0015 M-5: a cover alone
-          does not stop one on Chromium). */}
-      <div ref={ref} className={cn('min-h-0 flex-1', cover && 'pointer-events-none')} />
+          does not stop one on Chromium), and is out of the accessibility
+          tree: a screen reader's activation in it would be the frame taking
+          the keys, a strike. Its Type in (above) is the way in. */}
+      <div
+        ref={ref}
+        className={cn('min-h-0 flex-1', cover && 'pointer-events-none')}
+        aria-hidden={cover ? 'true' : undefined}
+      />
       {tab.idle === null && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}
       {/* A guest's terminal never takes program copies: no question. */}
       {tab.ref.kind === 'terminal' && tab.guest === undefined && <CopyAsk tab={tab} />}

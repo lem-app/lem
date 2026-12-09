@@ -167,11 +167,39 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(focus, '[secure] D focused the frame element').not.toHaveBeenCalled();
   });
 
+  it('a terminal’s keys message goes to onKeys, not onMessage; rearm() sends focus alone, and nothing before init (ADR-0015 §6.6)', () => {
+    const f = frame();
+    const keys: boolean[] = [];
+    f.host.onKeys = (has) => keys.push(has);
+    f.deliver({ v: 1, t: 'keys', has: true });
+    f.deliver({ v: 1, t: 'keys', has: false });
+    f.deliver({ v: 1, t: 'keys', has: 'yes' });
+    f.deliver({ v: 1, t: 'keys', has: true }, { origin: 'https://h-other.u.lem.test' });
+    expect(keys).toEqual([true, false]);
+    expect(f.got).toEqual([]);
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    const wfocus = vi.spyOn(w, 'focus');
+    f.host.rearm();
+    expect(post).not.toHaveBeenCalled();
+    f.host.post(INIT);
+    f.host.rearm();
+    expect(post.mock.calls.map((c) => (c[0] as { t: string }).t)).toEqual(['init', 'focus']);
+    // No new give: the guard's account of who has the keys stays as it was.
+    expect(wfocus).not.toHaveBeenCalled();
+  });
+
   it('focus() is the dashboard’s own act: the frame taking the keys then is the user’s', () => {
     vi.useFakeTimers();
     try {
       const f = inited();
-      const guard = new FocusGuard(document, { onStrike: () => {}, home: () => null, give: () => {} });
+      const guard = new FocusGuard(document, {
+        onStrike: () => {},
+        home: () => null,
+        give: () => {},
+        rearm: () => {},
+      });
       const stop = guard.start();
       guard.setFrames([{ id: 't', el: f.host.el, kind: 'terminal', shown: true }]);
       f.host.focus();

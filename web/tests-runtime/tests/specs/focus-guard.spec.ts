@@ -219,6 +219,30 @@ test.describe('the keyboard stays where the user put it', () => {
     }
   });
 
+  test('[secure] an app that pushes the keys into a terminal again and again: none of the typing reaches its shell, and the pane is named', async ({ page }) => {
+    const w = await setup(page);
+    const push = (from: Frame, i: number) =>
+      from.evaluate((n) => {
+        const t = setInterval(() => (top?.frames[n] as Window).focus(), 5);
+        (window as unknown as { __push: () => void }).__push = () => clearInterval(t);
+      }, i);
+    const stop = (from: Frame) => from.evaluate(() => (window as unknown as { __push: () => void }).__push());
+    // Into the hidden terminal, while the user types in the shown one.
+    await push(w.a1, await frameIndex(page, RES.termB));
+    const hidden = await type(w, 'abcdefghijklmnopqrst');
+    await stop(w.a1);
+    report('push-loop-hidden-terminal', hidden);
+    // Into the shown terminal, while the user types in the app.
+    await activate(page, RES.a1);
+    await push(w.a1, await frameIndex(page, RES.termA));
+    const shown = await type(w, 'abcdefghijklmnopqrst');
+    await stop(w.a1);
+    report('push-loop-shown-terminal', shown);
+    expect(hidden.termB, `${SECURE} the typing reached the hidden terminal's shell`).toBe('');
+    expect(shown.termA, `${SECURE} the typing reached the shown terminal's shell`).toBe('');
+    await expect(notes(page).filter({ hasText: 'moved to your terminal' }).first()).toBeVisible();
+  });
+
   test('[secure] an app that pushes the keys into a hidden app: none typed arrive there', async ({ page }) => {
     const w = await setup(page);
     const i2 = await frameIndex(page, RES.a2);
@@ -265,6 +289,9 @@ test.describe('the keyboard stays where the user put it', () => {
   });
 
   test('[secure] a shown app that takes the keys while the user types: none, one note that stays, the ring on no pane', async ({ page }) => {
+    // The page's clock, flowing as the real one, so the wait for a passing
+    // note's time below is a jump.
+    await page.clock.install();
     const w = await setup(page);
     const reaction = await timedGrab(w.a1);
     const self = await type(w, TEXT);
@@ -279,7 +306,7 @@ test.describe('the keyboard stays where the user put it', () => {
     );
     await expect(page.locator('[data-keys="true"]')).toHaveCount(0);
     // Past a passing note's time (TOAST_ACTION_MS, 12 s), it is still there.
-    await sleep(13_000);
+    await page.clock.fastForward(13_000);
     await expect(notes(page)).toHaveCount(1);
   });
 
@@ -374,9 +401,12 @@ test.describe('the keyboard stays where the user put it', () => {
   });
 
   test('[secure] paced grabs add up: the third within 10 minutes closes the app', async ({ page }) => {
+    // The page's clock, flowing as the real one: the guard's strike times
+    // (performance.now) jump 11 s between grabs.
+    await page.clock.install();
     const w = await setup(page);
     for (let i = 0; i < 3; i++) {
-      if (i > 0) await sleep(11_000);
+      if (i > 0) await page.clock.fastForward(11_000);
       await activate(page, RES.termA);
       // The third closes the app's tab as it grabs: its frame goes with it.
       const reaction = await timedGrab(w.a1).catch(() => 0);

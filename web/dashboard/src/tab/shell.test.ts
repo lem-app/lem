@@ -124,7 +124,10 @@ function fakeHost(): FrameHost {
     post: vi.fn(),
     reload: vi.fn(),
     unmount: vi.fn(),
+    rearm: vi.fn(),
+    el: {},
     onMessage: null,
+    onKeys: null,
   } as unknown as FrameHost;
 }
 
@@ -364,6 +367,37 @@ describe('no unbounded wait under the lock (S3-2)', () => {
       before?.jkt,
     );
     expect(take).not.toHaveBeenCalled();
+  });
+});
+
+describe('its terminal and the keys (ADR-0015 §6.6)', () => {
+  it('[secure] taking the keys, the frame is armed again only while the page names it and no cover is up', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, frameHost } = shellOf(w);
+    await shell.run();
+    const host = frameHost.mock.results[0]?.value as FrameHost;
+    const rearm = vi.fn();
+    host.rearm = rearm;
+    // The page's element with the keys (the stubbed document's).
+    const doc = document as unknown as { activeElement: unknown };
+    doc.activeElement = null;
+    // The page names another element: the frame's word alone arms nothing.
+    host.onKeys?.(true);
+    expect(rearm, '[secure] armed while the page named another element').not.toHaveBeenCalled();
+    // Back from another window, the frame named: armed again.
+    doc.activeElement = host.el;
+    host.onKeys?.(true);
+    expect(rearm).toHaveBeenCalledTimes(1);
+    host.onKeys?.(false);
+    expect(rearm).toHaveBeenCalledTimes(1);
+    // A restore's cover is up while its check runs.
+    const check = shell.shown();
+    host.onKeys?.(true);
+    expect(rearm, '[secure] armed under the cover of a restore').toHaveBeenCalledTimes(1);
+    await check;
+    host.onKeys?.(true);
+    expect(rearm).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -475,6 +475,109 @@ export function optionalAddon(term, make) {
 }
 
 /**
+ * A give or a press made before this frame's window takes the keys arms it
+ * if they arrive within this long (ms): the act that moves them (KeyGate,
+ * ADR-0015 §6.6's 1 s).
+ */
+export const ARM_MS = 1000;
+
+/**
+ * Whether what is typed in this frame may reach the shell (ADR-0015 §6.6).
+ * Another frame can move the keys into a terminal with no act of the user's
+ * (top.frames[i].focus(): on Chromium into a shown terminal, measured 8 to
+ * 10 of 20 keys typed in the app reached its shell before this gate), and
+ * the dashboard sees the move only at its next read. So the frame itself is
+ * armed only by the dashboard's give (its focus message) or a press in it (a
+ * trusted pointer or touch: every frame not given the keys lies under the
+ * dashboard's cover, so a press reaching one is the user's choice of it),
+ * made while the frame has the keys or within ARM_MS before they arrive (the
+ * act moves them; one whose keys never came arms nothing later); the act is
+ * live for that long itself (a key bar press on a frame without the keys).
+ * Its window losing the keys disarms it, and a new connection does while the
+ * frame has none. A frame that takes the keys unarmed asks the dashboard
+ * (ask(true)), which gives them again only to the frame it gave them to (a
+ * return to the browser window); a loss is told too (ask(false)), so the
+ * dashboard reads where they went at once.
+ */
+export class KeyGate {
+    constructor({ now, hasFocus, ask }) {
+        this.now = now;
+        this.hasFocus = hasFocus;
+        this.ask = ask;
+        this.armed = false;
+        this.armAt = -Infinity;
+    }
+
+    /** Whether a key, paste or press here goes to the shell now. */
+    get live() {
+        return this.armed || this.now() - this.armAt < ARM_MS;
+    }
+
+    /** The dashboard's give. */
+    give() {
+        this.arm();
+    }
+
+    /** A pointer or touch pressed in the frame. */
+    press(trusted) {
+        if (trusted) this.arm();
+    }
+
+    arm() {
+        if (this.hasFocus()) this.armed = true;
+        else this.armAt = this.now();
+    }
+
+    /** The frame's window took the keys. */
+    focus() {
+        if (this.now() - this.armAt < ARM_MS) this.armed = true;
+        this.armAt = -Infinity;
+        if (!this.armed) this.ask(true);
+    }
+
+    /** The frame's window lost the keys. */
+    blur() {
+        this.armed = false;
+        this.armAt = -Infinity;
+        this.ask(false);
+    }
+
+    /** A new connection: armed still only if the frame still has the keys. */
+    session() {
+        if (!this.hasFocus()) this.armed = false;
+    }
+}
+
+/**
+ * The grid takes the keys this frame was given (the dashboard's focus,
+ * ADR-0015 §6), or already has (a new connection). WebKit refuses the grid's
+ * focus() for a while after the frame's window takes them as a tab opens
+ * (measured: up to about 600 ms, the window already focused): it is asked
+ * again every GRID_RETRY.every ms for up to GRID_RETRY.for, and only while
+ * this frame keeps the keys (a retry after they left, to a dashboard button,
+ * took them back on WebKit, where an element's focus() takes its frame's
+ * window focus) and nothing in it took them since: not find's field (a
+ * retry that took them from it sent what was typed for find to the shell).
+ * env: { focusGrid(), hasFocus(), idle() (nothing in the frame has the
+ * keys: the body), findOpen(), now(), setTimeout, clearTimeout }.
+ */
+export const GRID_RETRY = Object.freeze({ every: 50, for: 2000 });
+export function gridFocuser(env) {
+    let timer = 0;
+    return function focusGrid() {
+        env.clearTimeout(timer);
+        const t0 = env.now();
+        const go = (retry) => {
+            if (retry && (!env.hasFocus() || !env.idle() || env.findOpen())) return;
+            env.focusGrid();
+            if (!env.idle() || !env.hasFocus()) return;
+            if (env.now() - t0 < GRID_RETRY.for) timer = env.setTimeout(go, GRID_RETRY.every, true);
+        };
+        go(false);
+    };
+}
+
+/**
  * The key that opens find (header comment, Find): Cmd+F on a Mac, else
  * Ctrl+Shift+F (Ctrl+F stays ^F, the shell's and the editors'). Either way
  * a key no program gets.
@@ -1555,6 +1658,39 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
+    // ADR-0015 §6.6 (KeyGate): until this frame is armed, every key, paste
+    // and input method's text typed in it is dropped here, before xterm,
+    // the paste fields, find, its hand-back to the grid, the history view or
+    // the key bar see it (the first listeners on the window, in its capture
+    // phase). Everything else that sends to the shell (term.input) does so
+    // inside one of those events, or a press here, which arms the frame (the
+    // key bar's buttons). Key releases go on: they type nothing, and the key
+    // bar and xterm keep their state by them.
+    let tellKeys = () => {};
+    const CLICK_TO_TYPE = 'Click here to type';
+    const gate = new KeyGate({
+        now: () => performance.now(),
+        hasFocus: () => document.hasFocus(),
+        ask: (has) => tellKeys(has),
+    });
+    const sinks = () => [term.textarea, pasteField, pasteLayer];
+    const gated = (e) => {
+        if (gate.live) return;
+        if (e.cancelable) e.preventDefault();
+        e.stopImmediatePropagation();
+        // What was typed went nowhere: the way in (ADR-0015 §6.6).
+        if (e.type === 'keydown') say(CLICK_TO_TYPE);
+        // An input method's text already in a field: gone with it.
+        if ((e.type === 'input' || e.type === 'compositionend') && sinks().includes(e.target)) e.target.value = '';
+    };
+    for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'paste', 'drop', 'compositionstart', 'compositionupdate', 'compositionend']) {
+        window.addEventListener(type, gated, true);
+    }
+    for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
+        window.addEventListener(type, (e) => gate.press(e.isTrusted), { capture: true, passive: true });
+    }
+    window.addEventListener('focus', () => gate.focus());
+    window.addEventListener('blur', () => gate.blur());
     // Links (header comment): an OSC 8 link and a plain URL in the output
     // open through this one handler, http(s) only, with no opener and no
     // referrer: with a mouse on Ctrl+click (Cmd+click on a Mac), on a touch
@@ -3417,33 +3553,25 @@ function main() {
         else if (document.activeElement !== findInput) findInput.focus();
     });
 
-    // The grid takes the keys this frame was given (D's focus, ADR-0015 §6),
-    // or already has (a new connection). WebKit refuses the grid's focus()
-    // for a while after the frame's window takes them as a tab opens
-    // (measured: up to about 600 ms, the window already focused): it is asked
-    // again every 50 ms for up to 2 s, while this frame keeps the keys and
-    // nothing else in it took them.
-    let gridRetry = 0;
-    function focusGrid() {
-        clearTimeout(gridRetry);
-        const t0 = performance.now();
-        // A retry only while the frame still has the keys: one that ran on
-        // after they left (to a dashboard button) took them back on WebKit,
-        // where an element's focus() takes its frame's window focus.
-        const go = (retry) => {
-            if (retry && !document.hasFocus()) return;
-            term.focus();
-            if (document.activeElement !== document.body || !document.hasFocus()) return;
-            if (performance.now() - t0 < 2000) gridRetry = setTimeout(go, 50, true);
-        };
-        go(false);
-    }
+    // The grid takes the keys this frame was given (gridFocuser).
+    const focusGrid = gridFocuser({
+        focusGrid: () => term.focus(),
+        hasFocus: () => document.hasFocus(),
+        idle: () => document.activeElement === document.body,
+        findOpen: () => !findBar.hidden,
+        now: () => performance.now(),
+        setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
+        clearTimeout: (t) => clearTimeout(t),
+    });
     // The keys this frame has: to find's field while find is open, else to
     // the grid.
     function keysIn() {
         if (findBar.hidden) focusGrid();
         else findInput.focus();
     }
+
+    // KeyGate's word to the dashboard (the keys message), once init came.
+    tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });
 
     // view_size and stream_end, built by their own functions (numbers and
     // an enum), go to the dashboard only from a view.
@@ -3607,6 +3735,7 @@ function main() {
             // frame can take them with no change D can read (Chromium,
             // WebKit: measured).
             onFocus() {
+                gate.give();
                 window.focus();
                 keysIn();
             },
@@ -3635,6 +3764,7 @@ function main() {
                     ...synCopyMember(copyAllowed, copyOff),
                 }));
                 term.reset();
+                gate.session();
                 // Only where the keys already are: a frame gets them by D's
                 // give alone (ADR-0015 §6). A reconnect while the keys were on
                 // a dashboard button took them from it, and the focus guard

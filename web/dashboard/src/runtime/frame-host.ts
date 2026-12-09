@@ -75,6 +75,10 @@ export class FrameHost implements FrameHostLike {
   readonly kind: FrameKind;
   readonly el: HTMLIFrameElement;
   onMessage: ((m: FrameIn) => void) | null = null;
+  /** A terminal's keys message (ADR-0015 §6.6): its window took the keys
+   * (true) or lost them. The focus guard (the Workspace) or the tab shell
+   * answers it; nothing else does. */
+  onKeys: ((has: boolean) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
   /** Whether this document of the frame was sent its init. */
   private inited = false;
@@ -107,6 +111,10 @@ export class FrameHost implements FrameHostLike {
       } catch (err) {
         if (err instanceof WireError) return;
         throw err;
+      }
+      if (t === 'keys') {
+        if (this.kind === 'terminal') this.onKeys?.((e.data as { has: boolean }).has);
+        return;
       }
       if (!F_TO_D.has(t)) return;
       this.onMessage?.(e.data as FrameIn);
@@ -159,6 +167,13 @@ export class FrameHost implements FrameHostLike {
     // take the keys by its own focus() alone (measured).
     waiting = this.inited ? null : { host: this, at: performance.now() };
     this.give(this.inited);
+  }
+
+  /** Arms the frame that has the keys by an earlier give again: its focus
+   * message alone, no new give (a terminal back from the browser window
+   * losing them, its keys message). Nothing before its init. */
+  rearm(): void {
+    if (this.inited) this.post({ v: 1, t: 'focus' });
   }
 
   private give(andMessage = true): void {

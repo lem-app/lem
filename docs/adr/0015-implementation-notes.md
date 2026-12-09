@@ -4,18 +4,19 @@
 
 Branch `fix/workspace-focus-guard`. Today's Workspace (tabs, split, stack), before any of ADR-0015's
 tiling: a frame cannot keep the keyboard the dashboard did not give it. Own and shared resources are
-treated alike. One message was added, `D`→frame `focus` (§1.1, "The give"); it is the message ADR §6.6
-names, here with its first meaning only: the frame takes the keys. §6.6's gate (arming typed input) is
-not in this slice.
+treated alike. Two messages were added: `D`→frame `focus` (§1.1, "The give"), the message ADR §6.6
+names, with both its meanings (the frame takes the keys; a terminal is armed by it), and terminal→`D`
+`keys` (§1.8). §6.6's terminal gate is §1.8.
 
 | What | Code |
 |---|---|
 | The guard: reads, the rule, strikes, the swallow | `web/dashboard/src/runtime/focus-guard.ts` |
 | The covers, the close, the notes, the ring | `web/dashboard/src/components/WorkspaceView.tsx`, `components/workspace/Panes.tsx` (`Cover`, `TypeIn`, `FrameSlot`), `components/workspace/keys.ts` (the notes' text), `lib/toasts.ts` (a note that stays; one that takes another's place) |
 | `D`'s own focus calls; frames out of the Tab order | `web/dashboard/src/runtime/frame-host.ts` (`focus()` marks the give and sends `focus`; `tabIndex = -1`) |
-| The frames' answer | `internal/control/web/lem-frame.js` (`focus` taken as every `D` message is: after init, from its origin), `term.js` and `app-frame.js` (`onFocus`); the message in `internal/protocol/wire/schema.json` and its generated files |
+| The frames' answer | `internal/control/web/lem-frame.js` (`focus` taken as every `D` message is: after init, from its origin), `term.js` and `app-frame.js` (`onFocus`); the messages in `internal/protocol/wire/schema.json` and its generated files |
+| The terminal's gate (§1.8) | `internal/control/web/term.js` (`KeyGate`, `gridFocuser`); `D`'s side: `FrameHost.onKeys`, `rearm()`, `FocusGuard.keys()`; the own tab's: `web/dashboard/src/tab/shell.ts` |
 | The tab the user shows gets the keys | `web/dashboard/src/runtime/workspace.ts` (`show`, `wantsKeys`) |
-| Tests | `focus-guard.test.ts`, `frame-host.test.ts`, `workspace.test.tsx`, `keys.test.ts` (vitest); `web/tests-runtime/tests/specs/focus-guard.spec.ts` (Chromium, Firefox, WebKit) |
+| Tests | `focus-guard.test.ts`, `frame-host.test.ts`, `workspace.test.tsx`, `keys.test.ts`, `tab/shell.test.ts` (vitest); `internal/control/web/test/term.test.mjs` (`KeyGate`, `gridFocuser`); `web/tests-runtime/tests/specs/focus-guard.spec.ts` (Chromium, Firefox, WebKit) |
 | Mutations | `web/dashboard/mutations.json` `focus-*`, `frame-tabindex`; `web/tests-runtime/fakecp/mutations.json` `focus-*` |
 
 ### 1.1 The rule
@@ -39,13 +40,16 @@ named the hidden app), then in e2e SA-07 on CI (the strike's swallow ate the Esc
 close a dialog, so the next step timed out, 2 of 4 runs of this branch, never on `main`). With a log of the guard's
 reads, it also happened in SA-07 runs that passed locally: twice a run, once the hidden app had not
 had the keys for 8 s. Chromium refuses a hidden frame's own `focus()` (measured, table below), and
-no give went to it, so this is Chromium's late landing, not the app's act. So a frame found with
-the keys while hidden, within 200 ms (`LAND_MS`) of `D` hiding it, is not struck, each time: the
+no give went to it, so this is Chromium's late landing, not the app's act. So on Chromium a frame
+found with the keys while hidden, within 200 ms (`LAND_MS`) of `D` hiding it, is not struck, once
+per hide (review of d8ed92b9, S3-1: a second landing within the 200 ms is struck; Firefox and WebKit
+land nothing late, so there it is struck at once): the
 keys go back to the frame given them by `D`'s own give again (`FrameHost.focus()`, the `focus`
 message too: with the window's `focus()` alone, the terminal's grid did not get them back and the
-typing that followed was lost, SA-07's retry on CI), else where the user had them. A shown frame, and a frame hidden all along, are struck as before. The residual: WebKit
-allows a hidden frame's `focus()`, so for 200 ms after its tab is switched away an app can take
-the keys, each time unseen for one read (at most the key typed before it), with no strike.
+typing that followed was lost, SA-07's retry on CI), else where the user had them. A shown frame, and a frame hidden all along, are struck as before. The residual:
+on Chromium, once within 200 ms of its hide, a hidden frame found with the keys is put back with no
+strike. Chromium refuses a hidden frame's own `focus()`, so only a sibling's push could use it, at
+most the key typed before the read.
 
 - a press on the pane's **cover** (below);
 - the pane's **Type in** button (the way in from the keyboard);
@@ -160,10 +164,14 @@ read and a lookup in the open tabs (a dozen at most). The guard's timers end wit
   repeats, a modifier held for it: Ctrl held, then K), key events in `D` are cancelled in the
   capture phase (`keydown`, `keypress`, `keyup`): the user's typing meant for the frame cannot press
   a button, move by Tab, or open the search with Ctrl+K. The first key pressed afresh after that is
-  the user's. A key whose release `D` never sees ends it 5 s later (`SWALLOW_MAX_MS`).
+  the user's. A key whose release `D` never sees ends it 5 s later (`SWALLOW_MAX_MS`). Nothing is
+  swallowed when the keys go back to the field the user was typing in (review of d8ed92b9, S3-3):
+  what they type next was meant for it.
 - **The note** (a warning toast that stays until dismissed; one per pane while it is up):
   - an app: `The keyboard went to your app "app one" on "alpha" without a click from you. Lem took it back. Click "shell" to type there again.`, with **Close tab**;
-  - a terminal: `The keyboard was moved to your terminal "shell" on "beta" without a click from you. Lem took it back.` Terminals run Lem's own code, so they are never blamed, counted, hidden or closed: what moves the keys into one is another frame. A terminal gives its grid the keys as a connection opens only if its frame already has them (`term.js`, `document.hasFocus()`; to find's field instead while find is open, `keysIn()`, as for `focus`): before, its reconnect took them from a dashboard button and the guard took them back with a note no one caused (the emulated phone's key bar test on WebKit, every run). One taking them from nowhere is taken back with no note. And the grid asks for the keys again every 50 ms for up to 2 s while its frame has them and nothing in it took them (`focusGrid`): on WebKit the grid's `focus()` did nothing for up to about 600 ms after a tab opened, its window already focused, so typing went nowhere (measured, also with `textarea.focus()` called directly). A retry runs only while the frame still has the keys: one left running after they moved to a dashboard button took them back on WebKit, where an element's `focus()` takes its frame's window focus (CI's WebKit, the reconnect spec). The note names where the keys went; `D` cannot tell which frame moved them.
+  - a terminal: `The keyboard was moved to your terminal "shell" on "beta" without a click from you. Lem took it back.` Terminals run Lem's own code, so they are never blamed, counted, hidden or closed: what moves the keys into one is another frame. A terminal gives its grid the keys as a connection opens only if its frame already has them (`term.js`, `document.hasFocus()`; to find's field instead while find is open, `keysIn()`, as for `focus`): before, its reconnect took them from a dashboard button and the guard took them back with a note no one caused (the emulated phone's key bar test on WebKit, every run). One taking them from nowhere is named too (a push into it while the keys were on no element), except
+within 1 s (`GIVE_MS`) of a give of `D`'s to it: its answer to that give, landing after the keys
+moved on, is taken back with no note. And the grid asks for the keys again every 50 ms for up to 2 s while its frame has them and nothing in it took them (`focusGrid`): on WebKit the grid's `focus()` did nothing for up to about 600 ms after a tab opened, its window already focused, so typing went nowhere (measured, also with `textarea.focus()` called directly). A retry runs only while the frame still has the keys: one left running after they moved to a dashboard button took them back on WebKit, where an element's `focus()` takes its frame's window focus (CI's WebKit, the reconnect spec). Nor once anything in the frame has them or find is open (review of d8ed92b9, S3-4: a retry could take them from find's field, and find's typing then went to the shell). Both checks are unit-tested (`gridFocuser`, `term.test.mjs`). The note names where the keys went; `D` cannot tell which frame moved them.
   "Click X" names the pane that had the keys by `D`'s call, if any. Names go through `toastName`.
 - **An app's third strike within 10 minutes** (`STRIKES`, `STRIKE_MS`; paced grabs add up) closes
   its tab, and the pane's note becomes `Lem closed your app "app one" on "alpha": it kept receiving the keyboard without a click from you.`
@@ -197,6 +205,12 @@ next's (measured, 6 of 6 presses on the base). With the button there, Tab out of
 stayed out of the next frame without the button (Chromium; the runtime mutation survived), so it
 is no longer the only thing that keeps Tab out. It stays as the keyboard way in.
 
+**Screen readers** (review of d8ed92b9, S2). A covered frame's slot is `aria-hidden` until the frame
+has the keys by `D`'s give: a screen reader's activation inside a covered frame would be the frame
+taking the keys, a strike, and the third would close the app. Its Type in button stays in the tree
+and is the way in; once given, the frame is in the tree again (`workspace.test.tsx`, mutation
+`focus-cover-a11y`).
+
 ### 1.5 What it cannot prevent (limits)
 
 - **Keys typed before the read.** A move is read within one `POLL_MS` plus `D`'s main-thread delay:
@@ -210,7 +224,7 @@ is no longer the only thing that keeps Tab out. It stays as the keyboard way in.
   0, 0, 0, 1; Firefox 0 in all 5. The spec bounds Chromium and WebKit at 1 and Firefox at 0. No
   action on a strike can take back a key typed before the strike is seen; `inert` does not stop
   the grab (§1.3); only a frame that cannot take the keys at all would, which for terminals is
-  §6.6's gate (not in this slice) and for apps nothing the browser offers.
+  §6.6's gate (§1.8) and for apps nothing the browser offers.
 - **An app that takes the keys every 50 ms** reads up to one key per grab the guard strikes: shown
   again after a strike (`HIDE_MS` over), it grabs within 50 ms, and the key typed before the next
   read is its. Three strikes close it, so at most three. Measured, 20 keys at 40 ms, 8 runs each:
@@ -227,9 +241,16 @@ is no longer the only thing that keeps Tab out. It stays as the keyboard way in.
   the loop wait for the thread; by then the guard has already taken the keys back, as the grab
   blurred `D`'s window before the loop began. The grab is struck. A frame that loops first and
   grabs inside the loop was not measured.
-- **No terminal-side gate.** ADR §6.6's terminal focus gate (the terminal refusing input it did not
-  get by `D`'s give) is not in this slice; it is queued separately. Until then a frame that pushes
-  the keys into a shown terminal between two reads can have keys typed there for up to one read.
+- **The terminal's gate** (§1.8) keeps what is typed out of a terminal's shell; it cannot keep the
+  keys there. A push into a terminal still takes them from where the user was typing (the guard
+  takes them back, the note names the pane), and the keys typed in between go nowhere.
+- **A sibling's pushes can close another app.** A frame that pushes the keys into an app three times
+  in 10 minutes gets that app closed; the note names the app, not the pusher, which `D` cannot see.
+- **Paced grabs past the strike window are never closed.** An app that grabs once every 10 minutes
+  or more reads about one key each time; each grab is struck and its note stays until dismissed.
+- **Strike counts reset on reload** of the dashboard.
+- **The iOS first-tap keyboard** (the system keyboard on a tap that gives a terminal the keys) needs
+  a real device; not tested here.
 - **`top.focus()`** moves the keys to `D`'s `body`: keys typed then reach no frame and are lost. The
   guard does not move them back.
 - **What the browser refuses.** Chromium and Firefox do not let a hidden frame focus itself;
@@ -274,6 +295,7 @@ did not let the app take the keys at all.
 |---|---|---|---|---|---|
 | A hidden app focuses itself | WebKit 8; refused elsewhere | 0 | refused | refused | 0 |
 | Pushes the keys into a hidden terminal | Chromium: 0, typing lost; refused elsewhere | 0 | 0, typing lost, a note | refused | refused |
+| Pushes them into a terminal every 5 ms while the user types (20; into its shell) | this branch before §1.8, 3 runs: shown terminal 8 to 10 on Chromium, 0 elsewhere; hidden 0 | not measured | 0 | 0 | 0 |
 | Pushes the keys into a hidden app | 8; Firefox refused | 0 | 0 | refused | 0 |
 | The same, the keys on a dashboard button | 8; Firefox 0 | 0 | 0 | 0 | 0 |
 | A shown app focuses itself | 8 | 0 | 0 | 0 | 0 |
@@ -294,13 +316,17 @@ open nothing in `D` (spec "keys typed right after a strike"), all three engines.
 
 Every control has a test that fails without it.
 
-**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (47 in all)
-are all killed by vitest.
+**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (55 in all)
+are all killed by vitest. This round's: `focus-cover-a11y`, `focus-land-once`, `focus-land-chromium`,
+`focus-keys-granted`, `focus-keys-read`, `focus-term-told`, `focus-tab-rearm-named`,
+`focus-tab-rearm-cover`. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
+`term.test.mjs` and guarded by the runtime entries below.
 
 **Runtime (`web/tests-runtime/fakecp/mutations.json`).** An entry is kept only where a runtime spec
 fails on a `[secure]` assertion without the control. These are kept and killed:
 
 - `focus-grant`, `focus-give-message`;
+- `focus-term-gate`, `focus-term-gate-blur` (§1.8);
 - `focus-term-connect` (WebKit);
 - `focus-retake`, `focus-strikes`, `focus-strike-window`;
 - `focus-terminal`, `focus-swallow`, `focus-type-in`, `focus-close`.
@@ -323,3 +349,48 @@ These were tried and dropped, each still covered by its vitest entry:
   as `focus-grant` (a frame holds the keys only within the give). Without that check the spec's
   first grab is not struck, so it fails at its setup, before its `[secure]` assertion. The
   dashboard's `focus-give-user` covers the user's Tab, and the spec runs on all three engines.
+
+### 1.8 The terminal's gate (ADR §6.6)
+
+The guard sees a push into a terminal only at its next read, and until then the terminal has the
+keys. An app pushing them into a terminal every 5 ms (`top.frames[i].focus()`) while the user typed
+20 keys in the app got 8 to 10 of them into the shown terminal's shell on Chromium (3 runs, spec "an
+app that pushes the keys into a terminal again and again", this branch before the gate); Firefox
+and WebKit moved no keys into the shown terminal, and no engine into the hidden one. The terminal
+now refuses them itself (`term.js`, `KeyGate`):
+
+- **Armed** by `D`'s `focus` (taken as before: after init, from that origin; the tab shell's too) or
+  by a press in the frame (a trusted `pointerdown`, `mousedown` or `touchstart`: every frame without
+  the keys is under `D`'s cover, so a press that reaches one is the user's choice of it). Made while
+  the frame has the keys, either arms it; made before (the act that moves them), only if they arrive
+  within 1 s (`ARM_MS`, the ADR's 1 s), and the act is live for that second itself (a key bar press).
+  A give or press whose keys went elsewhere arms nothing later.
+- **Disarmed** when its window loses the keys, and by a new connection while the frame has none: a
+  reconnect keeps it armed only if the frame still has the keys.
+- **Unarmed, nothing typed reaches the shell.** `keydown`, `keypress`, `beforeinput`, `input`,
+  `paste`, `drop` and the composition events are cancelled and stopped in the window's capture
+  phase, before xterm, the paste fields, find and its hand-back to the grid, the history view and
+  the key bar; an input method's text left in a field is cleared. Key releases pass (they type
+  nothing; the key bar and xterm keep their state by them). Everything else that sends to the shell
+  (`term.input`) does so inside one of those events or a press, which arms. A dropped key shows
+  "Click here to type" in the terminal (ADR §6.6). xterm's answers to a program's queries are not
+  keys and still go: gating them would hang a program in a terminal not shown.
+- **Back from another window.** The browser gives the keys back to the frame that had them, with no
+  act of `D`'s, and the blur disarmed it. A terminal that takes the keys unarmed sends `keys`
+  (`{"v":1,"t":"keys","has":true}`, terminal→`D`; schema and generated files). `D` reads at once
+  and arms it again (`focus` alone, `FrameHost.rearm()`: no new give) only if it is the frame `D`
+  gave the keys to (`FocusGuard.keys()`: granted after that read, so shown and named by `D`'s
+  document). A push finds it not granted: it stays unarmed, and is struck. On a blur it sends
+  `has: false`, and `D` reads at once rather than at its next poll. `keys` is not in ADR §6.7's
+  table; it follows its rule (terminal frames only: `FrameHost` drops it from apps).
+- **Own tabs.** The tab shell holds no other frame that could push the keys, so it arms its terminal
+  again whenever its page names the frame and no restore's cover is up (`tab/shell.ts`). A press
+  arms it as in the Workspace. An own tab works as before: a click in the terminal; back from
+  another window, the keys work again.
+- **The note.** A push into a terminal is struck and named (`The keyboard was moved to your
+  terminal ...`) wherever the keys were (§1.3), so a burst is named at least once (one note per
+  pane while it is up). Terminals are still never blamed, counted, hidden or closed.
+
+Measured after, the same spec: 0 of 20 reached the shell on every engine, hidden and shown terminal.
+Its `[secure]` assertions fail with `focus-term-gate` (the gate off) and `focus-term-gate-blur` (no
+disarm on a blur).

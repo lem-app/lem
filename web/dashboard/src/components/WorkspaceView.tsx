@@ -338,7 +338,7 @@ export function WorkspaceView({
   // closes its tab. Hidden frames are watched too, on every page.
   const toast = useToast();
   const guard = useMemo(
-    () => new FocusGuard(document, { onStrike: () => {}, home: () => null, give: () => {} }),
+    () => new FocusGuard(document, { onStrike: () => {}, home: () => null, give: () => {}, rearm: () => {} }),
     [],
   );
   useEffect(() => guard.start(), [guard]);
@@ -348,6 +348,10 @@ export function WorkspaceView({
       give: (id) => {
         const t = slots.find((x) => x.id === id);
         if (t?.idle === null) t.host.focus();
+      },
+      rearm: (id) => {
+        const t = slots.find((x) => x.id === id);
+        if (t?.idle === null) t.host.rearm();
       },
       onStrike: (s) => {
         const tab = view.tabs.find((t) => t.id === s.frame);
@@ -377,6 +381,10 @@ export function WorkspaceView({
         });
       },
     };
+    // A terminal's word that its window took or lost the keys (ADR-0015
+    // §6.6): the guard reads at once and arms it again only if it gave it
+    // them.
+    for (const t of slots) if (t.idle === null) t.host.onKeys = (has) => guard.keys(t.id, has);
   });
   const guarded: GuardFrame[] = slots.flatMap((t) =>
     t.idle === null

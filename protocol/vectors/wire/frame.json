@@ -783,6 +783,57 @@
       "ok": true
     },
     {
+      "id": "keys-has",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":true}",
+      "ok": true
+    },
+    {
+      "id": "keys-unknown-member",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "keys-missing-v",
+      "name": "keys",
+      "json": "{\"t\":\"keys\",\"has\":true}",
+      "ok": false
+    },
+    {
+      "id": "keys-missing-t",
+      "name": "keys",
+      "json": "{\"v\":1,\"has\":true}",
+      "ok": false
+    },
+    {
+      "id": "keys-missing-has",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\"}",
+      "ok": false
+    },
+    {
+      "id": "keys-case-folded-duplicate",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":true,\"Has\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "keys-other-version",
+      "name": "keys",
+      "json": "{\"v\":2,\"t\":\"keys\",\"has\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "keys-lost",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":false}",
+      "ok": true
+    },
+    {
       "id": "copy_supported-ok",
       "name": "copy_supported",
       "json": "{\"v\":1,\"t\":\"copy_supported\"}",

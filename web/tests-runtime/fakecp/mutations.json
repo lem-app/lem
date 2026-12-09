@@ -1852,6 +1852,28 @@
       }
     ]
   },
+  "focus-term-gate": {
+    "control": "ADR-0015 §6.6: a terminal sends nothing typed in it to its shell until armed (the dashboard's give, a press in it): removed, an app pushing the keys into a terminal again and again types into its shell",
+    "spec": "again and again",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    const gated = (e) => {\n        if (gate.live) return;\n",
+        "replace": "    const gated = (e) => {\n        return;\n"
+      }
+    ]
+  },
+  "focus-term-gate-blur": {
+    "control": "ADR-0015 §6.6: a terminal is disarmed when its window loses the keys: removed, one given the keys before stays armed, and a push back into it types into its shell",
+    "spec": "again and again",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "    window.addEventListener('blur', () => gate.blur());\n",
+        "replace": ""
+      }
+    ]
+  },
   "focus-term-connect": {
     "control": "ADR-0015 §6: a terminal focuses its grid as a connection opens only where the keys already are: removed, its reconnect takes the keys from a dashboard button (WebKit)",
     "spec": "while the keys are on a dashboard button",
