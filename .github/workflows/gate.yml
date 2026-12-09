@@ -1,29 +1,37 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The pull-request gate: every pull request's verdict in about 10 minutes.
-# Each check runs only where the pull request's paths reach it
-# (scripts/ci-paths.sh, through plan.yml), all in parallel:
-#   - licence headers, vocabulary, the retry-reporter copies (always);
+# The pull-request gate: one verdict, the `gate` job, the one check to
+# require. The plan (scripts/ci-paths.sh, on the pull request's merge commit
+# against its base) says what the change needs; it fails closed (a path no
+# suite claims, or CI itself, runs everything). Then, all at once:
+#   - always: licence headers, vocabulary, the retry-reporter copies;
 #   - the dashboard check (tsc -b, eslint, prettier, vitest, build);
 #   - Go: build, vet, darwin cross-checks, node --test, every package's
-#     tests once, the harness scripts' tests; the race-detector pass is the
-#     full tier's (go.yml);
+#     tests once, the harness scripts' tests; for a control-plane change
+#     also go test -race over the control plane and protocol packages, a
+#     job of its own;
 #   - the browser runtime suite, every spec on Chromium, in four shards
-#     (scripts/runtime-e2e.sh, RT_SHARD), each on its own runner, split
-#     between two Playwright runners there (RT_SPLIT), each with its own
-#     fakes;
-#   - the end-to-end smoke lane: real engines and control plane, enrolment,
-#     the smoke set of the browser suite on Chromium, and the egress check
-#     (scripts/e2e.sh, E2E_LANES=smoke).
-# `gate` is the one job to require: it passes when every job above passed
-# or was not needed.
+#     (scripts/runtime-e2e.sh, RT_SHARD), each split between two Playwright
+#     runners (RT_SPLIT), each with its own fakes;
+#   - the end-to-end smoke lane (enrolment, the smoke set on Chromium, the
+#     egress check), or, for a control-plane change, e2e.yml's control-plane
+#     set: every e2e spec on Chromium and the protocol suite, both sharded,
+#     the allowance and samesite lanes;
+#   - the full tier, called here when the plan says so (the full-ci label,
+#     paths where the engines differ or the engine changes, a suite's own
+#     paths): runtime-e2e.yml (WebKit, Firefox), e2e.yml with Firefox and
+#     WebKit, go.yml (-race, tmux), bundle.yml, installer.yml, macos.yml,
+#     macos-installer.yml.
+# `gate` checks each job against the plan: one the plan asked for must
+# have passed, one it did not must have been skipped, and a missing or
+# malformed plan fails it.
 #
-# The full tier (WebKit and Firefox runtime shards, every e2e lane, go
-# -race and tmux, bundle, installers, macOS) runs on every push to main, on
-# its schedule, and on a pull request that carries the `full-ci` label or
-# touches paths where the engines differ or the engine changes
-# (scripts/ci-paths.sh says which). scripts/gate.sh runs this gate locally.
+# A label other than full-ci, or an edit that leaves the base where it was,
+# changes nothing the gate tests: such a run gets a concurrency group of
+# its own, runs nothing, and its last job is named apart, so it never
+# stands for `gate`. A new base or the full-ci label is a new plan.
+# scripts/gate.sh runs this gate locally.
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -31,10 +39,11 @@ name: Gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, edited]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: gate-${{ github.event.pull_request.number || github.ref }}${{ !((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)) && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -42,15 +51,58 @@ permissions:
 
 jobs:
   plan:
-    uses: ./.github/workflows/plan.yml
+    name: plan
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.paths.outputs.go }}
+      go_race_cp: ${{ steps.paths.outputs.go_race_cp }}
+      dashboard: ${{ steps.paths.outputs.dashboard }}
+      runtime: ${{ steps.paths.outputs.runtime }}
+      e2e: ${{ steps.paths.outputs.e2e }}
+      e2e_cp: ${{ steps.paths.outputs.e2e_cp }}
+      risky: ${{ steps.paths.outputs.risky }}
+      runtime_full: ${{ steps.paths.outputs.runtime_full }}
+      e2e_full: ${{ steps.paths.outputs.e2e_full }}
+      go_full: ${{ steps.paths.outputs.go_full }}
+      bundle: ${{ steps.paths.outputs.bundle }}
+      installer: ${{ steps.paths.outputs.installer }}
+      macos: ${{ steps.paths.outputs.macos }}
+      macos_installer: ${{ steps.paths.outputs.macos_installer }}
+      full: ${{ steps.paths.outputs.full }}
+      plan_ok: ${{ steps.paths.outputs.plan_ok }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its first parent, the base it merges into.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: What this change needs (scripts/ci-paths.sh)
+        id: paths
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
+            scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+          else
+            CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
+          fi
 
   license-headers:
     name: license-headers
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
@@ -70,6 +122,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -106,21 +160,41 @@ jobs:
           fi
 
   go:
-    name: go (no -race)
+    name: go (gate)
     needs: plan
     if: needs.plan.outputs.go == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build, vet and test in Docker, without the race pass (scripts/go-test.sh)
+        with:
+          persist-credentials: false
+      # No race pass here: go-race-cp's for a control-plane change, the
+      # whole of it go.yml's.
+      - name: Build, vet and test in Docker (scripts/go-test.sh)
         env:
           LEM_GO_TEST_RACE: "0"
         run: ./scripts/go-test.sh
       - name: Harness script tests (scripts/harness-test.sh)
         if: '!cancelled()'
         run: ./scripts/harness-test.sh
+
+  go-race-cp:
+    name: go -race (control plane, protocol)
+    needs: plan
+    if: needs.plan.outputs.go_race_cp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+        env:
+          LEM_GO_TEST_RACE: cp
+        run: ./scripts/go-test.sh
 
   runtime:
     name: runtime (chromium ${{ matrix.shard }}/4)
@@ -135,6 +209,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Run the runtime harness (scripts/runtime-e2e.sh)
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
@@ -175,6 +251,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: The smoke lane (scripts/e2e.sh, E2E_LANES=smoke)
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
@@ -203,24 +281,84 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # The one check to require: green when every job above passed or was not
-  # needed by this pull request's paths.
+  # The control plane's e2e set (e2e_cp), or every lane (e2e_full).
+  e2e:
+    needs: plan
+    if: needs.plan.outputs.e2e_cp == 'true'
+    uses: ./.github/workflows/e2e.yml
+    with:
+      all_engines: ${{ needs.plan.outputs.e2e_full == 'true' }}
+
+  runtime-full:
+    needs: plan
+    if: needs.plan.outputs.runtime_full == 'true'
+    uses: ./.github/workflows/runtime-e2e.yml
+
+  go-full:
+    needs: plan
+    if: needs.plan.outputs.go_full == 'true'
+    uses: ./.github/workflows/go.yml
+
+  bundle:
+    needs: plan
+    if: needs.plan.outputs.bundle == 'true'
+    uses: ./.github/workflows/bundle.yml
+
+  installer:
+    needs: plan
+    if: needs.plan.outputs.installer == 'true'
+    uses: ./.github/workflows/installer.yml
+
+  macos:
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
+    uses: ./.github/workflows/macos.yml
+
+  macos-installer:
+    needs: plan
+    if: needs.plan.outputs.macos_installer == 'true'
+    uses: ./.github/workflows/macos-installer.yml
+
+  # The one check to require. It always runs and always reports: a run that
+  # changes nothing (a label other than full-ci, an edit that keeps the
+  # base) names it apart, so it never stands for `gate`.
   gate:
-    name: gate
+    name: ${{ ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)) && 'gate' || 'gate (nothing to test, a label or an edit)' }}
     if: always()
-    needs: [plan, license-headers, dashboard, go, runtime, e2e-smoke]
+    needs: [plan, license-headers, dashboard, go, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Every gate job passed or was skipped
+      - name: Every job the plan asked for passed, and no other ran
+        shell: bash
         env:
-          RESULTS: ${{ toJSON(needs) }}
+          NEEDS: ${{ toJSON(needs) }}
+          RELEVANT: ${{ ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)) && 'true' || 'false' }}
         run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          bad="$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")')"
-          if [ -n "$bad" ]; then
-            echo "gate: not green: $bad" >&2
-            exit 1
+          if [ "$RELEVANT" != true ]; then
+            echo "a label other than full-ci, or an edit that keeps the base: nothing to test, and this is not the gate"
+            exit 0
           fi
-          # The plan itself must have run: a skipped plan skips everything.
-          [ "$(echo "$RESULTS" | jq -r '.plan.result')" = success ]
+          result() { jq -r --arg j "$1" '.[$j].result // "missing"' <<<"$NEEDS"; }
+          out() { jq -r --arg k "$1" '.plan.outputs[$k] // "missing"' <<<"$NEEDS"; }
+          fail=0
+          no() { echo "gate: $*" >&2; fail=1; }
+          [ "$(result plan)" = success ] || no "plan: $(result plan)"
+          [ "$(out plan_ok)" = true ] || no "plan: no plan_ok=true (an empty or cut-short plan)"
+          [ "$(result license-headers)" = success ] || no "license-headers: $(result license-headers)"
+          for k in risky e2e_full full; do
+            case "$(out "$k")" in true | false) ;; *) no "plan output $k is '$(out "$k")', not true or false" ;; esac
+          done
+          # job:plan output
+          for p in dashboard:dashboard go:go go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
+            go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer; do
+            j="${p%%:*}" k="${p#*:}" want="$(out "${p#*:}")" got="$(result "${p%%:*}")"
+            echo "$j: plan $k=$want, $got"
+            case "$want" in
+              true) [ "$got" = success ] || no "$j: the plan asked for it ($k), and it ended $got" ;;
+              false) [ "$got" = skipped ] || no "$j: the plan did not ask for it ($k), and it ended $got" ;;
+              *) no "plan output $k is '$want', not true or false" ;;
+            esac
+          done
+          [ "$fail" = 0 ] && echo "gate: green"
+          exit "$fail"

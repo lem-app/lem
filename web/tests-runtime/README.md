@@ -39,8 +39,10 @@ pair. `RT_SHARD=i/n` is Playwright's `--shard` (by spec file), one per CI matrix
 its own machine. `RT_SPLIT=2` (the default under `CI` when neither `RT_SHARD` nor `RT_MUTATE` is
 set) runs a second pair beside the first and splits this run's specs between two runners, each
 serial against its own pair. The second runner's output lines start `[2] `; its results are in
-`out/playwright-2/`, and its retried tests are added to `out/playwright/retried.txt`. A mutation
-run is one runner: its `compose.log` is the one fake CP's.
+`out/playwright-2/`, and its retried tests are added to `out/playwright/retried.txt`. A runner
+with no test fails: with one runner Playwright's own rule does it, and with two, where either half
+may be empty, the run sums the tests both ran and fails on zero. A mutation run is one runner: its
+`compose.log` is the one fake CP's.
 
 The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits.

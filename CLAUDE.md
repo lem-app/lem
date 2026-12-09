@@ -2,7 +2,7 @@
 
 **Purpose**: the rules for AI assistants and developers working in this repository. Kept short on purpose.
 
-**Last updated**: 2026-12-08
+**Last updated**: 2026-12-09
 
 ---
 
@@ -16,7 +16,7 @@
 | `internal/protocol/`, `protocol/` | protocol code and shared test vectors | Go, JSON |
 | `web/dashboard/` | the dashboard | TypeScript, React |
 | `web/tests-runtime/` | browser-runtime suite against fakes | Playwright |
-| `e2e/` | end-to-end harness, **the merge gate** | Go probe, Playwright |
+| `e2e/` | end-to-end harness, part of **the merge gate** | Go probe, Playwright |
 
 One Go module at the repository root. Decisions: `docs/reorientation/PLAN.md` and `docs/adr/`.
 
@@ -40,6 +40,9 @@ it; another meaning of the old word needs an allowlist entry there with its reas
 ## 🛠️ Toolchain and commands
 
 ```bash
+scripts/gate.sh                     # the local loop: what the PR gate runs itself for the paths you
+                                    # changed, in containers (--dry-run says what, --all everything)
+scripts/ci-paths.sh                 # what a change needs (the gate's plan; fails closed)
 scripts/go-test.sh                  # Go: build, vet, node --test, go test (-race where race-clean)
 scripts/go-test.sh -run TestFoo -v  # extra arguments go to `go test`
 
@@ -47,9 +50,9 @@ scripts/go-test.sh -run TestFoo -v  # extra arguments go to `go test`
 id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
   && docker run --rm --network none "$id"
 
-scripts/runtime-e2e.sh              # browser runtime against fakes
-scripts/runtime-mutations.sh        # each control removed: its spec must fail (slow)
-scripts/e2e.sh                      # merge gate: four lanes in parallel, about 20 min
+scripts/runtime-e2e.sh              # browser runtime against fakes (RT_PROJECT, RT_SHARD, RT_SPLIT)
+scripts/runtime-mutations.sh        # each control removed: its spec must fail (slow; nightly on CI)
+scripts/e2e.sh                      # every e2e lane at once; E2E_LANES picks, lane:i/n is a shard
 scripts/harness-test.sh             # the harness scripts' own guards, in a container
 scripts/check-license-headers.sh
 scripts/check-terms.sh              # vocabulary: Lem Engine, "the engine" (allowlist inside)
@@ -122,8 +125,9 @@ automatically. Moving a pin is its own reviewed change.
 - **Security controls:** every control has a test that fails without it. Plant the attack, watch
   the test fail, then land the control. Security assertions start with `SECURE:` (Go probe) or
   `[secure]` (Playwright).
-- **The end-to-end harness is the merge gate.** Green unit suites are not evidence the system
-  works.
+- **The merge gate is gate.yml's `gate` job**: one verdict over what the change's plan needs,
+  the e2e harness and the full tier included (scripts/ci-paths.sh says which; it fails closed).
+  Green unit suites are not evidence the system works.
 - **Dashboard UI:** Tailwind and the shadcn/ui components in `web/dashboard/src/components/ui`,
   no hand-written CSS files. The build may reference no external origin.
 
@@ -134,10 +138,12 @@ automatically. Moving a pin is its own reviewed change.
 - [ ] License headers on new files, and none on imported or vendored ones
 - [ ] Patch-ledger entry for every changed imported file
 - [ ] Tests for new code; a failing-without-it test for every security control
-- [ ] Run locally only what the change touches: `scripts/go-test.sh` for Go, the dashboard checks
-      for `web/dashboard`, `scripts/runtime-e2e.sh` for the runtime, and the relevant e2e lane
-      (`E2E_LANES=chromium scripts/e2e.sh`, say) when the engine, runtime or control plane changed.
-      The PR's CI runs the full gate on every lane. Don't rerun all four lanes locally first.
+- [ ] Run `scripts/gate.sh`: it runs what the PR gate runs itself for what the change touches
+      (for a control-plane change, the control plane's e2e set too). The rest of the full tier
+      (WebKit, Firefox, go -race, bundle, installers, macOS) is CI's: the gate calls it when the
+      plan says so, and every push to main runs it. Put the `full-ci` label on a PR that needs it
+      and whose paths do not say so. Run a full piece locally only when working on that piece, and
+      a mutation only for a spec you changed.
 - [ ] Nothing left running; no images outside the per-checkout tags
 
 ---

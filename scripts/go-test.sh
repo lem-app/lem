@@ -58,6 +58,10 @@
 #                                   # same, without the race-detector pass (about 8 of its 13
 #                                   # minutes on CI); every package still runs once, without
 #                                   # -race. The race pass runs on main, nightly and full-ci.
+#   LEM_GO_TEST_RACE=cp scripts/go-test.sh
+#                                   # only the race pass over the control plane and protocol
+#                                   # packages (about 5 minutes on CI): the gate runs it for a
+#                                   # control-plane change, as a job beside the one above
 #   LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh
 #                                   # the tmux provider's and the engine's terminal and
 #                                   # sharing tests only, on that tmux release built from its
@@ -77,7 +81,7 @@ cd "$REPO_ROOT"
 # ID just built, so a build elsewhere moving a tag cannot change what runs.
 TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
 RACE="${LEM_GO_TEST_RACE:-1}"
-case "$RACE" in 0 | 1) ;; *) echo "LEM_GO_TEST_RACE is 0 or 1, not $RACE" >&2; exit 2 ;; esac
+case "$RACE" in 0 | 1 | cp) ;; *) echo "LEM_GO_TEST_RACE is 0, 1 or cp, not $RACE" >&2; exit 2 ;; esac
 case "$TMUX_RELEASE" in
   "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
   3.2a|3.7a|3.8) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
@@ -126,6 +130,19 @@ if [ -n "$TMUX_RELEASE" ]; then
       go test -race -count=1 "$@" ./internal/engine/resources/internal/tmux/...
       echo "==> go test -race ./internal/engine/resources/ (terminals, views, sharing)"
       go test -race -count=1 -run "Terminal|View|S06|Guest|Typist|Share|Presence|Scroll|Follow|Copies|ProgramCopy" "$@" ./internal/engine/resources/' \
+    go-test "$@"
+  exit 0
+fi
+
+if [ "$RACE" = cp ]; then
+  docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+    --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+    --network "$NETWORK" \
+    --security-opt no-new-privileges \
+    "$IMAGE_ID" \
+    sh -c 'set -e
+      echo "==> go test -race ./internal/protocol/... ./internal/cp/... (LEM_GO_TEST_RACE=cp)"
+      go test -race -count=1 "$@" ./internal/protocol/... ./internal/cp/...' \
     go-test "$@"
   exit 0
 fi

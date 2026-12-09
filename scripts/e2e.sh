@@ -108,6 +108,49 @@ started=$SECONDS
 
 say() { printf '==> %s\n' "$*"; }
 
+# Shards (a lane:i/n, E2E_SHARD=i/n): measured seconds (2026-12-09, one
+# topology per lane) to deal them by. The protocol suite's tests per lane
+# (PROBE_SECONDS_<lane>, else PROBE_SECONDS) and the browser suite's spec
+# files (SPEC_SECONDS_<lane>, else SPEC_SECONDS, Chromium's). Anything not
+# listed, a new test or spec, counts as 60.
+PROBE_SECONDS="TestSharingApps=332 TestSharing=316 TestApp=180 TestRelayQuotaPerUser=77 TestBehindNAT=44 TestControlChannelBlipKeepsTheTerminal=31 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestRelayAllowanceCut=4 TestControlChannelCannotBeTakenOver=4 TestTerminalSurvivesEngineRestart=3 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=1 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0 TestBundleTLS=0"
+PROBE_SECONDS_samesite="TestSharing=314 TestApp=184 TestRelayQuotaPerUser=77 TestBehindNAT=43 TestControlChannelBlipKeepsTheTerminal=16 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestControlChannelCannotBeTakenOver=4 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestTerminalSurvivesEngineRestart=2 TestSharingApps=2 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=1 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAllowanceCut=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTLS=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0"
+SPEC_SECONDS="own-tabs=345 baseline=120 hostile=102 sharing-apps=83 relay=52 signout=51 frame-site=46 nat=42 mobile=40 sharing=40 workspace=33 long=21 admin=17 restart=12 signin=7 signup=4"
+SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
+
+# deal I N WEIGHTS: of the items on stdin (one a line), shard I of N's, one a
+# line: dealt heaviest first (by name on a tie, so every runner deals the
+# same) to the shard with the fewest seconds so far. Every item is in
+# exactly one shard; an empty shard fails.
+deal() {
+  awk -v i="$1" -v n="$2" -v w="$3" '
+    BEGIN { m = split(w, kv, " "); for (k = 1; k <= m; k++) { split(kv[k], p, "="); sec[p[1]] = p[2] } }
+    NF { c++; t[c] = $0; s[c] = ($0 in sec) ? sec[$0] : 60 }
+    END {
+      for (a = 1; a <= c; a++) for (b = a + 1; b <= c; b++)
+        if (s[b] > s[a] || (s[b] == s[a] && t[b] < t[a])) { x = t[a]; t[a] = t[b]; t[b] = x; y = s[a]; s[a] = s[b]; s[b] = y }
+      for (k = 1; k <= n; k++) load[k] = 0
+      for (a = 1; a <= c; a++) {
+        best = 1
+        for (k = 2; k <= n; k++) if (load[k] < load[best]) best = k
+        load[best] += s[a]; got[best] = got[best] t[a] "\n"
+      }
+      if (got[i] == "") { print "e2e: shard " i "/" n " is empty: fewer items than shards" > "/dev/stderr"; exit 1 }
+      printf "%s", got[i]
+    }'
+}
+
+# The protocol suite's shard i of n: an anchored -test.run of e2e/probe's
+# tests (all but TestZZEgress, the egress phase's).
+probe_shard() {
+  local tests w got
+  tests="$( (grep -ho '^func Test[A-Za-z0-9_]*' "$REPO_ROOT"/e2e/probe/*_test.go || true) | sed 's/^func //' | (grep -vx TestZZEgress || true) | sort -u)"
+  [ -n "$tests" ] || { echo "e2e: no tests in e2e/probe" >&2; return 1; }
+  w="PROBE_SECONDS_${E2E_LANE:-}"
+  got="$(deal "$1" "$2" "${!w:-$PROBE_SECONDS}" <<<"$tests")" || return 1
+  printf '^(%s)$\n' "$(paste -sd'|' <<<"$got")"
+}
+
 # A /24 under 172.30.0.0/16 that no Docker network on this host uses (the
 # networks of other projects are only read, never touched), nor any given
 # as arguments (the lanes of this run, picked before their networks exist).
@@ -301,9 +344,22 @@ run_lanes() {
   say "mode: $([ "${E2E_FULL:-}" = 1 ] && echo 'full (E2E_FULL=1)' || echo 'short (E2E_FULL=1 for the full soak and transfers)')"
   build_images
   trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
-  for l in $LANES; do
+  local tok shard name
+  for tok in $LANES; do
+    # lane:i/n is shard i of n of that lane, on a topology of its own.
+    l="${tok%%:*}" shard="" name="$tok"
+    if [ "$tok" != "$l" ]; then
+      shard="${tok#*:}"
+      if ! [[ $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+        echo "e2e: lane $tok: a shard is lane:i/n, 1 <= i <= n" >&2
+        return 1
+      fi
+      case "$l" in chromium | firefox | webkit | probe | samesite) ;; *) echo "e2e: lane $l is not sharded" >&2; return 1 ;; esac
+      name="$l-${shard%/*}"
+    fi
     case "$l" in
-      chromium) phases="enroll browsers revoke egress" ;;
+      # A machine's removal runs once, in the last shard.
+      chromium) phases="enroll browsers $([ -z "$shard" ] || [ "${shard%/*}" = "${shard#*/}" ] && echo 'revoke ')egress" ;;
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
       samesite) phases="enroll browsers probe egress" ;;
@@ -313,7 +369,12 @@ run_lanes() {
     local projects="$l" pw="${PW_ARGS:-}"
     if [ "$l" = smoke ]; then
       projects=chromium
-      pw="$(for s in ${E2E_SMOKE_SPECS:-baseline signin workspace}; do printf 'specs/%s.spec.ts ' "$s"; done)$pw"
+      # Every spec named must exist: Playwright would run the others and
+      # drop a renamed one without a word.
+      for s in ${E2E_SMOKE_SPECS:-baseline signin workspace}; do
+        [ -f "$REPO_ROOT/e2e/tests/specs/$s.spec.ts" ] || { echo "e2e: smoke spec e2e/tests/specs/$s.spec.ts does not exist" >&2; return 1; }
+        pw="${pw:+$pw }specs/$s.spec.ts"
+      done
     fi
     # The allowance lane: its own control configuration and probe tests.
     # The samesite lane: frames under u.lem.test, same-site with the
@@ -328,12 +389,12 @@ run_lanes() {
     nets+=("$net")
     lan="$(pick_subnet "${nets[@]}")"
     nets+=("$lan")
-    say "lane $l: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
-    E2E_LANE="$l" E2E_PROJECT="$E2E_PROJECT-$l" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$l" \
+    say "lane $name: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
+    E2E_LANE="$l" E2E_SHARD="$shard" E2E_PROJECT="$E2E_PROJECT-$name" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$name" \
       E2E_PHASES="$phases" E2E_PROJECTS="$projects" PW_ARGS="$pw" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" E2E_SUFFIX="$suffix" \
-      bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$l.log" 2>&1 &
+      bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$name.log" 2>&1 &
     pids+=("$!")
-    names+=("$l")
+    names+=("$name")
   done
   for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then say "lane ${names[$i]}: ok"; else say "lane ${names[$i]}: FAILED"; rc=1; fi
@@ -417,11 +478,37 @@ phase() {
 rc=0
 projects=()
 for p in $PROJECTS; do projects+=(--project="$p"); done
+# A shard (E2E_SHARD=i/n, from a lane:i/n): shard i of n of the protocol
+# suite's tests and of the spec files this lane's project runs (listed by
+# Playwright), each dealt by deal(). No --pass-with-no-tests anywhere: an
+# empty shard fails.
+pw_shard=() probe_run="${E2E_PROBE_RUN:-}"
+if [ -n "${E2E_SHARD:-}" ] && [[ " $PHASES " == *" probe "* ]]; then
+  [ -z "$probe_run" ] || { echo "e2e: E2E_SHARD and E2E_PROBE_RUN together: the shard would not hold" >&2; exit 2; }
+  probe_run="$(probe_shard "${E2E_SHARD%/*}" "${E2E_SHARD#*/}")" || exit 1
+  say "probe shard $E2E_SHARD: $probe_run"
+fi
+spec_shard() {
+  local i="${E2E_SHARD%/*}" n="${E2E_SHARD#*/}" specs w got
+  phase list playwright pnpm exec playwright test --list "${projects[@]}"
+  # Its lines: "[project] › name.spec.ts:line:col › title".
+  specs="$( (grep -oE '[a-z0-9-]+\.spec\.ts:[0-9]+:[0-9]+' "$OUT/list.log" || true) | sed 's#\.spec\.ts:.*##' | sort -u)"
+  [ -n "$specs" ] || { echo "e2e: Playwright listed no spec for ${PROJECTS}" >&2; exit 1; }
+  w="SPEC_SECONDS_${E2E_LANE:-}"
+  # From the other end: a lane with both suites gives its heaviest protocol
+  # shard the lightest browser shard.
+  got="$(deal "$((n + 1 - i))" "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs")" || exit 1
+  mapfile -t pw_shard < <(sed 's#.*#specs/&.spec.ts#' <<<"$got")
+  say "browser shard $E2E_SHARD: ${pw_shard[*]}"
+}
 for ph in $PHASES; do
   case "$ph" in
     enroll) phase enroll playwright pnpm exec playwright test --project=enroll ;;
-    browsers) phase browsers playwright pnpm exec playwright test "${projects[@]}" ${PW_ARGS:-} ;;
-    probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${E2E_PROBE_RUN:+-test.run "$E2E_PROBE_RUN"} "$@" ;;
+    browsers)
+      [ -z "${E2E_SHARD:-}" ] || spec_shard
+      phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" ${PW_ARGS:-}
+      ;;
+    probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
     # Last: what every earlier phase of this topology asked the resolvers.
     egress) phase egress probe -test.v -test.run '^TestZZEgress$' ;;

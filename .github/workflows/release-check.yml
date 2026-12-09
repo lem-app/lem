@@ -13,14 +13,18 @@
 # into unreleased/ and listed in SHA256SUMS only, so R-08 compares it
 # before any release ships it (scripts/release/package.sh).
 #
-# And the tagged commit must be on main with the full tier green on it
-# (job full-green): every check run GitHub holds for that commit (the
-# push to main's runs, and the schedule's if any) completed, none failed or
-# was cancelled, and each of the full tier's suites is among them (the
-# runtime shards on all three engines, every e2e lane, go with -race and
-# both tmux jobs, the bundle, the installers, the dashboard, the licence
-# headers). A tag pushed before main's runs finish fails it: re-run the job
-# once they are green. Read-only, like the rebuild.
+# First, the tagged commit must be on main with the full tier green on it
+# (job full-green, which the rebuild needs: no green, no hashes, and the
+# maintainer's build has nothing to compare with). For each of main's
+# workflows, a run on that commit (a push, the schedule, or a manual run)
+# that concluded success and holds every job it must (every shard of the
+# runtime and e2e suites, go with -race and both tmux jobs, the bundle's
+# halves, the installers and the release pipeline, both macOS workflows,
+# the dashboard, the licence headers), each green. Runs are matched by
+# workflow file and jobs by name within that run, so no pull request's run
+# counts. A tag pushed before main's runs finish fails it: re-run the
+# failed jobs once they are green (a v* tag cannot be moved). Read-only,
+# like the rebuild.
 
 name: Release check
 
@@ -34,6 +38,7 @@ permissions:
 jobs:
   build:
     name: rebuild the tagged commit
+    needs: full-green
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -67,9 +72,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      checks: read
+      actions: read
     steps:
-      - name: On main, every check run completed and green, every suite present
+      - name: On main, each workflow's run on it green with every job it must hold
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
@@ -79,25 +84,38 @@ jobs:
           # On main: main is the tagged commit or ahead of it.
           st="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
           case "$st" in identical | behind) ;; *) echo "release-check: $SHA is not on main ($st)" >&2; exit 1 ;; esac
-          runs="$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
-            --jq '.check_runs[] | [.name, .status, (.conclusion // "-")] | @tsv')"
-          # This workflow's own jobs are not the full tier.
-          runs="$(grep -Ev '^(rebuild the tagged commit|full tier green on the tagged commit)'$'\t' <<<"$runs" || true)"
+          # The runs on the commit from main's own triggers, never a pull request's.
+          runs="$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+            --jq '.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")
+                  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at] | @tsv')"
           printf '%s\n' "$runs"
-          bad="$(awk -F'\t' '$2 != "completed" || ($3 != "success" && $3 != "skipped" && $3 != "neutral")' <<<"$runs")"
-          if [ -n "$bad" ]; then
-            printf 'release-check: not green (yet) on %s:\n%s\n' "$SHA" "$bad" >&2
-            exit 1
-          fi
           missing=0
-          for want in 'runtime-e2e (chromium ' 'runtime-e2e (webkit ' 'runtime-e2e (firefox ' \
-            'e2e (chromium probe)' 'e2e (firefox webkit allowance samesite)' \
-            'go' 'go (tmux 3.8)' 'go (tmux 3.2a)' 'bundle (part 1)' 'bundle (part 2)' \
-            'installer (debian12)' 'installer (ubuntu2204)' 'installer (alma9)' 'release pipeline' \
-            'dashboard' 'license-headers'; do
-            if ! awk -F'\t' -v w="$want" '$3 == "success" && (w ~ / $/ ? index($1, w) == 1 : $1 == w) {f = 1} END {exit !f}' <<<"$runs"; then
-              echo "release-check: no green run of \"$want\" on $SHA" >&2
+          # <workflow file>|<every job its run must hold, green; ';' between>
+          while IFS='|' read -r wf jobs; do
+            # The newest run of that workflow on the commit that succeeded.
+            id="$(awk -F'\t' -v w=".github/workflows/$wf" '$1 == w && $3 == "completed" && $4 == "success" {print $5 "\t" $2}' <<<"$runs" | sort -r | head -1 | cut -f2)"
+            if [ -z "$id" ]; then
+              echo "release-check: no green run of $wf on $SHA" >&2
               missing=1
+              continue
             fi
-          done
+            got="$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | [.name, (.conclusion // "-")] | @tsv')"
+            IFS=';' read -ra want <<<"$jobs"
+            for j in "${want[@]}"; do
+              if ! awk -F'\t' -v j="$j" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; then
+                echo "release-check: $wf run $id has no green job \"$j\"" >&2
+                missing=1
+              fi
+            done
+          done <<'WANT'
+          runtime-e2e.yml|runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2)
+          e2e.yml|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
+          go.yml|go;go (tmux 3.8);go (tmux 3.2a)
+          bundle.yml|bundle (part 1);bundle (part 2)
+          installer.yml|installer (debian12);installer (ubuntu2204);installer (alma9);release pipeline
+          macos.yml|darwin unit tests (macos-15 arm64)
+          macos-installer.yml|test releases with the darwin tarball (ubuntu);install, both LaunchAgents, uninstall (macos-15 arm64);curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
+          dashboard.yml|dashboard
+          ci.yml|license-headers
+          WANT
           exit "$missing"

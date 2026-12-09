@@ -194,8 +194,16 @@ describe('removing the machine', () => {
     expect(revokeMachine).not.toHaveBeenCalled();
   });
 
-  // Confirmed, it is removed and the page goes to Machines: e2e's
-  // revoke.spec.ts, with a real removal.
+  it('once confirmed, removes it and goes to Machines', async () => {
+    const revokeMachine = vi.fn(async () => {});
+    renderView({ revokeMachine });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Remove alpha' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
+    await waitFor(() => expect(location.pathname).toBe('/machines'));
+    expect(revokeMachine).toHaveBeenCalledWith('m_1');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
 
   it('a failure shows in the dialog, which stays', async () => {
     const revokeMachine = vi.fn(async () => {

@@ -17,9 +17,8 @@ on:
   push:
     branches: [main]
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run, none replaced
+# by a newer one (release-check.yml reads each commit's).
 
 permissions:
   contents: read

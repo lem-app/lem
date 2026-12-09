@@ -1,23 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# End-to-end harness, the full tier: every lane of scripts/e2e.sh, on two
-# runners (E2E_LANES; the Chromium lane, the longest, beside the probe only):
-# Chromium, Firefox, WebKit (machines enrolled through the real dashboard,
-# the Playwright suite; Chromium also removes a machine and enrols it
-# again), the protocol suite (e2e/probe), the relay allowance, and the
-# samesite lane (the frames' site, storage, sign-out and protocol checks
-# against a same-site control plane, where every other lane's frames are
-# cross-site); each lane's egress check last. Every test must pass; the
-# skips are named in e2e/README.md, and e2e/known-failing.txt is empty.
+# End-to-end harness, every lane of scripts/e2e.sh, the long ones in shards
+# (lane:i/n, each on a topology of its own): Chromium (machines enrolled
+# through the real dashboard, the Playwright suite; its last shard also
+# removes a machine and enrols it again), the protocol suite (e2e/probe),
+# the relay allowance, the samesite lane (the frames' site, storage,
+# sign-out and protocol checks against a same-site control plane, where
+# every other lane's frames are cross-site), and Firefox and WebKit; each
+# topology's egress check last. Every test must pass; the skips are named
+# in e2e/README.md, and e2e/known-failing.txt is empty.
 #
-# A pull request runs the smoke lane in gate.yml; it runs these when it
-# carries the `full-ci` label or its paths need them (scripts/ci-paths.sh,
-# through plan.yml). Short and full runs (e2e/README.md): a pull request
-# runs the short one, the same assertions with O-18's stream at 90 s instead
-# of 10 minutes and 10 MB through the relay instead of 100 MB; pushes to the
-# trunk, the schedule and workflow_dispatch run the full one (E2E_FULL=1).
-# Nothing tagged SECURE: or [secure] is skipped in either.
+# On a pull request gate.yml calls this workflow, inside the gate's verdict:
+# for a control-plane change (plan `e2e_cp`) without Firefox and WebKit;
+# for paths where the engines differ or the engine changes, the suite itself
+# or the full-ci label (plan `e2e_full`) with them (all_engines). Short and
+# full runs (e2e/README.md): a pull request runs the short one, the same
+# assertions with O-18's stream at 90 s instead of 10 minutes and 10 MB
+# through the relay instead of 100 MB; pushes to the trunk, the schedule and
+# workflow_dispatch run the full one (E2E_FULL=1). Nothing tagged SECURE:
+# or [secure] is skipped in either.
 #
 # Under CI a failed Playwright test is retried once. A [secure] failure is
 # never forgiven by its retry, and a test that passed only on retry is listed
@@ -30,48 +32,60 @@ name: E2E
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: "47 2 * * *"
   workflow_dispatch:
+  # gate.yml, on a pull request whose plan needs it: inside the gate's
+  # verdict, under the gate's concurrency group.
+  workflow_call:
+    inputs:
+      all_engines:
+        description: Firefox and WebKit too, not only the control plane's set
+        type: boolean
+        default: false
 
-# A label other than full-ci gets a group of its own: it neither cancels a
-# running full tier nor starts one.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run (none is
+# replaced by a newer one), and a call runs under gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
-  plan:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
-    uses: ./.github/workflows/plan.yml
-
   e2e:
     name: e2e (${{ matrix.lanes }})
-    needs: plan
-    if: needs.plan.outputs.e2e_full == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      # Two runners, the lanes in parallel on each (main ran all six on one):
-      # the Chromium lane is the longest, so it shares only with the probe.
-      # The account's concurrent jobs are few; a runner a lane held six of
-      # them for half an hour to save about three minutes.
+      # Each runner about 10 minutes or less: the images (about 2), the
+      # topology up and enrolled, its shard (dealt by measured seconds,
+      # scripts/e2e.sh), the egress check. Two lanes on a runner run at once,
+      # each on its own topology. Firefox and WebKit are left out of a call
+      # for a control-plane change (all_engines false).
       matrix:
+        lanes:
+          - "chromium:1/4"
+          - "chromium:2/4"
+          - "chromium:3/4"
+          - "chromium:4/4"
+          - "probe:1/4"
+          - "probe:2/4"
+          - "probe:3/4 probe:4/4"
+          - "samesite:1/3"
+          - "samesite:2/3 allowance"
+          - "samesite:3/3"
+          - "firefox:1/3 webkit:1/3"
+          - "firefox:2/3 webkit:2/3"
+          - "firefox:3/3 webkit:3/3"
         include:
-          - { part: 1, lanes: chromium probe }
-          - { part: 2, lanes: firefox webkit allowance samesite }
-    timeout-minutes: 45
+          - lanes: "samesite:2/3 allowance"
+            guards: true
+        exclude: ${{ fromJSON((github.event_name != 'pull_request' || inputs.all_engines) && '[]' || '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]') }}
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run the end-to-end harness (scripts/e2e.sh, one lane)
+      - name: Run the end-to-end harness (scripts/e2e.sh, these lanes)
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           E2E_LANES: ${{ matrix.lanes }}
@@ -98,20 +112,20 @@ jobs:
 
       # The harness's own guards, once (beside the shorter lanes).
       - name: Teardown leaves nothing (scripts/e2e-teardown-test.sh)
-        if: matrix.part == 2
+        if: matrix.guards == true
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
         run: ./scripts/e2e-teardown-test.sh
 
       - name: The clean script's guards (scripts/e2e-clean-test.sh)
-        if: matrix.part == 2
+        if: matrix.guards == true
         run: ./scripts/e2e-clean-test.sh
 
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: e2e-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-out
           retention-days: 14
           if-no-files-found: warn

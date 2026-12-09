@@ -489,5 +489,108 @@ nossl() {
 out="$(nossl)"
 check "certificate guard: without openssl, not covered" bash -c '[ "$1" != 0 ] && [ "$2" = "cannot be checked: openssl is not installed on this host" ]' _ "$?" "$out"
 
+# ---- 10. scripts/ci-paths.sh fails closed (review pr-280 S1-2) ----------------
+# plan PATH...: the true keys for a change of those paths, sorted, one line.
+CP=/tmp/cp
+mkdir -p "$CP"
+plan() {
+  printf '%s\n' "$@" >"$CP/files"
+  bash scripts/ci-paths.sh --files "$CP/files" | sed -n 's/=true$//p' | sort | tr '\n' ' '
+}
+EVERYTHING="$(CI_FULL=1 bash scripts/ci-paths.sh | sed -n 's/=true$//p' | sort | tr '\n' ' ')"
+is_all() { [ "$(plan "$@")" = "$EVERYTHING" ]; }
+has() { # key, then paths: the plan for them holds key
+  local k="$1"
+  shift
+  [[ " $(plan "$@") " == *" $k "* ]]
+}
+lacks() { ! has "$@"; }
+check "ci-paths: everything includes full and plan_ok" bash -c '[[ " $1 " == *" full "* && " $1 " == *" plan_ok "* ]]' _ "$EVERYTHING"
+check "ci-paths: an unknown top-level path runs everything" is_all newdir/file.txt
+check "ci-paths: a Go file outside the known roots runs everything" is_all pkg/new/thing.go
+check "ci-paths: a workflow edit runs everything" is_all .github/workflows/plan.yml
+check "ci-paths: runtime-e2e.yml alone runs everything, Chromium included" is_all .github/workflows/runtime-e2e.yml
+check "ci-paths: an issue template runs everything (all of .github/)" is_all .github/ISSUE_TEMPLATE/bug_report.yml
+check "ci-paths: ci-paths.sh itself runs everything" is_all scripts/ci-paths.sh
+check "ci-paths: gate.sh runs everything" is_all scripts/gate.sh
+check "ci-paths: scripts/lib runs everything" is_all scripts/lib/build.sh
+check "ci-paths: a harness script runs everything" is_all scripts/runtime-e2e.sh
+check "ci-paths: the harness tests run everything" is_all scripts/test/harness-test.sh
+check "ci-paths: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(plan docs/adr/0001-x.md CONTRIBUTING.md docs/assets/lem-black.svg)"
+check "ci-paths: README.md runs Go (the release key test reads it)" has go README.md
+check "ci-paths: docs/protocol runs Go (the schema test reads it)" has go docs/protocol/messages.md
+check "ci-paths: THIRD_PARTY_NOTICES.md (shipped in every tarball) runs the bundle" has bundle THIRD_PARTY_NOTICES.md
+check "ci-paths: THIRD_PARTY_NOTICES.md runs the installers" has installer THIRD_PARTY_NOTICES.md
+check "ci-paths: THIRD_PARTY_NOTICES.md runs the macOS installer" has macos_installer THIRD_PARTY_NOTICES.md
+check "ci-paths: LICENSE runs the installers" has installer LICENSE
+check "ci-paths: a release script runs the installers and the release pipeline" has installer scripts/release-build.sh
+check "ci-paths: scripts/release/ runs the macOS installer" has macos_installer scripts/release/package.sh
+check "ci-paths: docker/release* runs the installers" has installer docker/release-test.Dockerfile
+check "ci-paths: the control plane gets its e2e set" has e2e_cp internal/cp/auth/auth.go
+check "ci-paths: the control plane gets -race on its packages" has go_race_cp cmd/lem-control/main.go
+check "ci-paths: the control plane alone: no WebKit/Firefox e2e" lacks e2e_full internal/cp/store/store.go
+check "ci-paths: the control plane alone: no smoke lane (its set is bigger)" lacks e2e internal/cp/store/store.go
+check "ci-paths: a dashboard page: the smoke lane, not the full tier" bash -c '[ "$1" = "dashboard e2e plan_ok runtime " ]' _ "$(plan web/dashboard/src/components/MachineView.tsx)"
+for f in web/dashboard/package.json web/dashboard/pnpm-lock.yaml web/dashboard/tab.html web/dashboard/index.html \
+  web/dashboard/vite.tab.config.ts web/dashboard/src/lib/root-lock.ts web/dashboard/src/lib/open-resource.ts \
+  web/dashboard/src/components/dialogs/AddApp.tsx internal/control/web/term.js; do
+  check "ci-paths: $f runs WebKit and Firefox" has runtime_full "$f"
+done
+for k in go_full e2e_full installer macos bundle; do
+  check "ci-paths: the engine runs $k" has "$k" cmd/lem/main.go
+done
+check "ci-paths: an engine change is not 'full'" lacks full cmd/lem/main.go
+# A rename lists both paths (--no-renames), in a real repository.
+G=/tmp/cp-git
+gitr() { /usr/bin/git -C "$G" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null; }
+mkdir -p "$G/internal/cp/x" "$G/docs"
+gitr init -q
+echo 'package x' >"$G/internal/cp/x/x.go"
+echo '# notes' >"$G/docs/notes.md"
+gitr add -A && gitr commit -q -m base
+gitr mv internal/cp/x/x.go docs/x.md
+gitr commit -q -m 'move out of internal/'
+rename_plan() { (cd "$G" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh HEAD^ HEAD) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
+check "ci-paths: a rename out of internal/ (into an inert path) still runs Go and the control plane's set" \
+  bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go "* ]]' _ "$(rename_plan)"
+gitr mv docs/notes.md attic.txt
+gitr commit -q -m 'rename to an unknown path'
+check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = "$2" ]' _ "$(rename_plan)" "$EVERYTHING"
+# A broken diff (an unknown base) fails the plan: no plan_ok.
+check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$G"
+
+# ---- 11. scripts/gate.sh: Ctrl-C stops every check and its teardown runs (S2-5)
+# A fake check (gate.sh's test seam): it starts a "harness" child that
+# ignores TERM, as compose would outlive a signal to its parent alone, and
+# on TERM tears it down (KILL) and records it.
+GT=/tmp/gt
+mkdir -p "$GT"
+cat >"$GT/check" <<'EOF'
+#!/usr/bin/env bash
+bash -c 'trap "" TERM; exec sleep 300' &
+child=$!
+echo "$child" >"/tmp/gt/child-$1"
+trap 'kill -KILL "$child"; echo torn-down >"/tmp/gt/cleaned-$1"; exit 143' TERM
+echo started >"/tmp/gt/started-$1"
+wait
+EOF
+chmod +x "$GT/check"
+set -m # so the backgrounded gate.sh takes SIGINT, as one in a terminal does
+GATE_TEST_CHECK="$GT/check" GATE_LOGS="$GT/logs" bash scripts/gate.sh --all >"$GT/gate.log" 2>&1 &
+gp=$!
+set +m
+n=0
+until [ "$(ls "$GT"/started-* 2>/dev/null | wc -l)" -ge 4 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+check "gate: four checks started (dashboard go runtime e2e_cp)" test "$(ls "$GT"/started-* 2>/dev/null | wc -l)" = 4
+kill -INT "$gp"
+n=0
+while kill -0 "$gp" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+check "gate: Ctrl-C ends it" bash -c '! kill -0 "$1" 2>/dev/null' _ "$gp"
+check "gate: every check got the stop and ran its teardown before gate.sh exited" test "$(ls "$GT"/cleaned-* 2>/dev/null | wc -l)" = 4
+alive=0
+for f in "$GT"/child-*; do kill -0 "$(cat "$f")" 2>/dev/null && alive=$((alive + 1)); done
+check "gate: nothing a check started is left running" test "$alive" = 0
+check "gate: it says it stopped" grep -q 'gate: stopped' "$GT/gate.log"
+
 echo "harness-test: $fails failed"
 [ "$fails" = 0 ]

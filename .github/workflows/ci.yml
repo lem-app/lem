@@ -6,10 +6,9 @@
 # covered by the CLA, checked by the CLA Assistant app (cla-assistant.io).
 #
 # Pull requests get the same checks from gate.yml, whose `gate` job is the
-# one to require: it runs on every pull request and passes when every gate
-# job passed or was not needed by the pull request's paths. The full tier
-# (runtime-e2e.yml, e2e.yml, go.yml, bundle.yml, installer.yml, macos*.yml)
-# runs on every push to main and on a pull request when plan.yml says so.
+# one to require: one verdict over every job its plan asks for, the full
+# tier's workflows included (gate.yml calls them on a pull request; each
+# also runs on every push to main).
 #
 # No `continue-on-error` anywhere: a red gate must be red.
 
@@ -19,12 +18,8 @@ on:
   push:
     branches: [main]
 
-# Cancel superseded runs on the same PR/branch. Never cancel main or the
-# reorientation trunk, so the recorded status of every commit there stays
-# trustworthy.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run, none replaced
+# by a newer one (release-check.yml reads each commit's).
 
 permissions:
   contents: read

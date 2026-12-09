@@ -15,117 +15,190 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Which checks a change needs: one place for CI's plan jobs (gate.yml and
-# the full tier's workflows) and for scripts/gate.sh.
+# Which checks a change needs: gate.yml's plan job and scripts/gate.sh.
+# It fails closed. A path that no suite claims and the inert list does not
+# name runs everything, and so does any change to CI itself (.github/, this
+# script, scripts/gate.sh, scripts/lib/, the harness scripts and their
+# tests). A rename counts as both its paths (--no-renames).
 #
 #   scripts/ci-paths.sh                 # this checkout vs origin/main: committed,
 #                                       # staged, unstaged and untracked changes
-#   scripts/ci-paths.sh <base> <head>   # git diff --name-only <base> <head>
+#   scripts/ci-paths.sh <base> <head>   # git diff --name-only --no-renames <base> <head>
 #   scripts/ci-paths.sh --files <file>  # the paths listed in <file>, one a line
 #   CI_FULL=1 scripts/ci-paths.sh ...   # everything (a push to main, the
 #                                       # schedule, the full-ci label)
 #
-# Prints name=true|false lines (GitHub's $GITHUB_OUTPUT format):
+# Prints name=true|false lines (GitHub's $GITHUB_OUTPUT format), and
+# plan_ok=true last; gate.yml's `gate` job refuses a plan without it.
 #
-# The gate (every pull request; scripts/gate.sh locally):
-#   go         the Go module: build, vet, unit tests without -race (go-test.sh)
-#   dashboard  the dashboard check (tsc -b, eslint, prettier, vitest, build)
-#   runtime    the browser runtime suite on Chromium, sharded
-#   e2e        the end-to-end smoke lane (enroll, Chromium smoke set, egress)
-#
-# The full tier (push to main, nightly, the full-ci label, and a pull request
-# whose paths need it):
-#   risky      paths where the engines differ (the frame runtime: service
-#              worker, clipboard, keys, touch; the dashboard's frame hosting,
-#              focus guard, own-tab shell, panes and viewport; the label
-#              hosts' headers: CSP, frame-ancestors) or the engine changes
-#              (the engine, its wire protocol, its installer, Go's
-#              dependencies, and CI itself). Browser paths bring the full
-#              runtime and e2e tiers; engine paths every suite they reach.
-#   runtime_full  WebKit and Firefox runtime shards
-#   e2e_full      every e2e lane
-#   go_full       go -race and the tmux 3.2a / 3.8 jobs
-#   bundle, installer, macos, macos_installer   those workflows
-#
-# Each full-tier suite also runs on a pull request that touches only the
-# files it alone tests (its harness, its workflow), risky or not.
+# The gate, on every pull request (scripts/gate.sh locally):
+#   go          build, vet, unit tests without -race, the harness tests
+#   go_race_cp  go test -race over the control plane and protocol packages
+#               (where go_full does not run the whole race pass)
+#   dashboard   tsc -b, eslint, prettier, vitest, build
+#   runtime     the browser runtime suite on Chromium, sharded
+#   e2e         the end-to-end smoke lane, where e2e_cp does not run
+#   e2e_cp      the control plane's set: every e2e spec on Chromium and the
+#               protocol suite, both sharded, the allowance and samesite lanes
+# The full tier (on a pull request, inside the gate's verdict; on main, every
+# push; some of it nightly too):
+#   risky        paths where the engines differ (the frame runtime, the
+#                dashboard's frame hosting, focus, dialogs, own-tab shell,
+#                panes, viewport, touch, popups, its entries, build and
+#                dependencies) or the engine changes (the engine, its wire,
+#                its installer, Go's dependencies)
+#   runtime_full WebKit and Firefox runtime shards
+#   e2e_full     e2e_cp, and the Firefox and WebKit lanes
+#   go_full      go -race over every race-clean package, the tmux jobs
+#   bundle, installer (with the release pipeline), macos, macos_installer
+#   full         everything (CI_FULL, CI's own paths, or a path no suite claims)
+# A browser path brings the runtime and e2e tiers, an engine path every
+# suite it reaches, and each suite runs whenever what only it tests changes.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-if [ "${CI_FULL:-}" = 1 ]; then
-  for k in go dashboard runtime e2e risky runtime_full e2e_full go_full bundle installer macos macos_installer; do
-    echo "$k=true"
+KEYS="go go_race_cp dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
+
+# Everything: the smoke lane and the control plane's race pass are inside
+# e2e_cp and go_full.
+everything() {
+  local k
+  for k in $KEYS; do
+    case "$k" in e2e | go_race_cp) echo "$k=false" ;; *) echo "$k=true" ;; esac
   done
+  echo "plan_ok=true"
+}
+
+if [ "${CI_FULL:-}" = 1 ]; then
+  everything
   exit 0
 fi
 
-files=""
 if [ "${1:-}" = --files ]; then
   files="$(cat "$2")"
 elif [ $# -ge 2 ]; then
-  files="$(git diff --name-only "$1" "$2")"
+  files="$(git diff --name-only --no-renames "$1" "$2")"
 else
   base="$(git merge-base origin/main HEAD)"
   files="$(
-    git diff --name-only "$base"
+    git diff --name-only --no-renames "$base"
     git ls-files --others --exclude-standard
   )"
 fi
-files="$(sort -u <<<"$files" | sed '/^$/d')"
 
-# match <extended regex>: any changed path matches it. Markdown is never
-# code, except what the Go tests read (README.md, docs/protocol/).
-# (No pipeline into grep -q: its early exit would fail the pipeline.)
-match() { [ -n "$(grep -E -- "$1" <<<"$files" | grep -Ev '\.md$' || true)" ]; }
-match_md() { [ -n "$(grep -E -- "$1" <<<"$files" || true)" ]; }
+# CI itself and the harnesses' own code: everything. Every script under
+# scripts/ is a harness's or CI's, but those SCRIPTS_CLAIMED names.
+CI_SELF='^(\.github/|scripts/|docker/harness-test\.Dockerfile)'
+SCRIPTS_CLAIMED='^scripts/((check-license-headers|check-terms|fork-upstream|release-build|release-publish|installer-plant)\.sh$|release/)'
+# Inert: read by no check. Markdown is inert but where the loop names it.
+INERT='(^|/)\.gitignore$|^docs/assets/'
 
-# The paths each suite reads (as the workflows' filters had them).
-GO='^(go\.(mod|sum)|cmd/|internal/|protocol/|install\.sh$|lem-release\.pub$|scripts/|deploy/bin/|docker/(go|harness-test)\.Dockerfile)'
+# The paths each suite reads. A .go file anywhere else is a package no
+# suite knows the reach of: it runs everything.
+GO='^(e2e|web/tests-runtime)/.*\.go$|^(go\.(mod|sum)$|cmd/|internal/|protocol/|install\.sh$|lem-release\.pub$|scripts/|deploy/bin/|docker/go\.Dockerfile)'
 DASH='^(web/dashboard/|internal/control/web/|internal/protocol/wire/schema\.json$|protocol/)'
-RUNTIME='^(go\.(mod|sum)$|internal/|web/dashboard/|web/tests-runtime/|scripts/runtime-e2e\.sh$|scripts/lib/)'
-E2E='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|e2e/|deploy/coturn/|deploy/pins\.env$|scripts/e2e[^/]*\.sh$|scripts/lib/)'
-BUNDLE='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|deploy/|e2e/(images|probe|userd|testapp|config)/|scripts/bundle-test\.sh$|scripts/lib/|scripts/release/|install\.sh$|LICENSE$|THIRD_PARTY_NOTICES\.md$)'
-INSTALLER='^(go\.(mod|sum)$|cmd/|internal/|install\.sh$|lem-release\.pub$|LICENSE$|scripts/|docker/|e2e/installer/|THIRD_PARTY_NOTICES\.md$)'
-MACOS='(_darwin(_test)?\.go$|^cmd/lem/|^internal/engine/resources/|^internal/engine/streamtype/|^internal/install/|^internal/release/|^go\.(mod|sum)$)'
-MACOS_INSTALLER='^(install\.sh$|cmd/lem/|internal/install/|internal/release/|internal/engine/resources/internal/tmux/|scripts/release/|e2e/macos/|e2e/installer/fixture/|docker/macos-test-release\.Dockerfile|go\.(mod|sum)$)'
+RUNTIME='^(go\.(mod|sum)$|internal/|web/dashboard/|web/tests-runtime/)'
+E2E='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|e2e/|deploy/coturn/|deploy/pins\.env$)'
+BUNDLE='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|deploy/|e2e/(images|probe|userd|testapp|config)/|scripts/release/|install\.sh$|LICENSE$)'
+INSTALLER='^(go\.(mod|sum)$|cmd/|internal/|install\.sh$|lem-release\.pub$|LICENSE$|docker/(installer|release)|e2e/installer/|scripts/((release-build|release-publish|installer-plant)\.sh$|release/))'
+MACOS='_darwin(_test)?\.go$|^(cmd/lem/|internal/engine/resources/|internal/engine/streamtype/|internal/install/|internal/release/|go\.(mod|sum)$)'
+MACOS_INSTALLER='^(install\.sh$|cmd/lem/|internal/install/|internal/release/|internal/engine/resources/internal/tmux/|scripts/release/|e2e/macos/|e2e/installer/fixture/|docker/macos-test-release\.Dockerfile|go\.(mod|sum)$|LICENSE$)'
 
-# Where the engines differ, or the engine changes. ENGINE: the engine, its
-# wire, its installer, Go's dependencies (and CI itself); BROWSER: what the
-# engines run differently (the frame runtime, the dashboard's frame hosting,
-# focus guard, own-tab shell, panes and viewport, the label hosts' headers).
-ENGINE='^(\.github/workflows/|go\.(mod|sum)$|cmd/lem/|internal/engine/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
-BROWSER='^(internal/control/web/|internal/cp/serve/|web/dashboard/src/(runtime|tab|components/(own-tab|workspace|shell))/|web/dashboard/src/lib/(viewport|own-tab)\.ts$|web/dashboard/src/(index|theme)\.css$)'
+# Where the engines differ, or the engine changes; and the control plane.
+ENGINE='^(go\.(mod|sum)$|cmd/lem/|internal/engine/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
+BROWSER='^(internal/control/web/|internal/cp/serve/|web/dashboard/(package\.json|pnpm-lock\.yaml|[^/]+\.html|vite[^/]*\.config\.ts)$|web/dashboard/src/(main|App)\.tsx$|web/dashboard/src/(runtime|tab|session|components/(own-tab|workspace|shell|dialogs))/|web/dashboard/src/lib/(viewport|own-tab|root-lock|open-resource)\.ts$|web/dashboard/src/(index|theme)\.css$)'
+CP='^(internal/cp/|cmd/lem-control/|internal/control/web/)'
 
 # What only a full-tier suite tests: it runs whenever these change.
-OWN_RUNTIME='^(web/tests-runtime/|scripts/runtime-e2e\.sh$|\.github/workflows/runtime-e2e\.yml$)'
-OWN_E2E='^(e2e/|scripts/e2e[^/]*\.sh$|deploy/coturn/|deploy/pins\.env$|\.github/workflows/e2e\.yml$)'
-OWN_GO='^(\.github/workflows/go\.yml$|docker/go\.Dockerfile|internal/engine/resources/internal/tmux/)'
-OWN_BUNDLE='^(deploy/|scripts/bundle-test\.sh$|scripts/release/|\.github/workflows/bundle\.yml$)'
-OWN_INSTALLER='^(install\.sh$|e2e/installer/|scripts/installer-test\.sh$|docker/installer|\.github/workflows/installer\.yml$)'
-OWN_MACOS='(_darwin(_test)?\.go$|^\.github/workflows/macos\.yml$)'
-OWN_MACOS_INSTALLER='^(e2e/macos/|docker/macos-test-release\.Dockerfile|\.github/workflows/(macos-installer|release-verify)\.yml$)'
+OWN_RUNTIME='^web/tests-runtime/'
+OWN_E2E='^(e2e/(compose\.yaml|config|fakeoidc|images|probe|testapp|tests|userd)(/|$)|e2e/known-failing\.txt$|deploy/coturn/|deploy/pins\.env$)'
+OWN_GO='^(docker/go\.Dockerfile|internal/engine/resources/internal/tmux/)'
+OWN_BUNDLE='^(deploy/|scripts/release/|LICENSE$)'
+OWN_INSTALLER='^(install\.sh$|e2e/installer/|docker/(installer|release)|scripts/((release-build|release-publish|installer-plant)\.sh$|release/)|LICENSE$)'
+OWN_MACOS='_darwin(_test)?\.go$'
+OWN_MACOS_INSTALLER='^(e2e/macos/|docker/macos-test-release\.Dockerfile|scripts/release/|LICENSE$)'
 
-b() { if "$@"; then echo true; else echo false; fi; }
+SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
+CLASSES="ENGINE BROWSER CP OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
-engine="$(b match "$ENGINE")"
-risky="$( { [ "$engine" = true ] || match "$BROWSER"; } && echo true || echo false)"
-full_if() { # <risky flag> <suite paths> <own paths>
-  if { [ "$1" = true ] && match "$2"; } || match "$3"; then echo true; else echo false; fi
+# A regex bash cannot compile would match nothing: refuse it instead.
+for v in CI_SELF SCRIPTS_CLAIMED INERT $SUITES $CLASSES; do
+  rc=0
+  [[ "" =~ ${!v} ]] || rc=$?
+  [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
+done
+
+declare -A hit=()
+all=0
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  if [[ $f =~ $CI_SELF ]] && ! [[ $f =~ $SCRIPTS_CLAIMED ]]; then
+    all=1
+    continue
+  fi
+  if [[ $f == *.md ]]; then
+    case "$f" in
+      README.md | docs/protocol/*) hit[GO]=1 ;;
+      THIRD_PARTY_NOTICES.md)
+        hit[BUNDLE]=1 hit[OWN_BUNDLE]=1 hit[INSTALLER]=1 hit[OWN_INSTALLER]=1
+        hit[MACOS_INSTALLER]=1 hit[OWN_MACOS_INSTALLER]=1
+        ;;
+    esac
+    continue
+  fi
+  if [[ $f =~ $INERT ]]; then continue; fi
+  claimed=0
+  for v in $SUITES; do
+    if [[ $f =~ ${!v} ]]; then
+      hit[$v]=1
+      claimed=1
+    fi
+  done
+  for v in $CLASSES; do
+    if [[ $f =~ ${!v} ]]; then hit[$v]=1; fi
+  done
+  # Read by no suite, and not known to be inert: run everything.
+  if [ "$claimed" = 0 ]; then all=1; fi
+done <<<"$files"
+
+if [ "$all" = 1 ]; then
+  everything
+  exit 0
+fi
+
+h() { [ -n "${hit[$1]:-}" ]; }
+tf() { if "$@"; then echo true; else echo false; fi; }
+risky() { h ENGINE || h BROWSER; }
+full_if() { # <class: ENGINE or risky> <suite> <own paths>
+  if [ "$1" = risky ]; then risky && h "$2" || h "$3"; else h "$1" && h "$2" || h "$3"; fi
 }
-echo "go=$( { match "$GO" || match_md '^(README\.md|docs/protocol/)'; } && echo true || echo false)"
-echo "dashboard=$(b match "$DASH")"
-echo "runtime=$(b match "$RUNTIME")"
-echo "e2e=$(b match "$E2E")"
-echo "risky=$risky"
-# Browser paths: the runtime and e2e tiers; engine paths: all they reach.
-echo "runtime_full=$(full_if "$risky" "$RUNTIME" "$OWN_RUNTIME")"
-echo "e2e_full=$(full_if "$risky" "$E2E" "$OWN_E2E")"
-echo "go_full=$(full_if "$engine" "$GO" "$OWN_GO")"
-echo "bundle=$(full_if "$engine" "$BUNDLE" "$OWN_BUNDLE")"
-echo "installer=$(full_if "$engine" "$INSTALLER" "$OWN_INSTALLER")"
-echo "macos=$(full_if "$engine" "$MACOS" "$OWN_MACOS")"
-echo "macos_installer=$(full_if "$engine" "$MACOS_INSTALLER" "$OWN_MACOS_INSTALLER")"
+go_full="$(tf full_if ENGINE GO OWN_GO)"
+e2e_full="$(tf full_if risky E2E OWN_E2E)"
+e2e_cp="$(tf h CP)"
+if [ "$e2e_full" = true ]; then e2e_cp=true; fi
+smoke=false
+if [ "$e2e_cp" = false ] && h E2E; then smoke=true; fi
+race_cp=false
+if [ "$go_full" = false ] && h CP; then race_cp=true; fi
+
+echo "go=$(tf h GO)"
+echo "go_race_cp=$race_cp"
+echo "dashboard=$(tf h DASH)"
+echo "runtime=$(tf h RUNTIME)"
+echo "e2e=$smoke"
+echo "e2e_cp=$e2e_cp"
+echo "risky=$(tf risky)"
+echo "runtime_full=$(tf full_if risky RUNTIME OWN_RUNTIME)"
+echo "e2e_full=$e2e_full"
+echo "go_full=$go_full"
+echo "bundle=$(tf full_if ENGINE BUNDLE OWN_BUNDLE)"
+echo "installer=$(tf full_if ENGINE INSTALLER OWN_INSTALLER)"
+echo "macos=$(tf full_if ENGINE MACOS OWN_MACOS)"
+echo "macos_installer=$(tf full_if ENGINE MACOS_INSTALLER OWN_MACOS_INSTALLER)"
+echo "full=false"
+echo "plan_ok=true"

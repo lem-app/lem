@@ -115,7 +115,8 @@ check_containment() {
   local net="${PROJECT}_rt" id ids
   [ "$(docker network inspect --format '{{.Internal}}' "$net")" = "true" ] || { echo "containment: $net is not internal" >&2; return 1; }
   # A failed or empty listing fails the check: it must not pass unchecked.
-  ids="$("${COMPOSE[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
+  # Both pairs' (profile shard2), whichever run.
+  ids="$("${COMPOSE[@]}" "${ALL[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
     { echo "containment: cannot list the containers of $PROJECT" >&2; return 1; }
   for id in $ids; do
     docker inspect --format '{{.Name}} {{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' "$id" | {
@@ -172,6 +173,8 @@ done
 "${COMPOSE[@]}" "${ALL[@]}" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
 docker rm -f "$RUNNER" "$RUNNER2" >/dev/null 2>&1 || true
 trap cleanup EXIT
+# Stopped (scripts/gate.sh's Ctrl-C, a CI cancel): the teardown still runs.
+trap 'exit 143' INT TERM HUP
 
 # The guard, as in scripts/e2e.sh: the tags still name the IDs just built,
 # and the containers run them.
@@ -196,8 +199,8 @@ check_images "the suite"
 # Detached, so the runner itself is checked against the record before its
 # output is followed; its exit status is the script's.
 if [ "$RT_SPLIT" = 1 ]; then
-  # A shard of CI's matrix may hold no test of a filtered run: it passes.
-  [ "$shard_n" -gt 1 ] && pw+=("--shard=$shard_i/$shard_n" --pass-with-no-tests)
+  # A shard that holds no test fails (Playwright's "No tests found").
+  [ "$shard_n" -gt 1 ] && pw+=("--shard=$shard_i/$shard_n")
   "${COMPOSE[@]}" run --detach --name "$RUNNER" playwright pnpm exec playwright test "${pw[@]}" "$@" >/dev/null
   check_images "the suite (its runner)"
   docker logs --follow "$RUNNER" 2>&1 || true
@@ -206,8 +209,9 @@ if [ "$RT_SPLIT" = 1 ]; then
 fi
 # Two runners, each against its own fakes (already up: --no-deps, so the
 # two runs start nothing of each other's): shard i of n becomes shards 2i-1
-# and 2i of 2n. Playwright splits the specs by file; a runner that a filter
-# leaves empty passes, and the run fails below if neither ran a test.
+# and 2i of 2n. Playwright splits the specs by file, so one half may hold
+# no test (--pass-with-no-tests); the run fails below unless the two ran at
+# least one test between them.
 "${COMPOSE[@]}" "${ALL[@]}" run --detach --no-deps --name "$RUNNER" playwright \
   pnpm exec playwright test "${pw[@]}" --shard=$((2 * shard_i - 1))/$((2 * shard_n)) --pass-with-no-tests "$@" >/dev/null
 "${COMPOSE[@]}" "${ALL[@]}" run --detach --no-deps --name "$RUNNER2" playwright2 \
@@ -218,10 +222,13 @@ docker logs --follow "$RUNNER2" 2>&1 | sed -u 's/^/[2] /' &
 wait || true
 code1="$(docker wait "$RUNNER")"
 code2="$(docker wait "$RUNNER2")"
-# --pass-with-no-tests must not let a filter that matches nothing pass.
-ran="$(for r in "$RUNNER" "$RUNNER2"; do docker logs "$r" 2>&1; done | grep -cE '^Running [1-9][0-9]* tests? using' || true)"
-if [ "$ran" = 0 ] && [ "$shard_n" = 1 ]; then
-  echo "runtime-e2e: no shard ran a test (No tests found)" >&2
+# --pass-with-no-tests must not let an empty half pass alone: the tests the
+# two runners ran, from Playwright's own "Running N tests" line.
+ran="$(for r in "$RUNNER" "$RUNNER2"; do docker logs "$r" 2>&1; done |
+  sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')"
+say "tests run by the two runners: $ran"
+if [ "$ran" = 0 ]; then
+  echo "runtime-e2e: neither runner ran a test (shard $shard_i/$shard_n)" >&2
   exit 1
 fi
 [ "$code1" = 0 ] || exit "$code1"

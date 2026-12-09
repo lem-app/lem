@@ -14,6 +14,11 @@
 # debian:bookworm-slim, the digest e2e/images/Dockerfile pins: bash,
 # coreutils (realpath, sha256sum), util-linux (flock), awk, grep, sed.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+# git: scripts/ci-paths.sh's rename cases run a real `git diff` in a
+# scratch repository (every other test keeps the fake `git` first on PATH).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git \
+ && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home --home-dir /home/t t \
  && install -d -o 10001 -g 10001 /work /work/repo /work/repo/.git
 COPY --chown=10001:10001 scripts /work/repo/scripts

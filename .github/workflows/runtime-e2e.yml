@@ -7,46 +7,36 @@
 # (scripts/runtime-e2e.sh, RT_PROJECT and RT_SHARD), each on its own runner
 # and split there between two Playwright runners (RT_SPLIT), each with fakes
 # of its own: four parts an engine on two of the account's few concurrent
-# jobs, so the slowest engine is done in about 12 minutes. A pull request runs the Chromium shards in
-# gate.yml; it runs these when it carries the `full-ci` label or its paths
-# need them (scripts/ci-paths.sh, through plan.yml): where the engines
-# differ, the engine, or the suite itself. Under CI a failed test is
-# retried once; a [secure] failure is never forgiven, and a test that
-# passed only on retry is listed in the job summary
-# (web/tests-runtime/tests/lib/retry-reporter.ts). The mutation evidence
-# runs nightly (runtime-mutations.yml).
+# jobs, so the slowest engine is done in about 11 minutes. On a pull request
+# gate.yml calls this workflow when its plan says `runtime_full` (the
+# full-ci label, or paths where the engines differ, the engine, the suite
+# itself; scripts/ci-paths.sh), and its result is part of the gate's
+# verdict. Under CI a failed test is retried once; a [secure] failure is
+# never forgiven, and a test that passed only on retry is listed in the job
+# summary (web/tests-runtime/tests/lib/retry-reporter.ts). The mutation
+# evidence runs nightly (runtime-mutations.yml).
 
 name: Runtime E2E
 
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
+  # gate.yml, on a pull request whose plan needs this suite: inside the
+  # gate's verdict, under the gate's concurrency group.
+  workflow_call:
 
-# A label other than full-ci gets a group of its own: it neither cancels a
-# running full tier nor starts one.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run (none is
+# replaced by a newer one), and a call runs under gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
-  plan:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
-    uses: ./.github/workflows/plan.yml
-
   runtime-e2e:
     name: runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)
-    needs: plan
-    # Chromium is the gate's on a pull request (the matrix leaves it out).
-    if: needs.plan.outputs.runtime_full == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
