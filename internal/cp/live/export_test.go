@@ -169,6 +169,14 @@ func (h *Hub) AsMadeUnderKey(cid, jkt string) {
 	}
 }
 
+// Routable reports whether machineID has a session revocations are sent to.
+func (h *Hub) Routable(machineID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	a := h.engines[machineID]
+	return a != nil && a.routable()
+}
+
 // BeforeReplace runs f before each request's replaces is decided.
 func (h *Hub) BeforeReplace(f func(cid string)) { h.beforeReplace.Store(&f) }
 

@@ -129,6 +129,11 @@ The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except acro
   [`backup-restore.md`](backup-restore.md) restores (the restore flag, `lem-restore` naming the
   removals made since the upgrade, then the static IP). Everything since the snapshot is lost, so
   decide within the maintenance window.
+- **Pages still open from the newer release** keep its dashboard until they are reloaded, and can
+  send fields the older control plane does not know. Since 2026-12-08, a connection request that
+  gives up an earlier attempt names it in `replaces`. A control plane from before then answers
+  that request 400 (an unknown member). The page cannot connect again (a relay fallback or a
+  Reconnect) until it is reloaded; the reload serves the older dashboard.
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.

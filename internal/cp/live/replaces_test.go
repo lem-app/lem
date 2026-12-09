@@ -186,7 +186,8 @@ func TestTabReplacesIsSigned(t *testing.T) {
 // SECURE: replaces ends only the caller's own attempt. Naming another
 // user's connection, another session's, one made another way (the
 // dashboard's from a tab, a tab's from the dashboard, a tab connection
-// under another key), one to another resource, or one that connected,
+// under another key), one to another resource, one under another share,
+// one to the same resource id on another machine, or one that connected,
 // replaces nothing: that connection is kept and still counted, and the
 // request is decided as if it named nothing.
 func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
@@ -279,16 +280,80 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		// A re-key's teardown ends what the old key made; the moment before
 		// it is held still here: the attempt is recorded as another key's
 		// just before the request's replaces is decided.
-		w := tabWorld(t)
+		// No lease round meanwhile: its check would end the attempt for its
+		// key (as the teardown does), and only the replace is judged here.
+		w := tabWorld(t, func(s *cptest.Setup) {
+			tm := *s.Server.Timing
+			tm.LeaseExtend, tm.Lease = time.Hour, 2*time.Hour
+			s.Server.Timing = &tm
+		})
 		s := w.share(trm3, "terminal.viewer")
 		c := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm3, s.ID, ""))
-		theirs, _ := w.opened(c.socket(), c.connectReq("auto"), false)
+		theirs, theirsJTI := w.opened(c.socket(), c.connectReq("auto"), false)
 		sig := w.bob.Signal()
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm3, s.ID, ""), true)
 		other := newTabKey(t).jkt
 		w.h.Core.Hub.BeforeReplace(func(cid string) { w.h.Core.Hub.AsMadeUnderKey(cid, other) })
 		perPerson(t, c.connectWith(theirs.CID, theirs.CID, true), "SECURE: naming an attempt under another key")
+		w.kept(theirs.CID, theirsJTI)
 	})
+
+	t.Run("another share's", func(t *testing.T) {
+		// The same resource under a share id that is not the attempt's: the
+		// request is refused on its share, and replaces nothing first.
+		w := sharingSetup(t, false, guestPlan)
+		s := w.share(trm, "terminal.viewer")
+		s2 := w.give(w.bob, trm2, "terminal.viewer")
+		w.snap(item(s), item(s2))
+		sig := w.bob.Signal()
+		theirs, theirsJTI := w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), false)
+		if r := connReq(w.bob, w.bobID, w.m.ID, trm, s2.ID, theirs.CID); r.Status == http.StatusCreated {
+			t.Fatalf("SECURE: trm under the share of trm2: %d %s", r.Status, r.Body)
+		}
+		w.kept(theirs.CID, theirsJTI)
+	})
+
+	t.Run("the same resource id on another machine", func(t *testing.T) {
+		w := sharingSetup(t, false, guestPlan)
+		m2 := cptest.EnrollMachine(t, w.alice, w.h.NewEngine("192.0.2.11"))
+		m2.Snapshot(t, m2.Connect(t, w.h), 1, cptest.Terminal(trm2))
+		asig := w.alice.Signal()
+		mine, mineJTI := w.opened(asig, connReq(w.alice, w.aliceID, w.m.ID, trm2, "", ""), false)
+		if r := connReq(w.alice, w.aliceID, m2.ID, trm2, "", mine.CID); r.Status != http.StatusCreated {
+			t.Fatalf("the owner's on the other machine: %d %s", r.Status, r.Body)
+		}
+		w.kept(mine.CID, mineJTI)
+	})
+}
+
+// A replace while its machine has no routable session: the attempt stops
+// counting at once, and its permit's revocation is queued and sent to the
+// machine's next session, as every revocation is (hub.go, revokePermits).
+func TestReplacesRevocationReachesTheNextSession(t *testing.T) {
+	w := sharingSetup(t, false)
+	// Created, not opened: an engine's end does not cut it (detach cuts
+	// only the attempts a browser opened), so it is still held to replace.
+	r := connReq(w.alice, w.aliceID, w.m.ID, trm2, "", "")
+	if r.Status != http.StatusCreated {
+		t.Fatalf("attempt: %d %s", r.Status, r.Body)
+	}
+	gave := cptest.Body[wire.ConnectionCreateResponse](t, r, "connection.create.response")
+	gaveJTI, _ := claims(t, gave.Permit)["jti"].(string)
+	w.ctl.Close()
+	for deadline := time.Now().Add(wait); w.h.Core.Hub.Routable(w.m.ID); {
+		if time.Now().After(deadline) {
+			t.Fatal("the machine's session is still routable")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	connReq(w.alice, w.aliceID, w.m.ID, trm2, "", gave.CID) // offline: decided as it may be
+	if w.h.Core.Hub.HoldsConn(gave.CID) {
+		t.Fatal("the replaced attempt is still held")
+	}
+	ctl := w.m.Connect(t, w.h)
+	if _, permits := revocations(ctl, wait); !slices.Contains(permits, gaveJTI) {
+		t.Fatalf("the next session's revocations %v do not name the replaced attempt's permit %s", permits, gaveJTI)
+	}
 }
 
 // SECURE: the guest's cap of two holds under a flood of requests that each
