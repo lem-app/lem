@@ -15,7 +15,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
+import type { PresenceResponse, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { PresenceStore } from '@/lib/presence-store';
 import { PRESENCE_POLL_MS } from '@/lib/sharing';
@@ -424,9 +424,9 @@ describe('the bar (§7.1)', () => {
     expect(screen.getByTestId('tab-machine').textContent).toBe(HTML);
     expect(screen.getByTestId('tab-account').textContent).toBe(HTML);
     const mark = screen.getByTestId('tab-shared-mark');
-    expect(mark.getAttribute('aria-label')).toBe(`Shared with you by ${HTML} · Can use`);
+    expect(mark.getAttribute('aria-label')).toBe(`Shared with you · Can use · by ${HTML}`);
     fireEvent.pointerEnter(mark.parentElement as HTMLElement);
-    expect(screen.getByRole('tooltip').textContent).toBe(`Shared with you by ${HTML} · Can use`);
+    expect(screen.getByRole('tooltip').textContent).toBe(`Shared with you · Can use · by ${HTML}`);
     press(mark);
     const panel = screen.getByTestId('tab-shared-panel');
     expect(within(panel).getByTestId('tab-shared-owner').textContent).toBe(`by ${HTML}`);
@@ -488,7 +488,7 @@ describe('the bar (§7.1)', () => {
       />,
     );
     expect(screen.getByTestId('tab-shared-mark').getAttribute('aria-label')).toBe(
-      'Shared with you by Ann · View only',
+      'Shared with you · View only · by Ann',
     );
     // In the live bar the words are the mark's, not the row's.
     expect(screen.queryByTestId('guest-marker')).toBe(null);
@@ -1015,7 +1015,7 @@ describe("the bar's More (one row on a phone)", () => {
       render(
         <TabApp shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ann', role }))} workspace={WS} />,
       );
-      const mark = screen.getByRole('button', { name: `Shared with you by Ann · ${word}` });
+      const mark = screen.getByRole('button', { name: `Shared with you · ${word} · by Ann` });
       expect(mark.getAttribute('data-testid'), "[secure] a share's mark is not Lem's").toBe(
         'tab-shared-mark',
       );
@@ -1025,7 +1025,8 @@ describe("the bar's More (one row on a phone)", () => {
       const icon = within(mark).getByTestId('tab-role-mark');
       expect(icon.className).not.toMatch(/hidden/);
       expect(icon.querySelector('svg')).not.toBe(null);
-      expect(mark.getAttribute('aria-haspopup')).toBe('dialog');
+      // Its panel takes no focus: no dialog is announced.
+      expect(mark.getAttribute('aria-haspopup')).toBe(null);
       expect(screen.queryByTestId('guest-marker')).toBe(null);
       cleanup();
     }
@@ -1033,6 +1034,24 @@ describe("the bar's More (one row on a phone)", () => {
     render(<TabApp shell={liveShell(me())} workspace={WS} />);
     expect(screen.queryByTestId('tab-shared-mark')).toBeNull();
     expect(screen.queryByTestId('tab-role-mark')).toBeNull();
+  });
+
+  it('a role Lem does not know (a newer control plane) is no role: never "undefined"', () => {
+    const future = 'terminal.admin' as unknown as ShareRole;
+    render(
+      <TabApp
+        shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ann', role: future }))}
+        workspace={WS}
+      />,
+    );
+    const mark = screen.getByRole('button', { name: 'Shared with you · by Ann' });
+    expect(within(mark).queryByTestId('tab-role-mark')).toBe(null);
+    press(mark);
+    expect(screen.getByTestId('tab-shared-panel').textContent).not.toContain('undefined');
+    expect(screen.queryByTestId('tab-shared-role')).toBe(null);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByTestId('tab-more-machine').textContent).toBe('nas');
   });
 
   it("the whose mark's words: a tooltip on hover or keyboard focus, a panel on a press", () => {
@@ -1047,8 +1066,14 @@ describe("the bar's More (one row on a phone)", () => {
     expect(screen.queryByRole('tooltip')).toBe(null);
     fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
     const tip = screen.getByRole('tooltip');
-    expect(tip.textContent).toBe('Shared with you by Ada · Can type');
-    expect(tip.className).toContain('truncate');
+    expect(tip.textContent).toBe('Shared with you · Can type · by Ada');
+    // Lem's words and the role never give way; the owner's name, in its own
+    // isolated box, is what is cut.
+    expect(within(tip).getByTestId('tab-shared-tip-role').className).toContain('shrink-0');
+    const owner = within(tip).getByText('Ada');
+    expect(owner.tagName).toBe('BDI');
+    expect(owner.className).toContain('truncate');
+    expect(owner.className).toContain('min-w-0');
     // Escape puts it away; leaving and coming back shows it again.
     fireEvent.keyDown(mark, { key: 'Escape' });
     expect(screen.queryByRole('tooltip')).toBe(null);
@@ -1059,13 +1084,14 @@ describe("the bar's More (one row on a phone)", () => {
     press(mark);
     expect(mark.getAttribute('aria-expanded')).toBe('true');
     expect(screen.queryByRole('tooltip')).toBe(null);
-    const panel = screen.getByRole('dialog', { name: 'Shared with you' });
+    const panel = screen.getByRole('group', { name: 'Shared with you' });
     expect(panel.getAttribute('data-testid')).toBe('tab-shared-panel');
     expect(panel.textContent).toContain('Shared with you');
     expect(within(panel).getByTestId('tab-shared-owner').textContent).toBe('by Ada');
     expect(within(panel).getByTestId('tab-shared-machine').textContent).toBe('nas');
     expect(within(panel).getByTestId('tab-shared-role').textContent).toBe('Can type');
-    expect(within(panel).getByTestId('tab-shared-owner').className).toContain('truncate');
+    expect(within(panel).getByText('Ada').tagName).toBe('BDI');
+    expect(within(panel).getByText('nas').tagName).toBe('BDI');
     // Closed as More is: its backdrop, Escape, the page losing the focus.
     const backdrop = screen.getByTestId('tab-shared-backdrop');
     expect(backdrop.className).toContain('fixed inset-0');
@@ -1078,6 +1104,60 @@ describe("the bar's More (one row on a phone)", () => {
     press(mark);
     fireEvent.blur(window);
     expect(screen.queryByTestId('tab-shared-panel')).toBe(null);
+  });
+
+  describe('the tooltip, by pointer and focus', () => {
+    // jsdom has no PointerEvent, so a pointer's type would be lost.
+    class FakePointerEvent extends MouseEvent {
+      readonly pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerType = init.pointerType ?? '';
+      }
+    }
+    beforeEach(() => {
+      vi.stubGlobal('PointerEvent', FakePointerEvent);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    const guest = () =>
+      render(
+        <TabApp
+          shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ada', role: 'terminal.typist' }))}
+          workspace={WS}
+        />,
+      );
+
+    it('a touch shows none: a tap is the press', () => {
+      guest();
+      const trigger = screen.getByTestId('tab-shared-mark').parentElement as HTMLElement;
+      fireEvent.pointerEnter(trigger, { pointerType: 'touch' });
+      expect(screen.queryByRole('tooltip')).toBe(null);
+      fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+      expect(screen.getByRole('tooltip')).toBeTruthy();
+    });
+
+    it('after Escape closes a panel opened from the keyboard, it stays away until the focus leaves and comes back', () => {
+      // The keyboard's focus (jsdom cannot tell it from a pointer's).
+      const matches = Element.prototype.matches;
+      vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, s: string) {
+        return s === ':focus-visible' ? true : matches.call(this, s);
+      });
+      guest();
+      const mark = screen.getByTestId('tab-shared-mark');
+      act(() => mark.focus());
+      expect(screen.getByRole('tooltip')).toBeTruthy();
+      fireEvent.click(mark, { detail: 0 });
+      expect(screen.queryByRole('tooltip')).toBe(null);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByTestId('tab-shared-panel')).toBe(null);
+      expect(screen.queryByRole('tooltip'), 'the tooltip came back with the panel gone').toBe(null);
+      act(() => mark.blur());
+      act(() => mark.focus());
+      expect(screen.getByRole('tooltip')).toBeTruthy();
+    });
   });
 
   it('on a phone the people here are in More, and a count on its button says so', async () => {

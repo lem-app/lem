@@ -38,7 +38,7 @@ export function Popover({
   onClose: () => void;
   /** Which of the button's edges the panel lines up with. */
   align?: 'start' | 'end';
-  /** Its name, as a dialog (none: a plain panel of controls). */
+  /** Its name, as a named group (it takes no focus, so it is no dialog). */
   label?: string;
   className?: string;
   testId: string;
@@ -68,7 +68,7 @@ export function Popover({
         onClick={onClose}
       />
       <div
-        {...(label === undefined ? {} : { role: 'dialog', 'aria-label': label })}
+        {...(label === undefined ? {} : { role: 'group', 'aria-label': label })}
         className={cn(
           'absolute top-8 z-40 flex w-56 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-lg border border-border bg-surface p-1 shadow-sm',
           align === 'end' ? 'right-0' : 'left-0',

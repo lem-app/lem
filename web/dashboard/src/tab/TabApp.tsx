@@ -34,7 +34,7 @@ import {
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
-import { ROLE_ICON } from '@/components/sharing/bits';
+import { ROLE_ICON, Text } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
 import { Popover } from '@/components/ui/popover';
@@ -367,7 +367,7 @@ function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' 
   const guest = me.share_id !== undefined;
   const owner = plain(me.owner_name ?? '');
   // A guest's role, as an icon in the whose mark (§7.1).
-  const role = guest ? me.role : undefined;
+  const role = guest ? knownRole(me.role) : undefined;
   return (
     <>
       <LemLogo className="h-3.5 shrink-0" />
@@ -402,9 +402,25 @@ function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' 
   );
 }
 
-/** The shared mark's words: Lem's, then whose and the role's. */
+/** A role Lem has words and an icon for; any other (a newer control
+ * plane's) is no role here, never "undefined". */
+function knownRole(role: string | undefined): ShareRole | undefined {
+  return role !== undefined && isRole(role) ? role : undefined;
+}
+function isRole(role: string): role is ShareRole {
+  return Object.hasOwn(ROLE_WORD, role);
+}
+
+/** " · <the role's words>", or nothing for no role Lem knows. */
+function roleSuffix(role: string | undefined): string {
+  const r = knownRole(role);
+  return r === undefined ? '' : ` · ${ROLE_WORD[r]}`;
+}
+
+/** The shared mark's name: Lem's words and the role first, the owner's
+ * name, another person's words, last, so it can never push them out. */
 function sharedWords(owner: string, role: ShareRole | undefined): string {
-  return `Shared with you${owner === '' ? '' : ` by ${owner}`}${role === undefined ? '' : ` · ${ROLE_WORD[role]}`}`;
+  return `Shared with you${roleSuffix(role)}${owner === '' ? '' : ` · by ${owner}`}`;
 }
 
 /** The shared mark's look: the Workspace's guest mark, its words gone; the
@@ -433,14 +449,37 @@ function SharedMark({
   const { open, close, press } = useBarPanel(keys);
   const words = sharedWords(owner, role);
   const RoleIcon = role === undefined ? undefined : ROLE_ICON[role];
+  // The tooltip, one line: Lem's words and the role never cut; the
+  // owner's name in its own box, cut to what is left (S2-1).
+  const lemPart = (
+    <span key="lem" className="shrink-0">
+      Shared with you
+    </span>
+  );
+  const rolePart =
+    role === undefined ? null : (
+      <span key="role" className="shrink-0 whitespace-pre" data-testid="tab-shared-tip-role">
+        {roleSuffix(role)}
+      </span>
+    );
+  const ownerPart =
+    owner === '' ? null : (
+      <span key="owner" className="flex min-w-0 whitespace-pre">
+        {' · by '}
+        <Text value={owner} className="min-w-0" />
+      </span>
+    );
   return (
     <span className="relative flex h-8 shrink-0 items-center">
-      <Tooltip content={words} hidden={open} testId="tab-shared-tip">
+      <Tooltip
+        content={<span className="flex min-w-0">{[lemPart, rolePart, ownerPart]}</span>}
+        hidden={open}
+        testId="tab-shared-tip"
+      >
         <button
           type="button"
           className={SHARED_MARK}
           aria-label={words}
-          aria-haspopup="dialog"
           data-testid="tab-shared-mark"
           {...press}
         >
@@ -465,12 +504,16 @@ function SharedMark({
           Shared with you
         </p>
         {owner !== '' && (
-          <p className="truncate px-2 text-muted-foreground" data-testid="tab-shared-owner">
-            by {owner}
+          <p
+            className="flex min-w-0 whitespace-pre px-2 text-muted-foreground"
+            data-testid="tab-shared-owner"
+          >
+            {'by '}
+            <Text value={owner} className="min-w-0" />
           </p>
         )}
-        <p className="truncate px-2 text-muted-foreground" data-testid="tab-shared-machine">
-          {machineAlias(me)}
+        <p className="flex min-w-0 px-2 text-muted-foreground" data-testid="tab-shared-machine">
+          <Text value={machineAlias(me)} className="min-w-0" />
         </p>
         {role !== undefined && RoleIcon !== undefined && (
           <p className="flex items-center gap-1.5 px-2 py-1" data-testid="tab-shared-role">
@@ -716,7 +759,7 @@ function Bar({
           {shared && (
             <p className="truncate px-2 pb-1 text-muted-foreground sm:hidden" data-testid="tab-more-machine">
               {machineAlias(me)}
-              {me.role !== undefined && ` · ${ROLE_WORD[me.role]}`}
+              {roleSuffix(me.role)}
             </p>
           )}
           {people.length > 0 && (

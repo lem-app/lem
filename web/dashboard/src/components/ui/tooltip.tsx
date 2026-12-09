@@ -20,10 +20,16 @@
 // trigger has the keyboard's focus; Escape hides it until the pointer or
 // the focus leaves. A touch shows none: a tap is the trigger's own press.
 // Its words are the trigger's accessible name already, so it describes
-// nothing more to a screen reader.
+// nothing more to a screen reader. Its content lays out its own line and
+// cut (a flex row, the parts that may give way min-w-0). It stays inside
+// the screen when its trigger is near the left edge.
 
 import { useState, type FocusEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+
+/** A pointer that hovers: a mouse or a pen, never a touch (a tap is the
+ * trigger's own press). */
+const hovers = (e: { pointerType: string }) => e.pointerType !== 'touch';
 
 /** Whether the focus came from the keyboard (jsdom may not know the
  * selector). */
@@ -54,12 +60,18 @@ export function Tooltip({
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const shown = (over || focused) && !dismissed && !hidden;
+  // Its panel closed with the keyboard's focus still here (Escape): it
+  // stays away until the focus or the pointer leaves.
+  const [wasHidden, setWasHidden] = useState(hidden);
+  if (wasHidden !== hidden) {
+    setWasHidden(hidden);
+    if (!hidden && focused) setDismissed(true);
+  }
   return (
     <span
       className={cn('relative inline-flex', className)}
       onPointerEnter={(e) => {
-        if (e.pointerType === 'touch') return;
-        setOver(true);
+        if (hovers(e)) setOver(true);
       }}
       onPointerLeave={() => {
         setOver(false);
@@ -78,7 +90,7 @@ export function Tooltip({
       {shown && (
         <span
           role="tooltip"
-          className="pointer-events-none absolute left-0 top-full z-50 mt-1.5 w-max max-w-[min(20rem,calc(100vw-1rem))] truncate rounded-md bg-foreground px-2 py-1 text-xs font-normal text-background shadow-sm"
+          className="pointer-events-none absolute left-0 top-full z-50 mt-1.5 flex w-max max-w-[min(20rem,calc(100vw-4rem))] overflow-hidden whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs font-normal text-background shadow-sm"
           data-testid={testId}
         >
           {content}

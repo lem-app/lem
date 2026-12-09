@@ -1584,7 +1584,7 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "const role = guest ? me.role : void 0;",
+        "find": "const role = guest ? knownRole(me.role) : void 0;",
         "replace": "const role = void 0;"
       }
     ]
@@ -1630,6 +1630,36 @@
       {
         "find": "  const guest = me.share_id !== void 0;\n  const owner = plain(",
         "replace": "  const guest = true;\n  const owner = plain("
+      }
+    ]
+  },
+  "shell-shared-tip-role-cut": {
+    "control": "ADR-0014 §7.1 / PR #283 S2-1: the whose mark's tooltip draws Lem's words and the role whole; the sharer's name comes last, in its own box, and is what is cut",
+    "spec": "TS-10d",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "children: [lemPart, rolePart, ownerPart]",
+        "replace": "children: [lemPart, ownerPart, rolePart]"
+      },
+      {
+        "find": "{ className: \"flex min-w-0 whitespace-pre\", children: [",
+        "replace": "{ className: \"flex shrink-0 whitespace-pre\", children: ["
+      }
+    ]
+  },
+  "shell-tooltip-touch": {
+    "control": "ADR-0014 §7.1 / PR #283 S3-2: a touch never shows the whose mark's tooltip (a tap is its press)",
+    "spec": "TS-10g",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const hovers = (e2) => e2.pointerType !== \"touch\";",
+        "replace": "const hovers = (e2) => true;"
+      },
+      {
+        "find": "onPointerEnter: (e2) => {",
+        "replace": "onMouseEnter: (e2) => {"
       }
     ]
   },

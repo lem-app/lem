@@ -585,7 +585,7 @@
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
       {
-        "find": "  const role = guest ? me.role : undefined;\n",
+        "find": "  const role = guest ? knownRole(me.role) : undefined;\n",
         "replace": "  const role = undefined;\n"
       }
     ]
