@@ -22,8 +22,10 @@ decided after checking that brief against the code.
   open at `<name>.lemhosted.app`. "App publishing" in P4 below predates these words and means
   serving your own apps on isolated origins.
   *Withdrawn 2026-12-08 (ADR-0011 withdrawn):* there are no publications. Apps are your own or
-  shared with named Lem users; `lemhosted.app` is registered, unused and reserved, with no decision
-  yet on another use.
+  shared with named Lem users.
+  *Amended 2026-12-09:* `lemhosted.app` is the hosted frames domain (resource frames and own tabs),
+  in place of `lemhost.app`, which is retired and kept registered
+  ([`frame-domain.md`](../operations/frame-domain.md)).
 
 Until 2026-12-03 the engine was called "the agent"; older commit messages, issues, PRs and
 dated notes use that word. v0.1.4 renamed what a machine and the wire carry too (`lem engine

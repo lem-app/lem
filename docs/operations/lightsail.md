@@ -94,9 +94,11 @@ HTTPS is a Route 53 "optional feature" (+$1.00 for an AWS endpoint, +$2.00 other
 $0.50/$0.75 base: https://aws.amazon.com/route53/pricing/). Whether a Lightsail static IP counts as
 an AWS endpoint is not settled by that page, hence the ranges.
 
-Not created: a second domain's records (`lemhost.app` stays unused until the browser measurements,
-ADR-0006 §5.3), anything at the `lem.gg` apex, MX or SPF, a load balancer, any IPv6 address, an
-off-host audit log (Q11), a second region.
+Not created: a second domain's records (the frames' own domain comes later, by
+[`frame-domain.md`](frame-domain.md); the hosted service's frames are on `lemhosted.app` since
+2026-12-09, and `lemhost.app`, their domain from 2026-12-07, is retired and kept registered),
+anything at the `lem.gg` apex, MX or SPF, a load balancer, any IPv6 address, an off-host audit log
+(Q11), a second region.
 
 Why these numbers: `NetworkOut` is Lightsail's 5-minute sum in bytes. 1 GB per 5 minutes is 3.3 MB/s
 sustained, far above the dashboard's own traffic; 3 GB per 5 minutes on the TURN instance is 10

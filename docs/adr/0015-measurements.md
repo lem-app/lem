@@ -9,7 +9,11 @@ from this checkout against the runtime harness's fake CP and fake host, with
 slots laid out as a tiled workspace would place them. The browser limits
 (M-2, M-4, M-5, M-8, M-12) run against static pages with `D`'s sandbox and
 `allow` attributes. All frames sit on labels of a site other than `D`'s, as
-production's `lemhost.app` and `lem.gg` are.
+production's `lemhosted.app` and `lem.gg` are.
+
+*Amended 2026-12-09:* production's frames and own tabs moved from `lemhost.app` to
+`lemhosted.app` on 2026-12-09; `lemhost.app` is retired and kept registered. The results do not
+depend on the name, and mentions of production's frame domain below say `lemhosted.app`.
 
 ## Verdict
 
@@ -448,7 +452,7 @@ frame's dialog "An embedded page at *frame origin* says", Firefox "The page at
 origin, **Firefox's names the top-level document's base domain** (`lem.gg`), and
 iPadOS's the top-level domain (iPhone has no element full screen). **Rule
 (O-14):** the residual stands as ruled on every engine, Chromium included; in
-Chromium and Firefox the dialog names the app's `lemhost.app` label, not
+Chromium and Firefox the dialog names the app's `lemhosted.app` label, not
 `lem.gg`. **Real device:** step 5 (Safari's dialog text).
 
 ## The caps
@@ -643,7 +647,7 @@ setInterval(() => {
    switched.
 5. **Dialogs and full screen (M-12) in Safari.** From the test app: "alert",
    "prompt", "full screen". Record the dialog's title (does it name the app's
-   `lemhost.app` label, or nothing?) and the full-screen notice's text. Also
+   `lemhosted.app` label, or nothing?) and the full-screen notice's text. Also
    in Chrome and Firefox, to confirm the sources' texts below.
 6. **A crashed frame (M-11) in Safari and Firefox.** With 4 terminals and the
    test app open, press "allocate until the process dies" in the app. Record

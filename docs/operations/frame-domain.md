@@ -9,7 +9,7 @@ the other:
   receives, and app script's requests to the dashboard carry its session cookie, which the control
   plane refuses by `Sec-Fetch-Site` (ADR-0003 §8.1). Fine for apps you run yourself; not for
   someone else's.
-- **Cross-site** (`app.lem.gg` and `*.lemhost.app`): two registrable domains. Neither residual
+- **Cross-site** (`app.lem.gg` and `*.lemhosted.app`): two registrable domains. Neither residual
   exists. **Sharing apps with other people (ADR-0013) needs this**, and the control plane turns it
   on only then: `/v1/me` says `app_sharing: true` only when sharing is on *and* the dashboard's
   registrable domain differs from a frame host's (ADR-0013 §7.1), both by the whole Public Suffix
@@ -20,7 +20,13 @@ the other:
 A self-hosted deployment on one domain keeps working as it is, with app sharing off; `lem-control`
 logs `cp: sharing apps is off: the resource frames are on the dashboard's site` at start when
 sharing is on. Nothing else changes. The rest of this page is for moving the frames to a domain of
-their own, on the hosted service (`u.lem.gg` → `lemhost.app`) or yours.
+their own, on the hosted service or yours.
+
+The hosted service has moved twice: `u.lem.gg` → `lemhost.app` on 2026-12-07, then `lemhost.app` →
+`lemhosted.app` on 2026-12-09. Its frames and own tabs (ADR-0014) are on `*.lemhosted.app`;
+`lemhost.app` is retired and stays registered. The worked example below is the first move, as it
+was run; [the second move](#the-second-move-lemhostapp--lemhostedapp-2026-12-09) says what
+differed when the suffix left behind was itself a domain of its own.
 
 ## What users notice
 
@@ -45,7 +51,9 @@ their own, on the hosted service (`u.lem.gg` → `lemhost.app`) or yours.
   After the move the old hosts are not, so an app's session that was in a `a<core>.u.lem.gg` jar
   before the move stays in that browser, unreachable: nothing serves it, and it comes back to life
   only if those hosts are served again (a rollback). On a shared computer, clearing the browser's
-  data for `lem.gg` removes it. This is the move's one residual; it does not grow afterwards.
+  data for `lem.gg` removes it. This is the move's one residual; it does not grow afterwards. The
+  second move left the same residual on `*.lemhost.app`, and that domain stays registered because
+  of it ([below](#the-second-move-lemhostapp--lemhostedapp-2026-12-09)).
 - Nothing else: the dashboard's name, sign-in, machines, sharing and the workspace layout are as
   before (`lem.origins.v1` is keyed by the core, not the host).
 
@@ -102,7 +110,8 @@ still points at it). What stops them is `lemhost.app`'s CAA, which names Lem's A
 `dns-01`. So:
 
 - never delete the frames' CAA while `_acme-challenge.lemhost.app` is a CNAME;
-- when the frames' domain is retired, delete the CNAME first, then the CAA;
+- when the frames' domain is retired, delete the CNAME first, then the CAA (as
+  [after the second move](#afterwards-retiring-a-frames-domain));
 - a rollback leaves both in place, which is harmless.
 
 ## The switch
@@ -180,7 +189,8 @@ reload; `/v1/me` has `"app_sharing": true` (with `LEM_SHARING=on`).
 ## Rollback
 
 The variables back, then the same three steps. Keep the old suffix's `*.u.lem.gg` A record and
-its CAA until you are sure: the rollback's certificate needs them.
+its CAA until you are sure: the rollback's certificate needs them. (When the old suffix is a domain
+of its own, as on the second move, that is its wildcard A, its `_acme-challenge` CNAME and its CAA.)
 
 ```sh
 ssh ubuntu@"$CP_IP" sudo LEM_ENV=/etc/lem/lem.env.before-move /opt/lem/deploy/bin/lem-render iam-policy > route53-acme-policy.json
@@ -205,7 +215,48 @@ dashboard's zone, the `*.u.lem.gg` A record and the `u.lem.gg` CAA record set to
 with the exact record set `list-resource-record-sets` prints; never the CAA alone while the A
 record stays), and `/etc/lem/lem.env.before-move` and `.next` on the instance. The key's policy already no longer names `_acme-challenge.u.lem.gg`. An
 old frame host then no longer resolves: a link to one, or an app's bookmark, fails as any unknown
-name does.
+name does. That is for an old suffix under the dashboard's zone; an old suffix that was a domain
+of its own is retired as [below](#afterwards-retiring-a-frames-domain).
+
+## The second move: `lemhost.app` → `lemhosted.app` (2026-12-09)
+
+*Added 2026-12-09.* The hosted service moved its resource frames and own-tab shells again, from
+`*.lemhost.app` to `*.lemhosted.app`, by the steps above with `lemhosted.app` as the new suffix:
+its own zone with the CAA batch, the wildcard A and `_acme-challenge.lemhosted.app` as a CNAME to
+a new `LEM_ORIGIN_ACME_CNAME`, `lemhosted-app.acme.lem.gg`, kept for that alone; the key's policy,
+`lem.env`, `lem-renew --move` and `lem-up` as in the switch; the same checks with `lemhosted.app`
+in place of `lemhost.app`. `lemhosted.app` was free for this because publishing (ADR-0011) was withdrawn on
+2026-12-08.
+
+What differed:
+
+- **The suffix left behind was a domain of its own**, not a name in the dashboard's zone. Its
+  records (the wildcard A, the `_acme-challenge` CNAME and the CAA) are in the `lemhost.app` zone,
+  and the rollback needs all three until the move has held.
+- **Own tabs** (ADR-0014) move with the frames: a resource's own tab is on `t<core>.lemhosted.app`.
+  One open across the switch, or bookmarked on a `lemhost.app` host, is on a host no longer
+  served: open it again from the dashboard.
+- **The residual is on `*.lemhost.app`.** Whatever browsers kept for `*.lemhost.app` origins (app
+  jars, IndexedDB, `localStorage`, workers, own tabs' storage) is unreachable: nothing serves
+  those hosts, so sign-out cannot clear it (ADR-0003 §9.4 needs the origin served to load
+  `/__bb/clear`). Clearing the browser's data for `lemhost.app` removes it. Unlike `u.lem.gg`,
+  whose `lem.gg` the service keeps anyway, `lemhost.app` is held for this reason alone: **it stays
+  registered**, so that nobody else can ever serve those origins and read what browsers kept for
+  them.
+
+### Afterwards: retiring a frames domain
+
+Once the move has held (a renewal cycle), retire the old domain's records in its own zone, in this
+order:
+
+1. the `_acme-challenge.lemhost.app` CNAME and the `*.lemhost.app` A record (`DELETE` with the
+   exact record sets `list-resource-record-sets` prints);
+2. then the CAA, last: never while the CNAME stays (above).
+
+Remove `/etc/lem/lem.env.before-move` and `.next` on the instance; the key's policy already no
+longer names the old CNAME's target (`lemhost-app.acme.lem.gg`). **Keep the registration**, and
+renew it: the domain serves nothing and is never used for anything again, because the old origins'
+data is still in browsers.
 
 ## A self-hosted deployment
 

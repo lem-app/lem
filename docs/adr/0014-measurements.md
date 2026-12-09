@@ -7,6 +7,11 @@ and WebKit. Nothing of the own-tab design is built; these measure browsers
 against static pages laid out as §3 draws, with §3.3's shell headers and the
 sandbox and `allow` attributes `D` gives its frames today.
 
+*Amended 2026-12-09:* production's frames and own tabs moved from `lemhost.app` to
+`lemhosted.app` on 2026-12-09; `lemhost.app` is retired and kept registered. The results do not
+depend on the name, and mentions of production's frame domain below say `lemhosted.app`, except
+where this record says what was deployed on 2026-12-07.
+
 ## Verdict
 
 - **M-1 holds on all three engines in the harness; no stop rule fired.** Under
@@ -46,7 +51,7 @@ throwaway CA made in the container (`measure/entry.sh`):
 | `t`/`a<other core>` | a hostile resource | the same, for M-10 |
 | `evil.test` | another site | links to `T` |
 
-`lemhost.test` and `lem.test` are different sites, as `lemhost.app` and
+`lemhost.test` and `lem.test` are different sites, as `lemhosted.app` and
 `lem.gg` are. "Restart" is a persistent profile closed and launched again on
 the same directory. Each test writes what it saw to
 `measure-out/playwright/measure/<engine>.jsonl`; `expect.soft` marks where an
@@ -149,7 +154,7 @@ top level (`t` hosts get the refusal page today, `internal/cp/server/server.go`
 `labelHost`; `a` and `r` hosts refuse top-level documents). The check uses the
 public web-platform-tests server instead, which has the same shape: `www.wpt.live`
 and `www1.wpt.live` are two hosts of one site that is not on the public suffix
-list (as `t` and `a` on `lemhost.app`), `not-wpt.live` is another site (as
+list (as `t` and `a` on `lemhosted.app`), `not-wpt.live` is another site (as
 `app.lem.gg`), its pages carry no CSP or `X-Frame-Options`, and its `pipe=`
 query sets response headers. Nothing Lem's is involved and nothing is sent but
 page loads.
@@ -255,17 +260,17 @@ Then pick the `www1.wpt.live` frame in the console's execution-context menu
    with the shell's site first-party at each use, which this step does not
    model. Optional.
 
-**If the owner wants the check on `lemhost.app` itself** (not built, not
+**If the owner wants the check on `lemhosted.app` itself** (not built, not
 deployed; for the lead to decide): two fixed names outside the label grammar,
-say `measure-t.lemhost.app` and `measure-a.lemhost.app`, served by nginx from a
-static directory in a `server_name` block ahead of the `*.lemhost.app` one,
+say `measure-t.lemhosted.app` and `measure-a.lemhosted.app`, served by nginx from a
+static directory in a `server_name` block ahead of the `*.lemhosted.app` one,
 unauthenticated, no cookie, no API, no CP involvement: the shell page with
 §3.3's headers and a script that frames the other host and offers buttons for
 WRITE, READ and the key snippets, and the framed page with the same buttons.
-What it exposes: the first top-level documents on `lemhost.app` that run
+What it exposes: the first top-level documents on `lemhosted.app` that run
 script, same-site with every user's labels, reachable by anyone. Its script is
 ours and fixed, so it reads nothing of anyone's, but while it is up the
-invariant "every top-level document on `lemhost.app` is the refusal page" does
+invariant "every top-level document on `lemhosted.app` is the refusal page" does
 not hold, and a compromise of that directory would be a same-site writer
 against every label (cookie tossing, M-10). The wpt.live check above answers
 the same questions without it.

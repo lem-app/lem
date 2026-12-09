@@ -2,7 +2,8 @@
 
 - **Status:** Proposed 2026-12-06. **Accepted 2026-12-07**, with the owner's rulings in §17 (Q1-Q3
   ruled, Q4 still open). **Partly built** (§14): the wire contract, control version 4 (#224); the
-  frames' domain (#225, #228), live on `lemhost.app` since 2026-12-07; the control plane (#226); the
+  frames' domain (#225, #228), live on `lemhost.app` from 2026-12-07 and on `lemhosted.app` since
+  2026-12-09 (amended 2026-12-09); the control plane (#226); the
   engine (#227). **Pending:** the dashboard (#229, in review), the end-to-end suite (PR 6) and the
   engine release, 0.1.9. App sharing stays dark in production until then (§14).
   *Amended 2026-12-07* to what was built and ruled, from the reviews app-sharing-engine-1 and -2,
@@ -13,6 +14,11 @@
   sections this ADR cites for sharing (§10.1's limits table, §10.3's entitlements) stay in force;
   every mention of publishing, visitors or publishing's later phases below is history, marked
   where it reads as a plan.
+  *Amended 2026-12-09:* the hosted frames domain is `lemhosted.app`: production's frames moved
+  there from `lemhost.app` on 2026-12-09 ([`frame-domain.md`](../operations/frame-domain.md)), and
+  `lemhost.app` is retired and kept registered. Present-tense statements naming the frames' domain
+  are corrected in place, marked "(amended 2026-12-09)"; dated history, the PR plan, the rejected
+  alternatives and the owner's rulings keep `lemhost.app`.
 - **Date:** 2026-12-06 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169) and ADR-0012 the admin dashboard; 0013
   is the next free number.
@@ -78,7 +84,8 @@ bound *what the app does* with them.
    guest stream caps with an owner reserve, `Lem-*` stripped from every request, `CONNECT`,
    `TRACE` and `TRACK` refused, the program pin, presence for apps, and all of it only on a
    session at control **version 4** (§6).
-4. **The guest's frame is the guest's own label** on `lemhost.app`, cross-site with the dashboard,
+4. **The guest's frame is the guest's own label** on `lemhosted.app` (amended 2026-12-09; decided
+   as `lemhost.app`), cross-site with the dashboard,
    as ADR-0003 §3 already provides. App sharing still waits for the frame move and its browser
    measurements (ADR-0010 §7.4), and stays off on any deployment whose frames are same-site with
    its dashboard (§7.1).
@@ -313,11 +320,11 @@ view layers.
 
 ### 7.1 In the guest's browser
 
-- **Origin.** `https://a<core>.lemhost.app`, `core` over (`cp_origin`, **guest's** user ID,
+- **Origin.** `https://a<core>.lemhosted.app` (amended 2026-12-09), `core` over (`cp_origin`, **guest's** user ID,
   machine ID, app ID) (ADR-0003 §3, unchanged). So it differs from the owner's label for the same
   app, from every resource of the guest's own, and from every other guest's. Its worker, cookie
   jar, Cache and IndexedDB are that origin's alone.
-- **Cross-site with the dashboard.** On `lemhost.app` the dashboard's session cookie is never sent
+- **Cross-site with the dashboard.** On `lemhosted.app` (amended 2026-12-09) the dashboard's session cookie is never sent
   by the app, `Domain=lem.gg` flooding cannot evict it, and desktop Chromium and Firefox keep the
   app out of the dashboard's process (ADR-0003 §8.2). This is the gate of ADR-0010 §7.4, kept: the
   move first, after B-4, B-6 and B-8 in the cross-site profile; if they fail on a supported browser,
@@ -339,11 +346,11 @@ the startup log all read that one method. **Turning the gate off** (a configurat
 control-plane restart) makes nothing new for an app: no grant, repin or guest permit. App shares
 stay listed, an active one stays `active`, with no access; the engines keep their grants, which no
 permit can then use. Ending them (`sharing_off`) is not built.
-- **Same-site with the guest's own apps.** All labels share `lemhost.app`, which is not on the public
-  suffix list. A shared app can set native `Domain=lemhost.app` cookies (label hosts strip
+- **Same-site with the guest's own apps.** All labels share `lemhosted.app` (amended 2026-12-09),
+  which is not on the public suffix list. A shared app can set native `Domain=lemhosted.app` cookies (label hosts strip
   `Cookie` and accept 1 MB headers, and app cookies live in each worker's jar, so this floods
   nothing that matters [A, test SA-11]), and it may share a process with the guest's own app frames
-  (Spectre-class reads, ADR-0003 §7). Listing `lemhost.app` removes both; open question Q4.
+  (Spectre-class reads, ADR-0003 §7). Listing the frames' domain removes both; open question Q4.
   *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* with own tabs,
   this still holds (no Lem credential on a label host is a cookie), and a listing turns own tabs for
   apps off.
@@ -351,7 +358,7 @@ permit can then use. Ending them (`sharing_off`) is not built.
 *Amended 2026-12-07 (#225, #228; reviews frame-domain-move-1 S2-2, S3-6, S3-7, item 7 and
 frame-domain-move-2 N1):*
 
-- **Q4 and the code.** A listing of `lemhost.app` is safe with the control plane only once the
+- **Q4 and the code.** A listing of the frames' domain (`lemhosted.app`, amended 2026-12-09) is safe with the control plane only once the
   configuration says the suffix is the operator's own listing: `origin_suffix_owned`
   (`LEM_ORIGIN_SUFFIX_OWNED=yes` in the bundle's `lem.env`), set before any release carries the
   listing. Without it, startup refuses a suffix that is a private-section public suffix; a suffix in
@@ -359,6 +366,10 @@ frame-domain-move-2 N1):*
 - **The old suffix.** After the move, sign-out (ADR-0003 §9.4) cannot clear what the old
   `*.u.lem.gg` origins kept, app session jars included: nothing serves those hosts to load
   `/__bb/clear` from.
+  *Amended 2026-12-09:* the second move (`*.lemhost.app` → `*.lemhosted.app`) leaves the same
+  residual on `*.lemhost.app`: what browsers hold for those origins, a guest's app jars included,
+  is unreachable and sign-out cannot clear it. `lemhost.app` stays registered and serves nothing,
+  so that nobody else can ever serve those origins (ADR-0003 §8.2).
 - **Measured: WebKit keeps a cross-site frame's `localStorage` for one browser session.** An app
   that keeps its login there signs its user out at every Safari restart; cookie jars and IndexedDB
   survive. The owner accepted this cost, and hand-tested Safari (macOS) and iOS on 2026-12-07,
@@ -561,7 +572,8 @@ made since. Take one first.
 
 ## 11. Interface
 
-Vocabulary: "app", "Workspace", "Lem Engine". `lemhost.app` is never shown.
+Vocabulary: "app", "Workspace", "Lem Engine". The frames' domain (`lemhosted.app`, amended
+2026-12-09) is never shown.
 
 - **Where.** "Share…" on an app's Details dialog and its Workspace tab menu, exactly where
   terminals have it [V `web/dashboard/src/components/dialogs/ResourceDialog.tsx:371-381`,
@@ -659,7 +671,7 @@ control removed. Lanes: `probe` runs the Go probe; `chromium`, `firefox`, `webki
 | SA-08 | Stop sharing with a WebSocket, an SSE response and an upload open → all closed ≤ 5 s, next request refused; expiry with the CP stopped → closed at `not_after`; machine offline at revocation → revoked before routing | §9.2 | probe `TestSharingApps` |
 | SA-09 | Guest grantee: `app.discover`, `app.create`, delete, rename, `share.grant`, the owner's share routes, another of the owner's apps or terminals → uniform `not_found` | Owner-only (ADR-0010 S-02) | probe |
 | SA-10 | `[secure]` the guest's frame origin differs from the owner's; separate jar, IndexedDB, worker; no dashboard cookie on the frame's requests; top-level load of the label → refusal page | §7.1 | `sharing-apps.spec.ts`, three browser lanes |
-| SA-11 | `[secure]` hostile shared app, as the guest: forged `fp`/`answer`/`state` to the dashboard, a permit request by message, framing the dashboard or the guest's own app label, top navigation, `Domain=lemhost.app` cookie flood then the guest's own app still works → each fails | §7.1 | `hostile.spec.ts` run as a guest, three browser lanes |
+| SA-11 | `[secure]` hostile shared app, as the guest: forged `fp`/`answer`/`state` to the dashboard, a permit request by message, framing the dashboard or the guest's own app label, top navigation, `Domain=` cookie flood on the frames' domain then the guest's own app still works → each fails | §7.1 | `hostile.spec.ts` run as a guest, three browser lanes |
 | SA-12 | `[secure]` the owner's tab lists the guest as using within 2 s; Disconnect closes him | §9.1 | `sharing-apps.spec.ts` |
 | SA-13 | Owner's app set to direct only → the guest never relays | §8 | probe (as S-20) |
 | SA-14 | Third connection per person, ninth per app → `limit_reached` | §8 | probe |
@@ -700,7 +712,7 @@ only after PR 6 and an engine release; until then the CP's version gate keeps it
 | PR | State |
 |---|---|
 | 0 | B-4, B-6, B-8 automated in the harness's cross-site profile on Chromium, Firefox and WebKit (`frame-site.spec.ts`); Safari (macOS) and iOS by hand on 2026-12-07, after the production move (§7.1) |
-| 1 | Merged: #225, with its follow-ups #228. Production frames on `lemhost.app` since 2026-12-07 |
+| 1 | Merged: #225, with its follow-ups #228. Production frames on `lemhost.app` from 2026-12-07; *amended 2026-12-09:* on `lemhosted.app` since 2026-12-09 |
 | 2 | Merged: #224 |
 | 3 | Merged: #227 (not yet released) |
 | 4 | Merged: #226 |
@@ -745,7 +757,8 @@ sharing (ADR-0010 phase 3); a plugin system.
   arguments, §5.2), with automatic resume and Continue sharing.
 - **Q2: no.** No identity header to the app.
 - **Q3: off.** App sharing is off wherever the frames are same-site with the dashboard (§7.1).
-- **Q4: open**, still the owner's decision. If `lemhost.app` is listed, `origin_suffix_owned`
+- **Q4: open**, still the owner's decision. If the frames' domain (`lemhost.app` when asked,
+  `lemhosted.app` since 2026-12-09) is listed, `origin_suffix_owned`
   (`LEM_ORIGIN_SUFFIX_OWNED=yes`) must be set before a control plane is built with a list that has
   the entry (`golang.org/x/net/publicsuffix`), or that control plane refuses to start (§7.1).
   *Amended by [ADR-0014](0014-resources-in-their-own-tab.md) (accepted 2026-12-07):* the owner ruled that

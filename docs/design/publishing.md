@@ -4,8 +4,10 @@ Status: **withdrawn 2026-12-08** with [ADR-0011](../adr/0011-publishing-apps.md)
 before any of it was built; sharing between Lem users ([`sharing.md`](sharing.md), ADR-0010,
 ADR-0013) and own tabs (ADR-0014) cover the product's needs. Nothing in this file is planned: the
 Share dialog has no General access section, and no screen shows publications. It is kept as the
-record of the design and is not edited to match; `lemhosted.app`, which it names throughout, is
-registered, unused and reserved, with no decision yet on another use.
+record of the design and is not edited to match. `lemhosted.app`, which it names throughout as the
+publication domain, never held a publication; since 2026-12-09 it is the hosted frames domain, for
+your own and shared apps and own tabs, in place of `lemhost.app`, which is retired and kept
+registered.
 
 Original status: accepted with ADR-0011 on 2026-12-04; nothing here is
 built. The ADR decides the architecture, the limits and the safety controls; this file draws what

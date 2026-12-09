@@ -128,7 +128,7 @@ type Config struct {
 	OriginPort int
 	// OriginSuffixOwned (origin_suffix_owned) says that OriginSuffix,
 	// when it is an entry of the public suffix list's private section, is
-	// the operator's own listing (lemhost.app, ADR-0013 Q4). Without it
+	// the operator's own listing (lemhosted.app, ADR-0013 Q4). Without it
 	// such a suffix is refused: on a platform's entry (github.io) anyone
 	// may register a label's name.
 	OriginSuffixOwned bool
@@ -1069,7 +1069,7 @@ func (c *Config) Validate() error {
 		// One of the ICANN section (co.uk) no operator owns: always. One of
 		// the private section is a platform's (github.io, where anyone may
 		// register a label's name) unless the operator says it is their
-		// own listing (origin_suffix_owned: lemhost.app, ADR-0013 Q4). A
+		// own listing (origin_suffix_owned: lemhosted.app, ADR-0013 Q4). A
 		// listing only puts every label on its own site, and
 		// FramesCrossSite takes the site from a label host and asks the
 		// ICANN section too, so it turns nothing on.

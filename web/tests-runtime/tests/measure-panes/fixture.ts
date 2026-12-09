@@ -18,7 +18,7 @@
 // by the test process on 127.0.0.2:8443 (measure-panes/entry.sh points the
 // names there and makes the certificate). A dashboard stand-in at
 // fxdash.test frames pages on <host>.fxlabel.test: other origins of one
-// site, which is not the dashboard's, as lemhost.app is to app.lem.gg. The
+// site, which is not the dashboard's, as lemhosted.app is to app.lem.gg. The
 // frames get the sandbox and allow attributes D gives its frames today
 // (web/dashboard/src/runtime/frame-host.ts), and the label pages' headers.
 
