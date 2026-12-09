@@ -21,6 +21,9 @@ decided after checking that brief against the code.
   only you open; apps named Lem users open inside `app.lem.gg`; apps people without a Lem account
   open at `<name>.lemhosted.app`. "App publishing" in P4 below predates these words and means
   serving your own apps on isolated origins.
+  *Withdrawn 2026-12-08 (ADR-0011 withdrawn):* there are no publications. Apps are your own or
+  shared with named Lem users; `lemhosted.app` is registered, unused and reserved, with no decision
+  yet on another use.
 
 Until 2026-12-03 the engine was called "the agent"; older commit messages, issues, PRs and
 dated notes use that word. v0.1.4 renamed what a machine and the wire carry too (`lem engine
@@ -71,6 +74,10 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
    Lem users ([ADR-0010](../adr/0010-sharing-between-users.md)) and **publications** to people
    without a Lem account ([ADR-0011](../adr/0011-publishing-apps.md)). Removal may also be local
    (ADR-0010 phase 2, `lem share revoke`). The combined build order is ADR-0011 §20.
+   *Withdrawn in part 2026-12-08 (ADR-0011 withdrawn before any of it was built):* publications are
+   not planned. Non-owner access has one door, **shares** to named Lem users (ADR-0010, ADR-0013),
+   granted from the dashboard and held by the engine. The build order is sharing's steps of
+   ADR-0011 §20 (1-4 and sharing's halves of 6-7); its publishing steps are dropped.
 9. **Engine defaults:** tmux prefix and copy-mode stay enabled; the installer runs
    `loginctl enable-linger` only after explicit consent; same local user = owner authority
    on the local socket; 30-day retention for the operation journal and ended terminals.
@@ -96,13 +103,10 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
   this machine's HOME.
 - **Provenance:** every imported upstream file is recorded with its SHA and licence in
   `THIRD_PARTY_NOTICES.md`; MIT notices are retained.
-- YAGNI: no scheduler, plugin system, native QUIC, or own IdP; a public edge only as ADR-0011 bounds
-  it (amended 2026-12-04). Its six bounds (ADR-0011 §2): publications on their own domain,
-  `lemhosted.app`, with their own `server` block and rate limits; no app plaintext through Lem
-  before the opt-in phase-3 edge, which is metered, capped and on its own instance; no CDN, WAF,
-  anycast or DDoS scrubbing built or bought; the engine stays the final authority (a publication is
-  an engine-held grant made by an owner operation); one switch turns publishing off service-wide,
-  and it is off unless `control.json` enables it; free limits enforced in code from day one.
+- YAGNI: no scheduler, plugin system, public edge, native QUIC, or own IdP.
+  *History:* amended 2026-12-04 to allow "a public edge only as ADR-0011 bounds it" (six bounds,
+  ADR-0011 §2, for publications on `lemhosted.app`); that amendment was withdrawn with ADR-0011 on
+  2026-12-08, and the line above is the original rule again.
 
 ## Phases
 

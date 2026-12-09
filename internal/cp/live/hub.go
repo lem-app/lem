@@ -239,6 +239,9 @@ type Hub struct {
 	// after its permit is minted and before the connection is recorded,
 	// where a revocation of the share could land.
 	guestMinted atomic.Pointer[func()]
+	// beforeReplace, if set (tests), runs before a request's replaces is
+	// decided (api.go, replace), with the cid it names.
+	beforeReplace atomic.Pointer[func(cid string)]
 	// ownerMinted, if set (tests), is guestMinted for an owner's
 	// connection; beforeTabRegister runs in a tab socket's handler after
 	// its tab.auth was checked and before the socket is registered, where
@@ -264,8 +267,9 @@ type Hub struct {
 type conn struct {
 	cid, jti, machineID, userID, sid string
 	permit                           string
-	// A guest connection's share, the share's owner and resource (ADR-0010
-	// §6.4); "" on the owner's own connections.
+	// A guest connection's share and the share's owner (ADR-0010 §6.4), ""
+	// on the owner's own connections; the resource it connects to, on
+	// every connection (a replaces names one: api.go, replace).
 	shareID, ownerID, resource string
 	// engine is the engine session a guest connection's permit was minted
 	// for: open sends it to no other (guestRoutable).

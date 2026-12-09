@@ -151,6 +151,27 @@ func (h *Hub) Conns() int {
 	return len(h.conns)
 }
 
+// HoldsConn reports whether the hub still holds connection cid.
+func (h *Hub) HoldsConn(cid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.conns[cid] != nil
+}
+
+// AsMadeUnderKey records connection cid as made under another key jkt of
+// its tab session: the moment before a re-key's teardown ends it, which no
+// request can otherwise hold still.
+func (h *Hub) AsMadeUnderKey(cid, jkt string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		c.jkt = jkt
+	}
+}
+
+// BeforeReplace runs f before each request's replaces is decided.
+func (h *Hub) BeforeReplace(f func(cid string)) { h.beforeReplace.Store(&f) }
+
 // BeforeAttach runs f in each engine handshake between its hello_ack and
 // its attach, where a slow database write or a descheduled handler would
 // hold it.

@@ -5,7 +5,9 @@ plane's API is built, behind `sharing.enabled` ([`sharing-api.md`](sharing-api.m
 are not. The ADR holds the rules and their reasons; this file holds the flows and the key
 screens, as ASCII wireframes. Its companion for publishing is [`publishing.md`](publishing.md):
 the two draw **one** Share dialog (people here; "General access" on apps there) and one Sharing
-page. Components are the dashboard's own (`components/ui`, Tailwind, native
+page. *Amended 2026-12-08:* publishing is withdrawn with ADR-0011 and `publishing.md` is kept only
+as history; the Share dialog is people only, on terminals and apps alike, and the parts of this file
+about published apps, General access and publications (marked where they stand) are not planned. Components are the dashboard's own (`components/ui`, Tailwind, native
 `<dialog>`, CSP `style-src 'self'`; see `dashboard-workspace.md` §1). Copy follows Lem's style:
 short, plain, no hedging.
 
@@ -26,11 +28,14 @@ one**: rendered as text only, never as HTML, Markdown or part of a URL or style.
 | An unaccepted share | **Invitation** | "Request" |
 | Apps only you can open | **Your own apps** | "Private apps" |
 | Apps named Lem users can open | **Shared apps** | "Team apps" |
-| Apps people without a Lem account can open | **Published apps**, **publications** ([`publishing.md`](publishing.md)) | "Public apps" for link or people audiences |
-| The section of the Share dialog for people without a Lem account | **General access** | "Visibility" |
+| ~~Apps people without a Lem account can open~~ | ~~**Published apps**, **publications** ([`publishing.md`](publishing.md))~~ | ~~"Public apps" for link or people audiences~~ |
+| ~~The section of the Share dialog for people without a Lem account~~ | ~~**General access**~~ | ~~"Visibility"~~ |
+
+*(The two struck rows are withdrawn 2026-12-08 with ADR-0011.)*
 
 No screen shows `lemhost.app` (where frames of your own and shared apps live); published apps show
-their `lemhosted.app` address.
+their `lemhosted.app` address. *(Withdrawn 2026-12-08: there are no published apps in this sense,
+and `lemhosted.app` is registered, unused and reserved, with no decision yet on another use.)*
 
 ## 2. Flow: share a terminal (owner)
 
@@ -79,7 +84,8 @@ Workspace tab ⋯ / Terminals row ⋯ ──► Share…
 
 - This is a terminal's dialog: people only, with "Terminals can be shared only with people who use
   Lem." under the list. An app's dialog has the same People section (role **Can use**) and
-  **General access** below it ([`publishing.md`](publishing.md) §2).
+  **General access** below it ([`publishing.md`](publishing.md) §2). *(General access withdrawn
+  2026-12-08 with ADR-0011: an app's dialog is people only.)*
 - The role menu lists **Can view** first and selected by default.
 - Expiry options: 1 hour, 8 hours, 24 hours, 7 days, 30 days (90 days for view and apps). No
   "never". Defaults: Can view 7 days, Can type 24 hours.
@@ -266,12 +272,15 @@ Blocked people
 History (90 days): invited · accepted · access given · connected · disconnected · ended
 ```
 
+*(The Published section is withdrawn 2026-12-08 with ADR-0011; the page lists shares and blocked
+people only.)*
+
 ### 3.9 Notices
 
 - Owner, on every session for 14 days (ADR-0007 §3.4 pattern): "build on laptop shared with Bob
   (can type) on 4 Dec from 203.0.113.0/24. Not you? [Review] [Dismiss]".
-- Owner, on every session for 14 days, for a publication: "notes on laptop published on 4 Dec
-  from 203.0.113.0/24. Not you? [Review] [Dismiss]".
+- ~~Owner, on every session for 14 days, for a publication: "notes on laptop published on 4 Dec
+  from 203.0.113.0/24. Not you? [Review] [Dismiss]".~~ (Withdrawn 2026-12-08 with ADR-0011.)
 - Owner, once per grant: "Bob connected to build for the first time."
 - Grantee: "Alice shared build with you", "Alice gave you access", "Your access to build ended".
 - Sign out everywhere (owner):
@@ -288,6 +297,8 @@ History (90 days): invited · accepted · access given · connected · disconnec
 │                               [ Cancel ]  [ Sign out everywhere ]  │
 └────────────────────────────────────────────────────────────────────┘
 ```
+
+*(The "notes · laptop → published" row is withdrawn 2026-12-08 with ADR-0011.)*
 
 ## 4. Empty and error states
 

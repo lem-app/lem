@@ -154,8 +154,13 @@ export class FakeTabCp implements TabApiLike {
   async connect(req: TabConnectionCreateRequest): Promise<ConnectionCreateResponse> {
     this.calls.push({ route: 'connect', body: req });
     this.spend(req.nonce);
-    if (!(await this.verify(req.jkt, 'connect', [req.nonce, req.fp_b, req.transport], req.sig)))
-      throw problem(404, 'not_found');
+    const fields = [
+      req.nonce,
+      req.fp_b,
+      req.transport,
+      ...(req.replaces === undefined ? [] : [req.replaces]),
+    ];
+    if (!(await this.verify(req.jkt, 'connect', fields, req.sig))) throw problem(404, 'not_found');
     throw problem(503, 'unavailable');
   }
 

@@ -9,12 +9,17 @@
   app-sharing-cp-1 and -2, frame-domain-move-1 and -2 and app-sharing-dashboard-1: each change is a
   dated note where it applies, and the sentences the build made false are corrected in place, marked
   "(amended 2026-12-07)". §1 is the tree before the build, as it was read.
+  *Amended 2026-12-08:* [ADR-0011](0011-publishing-apps.md) (publishing) is withdrawn. Its
+  sections this ADR cites for sharing (§10.1's limits table, §10.3's entitlements) stay in force;
+  every mention of publishing, visitors or publishing's later phases below is history, marked
+  where it reads as a plan.
 - **Date:** 2026-12-06 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169) and ADR-0012 the admin dashboard; 0013
   is the next free number.
 - **Scope:** ADR-0010's phase 1b: user A gives user B, both signed in to Lem, **"Can use"** on one
   of A's apps, by email or link, as terminals are shared today. Publishing to people without a Lem
-  account stays ADR-0011.
+  account stays ADR-0011. *(Withdrawn 2026-12-08: ADR-0011 is withdrawn and publishing is not
+  planned.)*
 - **Why a new ADR and not sections of ADR-0010.** ADR-0010 fixed the shape for apps (one role
   "Can use", the action `app.open`, the same grant store, the wait for frames on `lemhost.app`)
   and assumed phase 1b needs **no engine release** (ADR-0010 §11, ADR-0011 §20 step 4). Reading
@@ -100,7 +105,7 @@ bound *what the app does* with them.
 | F1 | Engines v0.1.7 and v0.1.8 (version 2) already accept `share.grant` on an app and admit app guests | A CP that sends an app grant to them shares the app with none of F2-F5's controls | CP sends app grants and mints app guest permits only on a session at version 4; a version-4 engine refuses both on any session below 4 (§10.1) |
 | F2 | One HTTP connection pool per app, shared by every principal [V `internal/engine/resources/manager.go:601-613`] | An app that authenticates the **TCP connection** (NTLM, Negotiate, any app keyed on the connection) would serve a guest's request on a connection the owner authenticated | One pool per (app, user) (§6.2) |
 | F3 | App stream limits are per app and per engine, with no reserve (ADR-0004 §6.5) | One guest can hold all 128 streams of the app and much of the engine's 512, refusing the owner his own app and his other apps | Guest caps inside the existing limits, with an owner reserve (§8) |
-| F4 | The header filter strips `X-Lem-*` but not `Lem-*` [V `upstream.go:370-371`]; ADR-0011 §6.4 strips `Lem-Visitor-*` on visitor connections only | Once publishing adds `Lem-Visitor-Email`, an app that trusts it could be handed a forged one by a guest | Strip `Lem-*` from every app request, whoever sends it; ADR-0011 adds its headers after the strip (§6.3) |
+| F4 | The header filter strips `X-Lem-*` but not `Lem-*` [V `upstream.go:370-371`]; ADR-0011 §6.4 strips `Lem-Visitor-*` on visitor connections only | Once publishing adds `Lem-Visitor-Email`, an app that trusts it could be handed a forged one by a guest | Strip `Lem-*` from every app request, whoever sends it; ADR-0011 adds its headers after the strip (§6.3) *(ADR-0011 withdrawn 2026-12-08: the strip stands; no header is added after it)* |
 | F5 | Presence (`attached_by`) lists terminal attachments only [V `shares.go:221-246`] | The owner could not see who is using a shared app | `attached_by` covers app connections, mode `use` (§9.1) |
 | F6 | The listener pin is the UID only [V `loopback/guard.go:106-120`] | The owner runs a different program on a shared port (his `python3 -m http.server 8000` in his home directory after a shared Django on 8000) and the guest gets it | The program pin (§5.2) |
 | F7 | Frames are same-site with the dashboard on hosted and on every self-hosted minimum layout (ADR-0003 §8.3) | A shared app, another person's code, runs same-site with the guest's session (ADR-0010 §7.4) | The move gates hosted; a site check gates every deployment (§7.1) |
@@ -384,7 +389,8 @@ frame-domain-move-2 N1):*
   phase. Apps do not read one, so it protects nothing; an unsigned header is forgeable by any local
   process and invites apps to trust it (ADR-0011 §6.4 says the same of its own); it would send the
   guest's address to code he does not control, a disclosure the accept page would have to add. A
-  signed assertion is ADR-0011's phase 4 and can serve shares then. Open question Q2 (ruled no,
+  signed assertion was ADR-0011's phase 4 (withdrawn 2026-12-08 with it; none is planned). Open
+  question Q2 (ruled no,
   2026-12-07; as built, the control plane sends no `display` name on an app grant, and the engine
   keeps none).
 - **No attempt to defeat localhost trust** (a fake `X-Forwarded-For`, another loopback source
@@ -414,7 +420,8 @@ The person row has no byte cap: one guest can take an app's 12 MiB from the othe
 
 - Guest streams count in the existing limits too, so the totals (and descriptors) do not grow.
   Guests can refuse each other, never the owner his reserve nor a terminal anything. Publishing's
-  visitor pool (ADR-0011 §6.7) is separate and unchanged.
+  visitor pool (ADR-0011 §6.7) is separate and unchanged. *(Withdrawn 2026-12-08 with ADR-0011:
+  there is no visitor pool.)*
 - **Relay** is metered to the guest's own allowance, as for terminals [V
   `internal/cp/live/sharesapi.go:988`]; past it the guest gets STUN only. The owner's allowance is
   never spent by a guest. (The owner confirmed this, 2026-12-07.) Superseded in part by ADR-0015
@@ -559,7 +566,8 @@ Vocabulary: "app", "Workspace", "Lem Engine". `lemhost.app` is never shown.
 - **Where.** "Share…" on an app's Details dialog and its Workspace tab menu, exactly where
   terminals have it [V `web/dashboard/src/components/dialogs/ResourceDialog.tsx:371-381`,
   `components/workspace/Panes.tsx:160-175`]. One Share dialog per resource; for an app, publishing's
-  "General access" comes below it later (ADR-0010 §8.1).
+  "General access" comes below it later (ADR-0010 §8.1). *(Withdrawn 2026-12-08 with ADR-0011: no
+  "General access" is planned.)*
 - **The dialog.** Title `Share "grafana" on nas`. People: email, or Create a link. Access: the text
   **Can use**, no menu. Ends: 1 hour to 90 days, 7 days by default. Above Invite, always:
 
@@ -766,6 +774,6 @@ program pin as §5.2 amends it, and the method refusal with its override headers
 | ADR-0010 §6.2, §7.3 | Presence for terminals | Also apps, mode `use` (§9.1) |
 | ADR-0004 §4.2 | One pool per app; strip `X-Lem-*`, `Forwarded`, `X-Forwarded-*` | One pool per (app, user); strip `Lem-*` too; refuse `CONNECT`, `TRACE`, `TRACK`; the program pin for guests |
 | ADR-0004 §6.5 | No reserve against guests | Guest caps with owner reserves (§8) |
-| ADR-0011 §6.4 | Strip `Lem-Visitor-*` on visitor connections | Strip `Lem-*` on every app request; add visitor headers after |
+| ADR-0011 §6.4 | Strip `Lem-Visitor-*` on visitor connections | Strip `Lem-*` on every app request; add visitor headers after *(withdrawn 2026-12-08 with ADR-0011: no visitor headers)* |
 | ADR-0003 §8.4 | Startup refuses a suffix that is an ICANN-section public suffix (a private-section one unless `origin_suffix_owned` says it is the operator's own listing) | Also computes whether app sharing may be on (§7.1) |
 | `docs/design/sharing.md` §4 | "Sharing apps with people who use Lem is coming." | §11's screens |

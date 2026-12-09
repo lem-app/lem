@@ -11,6 +11,9 @@
   top-level browser tab on the frame domain (hosted: `*.lemhost.app`), signed in, private to the
   people who may open the resource today. Nothing public: publishing (ADR-0011) stays postponed,
   and this ADR neither enables, depends on nor brings forward any part of it (§2 item 11).
+  *Amended 2026-12-08:* ADR-0011 is withdrawn, so publishing is not planned at all; own tabs and
+  sharing (ADR-0010, ADR-0013) cover the need. The page design this ADR reuses from ADR-0011 §6.2
+  is this ADR's own from here on.
 - **Depends on:** ADR-0002 §4 (sessions), §9 (connect), §10 (lease and revocation); ADR-0003 §3
   (labels), §4 (topology, sandbox), §5 (messages), §6 (worker rules), §7 (residuals, program copy
   and its arming rules), §9.4 (sign-out); ADR-0007 (re-authentication only at `cp_origin`; §3.4's
@@ -123,6 +126,8 @@ At top level the same storage is first-party and persists.
     without a Lem session in that same browser and access to that resource (§4), adds nothing to
     `lemhosted.app`, no visitor permit, no public route, no edge, and ADR-0011's build order
     (ADR-0011 §20) is unchanged.
+    *Amended 2026-12-08:* publishing is withdrawn (ADR-0011), not postponed; the rest of the
+    item holds.
 
 ## 3. Where the tab lives
 
@@ -376,7 +381,8 @@ Stop sharing) needs a **fresh signature by the current key** over a value the CP
   the purpose's own fields:
   - `session`: `base64url(SHA-256(code))` (the code is single use, so no nonce);
   - `token`: the nonce;
-  - `connect`: the nonce, `fp_b`, `transport`;
+  - `connect`: the nonce, `fp_b`, `transport`, and `replaces` after them when the request names
+    one (the attempt it replaces, `connection.create.request`'s; added 2026-12-08);
   - `socket`: the nonce the socket's first frame carried;
   - `revoke`: the nonce, `share_id`.
   Each names its purpose, its origin and a single-use value, so no signature can be replayed, used
@@ -411,7 +417,7 @@ Stop sharing) needs a **fresh signature by the current key** over a value the CP
 | `POST /__lem/tab/token` | A read token, or why the session ended | Signature `token` |
 | `GET /__lem/tab/me` | What `D` would put in `init` (IDs; an app's `upstream`; the owner's engine version, from which the shell derives a terminal's `scroll` with the dashboard's own table, so that table stays in one place), the bar's names (resource, machine alias, owner's name for a share), the signed-in account's name, `owner_id` (the signed-in user's own ID in the owner's tab, the share's owner in a guest's, as the Workspace's guest view has it), role, `held`, the copy mode | Read token |
 | `GET /__lem/tab/presence` | `presence.response` for this one resource, **filtered in the CP**: for the owner, the rows of `GET /v1/machines/{id}/presence` for this resource only, plus `shares`, the resource's active shares (`id`, `grantee_id`, `grantee_name`, `role`, `state`; at most 500, the first by ID), as the Workspace's owner view filters its sharing list, while sharing is on; for a guest, as `GET /v1/shared/{share_id}/presence`, never with `shares` | Read token |
-| `POST /__lem/tab/connections` | `connection.create` for the session's one resource: the body is `{fp_b, transport, nonce, jkt, sig}`, the rest comes from the tab session; the same CP code path and checks as `POST /v1/connections` | Signature `connect`, exact `Origin` |
+| `POST /__lem/tab/connections` | `connection.create` for the session's one resource: the body is `{fp_b, transport, replaces?, nonce, jkt, sig}`, the rest comes from the tab session; the same CP code path and checks as `POST /v1/connections` | Signature `connect`, exact `Origin` |
 | `GET /__lem/tab/signaling` | The signaling socket: connection messages and heartbeat for connections made under this tab session only, and `tab.copy` (§9) | Exact `Origin`; then signature `socket` |
 | `POST /__lem/tab/shares/{share_id}/revoke` | The owner's **Stop sharing** for a share of this resource, as `POST /v1/shares/{share_id}/revoke`; anything else `not_found` | Owner's tab session, signature `revoke`, exact `Origin` |
 
@@ -868,7 +874,7 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 
 ## 18. Non-goals
 
-Public access or any visitor (ADR-0011, postponed); top-level app documents (frame-busting,
+Public access or any visitor (ADR-0011, withdrawn 2026-12-08; postponed when written); top-level app documents (frame-busting,
 OAuth to the app, COOP+COEP: still ADR-0003 §12's LATER "isolated top-level tab"); mirroring the
 app's path into the address bar (§20 D5); a web app manifest; Disconnect one person (not built
 anywhere); a native app or browser extension; a tab for a resource the user cannot open in the
@@ -925,7 +931,7 @@ Each has a one-line pointer, dated 2026-12-07, where it lives.
 | ADR-0003 §6.1 | Label hosts refuse every top-level document | `a` and `r` hosts unchanged; `t` hosts serve the tab shell on deployments with own tabs (§3.2, §6) |
 | ADR-0003 §9.4 | Sign-out clears every recorded app origin | Plus tabs clear on `signed_out` or an unknown end, open or at their next load (§8) |
 | ADR-0002 §10 | Lease tied to the session and the signaling socket that opened the connection | For a tab connection: the tab session, its parent and the tab socket (§5.2) |
-| ADR-0011 §6.2 | The bootstrap design for publications | Its page design reused for own tabs on label hosts; publishing unchanged and postponed |
+| ADR-0011 §6.2 | The bootstrap design for publications | Its page design reused for own tabs on label hosts; publishing unchanged and postponed (withdrawn 2026-12-08) |
 | ADR-0013 §7.1 | `Domain=lemhost.app` cookies "flood nothing that matters" | Still true with own tabs: no Lem credential on label hosts is a cookie (§4.3); a listing turns own tabs for apps off |
 | ADR-0013 Q4 | Apply for the listing now | Not while own tabs for apps are wanted (§20 D2) |
 

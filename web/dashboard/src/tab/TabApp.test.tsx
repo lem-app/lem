@@ -13,12 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { PresenceStore } from '@/lib/presence-store';
 import { PRESENCE_POLL_MS } from '@/lib/sharing';
+import { GUEST_APP_TEXT } from '@/runtime/connection';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { Interstitial, StopSharing, TabApp } from './TabApp';
 import type { Screen, TabShell } from './shell';
@@ -132,14 +133,24 @@ describe('Stop sharing (§7.3)', () => {
   });
 });
 
-function fakeConn() {
-  return {
-    snapshot: { status: 'connecting', path: null, transport: 'auto', reconnectsLeft: 3, detail: '' },
-    subscribe: () => () => {},
+/** A connection whose snapshot the test sets; subscribers are told. */
+function fakeConn(snap: { status?: string; detail?: string } = {}) {
+  const fns = new Set<() => void>();
+  const c = {
+    snapshot: { status: 'connecting', path: null, transport: 'auto', reconnectsLeft: 3, detail: '', ...snap },
+    subscribe: (fn: () => void) => {
+      fns.add(fn);
+      return () => fns.delete(fn);
+    },
+    set: (next: { status?: string; detail?: string }) => {
+      c.snapshot = { ...c.snapshot, ...next };
+      for (const fn of [...fns]) fn();
+    },
     start: vi.fn(async () => {}),
     reconnect: vi.fn(),
     focusFrame: vi.fn(),
   };
+  return c;
 }
 
 const LIVE = { s: 'live' } as const;
@@ -151,6 +162,7 @@ function liveShell(
   copy: ProgramCopy | null = null,
   presence: PresenceStore | null = null,
   shares: readonly TabShare[] = NO_SHARES,
+  conn: ReturnType<typeof fakeConn> = fakeConn(),
 ): TabShell {
   return {
     subscribe: () => () => {},
@@ -159,7 +171,7 @@ function liveShell(
     getShares: () => shares,
     stopSharing: vi.fn(async () => {}),
     me: m,
-    conn: fakeConn(),
+    conn,
     copy,
     presence,
     copyOff: vi.fn(),
@@ -200,6 +212,69 @@ async function panel(m: TabMeResponse, store: PresenceStore, shares: readonly Ta
   fireEvent.click(screen.getByTestId('tab-presence'));
   return shell;
 }
+
+describe('the connection\'s words (the field report of 2026-12-08: only "Couldn\'t connect" over a blank body)', () => {
+  const PER_PERSON = GUEST_APP_TEXT.perPerson;
+  const WS = 'https://app.lem.test/workspace';
+  const guest = () => me({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner_id: OWNER, user_id: BOB });
+
+  it('a refused tab says in its body what happened and what to do, with Reconnect', () => {
+    const conn = fakeConn({ status: 'failed', detail: PER_PERSON });
+    render(<TabApp shell={liveShell(guest(), null, null, NO_SHARES, conn)} workspace={WS} />);
+    const body = screen.getByTestId('tab-down');
+    expect(screen.getByTestId('tab-down-text').textContent).toBe(
+      'You already have this app open in two places. Close one of them, then reconnect.',
+    );
+    expect(body.textContent).toContain("Couldn't connect");
+    // In the frame's area, not the bar: the bar keeps its one line.
+    expect(screen.getByTestId('tab-frame').contains(body)).toBe(true);
+    expect(screen.getByTestId('tab-status').getAttribute('title')).toBe(`Couldn't connect. ${PER_PERSON}`);
+    const again = within(body).getByRole('button', { name: 'Reconnect' });
+    fireEvent.click(again);
+    expect(conn.reconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("a plain failure says the connection's reason, or that the resource is not connected", () => {
+    render(
+      <TabApp
+        shell={liveShell(
+          me(),
+          null,
+          null,
+          NO_SHARES,
+          fakeConn({ status: 'failed', detail: 'The machine refused the connection.' }),
+        )}
+        workspace={WS}
+      />,
+    );
+    expect(screen.getByTestId('tab-down-text').textContent).toBe('The machine refused the connection.');
+    cleanup();
+    render(
+      <TabApp
+        shell={liveShell(me(), null, null, NO_SHARES, fakeConn({ status: 'closed' }))}
+        workspace={WS}
+      />,
+    );
+    expect(screen.getByTestId('tab-down-text').textContent).toBe('grafana is not connected.');
+    expect(within(screen.getByTestId('tab-down')).getByRole('button', { name: 'Reconnect' })).toBeTruthy();
+  });
+
+  it('goes the moment the connection opens; while on its way only a line under the bar says what it is doing', () => {
+    const conn = fakeConn({ status: 'failed', detail: PER_PERSON });
+    render(<TabApp shell={liveShell(guest(), null, null, NO_SHARES, conn)} workspace={WS} />);
+    expect(screen.getByTestId('tab-down')).toBeTruthy();
+    act(() => conn.set({ status: 'connecting', detail: 'No direct path; trying the relay.' }));
+    expect(screen.queryByTestId('tab-down')).toBeNull();
+    expect(screen.getByTestId('tab-detail').textContent).toBe('No direct path; trying the relay.');
+    expect(screen.getByTestId('tab-bar').contains(screen.getByTestId('tab-detail'))).toBe(false);
+    act(() => conn.set({ status: 'open', detail: 'No direct path; relayed.' }));
+    expect(screen.queryByTestId('tab-down')).toBeNull();
+    expect(screen.queryByTestId('tab-detail')).toBeNull();
+    expect(screen.getByTestId('tab-status').getAttribute('title')).toBe(
+      'Connected. No direct path; relayed.',
+    );
+  });
+});
 
 describe('the presence panel (§7.3)', () => {
   it("[secure] puts Stop sharing on a line only where the owner's tab names that person's share", async () => {

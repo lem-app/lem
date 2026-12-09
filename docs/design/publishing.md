@@ -1,6 +1,13 @@
 # Publishing apps: the user's side
 
-Status: accepted with [ADR-0011](../adr/0011-publishing-apps.md) on 2026-12-04; nothing here is
+Status: **withdrawn 2026-12-08** with [ADR-0011](../adr/0011-publishing-apps.md), by the owner,
+before any of it was built; sharing between Lem users ([`sharing.md`](sharing.md), ADR-0010,
+ADR-0013) and own tabs (ADR-0014) cover the product's needs. Nothing in this file is planned: the
+Share dialog has no General access section, and no screen shows publications. It is kept as the
+record of the design and is not edited to match; `lemhosted.app`, which it names throughout, is
+registered, unused and reserved, with no decision yet on another use.
+
+Original status: accepted with ADR-0011 on 2026-12-04; nothing here is
 built. The ADR decides the architecture, the limits and the safety controls; this file draws what
 the publisher and the visitor see. Its companion for sharing between Lem users is
 [`sharing.md`](sharing.md); the two draw **one** Share dialog. Styling is the dashboard's own

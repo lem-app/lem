@@ -193,6 +193,10 @@ export interface ConnectionCreateRequest {
   /** Present exactly when connecting to a terminal or app another user
    * shares with this one (a guest connection, ADR-0010 §6.2, ADR-0013). */
   share_id?: string;
+  /** The cid of this page's attempt it gave up before it connected (the
+   * relay fallback, a reconnect): the CP stops counting it, if it is this
+   * page's own and never connected; otherwise it is ignored. */
+  replaces?: string;
 }
 
 /** POST /v1/tabs (ADR-0014 §4.2 step 5): mint a code for one resource's own
@@ -586,6 +590,8 @@ export interface TabMeResponse {
 export interface TabConnectionCreateRequest {
   fp_b: string;
   transport: Transport;
+  /** ConnectionCreateRequest's, signed after transport when present. */
+  replaces?: string;
   nonce: string;
   jkt: string;
   sig: string;

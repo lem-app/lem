@@ -1191,6 +1191,37 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.creates.length).toBe(2);
   });
 
+  it('14: the fallback names the attempt it gives up (replaces), so the CP stops counting it', async () => {
+    vi.useFakeTimers();
+    const s = await connected(base, { relay: true });
+    const first = lastOpen(s);
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
+    await flush();
+    expect(s.creates[0], 'the first request replaces nothing').not.toHaveProperty('replaces');
+    expect(s.creates[1]).toMatchObject({ transport: 'relay', replaces: first });
+    // The user's reconnect of the relay-only attempt, never established:
+    // that one is named in turn, and only once.
+    const second = lastOpen(s);
+    void s.conn.reconnect();
+    await flush();
+    expect(s.creates[2]).toMatchObject({ replaces: second });
+    s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
+    void s.conn.reconnect();
+    await flush();
+    expect(s.creates[3], 'an established attempt is never named').not.toHaveProperty('replaces');
+  });
+
+  it('14: an attempt its host already ended is not named', async () => {
+    vi.useFakeTimers();
+    const s = await connected(base, { relay: true });
+    s.signal(lastOpen(s), { type: 'connection.error', cid: lastOpen(s), code: 'rejected' });
+    await flush();
+    void s.conn.reconnect();
+    await flush();
+    expect(s.creates.length).toBe(2);
+    expect(s.creates[1]).not.toHaveProperty('replaces');
+  });
+
   it('an attempt its host reports established in time is kept', async () => {
     vi.useFakeTimers();
     const s = await connected(base, { relay: true });
