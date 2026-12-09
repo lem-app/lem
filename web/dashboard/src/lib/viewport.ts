@@ -289,11 +289,23 @@ export function useHeld(want: boolean, ms: number): boolean {
 }
 
 // A press in the dashboard's document: from its pointerdown until the task
-// after its release, so the release's click is dispatched first.
+// after its release, so the release's click is dispatched first. Bounded
+// (review of 43d6a444, V7-S3-2): a press the dashboard never sees end (its
+// pointerup over a frame, a capture lost, the page hidden, the window
+// blurred) ends anyway, and none lasts past PRESS_MAX_MS.
 let pressUnderWay = false;
+let pressCap: number | null = null;
 const pressWatchers = new Set<() => void>();
 
+/** The longest a press keeps the layout still (ms). */
+export const PRESS_MAX_MS = 3000;
+
 function setPressed(v: boolean): void {
+  if (pressCap !== null) {
+    window.clearTimeout(pressCap);
+    pressCap = null;
+  }
+  if (v) pressCap = window.setTimeout(() => setPressed(false), PRESS_MAX_MS);
   if (pressUnderWay === v) return;
   pressUnderWay = v;
   for (const fn of pressWatchers) fn();
@@ -301,29 +313,51 @@ function setPressed(v: boolean): void {
 
 const onPressDown = (): void => setPressed(true);
 const onPressUp = (): void => {
-  window.setTimeout(() => setPressed(false), 0);
+  window.setTimeout(() => {
+    if (pressUnderWay) setPressed(false);
+  }, 0);
 };
 // Released over a frame, the dashboard never sees the pointerup: its next
 // move with no button down ends the press.
 const onPressMove = (e: PointerEvent): void => {
   if (pressUnderWay && e.buttons === 0) onPressUp();
 };
+const onPressGone = (): void => {
+  if (pressUnderWay) setPressed(false);
+};
+// The window's own blur, not an element's (captured here too: the press
+// itself moves the focus, and that must not end it).
+const onPressBlur = (e: Event): void => {
+  if (!(e.target instanceof Node)) onPressGone();
+};
+const onPressHidden = (): void => {
+  if (document.visibilityState === 'hidden') onPressGone();
+};
+
+const PRESS_ENDS: [string, EventListener][] = [
+  ['pointerup', onPressUp],
+  ['pointercancel', onPressUp],
+  ['lostpointercapture', onPressUp],
+  ['pointermove', onPressMove as EventListener],
+  ['pagehide', onPressGone],
+  ['blur', onPressBlur],
+];
 
 function subscribePress(fn: () => void): () => void {
   if (pressWatchers.size === 0) {
     window.addEventListener('pointerdown', onPressDown, true);
-    window.addEventListener('pointerup', onPressUp, true);
-    window.addEventListener('pointercancel', onPressUp, true);
-    window.addEventListener('pointermove', onPressMove, true);
+    for (const [type, l] of PRESS_ENDS) window.addEventListener(type, l, true);
+    document.addEventListener('visibilitychange', onPressHidden);
   }
   pressWatchers.add(fn);
   return () => {
     pressWatchers.delete(fn);
     if (pressWatchers.size > 0) return;
     window.removeEventListener('pointerdown', onPressDown, true);
-    window.removeEventListener('pointerup', onPressUp, true);
-    window.removeEventListener('pointercancel', onPressUp, true);
-    window.removeEventListener('pointermove', onPressMove, true);
+    for (const [type, l] of PRESS_ENDS) window.removeEventListener(type, l, true);
+    document.removeEventListener('visibilitychange', onPressHidden);
+    if (pressCap !== null) window.clearTimeout(pressCap);
+    pressCap = null;
     pressUnderWay = false;
   };
 }

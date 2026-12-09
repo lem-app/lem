@@ -733,6 +733,25 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(w.strikes).toEqual([]);
   });
 
+  it('the take-back that gives the pressed pane the keys again makes no re-take of the Workspace after it: on Chromium one would undo that give, landing late (V7-S3-1)', () => {
+    const w = setup();
+    give(w.app);
+    markGiven(w.term, Date.now());
+    const blur = vi.spyOn(w.home, 'blur');
+    vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
+    expect(w.gives).toEqual(['term']);
+    // The give not landed yet: D's document names the Workspace (Chromium).
+    expect(document.activeElement).toBe(w.home);
+    vi.advanceTimersByTime(Math.max(...RETAKE_AT));
+    expect(blur, 'a re-take of the Workspace would undo the give').not.toHaveBeenCalled();
+    // A take-back with no give after it still re-takes.
+    vi.advanceTimersByTime(GIVE_MS);
+    give(w.term);
+    grab(w.app);
+    vi.advanceTimersByTime(Math.max(...RETAKE_AT));
+    expect(blur).toHaveBeenCalledTimes(RETAKE_AT.length);
+  });
+
   it('a give to the frame that has the keys (full screen, its own pane again) keeps its grant', () => {
     const w = setup();
     give(w.term);
