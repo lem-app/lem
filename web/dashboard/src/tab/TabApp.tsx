@@ -459,14 +459,19 @@ function Bar({
   const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
   return (
     <header
-      className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs"
+      className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-2 py-1 pt-[max(0.25rem,env(safe-area-inset-top))] text-xs sm:flex-nowrap sm:py-0 sm:pt-[env(safe-area-inset-top)]"
       data-testid="tab-bar"
     >
       <Marks me={me} machine />
       {/* Another person's words (their name), quoted and cut, in their own
           box outside Lem's right-hand group (S2-1). */}
       <PresenceNote source={source} resource={me.resource} />
-      <span className="ml-auto flex shrink-0 items-center gap-2" data-testid="tab-bar-right">
+      {/* On a phone the right-hand group wraps under the marks, and within
+          itself, so every control keeps its words (Program copy's label). */}
+      <span
+        className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 sm:shrink-0 sm:flex-nowrap"
+        data-testid="tab-bar-right"
+      >
         <PresenceIndicator me={me} shell={shell} />
         <span
           className="flex items-center gap-1"
@@ -623,7 +628,7 @@ function ProgramCopySwitch({
   if (isOff) return null;
   return (
     <label className="flex cursor-pointer items-center gap-1.5">
-      <span className="hidden sm:inline">Program copy</span>
+      <span>Program copy</span>
       <Switch
         checked={!paused}
         onCheckedChange={set}

@@ -492,6 +492,8 @@ describe('the bar (§7.1)', () => {
       // Its label only: no line or tooltip besides.
       expect(sw.getAttribute('title')).toBeNull();
       expect(sw.closest('label')?.textContent).toBe('Program copy');
+      // Its words at every width: nothing in the label is hidden below sm.
+      expect(sw.closest('label')?.querySelector('.hidden')).toBeNull();
       expect(sw.getAttribute('aria-checked')).toBe('true');
       fireEvent.click(sw);
       expect(shell.programCopy).toHaveBeenLastCalledWith(false);

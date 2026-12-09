@@ -499,6 +499,29 @@ test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives
   expect(copies().some((m) => m.allow === true), `${SECURE} the Program copy switch said allow`).toBe(false);
 });
 
+test("TS-10c: on a phone the bar wraps and the Program copy switch keeps its label, inside the screen", async ({ page, context }) => {
+  await signIn(page);
+  const p = await shellAt(context, RES.termA);
+  await live(p);
+  for (const width of [390, 320]) {
+    await p.setViewportSize({ width, height: 844 });
+    await p.waitForTimeout(200);
+    const label = p.getByTestId('tab-bar').getByText('Program copy', { exact: true });
+    await expect(label, `the switch's label at ${width} px`).toBeVisible();
+    const m = await p.evaluate(() => {
+      const bar = document.querySelector('[data-testid="tab-bar"]') as HTMLElement;
+      const w = document.documentElement.clientWidth;
+      const out = [...bar.querySelectorAll('[data-testid="tab-bar-right"] > *')]
+        .map((e) => e.getBoundingClientRect())
+        .filter((r) => r.width > 0 && (r.left < 0 || r.right > w + 0.5)).length;
+      return { out, sideways: document.documentElement.scrollWidth > w, bar: bar.getBoundingClientRect().height };
+    });
+    console.log(`the tab bar at ${width} px: ${m.bar} px tall`);
+    expect(m.out, `a bar control is off the screen at ${width} px`).toBe(0);
+    expect(m.sideways, `the tab page scrolls sideways at ${width} px`).toBe(false);
+  }
+});
+
 test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {
   const toFrame = await watchFrames(context);
   await guestOf(context);

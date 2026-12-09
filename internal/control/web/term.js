@@ -2328,6 +2328,13 @@ function main() {
         if (wait <= 0) go();
         else writeTimer = setTimeout(go, wait);
     };
+    // A held write is dropped when copy stops being allowed (paused,
+    // lowered): an Off then On inside PROGRAM_COPY.every releases nothing.
+    const dropWrite = () => {
+        if (writeTimer !== 0) clearTimeout(writeTimer);
+        writeTimer = 0;
+        writeNext = null;
+    };
     // OSC 52 from the program: written only with the machine allowed, this
     // frame focused and shown, and the user's own input here moments ago;
     // otherwise dropped without a word. A read ('?') is never answered:
@@ -3586,6 +3593,7 @@ function main() {
                 // The mode is decided above as before; the pause only
                 // narrows it (pausedCopy).
                 copyPaused = m.paused === true;
+                if (copyPaused || !d.allow) dropWrite();
                 if (viewMode) return;
                 const now = pausedCopy(d, copyPaused);
                 copyAllowed = now.allow;

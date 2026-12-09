@@ -406,6 +406,32 @@ test("OT-09e: under the tab shell, the Program copy switch off writes and asks n
   await f.locator('.xterm').click();
   await p.keyboard.type('copy\r');
   await expect.poll(() => writes(f), { timeout: 5000, message: "the tab's Program copy on again did not give back Allowed" }).toEqual(['copied by a program']);
+  // A write held by the rate limit (the second of two at once) is dropped
+  // by Off: Off then On inside its 250 ms releases nothing. The frame tells
+  // the shell page at its first write, which sends Off and On at once.
+  await p.evaluate((o) => {
+    window.addEventListener('message', (e) => {
+      if ((e.data as { lemTest?: string } | null)?.lemTest !== 'wrote') return;
+      window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o);
+      window.__rt.post({ v: 1, t: 'copy', allow: true }, o);
+    });
+  }, to);
+  await f.evaluate(() => {
+    const w = window as unknown as { __writes: string[] };
+    const clip = navigator.clipboard;
+    const write = clip.writeText.bind(clip);
+    clip.writeText = (t: string) => {
+      if (w.__writes.length === 1) window.parent.postMessage({ lemTest: 'wrote' }, '*');
+      return write(t);
+    };
+  });
+  // Past the last write's 250 ms: the first goes at once, the second waits.
+  await p.waitForTimeout(600);
+  await f.locator('.xterm').click();
+  await p.keyboard.type('copy2\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy2 done');
+  await p.waitForTimeout(1000);
+  expect(await writes(f), `${SECURE} a write held before Off went out after On`).toEqual(['copied by a program', 'first copy']);
   await p.close();
   // Off at open, and Ask first at open: the switch on (allow said, paused
   // gone) is no raise.

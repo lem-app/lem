@@ -1304,6 +1304,27 @@
       "note": "off is a boolean"
     },
     {
+      "id": "copy-paused-string",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":\"yes\"}",
+      "ok": false,
+      "note": "paused is a boolean"
+    },
+    {
+      "id": "copy-paused-number",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":1}",
+      "ok": false,
+      "note": "paused is a boolean"
+    },
+    {
+      "id": "copy-paused-null",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":null}",
+      "ok": false,
+      "note": "paused is a boolean, never null"
+    },
+    {
       "id": "copy-supported-allow",
       "name": "copy_supported",
       "json": "{\"v\":1,\"t\":\"copy_supported\",\"allow\":true}",

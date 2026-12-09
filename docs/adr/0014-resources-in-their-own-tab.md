@@ -672,7 +672,9 @@ the bar in full screen; read the shell's memory through a side channel where pro
     `paused`). On gives back the mode it paused, as lowered since, never more: the pause is not a
     mode, the frame keeps the mode underneath and still lowers it only as above, and Not now or
     Allow given in the page hold as they were. A downgrade to Off while paused takes the switch
-    away. The pause lives in the shell's page only (nothing stored, the CP not told): a reload of
+    away. A write held by the 250 ms rate limit is dropped when copy is paused or lowered, so an Off
+    then On inside that window releases nothing. The label shows at every width; on a phone the bar
+    wraps. The pause lives in the shell's page only (nothing stored, the CP not told): a reload of
     the tab, or a new tab session, starts it on.
   - **A downgrade reaches open tabs.** When `D` lowers a machine's mode (to Ask first or Off), it
     sends `POST /v1/tabs/copy {machine_id, copy}`; the CP lowers the mode of that session's live tab
