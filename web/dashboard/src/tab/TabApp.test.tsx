@@ -21,6 +21,8 @@ import { PresenceStore } from '@/lib/presence-store';
 import { PRESENCE_POLL_MS } from '@/lib/sharing';
 import { GUEST_APP_TEXT } from '@/runtime/connection';
 import { ProgramCopy } from '@/runtime/program-copy';
+import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
+import type { ResourceConnection } from '@/runtime/connection';
 import { Interstitial, StopSharing, TabApp } from './TabApp';
 import type { Screen, TabShell } from './shell';
 
@@ -134,7 +136,14 @@ describe('Stop sharing (§7.3)', () => {
 });
 
 /** A connection whose snapshot the test sets; subscribers are told. */
-function fakeConn(snap: { status?: string; detail?: string } = {}) {
+type FakeSnap = {
+  status?: string;
+  detail?: string;
+  path?: 'direct' | 'relay' | null;
+  transport?: 'auto' | 'relay';
+};
+
+function fakeConn(snap: FakeSnap = {}) {
   const fns = new Set<() => void>();
   const c = {
     snapshot: { status: 'connecting', path: null, transport: 'auto', reconnectsLeft: 3, detail: '', ...snap },
@@ -142,7 +151,7 @@ function fakeConn(snap: { status?: string; detail?: string } = {}) {
       fns.add(fn);
       return () => fns.delete(fn);
     },
-    set: (next: { status?: string; detail?: string }) => {
+    set: (next: FakeSnap) => {
       c.snapshot = { ...c.snapshot, ...next };
       for (const fn of [...fns]) fn();
     },
@@ -721,5 +730,101 @@ describe('a page the bfcache gives back (§8, S3-3)', () => {
     await act(async () => {});
     expect(document.activeElement, 'the focus went back where it was').toBe(had);
     expect(shell.conn?.start, '[secure] the connection was started again').toHaveBeenCalledTimes(1);
+  });
+
+  it('closes an open Connection dialog as the cover comes, so the cover is what shows; it does not come back', () => {
+    let current: Screen = { s: 'live' };
+    const fns = new Set<() => void>();
+    const shell = {
+      ...liveShell(me(), null, null, NO_SHARES, fakeConn({ status: 'open', path: 'direct' })),
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      getScreen: () => current,
+    } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    const show = (s: Screen) => {
+      current = s;
+      act(() => {
+        for (const fn of fns) fn();
+      });
+    };
+    fireEvent.click(screen.getByTestId('tab-status'));
+    expect(screen.getByRole('dialog', { name: 'Connection' })).toBeTruthy();
+    show({ s: 'live', checking: true });
+    expect(screen.queryByRole('dialog', { name: 'Connection' }), 'the dialog over the cover').toBe(null);
+    expect(screen.getByTestId('tab-checking')).toBeTruthy();
+    show({ s: 'live' });
+    expect(screen.queryByRole('dialog', { name: 'Connection' }), 'the dialog came back after the check').toBe(
+      null,
+    );
+  });
+});
+
+describe("the bar's connection state opens the Workspace's Connection dialog (ADR-0014 §7)", () => {
+  const WS = 'https://app.lem.test/workspace';
+  const open = (conn: ReturnType<typeof fakeConn>, m: TabMeResponse = me()) => {
+    render(<TabApp shell={liveShell(m, null, null, NO_SHARES, conn)} workspace={WS} />);
+    const status = screen.getByTestId('tab-status');
+    expect(status.tagName).toBe('BUTTON');
+    fireEvent.click(status);
+    return screen.getByRole('dialog', { name: 'Connection' });
+  };
+
+  it('says the state as the chip does, direct or relayed, and opens the dialog with it', () => {
+    const conn = fakeConn({ status: 'open', path: 'direct' });
+    render(<TabApp shell={liveShell(me(), null, null, NO_SHARES, conn)} workspace={WS} />);
+    const status = screen.getByTestId('tab-status');
+    expect(status.textContent).toBe('Connected · direct');
+    // Its words at every width: nothing in it is hidden below sm.
+    expect(status.querySelector('.hidden')).toBeNull();
+    act(() => conn.set({ path: 'relay' }));
+    expect(status.textContent).toBe('Connected · relayed');
+    fireEvent.click(status);
+    const dialog = screen.getByRole('dialog', { name: 'Connection' });
+    expect(within(dialog).getByText('grafana on nas')).toBeTruthy();
+    expect(within(dialog).getByTestId('connection-path').textContent).toBe('Relayed');
+    act(() => conn.set({ path: 'direct' }));
+    expect(within(dialog).getByTestId('connection-path').textContent).toBe('Direct');
+  });
+
+  it('Reconnect, and Relay only / Allow direct, reconnect this tab and close the dialog', () => {
+    const conn = fakeConn({ status: 'open', path: 'direct' });
+    let dialog = open(conn);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect (3)' }));
+    expect(conn.reconnect).toHaveBeenLastCalledWith();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByTestId('tab-status'));
+    dialog = screen.getByRole('dialog', { name: 'Connection' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Relay only' }));
+    expect(conn.reconnect).toHaveBeenLastCalledWith('relay');
+    act(() => conn.set({ path: 'relay', transport: 'relay' }));
+    fireEvent.click(screen.getByTestId('tab-status'));
+    dialog = screen.getByRole('dialog', { name: 'Connection' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Allow direct' }));
+    expect(conn.reconnect).toHaveBeenLastCalledWith('auto');
+  });
+
+  it("[secure] a guest's tab shows what the guest's Workspace dialog shows, and nothing of the owner's", () => {
+    const m = me({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner_id: OWNER, user_id: BOB });
+    const conn = fakeConn({ status: 'open', path: 'relay' });
+    const text = open(conn, m).textContent ?? '';
+    cleanup();
+    // The Workspace's: the same component, for the guest's tab of it.
+    render(
+      <ConnectionDetails
+        tab={{
+          conn: conn as unknown as ResourceConnection,
+          idle: null,
+          label: 'grafana',
+          machineAlias: 'nas',
+        }}
+        close={() => {}}
+      />,
+    );
+    expect(text).toBe(screen.getByRole('dialog', { name: 'Connection' }).textContent);
+    for (const secret of [m.machine_id, m.owner_id, m.share_id ?? '', m.resource, 'Account'])
+      expect(text, `the guest's dialog showed ${secret}`).not.toContain(secret);
   });
 });

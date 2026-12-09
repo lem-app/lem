@@ -1870,6 +1870,28 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.limiter.left(app.ref.id)).toBe(left - 1);
   });
 
+  it("Reload and the Connection dialog's Reconnect do not fight: one token each, one permit for the reload", async () => {
+    const s = await openApp();
+    const left = s.limiter.left(app.ref.id);
+    const reloaded = s.conn.reloadFrame();
+    await flush();
+    expect(s.reloads()).toBe(1);
+    // The dialog's Reconnect, while the frame is loading again: nothing to
+    // prepare yet, so nothing spent and nothing posted.
+    const posted = s.posted.length;
+    await s.conn.reconnect('relay');
+    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+    expect(s.posted.length).toBe(posted);
+    expect(s.conn.snapshot.status).toBe('connecting');
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await reloaded;
+    await flush();
+    // The reload's own connect, on the transport chosen meanwhile.
+    expect(s.creates.length).toBe(2);
+    expect(s.creates[1]?.transport).toBe('relay');
+    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+  });
+
   it('Reload over the cap (another tab took the last) does nothing, and leaves the live connection be', async () => {
     const s = await openApp();
     while (s.limiter.left(app.ref.id) > 0) s.limiter.take(app.ref.id);

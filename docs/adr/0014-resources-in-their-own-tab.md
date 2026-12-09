@@ -557,6 +557,17 @@ his phone) keep working with one armed click, and no URL reaches the app without
   the document title is "*grafana* · *nas*". This replaces the chrome `D` draws around a frame today
   (ADR-0003 §5).
 - Paused, ended and signed-out states say what the Workspace says (ADR-0013 §11).
+- *2026-12-09: the connection's state is a chip, as the Workspace pane's: its dot and its words
+  ("Connected · direct", "Connected · relayed", "Connected · relay only", "Connecting…"), at every
+  width (the bar wraps on a phone, §9). It is a button that opens the Workspace's **Connection**
+  dialog, the same component (`ConnectionDetails`): state, path, detail, reconnects left,
+  **Reconnect (n)** and **Relay only** / **Allow direct**. Everything in it reads the tab's own
+  `ResourceConnection` and acts through its `reconnect`, whose permit is the tab API's signed
+  `POST /__lem/tab/connections` with the transport chosen (§5.2): no route of `D`'s, and no new one.
+  A guest's dialog is the one a guest's Workspace shows: the resource's and machine's names, no
+  identifiers. The machine's own Direct-only setting stays on its machine page, not in either
+  dialog. It is modal (the native `<dialog>`): keys typed while it is open, Escape included, stay
+  out of the frame. A page the bfcache gives back closes it as its cover comes (§8).*
 
 ### 7.2 What a frame can do, and what it gains
 
