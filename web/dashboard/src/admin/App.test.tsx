@@ -105,7 +105,7 @@ describe('the access token', () => {
   it('[secure] keeps an accepted token in the tab only, sends it, and returns to the page asked for', async () => {
     const { sent } = setup();
     await paste(GOOD);
-    expect(await screen.findByText('There is no such admin page.')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();
     expect(location.pathname + location.search).toBe('/admin/no-such-page?x=1');
     expect(sessionStorage.getItem(TOKEN_KEY)).toBe(GOOD);
     // The check, then the shell's own read of the service: the trimmed token both times.
@@ -120,7 +120,7 @@ describe('the access token', () => {
     expect(await screen.findByText(EXPIRED_TOKEN)).toBeTruthy();
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
     await paste(GOOD);
-    expect(await screen.findByText('There is no such admin page.')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();
     expect(location.pathname).toBe('/admin/no-such-page');
   });
 

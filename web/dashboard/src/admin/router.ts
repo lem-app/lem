@@ -153,7 +153,7 @@ export function title(route: Route): string {
     relay: 'Relay',
     audit: 'Audit log',
     system: 'System',
-    'not-found': 'Not found',
+    'not-found': 'Page not found',
   };
   const head =
     route.name === 'user' || route.name === 'machine' ? `${page[route.name]} ${route.id}` : page[route.name];

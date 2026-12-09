@@ -213,7 +213,8 @@ export function UserPage({ id }: { id: string }) {
   if (isNotFound(res.error))
     return (
       <NotFoundCard
-        text={`No user ${id} on this control plane.`}
+        title="User not found"
+        what={{ kind: 'user', id }}
         back={`${BASE}/users`}
         backLabel="Back to users"
       />

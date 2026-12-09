@@ -64,9 +64,7 @@ function Page({ route }: { route: Route }) {
     case 'system':
       return <SystemPage />;
     case 'not-found':
-      return (
-        <NotFoundCard text="There is no such admin page." back={`${BASE}/`} backLabel="Go to the overview" />
-      );
+      return <NotFoundCard back={`${BASE}/`} backLabel="Back to the overview" />;
   }
 }
 

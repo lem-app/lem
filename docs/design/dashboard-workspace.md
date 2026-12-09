@@ -186,10 +186,15 @@ security behaviour unchanged. Changes:
   everything, with its state. Nothing to open: "Nothing running to open." Under it `Connect app`
   and `New terminal`.
 - **Pane head**: name and machine, the connection chip (state and path; a button, opens
-  `connection`), `+`, `Full screen`, `More` (a menu, `components/ui/menu.tsx`: `Rename…` opens
-  `rename`, `Details` opens `resource`). `Reconnect` and `Relay only` live
+  `connection`), another one beside (two windows for an app, a prompt for a terminal: never a `+`, which
+  is the tab strip's `Add to workspace` alone), `Open in its own tab` (where own tabs are on;
+  `Use here` while the pane's tab is in its own tab, ADR-0014 §13), `Full screen`, `More` (a
+  menu, `components/ui/menu.tsx`: `Rename…` opens `rename`, `Details` opens `resource`). Below
+  `sm` every button is an icon and stays; what gives way, in order: the machine's name (a screen
+  reader's only), Full screen's word, the chip's words (down to its dot), then the resource's
+  name. `Reconnect` and `Relay only` live
   in the `connection` dialog; the not-connected overlay keeps `Try again`.
-- **A pane's `+`** opens another tab like the one in the pane, next to it in the strip and in that
+- **A pane's another-one-beside button** opens another tab like the one in the pane, next to it in the strip and in that
   pane (which takes the focus). For an app (`Open <label> in another tab`): a second tab onto the
   same app, with its own frame and connection, like duplicating a browser tab. For a terminal
   (`New terminal on <alias>`): a new terminal on the same machine (a fresh shell, no dialog), not
@@ -197,10 +202,10 @@ security behaviour unchanged. Changes:
   machine's terminals, stopped ones included (`shell` makes `shell 2`; `shell 3` makes the lowest
   free of `shell`, `shell 2`, …; `lib/names.ts`), so it does not read as the tab it came from;
   if the engine refuses the name (`name_taken`), the list is read again and the next free name
-  tried once; if it still cannot be made, the terminal dialog opens preset to that machine. Like every create, the `+` is disabled
+  tried once; if it still cannot be made, the terminal dialog opens preset to that machine. Like every create, the button is disabled
   while the inventory says the tab's machine is offline (or before it has said), connected tab or
   not. Opening from the rail, a card, search or `add` still shows the
-  resource's tab when it has one: only a pane's `+` makes a second.
+  resource's tab when it has one: only a pane's another-one-beside button makes a second.
 - **Tab identity**: a tab is not its resource. Each tab has its own ID (`Tab.id`), frame and
   connection; panes, full screen, the `connection` dialog and the workspace document name tabs by that
   ID. What stays per resource: `data-testid` `tab-<resource id>` and `slot-<resource id>` (two tabs
@@ -273,7 +278,7 @@ a reload, another dashboard tab or another device opens the workspace as it was 
   without this one signing out) is never adopted; nothing more is read or written, the page's
   frames close, and it says "Someone signed in to Lem in another tab or window of this browser,
   so you were signed out here."
-- **At most 50 tabs**: an open past that (a list, search, the picker, a pane's `+`, a create) is
+- **At most 50 tabs**: an open past that (a list, search, the picker, a pane's another-one-beside button, a create) is
   refused; the workspace says "The workspace holds at most 50 tabs. Close one to open another."
   (`workspace-notice`, dismissable). No tab is dropped quietly.
 - **Narrow screens** (below md) show one pane, the focused one; showing a tab there moves the focus
@@ -342,7 +347,8 @@ status sentences; `Close <label>` on a tab; `alertdialog` names `Remove <alias>`
 
 Kept: the region is named `Workspace`. New: the tab strip's `+` is `Add to workspace` (was `New
 tab`), its dialog `Add to workspace` with a `searchbox` named `Find a terminal or app`; a pane's
-`+` is `Open <label> in another tab` (an app) or `New terminal on <alias>` (a terminal); `data-status`
+another-one-beside button is `Open <label> in another tab` (an app) or `New terminal on <alias>` (a
+terminal), and its own-tab button `Open in its own tab: <label>` or `Use here: <label>`; `data-status`
 also takes `idle` and `offline` (a tab from the document not connected yet); the status bar's
 `workspace-unsaved` ("Not saved") shows while the workspace cannot be read or written; tabs and slots carry `data-tab`
 (the tab's own ID; with two tabs of one resource, `data-testid` is not unique and `data-tab` tells
