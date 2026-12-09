@@ -3,7 +3,7 @@
 #
 # End-to-end harness, every lane of scripts/e2e.sh, the long ones in shards
 # (lane:i/n, each on a topology of its own): Chromium (machines enrolled
-# through the real dashboard, the Playwright suite; its last shard also
+# through the real dashboard, the Playwright suite; its first shard also
 # removes a machine and enrols it again), the protocol suite (e2e/probe),
 # the relay allowance, the samesite lane (the frames' site, storage,
 # sign-out and protocol checks against a same-site control plane, where

@@ -11,7 +11,7 @@ E2E_LANES="chromium probe" scripts/e2e.sh               # some lanes
 E2E_LANES="chromium:2/4 probe:1/3" scripts/e2e.sh       # shards (lane:i/n), each its own topology:
                                                         # Playwright's shard of the browser suite and a
                                                         # share of the probe's tests (every test in one
-                                                        # shard); the last Chromium shard does the revoke
+                                                        # shard); the first Chromium shard does the revoke
 E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # one topology: some phases, one browser
 PW_ARGS="-g O-12" E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # PW_ARGS: browsers phase only
 E2E_PHASES="probe" scripts/e2e.sh -test.run 'TestTerminals'         # extra arguments go to the probe

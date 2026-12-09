@@ -1002,6 +1002,12 @@ func TestTURNCredentials(t *testing.T) {
 	if !limited {
 		t.Fatal("SECURE: 40 connection requests in a minute were never rate limited")
 	}
+	// Leave alice's connect budget clear: every request counted above is
+	// out of the window (a minute, sliding) before the next test connects
+	// as her. Without it a test that follows within the minute gets 429
+	// rate_limited (TestBehindNAT did, in a shard of the suite, where fewer
+	// tests come between).
+	time.Sleep(61 * time.Second)
 }
 
 // Sign-out revokes the session: its signaling socket closes with 4001, its
