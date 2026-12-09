@@ -320,7 +320,7 @@ export function PaneHead({
         </span>
       </div>
       {sharing && <SharedLine tab={tab} shown={shown} />}
-      <SafariLine machineId={tab.machineId} resource={tab.ref} label={label} moved={moved} />
+      <SafariLine machineId={tab.machineId} resource={tab.ref} moved={moved} />
     </>
   );
 }

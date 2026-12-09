@@ -80,6 +80,10 @@ export class ProgramCopy {
   private readonly askFor: number | null;
   /** Each expiring question's own mark, so an old timer ends only its own. */
   private readonly askTokens = new Map<CopyAsker, object>();
+  /** Machines whose copies a tab's Program copy switch has paused, in this
+   * page only (ADR-0014 §9). The mode underneath is untouched, so turning
+   * the switch on again gives back exactly that mode, as lowered since. */
+  private readonly pausedHere = new Set<string>();
 
   constructor(store: Storage | null, userId: string, opts: { askFor?: number } = {}) {
     this.store = store;
@@ -149,6 +153,11 @@ export class ProgramCopy {
    * Off (told no: an engine that ignores the SYN's copy:false can still
    * send copies), or Not now was chosen in this page (told no again). */
   ask(c: CopyAsker): void {
+    if (this.pausedHere.has(c.machineId)) {
+      // Paused: no question; the frame is told so again.
+      this.decided(c.machineId);
+      return;
+    }
     if (!this.known(c.machineId)) this.mark(c.machineId, 'ask');
     if (this.mode(c.machineId) !== 'ask' || this.dismissed.has(c.machineId)) {
       this.decided(c.machineId);
@@ -204,6 +213,25 @@ export class ProgramCopy {
    * nothing. */
   lower(machineId: string, to: 'ask' | 'off'): void {
     if (RANK[to] < RANK[this.mode(machineId)]) this.set(machineId, to);
+  }
+
+  /** Whether a tab's Program copy switch has paused the machine's copies
+   * in this page. */
+  paused(machineId: string): boolean {
+    return this.pausedHere.has(machineId);
+  }
+
+  /** A tab's Program copy switch (ADR-0014 §9): on pauses the machine's
+   * program copies in this page (no write, no question; frames are told
+   * paused), off gives back the mode underneath. It never changes the
+   * mode, so it can restore only what the page holds: Off stays Off. */
+  pause(machineId: string, on: boolean): void {
+    if (on === this.pausedHere.has(machineId)) return;
+    if (on) {
+      this.pausedHere.add(machineId);
+      this.drop(machineId);
+    } else this.pausedHere.delete(machineId);
+    this.decided(machineId);
   }
 
   /** A pane's connection ended: it asks no more. */

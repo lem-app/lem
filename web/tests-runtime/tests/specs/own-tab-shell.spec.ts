@@ -463,15 +463,63 @@ test('TS-10: program copy pushed to a terminal tab only ever goes down', async (
   await signIn(page);
   const p = await shellAt(context, RES.termA);
   await live(p);
-  await expect(p.getByTestId('tab-copy-off')).toBeVisible();
+  await expect(p.getByTestId('tab-program-copy')).toBeVisible();
   await rt('copy', { copy: 'off' });
   await expect.poll(() => toFrame.filter((m) => m.data.t === 'copy').map((m) => m.data)).toEqual([{ v: 1, t: 'copy', allow: false, off: true }]);
-  await expect(p.getByTestId('tab-copy-off')).toHaveCount(0);
+  await expect(p.getByTestId('tab-program-copy')).toHaveCount(0);
   // A push that would raise it (the CP never sends one) changes nothing.
   await rt('copy', { copy: 'ask', raise: true });
   await p.waitForTimeout(1000);
   expect(toFrame.filter((m) => m.data.t === 'copy').length, `${SECURE} a push raised program copy`).toBe(1);
-  await expect(p.getByTestId('tab-copy-off')).toHaveCount(0);
+  await expect(p.getByTestId('tab-program-copy')).toHaveCount(0);
+});
+
+test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives it back", async ({ page, context }) => {
+  const toFrame = await watchFrames(context);
+  await signIn(page);
+  const p = await shellAt(context, RES.termA);
+  await live(p);
+  const sw = p.getByRole('switch', { name: 'Program copy' });
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  const copies = () => toFrame.filter((m) => m.data.t === 'copy').map((m) => m.data);
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await expect.poll(copies).toEqual([{ v: 1, t: 'copy', allow: false, paused: true }]);
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(copies).toEqual([
+    { v: 1, t: 'copy', allow: false, paused: true },
+    { v: 1, t: 'copy', allow: false },
+  ]);
+  // Off pushed while paused: the switch goes, and nothing says allow.
+  await sw.click();
+  await rt('copy', { copy: 'off' });
+  await expect(p.getByTestId('tab-program-copy')).toHaveCount(0);
+  await expect.poll(() => copies().at(-1)).toEqual({ v: 1, t: 'copy', allow: false, off: true, paused: true });
+  expect(copies().some((m) => m.allow === true), `${SECURE} the Program copy switch said allow`).toBe(false);
+});
+
+test("TS-10c: on a phone the bar wraps and the Program copy switch keeps its label, inside the screen", async ({ page, context }) => {
+  await signIn(page);
+  const p = await shellAt(context, RES.termA);
+  await live(p);
+  for (const width of [390, 320]) {
+    await p.setViewportSize({ width, height: 844 });
+    await p.waitForTimeout(200);
+    const label = p.getByTestId('tab-bar').getByText('Program copy', { exact: true });
+    await expect(label, `the switch's label at ${width} px`).toBeVisible();
+    const m = await p.evaluate(() => {
+      const bar = document.querySelector('[data-testid="tab-bar"]') as HTMLElement;
+      const w = document.documentElement.clientWidth;
+      const out = [...bar.querySelectorAll('[data-testid="tab-bar-right"] > *')]
+        .map((e) => e.getBoundingClientRect())
+        .filter((r) => r.width > 0 && (r.left < 0 || r.right > w + 0.5)).length;
+      return { out, sideways: document.documentElement.scrollWidth > w, bar: bar.getBoundingClientRect().height };
+    });
+    console.log(`the tab bar at ${width} px: ${m.bar} px tall`);
+    expect(m.out, `a bar control is off the screen at ${width} px`).toBe(0);
+    expect(m.sideways, `the tab page scrolls sideways at ${width} px`).toBe(false);
+  }
 });
 
 test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {
@@ -485,7 +533,7 @@ test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ 
   await expect(p.getByTestId('tab-resource')).toHaveText('shell');
   await expect(p.getByTestId('tab-machine')).toHaveText('alpha · Can type');
   await expect(p.getByTestId('tab-account')).toHaveText('Bob');
-  await expect(p.getByTestId('tab-copy-off'), `${SECURE} a guest's tab offers program copy`).toHaveCount(0);
+  await expect(p.getByTestId('tab-program-copy'), `${SECURE} a guest's tab offers program copy`).toHaveCount(0);
   await expect.poll(() => toFrame.find((m) => m.data.t === 'init')?.data !== undefined).toBe(true);
   expect(toFrame.find((m) => m.data.t === 'init')?.data, `${SECURE} a guest's terminal was not told program copy is off`).toEqual(expect.objectContaining({ copy_off: true }));
   expect(toFrame.find((m) => m.data.t === 'init')?.data.copy, `${SECURE} a guest's terminal was told it may copy`).toBeUndefined();

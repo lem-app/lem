@@ -195,3 +195,47 @@ describe('A pane open in its own tab', () => {
     expect(localStorage.getItem(elsewhereKey('u_1', a))).toBeNull();
   });
 });
+
+/** What another page of this browser writing key does here. */
+const fromAnotherPage = (key: string, newValue: string | null, storageArea: Storage = localStorage) =>
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea }));
+
+describe('Another Workspace page of the same user', () => {
+  it("puts the tab in its own tab: this page's pane lets go too, keeping its place", async () => {
+    const { ws, a, b } = await two();
+    // The other page's own write; this page only hears it.
+    localStorage.setItem(elsewhereKey('u_1', a), '1');
+    fromAnotherPage(elsewhereKey('u_1', a), '1');
+    expect(closed).toEqual(['trm_a']);
+    expect(ws.snapshot.tabs.find((x) => x.id === a)).toMatchObject({ elsewhere: true, conn: null });
+    expect(ws.snapshot.panes).toEqual([a, b]);
+    await flush();
+    expect(made).toEqual([]);
+  });
+
+  it('uses it there (Use here): this page stays a placeholder and connects nothing', async () => {
+    const { ws, a } = await two();
+    ws.elsewhere(a);
+    localStorage.removeItem(elsewhereKey('u_1', a));
+    fromAnotherPage(elsewhereKey('u_1', a), null);
+    await flush();
+    expect(made).toEqual([]);
+    expect(ws.snapshot.tabs.find((x) => x.id === a)).toMatchObject({ elsewhere: true, conn: null });
+  });
+
+  it("is heard only from this browser's localStorage, for this user, until the sign-out", async () => {
+    const { ws, a } = await two();
+    fromAnotherPage(elsewhereKey('u_1', a), '1', sessionStorage);
+    fromAnotherPage(elsewhereKey('u_2', a), '1');
+    fromAnotherPage(`lem.workspace.elsewhere.v1.u_10.${a}`, '1');
+    fromAnotherPage(elsewhereKey('u_1', a), '0');
+    expect(closed).toEqual([]);
+    ws.closeAll();
+    closed.length = 0;
+    const other = await two();
+    other.ws.closeAll();
+    closed.length = 0;
+    fromAnotherPage(elsewhereKey('u_1', other.a), '1');
+    expect(closed).toEqual([]);
+  });
+});

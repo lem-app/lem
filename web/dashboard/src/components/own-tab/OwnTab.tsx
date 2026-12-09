@@ -127,24 +127,26 @@ export function OwnTabButton({
   );
 }
 
+/** Safari's line, in its words (ADR-0014 §13). */
+export const SAFARI_LINE = 'Safari signs you out of apps in the Workspace.';
+
 /**
  * Safari's line over an app's pane (ADR-0014 §13), once per app: WebKit
  * keeps a cross-site frame's storage for one session only, so the app's
  * sign-in goes at every restart; at top level it stays. Display only.
+ * The sentence keeps its own width and the buttons wrap under it where the
+ * pane is too narrow for one row (a phone), never squeezing it.
  */
 export function SafariLine({
   machineId,
   resource,
-  label,
   browser,
   moved,
 }: {
   machineId: string;
   resource: ResourceRef;
-  /** The app's name, as the tab has it. */
-  label: string;
   browser?: string;
-  /** Lets the pane go once the tab is opened, as the menu item does. */
+  /** Lets the pane go once the tab is opened, as the head's button does. */
   moved?: () => void;
 }) {
   const { session } = useLem();
@@ -158,25 +160,23 @@ export function SafariLine({
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/70 px-3 py-1 text-xs"
       data-testid="own-tab-safari"
     >
-      <p className="min-w-0 flex-1">
-        Safari forgets sign-ins inside the Workspace. Open <span className="font-medium">{label}</span> in its
-        own tab to stay signed in.
-      </p>
-      <span className="flex shrink-0 gap-1">
+      <p className="min-w-0 grow">{SAFARI_LINE}</p>
+      <span className="flex shrink-0 items-center gap-1">
         <Button size="xs" variant="outline" disabled={open === null} onClick={() => open?.()}>
           <ArrowSquareOutIcon aria-hidden="true" />
           {OWN_TAB}
         </Button>
         <Button
-          size="xs"
+          size="icon-sm"
           variant="ghost"
+          className="size-7"
+          aria-label="Dismiss"
           onClick={() => {
             dismissHint(pageStorage(), session.user.id, resource.id);
             setDismissed(true);
           }}
         >
           <XIcon aria-hidden="true" />
-          Dismiss
         </Button>
       </span>
     </div>

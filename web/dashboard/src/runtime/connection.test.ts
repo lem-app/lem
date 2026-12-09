@@ -795,6 +795,44 @@ describe('ResourceConnection', () => {
     copy.close();
   });
 
+  it("a tab's Program copy switch: the frame is told paused over the mode, and the mode alone once on again", async () => {
+    const copy = new ProgramCopy(null, 'u_1');
+    copy.set(base.machine_id, 'allow');
+    // Paused before init went: init says the mode, the pause follows it.
+    copy.pause(base.machine_id, true);
+    const s = setup(base, { copy });
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    const after = s.posted.slice(s.posted.findIndex((m) => m.t === 'init'));
+    expect(after[0]).toMatchObject({ t: 'init', copy: true });
+    expect(after[0]).not.toHaveProperty('copy_off');
+    expect(after[1]).toEqual({ v: 1, t: 'copy', allow: true, paused: true });
+    // A frame asking while paused gets no question.
+    s.frame({ v: 1, t: 'copy_ask' });
+    expect(copy.asking(s.conn)).toBe(false);
+    copy.pause(base.machine_id, false);
+    expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({ v: 1, t: 'copy', allow: true });
+    copy.pause(base.machine_id, true);
+    copy.lower(base.machine_id, 'off');
+    expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({
+      v: 1,
+      t: 'copy',
+      allow: false,
+      off: true,
+      paused: true,
+    });
+    copy.pause(base.machine_id, false);
+    expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({
+      v: 1,
+      t: 'copy',
+      allow: false,
+      off: true,
+    });
+    s.conn.close();
+    copy.close();
+  });
+
   it("[secure] program copy Off: init says copy_off; the frame's copy_supported only shows the setting", async () => {
     localStorage.clear();
     const copy = new ProgramCopy(localStorage, 'u_1');
