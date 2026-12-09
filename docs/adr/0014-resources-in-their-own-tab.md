@@ -758,8 +758,11 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
   - *2026-12-09, replacing "closes the pane":* the pane **keeps its place** and lets go of its
     connection, as a picture-in-picture or popped-out window does. Its frame and connection are torn
     down (no second connection, relay allocation, terminal size or guest place), and its body shows
-    "Open in its own tab" and **Use here**. In the tab strip, its entry shows an "open elsewhere"
-    mark in place of the connection's dot. Its order, layout and stored entry stay. This browser
+    "In its own tab" and **Use here**. In the tab strip, its entry shows an "open elsewhere"
+    mark in place of the connection's dot, named "In its own tab"; the status line says the
+    same. The state is worded apart from the action that caused it, so it does not read as a
+    control, and the pane head has no connection chip, there being no connection to show. Its
+    order, layout and stored entry stay. This browser
     keeps the state per user and Workspace tab ID (`lem.workspace.elsewhere.v1.<user>.<tab id>` in
     `D`'s `localStorage`, removed at sign-out and when the tab is closed or leaves the stored
     workspace), so a reload connects no second copy. **Use here** connects the pane again; the pane

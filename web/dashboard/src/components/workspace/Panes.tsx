@@ -224,23 +224,23 @@ export function PaneHead({
             <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
           </span>
         </span>
-        <button
-          type="button"
-          aria-label={`Connection: ${label}`}
-          title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
-          className={cn(
-            'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            chipTone[t],
-          )}
-          onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
-        >
-          {s.status === 'elsewhere' ? (
-            <ArrowSquareOutIcon className="size-3.5 shrink-0" aria-hidden="true" />
-          ) : (
+        {/* In its own tab: the card and the status line say so; no chip, as
+            there is no connection to show. */}
+        {s.status !== 'elsewhere' && (
+          <button
+            type="button"
+            aria-label={`Connection: ${label}`}
+            title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
+            className={cn(
+              'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              chipTone[t],
+            )}
+            onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
+          >
             <Dot tone={t} pulse={connecting(s)} />
-          )}
-          <span className="truncate">{statusLabel(s)}</span>
-        </button>
+            <span className="truncate">{statusLabel(s)}</span>
+          </button>
+        )}
         <span className="ml-auto flex shrink-0 gap-1">
           {!guest && (
             <Button

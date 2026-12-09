@@ -230,8 +230,10 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     expect(items.map((e) => e.textContent)).toEqual(['Use here', 'Rename…', 'Details']);
     fireEvent.click(items[0] as HTMLElement);
     expect(useHere).toHaveBeenCalledWith('tab_1');
-    // Its connection chip: the state, its mark in place of the dot.
-    expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Open in its own tab');
+    // No connection chip: there is no connection, and the state is not
+    // worded as the action that caused it.
+    expect(screen.queryByRole('button', { name: 'Connection: shell' })).toBeNull();
+    expect(screen.queryByText('Open in its own tab')).toBeNull();
   });
 
   it('the pane stays when the tab was not opened: a blocked window, a refused open, or one never finished', async () => {
@@ -270,7 +272,7 @@ describe('A pane open in its own tab', () => {
       lem: { cfg: CFG as never, session: SESSION(true), workspace: { ...fakeWorkspace(), useHere } as never },
     });
     const state = screen.getByTestId('pane-elsewhere');
-    expect(state.textContent).toBe('Open in its own tabUse here');
+    expect(state.textContent).toBe('In its own tabUse here');
     expect(screen.queryByText(/Connecting/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Use here' }));
     expect(useHere).toHaveBeenCalledWith('tab_1');

@@ -531,9 +531,10 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
     // Its mark in place of the dot, named: the tab's button says it.
     await expect(tab(owner, r).getByTestId('tab-elsewhere')).toBeVisible();
-    await expect(tab(owner, r).getByRole('button').first()).toHaveAccessibleName(new RegExp(`^${r.label} machine-c Open in its own tab$`));
+    await expect(tab(owner, r).getByRole('button').first()).toHaveAccessibleName(new RegExp(`^${r.label} machine-c In its own tab$`));
+    await expect(workspace(owner).getByRole('button', { name: `Connection: ${r.label}` }), 'a connection chip on a pane with no connection').toHaveCount(0);
     const placeholder = workspace(owner).getByTestId('pane-elsewhere');
-    await expect(placeholder).toHaveText('Open in its own tabUse here');
+    await expect(placeholder).toHaveText('In its own tabUse here');
     expect(await framed(owner, r), "the pane kept its frame").toBe(false);
     await expect
       .poll(async () => (await workspaceDoc(owner)).state.tabs.some((t) => t.ref === r.id), { timeout: 15_000 })

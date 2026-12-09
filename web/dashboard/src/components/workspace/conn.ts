@@ -63,7 +63,7 @@ function idleSnapshot(why: Idle): TabSnapshot {
 }
 
 /** The state of a tab open in its own tab, in words. */
-export const ELSEWHERE_TEXT = 'Open in its own tab';
+export const ELSEWHERE_TEXT = 'In its own tab';
 
 const ELSEWHERE: TabSnapshot = {
   status: 'elsewhere',
@@ -94,7 +94,7 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   stale: 'reload needed',
   idle: 'not connected yet',
   offline: 'machine offline',
-  elsewhere: 'open in its own tab',
+  elsewhere: 'in its own tab',
 };
 
 export function tone(s: TabSnapshot): Tone {
