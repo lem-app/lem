@@ -559,6 +559,12 @@ export class Workspace {
     this.keysTo = null;
   }
 
+  /** The user has since put the keys in a field of the dashboard's: the
+   * shown tab no longer gets them once drawn (focus guard's userField). */
+  dropKeys(): void {
+    this.keysTo = null;
+  }
+
   /** Shows a tab in the focused pane: the user's act on this device (a tab
    * picked, opened or opened again), so its frame is to get the keys. */
   show(tabId: string): void {

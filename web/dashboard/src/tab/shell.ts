@@ -255,6 +255,9 @@ export class TabShell {
   private starting = true;
   private kind: Kind | null = null;
   private interstitial: ((path: string | undefined) => void) | null = null;
+  /** Arms the terminal frame again if the page names it and no cover is up
+   * (ADR-0015 §6.6); null: no frame. */
+  private rearm: (() => void) | null = null;
 
   constructor(private readonly d: ShellDeps) {
     this.now = d.now ?? Date.now;
@@ -476,11 +479,15 @@ export class TabShell {
     // keys into it, so its window taking them is the user's (back from
     // another window, the cover of a restore gone): armed again while the
     // page names the frame and no cover is up.
-    host.onKeys = (has) => {
+    const rearm = () => {
       const s = this.screen;
       const live = (s.s === 'live' || s.s === 'interstitial') && s.checking !== true;
-      if (has && live && document.activeElement === host.el) host.rearm();
+      if (live && document.activeElement === host.el) host.rearm();
     };
+    host.onKeys = (has) => {
+      if (has) rearm();
+    };
+    this.rearm = rearm;
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,
@@ -518,7 +525,13 @@ export class TabShell {
     this.set({ ...before, checking: true });
     try {
       const out = await this.session.refresh();
-      if (out.state === 'live' && this.screen.s === before.s) this.set(before);
+      if (out.state === 'live' && this.screen.s === before.s) {
+        this.set(before);
+        // The frame's word while the cover was up was refused, and it does
+        // not ask again: armed now, if the page still names it (review of
+        // f30f65a9, R3-S3-1).
+        this.rearm?.();
+      }
     } catch (e) {
       this.fail(e);
     }
@@ -528,6 +541,7 @@ export class TabShell {
     if (this.recoverTimer !== null) clearTimeout(this.recoverTimer);
     this.recoverTimer = null;
     this.interstitial = null;
+    this.rearm = null;
     this.conn?.close('signout');
     this.conn = null;
     this.socket?.close();

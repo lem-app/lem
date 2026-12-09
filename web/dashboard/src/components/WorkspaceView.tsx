@@ -56,6 +56,7 @@ import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
 import { useToast } from '@/lib/toasts';
 import { FocusGuard, type GuardFrame } from '@/runtime/focus-guard';
+import { dropWaitingGive } from '@/runtime/frame-host';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
 import {
   CHROME_AWAY_AFTER,
@@ -338,7 +339,14 @@ export function WorkspaceView({
   // closes its tab. Hidden frames are watched too, on every page.
   const toast = useToast();
   const guard = useMemo(
-    () => new FocusGuard(document, { onStrike: () => {}, home: () => null, give: () => {}, rearm: () => {} }),
+    () =>
+      new FocusGuard(document, {
+        onStrike: () => {},
+        home: () => null,
+        give: () => {},
+        rearm: () => {},
+        userField: () => {},
+      }),
     [],
   );
   useEffect(() => guard.start(), [guard]);
@@ -352,6 +360,12 @@ export function WorkspaceView({
       rearm: (id) => {
         const t = slots.find((x) => x.id === id);
         if (t?.idle === null) t.host.rearm();
+      },
+      // The user in a field of the Workspace's page (search, a rename): a
+      // tab shown before, its frame not yet drawn or up, gets no keys later.
+      userField: () => {
+        workspace.dropKeys();
+        dropWaitingGive();
       },
       onStrike: (s) => {
         const tab = view.tabs.find((t) => t.id === s.frame);

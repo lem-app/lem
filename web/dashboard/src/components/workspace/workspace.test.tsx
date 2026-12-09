@@ -108,6 +108,7 @@ const term = (id: string, label: string, state: TerminalItem['state'] = 'running
 const SHELL = term('trm_1', 'shell');
 const BUILD = term('trm_2', 'build');
 const OLD = term('trm_3', 'old', 'exited');
+const NEXT = term('trm_4', 'next');
 const WEB: AppItem = {
   ref: { kind: 'app', id: 'app_1' },
   label: 'web',
@@ -1069,11 +1070,18 @@ describe('Typing on a phone', () => {
 });
 
 describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
+  /** Frames' inits held back while set (a frame up seconds after its open). */
+  let held: (() => void)[] | null = null;
   // The frame's answer to D's focus (term.js, app-frame.js onFocus): it
   // takes the keys itself, in a task of its own.
   beforeEach(() => {
+    held = null;
     const post = FrameHost.prototype.post;
     vi.spyOn(FrameHost.prototype, 'post').mockImplementation(function (this: FrameHost, msg) {
+      if (msg.t === 'init' && held !== null) {
+        held.push(() => post.call(this, msg));
+        return;
+      }
       post.call(this, msg);
       if (msg.t === 'focus') setTimeout(() => this.el.focus(), 0);
     });
@@ -1103,7 +1111,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     renderSignedIn(<WorkspaceView visible />, {
       api: {
         machines: async () => ({ machines: [ALPHA] }),
-        resources: async (id: string) => list(id, [SHELL, BUILD, WEB]),
+        resources: async (id: string) => list(id, [SHELL, BUILD, WEB, NEXT]),
       },
       lem: { workspace: ws },
       toasts,
@@ -1272,6 +1280,40 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     fireEvent.click(screen.getByRole('button', { name: 'Type in web on alpha' }));
     expect(gave, '[secure] Type in left an open’s give waiting').toHaveBeenCalled();
+  });
+
+  it('[secure] a new tab’s frame up late does not pull the keys out of a field of the dashboard’s the user went to meanwhile (review of f30f65a9, R3-S2-2)', async () => {
+    const { ws } = await typing();
+    const dropped = vi.spyOn(ws, 'dropKeys');
+    held = [];
+    const next = await open(ws, NEXT);
+    await wait(POLL_MS * 3);
+    // The user opens search, or a rename, and types while the frame comes up.
+    const field = document.createElement('input');
+    document.body.append(field);
+    act(() => field.focus());
+    expect(dropped, '[secure] the open’s give still waits for the tab to be drawn').toHaveBeenCalled();
+    const up = held;
+    held = null;
+    for (const go of up) act(go);
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, '[secure] the frame up late took the keys from the field').toBe(field);
+    expect(el(next)).not.toBe(document.activeElement);
+  });
+
+  it('a menu handing the keys back to its button meanwhile: the new tab’s frame, up late, still gets them', async () => {
+    const { ws } = await typing();
+    held = [];
+    const next = await open(ws, NEXT);
+    await wait(POLL_MS * 3);
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    act(() => trigger.focus());
+    const up = held;
+    held = null;
+    for (const go of up) act(go);
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(next));
   });
 
   it('[secure] a pane’s Type in gives its frame the keys', async () => {

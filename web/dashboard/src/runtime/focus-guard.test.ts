@@ -48,6 +48,8 @@ interface World {
   strikes: Strike[];
   /** The frames D armed again (hooks.rearm). */
   rearms: string[];
+  /** How many times the user was seen going to a field of D's (hooks.userField). */
+  fields: () => number;
   frames: GuardFrame[];
   stop: () => void;
 }
@@ -84,9 +86,16 @@ function setup(lateLanding = false): World {
   onScreen(field);
   const strikes: Strike[] = [];
   const rearms: string[] = [];
+  let fields = 0;
   const guard = new FocusGuard(
     document,
-    { onStrike: (s) => strikes.push(s), home: () => home, give: () => {}, rearm: (id) => rearms.push(id) },
+    {
+      onStrike: (s) => strikes.push(s),
+      home: () => home,
+      give: () => {},
+      rearm: (id) => rearms.push(id),
+      userField: () => fields++,
+    },
     () => Date.now(),
     lateLanding,
   );
@@ -98,7 +107,21 @@ function setup(lateLanding = false): World {
     { id: 'hidden', el: hiddenApp, kind: 'app', shown: false },
   ];
   guard.setFrames(frames);
-  world = { guard, term, app, hiddenApp, other, button, field, home, strikes, rearms, frames, stop };
+  world = {
+    guard,
+    term,
+    app,
+    hiddenApp,
+    other,
+    button,
+    field,
+    home,
+    strikes,
+    rearms,
+    fields: () => fields,
+    frames,
+    stop,
+  };
   return world;
 }
 
@@ -534,6 +557,89 @@ describe("a terminal's keys message (ADR-0015 §6.6)", () => {
       '[secure] the move was read only at the poll',
     ).toEqual(['app']);
     expect(document.activeElement).toBe(w.home);
+  });
+});
+
+describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)', () => {
+  it('[secure] the user presses the app’s cover, and the app pushes the keys straight back into the terminal before D reads: the terminal is not armed again, and is struck', () => {
+    const w = setup();
+    give(w.term);
+    // D's give to the app (its cover pressed); the app's push lands the keys
+    // back in the terminal before D's first read: D finds them where they were.
+    markGiven(w.app, Date.now());
+    w.guard.keys('term', true);
+    expect(
+      w.rearms,
+      '[secure] the terminal left was armed again: the typing meant for the app goes to its shell',
+    ).toEqual([]);
+    expect(w.guard.granted, '[secure] the terminal left is still the one uncovered').toBeNull();
+    // Not struck while the give is under way (Chromium lands it late)...
+    expect(w.strikes).toEqual([]);
+    // ...then, still in the terminal by no act of D's: struck, and named.
+    vi.advanceTimersByTime(GIVE_MS);
+    expect(w.strikes.map((s) => s.frame)).toEqual(['term']);
+    expect(document.activeElement).toBe(w.home);
+    w.guard.keys('term', true);
+    expect(w.rearms).toEqual([]);
+  });
+
+  it('the keys reaching the frame given them, late: granted there, and the frame left is neither struck nor armed', () => {
+    const w = setup();
+    give(w.term);
+    markGiven(w.app, Date.now());
+    // The terminal's window lost them (its keys message), D reads before they land.
+    w.guard.keys('term', false);
+    expect(w.strikes).toEqual([]);
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.strikes, 'a give under way was struck').toEqual([]);
+    w.app.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    expect(w.guard.granted).toBe('app');
+    vi.advanceTimersByTime(GIVE_MS);
+    expect(w.strikes).toEqual([]);
+    expect(w.rearms).toEqual([]);
+  });
+
+  it('a give to the frame that has the keys (full screen, its own pane again) keeps its grant', () => {
+    const w = setup();
+    give(w.term);
+    markGiven(w.term, Date.now());
+    w.guard.keys('term', true);
+    expect(w.guard.granted).toBe('term');
+    expect(w.rearms).toEqual(['term']);
+  });
+});
+
+describe('the user going to a field of D’s (review of f30f65a9, R3-S2-2)', () => {
+  it('[secure] the keys moved into a field, or a key typed in one, is told (a held give is dropped); a menu handing the keys back to its button is not', () => {
+    const w = setup();
+    // A menu's item chosen: the menu hands the keys back to its trigger.
+    w.button.focus();
+    expect(w.fields(), 'a button is no field: the give a menu asked for was dropped').toBe(0);
+    w.field.focus();
+    expect(w.fields(), '[secure] a field the user went to left a held give in place').toBe(1);
+    // Typing in a field that had the keys from before.
+    key('keydown', { key: 'a' });
+    expect(w.fields(), '[secure] typing in a field left a held give in place').toBe(2);
+    const edit = document.createElement('div');
+    edit.tabIndex = 0;
+    Object.defineProperty(edit, 'isContentEditable', { value: true });
+    document.body.append(edit);
+    edit.focus();
+    expect(w.fields(), '[secure] an editable element the user went to left a held give in place').toBe(3);
+    // A key on a button tells nothing.
+    w.button.focus();
+    key('keydown', { key: 'Enter' });
+    expect(w.fields()).toBe(3);
+  });
+
+  it('D taking the keys back to the field the user was in, after a strike, is not the user going there', () => {
+    const w = setup();
+    w.field.focus();
+    const before = w.fields();
+    grab(w.app);
+    expect(document.activeElement).toBe(w.field);
+    expect(w.fields()).toBe(before);
   });
 });
 

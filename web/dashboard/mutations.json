@@ -817,7 +817,7 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "      if (f.shown) return;\n",
+        "find": "      if (f.shown && !this.givenElsewhere(f.el)) return;\n",
         "replace": "      return;\n"
       }
     ]
@@ -1074,8 +1074,8 @@
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
       {
-        "find": "if (has && live && document.activeElement === host.el) host.rearm();",
-        "replace": "if (has && live) host.rearm();"
+        "find": "if (live && document.activeElement === host.el) host.rearm();",
+        "replace": "if (live) host.rearm();"
       }
     ]
   },
@@ -1241,6 +1241,61 @@
       {
         "find": "      if (t.replace !== true) return same.id;\n",
         "replace": "      return same.id;\n"
+      }
+    ]
+  },
+  "focus-give-supersedes": {
+    "control": "Review of f30f65a9, R3-S2-1: a give to another frame ends the grant of the frame that had the keys: removed, an app given the keys pushes them straight back into the terminal, which is armed again and gets the typing meant for the app",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "if (f.shown && !this.givenElsewhere(f.el)) return;",
+        "replace": "if (f.shown) return;"
+      }
+    ]
+  },
+  "focus-field-focusin": {
+    "control": "Review of f30f65a9, R3-S2-2: the user going to a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the keys out of the field",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      if (!this.reclaiming && e.target instanceof HTMLElement && typable(e.target)) this.hooks.userField();\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-field-key": {
+    "control": "Review of f30f65a9, R3-S2-2: typing in a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the rest of the line out of the field",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "    if (e.type === 'keydown' && e.target instanceof HTMLElement && typable(e.target)) this.hooks.userField();\n",
+        "replace": ""
+      }
+    ]
+  },
+  "focus-field-wait": {
+    "control": "Review of f30f65a9, R3-S2-2: the Workspace drops the give waiting for a frame's init when the user goes to a field: removed, the new terminal, up late, takes the keys from the field, armed",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "        workspace.dropKeys();\n        dropWaitingGive();\n",
+        "replace": "        workspace.dropKeys();\n"
+      }
+    ]
+  },
+  "focus-field-shown": {
+    "control": "Review of f30f65a9, R3-S2-2: the Workspace drops the give a shown tab waits to make once drawn when the user goes to a field: removed, its frame drawn late takes the keys from the field",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "        workspace.dropKeys();\n        dropWaitingGive();\n",
+        "replace": "        dropWaitingGive();\n"
       }
     ]
   }

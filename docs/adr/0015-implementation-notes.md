@@ -100,6 +100,12 @@ only at the init (2.5 to 5 s after the click), WebKit opened it without them; as
 gave it the keys.
 A frame up more than 10 s after the give opens without the keys; a press gives them. Not measured: a
 frame up 5 to 10 s after the click on Chromium (its own `focus()` needs a recent press, above).
+A give still held, for the frame's init or for the tab's frame to be drawn, is dropped once the
+user moves the keys into a field of `D`'s (an `input`, a `textarea`, an editable element) or types
+a key in one (`FocusGuard`'s `userField`; review of f30f65a9, R3-S2-2). Otherwise a terminal up
+seconds after its open took the keys out of search or a rename field, armed (§1.8), and the rest of
+the line and its Enter ran in the new shell. A button is no field: a menu handing the keys back to
+its trigger as the tab opens drops nothing, so the give the user asked for still lands.
 
 **The press.** The cover cancels its `pointerdown`, which leaves the press no mouse events: a tap's
 come after its `pointerup`, when the cover is gone, and its `mousedown` put the keys back on the
@@ -244,6 +250,9 @@ and is the way in; once given, the frame is in the tree again (`workspace.test.t
 - **The terminal's gate** (§1.8) keeps what is typed out of a terminal's shell; it cannot keep the
   keys there. A push into a terminal still takes them from where the user was typing (the guard
   takes them back, the note names the pane), and the keys typed in between go nowhere.
+- **Focus reports.** A push moves xterm's own focus, so a program that turned on focus events
+  (mode 1004: vim, tmux) gets xterm's fixed `ESC [ I` and `ESC [ O` from a push and its take-back.
+  The bytes are always the same and carry nothing of the pusher's (review of f30f65a9, R3-S3-4).
 - **A sibling's pushes can close another app.** A frame that pushes the keys into an app three times
   in 10 minutes gets that app closed; the note names the app, not the pusher, which `D` cannot see.
 - **Paced grabs past the strike window are never closed.** An app that grabs once every 10 minutes
@@ -316,17 +325,18 @@ open nothing in `D` (spec "keys typed right after a strike"), all three engines.
 
 Every control has a test that fails without it.
 
-**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (55 in all)
-are all killed by vitest. This round's: `focus-cover-a11y`, `focus-land-once`, `focus-land-chromium`,
-`focus-keys-granted`, `focus-keys-read`, `focus-term-told`, `focus-tab-rearm-named`,
-`focus-tab-rearm-cover`. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
+**Dashboard (`web/dashboard/mutations.json`).** The `focus-*` entries and `frame-tabindex` (60 in all)
+are all killed by vitest. Added in the third round: `focus-cover-a11y`, `focus-land-once`,
+`focus-land-chromium`, `focus-keys-granted`, `focus-keys-read`, `focus-term-told`,
+`focus-tab-rearm-named`, `focus-tab-rearm-cover`; in the fourth: `focus-give-supersedes`,
+`focus-field-focusin`, `focus-field-key`, `focus-field-wait`, `focus-field-shown`. The gate itself (`KeyGate`, `gridFocuser`) is unit-tested in
 `term.test.mjs` and guarded by the runtime entries below.
 
 **Runtime (`web/tests-runtime/fakecp/mutations.json`).** An entry is kept only where a runtime spec
 fails on a `[secure]` assertion without the control. These are kept and killed:
 
 - `focus-grant`, `focus-give-message`;
-- `focus-term-gate`, `focus-term-gate-blur` (§1.8);
+- `focus-term-gate`, `focus-term-gate-blur`, `focus-term-session` (§1.8);
 - `focus-term-connect` (WebKit);
 - `focus-retake`, `focus-strikes`, `focus-strike-window`;
 - `focus-terminal`, `focus-swallow`, `focus-type-in`, `focus-close`.
@@ -380,11 +390,18 @@ now refuses them itself (`term.js`, `KeyGate`):
   (`{"v":1,"t":"keys","has":true}`, terminal→`D`; schema and generated files). `D` reads at once
   and arms it again (`focus` alone, `FrameHost.rearm()`: no new give) only if it is the frame `D`
   gave the keys to (`FocusGuard.keys()`: granted after that read, so shown and named by `D`'s
-  document). A push finds it not granted: it stays unarmed, and is struck. On a blur it sends
+  document). A push finds it not granted: it stays unarmed, and is struck. A give of `D`'s to another
+  frame ends the grant at once, before the keys leave (review of f30f65a9, R3-S2-1): the user presses
+  app H's cover while typing in terminal T, and H pushes the keys straight back into T before `D`'s
+  first read. That read finds T no longer granted, so T is not armed again and the typing meant for
+  H does not reach T's shell. T is not struck while the give to H is under way (Chromium lands the
+  keys in H late), and is struck once it is over if T still has them. On a blur it sends
   `has: false`, and `D` reads at once rather than at its next poll. `keys` is not in ADR §6.7's
   table; it follows its rule (terminal frames only: `FrameHost` drops it from apps).
 - **Own tabs.** The tab shell holds no other frame that could push the keys, so it arms its terminal
-  again whenever its page names the frame and no restore's cover is up (`tab/shell.ts`). A press
+  again whenever its page names the frame and no restore's cover is up (`tab/shell.ts`). A word
+  refused under the cover of a back-forward cache restore is not sent again, so the shell arms the
+  frame itself once the check is good, if the page names it (review of f30f65a9, R3-S3-1). A press
   arms it as in the Workspace. An own tab works as before: a click in the terminal; back from
   another window, the keys work again.
 - **The note.** A push into a terminal is struck and named (`The keyboard was moved to your
@@ -393,4 +410,7 @@ now refuses them itself (`term.js`, `KeyGate`):
 
 Measured after, the same spec: 0 of 20 reached the shell on every engine, hidden and shown terminal.
 Its `[secure]` assertions fail with `focus-term-gate` (the gate off) and `focus-term-gate-blur` (no
-disarm on a blur).
+disarm on a blur). The reconnect's disarm has a spec of its own ("armed no more": the frame's blur
+suppressed, the keys on a dashboard button, a reconnect; a key event then shows "Click here to
+type"), which `focus-term-session` (no disarm at the reconnect) fails, and a node test of
+`KeyGate.session()`.

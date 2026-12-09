@@ -22,7 +22,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
-import { FrameHost, GIVE_WAIT_MS } from './frame-host';
+import { dropWaitingGive, FrameHost, GIVE_WAIT_MS } from './frame-host';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
 const CID = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -199,6 +199,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
         home: () => null,
         give: () => {},
         rearm: () => {},
+        userField: () => {},
       });
       const stop = guard.start();
       guard.setFrames([{ id: 't', el: f.host.el, kind: 'terminal', shown: true }]);
@@ -242,6 +243,20 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     } finally {
       now.mockRestore();
     }
+  });
+
+  it('[secure] a waiting give is dropped once the user goes to a field of the dashboard’s (review of f30f65a9, R3-S2-2)', () => {
+    const a = frame();
+    const aw = a.host.el.contentWindow;
+    if (aw === null) throw new Error('no frame window');
+    const apost = vi.spyOn(aw, 'postMessage');
+    a.host.focus();
+    dropWaitingGive();
+    a.host.post(INIT);
+    expect(
+      apost.mock.calls.map((c) => (c[0] as { t: string }).t),
+      '[secure] the frame up late took the keys from the field',
+    ).toEqual(['init']);
   });
 
   it('[secure] a waiting give ends at any later give: the frame up late does not take the keys from the pane the user chose since', () => {

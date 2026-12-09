@@ -47,6 +47,12 @@ export const GIVE_WAIT_MS = 10_000;
  * give, to whatever frame, ends it. */
 let waiting: { host: FrameHost; at: number } | null = null;
 
+/** The waiting give, if any, is dropped: the user has since put the keys in
+ * a field of the dashboard's (focus guard's userField). */
+export function dropWaitingGive(): void {
+  waiting = null;
+}
+
 const F_TO_D = new Set([
   'ready',
   'fp',

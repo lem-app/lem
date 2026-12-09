@@ -140,6 +140,12 @@ export interface GuardHooks {
   /** The tab's frame armed again by D's `focus` message alone
    * (FrameHost.rearm): it has the keys by D's give still (keys). */
   rearm(id: string): void;
+  /** The user put the keys in a field of D's, or typed in one: a give D
+   * still holds for later (a tab's frame not yet drawn, or not yet up) is
+   * dropped, so it cannot pull the rest of the line out of the field into
+   * that frame (review of f30f65a9, R3-S2-2). Not a menu handing the keys
+   * back to its button: a button is no field. */
+  userField(): void;
 }
 
 /** Where the keys were at the last read. */
@@ -167,6 +173,9 @@ export class FocusGuard {
   private readonly hiddenAt = new Map<HTMLIFrameElement, number>();
   /** D's own focus call under way: its focusin is not where the user was. */
   private reclaiming = false;
+  /** The frame whose grant a give to another frame ended, while that give
+   * is under way: the keys may not have left it yet (judge). */
+  private leaving: HTMLIFrameElement | null = null;
   private stopped = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private timerMs = 0;
@@ -248,6 +257,8 @@ export class FocusGuard {
     // A frame's element: the next read judges it. D's own focus() while it
     // takes the keys back: read once that is done (reclaim).
     const onFocusIn = (e: Event) => {
+      // Into a field, by the user (not D taking the keys back to it).
+      if (!this.reclaiming && e.target instanceof HTMLElement && typable(e.target)) this.hooks.userField();
       if (e.target instanceof HTMLIFrameElement || this.reclaiming) this.schedule();
       else this.check();
     };
@@ -290,6 +301,8 @@ export class FocusGuard {
    * from then (its repeats, or a modifier held for it) until released: the
    * first key pressed afresh after both is the user's. */
   private readonly onKey = (e: KeyboardEvent): void => {
+    // Typing in a field that had the keys before any give was held.
+    if (e.type === 'keydown' && e.target instanceof HTMLElement && typable(e.target)) this.hooks.userField();
     const s = this.swallow;
     if (s === null) return;
     const t = this.now();
@@ -338,13 +351,27 @@ export class FocusGuard {
 
   private judge(f: GuardFrame): void {
     if (this.grantedId === f.id) {
-      if (f.shown) return;
+      if (f.shown && !this.givenElsewhere(f.el)) return;
+      if (f.shown) {
+        // D gave another frame the keys since (the user pressed its cover):
+        // this frame's grant ended with that act, whether or not the keys
+        // have left it yet. A frame given them that pushes them straight
+        // back finds this one not granted, so not armed again by its keys
+        // message (keys) and struck (review of f30f65a9, R3-S2-1). Not
+        // struck while that give is under way: Chromium lands the keys in
+        // the frame given them late (RETAKE_AT).
+        this.setGranted(null);
+        this.leaving = f.el;
+        return;
+      }
       // The pane it was given in stopped being shown by no act here (the
       // user went to another page, another device's layout): the keys come
       // back to D, and nothing is struck.
       this.reclaim(f.el, null);
       return;
     }
+    if (this.leaving === f.el && this.givenElsewhere(f.el)) return;
+    this.leaving = null;
     if (f.shown && this.wasGiven(f.el)) {
       this.answered = { el: f.el, at: given?.at ?? this.now() };
       given = null;
@@ -489,6 +516,11 @@ export class FocusGuard {
 
   private wasGiven(el: HTMLIFrameElement): boolean {
     return given !== null && given.el === el && this.now() - given.at < GIVE_MS;
+  }
+
+  /** A give of D's to another frame, not yet used, within GIVE_MS. */
+  private givenElsewhere(el: HTMLIFrameElement): boolean {
+    return given !== null && given.el !== el && this.now() - given.at < GIVE_MS;
   }
 
   /** Reads every POLL_MS while the document is shown and its window

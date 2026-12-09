@@ -1963,5 +1963,16 @@
         "replace": ""
       }
     ]
+  },
+  "focus-term-session": {
+    "control": "ADR-0015 §6.6: a terminal's reconnect keeps it armed only while its frame has the keys: removed, a terminal whose blur went unseen stays armed through a reconnect",
+    "spec": "armed no more",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "                term.reset();\n                gate.session();\n",
+        "replace": "                term.reset();\n"
+      }
+    ]
   }
 }

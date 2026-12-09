@@ -119,12 +119,16 @@ async function pointTo(page: Page, r: Res): Promise<void> {
 async function setup(page: Page): Promise<World> {
   await page.setViewportSize({ width: 1600, height: 900 });
   await signIn(page);
-  await open(page, RES.termB);
-  await open(page, RES.termA);
+  // Each open starts its connection; all four are waited for together
+  // below (one at a time, a setup took about 7 s on WebKit; together, 5).
+  await open(page, RES.termB, { expectOpen: false });
+  await open(page, RES.termA, { expectOpen: false });
   await setLayout(page, 'split');
   await workspace(page).getByRole('button', { name: 'Right pane: choose to open tabs here' }).click();
-  await open(page, RES.a2);
-  await open(page, RES.a1);
+  await open(page, RES.a2, { expectOpen: false });
+  await open(page, RES.a1, { expectOpen: false });
+  for (const r of [RES.termB, RES.termA, RES.a2, RES.a1])
+    await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   const term = await resourceFrame(page, RES.termA);
   await expect(term.locator('.lem-test-rows')).toContainText('$');
   const a1 = await contentFrame(page, RES.a1);
@@ -241,6 +245,20 @@ test.describe('the keyboard stays where the user put it', () => {
     expect(hidden.termB, `${SECURE} the typing reached the hidden terminal's shell`).toBe('');
     expect(shown.termA, `${SECURE} the typing reached the shown terminal's shell`).toBe('');
     await expect(notes(page).filter({ hasText: 'moved to your terminal' }).first()).toBeVisible();
+  });
+
+  test('[secure] the user presses an app’s cover and the app pushes the keys straight back into the terminal: none of the typing reaches its shell', async ({ page }) => {
+    const w = await setup(page);
+    // Review of f30f65a9, R3-S2-1: the give to the app ends the terminal's
+    // grant at once, so the terminal, pushed into before the dashboard reads,
+    // is not armed again. A race of a few ms: this spec does not lose it
+    // every time without the fix (the guard's vitest does).
+    const iA = await frameIndex(page, RES.termA);
+    await w.a1.evaluate((n) => addEventListener('focus', () => (top?.frames[n] as Window).focus()), iA);
+    await page.getByTestId(`cover-${RES.a1.id}`).click();
+    const keys = await type(w, 'abcdefghijklmnopqrst');
+    report('press-then-push', keys);
+    expect(keys.termA, `${SECURE} the typing meant for the app reached the terminal's shell`).toBe('');
   });
 
   test('[secure] an app that pushes the keys into a hidden app: none typed arrive there', async ({ page }) => {
@@ -631,5 +649,40 @@ test.describe('a terminal that reconnects', () => {
     expect(took, `${SECURE} the terminal took the keys at its reconnect`).toBe(0);
     expect(await holder(page), `${SECURE} the keys left the dashboard's button`).toBe(`Connection: ${RES.termA.label}`);
     await expect(notes(page), `${SECURE} a note no one caused`).toHaveCount(0);
+  });
+
+  test('[secure] a reconnect after the keys left, with the frame’s blur unseen: it is armed no more', async ({ page }) => {
+    // The frame's own blur goes unseen (as from a browser that sends none),
+    // so its gate stays armed after the keys leave it: a listener of the
+    // test's, registered before term.js's (an init script), stops the
+    // window's blur once __noBlur is set.
+    await page.context().addInitScript(() => {
+      addEventListener(
+        'blur',
+        (e) => {
+          if ((window as unknown as { __noBlur?: boolean }).__noBlur === true) e.stopImmediatePropagation();
+        },
+        true,
+      );
+    });
+    const f = await shell(page);
+    await f.evaluate(() => {
+      (window as unknown as { __noBlur: boolean }).__noBlur = true;
+    });
+    const button = workspace(page).getByRole('button', { name: `Connection: ${RES.termA.label}`, exact: true });
+    await button.focus();
+    await expect.poll(() => holder(page)).toBe(`Connection: ${RES.termA.label}`);
+    // A key event in the frame: refused by the gate, it says how to type
+    // (its note, cleared first: a hidden note keeps its text).
+    const said = () =>
+      f.evaluate(() => {
+        const note = document.querySelector('.lem-note');
+        if (note !== null) note.textContent = '';
+        dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }));
+        return note?.textContent ?? '';
+      });
+    expect(await said(), 'the frame’s blur was seen: nothing to test').not.toBe('Click here to type');
+    await reconnected(page);
+    expect(await said(), `${SECURE} a reconnect without the keys left the terminal armed`).toBe('Click here to type');
   });
 });
