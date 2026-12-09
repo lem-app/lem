@@ -359,7 +359,10 @@ run_lanes() {
     fi
     case "$l" in
       # A machine's removal runs once, in the last shard.
-      chromium) phases="enroll browsers $([ -z "$shard" ] || [ "${shard%/*}" = "${shard#*/}" ] && echo 'revoke ')egress" ;;
+      chromium)
+        phases="enroll browsers egress"
+        if [ -z "$shard" ] || [ "${shard%/*}" = "${shard#*/}" ]; then phases="enroll browsers revoke egress"; fi
+        ;;
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
       samesite) phases="enroll browsers probe egress" ;;
