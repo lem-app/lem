@@ -240,7 +240,7 @@ const ownTab = () => globalHooks.has('own-tab');
 // clients.claim() (on activation, and on the start page's `claim`) made
 // LATE_CLAIM_MS late; `sw-missing` serves no worker at all, so registering
 // it fails. Each edit must match, or the fake stops: drift fails the suite.
-const LATE_CLAIM_MS = 20000;
+const LATE_CLAIM_MS = 12000;
 function workerAsHooked(body) {
     if (!globalHooks.has('sw-late-claim')) return body;
     const edits = [

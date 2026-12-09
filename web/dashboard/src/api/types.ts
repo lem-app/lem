@@ -745,7 +745,9 @@ export type FrameOut =
     }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
-  | { v: 1; t: 'copy'; allow: boolean; off?: boolean }
+  /** paused: a tab's Program copy switch is off (ADR-0014 §9); allow and
+   * off are the mode underneath. */
+  | { v: 1; t: 'copy'; allow: boolean; off?: boolean; paused?: boolean }
   | { v: 1; t: 'clear' };
 
 // ---- operation documents ----

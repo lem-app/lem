@@ -551,6 +551,8 @@ his phone) keep working with one armed click, and no URL reaches the app without
 - *2026-12-08: ADR-0015 §9 changes this link to **Workspaces**, opening the Workspace. A tab opened
   from a pane moved that pane out (§13), so the Workspace it opens no longer holds it; the
   resource opens there again from its machine page, or from **Shared with you** for a guest.*
+  *2026-12-09: the pane now stays in place, unconnected, with **Use here** (§13); the Workspace this
+  link opens shows it so.*
 - Names come from the CP (`/__lem/tab/me`) and are set as text, never markup, never from a frame;
   the document title is "*grafana* · *nas*". This replaces the chrome `D` draws around a frame today
   (ADR-0003 §5).
@@ -665,8 +667,17 @@ the bar in full screen; read the shell's memory through a side channel where pro
     query or fragment can set it. **Off**: no question. **Ask first**: the question is asked in the
     bar under ADR-0003 §7's rules (the 800 ms arming, presses that began on the button, focus and
     the 3 s input window); **Allow** and **Not now** hold for that tab's page only, and nothing is
-    stored on a label host. **Allowed**: as in the Workspace. The bar also offers **Off for this
-    tab**.
+    stored on a label host. **Allowed**: as in the Workspace.
+  - **The bar's Program copy switch** (the machine page's name for the setting), shown while the
+    tab's mode is Ask first or Allowed, never in a guest's tab or under Off. Off pauses program copy
+    in that tab's page: the frame writes nothing and asks nothing (the shell's `copy` message says
+    `paused`). On gives back the mode it paused, as lowered since, never more: the pause is not a
+    mode, the frame keeps the mode underneath and still lowers it only as above, and Not now or
+    Allow given in the page hold as they were. A downgrade to Off while paused takes the switch
+    away. A write held by the 250 ms rate limit is dropped when copy is paused or lowered, so an Off
+    then On inside that window releases nothing. The label shows at every width; on a phone the bar
+    wraps. The pause lives in the shell's page only (nothing stored, the CP not told): a reload of
+    the tab, or a new tab session, starts it on.
   - **A downgrade reaches open tabs.** When `D` lowers a machine's mode (to Ask first or Off), it
     sends `POST /v1/tabs/copy {machine_id, copy}`; the CP lowers the mode of that session's live tab
     sessions for that machine (never raises it) and pushes `tab.copy {copy}` on their sockets; the
@@ -752,18 +763,43 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
   in that Workspace page, the open is a move. The intent says so (`move`). When the control plane
   mints the tab's code for it, the open page (`/tab/<label>`, the dashboard's origin) writes
   `lem.tab.moved.v1.<w>`. The Workspace page that opened the window hears that as a storage event
-  of its `localStorage` and closes the pane, or the resource's panes from Details. It listens for
-  15 s; a later mark moves nothing and is pruned. The pane goes **when the code is minted**: before
-  the shell exchanges it and before the tab connects. If the tab fails after that, it shows its
-  failure, with **Open again** where the failure allows it and **Workspaces**. The way back to a
-  pane is one click: the machine page (the owner) or **Shared with you** (a guest). A terminal's
-  session and output are intact; an app frame's unsaved state went with the pane, as with its X.
-  A blocked window, an intent storage refused, a stale intent (the confirm page), a refused mint, or
-  an open from Details with no pane writes no mark, and nothing closes. Nothing crosses to the t
-  host.
-- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari forgets sign-ins
-  inside the Workspace. Open *grafana* in its own tab to stay signed in." **Open in its own tab** ·
-  **Dismiss**. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
+  of its `localStorage`. It listens for 15 s; a later mark moves nothing and is pruned.
+  - *2026-12-09, replacing "closes the pane":* the pane **keeps its place** and lets go of its
+    connection, as a picture-in-picture or popped-out window does. Its frame and connection are torn
+    down (no second connection, relay allocation, terminal size or guest place), and its body shows
+    "In its own tab" and **Use here**. In the tab strip, its entry shows an "open elsewhere"
+    mark in place of the connection's dot, named "In its own tab"; the status line says the
+    same. The state is worded apart from the action that caused it, so it does not read as a
+    control, and the pane head has no connection chip, there being no connection to show. Its
+    order, layout and stored entry stay. This browser
+    keeps the state per user and Workspace tab ID (`lem.workspace.elsewhere.v1.<user>.<tab id>` in
+    `D`'s `localStorage`, removed at sign-out and when the tab is closed or leaves the stored
+    workspace), so a reload connects no second copy. **Use here** connects the pane again; the pane
+    menu has **Use here** in place of "Open in its own tab", and its X closes it. From Details,
+    every pane of the resource that is still connected lets go. Opening the resource again from the
+    rail or its machine page shows its placeholder pane, as for any tab already open; it does not
+    connect it.
+  - Other Workspace pages of the same user in this browser follow: each hears the state's
+    `localStorage` key set (a storage event, with the same `storageArea` check as the mark's, and
+    for this user's keys only) and lets go of its pane of that tab. **Use here** is the page's own:
+    the key goes, and the other pages keep their placeholders until their own **Use here** or a
+    reload. No page's pane connects because of another page, so this path never makes two connected
+    panes.
+  - The own tab is left as it is when the pane is used again: `D` has no route that ends one tab
+    session (`replaced` is the 65th row's eviction, not a target), so a terminal has two viewers
+    until the tab is closed, and an app two frames with their own storage. Nor does `D` learn that
+    the tab closed (no channel crosses to the t host, and presence is read only for shared
+    resources and does not tell a tab from a pane), so the pane stays as it is until **Use here** or
+    its X.
+  The pane lets go **when the code is minted**: before the shell exchanges it and before the tab
+  connects. If the tab fails after that, it shows its failure, with **Open again** where the
+  failure allows it and **Workspaces**. A terminal's session and output are intact; an app frame's
+  unsaved state went with its frame. A blocked window, an intent storage refused, a stale intent
+  (the confirm page), a refused mint, or an open from Details with no connected pane writes no
+  mark, and the pane stays connected. Nothing crosses to the t host.
+- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari signs you out of
+  apps in the Workspace." **Open in its own tab** · an X named **Dismiss**; on a narrow pane the
+  buttons wrap under the sentence. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
   display only.
 - **Confirm page** (§4.2), **interstitial** (§6), **bar and panel** (§7), in the words given there.
 - **Sign-out page:** the line of §8.
@@ -795,7 +831,7 @@ the dashboard.
 | A hostile app on another `lemhosted.app` label | Toss cookies at `t` hosts (`Domain=lemhosted.app`, nameless, `__Host-` bypasses) | No cookie is a Lem credential on label hosts; nginx strips `Cookie`; the key and secrets are in `t<core>`'s IndexedDB (§4.3) | — |
 | Another site | Mint a tab, choose its target | No `GET` mints; exact `Origin`, `Sec-Fetch-Site`, `Lem-User` on `POST /v1/tabs`; URL built by the CP (§4) | Lem's confirm page shown unprompted |
 | Another site | Ride the intent | `w` known only to `D` and the window it opened (§4.3) | — |
-| Another site, or another page | Close a Workspace pane (the move's mark, §13) | Only `D` writes `D`'s `localStorage`; the mark is written only after a mint for this page's own fresh moving intent, under its `w`, and heard only by the page watching that `w` in `localStorage`, for 15 s (§13) | Riding the intent (above) would also close the pane: a nuisance; a terminal's session survives, an app frame's unsaved state goes, as with the pane's X |
+| Another site, or another page | Disconnect a Workspace pane (the move's mark, §13) | Only `D` writes `D`'s `localStorage`; the mark is written only after a mint for this page's own fresh moving intent, under its `w`, and heard only by the page watching that `w` in `localStorage`, for 15 s (§13) | Riding the intent (above) would also leave the pane in place unconnected: a nuisance, undone by **Use here**; a terminal's session survives, an app frame's unsaved state goes |
 | Another site, mail or chat link | An app path with the user's cookies | Every non-`/` URL is removed and shown on the armed interstitial; `POST` refused (§6) | `/` loads unprompted; the user clicks **Open this page** on a hostile link, reading its path |
 | Another site | Double-click a Lem button | ADR-0003 §7's arming on the confirm, interstitial and Stop sharing buttons (§6) | — |
 | Network, logs, `Referer`, history sync, a screen share | The code, `b`, `i` | Fragment, removed before any request; `no-referrer`; a code is bound to `o` and a key, and a code that lands where no open started is burnt at once (§4.2 step 7) | A site that forged `#b=` with its own `o` and key, got the victim's armed **Open** on a confirm page for the victim's own resource, and reads the victim's address between landing and the burn (≤ 60 s if the page never runs) holds a code for that resource. Its exchange re-keys the victim's tab session to the attacker's key: the victim's tabs get `rekeyed`, lose their connections and re-open (nothing cleared), and the attacker holds that tab session until the victim's next open or the parent's end |
@@ -806,7 +842,8 @@ the dashboard.
 | App content | Persist after sign-out | Tab clears on `signed_out` and on an unknown end, open or at next load (§8) | Closed tabs' data on a shared computer until reopened |
 | Hostile terminal output | Type, read the clipboard | No URL input; write-only clipboard; copy rules of ADR-0003 §7; guests Off (§9) | As ADR-0003 §7 (pastejack) |
 | A link | Set program copy or type a command | Mode only from `D`'s `POST`; no URL member reaches `term.js` | — |
-| A program that abuses copy | Keep copying after the user turned it off | Downgrade pushed to open tabs (§9) | The seconds of delivery |
+| A program that abuses copy | Keep copying after the user turned it off | Downgrade pushed to open tabs (§9); the tab's Program copy switch, which the frame honours at once | The seconds of delivery |
+| The tab's Program copy switch | Grant copy a tab never had, or lift an Off | The switch pauses and gives back only the mode the frame holds; the frame takes no raise from it (`pausedCopy`, §9) | — |
 | Ex-guest | Keep using a tab | The row checks the share at every token and call; ending revokes its connections; engine expiry (§5.3) | What he already downloaded |
 | Owner | Not knowing who is in his shared resource while in a tab | Presence and Stop sharing in the bar (§7.3) | Disconnect one person is not built (ADR-0013 §9.1) |
 | Malware or a person with the unlocked profile | Use the key | Non-extractable; usable only by script on `t<core>` in that profile; replaced at every open; authorises nothing once the parent session ends | Until the next open or the parent session's end, for that one resource, as any open tab |

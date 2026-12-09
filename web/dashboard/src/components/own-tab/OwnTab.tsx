@@ -18,8 +18,9 @@
  * Workspace tab's menu (the owner's and a guest's), the resource's Details,
  * and Safari's line over an app's pane. Each writes the intent and opens
  * the shell's start page in the click (lib/own-tab.ts). Where the resource
- * has a pane, the open is a move: the pane closes once the tab's code is
- * minted (watchMoved). Only where the control plane offers own tabs
+ * has a pane, the pane keeps its place and lets go of its connection once
+ * the tab's code is minted (watchMoved, Workspace.elsewhere), until Use
+ * here. Only where the control plane offers own tabs
  * (me.response own_tab); nowhere else.
  *
  * Also here: lowering program copy for a machine tells its open tabs
@@ -75,8 +76,9 @@ export function useTabLabel(machineId: string, resourceId: string): string | nul
 }
 
 /** Opens the resource in its own tab now, in the click; false until its
- * label is known, or where own tabs are off. From a pane, moved closes
- * it once the tab is opened (a move), and never when it is not. */
+ * label is known, or where own tabs are off. From a pane, moved lets the
+ * pane go once the tab is opened (Workspace.elsewhere), and never when it
+ * is not. */
 export function useOpenOwnTab(
   machineId: string,
   resourceId: string,
@@ -89,7 +91,7 @@ export function useOpenOwnTab(
 }
 
 /** The Workspace tab menu's item, or null where own tabs are off: moved
- * closes the pane once its tab is opened. */
+ * lets the pane go once its tab is opened. */
 export function useOwnTabItem(machineId: string, ref: ResourceRef, moved?: () => void): MenuItem | null {
   const { session } = useLem();
   const open = useOpenOwnTab(machineId, ref.id, moved);
@@ -102,10 +104,11 @@ export function useOwnTabItem(machineId: string, ref: ResourceRef, moved?: () =>
   };
 }
 
-/** The resource's Details: the same, as a button. A move, as the pane
- * menu's, while the resource has a pane in this page's Workspace (its
- * panes close once the tab's code is minted); with none there is nothing
- * to move, and no mark is asked for. */
+/** The resource's Details: the same, as a button. As the pane menu's,
+ * while the resource has a pane in this page's Workspace: once the tab's
+ * code is minted its panes keep their place and let go of their
+ * connections (Workspace.elsewhere); with none there is nothing to let go,
+ * and no mark is asked for. */
 export function OwnTabButton({
   machineId,
   resource,
@@ -117,8 +120,10 @@ export function OwnTabButton({
 }) {
   const { session, workspace } = useLem();
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
-  const panes = tabs.filter((t) => t.machineId === machineId && t.ref.id === resource.id).map((t) => t.id);
-  const moved = panes.length === 0 ? undefined : () => panes.forEach((id) => workspace.close(id));
+  const panes = tabs
+    .filter((t) => t.machineId === machineId && t.ref.id === resource.id && t.elsewhere !== true)
+    .map((t) => t.id);
+  const moved = panes.length === 0 ? undefined : () => panes.forEach((id) => workspace.elsewhere(id));
   const open = useOpenOwnTab(machineId, resource.id, moved);
   if (session.own_tab !== true) return null;
   return (
@@ -137,24 +142,26 @@ export function OwnTabButton({
   );
 }
 
+/** Safari's line, in its words (ADR-0014 §13). */
+export const SAFARI_LINE = 'Safari signs you out of apps in the Workspace.';
+
 /**
  * Safari's line over an app's pane (ADR-0014 §13), once per app: WebKit
  * keeps a cross-site frame's storage for one session only, so the app's
  * sign-in goes at every restart; at top level it stays. Display only.
+ * The sentence keeps its own width and the buttons wrap under it where the
+ * pane is too narrow for one row (a phone), never squeezing it.
  */
 export function SafariLine({
   machineId,
   resource,
-  label,
   browser,
   moved,
 }: {
   machineId: string;
   resource: ResourceRef;
-  /** The app's name, as the tab has it. */
-  label: string;
   browser?: string;
-  /** Closes the pane once the tab is opened (the menu item's move). */
+  /** Lets the pane go once the tab is opened, as the menu item does. */
   moved?: () => void;
 }) {
   const { session } = useLem();
@@ -168,25 +175,23 @@ export function SafariLine({
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/70 px-3 py-1 text-xs"
       data-testid="own-tab-safari"
     >
-      <p className="min-w-0 flex-1">
-        Safari forgets sign-ins inside the Workspace. Open <span className="font-medium">{label}</span> in its
-        own tab to stay signed in.
-      </p>
-      <span className="flex shrink-0 gap-1">
+      <p className="min-w-0 grow">{SAFARI_LINE}</p>
+      <span className="flex shrink-0 items-center gap-1">
         <Button size="xs" variant="outline" disabled={open === null} onClick={() => open?.()}>
           <ArrowSquareOutIcon aria-hidden="true" />
           {OWN_TAB}
         </Button>
         <Button
-          size="xs"
+          size="icon-sm"
           variant="ghost"
+          className="size-7"
+          aria-label="Dismiss"
           onClick={() => {
             dismissHint(pageStorage(), session.user.id, resource.id);
             setDismissed(true);
           }}
         >
           <XIcon aria-hidden="true" />
-          Dismiss
         </Button>
       </span>
     </div>

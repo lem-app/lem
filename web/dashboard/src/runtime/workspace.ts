@@ -64,7 +64,15 @@ import { stamp } from '@/lib/stamp';
 import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
-import { pageStorage, readRail, writeRail } from './persist';
+import {
+  elsewhereKey,
+  pageStorage,
+  pruneElsewhere,
+  readElsewhere,
+  readRail,
+  writeElsewhere,
+  writeRail,
+} from './persist';
 import { ProgramCopy } from './program-copy';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { ReconnectLimiter } from './reconnect';
@@ -84,6 +92,10 @@ interface TabBase {
   /** Set on a terminal or app another user shares with this one (Shared
    * with me): it connects as a guest, through the share. */
   guest?: GuestInfo;
+  /** Open in its own tab (ADR-0014 §13): the pane keeps its place with no
+   * frame and no connection until Use here. Kept in this browser
+   * (persist.ts, elsewhereKey), so a reload does not connect it again. */
+  elsewhere?: true;
 }
 
 /** A shared terminal's or app's tab: which share it opens, with which
@@ -252,6 +264,22 @@ export class Workspace {
     this.store = store;
     this.view = { ...this.view, rail: readRail(store, userId) };
     this.copy = new ProgramCopy(store, userId);
+    // Another Workspace page of this user, in this browser, put a pane in
+    // its own tab: this page's pane of that tab lets go too (ADR-0014 §13).
+    // Use here there is that page's own: here the pane stays as it is, so
+    // this path never makes a second connected pane.
+    if (store !== null && typeof window !== 'undefined') {
+      const mine = elsewhereKey(userId, '');
+      window.addEventListener(
+        'storage',
+        (e: StorageEvent) => {
+          if (e.storageArea !== store || e.key === null || !e.key.startsWith(mine) || e.newValue !== '1')
+            return;
+          this.elsewhere(e.key.slice(mine.length));
+        },
+        { signal: this.signal },
+      );
+    }
   }
 
   get snapshot(): WorkspaceView {
@@ -615,10 +643,53 @@ export class Workspace {
     this.wake();
   }
 
+  /**
+   * The tab is open in its own tab (its open's mark came, ADR-0014 §13):
+   * the pane keeps its place, order and stored entry, and lets go of its
+   * frame and connection, so the resource has one connection, the tab's.
+   * Kept in this browser until Use here or the tab's close.
+   */
+  elsewhere(tabId: string): void {
+    const t = this.view.tabs.find((x) => x.id === tabId);
+    if (t === undefined || t.elsewhere === true || this.signal.aborted) return;
+    t.conn?.close('user');
+    const away: IdleTab = {
+      id: t.id,
+      seq: t.seq,
+      machineId: t.machineId,
+      machineAlias: t.machineAlias,
+      ref: t.ref,
+      label: t.label,
+      ...(t.guest === undefined ? {} : { guest: t.guest }),
+      elsewhere: true,
+      // Framed, the resource was confirmed: Use here connects it again.
+      idle: t.idle === null ? 'ready' : t.idle,
+      item: t.item,
+      since: t.idle === null ? stamp() : t.since,
+      conn: null,
+      host: null,
+    };
+    writeElsewhere(this.store, this.userId, t.id, true);
+    this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? away : x)) });
+    if (!this.hasFrames()) this.dropLock();
+  }
+
+  /** Use here: the tab connects in its pane again (when shown, as a kept
+   * tab does). The own tab is left as it is. */
+  useHere(tabId: string): void {
+    const t = this.view.tabs.find((x) => x.id === tabId);
+    if (t === undefined || t.elsewhere !== true || t.idle === null) return;
+    writeElsewhere(this.store, this.userId, t.id, false);
+    const here: IdleTab = { ...t };
+    delete here.elsewhere;
+    this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? here : x)) });
+  }
+
   close(tabId: string, reason: 'user' | 'signout' = 'user'): void {
     const tab = this.view.tabs.find((t) => t.id === tabId);
     if (!tab) return;
     tab.conn?.close(reason);
+    if (tab.elsewhere === true && reason === 'user') writeElsewhere(this.store, this.userId, tabId, false);
     const tabs = this.view.tabs.filter((t) => t.id !== tabId);
     const panes = this.view.panes.map((p) => (p === tabId ? null : p)) as [string | null, string | null];
     const notice = this.view.notice === FULL_NOTICE ? null : this.view.notice;
@@ -711,7 +782,9 @@ export class Workspace {
       v.full !== null ? [v.full] : v.layout === 'single' || this.narrow ? [narrowTab(v)] : v.panes;
     for (const id of shownIds) {
       const t = v.tabs.find((x) => x.id === id);
-      if (t !== undefined && t.idle === 'ready' && !this.activating.has(t.id)) void this.activate(t);
+      // Open in its own tab: nothing connects until Use here.
+      if (t !== undefined && t.idle === 'ready' && t.elsewhere !== true && !this.activating.has(t.id))
+        void this.activate(t);
     }
   }
 
@@ -724,7 +797,7 @@ export class Workspace {
         this.view.tabs.some((x) => x.id === t.id),
       );
       const now = this.view.tabs.find((x) => x.id === t.id);
-      if (framed === null || now === undefined || now.idle === null) {
+      if (framed === null || now === undefined || now.idle === null || now.elsewhere === true) {
         // Closed as it was framed: the frame was never mounted.
         framed?.conn.close('user');
         if (!this.hasFrames()) this.dropLock();
@@ -787,6 +860,8 @@ export class Workspace {
         machineAlias: PLACEHOLDER.alias,
         ref: k.kind === 'app' ? { kind: 'app', id: k.ref } : { kind: 'terminal', id: k.ref },
         label: PLACEHOLDER[k.kind],
+        // Open in its own tab in this browser before a reload: it stays so.
+        ...(readElsewhere(this.store, this.userId, k.id) ? { elsewhere: true as const } : {}),
         idle: 'unchecked',
         item: null,
         since,
@@ -799,6 +874,8 @@ export class Workspace {
     tabs.push(...guests.slice(0, Math.max(0, MAX_TABS - tabs.length)));
     const kept = new Set(tabs);
     const gone = this.view.tabs.filter((t) => !kept.has(t));
+    // Marks of tabs the workspace no longer has (closed on another device).
+    pruneElsewhere(this.store, this.userId, new Set(tabs.map((t) => t.id)));
     const isGuest = (id: string | null) => id !== null && guests.some((t) => t.id === id && kept.has(t));
     const here = this.view.panes;
     const panes: [string | null, string | null] = [

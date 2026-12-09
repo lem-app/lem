@@ -17,8 +17,10 @@
  * What of the workspace this browser keeps: whether the resources rail is
  * shown, a preference of this device (a phone has no rail), per user; which
  * lists' folded parts are open (removed machines, stopped terminals and
- * apps: components/Collapsible.tsx), likewise; and which machines'
- * programs may copy to this device's clipboard (program-copy.ts).
+ * apps: components/Collapsible.tsx), likewise; which machines'
+ * programs may copy to this device's clipboard (program-copy.ts); and which
+ * Workspace tabs are open in their own tab in this browser (elsewhere: the
+ * pane keeps its place, unconnected, ADR-0014 §13).
  * Everything else about the workspace is the control plane's (GET and
  * PUT /v1/workspace, runtime/workspace-sync.ts), the same on every device.
  * Removed at sign-out, and a sign-in removes every other user's.
@@ -76,6 +78,48 @@ export function writeOpen(storage: Storage | null, userId: string, fold: Fold, o
   }
 }
 
+export const ELSEWHERE_KEY = 'lem.workspace.elsewhere.v1.';
+
+/** A tab open in its own tab in this browser, per user and Workspace tab
+ * ID (the stored workspace's own ID for it, workspace-doc.ts). Only the
+ * presence of the key counts; its value is '1'. */
+export const elsewhereKey = (userId: string, tabId: string): string => `${ELSEWHERE_KEY}${userId}.${tabId}`;
+
+/** Whether the tab is open in its own tab in this browser. */
+export function readElsewhere(storage: Storage | null, userId: string, tabId: string): boolean {
+  try {
+    return storage?.getItem(elsewhereKey(userId, tabId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Keeps, or forgets, that the tab is open in its own tab. */
+export function writeElsewhere(storage: Storage | null, userId: string, tabId: string, on: boolean): void {
+  try {
+    if (on) storage?.setItem(elsewhereKey(userId, tabId), '1');
+    else storage?.removeItem(elsewhereKey(userId, tabId));
+  } catch {
+    // Not kept; this page still follows it.
+  }
+}
+
+/** Forgets the user's elsewhere marks of tabs not among `tabIds`. */
+export function pruneElsewhere(storage: Storage | null, userId: string, tabIds: ReadonlySet<string>): void {
+  try {
+    if (storage === null) return;
+    const prefix = elsewhereKey(userId, '');
+    const gone: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k !== null && k.startsWith(prefix) && !tabIds.has(k.slice(prefix.length))) gone.push(k);
+    }
+    for (const k of gone) storage.removeItem(k);
+  } catch {
+    // Storage refused: nothing was kept.
+  }
+}
+
 /** Removes everything of the workspace this browser holds (any lem.workspace
  * key): every user's but `keep`'s rail preference, open folds,
  * program-copy decisions (program-copy.ts) and own-tab lines dismissed
@@ -91,6 +135,7 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
         (k === railKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
           k?.startsWith(openKey(keep, '')) === true ||
+          k?.startsWith(elsewhereKey(keep, '')) === true ||
           k?.startsWith(hintKey(keep, '')) === true);
       if (k !== null && k.startsWith('lem.workspace') && !kept) gone.push(k);
     }

@@ -60,7 +60,7 @@ with `__LEM_OWN_TAB__` "on", and each label page's frame-ancestors naming its ow
 `serve.go` does); `no-ancestors` drops frame-ancestors from the label pages, so a spec sees a
 frame's own parent check alone; `lem-shell` (with `own-tab`) serves Lem's own tab shell on `t<core>`
 hosts in place of the stand-in below; `sw-late-claim` serves the label worker with its
-`clients.claim()` (on activation and on `claim`) 20 s late, as a first visit on a slow browser can
+`clients.claim()` (on activation and on `claim`) 12 s late, as a first visit on a slow browser can
 meet it, and `sw-missing` serves no worker at all (`specs/first-load.spec.ts`, Chromium and
 WebKit). A spec that sets them sets `[]` after.
 

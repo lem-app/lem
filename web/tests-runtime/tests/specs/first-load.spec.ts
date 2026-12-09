@@ -17,9 +17,9 @@
 // (the field report of 2026-12-08: an iPhone said "Connected · relayed" over
 // a blank pane for good). The start page loaded before any worker existed,
 // so only a claim makes it controlled: a claim that comes late still makes
-// the content frame (FL-01, mutation frame-controller-deadline), and the
-// pane says the app is still loading meanwhile; a worker that never comes up
-// is said at once (FL-02, frame-worker-failed-said). The frame's `content`
+// the content frame (FL-01, mutation frame-controller-deadline); a worker
+// that never comes up is said at once, with the pane's hint and its Reload
+// (FL-02, frame-worker-failed-said). The frame's `content`
 // word is display only: forged from the app's realm, it shows or hides the
 // hint and does nothing else (FL-03, dash-content-acts). Chromium and WebKit.
 // FL-01 and FL-02 guard no security control: their mutations' runs must fail
@@ -54,20 +54,24 @@ test.afterEach(async () => {
   await setGlobalHooks([]);
 });
 
-test('FL-01: a first visit whose worker claims late: the pane says still loading, then the app shows', async ({ page }) => {
-  test.setTimeout(120_000);
+test('FL-01: a first visit whose worker claims late: the content frame is still made, and the app shows', async ({ page }) => {
+  test.setTimeout(90_000);
   await setGlobalHooks(['sw-late-claim']);
   await relayOnly(page);
   await signIn(page);
   await open(page, RES.a1);
+  const opened = Date.now();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-path', 'relay');
-  // Connected, and nothing to show yet: said, with Reload.
-  await expect(hint(page)).toBeVisible({ timeout: 15_000 });
-  await expect(hint(page).getByRole('status')).toHaveText(`Still loading ${RES.a1.label}…`);
-  await expect(hint(page).getByRole('button', { name: 'Reload' })).toBeVisible();
-  // The claim comes (20 s after the worker's activation): the content frame
-  // is made then, not given up on.
-  await expect.poll(() => appShown(page), { timeout: 45_000, message: `${REGRESSION} the app, once the late claim lands` }).toBe(RES.a1.id);
+  // Connected, and nothing to show yet (the hint over it, after its wait,
+  // is FL-02's and StillLoading.test.tsx's: here the claim comes first).
+  expect(await appShown(page), 'precondition: no app before the claim').toBe('');
+  // The claim comes (LATE_CLAIM_MS after the worker's activation): the
+  // content frame is made then, not given up on.
+  await expect.poll(() => appShown(page), { timeout: 30_000, message: `${REGRESSION} the app, once the late claim lands` }).toBe(RES.a1.id);
+  // The claim landed after the 3 s the frame used to wait past open, or this
+  // test proves nothing: fail it rather than pass it meaningless.
+  const took = Date.now() - opened;
+  expect(took, `precondition: the claim came ${took} ms after open, not past the old 3 s give-up`).toBeGreaterThan(3_500);
   await expect(hint(page)).toBeHidden();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
 });
