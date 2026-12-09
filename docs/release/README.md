@@ -86,9 +86,15 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    git push origin vX.Y.Z
    ```
 
-   The tag ruleset protects `v*` tags. The push runs `release-check.yml`, which builds `SHA` in the
-   same containers, read-only, and publishes only `SHA256SUMS` and the unsigned manifest as the
-   artifact `release-hashes-vX.Y.Z`. Wait for it to finish, then fetch its hashes:
+   The tag ruleset protects `v*` tags. The push runs `release-check.yml`. Its first job,
+   `full-green`, refuses unless `SHA` is on main and CI's full tier is green on it. For each of
+   main's workflows (runtime, e2e, Go, bundle, installer, both macOS ones, dashboard, CI), a run on
+   `SHA` from a push, the schedule or a manual run must have succeeded, with every shard and job it
+   must hold green. Only then does `build` run: it builds `SHA` in the same containers, read-only,
+   and publishes only `SHA256SUMS` and the unsigned manifest as the artifact
+   `release-hashes-vX.Y.Z`. No green, no artifact, so step 2 has nothing to compare with. If you
+   tagged before main's runs finished, re-run the failed jobs once they are green (the tag cannot
+   be moved). Wait for it to finish, then fetch its hashes:
 
    ```sh
    gh run download --repo lem-app/lem --name release-hashes-vX.Y.Z --dir /tmp/lem-ci-vX.Y.Z

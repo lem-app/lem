@@ -10,6 +10,13 @@
 # host: scripts/runtime-e2e.sh takes a host-wide lock for the topology. Containment as there: one
 # `internal` network, no published ports, no bind mounts, no Docker socket,
 # no --privileged, no host networking; certificates are made per run.
+#
+# A split run (RT_SPLIT=2, scripts/runtime-e2e.sh): a second fake control plane,
+# fake host, resolver and runner (profile shard2, .11, .21, .3, .31) beside
+# the first, on the same network and from the same images, so two runners
+# split the specs and each reads only its own fakes' logs and hooks. Each
+# resolver sends every name to its own shard's fake control plane, and each
+# fake control plane names its own fake host for TURN and its test API.
 
 name: lem-rt
 
@@ -48,6 +55,7 @@ services:
     <<: *common
     build: { <<: *image, target: dns }
     image: lem-rt-dns:${RT_TAG:?}
+    command: [dnsmasq, --keep-in-foreground, --user=root, --conf-file=/etc/dnsmasq.conf, --address=/lem.test/172.30.232.10, --address=/evil.test/172.30.232.10]
     depends_on:
       certs: { condition: service_completed_successfully }
     networks:
@@ -101,3 +109,69 @@ services:
       fakehost: { condition: service_started }
     networks:
       rt: { ipv4_address: 172.30.232.30 }
+
+  # ---- the second pair (RT_SPLIT=2): the same images, its own addresses --
+  dns2:
+    <<: *common
+    image: lem-rt-dns:${RT_TAG:?}
+    pull_policy: never
+    profiles: ["shard2"]
+    command: [dnsmasq, --keep-in-foreground, --user=root, --conf-file=/etc/dnsmasq.conf, --address=/lem.test/172.30.232.11, --address=/evil.test/172.30.232.11]
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    networks:
+      rt: { ipv4_address: 172.30.232.3 }
+
+  fakecp2:
+    <<: *common
+    dns: [172.30.232.3]
+    image: lem-rt-fakecp:${RT_TAG:?}
+    pull_policy: never
+    profiles: ["shard2"]
+    environment:
+      RT_MUTATE: ${RT_MUTATE:-}
+      RT_DEBUG: ${RT_DEBUG:-}
+      TURN_URL: turn:172.30.232.21:3478?transport=udp
+      HOST_API: http://172.30.232.21:8091
+    volumes: ["certs:/certs:ro"]
+    depends_on:
+      certs: { condition: service_completed_successfully }
+      dns2: { condition: service_started }
+    networks:
+      rt: { ipv4_address: 172.30.232.11 }
+
+  fakehost2:
+    <<: *common
+    dns: [172.30.232.3]
+    image: lem-rt-fakehost:${RT_TAG:?}
+    pull_policy: never
+    profiles: ["shard2"]
+    environment:
+      CP_CONTROL_URL: ws://172.30.232.11:8090/v1/engine/control
+      CP_ORIGIN: https://app.lem.test
+      TURN_PUBLIC_IP: 172.30.232.21
+      MACHINES: m_alpha,m_beta
+    networks:
+      rt: { ipv4_address: 172.30.232.21 }
+
+  playwright2:
+    <<: *common
+    dns: [172.30.232.3]
+    image: lem-rt-playwright:${RT_TAG:?}
+    pull_policy: never
+    profiles: ["shard2"]
+    init: true
+    shm_size: 1gb
+    environment:
+      CI: ${CI:-}
+      RT_MUTATE: ${RT_MUTATE:-}
+      RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
+      RT_SCREENS: ${RT_SCREENS:-}
+      RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}
+      HOST_API: http://172.30.232.21:8091
+    volumes: ["certs:/certs:ro"]
+    depends_on:
+      fakecp2: { condition: service_started }
+      fakehost2: { condition: service_started }
+    networks:
+      rt: { ipv4_address: 172.30.232.31 }

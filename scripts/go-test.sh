@@ -53,6 +53,15 @@
 #
 #   scripts/go-test.sh              # go build, go vet, darwin cross-checks, node --test, go test -race (protocol, cp, engine), go test
 #   scripts/go-test.sh -v -run Foo  # extra arguments go to `go test`
+#   LEM_GO_TEST_RACE=0 scripts/go-test.sh
+#                                   # the pull-request gate (scripts/gate.sh, gate.yml): the
+#                                   # same, without the race-detector pass (about 8 of its 13
+#                                   # minutes on CI); every package still runs once, without
+#                                   # -race. The race pass runs on main, nightly and full-ci.
+#   LEM_GO_TEST_RACE=cp scripts/go-test.sh
+#                                   # only the race pass over the control plane and protocol
+#                                   # packages (about 5 minutes on CI): the gate runs it for a
+#                                   # control-plane change, as a job beside the one above
 #   LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh
 #                                   # the tmux provider's and the engine's terminal and
 #                                   # sharing tests only, on that tmux release built from its
@@ -71,6 +80,8 @@ cd "$REPO_ROOT"
 # This checkout's tag (scripts/lib/build.sh); the run uses the image by the
 # ID just built, so a build elsewhere moving a tag cannot change what runs.
 TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
+RACE="${LEM_GO_TEST_RACE:-1}"
+case "$RACE" in 0 | 1 | cp) ;; *) echo "LEM_GO_TEST_RACE is 0, 1 or cp, not $RACE" >&2; exit 2 ;; esac
 case "$TMUX_RELEASE" in
   "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
   3.2a|3.7a|3.8) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
@@ -123,12 +134,26 @@ if [ -n "$TMUX_RELEASE" ]; then
   exit 0
 fi
 
+if [ "$RACE" = cp ]; then
+  docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+    --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+    --network "$NETWORK" \
+    --security-opt no-new-privileges \
+    "$IMAGE_ID" \
+    sh -c 'set -e
+      echo "==> go test -race ./internal/protocol/... ./internal/cp/... (LEM_GO_TEST_RACE=cp)"
+      go test -race -count=1 "$@" ./internal/protocol/... ./internal/cp/...' \
+    go-test "$@"
+  exit 0
+fi
+
 # Each step prints its name so a failure in CI says which gate went red.
 # Extra script arguments become `go test` arguments ("$@" inside sh -c).
 docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
+  --env RACE="$RACE" \
   "$IMAGE_ID" \
   sh -c 'set -e
     echo "==> gofmt -l (installer)"; out="$(gofmt -l cmd/lem internal/release internal/install)"; echo "$out"; test -z "$out"
@@ -146,11 +171,15 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     rm -rf "$tc"; echo "darwin/arm64 test binaries linked: $n packages"
     echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
     node --test "internal/control/web/test/*.test.mjs"
+    if [ "$RACE" = 1 ]; then
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the engine"
     go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/engine/resources/... \
       ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... \
       ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... \
       ./internal/release/... ./internal/install/...
+    else
+      echo "==> go test -race: skipped (LEM_GO_TEST_RACE=0, the pull-request gate)"
+    fi
     echo "==> go test -tags lem_testkeys (the test-key build, R-11)"
     go test -count=1 -tags lem_testkeys ./internal/release/... ./cmd/lem/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \

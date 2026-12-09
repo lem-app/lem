@@ -859,12 +859,7 @@ describe('Connection dialog', () => {
     expect(within(dialog).getByTestId('connection-path').textContent).toBe('Relay only; not connected');
   });
 
-  it('Relay only reconnects through the relay, and closes the dialog', async () => {
-    const { tab, dialog } = await dialogFor();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Relay only' }));
-    expect(fake(tab).reconnect).toHaveBeenCalledWith('relay');
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Connection' })).toBeNull());
-  });
+  // Relay only: web/tests-runtime's baseline.spec.ts, the path then the relay.
 
   it('Allow direct reconnects with auto', async () => {
     const { tab, dialog } = await dialogFor({ path: 'relay', transport: 'relay' });

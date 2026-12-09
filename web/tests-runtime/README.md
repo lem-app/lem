@@ -14,6 +14,8 @@ RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g O-08 
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
 RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken away: xterm's DOM renderer throughout
 RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
+RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
+RT_SPLIT=2 scripts/runtime-e2e.sh                        # two runners here, each against fakes of its own
 ```
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never
@@ -28,6 +30,19 @@ lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what eac
 | `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with ADR-0003's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
 | `fakehost` (.20) | machines `m_alpha` and `m_beta`: pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
 | `playwright` (.30) | the specs (`tests/specs/`) |
+| `dns2` (.3), `fakecp2` (.11), `fakehost2` (.21), `playwright2` (.31) | the second pair (`RT_SPLIT=2`, profile `shard2`), the same images: its resolver sends every name to `fakecp2` |
+
+**Shards.** The specs run one at a time against one pair of fakes: they read the fakes' logs and
+set hooks that hold for the whole fake (`/__rt/global-hooks`, the workspace reset at each sign-in,
+the fake host's test API), so no two tests can share a pair; sharding gives each runner its own
+pair. `RT_SHARD=i/n` is Playwright's `--shard` (by spec file), one per CI matrix job, each on
+its own machine. `RT_SPLIT=2` (the default under `CI` when neither `RT_SHARD` nor `RT_MUTATE` is
+set) runs a second pair beside the first and splits this run's specs between two runners, each
+serial against its own pair. The second runner's output lines start `[2] `; its results are in
+`out/playwright-2/`, and its retried tests are added to `out/playwright/retried.txt`. A runner
+with no test fails: with one runner Playwright's own rule does it, and with two, where either half
+may be empty, the run sums the tests both ran and fails on zero. A mutation run is one runner: its
+`compose.log` is the one fake CP's.
 
 The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits.

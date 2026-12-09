@@ -51,8 +51,12 @@ test('O-17: host closes arriving again and again reconnect at most 3 times', asy
   await open(page, RES.termB, { expectOpen: false });
   const made = async () => (await cpState()).connections.filter((c) => c.resource === RES.termB.id).length - before;
   await expect.poll(made, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
-  // Long enough for several more storm cycles, were there no cap.
-  await page.waitForTimeout(8000);
+  // The cap's own word: set at the refused attempt, which then returns
+  // (connection.ts). Without a cap the storm goes on and it never comes.
+  await expect(tab(page, RES.termB), `${SECURE} the reconnect cap never held`).toHaveAttribute('data-status', 'limited', { timeout: 20_000 });
+  // Then a few more storm cycles (one is under a second here), were anything
+  // still reconnecting.
+  await page.waitForTimeout(3000);
   expect(await made(), `${SECURE} connections made`).toBe(4);
   await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'limited');
 });

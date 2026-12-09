@@ -1,56 +1,55 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Browser runtime harness (web/tests-runtime): the resource-frame runtime and
-# the dashboard against a fake control plane and a fake host, in Docker,
-# driven by Playwright. Runs scripts/runtime-e2e.sh, the same command
-# contributors run locally; images are built with network access, the run
-# has none. Every spec on every engine (RT_ALL_ENGINES=1), one engine per
-# job: the suite is serial (workers: 1, the fakes' shared logs), so three
-# runners in parallel take about a third of one runner's 11 minutes, each
-# with its own 1-minute image build. The mutation evidence runs nightly (runtime-mutations.yml). Scoped to the reorientation
-# trunk, like e2e.yml. Pull requests run it when they touch its build context
-# (web/tests-runtime/images/Dockerfile.dockerignore: the module's internal/,
-# the dashboard, the suite) or its scripts; pushes to the trunk always do.
-# Why a path filter is safe: ci.yml. Under CI a failed test is retried once;
-# a [secure] failure is never forgiven, and a test that passed only on retry
-# is listed in the job summary (web/tests-runtime/tests/lib/retry-reporter.ts).
+# Browser runtime harness (web/tests-runtime), the full tier: every spec on
+# WebKit and Firefox (RT_ALL_ENGINES=1), and on Chromium where the gate did
+# not run it (a push to main, the schedule). Each engine in two shards
+# (scripts/runtime-e2e.sh, RT_PROJECT and RT_SHARD), each on its own runner
+# and split there between two Playwright runners (RT_SPLIT), each with fakes
+# of its own: four parts an engine on two of the account's few concurrent
+# jobs, so the slowest engine is done in about 11 minutes. On a pull request
+# gate.yml calls this workflow when its plan says `runtime_full` (the
+# full-ci label, or paths where the engines differ, the engine, the suite
+# itself; scripts/ci-paths.sh), and its result is part of the gate's
+# verdict. Under CI a failed test is retried once; a [secure] failure is
+# never forgiven, and a test that passed only on retry is listed in the job
+# summary (web/tests-runtime/tests/lib/retry-reporter.ts). The mutation
+# evidence runs nightly (runtime-mutations.yml).
 
 name: Runtime E2E
 
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - go.mod
-      - go.sum
-      - internal/**
-      - web/dashboard/**
-      - web/tests-runtime/**
-      - scripts/runtime-e2e.sh
-      - scripts/lib/**
-      - .github/workflows/runtime-e2e.yml
-      - "!**/*.md"
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+  # gate.yml, on a pull request whose plan needs this suite: inside the
+  # gate's verdict, under the gate's concurrency group.
+  workflow_call:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run (none is
+# replaced by a newer one), and a call runs under gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
   runtime-e2e:
-    name: runtime-e2e (${{ matrix.engine }})
+    name: runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, firefox, webkit]
-    # About 4 minutes for every spec on one engine, plus the build.
-    timeout-minutes: 45
+        engine: [webkit, firefox, chromium]
+        shard: [1, 2]
+        # On a pull request Chromium is the gate's, so no runner is started
+        # for it here (the account's concurrent jobs are few, and the gate
+        # shares them).
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"engine":"chromium"}]' || '[]') }}
+    # About 6 to 9 minutes of tests per part, plus the build; the margin is
+    # for two browsers sharing one runner.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,7 +58,10 @@ jobs:
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_ALL_ENGINES: "1"
-        run: ./scripts/runtime-e2e.sh --project=${{ matrix.engine }}
+          RT_PROJECT: ${{ matrix.engine }}
+          RT_SHARD: ${{ matrix.shard }}/2
+          RT_SPLIT: "2"
+        run: ./scripts/runtime-e2e.sh
 
       # Tests that passed only on their retry (or a [secure] failure that was
       # retried), from the suite's results/retried.txt.
@@ -67,11 +69,12 @@ jobs:
         if: always()
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
+          WHAT: ${{ matrix.engine }} ${{ matrix.shard }}/2
         run: |
           f="$RT_OUT/playwright/retried.txt"
           if [ -s "$f" ]; then
-            { echo "### Runtime E2E (${{ matrix.engine }}): retried tests"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::warning title=retried test (${{ matrix.engine }})::$l"; done <"$f"
+            { echo "### Runtime E2E ($WHAT): retried tests"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::warning title=retried test ($WHAT)::$l"; done <"$f"
           else
             echo "no test needed a retry"
           fi
@@ -80,7 +83,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: runtime-e2e-${{ matrix.engine }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: runtime-e2e-${{ matrix.engine }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rt-out
           retention-days: 14
           if-no-files-found: warn

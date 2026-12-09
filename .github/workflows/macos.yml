@@ -25,35 +25,26 @@
 # it may only do on a GitHub-hosted runner (checked first). The tests run
 # with CGO_ENABLED=0, as the release binary is built.
 #
-# Runs on pushes to the trunk and on PRs that touch darwin-relevant paths
-# (ADR-0008 §12 Q7). No `continue-on-error`: a red gate must be red.
+# Darwin-relevant paths (ADR-0008 §12 Q7) are scripts/ci-paths.sh's MACOS.
+# No `continue-on-error`: a red gate must be red.
 
 name: macOS
 
+# The full tier (gate.yml says what a pull request gets): every push to
+# main, and a pull request that carries the `full-ci` label or whose paths
+# need it (scripts/ci-paths.sh, output `macos`): gate.yml calls it then,
+# and its result is part of the gate's verdict.
+#
 on:
-  # By hand too: the job checks an undocumented image property, worth
-  # re-checking when GitHub ships a new macos-15 image.
-  workflow_dispatch:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - '**/*_darwin.go'
-      - '**/*_darwin_test.go'
-      - 'cmd/lem/**'
-      - 'internal/engine/resources/**'
-      - 'internal/engine/streamtype/**'
-      - 'internal/install/**'
-      - 'internal/release/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+  # gate.yml, on a pull request whose plan needs this suite: inside the
+  # gate's verdict, under the gate's concurrency group.
+  workflow_call:
 
-# Same policy as go.yml: cancel superseded runs, never on the trunk itself.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run (none is
+# replaced by a newer one), and a call runs under gate.yml's.
 
 permissions:
   contents: read

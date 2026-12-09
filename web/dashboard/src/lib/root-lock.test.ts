@@ -26,16 +26,6 @@ function scroller(top: number): HTMLElement {
   return el;
 }
 
-/** A touch event as Safari sends it, one finger at (x, y). */
-function touch(type: string, target: Element, x: number, y: number): Event {
-  const e = new Event(type, { bubbles: true, cancelable: true });
-  const pt = { clientX: x, clientY: y };
-  const list = { length: 1, item: (i: number) => (i === 0 ? pt : null) };
-  Object.defineProperty(e, 'touches', { value: list });
-  target.dispatchEvent(e);
-  return e;
-}
-
 afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -76,18 +66,9 @@ describe('lockRoot', () => {
   let unlock: () => void = () => undefined;
   afterEach(() => unlock());
 
-  it('cancels a drag nothing scrolls, and lets a scroller have its own', () => {
-    unlock = lockRoot();
-    const header = document.createElement('header');
-    const list = scroller(0);
-    document.body.append(header, list);
-    touch('touchstart', header, 100, 100);
-    expect(touch('touchmove', header, 100, 60).defaultPrevented).toBe(true);
-    touch('touchstart', list, 100, 100);
-    expect(touch('touchmove', list, 100, 60).defaultPrevented).toBe(false);
-    touch('touchstart', list, 100, 100);
-    expect(touch('touchmove', list, 100, 140).defaultPrevented).toBe(true);
-  });
+  // A drag nothing scrolls is cancelled, a scroller keeps its own, and the
+  // offset Safari's keyboard leaves goes back to 0: the runtime suite, on a
+  // real engine (web/tests-runtime/tests/specs/layout.spec.ts).
 
   describe('an offset the page is left at', () => {
     let vv: EventTarget & { height: number; offsetTop: number; scale: number };
@@ -97,21 +78,6 @@ describe('lockRoot', () => {
     });
     afterEach(() => {
       Reflect.deleteProperty(window, 'visualViewport');
-    });
-
-    it('goes back to 0 once no keyboard is up, and stays while one is', () => {
-      const to = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
-      unlock = lockRoot();
-      to.mockClear();
-      // The keyboard up, Safari has scrolled the page to the caret.
-      vv.height = window.innerHeight - 400;
-      vv.offsetTop = 80;
-      vv.dispatchEvent(new Event('scroll'));
-      expect(to).not.toHaveBeenCalled();
-      // The keyboard down, the page left where it was.
-      vv.height = window.innerHeight - 24;
-      vv.dispatchEvent(new Event('resize'));
-      expect(to).toHaveBeenCalledWith(0, 0);
     });
 
     it('leaves a pinch zoom alone', () => {

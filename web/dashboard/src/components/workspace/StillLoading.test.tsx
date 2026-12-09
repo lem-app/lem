@@ -75,11 +75,7 @@ describe('StillLoading', () => {
     expect(screen.queryByTestId('still-loading')).toBeNull();
   });
 
-  it('a frame that said failed: at once', () => {
-    const f = fakeConn({ content: 'failed' });
-    render(<StillLoading conn={f.conn} label="grafana" />);
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();
-  });
+  // A frame that said failed, at once: web/tests-runtime's first-load.spec.ts (FL-02).
 
   it('not while connecting, and the wait starts again from open', () => {
     const f = fakeConn({ status: 'connecting' });

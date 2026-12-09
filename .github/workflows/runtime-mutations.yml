@@ -37,3 +37,19 @@ jobs:
 
       - name: Every control removed, its spec must fail (scripts/runtime-mutations.sh)
         run: ./scripts/runtime-mutations.sh
+
+  dashboard-mutations:
+    name: dashboard-mutations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
+          persist-credentials: false
+
+      # web/dashboard/mutations.json: each control removed, a [secure] vitest
+      # test must fail.
+      - name: Every control removed, its test must fail (scripts/dashboard-mutations.sh)
+        run: ./scripts/dashboard-mutations.sh

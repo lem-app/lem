@@ -18,40 +18,21 @@
 
 name: Bundle
 
+# The full tier (gate.yml says what a pull request gets): every push to
+# main, and a pull request that carries the `full-ci` label or whose paths
+# need it (scripts/ci-paths.sh, output `bundle`): gate.yml calls it then,
+# and its result is part of the gate's verdict.
+#
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    # What the test builds or runs: the Go module (lem-control, the engine on
-    # the machines, the fakes, the probe and the test release are built from
-    # cmd/ and internal/), the dashboard and protocol files the images hold,
-    # the e2e images it reuses, deploy/ (the bundle and the test), the
-    # release scripts and install.sh (the test release), the harness scripts.
-    paths:
-      - ".github/workflows/bundle.yml"
-      - "go.mod"
-      - "go.sum"
-      - "cmd/**"
-      - "internal/**"
-      - "protocol/**"
-      - "web/dashboard/**"
-      - "deploy/**"
-      - "e2e/images/**"
-      - "e2e/probe/**"
-      - "e2e/userd/**"
-      - "e2e/testapp/**"
-      - "e2e/config/**"
-      - "scripts/bundle-test.sh"
-      - "scripts/lib/**"
-      - "scripts/release/**"
-      - "install.sh"
-      - "LICENSE"
-      - "THIRD_PARTY_NOTICES.md"
+  workflow_dispatch:
+  # gate.yml, on a pull request whose plan needs this suite: inside the
+  # gate's verdict, under the gate's concurrency group.
+  workflow_call:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run (none is
+# replaced by a newer one), and a call runs under gate.yml's.
 
 permissions:
   contents: read

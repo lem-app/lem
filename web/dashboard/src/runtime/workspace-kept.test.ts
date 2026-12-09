@@ -580,15 +580,8 @@ describe('Workspace: two tabs on one resource', () => {
     expect(ws.snapshot.tabs).toHaveLength(4);
   });
 
-  it('closing one leaves the other, with its connection', async () => {
-    const { ws, b } = await three();
-    const d = await ws.beside(b, 'm_1', 'alpha', itemOf(ws, b));
-    const other = ws.snapshot.tabs.find((t) => t.id === d);
-    ws.close(b);
-    expect(conn(other).close).not.toHaveBeenCalled();
-    expect(ws.snapshot.tabs.map((t) => t.id)).toContain(d);
-    expect(ids(ws)).toContain('app_1');
-  });
+  // Closing one leaves the other, serving: web/tests-runtime's
+  // workspace-kept.spec.ts ("a pane's + opens a second tab onto the app").
 
   it('a second press while the first waits is the same tab', async () => {
     const { ws, b } = await three();

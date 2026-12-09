@@ -1,38 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Repository-wide gate: the SPDX licence header on every source file. Outside
-# contributions are covered by the CLA, checked by the CLA Assistant app
-# (cla-assistant.io). The Go module, the
-# dashboard, the runtime suite and the end-to-end harness have their own
-# workflows (go.yml, dashboard.yml, runtime-e2e.yml, e2e.yml).
+# Repository-wide checks on main: the SPDX licence header on every source
+# file, the vocabulary, the retry-reporter copies. Outside contributions are
+# covered by the CLA, checked by the CLA Assistant app (cla-assistant.io).
 #
-# This workflow and the CLA Assistant check run on every PR: they are the
-# only checks a docs-only PR gets. The other workflows filter their `pull_request` runs by path (each
-# lists what its suite reads, its own file included); pushes to the trunk
-# always run everything. That is safe because no branch has required status
-# checks (the ruleset only blocks deletion and non-fast-forward pushes), so a
-# workflow skipped by its filter cannot leave a PR waiting on an "Expected"
-# check. If required checks are ever added, an always-running aggregator job
-# must come with them (one job that runs on every PR and passes when the
-# filtered workflows either passed or were not triggered) and be the only
-# one required.
+# Pull requests get the same checks from gate.yml, whose `gate` job is the
+# one to require: one verdict over every job its plan asks for, the full
+# tier's workflows included (gate.yml calls them on a pull request; each
+# also runs on every push to main).
 #
 # No `continue-on-error` anywhere: a red gate must be red.
 
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
 
-# Cancel superseded runs on the same PR/branch. Never cancel main or the
-# reorientation trunk, so the recorded status of every commit there stays
-# trustworthy.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run, none replaced
+# by a newer one (release-check.yml reads each commit's).
 
 permissions:
   contents: read
@@ -48,9 +35,25 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
+
+      # The patch-ledger rule (docs/fork/UPSTREAM.md): an imported file that
+      # changed comes with a ledger entry. On a push, against the commit the
+      # push moved main from; it needs the history (fetch-depth 0).
+      - name: Patch ledger (scripts/check-patch-ledger.sh)
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            ./scripts/check-patch-ledger.sh "$BEFORE"
+          else
+            ./scripts/check-patch-ledger.sh
+          fi
 
       # The software on a machine is Lem Engine, "the engine": its earlier
       # name may appear only where check-terms.sh's allowlist gives a reason.

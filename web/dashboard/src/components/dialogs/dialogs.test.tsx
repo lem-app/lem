@@ -264,18 +264,8 @@ describe('Connect an app', () => {
     return dialog;
   };
 
-  it('connects the app and opens it', async () => {
-    const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [ALPHA, BETA], [NEW_APP]);
-    await fill('Grafana', '3000');
-    await waitFor(() => expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_APP));
-    expect(docs()).toEqual([
-      expect.objectContaining({
-        kind: 'app.create',
-        target: { kind: 'machine', id: 'm_b' },
-        args: { label: 'Grafana', port: 3000 },
-      }),
-    ]);
-  });
+  // Connect and open, connected and opened: e2e's baseline.spec.ts (the test
+  // app), on a real engine.
 
   it('refuses a name another app on that machine has, sending nothing; another machine takes it', async () => {
     const { workspace, store } = setup({ kind: 'app', machineId: 'm_a' }, [ALPHA, BETA], [NEW_APP], {

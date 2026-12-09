@@ -11,12 +11,12 @@
 # container on an `--internal` Docker network, so nothing under test can
 # reach the internet. Go is deliberately not installed on the runner itself.
 #
-# Scoped to the trunk, main, which is where the
-# Go module lives. Pull requests run it when they touch what it reads (the
-# build context of docker/go.Dockerfile: the module, docs/protocol/ and
-# README.md, which tests compare against the code; the scripts and
-# deploy/bin/ for the harness tests); pushes to the trunk always do. Why a
-# path filter is safe here: ci.yml.
+# The full tier: every push to main, the schedule, and a pull request that
+# carries the `full-ci` label or whose paths need it (scripts/ci-paths.sh,
+# output `go_full`: the engine, its wire, Go's dependencies): gate.yml calls
+# it then, and its result is part of the gate's verdict.
+# A pull request's Go gate is gate.yml's: the same script without the race
+# pass (LEM_GO_TEST_RACE=0).
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -25,30 +25,15 @@ name: Go
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - go.mod
-      - go.sum
-      - cmd/**
-      - internal/**
-      - protocol/**
-      - install.sh
-      - lem-release.pub
-      - scripts/**
-      - deploy/bin/**
-      - docker/go.Dockerfile*
-      - docker/harness-test.Dockerfile*
-      - .github/workflows/go.yml
-      # Markdown is not code, except what the tests read.
-      - "!**/*.md"
-      - README.md
-      - docs/protocol/**
+  schedule:
+    - cron: "11 3 * * *"
+  workflow_dispatch:
+  # gate.yml, on a pull request whose plan needs this suite: inside the
+  # gate's verdict, under the gate's concurrency group.
+  workflow_call:
 
-# Same policy as ci.yml: cancel superseded runs, never on the trunk itself.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No concurrency group: every push to main gets its own run (none is
+# replaced by a newer one), and a call runs under gate.yml's.
 
 permissions:
   contents: read
