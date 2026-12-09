@@ -557,6 +557,17 @@ his phone) keep working with one armed click, and no URL reaches the app without
   the document title is "*grafana* · *nas*". This replaces the chrome `D` draws around a frame today
   (ADR-0003 §5).
 - Paused, ended and signed-out states say what the Workspace says (ADR-0013 §11).
+- *2026-12-09: the connection's state is a chip, as the Workspace pane's: its dot and its words
+  ("Connected · direct", "Connected · relayed", "Connected · relay only", "Connecting…"), at every
+  width (the bar wraps on a phone, §9). It is a button that opens the Workspace's **Connection**
+  dialog, the same component (`ConnectionDetails`): state, path, detail, reconnects left,
+  **Reconnect (n)** and **Relay only** / **Allow direct**. Everything in it reads the tab's own
+  `ResourceConnection` and acts through its `reconnect`, whose permit is the tab API's signed
+  `POST /__lem/tab/connections` with the transport chosen (§5.2): no route of `D`'s, and no new one.
+  A guest's dialog is the one a guest's Workspace shows: the resource's and machine's names, no
+  identifiers. The machine's own Direct-only setting stays on its machine page, not in either
+  dialog. It is modal (the native `<dialog>`): keys typed while it is open, Escape included, stay
+  out of the frame. A page the bfcache gives back closes it as its cover comes (§8).*
 
 ### 7.2 What a frame can do, and what it gains
 
@@ -753,13 +764,14 @@ check app sharing uses (ADR-0013 §7.1): otherwise `POST /v1/tabs` and `/__lem/t
 
 Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is never shown by Lem.
 
-- **Where.** "Open in its own tab" on a Workspace tab's menu, for the owner and for a guest (today a
-  guest's tab gets none of the owner's items, Rename, Details or Share
-  [V `web/dashboard/src/components/workspace/Panes.tsx:161-163`]: this one is added for both), and
-  on the resource's Details. The menu item is its label only (2026-12-08: the line under it only
-  restated the label). For an app, the confirm page, and the Details button's tooltip, say "You
+- **Where.** "Open in its own tab" on a Workspace pane's head, for the owner and for a guest (a
+  guest's pane gets none of the owner's items, Rename, Details or Share: this one is there for
+  both), and on the resource's Details. On the head it is an icon button (ArrowSquareOut) named
+  "Open in its own tab: <label>", beside Full screen, and not in More as well (2026-12-09: one
+  entry for one action, one tap from the pane; it was More's first item). It is its label only
+  (2026-12-08: the line under the menu item only restated the label). For an app, the confirm page, and the Details button's tooltip, say "You
   sign in to the app once more there.", the one fact the label does not carry.
-- **A move.** From a pane (its menu, Safari's line), and from Details while the resource has a pane
+- **A move.** From a pane (its head's button, Safari's line), and from Details while the resource has a pane
   in that Workspace page, the open is a move. The intent says so (`move`). When the control plane
   mints the tab's code for it, the open page (`/tab/<label>`, the dashboard's origin) writes
   `lem.tab.moved.v1.<w>`. The Workspace page that opened the window hears that as a storage event
@@ -775,7 +787,7 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
     keeps the state per user and Workspace tab ID (`lem.workspace.elsewhere.v1.<user>.<tab id>` in
     `D`'s `localStorage`, removed at sign-out and when the tab is closed or leaves the stored
     workspace), so a reload connects no second copy. **Use here** connects the pane again; the pane
-    menu has **Use here** in place of "Open in its own tab", and its X closes it. From Details,
+    head's button is **Use here** (ArrowSquareIn) in place of "Open in its own tab", and its X closes it. From Details,
     every pane of the resource that is still connected lets go. Opening the resource again from the
     rail or its machine page shows its placeholder pane, as for any tab already open; it does not
     connect it.
@@ -806,7 +818,7 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
 - **Home Screen:** Safari's "Add to Home Screen" works as a bookmark of the tab's `/`. No web app
   manifest: a standalone web app has storage of its own on iOS (M-6).
 - **Not available:** an engine too old for a guest app tab is the uniform not found, as in the
-  Workspace; a same-site deployment shows no menu item.
+  Workspace; a same-site deployment shows no such button.
 
 ## 14. Audit
 

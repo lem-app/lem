@@ -63,6 +63,7 @@ const F_TO_D = new Set([
   'copy_supported',
   'view_size',
   'stream_end',
+  'content',
 ]);
 
 /** What a connection needs of its frame; tests use a fake. */
@@ -79,7 +80,9 @@ export interface FrameHostLike {
 export class FrameHost implements FrameHostLike {
   readonly origin: string;
   readonly kind: FrameKind;
-  readonly el: HTMLIFrameElement;
+  /** The frame's element: a new one on each reload (reload). */
+  private frameEl: HTMLIFrameElement;
+  private readonly elementWatchers = new Set<(el: HTMLIFrameElement, was: HTMLIFrameElement) => void>();
   onMessage: ((m: FrameIn) => void) | null = null;
   /** A terminal's keys message (ADR-0015 §6.6): its window took the keys
    * (true) or lost them. The focus guard (the Workspace) or the tab shell
@@ -97,17 +100,7 @@ export class FrameHost implements FrameHostLike {
   constructor(kind: FrameKind, origin: string, title: string) {
     this.kind = kind;
     this.origin = origin;
-    const el = document.createElement('iframe');
-    el.setAttribute('sandbox', SANDBOX[kind]);
-    el.setAttribute('allow', ALLOW[kind]);
-    el.setAttribute('title', title);
-    // Out of the sequential focus order (ADR-0015 §5.4): Tab never moves
-    // the keys from one frame into the next, which the dashboard could not
-    // tell from a frame taking them (runtime/focus-guard.ts). A pane head's
-    // "Type in" gives a frame the keys from the keyboard.
-    el.tabIndex = -1;
-    el.className = 'h-full w-full border-0 bg-white';
-    this.el = el;
+    this.frameEl = this.make(title);
     this.listener = (e: MessageEvent) => {
       const w = this.el.contentWindow;
       if (w === null) return;
@@ -127,6 +120,24 @@ export class FrameHost implements FrameHostLike {
     };
   }
 
+  get el(): HTMLIFrameElement {
+    return this.frameEl;
+  }
+
+  private make(title: string): HTMLIFrameElement {
+    const el = document.createElement('iframe');
+    el.setAttribute('sandbox', SANDBOX[this.kind]);
+    el.setAttribute('allow', ALLOW[this.kind]);
+    el.setAttribute('title', title);
+    // Out of the sequential focus order (ADR-0015 §5.4): Tab never moves
+    // the keys from one frame into the next, which the dashboard could not
+    // tell from a frame taking them (runtime/focus-guard.ts). A pane head's
+    // "Type in" gives a frame the keys from the keyboard.
+    el.tabIndex = -1;
+    el.className = 'h-full w-full border-0 bg-white';
+    return el;
+  }
+
   mount(parent: HTMLElement): void {
     if (this.el.parentElement === parent) return;
     window.addEventListener('message', this.listener);
@@ -144,9 +155,36 @@ export class FrameHost implements FrameHostLike {
     if (ok) this.give();
   }
 
+  /**
+   * The frame loaded again, in a new element: a new window, so nothing the
+   * outgoing document posts (its `ready`, say, which app script in an app's
+   * frame can forge) passes the source check above, and that document ends
+   * at once, with its element.
+   */
   reload(): void {
+    // A new document: a give waits for its init (focus).
     this.inited = false;
-    this.el.src = this.origin + ENTRY[this.kind];
+    const old = this.frameEl;
+    // Not in the page: no document to replace, and an element swapped here
+    // would read as never mounted (start() would run again). Its src only.
+    if (old.parentElement === null) {
+      old.src = this.origin + ENTRY[this.kind];
+      return;
+    }
+    const fresh = this.make(old.getAttribute('title') ?? '');
+    this.frameEl = fresh;
+    fresh.src = this.origin + ENTRY[this.kind];
+    old.replaceWith(fresh);
+    for (const fn of [...this.elementWatchers]) fn(fresh, old);
+  }
+
+  /**
+   * Told when the frame's element is replaced (reload): what tracks frames
+   * by element (focus) follows it. Returns the unsubscribe.
+   */
+  onElement(fn: (el: HTMLIFrameElement, was: HTMLIFrameElement) => void): () => void {
+    this.elementWatchers.add(fn);
+    return () => this.elementWatchers.delete(fn);
   }
 
   /**

@@ -20,6 +20,7 @@
 // user's document, sizes, stale revisions, Origin) are SECURE: tests in
 // internal/cp/workspace and internal/cp/server.
 
+import path from 'node:path';
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D,
@@ -32,6 +33,7 @@ import {
   permitRequests,
   resourceFrame,
   signIn,
+  sleep,
   tab,
   typeIn,
   uniq,
@@ -148,4 +150,31 @@ test('a terminal and its machine renamed: the engine and the control plane keep 
     const back = await page.request.post(`${D}/v1/machines/${m}/rename`, { headers, data: { alias: MACHINES.a } });
     expect(back.status()).toBe(204);
   }
+});
+
+test("the not-found page: lem.gg's 404 look, one way home; nothing overflows at 390 or 320 px, and nothing breaks the CSP", async ({ page }) => {
+  test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
+  const csp: string[] = [];
+  page.on('console', (m) => {
+    if (/Content Security Policy/i.test(m.text())) csp.push(m.text());
+  });
+  await signIn(page);
+  await page.goto(`${D}/no-such-page`);
+  const nf = page.getByTestId('not-found');
+  await expect(nf.getByRole('heading', { name: 'Page not found', level: 1 })).toBeVisible({ timeout: 20_000 });
+  await expect(nf.getByRole('button')).toHaveCount(1);
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await sleep(300);
+    const box = await nf.boundingBox();
+    if (box === null) throw new Error(`no not-found page at ${width} px`);
+    expect(box.x + box.width, `the not-found page is wider than the screen at ${width} px`).toBeLessThanOrEqual(width);
+    expect(await page.getByRole('main').evaluate((e) => e.scrollWidth - e.clientWidth), `the page scrolls sideways at ${width} px`).toBeLessThanOrEqual(0);
+    await expect(nf.getByRole('button', { name: 'Back to home' })).toBeInViewport();
+    if (width !== 320) await page.screenshot({ path: path.resolve(`results/polish-screens/not-found-${width === 1280 ? 'desktop' : width}.png`) });
+  }
+  expect(csp, 'the not-found page broke the CSP').toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await nf.getByRole('button', { name: 'Back to home' }).click();
+  await expect(page).toHaveURL(`${D}/`);
 });

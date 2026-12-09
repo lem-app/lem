@@ -26,7 +26,7 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
-import type { FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
+import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
 import {
   AUTO_FALLBACK_MS,
   CHECK_TIMEOUT_MS,
@@ -87,6 +87,16 @@ const terminal: TerminalItem = {
   attached: 0,
 };
 
+const app: AppItem = {
+  ref: { kind: 'app', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW' },
+  label: 'grafana',
+  created_at: 1,
+  updated_at: 1,
+  upstream: { kind: 'loopback', port: 3000, family: 'v4' },
+  published: false,
+  reachability: 'reachable',
+};
+
 function setup(
   v: OfferVector,
   {
@@ -98,7 +108,10 @@ function setup(
     copy,
     guest,
     mode,
+    kind = 'terminal',
   }: {
+    /** What is connected to: a terminal, or an app. */
+    kind?: 'terminal' | 'app';
     autoFp?: boolean;
     relay?: boolean;
     vectorOn?: number;
@@ -112,10 +125,13 @@ function setup(
   } = {},
 ) {
   const posted: FrameOut[] = [];
+  let reloads = 0;
   const host: FrameHostLike = {
     onMessage: null,
     mount: () => {},
-    reload: () => {},
+    reload: () => {
+      reloads++;
+    },
     unmount: () => {},
     post: (m) => {
       posted.push(m);
@@ -219,7 +235,7 @@ function setup(
     userId: 'u_1',
     machineId: v.machine_id,
     engineVersion,
-    resource: terminal,
+    resource: kind === 'app' ? app : terminal,
     api,
     signaling,
     host,
@@ -253,6 +269,7 @@ function setup(
     refuseCreate,
     deps,
     meCalls: () => meCalls,
+    reloads: () => reloads,
   };
 }
 
@@ -264,6 +281,7 @@ async function connected(
     note?: 'exhausted' | 'unavailable';
     guest?: string;
     mode?: 'control' | 'view';
+    kind?: 'terminal' | 'app';
   } = {},
 ) {
   const s = setup(v, opts);
@@ -1780,5 +1798,107 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
     await flush();
     expect(s.listed(), 'the machine was checked').toBe(0);
     await endedHere(s, 1);
+  });
+});
+
+describe("ResourceConnection: an app frame's content word (display only) and Reload", () => {
+  /** An app connected: the offer passed to the frame, its answer sent, its
+   * state open. */
+  const openApp = async () => {
+    const s = await connected(base, { kind: 'app' });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'relay' });
+    await flush();
+    expect(s.conn.snapshot.status).toBe('open');
+    return s;
+  };
+
+  it('keeps what the frame says, for display', async () => {
+    const s = await openApp();
+    expect(s.conn.snapshot.content).toBeUndefined();
+    s.frame({ v: 1, t: 'content', s: 'loading' });
+    expect(s.conn.snapshot.content).toBe('loading');
+    s.frame({ v: 1, t: 'content', s: 'loaded' });
+    expect(s.conn.snapshot.content).toBe('loaded');
+  });
+
+  it('[secure] a forged or flapping content word only shows or hides the hint: no reload, request, signaling, close or reconnect spent', async () => {
+    const s = await openApp();
+    const posted = s.posted.length;
+    const sent = s.sent.length;
+    const left = s.limiter.left(app.ref.id);
+    for (let i = 0; i < 50; i++) {
+      for (const w of ['failed', 'loading', 'loaded'] as const) s.frame({ v: 1, t: 'content', s: w });
+      // Not in the contract: never taken either.
+      s.frame({ v: 1, t: 'content', s: 'reload' } as unknown as FrameIn);
+    }
+    await flush();
+    expect(s.conn.snapshot.content).toBe('loaded');
+    expect(s.reloads()).toBe(0);
+    expect(s.creates.length).toBe(1);
+    expect(s.posted.length).toBe(posted);
+    expect(s.sent.length).toBe(sent);
+    expect(s.limiter.left(app.ref.id)).toBe(left);
+    expect(s.conn.snapshot.status).toBe('open');
+  });
+
+  it("[secure] a terminal's frame has no content word", async () => {
+    const s = await connected(base);
+    s.frame({ v: 1, t: 'content', s: 'failed' });
+    expect(s.conn.snapshot.content).toBeUndefined();
+  });
+
+  it("Reload (the user's): the frame loaded again, init again, a new permit; counted by the limiter", async () => {
+    const s = await openApp();
+    s.frame({ v: 1, t: 'content', s: 'failed' });
+    const left = s.limiter.left(app.ref.id);
+    const inits = s.posted.filter((m) => m.t === 'init').length;
+    const reloaded = s.conn.reloadFrame();
+    await flush();
+    expect(s.reloads()).toBe(1);
+    expect(s.conn.snapshot.status).toBe('connecting');
+    expect(s.conn.snapshot.content).toBeUndefined();
+    // The old connection is told to close.
+    expect(s.posted.some((m) => m.t === 'close' && m.cid === base.cid)).toBe(true);
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await reloaded;
+    await flush();
+    expect(s.posted.filter((m) => m.t === 'init').length).toBe(inits + 1);
+    expect(s.creates.length).toBe(2);
+    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+  });
+
+  it("Reload and the Connection dialog's Reconnect do not fight: one token each, one permit for the reload", async () => {
+    const s = await openApp();
+    const left = s.limiter.left(app.ref.id);
+    const reloaded = s.conn.reloadFrame();
+    await flush();
+    expect(s.reloads()).toBe(1);
+    // The dialog's Reconnect, while the frame is loading again: nothing to
+    // prepare yet, so nothing spent and nothing posted.
+    const posted = s.posted.length;
+    await s.conn.reconnect('relay');
+    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+    expect(s.posted.length).toBe(posted);
+    expect(s.conn.snapshot.status).toBe('connecting');
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await reloaded;
+    await flush();
+    // The reload's own connect, on the transport chosen meanwhile.
+    expect(s.creates.length).toBe(2);
+    expect(s.creates[1]?.transport).toBe('relay');
+    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+  });
+
+  it('Reload over the cap (another tab took the last) does nothing, and leaves the live connection be', async () => {
+    const s = await openApp();
+    while (s.limiter.left(app.ref.id) > 0) s.limiter.take(app.ref.id);
+    const posted = s.posted.length;
+    await s.conn.reloadFrame();
+    expect(s.reloads()).toBe(0);
+    expect(s.posted.length).toBe(posted);
+    expect(s.conn.snapshot.status).toBe('open');
   });
 });

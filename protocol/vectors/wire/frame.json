@@ -840,6 +840,63 @@
       "ok": true
     },
     {
+      "id": "content-loading",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"loading\"}",
+      "ok": true
+    },
+    {
+      "id": "content-unknown-member",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"loading\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "content-missing-v",
+      "name": "content",
+      "json": "{\"t\":\"content\",\"s\":\"loading\"}",
+      "ok": false
+    },
+    {
+      "id": "content-missing-t",
+      "name": "content",
+      "json": "{\"v\":1,\"s\":\"loading\"}",
+      "ok": false
+    },
+    {
+      "id": "content-missing-s",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\"}",
+      "ok": false
+    },
+    {
+      "id": "content-case-folded-duplicate",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"loading\",\"S\":\"loading\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "content-other-version",
+      "name": "content",
+      "json": "{\"v\":2,\"t\":\"content\",\"s\":\"loading\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "content-loaded",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"loaded\"}",
+      "ok": true
+    },
+    {
+      "id": "content-failed",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"failed\"}",
+      "ok": true
+    },
+    {
       "id": "copy_supported-ok",
       "name": "copy_supported",
       "json": "{\"v\":1,\"t\":\"copy_supported\"}",
@@ -1295,6 +1352,27 @@
       "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"ended\",\"message\":\"from the engine\"}",
       "ok": false,
       "note": "no text from the engine"
+    },
+    {
+      "id": "content-other",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"shown\"}",
+      "ok": false,
+      "note": "s is loading, loaded or failed"
+    },
+    {
+      "id": "content-title",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"loaded\",\"title\":\"the app's\"}",
+      "ok": false,
+      "note": "nothing of the app's"
+    },
+    {
+      "id": "content-url",
+      "name": "content",
+      "json": "{\"v\":1,\"t\":\"content\",\"s\":\"loaded\",\"url\":\"https://a.example/\"}",
+      "ok": false,
+      "note": "nothing of the app's"
     },
     {
       "id": "offer-sdp-oversize",

@@ -26,6 +26,7 @@ import {
   ArrowSquareOutIcon,
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
+  BrowsersIcon,
   CircleNotchIcon,
   DotsThreeIcon,
   EyeSlashIcon,
@@ -34,24 +35,25 @@ import {
   KeyIcon,
   PencilSimpleIcon,
   PlugsIcon,
-  PlusIcon,
   ProhibitIcon,
   ShareNetworkIcon,
   ShieldWarningIcon,
   SignInIcon,
+  TerminalIcon,
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
-import { SafariLine, useOwnTabItem } from '@/components/own-tab/OwnTab';
+import { OWN_TAB, SafariLine, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
 import { FullPresence, GuestBar, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
+import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
@@ -112,7 +114,13 @@ export const PANE_NAME: Record<'split' | 'stack', readonly [string, string]> = {
   stack: ['Top pane', 'Bottom pane'],
 };
 
-/** A pane head's `+`: another tab like the one in the pane, next to it. */
+/** A pane head's "another one beside": another tab like the one in the
+ * pane, next to it. For an app, the same app again (its own frame and
+ * connection): a duplicate, drawn as two windows (Browsers; never Copy, which
+ * reads as the clipboard). For a terminal, a new terminal on
+ * the same machine (a fresh shell, never a second view of this one): drawn
+ * as a terminal prompt. Never a plus: the tab strip's `+` (Add to
+ * workspace) is the only one. */
 export interface BesideAction {
   /** The button's name: what it does, with the tab's name. */
   label: string;
@@ -121,9 +129,17 @@ export interface BesideAction {
   run: () => void;
 }
 
-/** A pane's head: what is in it, its connection (a button: the connection
- * dialog), `+` (another tab like it), Full screen and More (the resource
- * dialog). */
+/**
+ * A pane's head: what is in it, its connection (a button: the connection
+ * dialog), another one beside it, Open in its own tab (Use here while it is
+ * there), Full screen and More (the resource dialog).
+ *
+ * Narrow (a phone, 320 px up), the buttons are icons only and all stay: one
+ * tap each. What gives way, in order: the machine's name (a screen reader's
+ * only, below sm), Full screen's word (below sm), then the connection chip's
+ * words, down to its dot (it shrinks first, by weight), and only then the
+ * resource's name, which keeps what the chip has given up.
+ */
 export function PaneHead({
   tab,
   onFull,
@@ -162,27 +178,34 @@ export function PaneHead({
   const tooOld = newerEngineNeeded(app ? 'appSharing' : 'sharing', engine) !== null;
   // Apps only where the deployment shares them (me.app_sharing).
   const shareable = app ? appsOn : sharing && tab.ref.kind === 'terminal';
-  // In its own tab, for the owner and a guest alike (ADR-0014 §13): once
-  // the tab is opened this pane keeps its place and lets go of its
-  // connection (elsewhere), and stays connected when it is not. Open in its
-  // own tab, the item is Use here.
-  const { workspace } = useLem();
+  // In its own tab, for the owner and a guest alike (ADR-0014 §13), a
+  // button of the head (not in More): once the tab is opened this pane
+  // keeps its place and lets go of its connection (elsewhere), and stays
+  // connected when it is not. Open in its own tab, it is Use here. Only
+  // where the control plane offers own tabs; enabled once the tab's label is
+  // computed.
+  const { session, workspace } = useLem();
   const moved = () => workspace.elsewhere(tab.id);
-  const ownTabItem = useOwnTabItem(tab.machineId, tab.ref, moved);
-  const ownTab: MenuItem | null =
+  const openOwn = useOpenOwnTab(tab.machineId, tab.ref.id, moved);
+  const ownTab: { name: string; icon: ReactNode; disabled: boolean; run: () => void } | null =
     tab.elsewhere === true
       ? {
-          label: USE_HERE,
+          name: USE_HERE,
           icon: <ArrowSquareInIcon aria-hidden="true" />,
-          onSelect: () => workspace.useHere(tab.id),
+          disabled: false,
+          run: () => workspace.useHere(tab.id),
         }
-      : ownTabItem;
+      : session.own_tab === true
+        ? {
+            name: OWN_TAB,
+            icon: <ArrowSquareOutIcon aria-hidden="true" />,
+            disabled: openOwn === null,
+            run: () => openOwn?.(),
+          }
+        : null;
   const more: MenuItem[] = guest
-    ? ownTab === null
-      ? []
-      : [ownTab]
+    ? []
     : [
-        ...(ownTab === null ? [] : [ownTab]),
         {
           label: 'Rename…',
           icon: <PencilSimpleIcon aria-hidden="true" />,
@@ -215,10 +238,10 @@ export function PaneHead({
       ];
   return (
     <>
-      <div className="flex items-center gap-x-3 px-3 py-1.5 text-xs">
+      <div className="flex items-center gap-x-2 px-3 py-1.5 text-xs sm:gap-x-3" data-testid="pane-head">
         <span className="flex min-w-0 items-center gap-2">
           <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="truncate">
+          <span className="truncate" data-testid="pane-name">
             <span className="font-medium">{label}</span>
             {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
             <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
@@ -232,7 +255,8 @@ export function PaneHead({
             aria-label={`Connection: ${label}`}
             title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
             className={cn(
-              'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              // shrink-[8]: its words give way before the resource's name.
+              'inline-flex min-w-0 shrink-[8] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               chipTone[t],
             )}
             onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
@@ -246,17 +270,34 @@ export function PaneHead({
             <Button
               size="xs"
               variant="ghost"
+              className="max-sm:px-2"
               aria-label={beside.label}
               title={beside.title}
               disabled={beside.disabled}
               onClick={beside.run}
+              data-testid="pane-beside"
             >
-              <PlusIcon aria-hidden="true" />
+              {app ? <BrowsersIcon aria-hidden="true" /> : <TerminalIcon aria-hidden="true" />}
+            </Button>
+          )}
+          {ownTab !== null && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="max-sm:px-2"
+              aria-label={`${ownTab.name}: ${label}`}
+              title={ownTab.name}
+              disabled={ownTab.disabled}
+              onClick={ownTab.run}
+              data-testid="pane-own-tab"
+            >
+              {ownTab.icon}
             </Button>
           )}
           <Button
             size="xs"
             variant="ghost"
+            className="max-sm:px-2"
             onClick={onFull}
             aria-label={`Full screen: ${label}`}
             title="Full screen: this pane fills the screen. Exit with the button at its top right."
@@ -268,6 +309,7 @@ export function PaneHead({
             <MenuButton
               size="xs"
               variant="ghost"
+              className="max-sm:px-2"
               aria-label={`More: ${label}`}
               title="More"
               menuLabel={`More: ${label}`}
@@ -444,9 +486,13 @@ function Elsewhere({ tab, at }: { tab: Tab; at: string }) {
 export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   const s = useConn(tab);
   const inv = useInventory();
-  if (s.status === 'open') return null;
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
   if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} />;
+  // Open: an app's hint if it has shown nothing yet.
+  if (s.status === 'open')
+    return tab.conn !== null && tab.ref.kind === 'app' ? (
+      <StillLoading conn={tab.conn} label={tab.label} className={at} />
+    ) : null;
   const where = `${tab.label} on ${tab.machineAlias}`;
   const again = (
     <Button size="sm" variant="outline" onClick={() => void inv.reload()}>

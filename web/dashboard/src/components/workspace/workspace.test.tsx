@@ -13,7 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { BrowsersIcon, CopyIcon, PlusIcon, TerminalIcon } from '@phosphor-icons/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -33,7 +34,7 @@ import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
 import { list, machine, renderSignedIn } from '@/test-utils';
 import { share } from '@/test-sharing';
 import type { Api } from '@/api/client';
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 
 // The connection is faked: it mounts its frame where it is started, and its
 // state is set by the test. `made` lists the resource of each one made.
@@ -654,8 +655,8 @@ describe('Add to workspace', () => {
   });
 });
 
-describe("A pane's +", () => {
-  /** Presses a pane head's +, once the inventory says its machine is online. */
+describe("A pane's another-one-beside button", () => {
+  /** Presses a pane head's another-one-beside button, once the inventory says its machine is online. */
   async function plus(name: string) {
     const button = screen.getByRole('button', { name }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
@@ -663,6 +664,33 @@ describe("A pane's +", () => {
       fireEvent.click(button);
     });
   }
+
+  it('is never a plus (the tab strip’s Add is the only one) nor the clipboard’s Copy: an app’s draws two windows, a terminal’s a prompt', async () => {
+    // Each icon as Phosphor draws it, to compare the buttons' with.
+    const drawn = (icon: ReactNode) => {
+      const r = render(<>{icon}</>);
+      const svg = r.container.innerHTML;
+      r.unmount();
+      return svg;
+    };
+    const PLUS = drawn(<PlusIcon aria-hidden="true" />);
+    const COPY = drawn(<CopyIcon aria-hidden="true" />);
+    const WINDOWS = drawn(<BrowsersIcon aria-hidden="true" />);
+    const PROMPT = drawn(<TerminalIcon aria-hidden="true" />);
+    const pluses = () =>
+      screen
+        .getAllByRole('button')
+        .filter((b) => b.innerHTML === PLUS)
+        .map((b) => b.getAttribute('aria-label'));
+    const { ws } = setup();
+    await open(ws, WEB);
+    expect(screen.getByRole('button', { name: 'Open web in another tab' }).innerHTML).toBe(WINDOWS);
+    expect(screen.getAllByRole('button').filter((b) => b.innerHTML === COPY)).toEqual([]);
+    expect(pluses()).toEqual(['Add to workspace']);
+    await open(ws, SHELL);
+    expect(screen.getByRole('button', { name: 'New terminal on alpha' }).innerHTML).toBe(PROMPT);
+    expect(pluses()).toEqual(['Add to workspace']);
+  });
 
   it('an app: another tab onto it, with its own frame and connection; lists still show the one there is', async () => {
     const { ws } = setup();

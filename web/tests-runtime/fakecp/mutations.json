@@ -1974,5 +1974,69 @@
         "replace": "                term.reset();\n"
       }
     ]
+  },
+  "frame-controller-deadline": {
+    "control": "Field report 2026-12-08: the connection frame waits for its controller with no deadline, so a late claim still makes the content frame",
+    "spec": "FL-01",
+    "target": "runtime:connection.js",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "    return new Promise((resolve) => {\n        let waited = 0;\n",
+        "replace": "    return new Promise((resolve) => {\n        setTimeout(() => { clearInterval(timer); sw.removeEventListener('controllerchange', done); }, 3000);\n        let waited = 0;\n"
+      }
+    ]
+  },
+  "frame-worker-failed-said": {
+    "control": "Field report 2026-12-08: a label worker that does not come up is said (content failed), not swallowed",
+    "spec": "FL-02",
+    "target": "runtime:app-frame.js",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "                    workerFailed = true;\n                    say('failed');\n",
+        "replace": "                    workerFailed = true;\n"
+      }
+    ]
+  },
+  "dash-content-acts": {
+    "control": "Field report 2026-12-08: the dashboard never acts on an app frame's content word (forgeable by app script) but to show the hint",
+    "spec": "FL-03",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.set({ content: word });",
+        "replace": "this.set({ content: word });\n    if (word === \"failed\") void this.reloadFrame();",
+        "count": 2
+      }
+    ]
+  },
+  "frame-loaded-on-commit": {
+    "control": "Review of #273 (S2-1): an app frame says loaded once a document of the app has committed, not on its load event, which waits for every image and nested frame",
+    "spec": "FL-01",
+    "target": "runtime:app-frame.js",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "            if (content.el !== null && contentState(content.el) === 'app') {\n",
+        "replace": "            if (false) {\n"
+      }
+    ]
+  },
+  "dash-content-app-only": {
+    "control": "Field report 2026-12-08: the content word is an app's: a terminal frame's is not kept, nor is the hint shown over a terminal (both places removed)",
+    "spec": "FL-04",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.d.resource.ref.kind === \"app\" && this.initPosted && !this.closed) this.contentSaid(m.s);",
+        "replace": "if (this.initPosted && !this.closed) this.contentSaid(m.s);",
+        "count": 2
+      },
+      {
+        "find": "tab.conn !== null && tab.ref.kind === \"app\" ?",
+        "replace": "tab.conn !== null ?"
+      }
+    ]
   }
 }

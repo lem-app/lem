@@ -274,3 +274,50 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     ).toEqual(['init']);
   });
 });
+
+describe('FrameHost: reload', () => {
+  it("[secure] the frame comes back in a new element: the outgoing document's messages (a forged ready) are not taken, the new one's are", () => {
+    const f = frame();
+    const before = f.host.el;
+    const old = before.contentWindow;
+    if (old === null) throw new Error('no frame window');
+    f.host.reload();
+    const now = f.host.el;
+    expect(now).not.toBe(before);
+    expect(before.isConnected).toBe(false);
+    expect(now.parentElement).toBe(f.parent);
+    expect(now.getAttribute('title')).toBe('Terminal: t');
+    expect(now.getAttribute('sandbox')).toBe(before.getAttribute('sandbox'));
+    expect(now.src).toBe(`${ORIGIN}/__bb/term`);
+    f.deliver({ v: 1, t: 'ready', build: 'abcdef012345' }, { source: old });
+    expect(f.got).toEqual([]);
+    f.deliver({ v: 1, t: 'ready', build: 'abcdef012345' }, { source: now.contentWindow });
+    expect(f.got.map((m) => m.t)).toEqual(['ready']);
+  });
+});
+
+describe('FrameHost: reload, the element', () => {
+  it('tells who watches the element of the new one (and the old), once per reload, until unsubscribed', () => {
+    const f = frame();
+    const seen: [HTMLIFrameElement, HTMLIFrameElement][] = [];
+    const stop = f.host.onElement((el, was) => seen.push([el, was]));
+    const first = f.host.el;
+    f.host.reload();
+    expect(seen).toEqual([[f.host.el, first]]);
+    stop();
+    f.host.reload();
+    expect(seen).toHaveLength(1);
+  });
+
+  it('a frame not in the page keeps its element: only its src is set, nothing is told', () => {
+    const host = new FrameHost('app', ORIGIN, 'App: a');
+    const told = vi.fn();
+    host.onElement(told);
+    const el = host.el;
+    host.reload();
+    expect(host.el).toBe(el);
+    expect(el.parentElement).toBeNull();
+    expect(el.src).toBe(`${ORIGIN}/__bb/start`);
+    expect(told).not.toHaveBeenCalled();
+  });
+});
