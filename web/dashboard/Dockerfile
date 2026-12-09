@@ -22,20 +22,29 @@ WORKDIR /src/web/dashboard
 COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --silent
 
-FROM deps AS check
+# The sources over the installed packages: a source change re-runs only the
+# COPYs below, never the install.
+FROM deps AS src
 WORKDIR /src
 COPY internal/control/web ./internal/control/web
 COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
-# The admin dashboard (ADR-0012 §4) is its own bundle, dist-admin; the last
-# step proves the user dashboard's dist carries none of it.
-CMD ["sh", "-c", "set -e; pnpm exec tsc -b --noEmit; pnpm exec eslint .; pnpm exec prettier --check .; pnpm exec vitest run; pnpm exec vite build; pnpm exec vite build --config vite.admin.config.ts; node scripts/check-admin-bundle.mjs"]
 
 # The built dashboard (dist) and admin dashboard (dist-admin), for the
-# runtime test harness (web/tests-runtime) and the release images.
-FROM check AS build
+# runtime test harness (web/tests-runtime) and the release images
+# (--target build). Not built for the check: the check builds both itself.
+FROM src AS build
 ARG LEM_DASHBOARD_MINIFY=1
 RUN LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build \
  && LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build --config vite.admin.config.ts
+
+# The check, the last stage, so a plain `docker build` (no --target) makes
+# this image and skips the build stage above. scripts/check.sh: tsc -b,
+# eslint, prettier, vitest and both builds at once, then the admin-bundle
+# check (the admin dashboard, ADR-0012 §4, is its own bundle, dist-admin:
+# the user dashboard's dist carries none of it). `--quick FILE...` is
+# scripts/dev.sh's inner loop.
+FROM src AS check
+CMD ["sh", "scripts/check.sh"]
