@@ -17,7 +17,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MeResponse, ResourceRef } from '@/api/types';
-import { PaneHead } from '@/components/workspace/Panes';
+import { PaneHead, PaneState } from '@/components/workspace/Panes';
 import { INTENT_PREFIX, MOVED_PREFIX, MOVED_WATCH_MS, tabNav, takeIntent } from '@/lib/own-tab';
 import type { IdleTab } from '@/runtime/workspace';
 import { fakeWorkspace, list, machine, renderSignedIn } from '@/test-utils';
@@ -76,7 +76,12 @@ function tab(ref: ResourceRef, guest = false): IdleTab {
 const TRM: ResourceRef = { kind: 'terminal', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW' };
 const APP: ResourceRef = { kind: 'app', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW' };
 
-function head(t: IdleTab, ownTab: boolean, close: (id: string) => void = () => {}) {
+function head(
+  t: IdleTab,
+  ownTab: boolean,
+  elsewhere: (id: string) => void = () => {},
+  ws: { close?: (id: string) => void; useHere?: (id: string) => void } = {},
+) {
   return renderSignedIn(
     <PaneHead
       tab={t}
@@ -85,7 +90,11 @@ function head(t: IdleTab, ownTab: boolean, close: (id: string) => void = () => {
     />,
     {
       api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
-      lem: { cfg: CFG as never, session: SESSION(ownTab), workspace: { ...fakeWorkspace(), close } as never },
+      lem: {
+        cfg: CFG as never,
+        session: SESSION(ownTab),
+        workspace: { ...fakeWorkspace(), elsewhere, close: () => {}, useHere: () => {}, ...ws } as never,
+      },
     },
   );
 }
@@ -183,51 +192,67 @@ describe('Open in its own tab, in the Workspace tab’s menu', () => {
   });
 });
 
-describe('Open in its own tab is a move', () => {
+describe('Open in its own tab: the pane lets go of its connection once the tab is opened', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('the pane closes once the open page says its tab was opened, and the mark goes', async () => {
+  it('the pane lets go (never closes) once the open page says its tab was opened, and the mark goes', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     const close = vi.fn();
-    head(tab(APP, true), true, close);
+    const elsewhere = vi.fn();
+    head(tab(APP, true), true, elsewhere, { close });
     const w = await clickOwnTab('grafana', open);
     expect(w).not.toBe('');
     // The intent asks for the mark.
     expect(intentOf(w).move).toBe(true);
-    // The window is open; its tab is not yet: the pane stays.
-    expect(close).not.toHaveBeenCalled();
+    // The window is open; its tab is not yet: the pane stays connected.
+    expect(elsewhere).not.toHaveBeenCalled();
     // Another open's mark is not this one's; nor is one in another storage.
     openPageSaysMoved('AAAAAAAAAAAAAAAAAAAAAA');
     openPageSaysMoved(w, sessionStorage);
-    expect(close).not.toHaveBeenCalled();
+    expect(elsewhere).not.toHaveBeenCalled();
     openPageSaysMoved(w);
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(close).toHaveBeenCalledWith('tab_1');
+    expect(elsewhere).toHaveBeenCalledTimes(1);
+    expect(elsewhere).toHaveBeenCalledWith('tab_1');
+    expect(close).not.toHaveBeenCalled();
     expect(localStorage.getItem(MOVED_PREFIX + w)).toBeNull();
     // Once only.
     openPageSaysMoved(w);
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(elsewhere).toHaveBeenCalledTimes(1);
+  });
+
+  it('a pane open in its own tab: its menu says Use here in place of Open in its own tab, and nothing else is new', async () => {
+    const useHere = vi.fn();
+    head({ ...tab(TRM), elsewhere: true }, true, () => {}, { useHere });
+    fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
+    const items = await waitFor(() => screen.getAllByRole('menuitem'));
+    expect(items.map((e) => e.textContent)).toEqual(['Use here', 'Rename…', 'Details']);
+    fireEvent.click(items[0] as HTMLElement);
+    expect(useHere).toHaveBeenCalledWith('tab_1');
+    // No connection chip: there is no connection, and the state is not
+    // worded as the action that caused it.
+    expect(screen.queryByRole('button', { name: 'Connection: shell' })).toBeNull();
+    expect(screen.queryByText('Open in its own tab')).toBeNull();
   });
 
   it('the pane stays when the tab was not opened: a blocked window, a refused open, or one never finished', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
-    const close = vi.fn();
-    head(tab(TRM), true, close);
+    const elsewhere = vi.fn();
+    head(tab(TRM), true, elsewhere);
     const w = await clickOwnTab('shell', open, () => vi.useFakeTimers());
     expect(open).toHaveBeenCalledTimes(1);
     // Nothing comes: no page took the intent (blocked) or none minted
     // (refused, cancelled). Past the wait, a late mark moves nothing.
     vi.advanceTimersByTime(MOVED_WATCH_MS + 1);
     openPageSaysMoved(w);
-    expect(close).not.toHaveBeenCalled();
+    expect(elsewhere).not.toHaveBeenCalled();
   });
 
   it('where storage refuses the intent: no w, so no move; the pane stays', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
-    const close = vi.fn();
-    head(tab(TRM), true, close);
+    const elsewhere = vi.fn();
+    head(tab(TRM), true, elsewhere);
     const w = await clickOwnTab('shell', open, () =>
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new Error('QuotaExceededError');
@@ -235,13 +260,35 @@ describe('Open in its own tab is a move', () => {
     );
     expect(open).toHaveBeenCalledTimes(1);
     expect(w).toBe('');
-    expect(close).not.toHaveBeenCalled();
+    expect(elsewhere).not.toHaveBeenCalled();
+  });
+});
+
+describe('A pane open in its own tab', () => {
+  it('shows its state in one line and Use here, which brings it back', () => {
+    const useHere = vi.fn();
+    renderSignedIn(<PaneState tab={{ ...tab(TRM), idle: 'ready', elsewhere: true }} place="" />, {
+      api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
+      lem: { cfg: CFG as never, session: SESSION(true), workspace: { ...fakeWorkspace(), useHere } as never },
+    });
+    const state = screen.getByTestId('pane-elsewhere');
+    expect(state.textContent).toBe('In its own tabUse here');
+    expect(screen.queryByText(/Connecting/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use here' }));
+    expect(useHere).toHaveBeenCalledWith('tab_1');
   });
 });
 
 describe('Open in its own tab, from Details', () => {
-  function details(panes: IdleTab[], close: (id: string) => void) {
-    const ws = { ...fakeWorkspace(), snapshot: { waiting: 0, tabs: panes, full: null }, close };
+  function details(panes: IdleTab[], elsewhere: (id: string) => void) {
+    const ws = {
+      ...fakeWorkspace(),
+      snapshot: { waiting: 0, tabs: panes, full: null },
+      elsewhere,
+      close: () => {
+        throw new Error('Details closed a pane');
+      },
+    };
     return renderSignedIn(<OwnTabButton machineId={ALPHA.machine_id} resource={APP} />, {
       api: {},
       lem: { cfg: CFG as never, session: SESSION(true), workspace: ws as never },
@@ -254,26 +301,30 @@ describe('Open in its own tab, from Details', () => {
     return /#w=([A-Za-z0-9_-]{22})$/.exec(String(open.mock.calls[0]?.[0] ?? ''))?.[1] ?? '';
   }
 
-  it('with a pane of the resource in this page: a move, as the menu’s; another resource’s pane stays', async () => {
+  it('with a pane of the resource in this page: as the menu’s, it lets go; another resource’s pane stays', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
-    const close = vi.fn();
+    const elsewhere = vi.fn();
     const other: IdleTab = { ...tab(TRM), id: 'tab_2' };
-    details([tab(APP), other], close);
+    details([tab(APP), other], elsewhere);
     const w = await click(open);
     expect(intentOf(w).move).toBe(true);
     openPageSaysMoved(w);
-    expect(close.mock.calls).toEqual([['tab_1']]);
+    expect(elsewhere.mock.calls).toEqual([['tab_1']]);
   });
 
-  it('with none: nothing to move, and no mark asked for', async () => {
-    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
-    const close = vi.fn();
-    details([], close);
-    const w = await click(open);
-    expect(w).not.toBe('');
-    expect(intentOf(w)).not.toHaveProperty('move');
-    openPageSaysMoved(w);
-    expect(close).not.toHaveBeenCalled();
+  it('with none, or only panes open in their own tab already: nothing to let go, and no mark asked for', async () => {
+    for (const panes of [[], [{ ...tab(APP), elsewhere: true as const }]]) {
+      const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+      const elsewhere = vi.fn();
+      details(panes, elsewhere);
+      const w = await click(open);
+      expect(w).not.toBe('');
+      expect(intentOf(w)).not.toHaveProperty('move');
+      openPageSaysMoved(w);
+      expect(elsewhere).not.toHaveBeenCalled();
+      cleanup();
+      vi.restoreAllMocks();
+    }
   });
 });
 
