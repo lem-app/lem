@@ -161,8 +161,9 @@ Still open before any outside user:
   re-authentication by Lem's own callback time, sign out everywhere, recent sign-ins and a
   machine-added banner, on branch `feat/sign-in`, merged.
 - Sign-up allowlist (ADR-0006 R-2, with ADR-0007's A-01), on branch `feat/signup-allowlist`:
-  `signup: "allowlist" | "open"` is required; the hosted service is closed by default, and a
-  sign-in no entry admits creates nothing and ends on a "Not invited yet" page. Entries and the
+  `signup: "allowlist" | "open"` is required; the hosted service started closed (it now runs
+  `open`, a public alpha), and under an allowlist a sign-in no entry admits creates nothing and
+  ends on a "No access yet" page (titled "Not invited yet" until 2026-12-09). Entries and the
   restore steps are `lem-control admin` commands on the host (`allow`, `disallow`, `list`,
   `revoke-sessions --all`, `raise-epochs --by N`, `revoke-machine`); no network admin API.
 

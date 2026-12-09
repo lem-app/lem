@@ -198,12 +198,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' $r --http1.1 -H "Cookie: x=$(head -c 7
 openssl s_client -connect "$CP_IP:443" -servername nothing.lem.gg </dev/null 2>&1 | grep -c 'BEGIN CERTIFICATE'   # 0
 ```
 
-**The §7.2 check.** In a browser with the hosts entry, sign in at `https://app.lem.gg` with an
-account that is *not* allowed (a second Google account). It must end on "Not invited yet", and on
-the CP instance `sudo /opt/lem/deploy/bin/lem-admin list` must show no new user (a refused sign-in
-writes no row; the "users no entry admits" section stays absent), while the log shows the refused
-`(iss, sub)`: `sudo docker logs lem-cp-control-1 2>&1 | grep -i refused`. Then sign in as the owner:
-admitted, and `lem-admin list` shows the entry bound to the owner's subject.
+**The §7.2 check** (with `LEM_SIGNUP=allowlist`; the hosted service now runs `open`, a public
+alpha, where any account is admitted and this check does not apply). In a browser with the hosts
+entry, sign in at `https://app.lem.gg` with an account that is *not* allowed (a second Google
+account). It must end on "No access yet", and on the CP instance `sudo
+/opt/lem/deploy/bin/lem-admin list` must show no new user (a refused sign-in writes no row; the
+"users no entry admits" section stays absent), while the log shows the refused `(iss, sub)`: `sudo
+docker logs lem-cp-control-1 2>&1 | grep -i refused`. Then sign in as the owner: admitted, and
+`lem-admin list` shows the entry bound to the owner's subject.
 
 Then the relay: run [`coturn.md`](coturn.md)'s checks against `turn.lem.gg`. When all of this
 holds, publish the `app` and `*.u` records ([`lightsail.md`](lightsail.md) step 9), then create the

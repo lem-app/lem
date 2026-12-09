@@ -18,7 +18,7 @@ key to the control-plane host. Each job is a question; each page answers one.
 | Job | The question | Where |
 |---|---|---|
 | Health | Is the service working? Is anything failing closed? | Overview (attention list), System |
-| Growth and onboarding | Who signed up? Is anyone stuck: invited but never in, refused, an enrollment that never finished? | Overview, Sign-ups, Enrollments, Users |
+| Growth and onboarding | Who signed up? Is anyone stuck: an enrollment that never finished, or with an allowlist, an allowed address never used or a refused sign-up? | Overview, Sign-ups, Enrollments, Users |
 | Relay and cost | Who is relaying, how much this month, will it pass the budget? Is the meter reporting? | Relay, Overview |
 | Abuse and attack | Floods, locked codes, cloned keys, failed machine sign-ins, refused sign-ups | Overview (attention), Audit |
 | The fleet | What engine versions are out there, how many are behind? | Machines, System |
@@ -91,7 +91,7 @@ Numbers right-aligned with tabular figures (`tabular-nums`).
 │ ┌───────────────────────────────────────────────────────────────────────────────────────────────┐ │
 │ │ ⚠ Relay refused to everyone: no relay meter report for 60 s                       Relay →     │ │
 │ │ ⚠ 2 users used over 80% of their relay allowance this month                       Relay →     │ │
-│ │ ⓘ 3 sign-ups refused in the last 24 hours: someone may be waiting for an invite  Sign-ups →  │ │
+│ │ ⓘ 3 sign-ups refused in the last 24 hours: someone may be waiting to be allowed   Sign-ups →  │ │
 │ │ ⓘ 4 machines run an engine older than v0.1.4                                      Machines →  │ │
 │ └───────────────────────────────────────────────────────────────────────────────────────────────┘ │
 │                                                                                                   │
@@ -171,6 +171,10 @@ Numbers right-aligned with tabular figures (`tabular-nums`).
 │ └──────────────────────────────────────────────────────────────────────────────────────────────┘ │
 ```
 
+The Allowlist row shows the entries that admit the account; with sign-up open it shows only when
+one exists, and the command line reads "To disable this account" (`disallow` disables it in either
+mode).
+
 Below Account, **Limits**: the user's plan and every limit `lem-control admin entitle` knows
 (ADR-0011 §10.3), each with its value; one the operator set is marked "Set by the operator" with
 its note and when, and the `entitle` command is shown for copying. Relay counts against the user's
@@ -216,16 +220,30 @@ pending one older than its poll interval × 3 shows "Not polling". The hostname 
 
 ### 3.7 Sign-ups `/admin/signups`
 
-Mode first ("Sign-up is allowlist: only allowed accounts can sign up"), the providers configured,
-then three sections:
+Mode first, then the providers configured, then what the mode makes useful. The hosted service runs
+sign-up open (a public alpha); a self-hoster may run an allowlist. Nothing on the page calls either
+"invite-only".
+
+**Sign-up open** ("Sign-up is open: anyone a configured provider signs in becomes a user"):
+
+- **Recent sign-ups** (the newest 50 users, entry or not): id and email, provider, status, created.
+- **Disabled users** (the newest 500): the same columns. With sign-up open, `disallow` (which
+  disables an account) is what keeps someone out.
+- **Refused sign-ups**, only when the control plane still keeps some: "Refused while sign-up was
+  allowlist." Sign-up open refuses no one.
+- **Allowlist entries**, only when some exist, last: the allowlist mode's table below, with "They
+  limit nothing while sign-up is open." and "Not signed in yet" as a plain outline badge, not a
+  warning (nobody is waiting on it).
+
+**Allowlist** ("Sign-up is allowlist: only allowed accounts can sign up"), three sections:
 
 - **Allowlist** (`n` entries): entry id, provider, kind (`Email`, `Account`), bound (to a user id,
-  linked, with that user's email) or "Not signed in yet" (an invited person who never came: the
+  linked, with that user's email) or "Not signed in yet" (an allowed address never used: the
   "stuck" signal), added. An email entry's own address is hidden; `Show email` reveals it in that
-  row (one audited read per entry, §7): an invited person is not a user, so their address is never
-  in a list. A bound row offers it too: the address the entry was made for may differ from the
-  user's email now (a provider's address for a user can change after binding), and the row shows
-  the user's. The command to remove an entry is shown for copying.
+  row (one audited read per entry, §7): the person it allows is not a user yet, so their address
+  is never in a list. A bound row offers it too: the address the entry was made for may differ from
+  the user's email now (a provider's address for a user can change after binding), and the row
+  shows the user's. The command to remove an entry is shown for copying.
 - **Refused sign-ups** (the newest 50 of the 1,000 the control plane keeps): time and network.
   Counts for 24 hours and 7 days. The text says where the identity to `allow` is: "The provider
   and subject of each refusal are in lem-control's log (`docker compose logs control`), never in
@@ -364,11 +382,11 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 | `service` | `service` (origin, version, commit, started, sign-up mode): the shell's banner on every page; no account data, not audited |
 | `overview?window=24h\|7d\|30d` | `attention[]` (`level`, `code`, `count`, `link`), `users`, `machines`, `live`, `relay`, `enrollments`, `signups`, `daily[]` (30 days of `new_users`, `sign_ins`, `machines_enrolled`), `service` |
 | `users?q=&email=&status=&sort=created\|last_seen\|relay\|email&order=&offset=&limit=` (`email`: a part of an address, at most 320 bytes) | `items[]` (`id`, `email`, `provider`, `status`, `plan`, `created_ms`, `last_seen_ms`, `machines`, `sessions_live`, `relay_month_bytes`), `total` |
-| `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (`allowance_bytes`, `shared_allowance_bytes`, 12 months of `bytes` and `shared_bytes`), `workspace`, `events[]` (50) |
+| `users/{id}` | `user` (with `email`, `display_name`, `issuer`, `subject`, `tenant_id`, `plan`), `signup` (the mode), `limits[]` (`key`, `doc`, `value`, `overridden`, `set_ms`, `note`), `entitle_command`, `allow_entries[]`, `sessions[]` (20 newest), `machines[]`, `relay` (`allowance_bytes`, `shared_allowance_bytes`, 12 months of `bytes` and `shared_bytes`), `workspace`, `events[]` (50) |
 | `machines?q=&owner=&search=&status=&online=&version=&sort=enrolled\|last_seen\|version\|name\|owner&order=&offset=&limit=` (`search`: a part of the name or of the owner's email, at most 320 bytes, spaces allowed) | `items[]` (`id`, `name`, `owner_user_id`, `owner_email`, `status`, `online`, `engine_version`, `behind`, `key_version`, `enrolled_ms`, `last_seen_ms`, `revoked_ms`), `total`, `versions[]` (active machines per engine version), `latest_engine_version` |
 | `machines/{id}` | `machine` (with `name`, `owner_email`, `fingerprint`), `keys[]`, `enrollment`, `inventory` (counts only), `live`, `events[]` (50) |
 | `enrollments?status=&id=&offset=&limit=` | `items[]` (with `approver_email`, `machine_name`, `replaces_machine_name`; no hostname, no address, no code), `total`, `retention_s` |
-| `signups` | `mode`, `providers[]`, `entries[]` (with the bound user's `user_email`; never the entry's own email), `refused` (`recent[]` 50, `in_24h`, `in_7d`, `kept_max`), `without_entry[]` (with `user_email`) |
+| `signups` | `mode`, `providers[]`, `entries[]` (with the bound user's `user_email`; never the entry's own email), `refused` (`recent[]` 50, `in_24h`, `in_7d`, `kept_max`), `without_entry[]`, `recent_users[]` (50 newest), `disabled_users[]` (500 newest), each with `user_email` |
 | `signups/entries/{id}/email` | `email` (one entry; audited) |
 | `reports?offset=&limit=` | `items[]` (`id`, `created_ms`, `reason`, `reporter_user_id`, `reporter_email`, `subject_user_id`, `subject_email`, `subject_grant_id`, `text_bytes`; no text), `total`, `reasons[]` |
 | `reports/{id}/text` | `text` (one report's words, made printable; audited) |
@@ -389,8 +407,8 @@ return `total` where it is cheap and exact. Errors: `{"error": "<code>"}` with 4
 | `security_events` | warning | floods, locked codes, refused confirms, clone or rollback, duplicate sessions, permits rejected in the window (count) |
 | `machine_auth_failed` | warning, info under 10 | failed machine sign-ins in the window |
 | `sign_in_failed` | info | failed sign-ins in the window |
-| `signups_refused` | info | refused sign-ups in the window |
-| `invited_not_signed_in` | info | email entries never bound, older than 7 days |
+| `signups_refused` | info | sign-up allowlist only: refused sign-ups in the window ("someone may be waiting to be allowed") |
+| `invited_not_signed_in` | info | sign-up allowlist only: email entries never bound, older than 7 days ("allowed email addresses have not signed in after 7 days"; the code's name predates the wording) |
 | `enrollments_stuck` | info | pending enrollments not polling, or denied in the window |
 | `machines_behind` | info | active machines on an engine older than the latest release |
 

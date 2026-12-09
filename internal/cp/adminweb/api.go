@@ -662,11 +662,15 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if n := o.EventCounts[string(audit.SignInFailed)]; n > 0 {
 		add("info", "sign_in_failed", plural(n, "sign-in", "sign-ins")+" failed "+words, n, "/admin/audit?type=session.sign_in_failed")
 	}
-	if n := o.EventCounts[string(audit.SignUpRefused)]; n > 0 {
-		add("info", "signups_refused", plural(n, "sign-up was", "sign-ups were")+" refused "+words+": someone may be waiting for an invite", n, "/admin/signups")
-	}
-	if o.InvitedNotSignedIn > 0 {
-		add("info", "invited_not_signed_in", plural(o.InvitedNotSignedIn, "invited person has", "invited people have")+" not signed in after 7 days", o.InvitedNotSignedIn, "/admin/signups")
+	// Only an allowlist refuses sign-ups or waits on an entry: with sign-up
+	// open, neither says anything the operator can act on.
+	if h.o.Config.SignUp == config.SignUpAllowlist {
+		if n := o.EventCounts[string(audit.SignUpRefused)]; n > 0 {
+			add("info", "signups_refused", plural(n, "sign-up was", "sign-ups were")+" refused "+words+": someone may be waiting to be allowed", n, "/admin/signups")
+		}
+		if o.InvitedNotSignedIn > 0 {
+			add("info", "invited_not_signed_in", plural(o.InvitedNotSignedIn, "allowed email address has", "allowed email addresses have")+" not signed in after 7 days", o.InvitedNotSignedIn, "/admin/signups")
+		}
 	}
 	if n := o.EnrollmentsNotPolling + o.EventCounts[string(audit.EnrollmentDenied)]; n > 0 {
 		add("info", "enrollments_stuck", plural(n, "enrollment", "enrollments")+" stopped polling or were denied "+words, n, "/admin/enrollments")
@@ -794,6 +798,7 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return map[string]any{
 		"now_ms":           ms(now),
 		"user":             d.User,
+		"signup":           h.o.Config.SignUp,
 		"allow_entries":    d.Entries,
 		"disallow_command": Command("disallow", d.User.Provider, d.User.Issuer, d.User.Subject),
 		"limits":           limits,
@@ -996,8 +1001,10 @@ func (h *Handler) signups(_ http.ResponseWriter, r *http.Request) (any, error) {
 			e.RemoveCommand = c + " <email>"
 		}
 	}
-	for i := range s.WithoutEntry {
-		s.WithoutEntry[i].Provider = h.provider(s.WithoutEntry[i].Issuer)
+	for _, us := range [][]adminview.SignupUser{s.WithoutEntry, s.RecentUsers, s.DisabledUsers} {
+		for i := range us {
+			us[i].Provider = h.provider(us[i].Issuer)
+		}
 	}
 	for i := range s.Recent {
 		s.Recent[i].Network = network(s.Recent[i].Network)
@@ -1010,6 +1017,8 @@ func (h *Handler) signups(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"entries_truncated": s.EntriesTruncated,
 		"refused":           map[string]any{"recent": s.Recent, "in_24h": s.In24h, "in_7d": s.In7d, "kept_max": audit.MaxSignUpRefusals},
 		"without_entry":     s.WithoutEntry,
+		"recent_users":      s.RecentUsers,
+		"disabled_users":    s.DisabledUsers,
 	}, nil
 }
 

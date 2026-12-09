@@ -224,6 +224,10 @@ func TestReaderQueries(t *testing.T) {
 	if err != nil || len(s.Entries) != 4 || len(s.Recent) != 1 || s.In24h != 1 || len(s.WithoutEntry) != 0 {
 		t.Fatalf("signups %+v %v", s, err)
 	}
+	if len(s.RecentUsers) != len(seed.Users) || len(s.DisabledUsers) != 1 || s.DisabledUsers[0].UserID != seed.Disabled ||
+		s.DisabledUsers[0].Status != "disabled" {
+		t.Errorf("recent users %+v, disabled users %+v", s.RecentUsers, s.DisabledUsers)
+	}
 	if e, _ := r.EntryEmail(ctx, seed.Entries[3]); e != "seed-invited@lem.test" {
 		t.Errorf("entry email %q", e)
 	}

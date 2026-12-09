@@ -73,16 +73,18 @@ curl -H "Lem-Admin: $(ssh ubuntu@<CP_IP> cat /var/lib/lem/admin/admin.token)" ht
 ## What it shows, and never shows
 
 Overview (what needs attention, the numbers), Users and one user, Machines and one machine,
-Enrollments, Sign-ups (the allowlist and refused sign-ins), Relay (this month's usage, per user,
-against `LEM_ADMIN_RELAY_BUDGET`, in bytes, never money), the Audit log and System (versions, the
-configuration that is not secret, the permit-signing keys' ids and states, the database).
-Every list and page shows a user's email beside their id, and a machine's name beside its id
-(the operator's decisions of 2026-12-06): Users, Machines (name and owner's email), Enrollments
-(approver, the machine it became or replaces), Sign-ups (the user an entry is bound to, users no
-entry admits), Relay, Reports (reporter, subject) and the Audit log (user, machine). The Users
-list's search matches a part of an email, and the Machines list's a part of a machine's name or
-its owner's email; neither goes in the page's URL. An invited person's address (an allowlist
-entry not yet a user) appears only in the one row you reveal; a name only on the user's own page.
+Enrollments, Sign-ups (with sign-up open, the newest users and the disabled ones; with an
+allowlist, its entries, refused sign-ups and users no entry admits), Relay (this month's usage, per
+user, against `LEM_ADMIN_RELAY_BUDGET`, in bytes, never money), the Audit log and System (versions,
+the configuration that is not secret, the permit-signing keys' ids and states, the database). Every
+list and page shows a user's email beside their id, and a machine's name beside its id (the
+operator's decisions of 2026-12-06): Users, Machines (name and owner's email), Enrollments
+(approver, the machine it became or replaces), Sign-ups (the newest and disabled users, the user an
+entry is bound to, users no entry admits), Relay, Reports (reporter, subject) and the Audit log
+(user, machine). The Users list's search matches a part of an email, and the Machines list's a part
+of a machine's name or its owner's email; neither goes in the page's URL. An allowlist entry's own
+address (perhaps nobody's account yet) appears only in the one row you reveal; a name only on the
+user's own page.
 
 Never shown: session cookies, enrollment codes and challenges, continuity tokens, permits, the
 TURN secret and relay credentials, the meter's key, OIDC client secrets, the permit-signing private
