@@ -27,9 +27,11 @@ import type { Idle, Tab } from '@/runtime/workspace';
  * and not connected yet (Idle in runtime/workspace.ts), 'idle' ("not
  * connected yet": it connects when shown) or 'offline' (its machine is
  * offline, as lib/resource-status.ts says it: it connects when shown once
- * the machine is back). It is the tab's data-status.
+ * the machine is back); 'elsewhere' for a tab open in its own tab, which
+ * holds no connection until Use here (ADR-0014 §13). It is the tab's
+ * data-status.
  */
-export type TabStatus = ConnStatus | 'idle' | 'offline';
+export type TabStatus = ConnStatus | 'idle' | 'offline' | 'elsewhere';
 
 export interface TabSnapshot extends Omit<ConnSnapshot, 'status'> {
   status: TabStatus;
@@ -60,13 +62,24 @@ function idleSnapshot(why: Idle): TabSnapshot {
   };
 }
 
+/** The state of a tab open in its own tab, in words. */
+export const ELSEWHERE_TEXT = 'Open in its own tab';
+
+const ELSEWHERE: TabSnapshot = {
+  status: 'elsewhere',
+  path: null,
+  transport: 'auto',
+  reconnectsLeft: 0,
+  detail: '',
+};
+
 const noSubscription = () => () => {};
 
 /** The tab's connection, or why it has none yet; re-renders when it changes. */
-export function useConn(tab: Pick<Tab, 'conn' | 'idle'>): TabSnapshot {
-  const { conn, idle } = tab;
+export function useConn(tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere'>): TabSnapshot {
+  const { conn, idle, elsewhere } = tab;
   return useSyncExternalStore(conn === null ? noSubscription : (fn) => conn.subscribe(fn), () =>
-    conn === null ? IDLE[idle ?? 'unchecked'] : conn.snapshot,
+    conn === null ? (elsewhere === true ? ELSEWHERE : IDLE[idle ?? 'unchecked']) : conn.snapshot,
   );
 }
 
@@ -81,6 +94,7 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   stale: 'reload needed',
   idle: 'not connected yet',
   offline: 'machine offline',
+  elsewhere: 'open in its own tab',
 };
 
 export function tone(s: TabSnapshot): Tone {
@@ -95,6 +109,7 @@ export function tone(s: TabSnapshot): Tone {
     case 'closed':
     case 'idle':
     case 'offline':
+    case 'elsewhere':
       return 'grey';
     default:
       return 'red';
@@ -125,6 +140,7 @@ export function statusLabel(s: TabSnapshot): string {
   if (s.status === 'limited') return 'Reconnect limit reached';
   if (s.status === 'idle') return 'Not connected yet';
   if (s.status === 'offline') return 'Machine offline';
+  if (s.status === 'elsewhere') return ELSEWHERE_TEXT;
   return 'Reload needed';
 }
 
