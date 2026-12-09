@@ -519,7 +519,7 @@ holds no IP address, only the reporter's /24 or /48): **10 an hour** per reporti
 hour** per source network, **20 a day** naming one user or one grant, and **500 a day** for the
 deployment. A report over a limit is refused and not stored; so is one naming a grant that does not
 exist. Every refusal names the abuse mailbox, `LEM_ABUSE_CONTACT` in `lem.env` (`abuse_contact` in
-`control.json`; the hosted deployment's is `abuse@lemhosted.app`), so the reporter can write there
+`control.json`; the hosted deployment's is `abuse@lem.gg`), so the reporter can write there
 instead.
 
 `csam` reports are limited apart, so that nobody can fill a limit to keep one out: the shared daily

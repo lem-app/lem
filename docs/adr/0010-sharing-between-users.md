@@ -727,7 +727,8 @@ their own.
 grantee kinds `link`, `people` and `public`; `share.visited`; `publishing.switched`; visitor
 admissions in the journal; the publication senses of `share.granted`, `share.updated` and
 `share.revoked`. `share.taken_down` and `share.restored` were for ADR-0011's takedown command, which
-is not built. `report.received` and `entitlement.set` are built and stay.
+is not built and not planned at this time (§9). `report.received` and `entitlement.set` are built and
+stay.
 
 ## 9. Abuse and limits
 
@@ -746,7 +747,8 @@ is not built. `report.received` and `entitlement.set` are built and stay.
 - **Operator action.** `lem-control admin takedown <shr_id|host>` (ADR-0011 §12.2) works on any
   grant, a share as well as a publication: it sends `policy.revoke{grants}`, and the terms reserve
   the right to do it on abuse reports (below). *(Amended 2026-12-08, ADR-0011 withdrawn: the
-  command is not built and no longer comes with publishing; whether sharing needs it is open.)*
+  command is not built and no longer comes with publishing. Admin takedown of a share is not
+  planned at this time; the operator can end a share by other means if needed.)*
 - **Limits** (in-memory rate limits as ADR-0006 §9.3, counts in the database): **one table for
   shares and publications, in ADR-0011 §10.1**, read through one entitlements lookup (ADR-0011
   §10.3). *(Amended 2026-12-08: ADR-0011 is withdrawn, but its sharing rows and the lookup stay in
@@ -821,7 +823,7 @@ only; created or widened only by `share.grant`, removed by `policy.revoke{grants
 guest permit as the one non-owner permit; one Share dialog with people only and one Sharing page;
 one audit vocabulary (§8.5, as amended); one limits table and one entitlements lookup (ADR-0011
 §10.1's sharing rows and §10.3, built and in force); one `reports` table (built). Takedown on any
-grant is not built (§9). `lemhosted.app` is registered, unused and reserved, with no decision yet
+grant is not built and not planned at this time (§9). `lemhosted.app` is registered, unused and reserved, with no decision yet
 on another use.
 
 Each fact is stated once; this list says where.
