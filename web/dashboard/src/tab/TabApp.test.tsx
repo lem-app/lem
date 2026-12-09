@@ -924,18 +924,119 @@ describe("the bar's More (one row on a phone)", () => {
     expect(screen.getByTestId('tab-more').parentElement?.className).toContain('sm:hidden');
   });
 
-  it('closes on Escape, a press outside, and the page losing the focus', () => {
+  it('closes on Escape, a press on its backdrop (which goes no further), and the page losing the focus', () => {
     render(<TabApp shell={liveShell(me())} workspace={WS} />);
     const more = screen.getByRole('button', { name: 'More' });
     fireEvent.click(more);
     expect(more.getAttribute('aria-expanded')).toBe('true');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('tab-more-panel')).toBeNull();
+    expect(screen.queryByTestId('tab-more-backdrop')).toBeNull();
     fireEvent.click(more);
-    fireEvent.pointerDown(screen.getByTestId('tab-frame'));
+    // The page under it, the frame included, is covered while it is open.
+    const backdrop = screen.getByTestId('tab-more-backdrop');
+    expect(backdrop.className).toContain('fixed inset-0');
+    // The press moves no focus and acts on nothing beneath.
+    expect(fireEvent.pointerDown(backdrop)).toBe(false);
+    fireEvent.click(backdrop);
     expect(screen.queryByTestId('tab-more-panel')).toBeNull();
     fireEvent.click(more);
     fireEvent.blur(window);
     expect(screen.queryByTestId('tab-more-panel')).toBeNull();
+  });
+
+  it("a guest's phone row: the whose mark stays, by whom, the machine and the role in More, the chip its dot", () => {
+    render(
+      <TabApp
+        shell={liveShell(
+          me({ share_id: SHARE_BOB.id, owner_id: OWNER, owner_name: 'Ada', role: 'terminal.viewer' }),
+          null,
+          null,
+          NO_SHARES,
+          fakeConn({ status: 'open', path: 'relay' }),
+        )}
+        workspace={WS}
+      />,
+    );
+    expect(screen.getByTestId('guest-marker').className).not.toMatch(/hidden/);
+    expect(screen.getByTestId('tab-owner').className).toContain('max-sm:hidden');
+    expect(screen.getByTestId('tab-resource').className).toContain('min-w-12');
+    // The chip keeps its words for a reader; a phone shows its dot.
+    const status = screen.getByTestId('tab-status');
+    expect(status.textContent).toBe('Connected · relayed');
+    expect(status.querySelector('.max-sm\\:sr-only')?.textContent).toBe('relayed');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const panel = screen.getByTestId('tab-more-panel');
+    expect(within(panel).getByTestId('tab-more-owner').textContent).toBe('by Ada');
+    expect(within(panel).getByTestId('tab-more-machine').textContent).toBe('nas · View only');
+  });
+
+  it('on a phone the people here are in More, and a dot on its button says so', async () => {
+    const store = presenceOf(OWNER, [{ user_id: BOB, name: 'Bob' }]);
+    render(<TabApp shell={liveShell(me({ owner_id: OWNER }), null, store, [SHARE_BOB])} workspace={WS} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.getByTestId('tab-presence').parentElement?.className).toContain('max-sm:hidden');
+    const more = screen.getByRole('button', { name: 'More' });
+    expect(more.querySelector('.sm\\:hidden')).not.toBeNull();
+    fireEvent.click(more);
+    const section = within(screen.getByTestId('tab-more-panel')).getByTestId('tab-more-presence');
+    expect(section.className).toContain('sm:hidden');
+    expect(within(section).getByLabelText('1 other person here')).toBeTruthy();
+    const line = within(section).getByTestId('tab-presence-line');
+    expect(line.textContent).toContain('Bob');
+    expect(within(line).getByTestId('tab-stop-sharing')).toBeTruthy();
+    store.close();
+  });
+});
+
+describe('the keys after More (ADR-0015 §6)', () => {
+  function framed() {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const giveKeys = vi.fn();
+    const shell = { ...liveShell(me({ kind: 'terminal' })), frame, giveKeys } as unknown as TabShell;
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    return { frame, giveKeys, more: () => screen.getByRole('button', { name: 'More' }) };
+  }
+  afterEach(() => {
+    for (const f of document.querySelectorAll('iframe')) f.remove();
+  });
+
+  it('the frame had the keys when More was pressed: they go back to it once it closes, by Escape or its backdrop', () => {
+    const { frame, giveKeys, more } = framed();
+    frame.focus();
+    press(more());
+    act(() => vi.advanceTimersByTime(10));
+    expect(giveKeys, 'the keys went to the frame while More was open').not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    act(() => vi.advanceTimersByTime(0));
+    expect(giveKeys).toHaveBeenCalledTimes(1);
+    frame.focus();
+    press(more());
+    fireEvent.click(screen.getByTestId('tab-more-backdrop'));
+    act(() => vi.advanceTimersByTime(0));
+    expect(giveKeys).toHaveBeenCalledTimes(2);
+  });
+
+  it('[secure] not when the frame did not have them, nor opened from the keyboard, nor if the user went to a field', () => {
+    const { frame, giveKeys, more } = framed();
+    press(more());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    act(() => vi.advanceTimersByTime(10));
+    frame.focus();
+    fireEvent.click(more(), { detail: 0 });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    act(() => vi.advanceTimersByTime(10));
+    frame.focus();
+    press(more());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    act(() => vi.advanceTimersByTime(10));
+    field.remove();
+    expect(giveKeys).not.toHaveBeenCalled();
   });
 });

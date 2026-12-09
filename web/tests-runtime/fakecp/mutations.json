@@ -1573,8 +1573,19 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "rel: \"noopener noreferrer\",\n                \"data-testid\": \"tab-more-workspace\"",
-        "replace": "rel: \"opener\",\n                \"data-testid\": \"tab-more-workspace\""
+        "find": "const MORE_REL = \"noopener noreferrer\";",
+        "replace": "const MORE_REL = \"opener\";"
+      }
+    ]
+  },
+  "shell-guest-row-fit": {
+    "control": "ADR-0014 §7.1: a guest's row at its narrowest drops Lem's mark, so the whose mark, the resource's name, the account and More all fit on the screen",
+    "spec": "TS-10d",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "guest && \"max-[22.5rem]:hidden\"",
+        "replace": "false"
       }
     ]
   },
