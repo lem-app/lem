@@ -452,8 +452,9 @@ test.describe("Safari's line on a phone", () => {
   });
 
   test('OT-S1: Safari\'s line holds at 320 and 390 px: its sentence whole on one row, the buttons beside or under it', async ({ page }) => {
-    await signIn(page);
+    // Before the sign-in: the session's own_tab is read then.
     await setGlobalHooks(['own-tab']);
+    await signIn(page);
     await open(page, RES.a1);
     const line = page.getByTestId('own-tab-safari');
     await expect(line).toBeVisible();
