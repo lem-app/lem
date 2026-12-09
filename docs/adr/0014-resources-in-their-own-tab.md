@@ -667,8 +667,17 @@ the bar in full screen; read the shell's memory through a side channel where pro
     query or fragment can set it. **Off**: no question. **Ask first**: the question is asked in the
     bar under ADR-0003 §7's rules (the 800 ms arming, presses that began on the button, focus and
     the 3 s input window); **Allow** and **Not now** hold for that tab's page only, and nothing is
-    stored on a label host. **Allowed**: as in the Workspace. The bar also offers **Off for this
-    tab**.
+    stored on a label host. **Allowed**: as in the Workspace.
+  - **The bar's Program copy switch** (the machine page's name for the setting), shown while the
+    tab's mode is Ask first or Allowed, never in a guest's tab or under Off. Off pauses program copy
+    in that tab's page: the frame writes nothing and asks nothing (the shell's `copy` message says
+    `paused`). On gives back the mode it paused, as lowered since, never more: the pause is not a
+    mode, the frame keeps the mode underneath and still lowers it only as above, and Not now or
+    Allow given in the page hold as they were. A downgrade to Off while paused takes the switch
+    away. A write held by the 250 ms rate limit is dropped when copy is paused or lowered, so an Off
+    then On inside that window releases nothing. The label shows at every width; on a phone the bar
+    wraps. The pause lives in the shell's page only (nothing stored, the CP not told): a reload of
+    the tab, or a new tab session, starts it on.
   - **A downgrade reaches open tabs.** When `D` lowers a machine's mode (to Ask first or Off), it
     sends `POST /v1/tabs/copy {machine_id, copy}`; the CP lowers the mode of that session's live tab
     sessions for that machine (never raises it) and pushes `tab.copy {copy}` on their sockets; the
@@ -788,9 +797,9 @@ Vocabulary: "app", "terminal", "Workspace", "Lem Engine". `lemhosted.app` is nev
   unsaved state went with its frame. A blocked window, an intent storage refused, a stale intent
   (the confirm page), a refused mint, or an open from Details with no connected pane writes no
   mark, and the pane stays connected. Nothing crosses to the t host.
-- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari forgets sign-ins
-  inside the Workspace. Open *grafana* in its own tab to stay signed in." **Open in its own tab** ·
-  **Dismiss**. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
+- **Safari, once per app:** a line over the app's pane in the Workspace: "Safari signs you out of
+  apps in the Workspace." **Open in its own tab** · an X named **Dismiss**; on a narrow pane the
+  buttons wrap under the sentence. Kept in `D`'s `localStorage`, removed at sign-out. Shown on WebKit only; detection is
   display only.
 - **Confirm page** (§4.2), **interstitial** (§6), **bar and panel** (§7), in the words given there.
 - **Sign-out page:** the line of §8.
@@ -833,7 +842,8 @@ the dashboard.
 | App content | Persist after sign-out | Tab clears on `signed_out` and on an unknown end, open or at next load (§8) | Closed tabs' data on a shared computer until reopened |
 | Hostile terminal output | Type, read the clipboard | No URL input; write-only clipboard; copy rules of ADR-0003 §7; guests Off (§9) | As ADR-0003 §7 (pastejack) |
 | A link | Set program copy or type a command | Mode only from `D`'s `POST`; no URL member reaches `term.js` | — |
-| A program that abuses copy | Keep copying after the user turned it off | Downgrade pushed to open tabs (§9) | The seconds of delivery |
+| A program that abuses copy | Keep copying after the user turned it off | Downgrade pushed to open tabs (§9); the tab's Program copy switch, which the frame honours at once | The seconds of delivery |
+| The tab's Program copy switch | Grant copy a tab never had, or lift an Off | The switch pauses and gives back only the mode the frame holds; the frame takes no raise from it (`pausedCopy`, §9) | — |
 | Ex-guest | Keep using a tab | The row checks the share at every token and call; ending revokes its connections; engine expiry (§5.3) | What he already downloaded |
 | Owner | Not knowing who is in his shared resource while in a tab | Presence and Stop sharing in the bar (§7.3) | Disconnect one person is not built (ADR-0013 §9.1) |
 | Malware or a person with the unlocked profile | Use the key | Non-extractable; usable only by script on `t<core>` in that profile; replaced at every open; authorises nothing once the parent session ends | Until the next open or the parent session's end, for that one resource, as any open tab |

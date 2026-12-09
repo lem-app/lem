@@ -426,11 +426,13 @@ export class ResourceConnection {
   private postCopy(): void {
     if (this.d.copy === undefined) return;
     const off = this.d.copy.off(this.d.machineId);
+    const paused = this.d.copy.paused(this.d.machineId);
     this.d.host.post({
       v: 1,
       t: 'copy',
       allow: this.d.copy.allowed(this.d.machineId),
       ...(off ? { off } : {}),
+      ...(paused ? { paused } : {}),
     });
   }
 
@@ -507,6 +509,10 @@ export class ResourceConnection {
     }
     this.d.host.post(this.initMessage());
     this.initPosted = true;
+    // Paused before init went (a tab's switch): init carries the mode, and
+    // the pause follows it before any stream opens.
+    if (this.d.copy?.paused(this.d.machineId) === true && this.d.resource.ref.kind === 'terminal')
+      this.postCopy();
     await this.connect(false);
   }
 

@@ -369,6 +369,86 @@ test('OT-09c: under the tab shell, an allow long after the frame asked is no ans
   await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} a late allow from the tab shell raised the mode` }).toBe(2);
 });
 
+/** Counts, in every frame from its first script, each clipboard write. */
+async function countWrites(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const w = window as unknown as { __writes: string[] };
+    w.__writes = [];
+    const clip = navigator.clipboard as Clipboard | undefined;
+    if (clip === undefined) return;
+    const write = clip.writeText.bind(clip);
+    clip.writeText = (t: string) => {
+      w.__writes.push(t);
+      return write(t);
+    };
+  });
+}
+
+const writes = (f: Frame) => f.evaluate(() => (window as unknown as { __writes: string[] }).__writes);
+
+test("OT-09e: under the tab shell, the Program copy switch off writes and asks nothing; on gives back Allowed, and never more than the tab had", async ({ page, context }) => {
+  await countWrites(context);
+  await signIn(page);
+  await setGlobalHooks(['own-tab']);
+  const to = await originOf(RES.termA);
+  // Allowed at open.
+  const { p, f } = await terminalUnderTab(context, '', { copy: true });
+  await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
+  await p.waitForTimeout(300);
+  await p.keyboard.type('copy\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy done');
+  await p.waitForTimeout(1000);
+  expect(await writes(f), `${SECURE} a program copied with the tab's Program copy off`).toEqual([]);
+  expect(await asks(p), `${SECURE} the frame asked with the tab's Program copy off`).toBe(0);
+  // On again: Allowed, as at open.
+  await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
+  await p.waitForTimeout(300);
+  await f.locator('.xterm').click();
+  await p.keyboard.type('copy\r');
+  await expect.poll(() => writes(f), { timeout: 5000, message: "the tab's Program copy on again did not give back Allowed" }).toEqual(['copied by a program']);
+  // A write held by the rate limit (the second of two at once) is dropped
+  // by Off: Off then On inside its 250 ms releases nothing. The frame tells
+  // the shell page at its first write, which sends Off and On at once.
+  await p.evaluate((o) => {
+    window.addEventListener('message', (e) => {
+      if ((e.data as { lemTest?: string } | null)?.lemTest !== 'wrote') return;
+      window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o);
+      window.__rt.post({ v: 1, t: 'copy', allow: true }, o);
+    });
+  }, to);
+  await f.evaluate(() => {
+    const w = window as unknown as { __writes: string[] };
+    const clip = navigator.clipboard;
+    const write = clip.writeText.bind(clip);
+    clip.writeText = (t: string) => {
+      if (w.__writes.length === 1) window.parent.postMessage({ lemTest: 'wrote' }, '*');
+      return write(t);
+    };
+  });
+  // Past the last write's 250 ms: the first goes at once, the second waits.
+  await p.waitForTimeout(600);
+  await f.locator('.xterm').click();
+  await p.keyboard.type('copy2\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('copy2 done');
+  await p.waitForTimeout(1000);
+  expect(await writes(f), `${SECURE} a write held before Off went out after On`).toEqual(['copied by a program', 'first copy']);
+  await p.close();
+  // Off at open, and Ask first at open: the switch on (allow said, paused
+  // gone) is no raise.
+  for (const extra of [{ copy_off: true }, {}]) {
+    const t = await terminalUnderTab(context, '', extra);
+    await t.p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
+    await t.p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
+    await t.p.waitForTimeout(300);
+    await t.f.locator('.xterm').click();
+    await t.p.keyboard.type('copy\r');
+    await expect(t.f.locator('.lem-test-rows')).toContainText('copy done');
+    await expect.poll(() => asks(t.p), { timeout: 5000 }).toBe(1);
+    expect(await writes(t.f), `${SECURE} the Program copy switch granted copy to a tab opened ${JSON.stringify(extra)}`).toEqual([]);
+    await t.p.close();
+  }
+});
+
 test('OT-09d: under the tab shell, Off is never lifted, even as the answer to the frame\'s own ask', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
@@ -383,4 +463,49 @@ test('OT-09d: under the tab shell, Off is never lifted, even as the answer to th
   await f.locator('.xterm').click();
   await p.keyboard.type('copy\r');
   await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} the tab shell lifted Off` }).toBe(2);
+});
+
+// ADR-0014 §13: Safari's line over an app's pane, on a phone. Chromium with
+// Safari's user agent (the line's detection is display only): the sentence
+// keeps a row of its own, the buttons wrap under it, nothing is cut and
+// nothing scrolls sideways, from 320 px up.
+test.describe("Safari's line on a phone", () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', 'the layout, measured once');
+  test.use({
+    viewport: { width: 390, height: 844 },
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  });
+
+  test('OT-S1: Safari\'s line holds at 320 and 390 px: its sentence whole on one row, the buttons beside or under it', async ({ page }) => {
+    // Before the sign-in: the session's own_tab is read then.
+    await setGlobalHooks(['own-tab']);
+    await signIn(page);
+    await open(page, RES.a1);
+    const line = page.getByTestId('own-tab-safari');
+    await expect(line).toBeVisible();
+    await expect(line.locator('p')).toHaveText('Safari signs you out of apps in the Workspace.');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.waitForTimeout(200);
+      const m = await line.evaluate((el) => {
+        const p = el.querySelector('p') as HTMLElement;
+        const lh = parseFloat(getComputedStyle(p).lineHeight);
+        return {
+          line: el.getBoundingClientRect().height,
+          text: p.getBoundingClientRect().height,
+          lh,
+          clipped: p.scrollWidth > p.clientWidth || el.scrollWidth > el.clientWidth,
+          sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          size: getComputedStyle(p).fontSize,
+        };
+      });
+      console.log(`Safari's line at ${width} px: ${m.line} px tall, its sentence ${m.text} px (${m.text / m.lh} rows)`);
+      expect(m.text, `the sentence takes more than one row at ${width} px`).toBeLessThanOrEqual(m.lh * 1.5);
+      expect(m.line, `the line is taller than two rows of controls at ${width} px`).toBeLessThanOrEqual(72);
+      expect(m.clipped, `the line is cut at ${width} px`).toBe(false);
+      expect(m.sideways, `the page scrolls sideways at ${width} px`).toBe(false);
+      expect(m.size).toBe('12px');
+    }
+  });
 });

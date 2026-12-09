@@ -381,6 +381,12 @@
       "ok": true
     },
     {
+      "id": "copy-paused",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":true}",
+      "ok": true
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -1296,6 +1302,27 @@
       "json": "{\"v\":1,\"t\":\"copy\",\"allow\":false,\"off\":\"true\"}",
       "ok": false,
       "note": "off is a boolean"
+    },
+    {
+      "id": "copy-paused-string",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":\"yes\"}",
+      "ok": false,
+      "note": "paused is a boolean"
+    },
+    {
+      "id": "copy-paused-number",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":1}",
+      "ok": false,
+      "note": "paused is a boolean"
+    },
+    {
+      "id": "copy-paused-null",
+      "name": "copy",
+      "json": "{\"v\":1,\"t\":\"copy\",\"allow\":true,\"paused\":null}",
+      "ok": false,
+      "note": "paused is a boolean, never null"
     },
     {
       "id": "copy-supported-allow",

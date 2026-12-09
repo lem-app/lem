@@ -330,7 +330,7 @@ describe('Open in its own tab, from Details', () => {
 
 describe('Safari’s line over an app’s pane', () => {
   const line = (ref: ResourceRef, ua: string, ownTab = true) =>
-    renderSignedIn(<SafariLine machineId={ALPHA.machine_id} resource={ref} label="grafana" browser={ua} />, {
+    renderSignedIn(<SafariLine machineId={ALPHA.machine_id} resource={ref} browser={ua} />, {
       api: {},
       lem: { cfg: CFG as never, session: SESSION(ownTab) },
     });
@@ -338,9 +338,15 @@ describe('Safari’s line over an app’s pane', () => {
   it('shows on WebKit for an app, opens it, and once dismissed stays dismissed for that app', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     line(APP, SAFARI);
-    expect(screen.getByTestId('own-tab-safari').textContent).toContain(
-      'Safari forgets sign-ins inside the Workspace. Open grafana in its own tab to stay signed in.',
-    );
+    const lineEl = screen.getByTestId('own-tab-safari');
+    expect(lineEl.querySelector('p')?.textContent).toBe('Safari signs you out of apps in the Workspace.');
+    // Dismiss is an icon with its name, no word beside it.
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    expect(dismiss.textContent).toBe('');
+    // A narrow pane: the line wraps (the buttons under the sentence), the
+    // sentence is never cut.
+    expect(lineEl.className).toContain('flex-wrap');
+    expect(lineEl.querySelector('p')?.className).not.toMatch(/truncate|line-clamp|overflow-hidden/);
     const btn = screen.getByRole('button', { name: 'Open in its own tab' });
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(btn);
