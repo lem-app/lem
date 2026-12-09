@@ -9,3 +9,6 @@ tests/results/
 # scripts/panes-measure.sh's output.
 panes-out/
 panes-out.old-*/
+# scripts/preview.sh output.
+preview-out/
+preview-out.old-*/

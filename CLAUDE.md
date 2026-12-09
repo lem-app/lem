@@ -54,6 +54,8 @@ scripts/harness-test.sh             # the harness scripts' own guards, in a cont
 scripts/check-license-headers.sh
 scripts/check-terms.sh              # vocabulary: Lem Engine, "the engine" (allowlist inside)
 scripts/fork-upstream.sh status     # imported files that differ from upstream
+scripts/dev.sh                      # dashboard inner loop, ~13 s: tsc, lint and related vitest on changed files
+scripts/preview.sh [-g state]       # PNGs of the tab bar and Workspace header states, no lock, ~1 min
 ```
 
 - **Node: `pnpm`, never npm or yarn** (`web/dashboard` pins `pnpm@10.34.9`). Lockfiles are
