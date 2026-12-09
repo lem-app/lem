@@ -51,8 +51,12 @@ import {
 import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
+import { closedText, movedText, strikeText } from '@/components/workspace/keys';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
+import { useToast } from '@/lib/toasts';
+import { FocusGuard, type GuardFrame } from '@/runtime/focus-guard';
+import { dropWaitingGive } from '@/runtime/frame-host';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
 import {
   CHROME_AWAY_AFTER,
@@ -63,6 +67,7 @@ import {
   useKeyboardUp,
   useKeyboardViewport,
   useNarrow,
+  useStillWhilePressed,
 } from '@/lib/viewport';
 import { WorkspaceFull, narrowTab, type Layout, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
@@ -207,7 +212,8 @@ function EmptyWorkspace() {
  * chrome over the workspace steps aside so the terminal keeps its rows
  * (lib/viewport.ts, chromeAway). It goes once the frame has had time to
  * see the keyboard (CHROME_AWAY_AFTER: its key bar shows), and comes back
- * at once with the keyboard's going or the focus's leaving the terminal.
+ * at once with the keyboard's going or the focus's leaving the terminal,
+ * but never during a press (useStillWhilePressed).
  * onWorkspace: the workspace is the page; full: a tab is full screen.
  */
 export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
@@ -220,7 +226,9 @@ export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
       (t) => t.ref.kind === 'terminal' && t.host !== null && t.host.el === focused,
     ),
   );
-  return useHeld(chromeAway({ onWorkspace, full, compact, keyboard, terminal }), CHROME_AWAY_AFTER);
+  return useStillWhilePressed(
+    useHeld(chromeAway({ onWorkspace, full, compact, keyboard, terminal }), CHROME_AWAY_AFTER),
+  );
 }
 
 export function WorkspaceView({
@@ -284,7 +292,7 @@ export function WorkspaceView({
     was.current = view.full;
     if (before === view.full) return;
     const t = view.tabs.find((x) => x.id === (view.full ?? before));
-    if (t?.host?.el.isConnected === true) t.host.el.focus();
+    if (t?.host?.el.isConnected === true) t.host.focus();
     setSaid(
       view.full !== null && t !== undefined
         ? `${t.label} on ${t.machineAlias}, full screen. The exit button is at the top right.`
@@ -327,11 +335,109 @@ export function WorkspaceView({
   const empty = view.tabs.length === 0;
   const loading = empty && status === 'loading';
   const panes: readonly (0 | 1)[] = two ? [0, 1] : [0];
+
+  // A frame has the keys only by the dashboard's act (runtime/focus-guard.ts):
+  // every other frame is under a cover, a press on which gives it them. One
+  // found with the keys otherwise loses them at once, and the user is told
+  // (a note that stays until dismissed); an app's third time in 10 minutes
+  // closes its tab. Hidden frames are watched too, on every page.
+  const toast = useToast();
+  const guard = useMemo(
+    () =>
+      new FocusGuard(document, {
+        onStrike: () => {},
+        home: () => null,
+        give: () => {},
+        rearm: () => {},
+        userField: () => {},
+      }),
+    [],
+  );
+  useEffect(() => guard.start(), [guard]);
+  useEffect(() => {
+    guard.hooks = {
+      home: () => (visible ? section.current : null),
+      give: (id) => {
+        const t = slots.find((x) => x.id === id);
+        if (t?.idle === null) t.host.focus();
+      },
+      rearm: (id) => {
+        const t = slots.find((x) => x.id === id);
+        if (t?.idle === null) t.host.rearm();
+      },
+      // The user in a field of the Workspace's page (search, a rename): a
+      // tab shown before, its frame not yet drawn or up, gets no keys later.
+      userField: () => {
+        workspace.dropKeys();
+        dropWaitingGive();
+      },
+      onStrike: (s) => {
+        const tab = view.tabs.find((t) => t.id === s.frame);
+        const had = s.had === null ? undefined : view.tabs.find((t) => t.id === s.had);
+        // An app that kept receiving the keys: Lem cannot stop a frame
+        // taking them (inert does not, on Chromium and WebKit: measured), so
+        // its tab is closed.
+        if (s.last) {
+          workspace.close(s.frame);
+          toast({
+            tone: 'warning',
+            text: closedText(tab, had),
+            sticky: true,
+            key: `keys:${s.frame}`,
+            replace: true,
+          });
+          return;
+        }
+        toast({
+          tone: 'warning',
+          text: s.kind === 'app' ? strikeText(tab, had) : movedText(tab, had),
+          sticky: true,
+          key: `keys:${s.frame}`,
+          ...(s.kind === 'app'
+            ? { action: { label: 'Close tab', run: () => workspace.close(s.frame) } }
+            : {}),
+        });
+      },
+    };
+    // A terminal's word that its window took or lost the keys (ADR-0015
+    // §6.6): the guard reads at once and arms it again only if it gave it
+    // them.
+    for (const t of slots) if (t.idle === null) t.host.onKeys = (has) => guard.keys(t.id, has);
+  });
+  const guarded: GuardFrame[] = slots.flatMap((t) =>
+    t.idle === null
+      ? [{ id: t.id, el: t.host.el, kind: t.ref.kind, shown: visible && paneOf(t.id) !== null }]
+      : [],
+  );
+  useEffect(() => guard.setFrames(guarded));
+  // A frame reloaded in a new element (the "Still loading" Reload, a build
+  // mismatch at the open): the guard follows it at once, not at the next
+  // render, or it takes the next give to it for an unknown frame's grab.
+  useEffect(() => {
+    const stops = slots.flatMap((t) =>
+      t.idle === null ? [t.host.onElement((el, was) => guard.swap(was, el))] : [],
+    );
+    return () => stops.forEach((stop) => stop());
+  }, [guard, slots]);
+  // The tab the user showed here gets the keys, once its frame is drawn.
+  useEffect(() => {
+    const id = workspace.wantsKeys();
+    const t = id === null ? undefined : view.tabs.find((x) => x.id === id);
+    if (t?.idle === null && t.host.el.isConnected && visible && paneOf(t.id) !== null) {
+      workspace.gaveKeys();
+      t.host.focus();
+    }
+  });
+  // The ring: where the keys really are, not the pane tabs open in.
+  const keys = useSyncExternalStore(guard.subscribe, () => guard.holder);
+  const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   return (
     <section
       ref={section}
+      // Where the focus guard puts the keys when no frame is to have them.
+      tabIndex={-1}
       className={cn(
-        'flex min-h-0 flex-1 flex-col',
+        'flex min-h-0 flex-1 flex-col outline-none',
         full
           ? cn(
               'fixed inset-0 z-40 gap-0',
@@ -386,14 +492,16 @@ export function WorkspaceView({
             {([0, 1] as const).map((i) => {
               const tab = tabIn(i);
               const focused = two && focus === i;
+              const keyed = tab !== undefined && tab.id === keys;
               return (
                 <div
                   key={`head-${i}`}
                   className={cn(
                     'rounded-t-xl border border-b-0 bg-surface',
                     PLACE[place].head[i],
-                    focused ? 'border-foreground/60' : 'border-border',
+                    keyed ? 'border-brand' : 'border-border',
                   )}
+                  data-keys={keyed ? 'true' : undefined}
                 >
                   {layout !== 'single' && (
                     <PaneFocus
@@ -402,6 +510,7 @@ export function WorkspaceView({
                       onFocus={() => workspace.setFocus(i)}
                     />
                   )}
+                  {keyed && <span className="sr-only">Has the keyboard.</span>}
                   {tab ? (
                     <PaneHead tab={tab} onFull={() => enter(tab)} beside={beside(tab)} shown={visible} />
                   ) : (
@@ -411,7 +520,16 @@ export function WorkspaceView({
               );
             })}
             {slots.map((t) => (
-              <FrameSlot key={t.id} tab={t} place={bodyOf(t.id)} bare={full} />
+              <FrameSlot
+                key={t.id}
+                tab={t}
+                place={bodyOf(t.id)}
+                bare={full}
+                keys={t.id === keys}
+                covered={t.id !== granted}
+                // The user's own give ends the one an open was waiting to make.
+                onGive={() => workspace.gaveKeys()}
+              />
             ))}
             {full ? (
               <PaneState key={`state-${fullTab.id}`} tab={fullTab} place={PLACE.full.body[0]} />

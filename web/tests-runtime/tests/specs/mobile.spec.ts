@@ -25,7 +25,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, cellOf, grid } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
 
@@ -66,6 +66,7 @@ async function phoneShell(page: Page, browserName: string): Promise<{ f: Frame; 
 
 /** Types a fake-shell command (focus by a tap, keys by the keyboard). */
 async function run(page: Page, f: Frame, cmd: string, expectText: string): Promise<void> {
+  await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   await page.keyboard.type(`${cmd}\r`);
   await expect(f.locator('.lem-test-rows')).toContainText(expectText);
@@ -85,6 +86,7 @@ test('a phone gets 80 columns at a legible size, 14 px once it is wide enough; a
   // The page around the terminal is not zoomed or scrolled by any of this.
   expect(await page.evaluate(() => visualViewport?.scale ?? 1)).toBe(1);
 
+  await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   await expect.poll(() => f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true)).toBe(true);
 
@@ -300,6 +302,9 @@ test.describe('touch selection', () => {
     if (browserName === 'chromium') {
       await page.locator('header').click({ position: { x: 300, y: 5 } });
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('alpha-beta');
+      // The keys left the pane for the header: a touch reaches it again once
+      // it is tapped (the focus guard's cover).
+      await activateFrame(page, f, { tap: true });
     }
 
     // From "pick" on to the end of "gamma", without lifting.
@@ -378,6 +383,7 @@ for (const c of [
     const f = await resourceFrame(page, c.res);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
     const finger = await Finger.on(page, f, browserName);
+    await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     await page.keyboard.type('alt\r');
     await expect(f.locator('.lem-test-rows')).toContainText('alt screen');

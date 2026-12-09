@@ -805,6 +805,16 @@ async function testApi(req, res, url) {
         globalHooks = new Set(JSON.parse(await readBody(req)).hooks);
         return send(res, 204, '');
     }
+    if (url.pathname === '/__rt/close-connections' && req.method === 'POST') {
+        // The host closing this session's open connections once (as a
+        // restarting engine does): the dashboard reconnects each.
+        const s = session(req);
+        if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
+        for (const c of conns.values()) {
+            if (c.session === s && c.socket !== null) toBrowser(c.socket, { type: 'connection.closed', cid: c.cid, reason: 'peer' });
+        }
+        return send(res, 204, '');
+    }
     if (url.pathname === '/__rt/drop-signaling' && req.method === 'POST') {
         // A restarting control plane: every signaling socket closes with 4000.
         for (const s of sessions.values()) for (const ws of [...s.sockets]) ws.close(4000, 'restart');

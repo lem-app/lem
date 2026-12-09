@@ -68,6 +68,16 @@ test('O-19: two tabs on one app; one closed mid-download, the other carries on',
   await t2.goto(t1.url());
   await open(t2, app);
   const f2 = await contentFrame(t2, app);
+  // The user leaves tab 2 for tab 1. The app origin's worker carries a
+  // request over a connected connection frame, the focused one first
+  // (label-sw pickConnection), and on a tie the one focused last. In a
+  // browser only the tab in front is focused; Playwright keeps every page
+  // focused, so tab 2's frame, given the keys as it opened, would carry tab
+  // 1's download too and take it down as tab 2 closes. A click on tab 2's
+  // dashboard (its breadcrumb, outside the frame) takes the focus out of
+  // tab 2's frame, as going to another tab does in a browser.
+  await t2.getByRole('navigation', { name: 'Breadcrumb' }).click();
+  await t1.bringToFront();
   // Both tabs download; tab 2 is closed once it has read some of it.
   const d1 = download(f1, 300, SEED);
   const partial = await download(f2, 1024, SEED + 1, 20);

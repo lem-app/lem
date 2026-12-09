@@ -23,7 +23,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { stall, termStats } from '../lib/term-hook.ts';
 
 /** The stream's window (connection.js STREAM_WINDOW, the engine's too). */
@@ -34,6 +34,8 @@ async function terminal(page: Page): Promise<Frame> {
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  // A pane whose keys left it (hidden, say) is under the focus guard's cover.
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   return f;
 }
@@ -101,6 +103,7 @@ test('a hidden terminal does not deadlock its stream: shown again, the flood is 
   const shown = await termStats(f);
   expect(shown.parsed, 'the stream stopped while hidden and did not start again').toBeGreaterThan(hidden.parsed);
   expect(shown.maxPending).toBeLessThanOrEqual(WINDOW);
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.press('Control+C');
   await expect(f.locator('.lem-test-rows')).toContainText('flood stopped', { timeout: 3000 });

@@ -124,6 +124,12 @@ export const FRAME_CONTRACT = Object.freeze({
           "fields": {},
           "when": "a terminal's: the engine said in its SYN reply that it carries program copies (\"copy\":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing"
         },
+        "focus": {
+          "adr": "ADR-0015 §6",
+          "dir": "D→frame",
+          "fields": {},
+          "when": "D gives the frame the keys (ADR-0015 §6: a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself"
+        },
         "fp": {
           "adr": "ADR-0003 §5",
           "dir": "frame→D",
@@ -196,6 +202,16 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           ],
           "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off (ADR-0003 §7, §9.1). path (an app's, ADR-0014 §3.2): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
+        },
+        "keys": {
+          "adr": "ADR-0015 §6.6",
+          "dir": "frame→D",
+          "fields": {
+            "has": {
+              "type": "boolean"
+            }
+          },
+          "when": "a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it (ADR-0015 §6.6). On false D reads where the keys went at once. It grants nothing"
         },
         "offer": {
           "adr": "ADR-0003 §5; ADR-0010 §7.2",

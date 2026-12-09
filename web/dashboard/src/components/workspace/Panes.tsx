@@ -43,7 +43,7 @@ import {
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { OWN_TAB, SafariLine, useOpenOwnTab } from '@/components/own-tab/OwnTab';
@@ -59,7 +59,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName, isOver, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import type { Layout, Tab } from '@/runtime/workspace';
+import type { FramedTab, Layout, Tab } from '@/runtime/workspace';
 import {
   chipTone,
   ELSEWHERE_TEXT,
@@ -68,6 +68,7 @@ import {
   statusLabel,
   tone,
   useConn,
+  useConnectionOpen,
   viewEndText,
   type TabStatus,
 } from './conn';
@@ -154,6 +155,7 @@ export function PaneHead({
 }) {
   const s = useConn(tab);
   const dialogs = useDialogs();
+  const openConn = useConnectionOpen(tab);
   const inv = useInventory();
   const sharing = useSharing().state === 'on';
   const appsOn = useAppSharing();
@@ -259,7 +261,8 @@ export function PaneHead({
               'inline-flex min-w-0 shrink-[8] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               chipTone[t],
             )}
-            onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
+            onPointerDown={openConn.onPointerDown}
+            onClick={openConn.onClick}
           >
             <Dot tone={t} pulse={connecting(s)} />
             <span className="truncate">{statusLabel(s)}</span>
@@ -324,6 +327,82 @@ export function PaneHead({
       <SafariLine machineId={tab.machineId} resource={tab.ref} moved={moved} />
     </>
   );
+}
+
+/**
+ * A pane's way in from the keyboard, first in its slot: frames are out of
+ * the Tab order (frame-host.ts), so this gives the pane's frame the keys, as
+ * a click in it does. A frame's own content is still in the order on some
+ * engines (Chromium), and this keeps the dashboard between two frames' in
+ * it: Tab out of one frame comes here first. Shown only while it has the
+ * focus.
+ */
+export function TypeIn({ tab, onGive }: { tab: FramedTab; onGive?: () => void }) {
+  return (
+    <button
+      type="button"
+      className="sr-only rounded-md bg-surface px-2 py-1 text-xs font-medium focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={`Type in ${tab.label} on ${tab.machineAlias}`}
+      onClick={() => {
+        onGive?.();
+        tab.host.focus();
+      }}
+    >
+      Type in {tab.label}
+    </button>
+  );
+}
+
+/**
+ * Over a frame that does not have the keys by the dashboard's act: the
+ * pointer is the dashboard's here, so a frame cannot tell a press from its
+ * own grab (runtime/focus-guard.ts). A press gives the frame the keys and
+ * does nothing else (it is not passed on): the cover goes once the frame has
+ * them. Wheel and hover reach a pane only once it has been pressed.
+ */
+function Cover({ tab, onPress, onGive }: { tab: FramedTab; onPress: () => void; onGive?: () => void }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute inset-0"
+      data-testid={`cover-${tab.ref.id}`}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        // No mouse events for this press: a tap's come after its pointerup,
+        // when the cover is gone, and its mousedown would put the keys on
+        // what is behind (the Workspace).
+        e.preventDefault();
+        onPress();
+        onGive?.();
+        tab.host.focus();
+      }}
+      // The press would put the keys on the Workspace (its tabindex) after
+      // the frame's.
+      onMouseDown={(e) => e.preventDefault()}
+    />
+  );
+}
+
+/** A press on a cover until it ends: the cover stays for the rest of it (its
+ * mousedown and click land on the cover, not on the Workspace behind, which
+ * would take the keys back from the frame just given them: measured on
+ * Chromium, the cover gone before the mousedown). */
+function usePress(): [boolean, () => void] {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!held) return;
+    // The window's own blur, not an element's: the frame taking the keys
+    // blurs the element that had them.
+    const end = (e: Event) => {
+      if (e.type !== 'blur' || e.target === window) setHeld(false);
+    };
+    const types = ['pointerup', 'pointercancel', 'blur'] as const;
+    for (const t of types) window.addEventListener(t, end, true);
+    return () => {
+      for (const t of types) window.removeEventListener(t, end, true);
+    };
+  }, [held]);
+  return [held, () => setHeld(true)];
 }
 
 /** In two panes: which pane tabs open in, and the button that moves it. */
@@ -623,23 +702,58 @@ function ViewEnded({
 /** A tab's frame. Mounted once, where the tab's slot is, once the tab has
  * one (a kept tab gets it when first shown); only its classes change after
  * that. */
-export function FrameSlot({ tab, place, bare }: { tab: Tab; place: string; bare: boolean }) {
+export function FrameSlot({
+  tab,
+  place,
+  bare,
+  keys = false,
+  covered = false,
+  onGive,
+}: {
+  tab: Tab;
+  place: string;
+  bare: boolean;
+  /** Its frame has the keys (the focus guard's reading): the ring. */
+  keys?: boolean;
+  /** Its frame does not have the keys by the dashboard's act: a press on
+   * the pane is the dashboard's, and gives them (runtime/focus-guard.ts). */
+  covered?: boolean;
+  /** The user gives this frame the keys (a press on its cover, its Type
+   * in): before the dashboard's focus call. */
+  onGive?: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (el !== null && tab.idle === null && tab.host.el.parentElement === null) void tab.conn.start(el);
   }, [tab]);
+  const [held, press] = usePress();
+  const cover = covered || held;
   return (
     <div
       className={cn(
         'relative flex min-h-0 flex-col overflow-hidden bg-surface',
-        !bare && 'rounded-b-xl border border-t-0 border-border',
+        !bare && 'rounded-b-xl border border-t-0',
+        !bare && (keys ? 'border-brand' : 'border-border'),
         place,
       )}
       data-testid={`slot-${tab.ref.id}`}
       data-tab={tab.id}
+      data-keys={keys ? 'true' : undefined}
     >
-      <div ref={ref} className="min-h-0 flex-1" />
+      {/* Before the frame: Tab from one frame to the next passes through
+          the dashboard here (the user's own act), never straight across. */}
+      {tab.idle === null && <TypeIn tab={tab} onGive={onGive} />}
+      {/* Covered, the frame takes no pointer (ADR-0015 M-5: a cover alone
+          does not stop one on Chromium), and is out of the accessibility
+          tree: a screen reader's activation in it would be the frame taking
+          the keys, a strike. Its Type in (above) is the way in. */}
+      <div
+        ref={ref}
+        className={cn('min-h-0 flex-1', cover && 'pointer-events-none')}
+        aria-hidden={cover ? 'true' : undefined}
+      />
+      {tab.idle === null && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}
       {/* A guest's terminal never takes program copies: no question. */}
       {tab.ref.kind === 'terminal' && tab.guest === undefined && <CopyAsk tab={tab} />}
     </div>

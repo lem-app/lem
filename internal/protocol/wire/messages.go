@@ -1065,6 +1065,13 @@ type FrameCopy struct {
 	Paused *bool `json:"paused,omitempty"`
 }
 
+// FrameKeys is a terminal frame's word that its window took the keys or
+// lost them (ADR-0015 §6.6).
+type FrameKeys struct {
+	FrameEnvelope
+	Has bool `json:"has"`
+}
+
 // FrameCopySupported is a terminal frame's word that the engine carries
 // program copies (its SYN reply said so).
 type FrameCopySupported struct{ FrameEnvelope }
@@ -1144,6 +1151,9 @@ type FrameState struct {
 }
 
 type FrameClear struct{ FrameEnvelope }
+
+// FrameFocus is D giving the frame the keys (ADR-0015 §6).
+type FrameFocus struct{ FrameEnvelope }
 
 type FrameCleared struct{ FrameEnvelope }
 

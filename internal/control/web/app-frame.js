@@ -235,6 +235,15 @@ function main() {
                     navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'alive' })).catch(() => {});
                 }, ALIVE_EVERY_MS);
             },
+            // D gives this frame the keys (ADR-0015 §6): to the app's page,
+            // by this frame's own focus. D's own iframe.focus() leaves them
+            // where a sibling frame can take them with no change D can read
+            // (Chromium, WebKit: measured); this frame's focus of its own
+            // content frame does not.
+            onFocus() {
+                if (content.el) content.el.focus();
+                else window.focus();
+            },
             async onSession() {
                 open = true;
                 if (content.el || making) return;

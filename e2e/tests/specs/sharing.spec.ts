@@ -23,6 +23,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/people.ts';
 import {
   D,
+  activateFrame,
   asPage,
   createTerminal,
   go,
@@ -150,6 +151,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
 
   // The grantee types: nothing reaches the owner's terminal.
   const typed = uniq('typed');
+  await activateFrame(grantee, theirsFrame);
   await theirsFrame.locator('.xterm').click();
   await grantee.keyboard.type(`echo ${typed}\r`);
   await sleep(3000);

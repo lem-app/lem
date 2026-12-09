@@ -27,7 +27,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const mine = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 const typedSince = async (t0: number) => mine(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
@@ -47,6 +47,7 @@ async function prompt(page: Page): Promise<{ f: Frame; t0: number }> {
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.type('alt\r');
   await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
@@ -372,6 +373,9 @@ test('a paste in the view goes to the shell, cleaned, and goes live', async ({ p
   const { f, t0 } = await prompt(page);
   await page.locator('header').click({ position: { x: 600, y: 5 } });
   await page.evaluate(() => navigator.clipboard.writeText('pasted\x1b[201~x'));
+  // The keys left the pane for the header: a wheel reaches it again once it
+  // is pressed (the focus guard's cover).
+  await activateFrame(page, f);
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);
   await page.mouse.wheel(0, -200);

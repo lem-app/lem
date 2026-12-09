@@ -29,6 +29,7 @@ import {
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, pausedCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
+    GRID_RETRY, KeyGate, ARM_MS, gridFocuser,
 } from '../term.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -760,4 +761,162 @@ test('an optional addon: its script missing, or the addon failing, leaves the te
     // open), only Copy.
     assert.deepEqual(selectionButtons({ find: true }), { copy: true, find: true });
     assert.deepEqual(selectionButtons({ find: false }), { copy: true, find: false });
+});
+
+// ADR-0015 §6.6: what is typed in a terminal reaches its shell only once the
+// frame is armed.
+const gateAt = () => {
+    const env = { t: 0, focus: false, asked: [] };
+    const gate = new KeyGate({ now: () => env.t, hasFocus: () => env.focus, ask: (has) => env.asked.push(has) });
+    return { env, gate };
+};
+
+test('[secure] KeyGate: a push (the window takes the keys, no give, no press) arms nothing, and asks the dashboard', () => {
+    const { env, gate } = gateAt();
+    env.focus = true;
+    gate.focus();
+    assert.equal(gate.live, false, 'a frame pushed into was armed');
+    assert.deepEqual(env.asked, [true]);
+    gate.give();
+    assert.equal(gate.live, true, 'the dashboard\'s give');
+});
+
+test('[secure] KeyGate: a give whose keys never came arms nothing later', () => {
+    const { env, gate } = gateAt();
+    // The give, the frame's window not (yet) focused: the keys follow it.
+    gate.give();
+    env.t += 50;
+    env.focus = true;
+    gate.focus();
+    assert.equal(gate.live, true, 'the keys that followed a give');
+    gate.blur();
+    env.focus = false;
+    // A give whose keys went elsewhere; a push long after it.
+    gate.give();
+    env.t += ARM_MS;
+    env.focus = true;
+    gate.focus();
+    assert.equal(gate.live, false, '[secure] a push long after a give was armed by it');
+});
+
+test('[secure] KeyGate: the window losing the keys disarms it, and says so', () => {
+    const { env, gate } = gateAt();
+    env.focus = true;
+    gate.give();
+    gate.blur();
+    env.focus = false;
+    assert.equal(gate.live, false, 'a frame that lost the keys stayed armed');
+    assert.deepEqual(env.asked, [false]);
+    // Pushed back into: still not armed.
+    env.focus = true;
+    gate.focus();
+    assert.equal(gate.live, false, 'a push back after a blur was armed');
+});
+
+test('[secure] KeyGate: a press arms only if trusted; one before the keys arrive arms for ARM_MS', () => {
+    const { env, gate } = gateAt();
+    env.focus = true;
+    gate.press(false);
+    assert.equal(gate.live, false, 'a synthetic press armed the frame');
+    gate.press(true);
+    assert.equal(gate.live, true);
+    gate.blur();
+    // A press on the frame without the keys: they follow it.
+    env.focus = false;
+    env.t = 10_000;
+    gate.press(true);
+    assert.equal(gate.live, true, 'the press itself (a key bar button)');
+    env.t += 50;
+    env.focus = true;
+    gate.focus();
+    env.t += ARM_MS;
+    assert.equal(gate.live, true, 'the keys that followed a press');
+    assert.deepEqual(env.asked, [false], 'a frame armed by a press asks nothing');
+    // A press whose keys never came: past ARM_MS a push arms nothing.
+    gate.blur();
+    env.focus = false;
+    gate.press(true);
+    env.t += ARM_MS;
+    assert.equal(gate.live, false, 'an old press kept the frame live');
+    env.focus = true;
+    gate.focus();
+    assert.equal(gate.live, false, '[secure] a push long after a press was armed by it');
+});
+
+test('[secure] KeyGate: a new connection keeps the frame armed only while it has the keys', () => {
+    const { env, gate } = gateAt();
+    env.focus = true;
+    gate.give();
+    gate.session();
+    assert.equal(gate.live, true);
+    env.focus = false;
+    gate.session();
+    assert.equal(gate.live, false, 'a reconnect without the keys stayed armed');
+});
+
+// The grid's focus and its retry (WebKit refuses it for a while after an
+// open).
+const gridAt = () => {
+    const env = { t: 0, focus: true, active: 'body', find: false, calls: 0, timers: [] };
+    const focusGrid = gridFocuser({
+        focusGrid: () => {
+            env.calls++;
+            if (env.grants) env.active = 'grid';
+        },
+        hasFocus: () => env.focus,
+        idle: () => env.active === 'body',
+        findOpen: () => env.find,
+        now: () => env.t,
+        setTimeout: (fn, ms, ...a) => {
+            env.timers.push(() => fn(...a));
+            return env.timers.length;
+        },
+        clearTimeout: () => {},
+    });
+    const tick = () => {
+        env.t += GRID_RETRY.every;
+        const fn = env.timers.shift();
+        if (fn !== undefined) fn();
+    };
+    return { env, focusGrid, tick };
+};
+
+test('gridFocuser: refused, it asks again until the grid has the keys, for GRID_RETRY.for at most', () => {
+    const { env, focusGrid, tick } = gridAt();
+    focusGrid();
+    assert.equal(env.calls, 1);
+    tick();
+    assert.equal(env.calls, 2);
+    env.grants = true;
+    tick();
+    assert.equal(env.calls, 3);
+    assert.equal(env.timers.length, 0, 'it asked on once the grid had them');
+    const g = gridAt();
+    g.focusGrid();
+    for (let i = 0; i < 100; i++) g.tick();
+    assert.equal(g.env.calls, 1 + GRID_RETRY.for / GRID_RETRY.every);
+});
+
+test('[secure] gridFocuser: no retry once the frame lost the keys (a dashboard button\'s)', () => {
+    const { env, focusGrid, tick } = gridAt();
+    focusGrid();
+    env.focus = false;
+    tick();
+    assert.equal(env.calls, 1, '[secure] a retry took the keys back from the dashboard');
+});
+
+test('[secure] gridFocuser: no retry once find has the keys, or is open', () => {
+    const a = gridAt();
+    a.focusGrid();
+    // The user opened find: its field has the keys.
+    a.env.find = true;
+    a.env.active = 'find';
+    a.tick();
+    assert.equal(a.env.calls, 1, '[secure] a retry took the keys from find\'s field: its typing went to the shell');
+    const b = gridAt();
+    b.focusGrid();
+    // Find open, its field not (yet) focused.
+    b.env.find = true;
+    b.tick();
+    assert.equal(b.env.calls, 1, '[secure] a retry took the keys to the grid while find was open');
 });

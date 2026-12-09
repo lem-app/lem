@@ -124,7 +124,10 @@ function fakeHost(): FrameHost {
     post: vi.fn(),
     reload: vi.fn(),
     unmount: vi.fn(),
+    rearm: vi.fn(),
+    el: {},
     onMessage: null,
+    onKeys: null,
   } as unknown as FrameHost;
 }
 
@@ -364,6 +367,62 @@ describe('no unbounded wait under the lock (S3-2)', () => {
       before?.jkt,
     );
     expect(take).not.toHaveBeenCalled();
+  });
+});
+
+describe('its terminal and the keys (ADR-0015 §6.6)', () => {
+  it('[secure] taking the keys, the frame is armed again only while the page names it and no cover is up', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, frameHost } = shellOf(w);
+    await shell.run();
+    const host = frameHost.mock.results[0]?.value as FrameHost;
+    const rearm = vi.fn();
+    host.rearm = rearm;
+    // The page's element with the keys (the stubbed document's).
+    const doc = document as unknown as { activeElement: unknown };
+    doc.activeElement = null;
+    // The page names another element: the frame's word alone arms nothing.
+    host.onKeys?.(true);
+    expect(rearm, '[secure] armed while the page named another element').not.toHaveBeenCalled();
+    // Back from another window, the frame named: armed again.
+    doc.activeElement = host.el;
+    host.onKeys?.(true);
+    expect(rearm).toHaveBeenCalledTimes(1);
+    host.onKeys?.(false);
+    expect(rearm).toHaveBeenCalledTimes(1);
+    // A restore's cover is up while its check runs.
+    const check = shell.shown();
+    host.onKeys?.(true);
+    expect(rearm, '[secure] armed under the cover of a restore').toHaveBeenCalledTimes(1);
+    await check;
+    host.onKeys?.(true);
+    expect(rearm).toHaveBeenCalledTimes(3);
+  });
+
+  it('a page the bfcache gives back is armed again once its check is good, if it names the frame: the word refused under the cover is not sent again (review of f30f65a9, R3-S3-1)', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, frameHost } = shellOf(w);
+    await shell.run();
+    const host = frameHost.mock.results[0]?.value as FrameHost;
+    const rearm = vi.fn();
+    host.rearm = rearm;
+    const doc = document as unknown as { activeElement: unknown };
+    doc.activeElement = host.el;
+    const check = shell.shown();
+    host.onKeys?.(true);
+    expect(rearm).not.toHaveBeenCalled();
+    await check;
+    expect(shell.screen.s).toBe('live');
+    expect(rearm, 'stranded after the restore until a click').toHaveBeenCalledTimes(1);
+    // The page naming another element: the check arms nothing.
+    doc.activeElement = null;
+    await shell.shown();
+    expect(
+      rearm,
+      '[secure] armed after a restore while the page named another element',
+    ).toHaveBeenCalledTimes(1);
   });
 });
 

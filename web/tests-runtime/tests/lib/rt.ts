@@ -107,6 +107,13 @@ export async function dropSignaling(): Promise<void> {
   expect(r.status).toBe(204);
 }
 
+/** The host closes this session's open connections once, as a restarting
+ * engine does: the dashboard reconnects each in the same frame. */
+export async function closeConnections(page: Page): Promise<void> {
+  const r = await page.request.post(`${D}/__rt/close-connections`);
+  expect(r.status()).toBe(204);
+}
+
 export async function setHooks(page: Page, hooks: string[]): Promise<void> {
   const r = await page.request.post(`${D}/__rt/hooks`, { data: { hooks } });
   expect(r.status()).toBe(204);
@@ -192,6 +199,37 @@ export async function open(page: Page, r: Res, { expectOpen = true } = {}): Prom
     const bar = await workspace(page).innerText().catch(() => '');
     throw new Error(`${(e as Error).message}\nworkspace says: ${bar}`);
   }
+}
+
+/** Gives r's pane the keys as the user does: a press on its cover (the
+ * dashboard's, over every frame without the keys: runtime/focus-guard.ts).
+ * The press does nothing else: a click meant for the frame comes after. A
+ * pane already given the keys has no cover. */
+export async function activate(page: Page, r: Res): Promise<void> {
+  const cover = page.getByTestId(`cover-${r.id}`);
+  if ((await cover.count()) > 0) await cover.click();
+  await expect(cover).toHaveCount(0);
+}
+
+/** activate(), for the pane that holds frame f (a resource frame, or an
+ * app's content frame inside one); `tap`: a touch's press. */
+export async function activateFrame(page: Page, f: Frame, { tap = false } = {}): Promise<void> {
+  const top = f.parentFrame()?.parentFrame() === null ? f : (f.parentFrame() ?? f);
+  const slot = await (await top.frameElement()).evaluate((e) => (e as Element).closest('[data-tab]')?.getAttribute('data-testid') ?? '');
+  const cover = page.getByTestId(slot.replace(/^slot-/, 'cover-'));
+  if ((await cover.count()) > 0) {
+    // The cover can go between the count and the press: a give on its way (a
+    // tab just opened gets the keys once its frame is up). A press that waits
+    // for it then never ends, so its error counts only if the cover is there.
+    await (tap ? cover.tap({ timeout: 5000 }) : cover.click({ timeout: 5000 })).catch(async (e: unknown) => {
+      if ((await cover.count()) > 0) throw e;
+    });
+  }
+  await expect(cover).toHaveCount(0);
+  // The cover goes as the give starts; the frame has the keys a moment later.
+  // A touch begun in between was lost on CI's Chromium (a long press that
+  // selected nothing: the pane took the keys mid-press).
+  await expect.poll(() => top.evaluate(() => document.hasFocus()), { timeout: 5000 }).toBe(true);
 }
 
 /** The connection dialog of r's pane (its pane head's "Connection: <label>"). */

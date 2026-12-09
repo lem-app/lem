@@ -287,3 +287,58 @@ export function useHeld(want: boolean, ms: number): boolean {
   }, [want, ms]);
   return want && held;
 }
+
+// A press in the dashboard's document: from its pointerdown until the task
+// after its release, so the release's click is dispatched first.
+let pressUnderWay = false;
+const pressWatchers = new Set<() => void>();
+
+function setPressed(v: boolean): void {
+  if (pressUnderWay === v) return;
+  pressUnderWay = v;
+  for (const fn of pressWatchers) fn();
+}
+
+const onPressDown = (): void => setPressed(true);
+const onPressUp = (): void => {
+  window.setTimeout(() => setPressed(false), 0);
+};
+// Released over a frame, the dashboard never sees the pointerup: its next
+// move with no button down ends the press.
+const onPressMove = (e: PointerEvent): void => {
+  if (pressUnderWay && e.buttons === 0) onPressUp();
+};
+
+function subscribePress(fn: () => void): () => void {
+  if (pressWatchers.size === 0) {
+    window.addEventListener('pointerdown', onPressDown, true);
+    window.addEventListener('pointerup', onPressUp, true);
+    window.addEventListener('pointercancel', onPressUp, true);
+    window.addEventListener('pointermove', onPressMove, true);
+  }
+  pressWatchers.add(fn);
+  return () => {
+    pressWatchers.delete(fn);
+    if (pressWatchers.size > 0) return;
+    window.removeEventListener('pointerdown', onPressDown, true);
+    window.removeEventListener('pointerup', onPressUp, true);
+    window.removeEventListener('pointercancel', onPressUp, true);
+    window.removeEventListener('pointermove', onPressMove, true);
+    pressUnderWay = false;
+  };
+}
+
+/**
+ * v, but unchanged while a press is under way in the dashboard: the layout
+ * does not move under a pointer between its press and its release. The
+ * chrome came back at a press's pointerdown (the frame loses the focus) and
+ * moved the pressed button away, so its click was lost: Full screen, pressed
+ * in the pane head with the chrome away (guest-phone.spec, WebKit).
+ */
+export function useStillWhilePressed(v: boolean): boolean {
+  const pressing = useSyncExternalStore(subscribePress, () => pressUnderWay);
+  const [kept, setKept] = useState(v);
+  const out = pressing ? kept : v;
+  if (out !== kept) setKept(out);
+  return out;
+}

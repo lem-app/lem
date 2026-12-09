@@ -685,6 +685,8 @@ export type FrameIn =
   | { v: 1; t: 'state'; cid: string; s: 'open' | 'closed' | 'failed'; path?: 'direct' | 'relay' }
   | { v: 1; t: 'copy_ask' }
   | { v: 1; t: 'copy_supported' }
+  /** A terminal's window took the keys or lost them (ADR-0015 §6.6). */
+  | { v: 1; t: 'keys'; has: boolean }
   /** A view frame's size: the owner's window, in cells, each 2..1000
    * (ADR-0010 §16 item 19). Display only. */
   | { v: 1; t: 'view_size'; cid: string; cols: number; rows: number }
@@ -748,7 +750,8 @@ export type FrameOut =
   /** paused: a tab's Program copy switch is off (ADR-0014 §9); allow and
    * off are the mode underneath. */
   | { v: 1; t: 'copy'; allow: boolean; off?: boolean; paused?: boolean }
-  | { v: 1; t: 'clear' };
+  | { v: 1; t: 'clear' }
+  | { v: 1; t: 'focus' };
 
 // ---- operation documents ----
 

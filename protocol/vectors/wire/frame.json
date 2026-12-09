@@ -387,6 +387,45 @@
       "ok": true
     },
     {
+      "id": "focus-ok",
+      "name": "focus",
+      "json": "{\"v\":1,\"t\":\"focus\"}",
+      "ok": true
+    },
+    {
+      "id": "focus-unknown-member",
+      "name": "focus",
+      "json": "{\"v\":1,\"t\":\"focus\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "focus-missing-v",
+      "name": "focus",
+      "json": "{\"t\":\"focus\"}",
+      "ok": false
+    },
+    {
+      "id": "focus-missing-t",
+      "name": "focus",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "focus-case-folded-duplicate",
+      "name": "focus",
+      "json": "{\"v\":1,\"t\":\"focus\",\"T\":\"focus\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "focus-other-version",
+      "name": "focus",
+      "json": "{\"v\":2,\"t\":\"focus\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -747,6 +786,57 @@
       "id": "stream_end-ended",
       "name": "stream_end",
       "json": "{\"v\":1,\"t\":\"stream_end\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"ended\"}",
+      "ok": true
+    },
+    {
+      "id": "keys-has",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":true}",
+      "ok": true
+    },
+    {
+      "id": "keys-unknown-member",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "keys-missing-v",
+      "name": "keys",
+      "json": "{\"t\":\"keys\",\"has\":true}",
+      "ok": false
+    },
+    {
+      "id": "keys-missing-t",
+      "name": "keys",
+      "json": "{\"v\":1,\"has\":true}",
+      "ok": false
+    },
+    {
+      "id": "keys-missing-has",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\"}",
+      "ok": false
+    },
+    {
+      "id": "keys-case-folded-duplicate",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":true,\"Has\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "keys-other-version",
+      "name": "keys",
+      "json": "{\"v\":2,\"t\":\"keys\",\"has\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "keys-lost",
+      "name": "keys",
+      "json": "{\"v\":1,\"t\":\"keys\",\"has\":false}",
       "ok": true
     },
     {

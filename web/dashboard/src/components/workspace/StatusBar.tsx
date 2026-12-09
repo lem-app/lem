@@ -20,20 +20,20 @@
 import { CloudSlashIcon } from '@phosphor-icons/react';
 
 import { Dot } from '@/components/brand';
-import { useDialogs } from '@/components/dialogs/controller';
 import { cn } from '@/lib/utils';
 import type { Tab } from '@/runtime/workspace';
-import { connecting, connWords, tone, useConn } from './conn';
+import { connecting, connWords, tone, useConn, useConnectionOpen } from './conn';
 
 function FocusedConn({ tab }: { tab: Tab }) {
   const s = useConn(tab);
-  const dialogs = useDialogs();
+  const open = useConnectionOpen(tab);
   return (
     <button
       type="button"
       className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       title="Connection details"
-      onClick={() => dialogs.open({ kind: 'connection', tabId: tab.id })}
+      onPointerDown={open.onPointerDown}
+      onClick={open.onClick}
     >
       <Dot tone={tone(s)} pulse={connecting(s)} />
       <span className="truncate">

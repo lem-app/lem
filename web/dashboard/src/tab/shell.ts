@@ -255,6 +255,11 @@ export class TabShell {
   private starting = true;
   private kind: Kind | null = null;
   private interstitial: ((path: string | undefined) => void) | null = null;
+  /** Arms the terminal frame again if the page names it and no cover is up
+   * (ADR-0015 §6.6); null: no frame. */
+  private rearm: (() => void) | null = null;
+  /** The frame's host while live; null: none. */
+  private host: FrameHost | null = null;
 
   constructor(private readonly d: ShellDeps) {
     this.now = d.now ?? Date.now;
@@ -471,6 +476,21 @@ export class TabShell {
       origin,
       FrameHost.title(me.kind, resource.label),
     );
+    // A terminal arms itself by a press in it, or by this page's word
+    // (ADR-0015 §6.6). This page holds no other frame that could push the
+    // keys into it, so its window taking them is the user's (back from
+    // another window, the cover of a restore gone): armed again while the
+    // page names the frame and no cover is up.
+    const rearm = () => {
+      const s = this.screen;
+      const live = (s.s === 'live' || s.s === 'interstitial') && s.checking !== true;
+      if (live && document.activeElement === host.el) host.rearm();
+    };
+    host.onKeys = (has) => {
+      if (has) rearm();
+    };
+    this.rearm = rearm;
+    this.host = host;
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,
@@ -487,6 +507,22 @@ export class TabShell {
     });
     this.starting = false;
     this.set({ s: 'live' });
+  }
+
+  /** The frame's element (null: none): whether it has the keys is the
+   * page's reading (document.activeElement). */
+  get frame(): HTMLIFrameElement | null {
+    return this.host?.el ?? null;
+  }
+
+  /** The page's own give to its frame (FrameHost.focus): after the bar's
+   * Connection dialog closes, if the frame had the keys when it was opened.
+   * Not under a restore's cover. */
+  giveKeys(): void {
+    const s = this.screen;
+    if (s.s !== 'live' && s.s !== 'interstitial') return;
+    if (s.checking === true) return;
+    this.host?.focus();
   }
 
   /** The bar's Program copy switch (§9): off pauses program copy in this
@@ -509,7 +545,13 @@ export class TabShell {
     this.set({ ...before, checking: true });
     try {
       const out = await this.session.refresh();
-      if (out.state === 'live' && this.screen.s === before.s) this.set(before);
+      if (out.state === 'live' && this.screen.s === before.s) {
+        this.set(before);
+        // The frame's word while the cover was up was refused, and it does
+        // not ask again: armed now, if the page still names it (review of
+        // f30f65a9, R3-S3-1).
+        this.rearm?.();
+      }
     } catch (e) {
       this.fail(e);
     }
@@ -519,6 +561,8 @@ export class TabShell {
     if (this.recoverTimer !== null) clearTimeout(this.recoverTimer);
     this.recoverTimer = null;
     this.interstitial = null;
+    this.rearm = null;
+    this.host = null;
     this.conn?.close('signout');
     this.conn = null;
     this.socket?.close();

@@ -29,7 +29,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { hookContext, termStats } from '../lib/term-hook.ts';
 
 async function terminal(page: Page): Promise<Frame> {
@@ -37,6 +37,8 @@ async function terminal(page: Page): Promise<Frame> {
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  // A pane whose keys left it (hidden, say) is under the focus guard's cover.
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   return f;
 }
@@ -93,6 +95,7 @@ test.describe('as it is', () => {
     await hideFrame(f, false);
     await page.waitForTimeout(1500);
     expect(await renderer(f)).toBe('dom');
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     await page.keyboard.type('more\r');
     await expect(f.locator('.xterm-rows')).toContainText('more-output-2');
@@ -143,6 +146,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     expect(Date.now() - t0, 'the fallback took as long as the addon\'s own wait').toBeLessThan(2500);
     // The DOM renderer has the screen as it was, and draws what comes next.
     await expect(f.locator('.xterm-rows')).toContainText('more-output-2');
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     await page.keyboard.type('lines\r');
     await expect(f.locator('.xterm-rows')).toContainText('line-200');
@@ -166,6 +170,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     await hide(false);
     await expect.poll(() => renderer(f), { timeout: 3000, intervals: [100] }).toBe('webgl');
     expect(await hasContext(f)).toBe(true);
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     await page.keyboard.type('more\r');
     await expect(f.locator('.lem-test-rows')).toContainText('more-output-2');
@@ -240,6 +245,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     expect(a[0]?.most ?? 0).toBeLessThan(3 * budget);
     // The new addon starts from one page.
     expect(a[1]?.now ?? -1, 'the new addon\'s atlas').toBeLessThan(budget);
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     await page.keyboard.type('more\r');
     await expect(f.locator('.lem-test-rows')).toContainText('more-output-2');
@@ -301,6 +307,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     await hideFrame(f, false);
     await page.waitForTimeout(2000);
     expect(await renderer(f)).toBe('dom');
+    await activateFrame(page, f);
     await f.locator('.xterm').click();
     await page.keyboard.type('more\r');
     await expect(f.locator('.xterm-rows')).toContainText('more-output-2');

@@ -37,6 +37,7 @@ import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
 import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
+import { keysBack } from '@/runtime/focus-guard';
 import type { ProgramCopy } from '@/runtime/program-copy';
 import type { End } from './session';
 import { accountName, machineAlias, resourceName, type Screen, type TabShell } from './shell';
@@ -459,6 +460,12 @@ function Bar({
   );
   const down = snap.status !== 'open' && !connecting(snap);
   const [dialog, setDialog] = useState(false);
+  // Whether the frame had the keys at the press that opened the dialog
+  // (read at pointerdown, before the press moves them to the button): they
+  // go back to it as the dialog closes, so typing goes on without a click
+  // (ADR-0015 §6; focus-guard.ts keysBack). Never while it is open.
+  const had = useRef(false);
+  const keys = useRef(false);
   // A page the bfcache gave back asks first whether its session lives
   // (§8): the dialog goes as the cover comes, so the cover is what shows,
   // and it does not come back after.
@@ -501,7 +508,15 @@ function Bar({
           data-testid="tab-status"
           data-status={snap.status}
           title={title}
-          onClick={() => setDialog(true)}
+          onPointerDown={() => {
+            const f = shell.frame;
+            had.current = f !== null && document.activeElement === f;
+          }}
+          onClick={(e) => {
+            keys.current = e.detail !== 0 && had.current;
+            had.current = false;
+            setDialog(true);
+          }}
         >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
           <span className="truncate">{statusLabel(snap)}</span>
@@ -509,7 +524,15 @@ function Bar({
         {dialog && !checking && (
           <ConnectionDetails
             tab={{ conn, idle: null, label: resourceName(me), machineAlias: machineAlias(me) }}
-            close={() => setDialog(false)}
+            close={() => {
+              setDialog(false);
+              if (!keys.current) return;
+              keys.current = false;
+              keysBack(
+                () => shell.frame,
+                () => shell.giveKeys(),
+              );
+            }}
           />
         )}
         {down && (

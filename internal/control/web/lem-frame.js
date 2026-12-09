@@ -82,7 +82,7 @@ export function offerMode(msg) {
 }
 const HELLO_TIMEOUT_MS = 30000;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy', 'focus']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -98,6 +98,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy']);
  *   onStreamReset(id, why)  the host reset a stream
  *   onSessionEnd()          the session's channel is gone
  *   onCopy(msg)             a terminal: D's program-copy decision
+ *   onFocus()               D gives this frame the keys (ADR-0015 §6)
  */
 export class ResourceFrame {
     constructor({ kind, win, rtc, config, hooks = {} }) {
@@ -203,6 +204,7 @@ export class ResourceFrame {
         else if (t === 'ice') this.onRemoteIce(msg);
         else if (t === 'close') this.onClose(msg);
         else if (t === 'copy' && this.kind === 'terminal') this.hooks.onCopy?.(msg);
+        else if (t === 'focus') this.hooks.onFocus?.();
         return undefined;
     }
 
