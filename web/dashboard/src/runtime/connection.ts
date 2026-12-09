@@ -20,7 +20,8 @@
  *   1. frame ready (build checked; reloaded once on a mismatch), then init
  *   2. prepare; the frame's fp is accepted only while awaited, and one
  *      prepare is in flight at a time (a connect meanwhile takes its fp)
- *   3. POST /v1/connections {user, machine, resource, fp_b, transport} ->
+ *   3. POST /v1/connections {user, machine, resource, fp_b, transport,
+ *      and replaces: 14} ->
  *      permit. user is the user the page was built for (deps.userId, the
  *      one its origins are labelled with), never one read at call time. A
  *      refusal as another user than the session's (user_mismatch: the
@@ -80,6 +81,12 @@
  *      and any wait of 9 dropped. Nothing goes to the engine or the CP, and
  *      nothing reconnects: no 11, no recheck of 9, no retry of 10; Try
  *      again is the user's.
+ *  14. an attempt replaced before the CP said it was established (the
+ *      fallback of 11, a reconnect, the user's Try again) is named in the
+ *      next permit request (replaces): the CP stops counting it before it
+ *      counts that request, so a guest's own two connections are not used
+ *      up by one the page gave up, which its host would otherwise hold
+ *      until its handshake timed out (the field report of 2026-12-08).
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -282,6 +289,8 @@ interface Attempt {
   transport: Transport;
   /** 11: the fallback's timer, until the host reports established. */
   fallback: ReturnType<typeof setTimeout> | null;
+  /** The CP said connection.established: never replaced (14). */
+  established: boolean;
   /** The frame was offered a view (offerMode). */
   view: boolean;
   /** How the view's stream ended (stream_end, or a revoke), once it has:
@@ -355,6 +364,9 @@ export class ResourceConnection {
   /** 11: an 'auto' attempt fell back to the relay; automatic reconnects
    * go relay-only until the user reconnects. */
   private relayed = false;
+  /** 14: the cid of an attempt ended before it connected, until a
+   * connection request names it (replaces). */
+  private abandoned: string | null = null;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -556,6 +568,12 @@ export class ResourceConnection {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
       return;
     }
+    // 14. The attempt this one replaces, if it never connected: the CP
+    // stops counting it at once (its host would hold it until its handshake
+    // times out). Kept until a request carried it: a connect that a later
+    // one overtakes before asking leaves it to that one.
+    const prev = this.attempt;
+    if (prev !== null && !prev.established) this.abandoned = prev.cid;
     this.endAttempt('user', recovery);
     const gen = ++this.generation;
     const fallingBack = this.relayed && this.snap.transport === 'auto';
@@ -574,6 +592,9 @@ export class ResourceConnection {
       if (gen !== this.generation || this.closed) return;
       // 3. The permit, bound to that certificate.
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
+      const replaces = this.abandoned ?? undefined;
+      // Taken by this request, whatever its answer: the CP decided it first.
+      this.abandoned = null;
       const resp = await this.d.api.createConnection({
         user_id: this.d.userId,
         machine_id: this.d.machineId,
@@ -581,6 +602,7 @@ export class ResourceConnection {
         fp_b: fp,
         transport,
         ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
+        ...(replaces === undefined ? {} : { replaces }),
       });
       if (gen !== this.generation || this.closed) return;
       const mode = offerMode(this.d.guest !== undefined, resp.mode, this.d.resource.ref.kind);
@@ -605,6 +627,7 @@ export class ResourceConnection {
         retry: isReconnect && !retry && transport === 'relay',
         transport,
         fallback: null,
+        established: false,
         view: 'mode' in mode,
         viewEnd: null,
       };
@@ -731,6 +754,7 @@ export class ResourceConnection {
         return;
       }
       case 'connection.established':
+        a.established = true;
         if (a.fallback !== null) clearTimeout(a.fallback);
         a.fallback = null;
         return;

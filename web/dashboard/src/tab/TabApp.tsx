@@ -33,7 +33,7 @@ import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
-import type { ResourceConnection } from '@/runtime/connection';
+import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import type { ProgramCopy } from '@/runtime/program-copy';
 import type { End } from './session';
 import { accountName, machineAlias, resourceName, type Screen, type TabShell } from './shell';
@@ -418,7 +418,9 @@ function Live({
         style={kb !== null ? { top: kb.top, height: kb.height } : undefined}
       >
         <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
+        <Detail conn={conn} />
         <div ref={area} className="relative min-h-0 flex-1" data-testid="tab-frame">
+          <Down conn={conn} me={me} />
           {shell.copy !== null && (
             <CopyQuestion
               copy={shell.copy}
@@ -451,6 +453,9 @@ function Bar({
   );
   const down = snap.status !== 'open' && !connecting(snap);
   const source = presenceSource(me);
+  // The connection's words in the status's title too (Detail shows them
+  // while it is not open), as the Workspace's chip has them.
+  const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
   return (
     <header
       className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs"
@@ -462,7 +467,12 @@ function Bar({
       <PresenceNote source={source} resource={me.resource} />
       <span className="ml-auto flex shrink-0 items-center gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
-        <span className="flex items-center gap-1" data-testid="tab-status" data-status={snap.status}>
+        <span
+          className="flex items-center gap-1"
+          data-testid="tab-status"
+          data-status={snap.status}
+          title={title}
+        >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
           <span className="hidden sm:inline">{statusLabel(snap)}</span>
         </span>
@@ -478,6 +488,83 @@ function Bar({
         <WorkspaceLink href={workspacesHref(workspace, me)} />
       </span>
     </header>
+  );
+}
+
+/** The two-places limit's next step, after the connection's own words. */
+export const PER_PERSON_STEP = 'Close one of them, then reconnect.';
+
+/**
+ * What a tab that is not connected says in its body: the connection's own
+ * words (the driver's, as the Workspace shows them), with the next step
+ * where there is one; the Workspace's "<name> is not connected." when the
+ * connection said nothing. Fixed words, never a problem's code.
+ */
+export function downText(snap: Pick<ConnSnapshot, 'detail'>, me: TabMeResponse): string {
+  if (snap.detail === guestText(me.kind).perPerson) return `${snap.detail} ${PER_PERSON_STEP}`;
+  if (snap.detail !== '') return snap.detail;
+  return `${resourceName(me)} is not connected.`;
+}
+
+/**
+ * While the connection is on its way, what it says ("No direct path; trying
+ * the relay."), on a line of its own under the bar: it wraps on a narrow
+ * screen, and the bar keeps its one line. Once it has failed, Down says it.
+ */
+function Detail({ conn }: { conn: ResourceConnection }) {
+  const snap = useSyncExternalStore(
+    (fn) => conn.subscribe(fn),
+    () => conn.snapshot,
+  );
+  if (!connecting(snap) || snap.detail === '') return null;
+  return (
+    <p
+      className="shrink-0 border-b border-border bg-background px-2 py-1 text-xs text-muted-foreground"
+      role="status"
+      data-testid="tab-detail"
+    >
+      {snap.detail}
+    </p>
+  );
+}
+
+/**
+ * A tab that is not connected and not on its way (refused, failed, closed):
+ * over its blank body, centred, what happened and what to do, with the
+ * bar's Reconnect (Reload page for a runtime out of date). Gone the moment
+ * the connection opens.
+ */
+function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
+  const snap = useSyncExternalStore(
+    (fn) => conn.subscribe(fn),
+    () => conn.snapshot,
+  );
+  if (snap.status === 'open' || connecting(snap)) return null;
+  return (
+    <div
+      className="absolute inset-0 z-10 flex items-center justify-center bg-background p-4"
+      data-testid="tab-down"
+    >
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-6 text-center shadow-sm">
+        <div className="flex flex-col gap-1">
+          <p className="font-medium">{statusLabel(snap)}</p>
+          <p className="text-sm text-muted-foreground" role="status" data-testid="tab-down-text">
+            {downText(snap, me)}
+          </p>
+        </div>
+        {snap.status === 'stale' ? (
+          <Button size="sm" onClick={() => location.reload()}>
+            Reload page
+          </Button>
+        ) : (
+          snap.status !== 'identity_failed' && (
+            <Button size="sm" onClick={() => void conn.reconnect()} disabled={snap.reconnectsLeft === 0}>
+              Reconnect
+            </Button>
+          )
+        )}
+      </div>
+    </div>
   );
 }
 

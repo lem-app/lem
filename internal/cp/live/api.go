@@ -63,6 +63,11 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.Problem(w, "user_mismatch")
 		return
 	}
+	// The attempt this one replaces stops counting before anything is
+	// counted: a fallback to the relay (connection.ts, 11) or a reconnect
+	// would otherwise find the one it gave up still held, and a guest's
+	// two connections already used up (the field report of 2026-12-08).
+	h.replace(p, req, tab)
 	if req.ShareID != "" {
 		// A guest's connection (ADR-0010 §6.4): only under the share it
 		// names, never the owner's decision.
@@ -133,7 +138,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	h.mu.Lock()
 	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now,
-		tabID: tab.tabID(), jkt: tab.key()}
+		resource: req.Resource, tabID: tab.tabID(), jkt: tab.key()}
 	h.mu.Unlock()
 	if !h.sessionLive(ctx, p) {
 		h.forget(issued.CID)
@@ -153,6 +158,38 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		CID: issued.CID, Permit: issued.Permit, ICEServers: ice, Relay: note,
 		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},
 	})
+}
+
+// replace ends the attempt req.Replaces names, when it is the caller's own
+// that never connected (connection.ts, 14): the same user, session, tab
+// session and key (none, for the dashboard's), machine, resource and
+// share, and not established. It is forgotten, so nothing counts it any
+// more, and its permit is revoked on its engine, which ends the handshake
+// at once (policy.revoke ends a pending lease: the engine's watch). A
+// machine with no routable session gets the revocation with its next
+// session; until then its engine holds the attempt at most its handshake
+// deadline (30 s), the bound the CP's count already lived with. Anything
+// else is ignored without a word: the request is decided as if it named
+// nothing, and says nothing of whether the cid exists or whose it is.
+func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *tabRef) {
+	if req.Replaces == "" {
+		return
+	}
+	if f := h.beforeReplace.Load(); f != nil {
+		(*f)(req.Replaces)
+	}
+	h.mu.Lock()
+	c := h.conns[req.Replaces]
+	ok := c != nil && !c.established && c.userID == p.User.ID && c.sid == p.Session.SID &&
+		c.tabID == tab.tabID() && c.jkt == tab.key() &&
+		c.machineID == req.MachineID && c.resource == req.Resource && c.shareID == req.ShareID
+	if ok {
+		delete(h.conns, req.Replaces)
+	}
+	h.mu.Unlock()
+	if ok {
+		h.revokePermits(c.machineID, []string{c.jti})
+	}
 }
 
 // relayFor is the relay allowance's decision for userID's new connection

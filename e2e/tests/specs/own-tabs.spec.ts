@@ -29,6 +29,7 @@ import {
   D,
   OWN_TABS,
   SUFFIX,
+  ask,
   asPage,
   connectApp,
   contentFrame,
@@ -460,6 +461,124 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect((await termFrame(g, grantee, r)).locator('.lem-test-rows'), "the owner's output in the guest's relayed tab").toContainText(word, { timeout: 20_000 });
     await expect.poll(() => relayHeld(hisShared), { timeout: 20_000, message: "the guest's tab's allocation, on his shared handle" }).toBeGreaterThan(sharedBefore);
     expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
+  });
+
+  // The field report of 2026-12-08: a guest whose path needs the relay
+  // opened a shared app in its own tab: "Couldn't connect", where his
+  // Workspace connected over the relay. Machine c with its UDP blocked: only
+  // the relay-only fallback (connection.ts, 11) connects, in the Workspace
+  // and in the tab alike. Each tab connection request is logged with its
+  // answer, so a refusal says what it was.
+  async function ownTabRelayed(page: Page, r: Res, who: string): Promise<{ p: Page; answers: string[] }> {
+    const item = await ownTabItem(page, r);
+    await expect(item).toBeEnabled({ timeout: 15_000 });
+    const opened = page.context().waitForEvent('page');
+    await item.click();
+    const p = await opened;
+    const answers: string[] = [];
+    p.on('response', (res) => {
+      if (!res.url().endsWith('/__lem/tab/connections')) return;
+      void res.text().then(
+        (t) => {
+          const line = `${Date.now()} ${res.status()} ${res.status() === 201 ? '(permit)' : t}`;
+          answers.push(line);
+          console.log(`[${who} tab connections] ${line}`);
+        },
+        () => {},
+      );
+    });
+    p.on('pageerror', (e) => console.log(`[${who} tab pageerror] ${e.message}`));
+    await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 45_000 });
+    return { p, answers };
+  }
+
+  for (const who of ['owner', 'guest'] as const) {
+    test(`OT-E09 (${who}): an app on a machine only the relay-only fallback reaches opens in its own tab beside the Workspace's`, async ({ people: { owner, grantee } }) => {
+      test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
+      test.setTimeout(300_000);
+      const c = await machineId(owner, 'c');
+      const r = await connectApp(owner, c, uniq(`rel${who[0]}`));
+      const page = who === 'owner' ? owner : grantee;
+      if (who === 'guest') await share(owner, grantee, r, /Can use/);
+      await ask('udp-block c');
+      try {
+        if (who === 'guest') await openShared(grantee, r);
+        else {
+          // The Workspace's own tab of r reconnects under the block.
+          await go(owner, '/workspace');
+          await tab(owner, r).click();
+        }
+        await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 60_000 });
+        await expect(tab(page, r)).toHaveAttribute('data-path', 'relay');
+        const { p, answers } = await ownTabRelayed(page, r, who);
+        const status = p.getByTestId('tab-status');
+        await expect
+          .poll(async () => status.getAttribute('data-status'), { timeout: 60_000, intervals: [500] })
+          .toMatch(/^(open|failed|closed|limited)$/);
+        // Settled: whatever the fallback does next.
+        await sleep(20_000);
+        const end = await status.getAttribute('data-status');
+        console.log(`MEASURE ot-e09: ${who}'s own tab ended ${end}; its tab connection answers: ${JSON.stringify(answers)}`);
+        expect(end, `the ${who}'s own tab over the relay (answers: ${answers.join(' | ')})`).toBe('open');
+        await contentFrame(p, r);
+        await p.close();
+      } finally {
+        await ask('udp-open c');
+      }
+    });
+  }
+
+  test('OT-E10: a guest has a shared app open in two dashboard pages on a machine only the relay-only fallback reaches: both connect', async ({ people: { owner, grantee } }) => {
+    test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
+    test.setTimeout(300_000);
+    const c = await machineId(owner, 'c');
+    const r = await connectApp(owner, c, uniq('relw'));
+    await share(owner, grantee, r, /Can use/);
+    await ask('udp-block c');
+    const second = await grantee.context().newPage();
+    try {
+      // Each page's fallback replaces its own 'auto' attempt: neither
+      // finds the other's given-up attempt still counted (connection.ts, 14).
+      await openShared(grantee, r);
+      await expect(tab(grantee, r)).toHaveAttribute('data-path', 'relay');
+      await openShared(second, r);
+      await expect(tab(second, r)).toHaveAttribute('data-path', 'relay');
+    } finally {
+      await second.close();
+      await ask('udp-open c');
+    }
+  });
+
+  test("OT-E11: a guest's third place is refused, and his tab says why and what to do; closing one, Reconnect connects", async ({ people: { owner, grantee } }) => {
+    test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
+    test.setTimeout(300_000);
+    const a = await machineId(owner, 'a');
+    const r = await connectApp(owner, a, uniq('third'));
+    await share(owner, grantee, r, /Can use/);
+    await openShared(grantee, r);
+    const second = await grantee.context().newPage();
+    await openShared(second, r);
+    // A third dashboard page's pane is refused too; the own tab is opened
+    // from that pane, so the two open places stay open whether or not the
+    // pane stays once its tab opens.
+    const third = await grantee.context().newPage();
+    await go(third, '/shared');
+    await third.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
+    await expect(tab(third, r)).toHaveAttribute('data-status', 'failed', { timeout: 45_000 });
+    const { p } = await ownTabRelayed(third, r, 'third');
+    await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'failed', { timeout: 45_000 });
+    const down = p.getByTestId('tab-down');
+    await expect(down.getByTestId('tab-down-text')).toHaveText(
+      'You already have this app open in two places. Close one of them, then reconnect.',
+    );
+    // As the text says: one closed, Reconnect connects, and the words go.
+    await third.close();
+    await second.close();
+    await down.getByRole('button', { name: 'Reconnect' }).click();
+    await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await expect(down).toHaveCount(0);
+    await contentFrame(p, r);
+    await p.close();
   });
 });
 
