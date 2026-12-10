@@ -24,7 +24,7 @@ import type { ShareItem } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { L, apane, app, layoutOf, machine, pid, row, shareId, tpane, wid } from '@/test-layout';
-import { leaf, split, type Layout } from './layout/model';
+import { leaf, panesOf, split, type Layout } from './layout/model';
 import { writeElsewhere } from './persist';
 import { Workspaces } from './workspace';
 
@@ -203,10 +203,10 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     c.snapshot = { ...c.snapshot, revoked: true };
   };
 
-  it('[secure] a second share of one terminal shows the pane there is: never a second pane the document drops and the next document closes', async () => {
+  it('[secure] a second share of one terminal that lets the user do no more shows the pane there is: never a second pane the document drops and the next document closes', async () => {
     const ws = workspaces();
-    const one = await ws.openShared(termShare(1), names);
-    const two = await ws.openShared(termShare(2), names);
+    const one = await ws.openShared(termShare(2), names);
+    const two = await ws.openShared(termShare(1), names);
     expect(two, '[secure] a second pane of one terminal').toBe(one);
     expect(ws.snapshot.tabs.filter((t) => t.ref.id === T)).toHaveLength(1);
     expect(ws.toLayout().panes.map((p) => p.id)).toEqual([one]);
@@ -214,6 +214,39 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     const conn = tabOf(ws, one)?.conn;
     ws.adoptLayout(ws.toLayout());
     expect(tabOf(ws, one)?.conn).toBe(conn);
+  });
+
+  it('Open on Can type, the pane through View only shown: it moves to the share opened, in its place (review of #302, V-S3-1)', async () => {
+    const ws = workspaces();
+    const view = await ws.openShared(termShare(1), names);
+    const conn = tabOf(ws, view)?.conn;
+    const typed = await ws.openShared(termShare(2), names);
+    expect(typed, 'Open on Can type gave the View only pane').not.toBe(view);
+    expect(tabOf(ws, view)).toBeUndefined();
+    expect(conn?.close).toHaveBeenCalled();
+    expect(tabOf(ws, typed)?.guest).toMatchObject({ shareId: shareId(2), role: 'terminal.typist' });
+    expect(ws.snapshot.tabs.filter((t) => t.ref.id === T)).toHaveLength(1);
+    expect(ws.toLayout().panes.map((p) => [p.id, p.share_id])).toEqual([[typed, shareId(2)]]);
+    expect(ws.toLayout().workspaces.map((w) => w.root)).toEqual([leaf(typed)]);
+  });
+
+  it('a pane through another share that is not connected (not ended) gives way at the first Open', async () => {
+    const ws = workspaces();
+    ws.adoptLayout(withShare());
+    expect(tabOf(ws, pid(2))?.idle).toBe('unchecked');
+    const fresh = await ws.openShared(share({ id: shareId(2) }), appNames);
+    expect(fresh, 'a second Open was needed').not.toBe(pid(2));
+    expect(tabOf(ws, pid(2))).toBeUndefined();
+    expect(panesOf(ws.toLayout().workspaces[0]?.root ?? leaf(null))).toContain(fresh);
+  });
+
+  it('a give waiting for a pane closed goes with it (review of #302, V-S3-3)', async () => {
+    const ws = workspaces();
+    const one = await ws.openShared(termShare(1), names);
+    ws.show(one);
+    expect(ws.wantsKeys()).toBe(one);
+    ws.close(one);
+    expect(ws.wantsKeys()).toBeNull();
   });
 
   it('[secure] an app’s pane whose access ended is not the answer: the new share’s pane takes its place', async () => {
@@ -243,6 +276,15 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     const ws = workspaces();
     const one = await ws.openShared(share(), appNames);
     expect(await ws.openShared(share({ id: shareId(2) }), appNames)).toBe(one);
+  });
+
+  it('LEM_PANES off: Shared with me never changes a guest tab (as main: review of #302, V-S3-2)', async () => {
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
+    const a = await ws.openShared(share(), appNames);
+    const t = tabOf(ws, a);
+    ws.reconcileShares(listed(share({ state: 'revoked' })));
+    ws.reconcileShares(listed());
+    expect(tabOf(ws, a)).toBe(t);
   });
 
   it('LEM_PANES off: as before, by the share only (a second share, a new tab; its ended tab, shown)', async () => {
@@ -315,19 +357,70 @@ describe('the hold (§4.6)', () => {
   });
 });
 
-describe('the tree drawn (§5.1)', () => {
-  it('today’s view as a tree, the split’s weights the current workspace’s; one leaf on a narrow screen', () => {
+describe('the panes shown (§4.7, §5.3)', () => {
+  const two = (): Layout => ({
+    workspaces: [
+      { id: wid(0), root: split('row', [L(1, 3000), L(2, 7000)]) },
+      { id: wid(1), root: L(3) },
+    ],
+    panes: [tpane(1), tpane(2), tpane(3)],
+  });
+
+  it('every pane of the current workspace; the zoomed one; the selected one on a narrow screen or under the fit rule', () => {
     const ws = workspaces();
-    ws.adoptLayout({
-      workspaces: [{ id: wid(0), root: split('row', [L(1, 3000), L(2, 7000)]) }],
-      panes: [tpane(1), tpane(2)],
-    });
-    expect(ws.shownTree(false)).toEqual(split('row', [leaf(pid(1), 3000), leaf(pid(2), 7000)]));
-    expect(ws.shownTree(true)).toEqual(leaf(pid(ws.snapshot.focus === 0 ? 1 : 2)));
-    ws.setLayout('stack');
-    expect(ws.shownTree(false)).toMatchObject({ kind: 'split', dir: 'column' });
-    ws.setLayout('single');
-    expect(ws.shownTree(false).kind).toBe('leaf');
+    ws.adoptLayout(two());
+    expect(ws.shownPanes()).toEqual([pid(1), pid(2)]);
+    ws.zoom(pid(2));
+    expect(ws.shownPanes()).toEqual([pid(2)]);
+    expect(ws.snapshot.tiles?.zoom).toBe(pid(2));
+    ws.zoom(null);
+    ws.select(pid(2));
+    ws.setNarrow(true);
+    expect(ws.shownPanes()).toEqual([pid(2)]);
+    ws.setNarrow(false);
+    ws.setCramped(true);
+    expect(ws.shownPanes()).toEqual([pid(2)]);
+    ws.setCramped(false);
+    ws.switchTo(wid(1));
+    expect(ws.shownPanes()).toEqual([pid(3)]);
+  });
+
+  it('[secure] no edit re-creates a tab: split, move, swap, edge, resize and switch keep every tab object (WB-07)', () => {
+    const ws = workspaces();
+    ws.adoptLayout(two());
+    const tabs = new Map(ws.snapshot.tabs.map((t) => [t.id, t]));
+    const same = () => ws.snapshot.tabs.forEach((t) => expect(t).toBe(tabs.get(t.id)));
+    expect(ws.splitPane(pid(1), 'bottom')).toBeNull();
+    same();
+    expect(ws.movePane(pid(3), { beside: '', side: 'right' })).toBeNull();
+    same();
+    expect(ws.movePane(pid(2), { swap: pid(1) })).toBeNull();
+    same();
+    expect(ws.movePane(pid(1), { edge: 'top' })).toBeNull();
+    same();
+    expect(ws.movePane(pid(3), { newWorkspace: true })).toBeNull();
+    same();
+    ws.switchTo(ws.workspaceIds[0] ?? '');
+    expect(ws.evenSizes(pid(2))).toBeNull();
+    same();
+    expect(
+      ws
+        .toLayout()
+        .panes.map((p) => p.id)
+        .sort(),
+    ).toEqual([pid(1), pid(2), pid(3)]);
+  });
+
+  it('an edit the model refuses is said and changes nothing', () => {
+    const ws = workspaces();
+    ws.adoptLayout(two());
+    const before = ws.toLayout();
+    expect(ws.splitPane(pid(1), 'right')).toBeNull();
+    expect(ws.splitPane(pid(2), 'right')).toBe('empty');
+    expect(ws.snapshot.notice).toBe('This workspace already has an empty pane.');
+    expect(ws.toLayout()).not.toBe(before);
+    expect(ws.closeLeaf('')).toBeNull();
+    expect(panesOf(ws.toLayout().workspaces[0]?.root ?? leaf(null))).toEqual([pid(1), pid(2)]);
   });
 });
 

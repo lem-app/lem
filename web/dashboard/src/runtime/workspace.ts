@@ -80,14 +80,42 @@ import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
 import {
+  MAX_WORKSPACES,
   MINTED_MACHINE,
   leaf,
+  leaves,
   split,
+  workspaceOf,
+  type Item,
   type Layout as Model,
   type PaneDoc,
   type TreeNode,
 } from './layout/model';
-import { currentOf, fold, project } from './layout/today';
+import {
+  closeEmpty as closeEmptyOp,
+  closePane as closePaneOp,
+  closeWorkspace as closeWorkspaceOp,
+  createWorkspace as createWorkspaceOp,
+  evenSizes,
+  fillEmpty,
+  insertPane,
+  keyOf,
+  movePane as movePaneOp,
+  moveBeside,
+  moveToEdge,
+  moveWorkspace as moveWorkspaceOp,
+  openPane,
+  renameWorkspace as renameWorkspaceOp,
+  replacePane,
+  resizeSplit,
+  splitPane,
+  swapLeaves,
+  type Edit,
+  type Refusal,
+  type Side,
+} from './layout/ops';
+import { neighbour, spansEdge } from './layout/tile';
+import { currentOf, project } from './layout/today';
 import {
   elsewhereKey,
   pageStorage,
@@ -289,7 +317,57 @@ export interface WorkspaceView {
   /** Something the workspace refused or could not keep, said until
    * dismissed (an open past MAX_TABS); null when there is none. */
   notice: string | null;
+  /** Version 2 (LEM_PANES): the workspaces and this device's view of them
+   * (ADR-0015 step 3's tiling); null in version 1. */
+  tiles: Tiles | null;
 }
+
+/** The workspaces as this device shows them (ADR-0015 §3.1, §4.6: the
+ * current workspace, the selection and zoom are per device, never synced). */
+export interface Tiles {
+  /** Every workspace, in order: the stored model's. */
+  workspaces: readonly Item[];
+  /** This device's current workspace. */
+  current: Item;
+  /** Its position. */
+  index: number;
+  /** The selected leaf of the current workspace: a pane's ID, or '' for the
+   * empty pane. What a narrow screen shows. */
+  selected: string;
+  /** The current workspace's zoomed pane, or null. */
+  zoom: string | null;
+}
+
+/** Where a pane goes (a drop, or a Move item of its menu). */
+export type PanePlace =
+  | { workspace: string }
+  | { newWorkspace: true }
+  | { beside: string; side: Side }
+  | { edge: Side }
+  | { swap: string };
+
+/** Where a resource dragged onto the workspace opens (§4.7, §5.2): beside a
+ * leaf of the current workspace ('' its empty pane), or along its edge. */
+export type OpenAt = { beside: string; side: Side } | { edge: Side };
+
+/** Where openNew puts a pane: an OpenAt, or in the place of a pane it
+ * replaces (a share's pane giving way to another share's, openShared). */
+type PlaceAt = OpenAt | { replace: string };
+
+/** How much a share lets its guest do: a better one's pane replaces a lesser one's. */
+const ROLE_RANK: Record<ShareRole, number> = { 'terminal.viewer': 0, 'terminal.typist': 1, 'app.user': 1 };
+
+/** What an edit refused says (ADR-0015 §3.5, §4.8). */
+export const REFUSED: Record<Refusal, string> = {
+  workspaces: `${MAX_WORKSPACES} workspaces is the most. Close one to make room.`,
+  panes: `The workspaces hold at most ${MAX_TABS} panes. Close one to open another.`,
+  leaves: 'A workspace holds at most 8 panes.',
+  empty: 'This workspace already has an empty pane.',
+  duplicate: 'Only your own apps can be in two panes.',
+  name: 'That name cannot be used. Use at most 32 bytes, with no control characters.',
+  weights: 'Those sizes cannot be used.',
+  missing: 'That is no longer there.',
+};
 
 /** What reconcile reads of the inventory (lib/inventory.ts). */
 export interface InventoryState {
@@ -311,6 +389,7 @@ export class Workspaces {
     rail: true,
     waiting: 0,
     notice: null,
+    tiles: null,
   };
   private readonly opening = new Map<string, Promise<string>>();
   private readonly besides = new Map<string, Promise<string>>();
@@ -362,8 +441,6 @@ export class Workspaces {
    * its position, for when another device closes it. */
   private current = '';
   private currentAt = 0;
-  /** Adopting a stored document: the view follows the model, not the reverse. */
-  private adopting = false;
   /** Counts the changes made by no act of the user's on this device (another
    * device's document, an inventory read, Shared with me, a share's end, a
    * pane taken to its own tab from another page): the focus guard's reading
@@ -377,6 +454,13 @@ export class Workspaces {
   /** What holds another device's document back (hold): 'press', 'drag', … */
   private readonly holds = new Set<string>();
   private onHold: ((on: boolean) => void) | null = null;
+  /** Version 2, per device: the selected leaf ('' the empty pane) and the
+   * zoomed pane of each workspace this page has shown. */
+  private readonly selectedIn = new Map<string, string>();
+  private readonly zoomIn = new Map<string, string>();
+  /** Version 2: the current workspace cannot give every pane its least size
+   * here (the fit rule, §4.7): one pane is shown, as on a narrow screen. */
+  private cramped = false;
 
   constructor(
     cfg: DashboardConfig,
@@ -395,6 +479,7 @@ export class Workspaces {
     if (this.v2) {
       const c = currentOf(this.model, readCurrent(store, userId), 0);
       this.current = c.item.id;
+      this.view = { ...this.view, tiles: this.tilesOf() };
     }
     this.view = { ...this.view, rail: readRail(store, userId) };
     this.copy = new ProgramCopy(store, userId);
@@ -431,17 +516,38 @@ export class Workspaces {
 
   private update(v: Partial<WorkspaceView>): void {
     this.view = { ...this.view, ...v };
+    // Version 2: the model is what changes (apply, adoptLayout); the view
+    // follows it, never the reverse.
+    if (this.v2) {
+      this.view.tiles = this.tilesOf();
+      // Version 1's fields, read by what has not moved to the tiles yet: the
+      // current workspace's first two leaves (layout/today.ts project).
+      const p = project(this.model, this.current, this.currentAt, this.view.focus).doc;
+      const has = (id: string) => (id !== '' && this.view.tabs.some((t) => t.id === id) ? id : null);
+      this.view.layout = p.layout;
+      this.view.panes = [has(p.panes[0]), has(p.panes[1])];
+      this.view.focus = p.focus;
+    }
     // This update is part of a change of no act of the user's (autoMark).
     if (this.autoNext) this.autos++;
     if (v.tabs !== undefined) this.watchEnds();
-    if (
-      this.v2 &&
-      !this.adopting &&
-      (v.tabs !== undefined || v.panes !== undefined || v.layout !== undefined)
-    )
-      this.refold();
     for (const fn of this.listeners) fn();
     this.wake();
+  }
+
+  /** Version 2: the model and this device's state, as the view draws them. */
+  private tilesOf(): Tiles {
+    const { item, index } = currentOf(this.model, this.current, this.currentAt);
+    const keys = leaves(item.root).map(keyOf);
+    const sel = this.selectedIn.get(item.id);
+    const z = this.zoomIn.get(item.id);
+    return {
+      workspaces: this.model.workspaces,
+      current: item,
+      index,
+      selected: sel !== undefined && keys.includes(sel) ? sel : (keys[0] ?? ''),
+      zoom: z !== undefined && keys.length > 1 && keys.includes(z) ? z : null,
+    };
   }
 
   /**
@@ -492,24 +598,6 @@ export class Workspaces {
         }),
       );
     }
-  }
-
-  /** Version 2: a change made in the view, made in the model (layout/today.ts). */
-  private refold(): void {
-    const v = this.view;
-    const panes: PaneDoc[] = v.tabs
-      // A machine ID the control plane never mints could open nothing, and
-      // the wire refuses it. A guest's tab is a pane through its share.
-      .filter((t) => MINTED_MACHINE.test(t.machineId))
-      .map((t) => {
-        const share = t.guest === undefined ? {} : { share_id: t.guest.shareId };
-        return t.ref.kind === 'app'
-          ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id, ...share }
-          : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id, ...share };
-      });
-    this.model = fold(this.model, this.current, panes, { layout: v.layout, slots: v.panes }, newTabId);
-    const c = currentOf(this.model, this.current, this.currentAt);
-    this.setCurrent(c.item.id, c.index);
   }
 
   /** Version 2: this device's current workspace, kept in this browser. */
@@ -567,13 +655,7 @@ export class Workspaces {
     if (at < 0) return false;
     if (id === this.current) return true;
     this.setCurrent(id, at);
-    const p = project(this.model, this.current, this.currentAt, this.view.focus);
-    this.adopting = true;
-    try {
-      this.take(p.doc, p.shares);
-    } finally {
-      this.adopting = false;
-    }
+    this.update({});
     return true;
   }
 
@@ -597,6 +679,201 @@ export class Workspaces {
     if (this.holds.size > 0) fn?.(true);
   }
 
+  // ---- version 2: the tiling's edits (ADR-0015 §3.5, §4.7, §5) -------------
+  //
+  // Each is the user's own act on this device: an edit of the model
+  // (layout/ops.ts), which refuses what §4.8 refuses and ends in normalise,
+  // so what is written always passes the control plane's checks. A pane the
+  // model no longer has is closed here (apply). Nothing here moves a frame:
+  // the view places the slots from the model (components/workspace/Tiling.tsx).
+
+  /** Takes an edit's model; closes the tabs of the panes it dropped. Null
+   * when applied, else why not (said in the notice when `say`). */
+  private apply(e: Edit, say = true): Refusal | null {
+    if (!this.v2 || this.signal.aborted) return 'missing';
+    if (!e.ok) {
+      if (say) this.tell(REFUSED[e.why]);
+      return e.why;
+    }
+    const next = e.layout;
+    const keep = new Set(next.panes.map((p) => p.id));
+    const gone = this.view.tabs.filter((t) => !keep.has(t.id));
+    this.model = next;
+    for (const id of [...this.selectedIn.keys()])
+      if (!next.workspaces.some((w) => w.id === id)) this.selectedIn.delete(id);
+    for (const id of [...this.zoomIn.keys()])
+      if (!next.workspaces.some((w) => w.id === id)) this.zoomIn.delete(id);
+    const c = currentOf(next, this.current, this.currentAt);
+    this.setCurrent(c.item.id, c.index);
+    for (const t of gone) {
+      t.conn?.close('user');
+      if (t.elsewhere === true) writeElsewhere(this.store, this.userId, t.id, false);
+    }
+    const full = this.view.full !== null && keep.has(this.view.full) ? this.view.full : null;
+    const notice = gone.length > 0 && this.view.notice === FULL_NOTICE ? null : this.view.notice;
+    this.update({ tabs: this.view.tabs.filter((t) => keep.has(t.id)), full, notice });
+    if (gone.length > 0 && !this.hasFrames()) this.dropLock();
+    return null;
+  }
+
+  /** The current workspace's ID (version 2). */
+  private get here(): string {
+    return currentOf(this.model, this.current, this.currentAt).item.id;
+  }
+
+  /** Selects a leaf of the current workspace ('' its empty pane): what a
+   * narrow screen shows, where the Move items act. */
+  select(key: string): void {
+    if (!this.v2) return;
+    this.selectedIn.set(this.here, key);
+    this.update({});
+  }
+
+  /** New workspace (§3.5): after the current one, holding the empty pane,
+   * and current. Refused at 20. */
+  newWorkspace(): Refusal | null {
+    const id = newTabId();
+    const why = this.apply(createWorkspaceOp(this.model, id, this.here));
+    if (why !== null) return why;
+    this.selectedIn.set(id, '');
+    this.switchTo(id);
+    return null;
+  }
+
+  /** Rename (§3.5): '' names it after its panes. Not said: the field says why. */
+  renameWorkspace(id: string, name: string): Refusal | null {
+    return this.apply(renameWorkspaceOp(this.model, id, name.trim()), false);
+  }
+
+  /** Close workspace (§3.5): its panes close; the only one keeps the empty
+   * pane. The current one closed: the one now at its place is current. */
+  closeWorkspace(id: string): Refusal | null {
+    return this.apply(closeWorkspaceOp(this.model, id));
+  }
+
+  /** Moves a workspace to position `to` (a drag in the list). */
+  moveWorkspace(id: string, to: number): Refusal | null {
+    return this.apply(moveWorkspaceOp(this.model, id, to));
+  }
+
+  /** Split: an empty pane beside `paneId` on `side`, selected; unzoomed. */
+  splitPane(paneId: string, side: Side): Refusal | null {
+    const w = this.model.workspaces[workspaceOf(this.model, paneId)];
+    const why = this.apply(splitPane(this.model, paneId, side));
+    if (why !== null || w === undefined) return why;
+    this.zoomIn.delete(w.id);
+    this.selectedIn.set(w.id, '');
+    this.update({});
+    return null;
+  }
+
+  /** Close a leaf of the current workspace: a pane (its connection ends;
+   * what runs in it goes on), or '' the empty pane. */
+  closeLeaf(key: string): Refusal | null {
+    if (key === '') return this.apply(closeEmptyOp(this.model, this.here));
+    if (!this.model.panes.some((p) => p.id === key)) return 'missing';
+    this.close(key);
+    return null;
+  }
+
+  /** Zoom (§5.3): the pane fills its workspace, the others hidden and live;
+   * null unzooms. Per device. */
+  zoom(paneId: string | null): void {
+    if (!this.v2) return;
+    if (paneId === null) this.zoomIn.delete(this.here);
+    else {
+      this.zoomIn.set(this.here, paneId);
+      this.selectedIn.set(this.here, paneId);
+    }
+    this.update({});
+  }
+
+  /** A divider's new sizes for the current workspace's split at `path`. */
+  resize(path: number[], weights: number[]): Refusal | null {
+    return this.apply(resizeSplit(this.model, this.here, path, weights), false);
+  }
+
+  /** Even sizes for the split holding `key` in the current workspace. */
+  evenSizes(key: string): Refusal | null {
+    return this.apply(evenSizes(this.model, this.here, key));
+  }
+
+  /**
+   * Moves a pane (a drop, or a Move item): to another workspace (into its
+   * empty pane if it has one, else beside its panes), a new workspace, beside
+   * a leaf of the current workspace, along its outer edge, or into another
+   * leaf's place (swap; the empty pane's is a fill). Unzoomed; the pane stays
+   * selected where it lands in the current workspace.
+   */
+  movePane(paneId: string, to: PanePlace): Refusal | null {
+    if (!this.v2) return 'missing';
+    const here = this.here;
+    let e: Edit;
+    if ('newWorkspace' in to) {
+      const id = newTabId();
+      const made = createWorkspaceOp(this.model, id, here);
+      e = made.ok ? fillEmpty(made.layout, paneId, id) : made;
+    } else if ('workspace' in to) {
+      const t = this.model.workspaces.find((w) => w.id === to.workspace);
+      e =
+        t !== undefined && leaves(t.root).some((x) => x.pane === null)
+          ? fillEmpty(this.model, paneId, to.workspace)
+          : movePaneOp(this.model, paneId, { workspace: to.workspace });
+    } else if ('edge' in to) e = moveToEdge(this.model, paneId, here, to.edge);
+    else if ('swap' in to) e = swapLeaves(this.model, here, paneId, to.swap);
+    else e = moveBeside(this.model, paneId, here, to.beside, to.side);
+    const why = this.apply(e);
+    if (why !== null) return why;
+    this.zoomIn.delete(here);
+    if (workspaceOf(this.model, paneId) === this.model.workspaces.findIndex((w) => w.id === this.here))
+      this.selectedIn.set(this.here, paneId);
+    this.update({});
+    return null;
+  }
+
+  /** Move left, right, up, down (§5.4): swaps with the neighbour there, or
+   * at the workspace's edge spans it. Null if it moved. */
+  nudge(paneId: string, side: Side): Refusal | null {
+    const root = currentOf(this.model, this.current, this.currentAt).item.root;
+    const next = neighbour(root, paneId, side);
+    if (next !== null) return this.movePane(paneId, { swap: next });
+    if (spansEdge(root, paneId, side)) return 'missing';
+    return this.movePane(paneId, { edge: side });
+  }
+
+  /** Whether nudge can move `paneId` to `side`. */
+  canNudge(paneId: string, side: Side): boolean {
+    const root = currentOf(this.model, this.current, this.currentAt).item.root;
+    if (leaves(root).length < 2) return false;
+    return neighbour(root, paneId, side) !== null || !spansEdge(root, paneId, side);
+  }
+
+  /** The current workspace's model (version 2): for the view. */
+  get workspaceModel(): Model {
+    return this.model;
+  }
+
+  /** The fit rule failed here (§4.7): one pane shown, its tree kept. */
+  setCramped(cramped: boolean): void {
+    if (cramped === this.cramped) return;
+    this.cramped = cramped;
+    this.update({});
+  }
+
+  /** The panes shown on this device (version 2): the zoomed pane, or the
+   * selected one on a narrow screen or under the fit rule, or every pane of
+   * the current workspace; full screen, its pane alone. */
+  shownPanes(): string[] {
+    const v = this.view;
+    if (v.full !== null) return [v.full];
+    const t = v.tiles;
+    if (t === null) return [];
+    if (t.zoom !== null) return [t.zoom];
+    const keys = leaves(t.current.root).map(keyOf);
+    const one = this.narrow || this.cramped ? [t.selected] : keys;
+    return one.filter((k) => k !== '');
+  }
+
   /** Opens a resource in a new tab (or shows its tab) in the focused pane.
    * Rejects with an AbortError if the workspace is closed (a sign-out)
    * before the resource is framed. */
@@ -605,9 +882,13 @@ export class Workspaces {
     machineAlias: string,
     resource: InventoryItem,
     transport: Transport = 'auto',
+    at?: OpenAt,
   ): Promise<string> {
     const existing = this.tabOf(resource.ref.id);
     if (existing) {
+      // Version 2, dropped where it should go: its pane moves there.
+      if (at !== undefined && this.v2)
+        this.movePane(existing.id, 'edge' in at ? { edge: at.edge } : { beside: at.beside, side: at.side });
       this.show(existing.id);
       return Promise.resolve(existing.id);
     }
@@ -615,8 +896,8 @@ export class Workspaces {
     const inFlight = this.opening.get(resource.ref.id);
     if (inFlight) return inFlight;
     if (this.full()) return this.refuse();
-    const p = this.openNew(machineId, machineAlias, resource, transport).finally(() =>
-      this.opening.delete(resource.ref.id),
+    const p = this.openNew(machineId, machineAlias, resource, transport, undefined, undefined, at).finally(
+      () => this.opening.delete(resource.ref.id),
     );
     this.opening.set(resource.ref.id, p);
     return p;
@@ -633,7 +914,7 @@ export class Workspaces {
     if (inFlight) return inFlight;
     if (this.full()) return this.refuse();
     const pane = this.view.panes.indexOf(tabId);
-    if (pane === 0 || pane === 1) this.setFocus(pane);
+    if (!this.v2 && (pane === 0 || pane === 1)) this.setFocus(pane);
     const p = this.openNew(machineId, machineAlias, resource, 'auto', tabId).finally(() =>
       this.besides.delete(tabId),
     );
@@ -668,15 +949,19 @@ export class Workspaces {
         this.view.tabs.find(
           (t) => t.guest !== undefined && t.ref.id === share.resource && t.machineId === share.machine_id,
         ));
-    if (existing !== undefined && !(this.v2 && accessEnded(existing))) {
+    // Version 2: the pane gives way to this share's, in its place, when its
+    // access ended, or when it is through another share and is not connected
+    // or lets the user do less (a View only pane, and Open on Can type):
+    // review of #302, S2-2 and V-S3-1.
+    const gives =
+      this.v2 &&
+      existing !== undefined &&
+      (accessEnded(existing) ||
+        (existing.guest?.shareId !== share.id &&
+          (existing.idle !== null || ROLE_RANK[share.role] > ROLE_RANK[existing.guest?.role ?? share.role])));
+    if (existing !== undefined && !gives) {
       this.show(existing.id);
       return Promise.resolve(existing.id);
-    }
-    // Version 2, its pane ended: closed, the user's act, so this share's
-    // opens in the focused pane, where that one was shown.
-    if (existing !== undefined) {
-      this.show(existing.id);
-      this.close(existing.id);
     }
     const key = `share:${share.id}`;
     const inFlight = this.opening.get(key);
@@ -694,6 +979,7 @@ export class Workspaces {
       'auto',
       undefined,
       guestInfo(share, names.owner),
+      existing === undefined ? undefined : { replace: existing.id },
     ).finally(() => this.opening.delete(key));
     this.opening.set(key, p);
     return p;
@@ -754,6 +1040,11 @@ export class Workspaces {
   private tabOf(resourceId: string): Tab | undefined {
     const v = this.view;
     const on = v.tabs.filter((t) => t.ref.id === resourceId);
+    if (this.v2) {
+      // Version 2: one in the current workspace, else the first.
+      const here = new Set(v.tiles === null ? [] : leaves(v.tiles.current.root).map(keyOf));
+      return on.find((t) => here.has(t.id)) ?? on[0];
+    }
     const other = v.focus === 0 ? 1 : 0;
     return on.find((t) => t.id === v.panes[v.focus]) ?? on.find((t) => t.id === v.panes[other]) ?? on[0];
   }
@@ -765,6 +1056,7 @@ export class Workspaces {
     transport: Transport,
     after?: string,
     guest?: GuestInfo,
+    place?: PlaceAt,
   ): Promise<string> {
     const framed = await this.frame(machineId, resource, transport, () => true, guest);
     // Never: an open always wants its frame.
@@ -785,9 +1077,56 @@ export class Workspaces {
     const tabs = [...this.view.tabs];
     const at = after === undefined ? -1 : tabs.findIndex((t) => t.id === after);
     tabs.splice(at < 0 ? tabs.length : at + 1, 0, tab);
+    if (this.v2) {
+      // Placed in the model in the same update as the tab, so no tab is ever
+      // drawn without its pane (§4.7): where a drop put it, else beside the
+      // pane it was made from, else the current workspace's empty pane, else
+      // a new workspace after it.
+      const placed = this.place(
+        tab,
+        place ?? (after === undefined ? undefined : { beside: after, side: 'right' }),
+      );
+      if (!placed.ok) {
+        framed.conn.close('user');
+        if (!this.hasFrames()) this.dropLock();
+        this.tell(REFUSED[placed.why]);
+        throw new WorkspaceFull();
+      }
+      this.model = placed.layout;
+      // A pane it replaced: its tab goes, its connection ends (the user's act).
+      const old = place !== undefined && 'replace' in place ? place.replace : null;
+      const gone = old === null ? undefined : tabs.find((t) => t.id === old);
+      if (gone !== undefined) {
+        tabs.splice(tabs.indexOf(gone), 1);
+        gone.conn?.close('user');
+        if (this.keysTo?.id === gone.id) this.keysTo = null;
+      }
+      this.update({ tabs, full: this.view.full === old ? null : this.view.full });
+      this.show(id);
+      return id;
+    }
     this.update({ tabs });
     this.show(id);
     return id;
+  }
+
+  /** Version 2: the model with `t`'s pane placed (openNew). */
+  private place(t: Tab, at: PlaceAt | undefined): Edit {
+    if (!MINTED_MACHINE.test(t.machineId)) return { ok: false, why: 'missing' };
+    const share = t.guest === undefined ? {} : { share_id: t.guest.shareId };
+    const doc: PaneDoc =
+      t.ref.kind === 'app'
+        ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id, ...share }
+        : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id, ...share };
+    if (at !== undefined && 'replace' in at) {
+      const there = replacePane(this.model, at.replace, doc);
+      if (there.ok) return there;
+    } else if (at !== undefined) {
+      const there = insertPane(this.model, doc, 'edge' in at ? { edge: at.edge, workspace: this.here } : at);
+      if (there.ok) return there;
+    }
+    const o = openPane(this.model, doc, this.here, newTabId());
+    return o.ok ? { ok: true, layout: o.layout } : o;
   }
 
   /**
@@ -887,6 +1226,22 @@ export class Workspaces {
    * picked, opened or opened again), so its frame is to get the keys. */
   show(tabId: string): void {
     this.keysTo = { id: tabId, at: performance.now() };
+    if (this.v2) {
+      // Version 2: its workspace made current, the pane selected, and shown
+      // (a zoom on another pane there ends).
+      const i = workspaceOf(this.model, tabId);
+      const w = this.model.workspaces[i];
+      if (w === undefined) {
+        this.update({});
+        return;
+      }
+      this.setCurrent(w.id, i);
+      this.selectedIn.set(w.id, tabId);
+      const z = this.zoomIn.get(w.id);
+      if (z !== undefined && z !== tabId) this.zoomIn.delete(w.id);
+      this.update({ full: this.view.full === null ? null : tabId });
+      return;
+    }
     const v = this.view;
     const away = v.focus === 0 ? 1 : 0;
     // A narrow screen shows the focused pane only: a tab in the other pane
@@ -906,7 +1261,7 @@ export class Workspaces {
   /** Shows a tab full screen; it goes into the focused pane if in none. */
   maximize(tabId: string): void {
     if (!this.view.tabs.some((t) => t.id === tabId)) return;
-    if (!this.view.panes.includes(tabId)) this.show(tabId);
+    if (this.v2 ? !this.shownPanes().includes(tabId) : !this.view.panes.includes(tabId)) this.show(tabId);
     this.update({ full: tabId });
   }
 
@@ -1015,6 +1370,13 @@ export class Workspaces {
   close(tabId: string, reason: 'user' | 'signout' = 'user'): void {
     const tab = this.view.tabs.find((t) => t.id === tabId);
     if (!tab) return;
+    // A give it was waiting for has nothing to give to (review of #302, V-S3-3).
+    if (this.keysTo?.id === tabId) this.keysTo = null;
+    // Version 2: the pane's leaf goes from the model, and its split closes up.
+    if (this.v2 && reason === 'user') {
+      this.apply(closePaneOp(this.model, tabId), false);
+      return;
+    }
     tab.conn?.close(reason);
     if (tab.elsewhere === true && reason === 'user') writeElsewhere(this.store, this.userId, tabId, false);
     const tabs = this.view.tabs.filter((t) => t.id !== tabId);
@@ -1120,7 +1482,9 @@ export class Workspaces {
    */
   reconcileShares(shared: Loaded<ShareItem[]>, auto = true): void {
     this.lastShared = shared;
-    if (shared.state !== 'ok' || this.signal.aborted) return;
+    // Version 1 checks no guest tab against the list (as main: review of
+    // #302, V-S3-2): its connection asks, and the control plane answers.
+    if (!this.v2 || shared.state !== 'ok' || this.signal.aborted) return;
     let changed = false;
     const tabs = this.view.tabs.map((t): Tab => {
       if (t.guest === undefined || t.idle === null || t.elsewhere === true) return t;
@@ -1171,8 +1535,13 @@ export class Workspaces {
   private wake(): void {
     if (!this.shown || this.signal.aborted) return;
     const v = this.view;
-    const shownIds =
-      v.full !== null ? [v.full] : v.layout === 'single' || this.narrow ? [narrowTab(v)] : v.panes;
+    const shownIds = this.v2
+      ? this.shownPanes()
+      : v.full !== null
+        ? [v.full]
+        : v.layout === 'single' || this.narrow
+          ? [narrowTab(v)]
+          : v.panes;
     for (const id of shownIds) {
       const t = v.tabs.find((x) => x.id === id);
       // Open in its own tab: nothing connects until Use here.
@@ -1288,11 +1657,9 @@ export class Workspaces {
     // now at its place (§6.3 rule 4).
     this.setCurrent(p.current, p.index);
     this.auto();
-    this.adopting = true;
     try {
       this.take(p.doc, p.shares);
     } finally {
-      this.adopting = false;
       this.autoDone();
     }
     if (this.lastInv !== null) this.reconcile(this.lastInv);
