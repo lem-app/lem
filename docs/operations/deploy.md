@@ -65,7 +65,7 @@ value that does not check out):
 | `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, sets `/var/lib/lem/admin` (and makes the `lem-admin` group, with the admin dashboard on), starts the stack; TURN: reads the addresses from the instance metadata |
 | `lem-renew` | twice a day (`lem-renew.timer`), and by hand | lego; reloads nginx (SIGHUP) or coturn (SIGUSR2) only if the certificate changed |
 | `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id; by hand, `--same-instance` reopens a gate closed on its own instance (the metadata service must name the recorded id: [`backup-restore.md`](backup-restore.md)) |
-| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
+| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; CP: the relay's STUN answers from this host (`lem-control stun-probe`); TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
 | `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
 | `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it; TURN with a relay allowance: rotates coturn's log first |
 | `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, limits, abuse reports, restore steps) |
@@ -697,8 +697,10 @@ sudo docker logs lem-turn-coturn-1 2>&1 | grep 'allocation new' | sed -n 's/.*us
 ```
 
 The last line counts allocations per relay handle: one handle far above the rest is one user's app.
-Direct connections keep working; only relay is off, for everyone, until the month ends (UTC) or you
-act:
+coturn is also the only STUN server, so relay and STUN are both off, for everyone, until the month
+ends (UTC) or you act: a connection works only where the browser reaches the machine at its own
+address (one network, or a machine with a public address), and the CP's self-check warns that STUN
+does not answer ([`self-host.md`](self-host.md), "Relay and STUN"). Act:
 
 - A hostile or broken app: find its user (`lem-admin list` shows users; the handle is
   HMAC(secret, user id), so compare with a handle the CP mints for each suspect, or ask), then
@@ -717,7 +719,7 @@ TURN instance"), with `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
 
 | Mail | Means | Do |
 |---|---|---|
-| `lem-app-https` ALARM | `https://app.lem.gg/healthz` failed 3 checks: nginx or lem-control down, or a warning on the CP | `curl -sS https://app.lem.gg/healthz`: `warning` → `journalctl -t lem \| grep WARNING` (a certificate within 14 days: `lem-renew` and its log; the disk over 80 %: `df -h`, `docker system df`; the clock: `timedatectl`); no answer → `docker compose -p lem-cp ps`, `docker logs lem-cp-control-1` |
+| `lem-app-https` ALARM | `https://app.lem.gg/healthz` failed 3 checks: nginx or lem-control down, or a warning on the CP | `curl -sS https://app.lem.gg/healthz`: `warning` → `journalctl -t lem \| grep WARNING` (a certificate within 14 days: `lem-renew` and its log; the disk over 80 %: `df -h`, `docker system df`; the clock: `timedatectl`; `STUN at turn.lem.gg:3478`: the relay does not answer from the CP, so nothing connects from outside a machine's own network: its DNS, coturn on the TURN instance, the byte stop); no answer → `docker compose -p lem-cp ps`, `docker logs lem-cp-control-1` |
 | `lem-turn-tls` ALARM | TCP 443 on `turn.lem.gg` refuses: coturn is down, or **the byte stop** | `lem-selfcheck status`; if not the stop, `docker compose -p lem-turn ps` and coturn's log |
 | `lem-turn-warning` ALARM | the TURN self-check holds a warning (certificate, disk, clock), or could not run at all; coturn still runs | `journalctl -t lem \| grep WARNING` on the TURN instance; "the self-check failed" → `systemctl status lem-selfcheck` and `journalctl -u lem-selfcheck` (a broken lem.env, Docker down, the metadata) |
 | `lem-*-network-out` ALARM | more than 1 GB (CP) or 3 GB (TURN) left the instance in two of three 5-minute periods | CP: nginx's log by address (`docker logs lem-cp-nginx-1 \| jq -r .addr \| sort \| uniq -c \| sort -rn \| head`); TURN: the handle count above. The byte stop bounds TURN's cost; nothing but this alarm bounds the CP's (ADR-0006 §9.3) |

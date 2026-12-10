@@ -159,6 +159,23 @@ services:
     mem_limit: 256m
     pids_limit: 128
 
+  # `lem-control stun-probe` (deploy/bin/lem-up and lem-selfcheck): one STUN
+  # binding request to the relay, from this host, through lem-control's way
+  # out. The server's image and user, nothing mounted, no configuration
+  # (an image from before the probe then refuses to start a server), run
+  # once and removed.
+  probe:
+    <<: *hardening
+    image: ${LEM_CONTROL_IMAGE:?set in /etc/lem/lem.env}
+    pull_policy: missing
+    profiles: [probe]
+    restart: "no"
+    user: "10001:10001"
+    networks: [outbound]
+    entrypoint: ["lem-control", "stun-probe"]
+    mem_limit: 64m
+    pids_limit: 32
+
   # Certificates (ADR-0006 §4.2): app host and the label wildcard, DNS-01
   # through Route 53 with the scoped key. Run by deploy/bin/lem-renew
   # (`run --rm lego run`), never left running; it has no Docker socket, so

@@ -72,7 +72,9 @@ accounts with the right method, one change batch per zone; the frames' domain mo
 `u.lem.test` (same-site) and to `lemhost.test` again as the runbook does it, `lem-up` refusing a
 certificate that does not name the new suffix and each new certificate naming exactly the
 configured names (plant: lego renewing for the union of old and new); the self-check's warnings (`/healthz` 503 on the CP, the warning
-listener closed on the TURN host), and the same signal when the self-check cannot run at all
+listener closed on the TURN host), the relay's STUN not answering from the CP (a name that does not
+resolve, an address that does not answer: a warning naming it; `lem-up` before the relay is up says
+so and starts), and the same signal when the self-check cannot run at all
 (`lem-signal-failure`); the byte stop (899 GB up, 902 GB down, held across `lem-up`, tripped by a
 seeded count); renewal reloads nginx and coturn when, and only when, the certificate changed;
 `lem-renew --fresh` replaces a certificate that is not due, and a failed one exits non-zero with the

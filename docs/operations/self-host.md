@@ -69,6 +69,39 @@ Nothing else in the bundle names `lem.gg`: every name in nginx's template, `cont
 configuration and lego's is filled in from these variables, and a value that does not check out
 stops the scripts before anything starts.
 
+## Relay and STUN: what each is for, and what happens without them
+
+A terminal or app is a peer-to-peer connection (WebRTC) between the browser and the machine. The
+control plane hands both ends the servers in `control.json`'s `turn.urls`; the bundle renders three,
+all at `LEM_TURN_HOST`, all coturn on the relay host:
+
+- **STUN** (`stun:` on UDP 3478): each end asks it which public address it is seen from, and offers
+  that address to the other end. A direct connection between two ends behind NAT needs it. One
+  small packet each way per connection.
+- **Relay** (`turn:` on UDP 3478, `turns:` on TCP 443): carries the encrypted bytes when no direct
+  path exists (UDP blocked, a NAT that maps each destination apart, or Relay only). It costs
+  transfer, bounded by `LEM_BYTE_STOP_GB`.
+
+Without STUN neither end learns a public address. A connection then works only where the browser
+reaches the machine at one of the machine's own addresses: on the same network (LAN, VPN), or a
+machine with a public address and its UDP open. The path is always the browser's: browsers hide
+their own local address behind an mDNS name (`….local`), which the machine cannot reach. Anything
+else fails after about 15 seconds. Without the relay as well, nothing falls back.
+
+**The bundle needs the relay host**, for STUN as much as for relay: `LEM_TURN_HOST` must resolve to
+it, coturn must run there, and UDP 3478 must be open to it. When it does not answer, `lem-up` on the
+control plane says so (`WARNING: STUN at …`), `lem-selfcheck` raises a warning (`/healthz` 503) until
+it answers, and the dashboard says "No network path to this machine." for a connection that got no
+STUN or relay candidate on either side. The byte stop (`LEM_BYTE_STOP_GB`) stops coturn, so it takes
+STUN with it until the month ends.
+
+**`lem-control` accepts a STUN-only list**, with no relay and no TURN secret, for example
+`"turn": {"urls": ["stun:stun.example.org:3478"]}`, on any STUN server, yours or a public one (it
+sees both ends' public addresses at every connection). Both ends get that URL; Relay only is
+refused, and nothing falls back to a relay. The bundle does not render this yet: `lem-up` writes
+`control.json` from `lem.env` at every start, so a hand edit does not last. A connection without a
+path costs no relay; it simply fails.
+
 ## Secrets
 
 As [`deploy.md`](deploy.md) "Secrets", with your provider's client secret in
