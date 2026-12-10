@@ -492,6 +492,18 @@ connected over a blank pane for good.
 
 No other imported file changes.
 
+### `No STUN is loud: lem-control stun-probe`
+
+Reason: a deployment whose `LEM_TURN_HOST` did not resolve looked healthy everywhere, and no
+terminal or app could connect: the relay is also the only STUN server. `lem-up` and the
+self-check now ask the control image to send one STUN binding request from the CP's host.
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | `main` runs `stunprobe.Main` (the Lem package `internal/cp/stunprobe`) and exits with its code when the first argument is `stun-probe`, before the server path, which is unchanged; the package comment says so. Tests: `internal/cp/stunprobe`. |
+
+No other imported file changes.
+
 ### `Staging pipeline: lem-control schema`
 
 Reason: `docs/operations/staging.md`. Before it switches images, `deploy/bin/lem-deploy.sh` asks

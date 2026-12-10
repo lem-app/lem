@@ -65,7 +65,7 @@ value that does not check out):
 | `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, sets `/var/lib/lem/admin` (and makes the `lem-admin` group, with the admin dashboard on), starts the stack; TURN: reads the addresses from the instance metadata |
 | `lem-renew` | twice a day (`lem-renew.timer`), and by hand | lego; reloads nginx (SIGHUP) or coturn (SIGUSR2) only if the certificate changed |
 | `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id; by hand, `--same-instance` reopens a gate closed on its own instance (the metadata service must name the recorded id: [`backup-restore.md`](backup-restore.md)) |
-| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
+| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; CP: a notice in the journal, never a warning, when the relay's STUN does not answer from this host (`lem-control stun-probe`); TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
 | `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
 | `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it; TURN with a relay allowance: rotates coturn's log first |
 | `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, limits, abuse reports, restore steps) |
@@ -167,9 +167,11 @@ nothing, so after any change run `lem-up` itself (or `systemctl restart lem-stac
 reboot of each instance has not been observed yet; check this then.
 
 On both instances: `getent passwd 10001 64101 64534` prints nothing (provision.sh checked it). On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
-only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 (ADR-0006 S10, §4.4:
-if `LEM_TURN_ALLOWED_PEERS` must ever allow the instance's own private address, every UDP listener
-on the host becomes a relay target, so this list must stay this short). Also on the TURN instance:
+only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 (ADR-0006 S10).
+coturn always allows its own address as a peer (§4.4 as amended 2026-12-10), so the host firewall's
+output rules are what keep relay clients off these listeners: `sudo nft list chain inet lem_host
+output` shows the 169.254.169.254 rule and four `fib daddr type local` rules for uid 64534. Also on
+the TURN instance:
 
 ```sh
 sysctl net.ipv4.ip_unprivileged_port_start            # 443 (provision.sh; lem-up refuses above it, the self-check warns)
@@ -704,8 +706,12 @@ sudo docker logs lem-turn-coturn-1 2>&1 | grep 'allocation new' | sed -n 's/.*us
 ```
 
 The last line counts allocations per relay handle: one handle far above the rest is one user's app.
-Direct connections keep working; only relay is off, for everyone, until the month ends (UTC) or you
-act:
+coturn is also the only STUN server, so relay and STUN are both off, for everyone, until the month
+ends (UTC) or you act: a connection works only where the browser reaches the machine at its own
+address (one network, or a machine with a public address), and the CP's self-check logs a notice
+that STUN does not answer (`journalctl -t lem | grep NOTICE`; [`self-host.md`](self-host.md), "Relay
+and STUN"). The notice leaves the CP's `/healthz` alone, so `lem-app-https` still means the control
+plane itself. Act:
 
 - A hostile or broken app: find its user (`lem-admin list` shows users; the handle is
   HMAC(secret, user id), so compare with a handle the CP mints for each suspect, or ask), then

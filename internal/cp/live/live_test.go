@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -466,6 +467,59 @@ func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
 		if stun != 1 || (relay > 0) != tc.turn {
 			t.Fatalf("%s: the host got %+v (browser %+v)", tc.transport, req.ICEServers, cr.ICEServers)
 		}
+	}
+}
+
+// A STUN-only deployment (docs/operations/self-host.md, "Relay and STUN"):
+// both ends get the stun: URL, with no credential and nothing minted; the
+// browser is told nothing of a relay to fall back to, and relay only is
+// refused as unavailable, as with no TURN at all.
+func TestSTUNOnlyReachesBothEnds(t *testing.T) {
+	w := setup(t, func(s *cptest.Setup) {
+		s.Config.TURN = config.TURN{URLs: []string{"stun:stun.example.net:3478"}, TTL: 10 * time.Minute}
+	})
+	sig := w.b.Signal()
+	cr, req := connect(t, w, sig)
+	want := []wire.ICEServer{{URLs: []string{"stun:stun.example.net:3478"}}}
+	if !reflect.DeepEqual(cr.ICEServers, want) || !reflect.DeepEqual(req.ICEServers, want) {
+		t.Fatalf("browser %+v, engine %+v; want %+v at both", cr.ICEServers, req.ICEServers, want)
+	}
+	if cr.Relay != "" {
+		t.Fatalf("relay note %q without a relay", cr.Relay)
+	}
+	if r := w.b.Connections(w.m.ID, trm, "relay"); r.Status == http.StatusCreated || !strings.Contains(string(r.Body), `"unavailable"`) {
+		t.Fatalf("relay only without a relay: %d %s", r.Status, r.Body)
+	}
+}
+
+// SECURE (the uniform refusal toward the browser): whatever reason the
+// engine gives for refusing a connection, the browser gets the same
+// connection.error, {code: "rejected"} and its cid, and the reason goes to
+// the audit only. The dashboard's "no network path" words are made from
+// what the browser itself saw (its candidates), never from this.
+func TestEngineRefusalIsUniformToTheBrowser(t *testing.T) {
+	w := setup(t, withTURN)
+	sig := w.b.Signal()
+	var seen []string
+	for _, reason := range []protocol.Reason{protocol.ReasonSignature, protocol.ReasonPrincipal, protocol.ReasonRevoked, protocol.ReasonLease} {
+		cr, _ := connect(t, w, sig)
+		w.ctl.Send(&wire.EngineConnectionError{Envelope: cptest.Env(), CID: cr.CID, Code: "rejected", Reason: string(reason)})
+		// The contract's decoder refuses any member it does not list.
+		e := cptest.Expect[wire.BrowserConnectionError](t, sig, wait)
+		if e.CID != cr.CID || e.Code != "rejected" {
+			t.Fatalf("%s: %+v", reason, e)
+		}
+		e.Envelope, e.CID = wire.Envelope{}, ""
+		b, _ := json.Marshal(e)
+		seen = append(seen, string(b))
+	}
+	for _, s := range seen[1:] {
+		if s != seen[0] {
+			t.Fatalf("the browser can tell refusals apart: %q", seen)
+		}
+	}
+	if n := audits(t, w, audit.PermitRejectedByHost); n != len(seen) {
+		t.Fatalf("%d refusals audited, want %d", n, len(seen))
 	}
 }
 

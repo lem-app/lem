@@ -366,6 +366,30 @@ func TestRefused(t *testing.T) {
 	}
 }
 
+// A STUN-only list (docs/operations/self-host.md, "Relay and STUN"): a
+// stun: URL on any host and no secret is a valid deployment without a
+// relay; a turn: URL needs the secret, and a secret needs a turn: URL.
+func TestSTUNOnly(t *testing.T) {
+	stunOnly := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist",
+  "turn": {"urls": ["stun:stun.example.net:3478"]},`, 1)
+	c, err := withFile(nil, stunOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.TURN.URLs) != 1 || c.TURN.URLs[0] != "stun:stun.example.net:3478" || c.TURN.Secret != "" {
+		t.Fatalf("turn = %+v", c.TURN)
+	}
+	for name, section := range map[string]string{
+		"turn without a secret":  `{"urls": ["stun:stun.example.net:3478", "turn:turn.example.org:3478"]}`,
+		"a secret without turn:": `{"urls": ["stun:stun.example.net:3478"], "secret": "s"}`,
+	} {
+		f := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist", "turn": `+section+`,`, 1)
+		if _, err := withFile(nil, f); err == nil || !strings.Contains(err.Error(), "go together") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // The admin dashboard (ADR-0012): off without an admin section; a socket
 // path only (no TCP form exists), absolute, short enough for sun_path.
 func TestAdminSection(t *testing.T) {

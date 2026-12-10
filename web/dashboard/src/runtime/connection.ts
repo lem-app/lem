@@ -92,6 +92,15 @@
  *      and its Reload, which is the user's (reloadFrame: the frame loaded
  *      again and a new connection, counted by the limiter). App script can
  *      forge the word, so nothing else follows from it.
+ *  16. a failure with no path at all says so (NO_PATH), instead of "The
+ *      machine refused the connection." or "The connection failed.": the
+ *      host offered (its permit was taken), the frame and the host each
+ *      ended their candidates, and none on either side was server-reflexive
+ *      or relay (no STUN or relay answered: a deployment whose relay does
+ *      not resolve). Only what this page saw itself decides it: the CP's
+ *      connection.error stays one uniform code, and a refusal before an
+ *      offer reads as it always did. Display only (app script can forge
+ *      the frame's candidates): nothing is retried or sent for it.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close and a signaling
@@ -307,6 +316,38 @@ interface Attempt {
    * the attempt's end stays on screen, and nothing reconnects it but the
    * user. */
   viewEnd: 'refused' | 'ended' | null;
+  /** 16. What this page saw of the attempt's candidates: how many were
+   * server-reflexive or relay (what only STUN and TURN give), and whether
+   * its frame and its host each said they had gathered all. */
+  paths: { reflexive: number; localDone: boolean; remoteDone: boolean };
+}
+
+/** 16. What a connection says when it failed with no path at all. */
+export const NO_PATH = 'No network path to this machine.';
+
+/** 16. A candidate line's type ("candidate:1 1 udp 1 192.0.2.1 9 typ
+ * host" is host), or ''. */
+export function candidateType(candidate: string): string {
+  return / typ ([a-z]+)(?: |$)/.exec(candidate)?.[1] ?? '';
+}
+
+/** 16. One candidate the page passed on, from the frame (local) or the
+ * host (remote); '' is that side's end of candidates. */
+function sawCandidate(a: Attempt, side: 'local' | 'remote', candidate: string): void {
+  if (candidate === '') {
+    if (side === 'local') a.paths.localDone = true;
+    else a.paths.remoteDone = true;
+    return;
+  }
+  const t = candidateType(candidate);
+  if (t === 'srflx' || t === 'relay') a.paths.reflexive++;
+}
+
+/** 16. The attempt failed with no path to try: its host offered (so its
+ * permit was taken), both ends had gathered everything, and neither had a
+ * server-reflexive or relay candidate. Only what this page saw itself. */
+function noPath(a: Attempt): boolean {
+  return a.offerSent && a.answered && a.paths.localDone && a.paths.remoteDone && a.paths.reflexive === 0;
 }
 
 /** 10. A relay-only reconnect refused with connection.error (by its host,
@@ -646,6 +687,7 @@ export class ResourceConnection {
         established: false,
         view: 'mode' in mode,
         viewEnd: null,
+        paths: { reflexive: 0, localDone: false, remoteDone: false },
       };
       this.attempt = a;
       const note = relayNote(a, this.d.guest !== undefined);
@@ -751,6 +793,7 @@ export class ResourceConnection {
       }
       case 'connection.ice':
         if (++a.iceIn > MAX_ICE) return;
+        sawCandidate(a, 'remote', m.candidate);
         if (a.offerSent) this.d.host.post({ v: 1, t: 'ice', cid: a.cid, candidate: m.candidate });
         else a.queued.push(m.candidate);
         return;
@@ -766,7 +809,7 @@ export class ResourceConnection {
           }, RELAY_RETRY_MS);
           return;
         }
-        this.set({ status: 'failed', detail: 'The machine refused the connection.' });
+        this.set({ status: 'failed', detail: noPath(a) ? NO_PATH : 'The machine refused the connection.' });
         return;
       }
       case 'connection.established':
@@ -1013,6 +1056,7 @@ export class ResourceConnection {
       case 'ice': {
         const a = this.attempt;
         if (a === null || m.cid !== a.cid || !a.answered || ++a.iceOut > MAX_ICE) return;
+        sawCandidate(a, 'local', m.candidate);
         void this.d.signaling.send({ type: 'connection.ice', cid: a.cid, candidate: m.candidate });
         return;
       }
@@ -1034,15 +1078,17 @@ export class ResourceConnection {
             path: null,
             detail: 'No direct path yet; the relay is tried next.',
           });
-        } else
+        } else {
+          const failed = noPath(a) ? NO_PATH : 'The connection failed.';
           this.set({
             status: m.s,
             path: null,
             detail:
               m.s === 'failed'
-                ? `The connection failed. ${relayNote(a, this.d.guest !== undefined)}`.trim()
+                ? `${failed} ${relayNote(a, this.d.guest !== undefined)}`.trim()
                 : relayNote(a, this.d.guest !== undefined),
           });
+        }
         return;
       }
       case 'view_size': {
