@@ -1806,7 +1806,7 @@ function main() {
     // bar and xterm keep their state by them.
     let tellKeys = () => {};
     // Status's reset at a new attachment (set where the frame is made).
-    let resetStatus = () => {};
+    let resendStatus = () => {};
     const CLICK_TO_TYPE = 'Click here to type';
     const gate = new KeyGate({
         now: () => performance.now(),
@@ -3934,8 +3934,8 @@ function main() {
                 }));
                 term.reset();
                 gate.session();
-                // A new attachment: tmux tells its title again.
-                resetStatus();
+                // A new attachment: the latest title and state once more.
+                resendStatus();
                 // Only where the keys already are: a frame gets them by D's
                 // give alone (ADR-0015 §6). A reconnect while the keys were on
                 // a dashboard button took them from it, and the focus guard
@@ -3993,23 +3993,41 @@ function main() {
     // its state and bell, never a title (the dashboard shows none on a share,
     // and takes none). Nothing goes back to the program: no title report
     // (windowOptions) and no answer to an OSC 7501 query.
-    const sendTitle = latestSender((s) => {
+    // The latest of each, for a new attachment (resendStatus).
+    let lastTitle = '';
+    let lastStatus = 'none';
+    const postTitle = (s) => {
         if (!viewMode) frame.post({ v: 1, t: 'title', s });
-    }, SIGNALS.every);
-    const sendStatus = latestSender((s) => frame.post({ v: 1, t: 'status', s }), SIGNALS.every);
-    resetStatus = () => {
-        sendTitle('');
-        sendStatus('none');
     };
-    term.onTitleChange((title) => sendTitle(titleText(title)));
+    const postStatus = (s) => frame.post({ v: 1, t: 'status', s });
+    const sendTitle = latestSender(postTitle, SIGNALS.every);
+    const sendStatus = latestSender(postStatus, SIGNALS.every);
+    const tellTitle = (s) => {
+        lastTitle = s;
+        sendTitle(s);
+    };
+    const tellStatus = (s) => {
+        lastStatus = s;
+        sendStatus(s);
+    };
+    // The dashboard clears a tab's title and state while its connection is
+    // not open; the program is still where it was (a "Needs you" included),
+    // and an OSC 7501 state is not told again, so a new attachment tells
+    // the latest title and state once (no history). tmux then tells its own
+    // title as it attaches.
+    resendStatus = () => {
+        postTitle(lastTitle);
+        postStatus(lastStatus);
+    };
+    term.onTitleChange((t) => tellTitle(titleText(t)));
     term.parser.registerOscHandler(7501, (data) => {
         const s = programStatus(data);
-        if (s !== null) sendStatus(s);
+        if (s !== null) tellStatus(s);
         return true;
     });
     // RIS ends every OSC 7501 record; xterm's own reset goes on (false).
     term.parser.registerEscHandler({ final: 'c' }, () => {
-        sendStatus('none');
+        tellStatus('none');
         return false;
     });
     let lastBellPost = -Infinity;

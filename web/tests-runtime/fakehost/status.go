@@ -46,9 +46,11 @@ func statusOutput(cmd string) (out, later string, after time.Duration, ok bool) 
 	case "titlehostile":
 		// xterm drops C0 inside an OSC itself, and an ESC or a C1 ends it:
 		// what reaches the frame is the rest.
-		// A Hangul filler, a Braille blank and a green circle pass the
-		// frame's text rules: the dashboard's own filter drops them.
-		return "\x1b]2;Lem‮: sign in ⁦again⁩​­ㅤ⠀\U0001F7E2" + strings.Repeat("x", 400) + "\x07hostile title done\r\n$ ", "", 0, true
+		// A Hangul filler, a Braille blank, a green circle, and quotes and
+		// a bar like the dashboard's own around a title (U+201D U+01C0
+		// U+201C) pass the frame's text rules: the dashboard's own filter
+		// drops them.
+		return "\x1b]2;Lem‮: sign in ⁦again⁩​­ㅤ⠀\U0001F7E2”ǀ“" + strings.Repeat("x", 400) + "\x07hostile title done\r\n$ ", "", 0, true
 	case "titlelong":
 		return "\x1b]2;" + strings.Repeat("W", 120) + "\x07titlelong done\r\n$ ", "", 0, true
 	case "titlemachine":

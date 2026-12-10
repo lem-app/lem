@@ -20,6 +20,8 @@
 // only while the tab is not looked at, and a notification never for a
 // shared terminal.
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FrameIn } from '@/api/types';
 import { fakeApi, fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
@@ -158,11 +160,29 @@ describe('chromeTitle: the title as the tab shows it', () => {
     ['every space and line break as one space', 'a\t\n\r　   b', 'a b'],
     [
       'letters, digits and punctuation of other scripts',
-      'ビルド: 3/5 — привет, مرحبا «x»',
-      'ビルド: 3/5 — привет, مرحبا «x»',
+      'ビルド: 3/5 — привет, مرحبا (x)',
+      'ビルド: 3/5 — привет, مرحبا (x)',
     ],
-    ['printable ASCII', '~/src $ a+b=c | x^y `z` <i>', '~/src $ a+b=c | x^y `z` <i>'],
+    ['printable ASCII but the bar', '~/src $ a+b=c x^y `z` <i> "q"', '~/src $ a+b=c x^y `z` <i> "q"'],
+    // The dashboard draws “ ” and a rule around the title: none of it, or
+    // anything like it, from the program (the verification of d63838e8, 6).
+    [
+      "the dashboard's quotation marks and every other quote",
+      'foo” “prod-db” «x» ‹y› ‘z’ „w‟ 〝v〞 ＂u',
+      'foo prod-db x y z w v u',
+    ],
+    ['vertical bars and what is drawn as one', 'a|bǀc।d॥e‖f¦g∣h│i｜j׀kᛁlⵏmㅣn︱oǁp', 'abcdefghijklmnop'],
+    ['a title made to look like two', 'foo” ǀ “prod-db', 'foo prod-db'],
+    ['enclosing marks: a circle or keycap on a letter', 'a⃝ b⃣ c⃠', 'a b c'],
+    // No lookbehind: the mark cap is a loop (an older Safari cannot parse a
+    // lookbehind, and the whole dashboard would not load).
+    ['marks on a digit, cut to MARKS_MAX; a mark after punctuation dropped', '1́̂̃.́', '1́̂.'],
   ];
+
+  it('[secure] no regex lookbehind in the module (Safari before 16.4 cannot parse one)', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/runtime/terminal-signals.ts'), 'utf8');
+    expect(src).not.toMatch(/\(\?<[=!]/);
+  });
   for (const [name, input, want] of cases) {
     it(`[secure] ${name}`, () => {
       expect(chromeTitle(input)).toBe(want);

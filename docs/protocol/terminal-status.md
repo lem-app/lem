@@ -27,7 +27,9 @@ them.
   dropped whole. Under the caps they are dropped all the same: no program text leaves the frame.
   `kind`, progress and every other key are ignored.
 - The query (`OSC 7501 ; ? ST`) is never answered, by the owner's frame or a viewer's.
-- A new attachment (a reconnect) clears the title and the state; tmux tells its title again.
+- A new attachment (a reconnect) tells the latest title and state once more (the latest of each,
+  never the earlier ones): the dashboard cleared both while the connection was down, and the
+  program is still where it was. tmux then tells its title again as it attaches.
 - xterm.js holds an OSC's payload up to its own limit (about 10 MB) before the handler sees it and
   drops anything past 4096 bytes, as it does for OSC 52.
 
@@ -63,12 +65,20 @@ marked already).
     …";
   - cleaned again for the chrome: invisible and format characters (Hangul fillers, joiners,
     variation selectors, tag characters, U+206A to U+206F, U+FFF9 to U+FFFB, bidi controls) are
-    dropped; only letters, combining marks (at most 2 on a character), decimal digits and
-    punctuation of every script, spaces and printable ASCII are kept, so no emoji, pictograph, box,
-    arrow or Braille blank can pass for one of the dashboard's marks; spaces collapsed; at most 120
-    bytes.
+    dropped; only letters, combining marks (at most 2 on a letter or digit, none on anything else),
+    decimal digits and punctuation of every script, spaces and printable ASCII are kept, so no
+    emoji, pictograph, box, arrow or Braille blank can pass for one of the dashboard's marks; no
+    character like the dashboard's own frame around the title either: every quotation mark (`“ ” «
+    » ‘ ’ "` and the rest of `\p{Pi}` and `\p{Pf}`, `„`, `〝`, `＂`), vertical bars and what is drawn
+    as one (`|`, `¦`, `ǀ`, `ǁ`, `׀`, `।`, `॥`, `ᛁ`, `‖`, `∣`, `∥`, `⏐`, `│`, `ⵏ`, `ㅣ`, `︱`,
+    `︳`, `｜`, `￨`) and enclosing marks (a circle or keycap on a letter); spaces collapsed; at
+    most 120 bytes. The filter is a loop over code points, with no regex lookbehind (Safari before
+    16.4 cannot parse one, and the whole dashboard would fail to load).
+  - A limit: some real syllables carry three combining marks (in Indic scripts, a nukta, a vowel
+    sign and a nasal), and lose the third.
 - All of it is cleared when the frame reloads, and whenever the tab's connection is not open (a
-  reconnect, a view's end, a share's access ending), and nothing shows meanwhile.
+  reconnect, a view's end, a share's access ending), and nothing shows meanwhile. When the same
+  attachment's connection is open again, the frame tells the latest title and state once more.
 
 A title is whatever bytes the terminal printed set it to: a shell that puts each command line in
 the title shows it on the tab, secrets on that line included, while other tabs are shown and on a
@@ -90,8 +100,10 @@ that reach no terminal.
 
 The engine's tmux configuration sets `set-titles on` with the pane's title (empty while it is the
 host name, tmux's default), and `terminal-features xterm*:programstatus`. A pane's title is a value
-in that format, never format text: tmux's own `#{}`, `#()` and `%` syntax in a title reaches the
-client literally and runs nothing (tested on 3.2a, 3.3a and 3.8). tmux 3.2a to 3.8 pass the title
+in that format, never format text: tmux's own `#{}`, `#()` and `%` syntax in a title runs nothing
+and expands to nothing (tested on 3.2a, 3.3a and 3.8). 3.2a and 3.3a pass it to the client
+literally; 3.8 does too, except that it writes `#(` as `_(`, its own guard against a job in a
+title. tmux 3.2a to 3.8 pass the title
 and the bell but drop OSC 7501; tmux 3.9 (not yet released) passes it with that feature, so until
 then a program's state does not reach the tab on a real engine; the title and the bell do. When
 3.9 ships, what else `programstatus` forwards (queries especially) needs a look. A tmux server

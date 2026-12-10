@@ -196,15 +196,14 @@ export class Notifier {
 
 /**
  * After a notification's click: the keys in the dashboard, on the named
- * tab's own button (TabStrip's data-tab) if it is in the page, else off
- * whatever had them (a frame included). Never in a frame.
+ * tab's own button in the tab strip (data-tab-select; a pane's slot carries
+ * data-tab too, and its buttons type into the terminal) if it is in the
+ * page, else off whatever had them (a frame included). Never in a frame.
  */
 export function keysToTab(tabId: string): void {
   if (typeof document === 'undefined') return;
-  for (const el of document.querySelectorAll<HTMLElement>('[data-tab]')) {
-    if (el.getAttribute('data-tab') !== tabId) continue;
-    const b = el.querySelector<HTMLElement>('button');
-    if (b === null) break;
+  for (const b of document.querySelectorAll<HTMLElement>('button[data-tab-select]')) {
+    if (b.getAttribute('data-tab-select') !== tabId) continue;
     b.focus();
     if (document.activeElement === b) return;
     break;

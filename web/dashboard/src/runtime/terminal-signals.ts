@@ -163,25 +163,56 @@ const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Cs}\p{Co}\p{C
  * symbol: no emoji, pictograph, box, arrow or Braille cell that could pass
  * for one of the dashboard's own marks (its dots and icons). */
 const NOT_ALLOWED = /[^\p{L}\p{M}\p{Nd}\p{P} -~]/gu;
-/** Combining marks past MARKS_MAX on one character, or with no letter
- * under them (at the start, after a space or punctuation). */
-const STRAY_MARKS = new RegExp(`(?<=\\p{M}{${MARKS_MAX}})\\p{M}+|(?<![\\p{L}\\p{Nd}\\p{M}])\\p{M}+`, 'gu');
+/** What could pass for the dashboard's own frame around a title: its
+ * quotation marks (every opening and closing quote, and the other quote
+ * forms), its rule (vertical bars and the letters and punctuation drawn as
+ * one), and enclosing marks (a circle or keycap on a letter). */
+const FRAME_LOOKALIKES = /[\p{Pi}\p{Pf}\p{Me}„〝-〟＂|¦ǀǁ׀।॥ᛁ‖∣∥⏐│ⵏㅣ︱︳｜￨]/gu;
+const MARK = /\p{M}/u;
+const BASE = /[\p{L}\p{Nd}]/u;
+
+/** At most MARKS_MAX combining marks on one letter or digit, and none on
+ * anything else (at the start, after a space or punctuation). A loop over
+ * code points: no regex lookbehind, which an older Safari cannot parse (the
+ * whole dashboard would fail to load). */
+function capMarks(s: string): string {
+  let out = '';
+  let base = false;
+  let run = 0;
+  for (const ch of s) {
+    if (MARK.test(ch)) {
+      if (!base || run >= MARKS_MAX) continue;
+      run++;
+    } else {
+      base = BASE.test(ch);
+      run = 0;
+    }
+    out += ch;
+  }
+  return out;
+}
 
 /**
  * The title as the tab shows it, in the dashboard's chrome (S2-1 of the
  * review of #303): every kind of space or line break one space, invisible
  * and format characters dropped, only letters, marks, digits, punctuation
- * and printable ASCII kept, at most MARKS_MAX marks on a character, spaces
- * collapsed, then cut to TITLE_MAX bytes. The tab shows it in <bdi>.
+ * and printable ASCII kept, nothing like the dashboard's own quotation marks
+ * or rule, at most MARKS_MAX marks on a character, spaces collapsed, then
+ * cut to TITLE_MAX bytes. The tab shows it in <bdi>.
+ *
+ * A limit: some real syllables (Indic ones with a nukta, a vowel sign and a
+ * nasal) carry three marks, and lose the third.
  */
 export function chromeTitle(s: unknown): string {
   if (typeof s !== 'string') return '';
-  const t = s
-    .slice(0, 8 * TITLE_MAX)
-    .replace(/[\t\n\v\f\r\u0085\p{Z}]/gu, ' ')
-    .replace(INVISIBLE, '')
-    .replace(NOT_ALLOWED, '')
-    .replace(STRAY_MARKS, '')
+  const t = capMarks(
+    s
+      .slice(0, 8 * TITLE_MAX)
+      .replace(/[\t\n\v\f\r\u0085\p{Z}]/gu, ' ')
+      .replace(INVISIBLE, '')
+      .replace(NOT_ALLOWED, '')
+      .replace(FRAME_LOOKALIKES, ''),
+  )
     .replace(/ +/g, ' ')
     .trim();
   return sanitizeText(t, TITLE_MAX).trim();

@@ -170,15 +170,18 @@ test('[secure] a hostile title: no bidi, invisible, filler or pictograph charact
   await signIn(page);
   const f = await shell(page, RES.termA);
   await run(page, f, 'titlehostile', 'hostile title done');
-  // The frame cuts at 120 bytes with the filler, the blank and the emoji
-  // (10 bytes) in; the dashboard then drops them.
-  const want = 'Lem: sign in again' + 'x'.repeat(120 - 18 - 10);
+  // The frame cuts at 120 bytes with the filler, the blank, the emoji, and
+  // the quotes and bar (18 bytes) in; the dashboard then drops them.
+  const want = 'Lem: sign in again' + 'x'.repeat(120 - 18 - 18);
   await expect(titleOf(page, RES.termA), `${SECURE} the title was not cleaned and cut`).toHaveText(want);
   const el = titleOf(page, RES.termA);
   expect(await el.evaluate((e) => e.tagName)).toBe('BDI');
   expect(await el.evaluate((e) => e.children.length), `${SECURE} the title made elements`).toBe(0);
   const text = await tab(page, RES.termA).innerText();
   expect(text, `${SECURE} the tab lost its label`).toContain('shell');
+  // Only the dashboard's own quotes around the title, and no bar of the
+  // title's own.
+  expect(await el.innerText(), `${SECURE} the title drew quotes or a bar like the dashboard's`).not.toMatch(/[“”ǀ]/u);
   expect(text, SECURE).not.toMatch(/[‪-‮⁦-⁩​­ㅤ⠀\u{1f7e2}]/u);
 });
 
@@ -357,13 +360,19 @@ test("[secure] an app frame's title, status and bell are dropped: an app's scrip
   expect((await spy(page)).notes, `${SECURE} an app frame raised a notification`).toEqual([]);
 });
 
-test('[secure] a reconnect clears what the program said before', async ({ page }) => {
+// The dashboard clears a tab's title and state while its connection is not
+// open (the guest test below plants that). The program is still where it
+// was, so the frame tells the latest of each once more on the new
+// attachment: a "Needs you" is not lost to a blip, and no earlier title
+// comes back (the verification of d63838e8, 3).
+test('a connection that drops and comes back shows the latest title and state again', async ({ page }) => {
   await signIn(page);
   const f = await shell(page, RES.termA);
   await run(page, f, 'title', 'title done');
-  await run(page, f, 'st-working', 'st-working done');
-  await expect(titleOf(page, RES.termA)).toHaveText('vim main.go');
-  await expect(stateOf(page, RES.termA)).toHaveAttribute('data-state', 'working');
+  await run(page, f, 'titlemachine', 'titlemachine done');
+  await run(page, f, 'st-blocked', 'st-blocked done');
+  await expect(titleOf(page, RES.termA)).toHaveText('prod-db');
+  await expect(stateOf(page, RES.termA)).toHaveAttribute('data-state', 'blocked');
   const t0 = Date.now();
   await closeConnections(page);
   await expect
@@ -373,8 +382,8 @@ test('[secure] a reconnect clears what the program said before', async ({ page }
     })
     .toBeGreaterThan(0);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  await expect(titleOf(page, RES.termA), `${SECURE} a title outlived its connection`).toHaveCount(0);
-  await expect(stateOf(page, RES.termA), `${SECURE} a state outlived its connection`).toHaveCount(0);
+  await expect(stateOf(page, RES.termA), 'the state after the reconnect').toHaveAttribute('data-state', 'blocked');
+  await expect(titleOf(page, RES.termA), 'the latest title after the reconnect').toHaveText('prod-db');
 });
 
 test("[secure] a view-only guest: no title from the owner's machine; its state and bell under the guest mark, cleared when the view ends; never a notification; nothing sent upstream", async ({ page }) => {

@@ -1650,7 +1650,7 @@
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
       {
-        "find": "    .replace(INVISIBLE, '')\n",
+        "find": "      .replace(INVISIBLE, '')\n",
         "replace": ""
       }
     ]
@@ -1661,19 +1661,56 @@
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
       {
-        "find": "    .replace(NOT_ALLOWED, '')\n",
+        "find": "      .replace(NOT_ALLOWED, '')\n",
         "replace": ""
       }
     ]
   },
   "signal-title-marks": {
-    "control": "Review of #303 S2-1: at most MARKS_MAX combining marks on a character",
+    "control": "Review of #303 S2-1: at most MARKS_MAX combining marks on a letter or digit, none on anything else",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
       {
-        "find": "    .replace(STRAY_MARKS, '')\n",
+        "find": "      if (!base || run >= MARKS_MAX) continue;\n",
         "replace": ""
+      }
+    ]
+  },
+  "notify-click-strip": {
+    "control": "Verification of d63838e8, 2: a notification's click gives the keys to the tab strip's button only, never to the pane slot's (which types into the terminal)",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "document.querySelectorAll<HTMLElement>('button[data-tab-select]')",
+        "replace": "document.querySelectorAll<HTMLElement>('[data-tab] button')"
+      },
+      {
+        "find": "b.getAttribute('data-tab-select') !== tabId",
+        "replace": "b.closest('[data-tab]')?.getAttribute('data-tab') !== tabId"
+      }
+    ]
+  },
+  "signal-title-frame": {
+    "control": "Verification of d63838e8, 6: a title holds nothing like the dashboard's own quotation marks or rule (quotes, vertical bars and look-alikes, enclosing marks)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "      .replace(FRAME_LOOKALIKES, ''),\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-no-lookbehind": {
+    "control": "Verification of d63838e8, 1: no regex lookbehind in the title filter (Safari before 16.4 cannot parse one, and the dashboard would not load)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "const MARK = /\\p{M}/u;\n",
+        "replace": "const MARK = /\\p{M}(?<!\\s)/u;\n"
       }
     ]
   },

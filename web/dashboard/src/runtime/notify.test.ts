@@ -127,9 +127,18 @@ describe('Notifier', () => {
     // A terminal had the keys (another one than the notification names).
     const other = document.createElement('iframe');
     document.body.appendChild(other);
+    // The pane's slot for the same tab comes first in the page, and carries
+    // data-tab too: its button types into the terminal, and must not get
+    // the keys (the verification of d63838e8, 2).
+    const slot = document.createElement('div');
+    slot.setAttribute('data-tab', ABOUT.tabId);
+    const typeIn = document.createElement('button');
+    slot.appendChild(typeIn);
+    document.body.appendChild(slot);
     const named = document.createElement('div');
     named.setAttribute('data-tab', ABOUT.tabId);
     const button = document.createElement('button');
+    button.setAttribute('data-tab-select', ABOUT.tabId);
     named.appendChild(button);
     document.body.appendChild(named);
     const made: { onclick: unknown; close(): void }[] = [];
@@ -150,7 +159,9 @@ describe('Notifier', () => {
     click({ ...ABOUT, tabId: 't-gone' });
     expect(document.activeElement).not.toBe(other);
     expect(document.activeElement?.tagName).not.toBe('IFRAME');
+    expect(document.activeElement).not.toBe(typeIn);
     other.remove();
+    slot.remove();
     named.remove();
   });
 });

@@ -173,10 +173,20 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	if !found {
 		t.Errorf("SECURE: the hostile title did not arrive literally: %q, want %q", titles(), hostile)
 	}
-	for _, f := range []string{"fmt", "sh", "tick"} {
-		if _, err := os.Stat(dir + "/" + f); err == nil {
-			t.Errorf("SECURE: the pane title ran a command: %s/%s exists", dir, f)
+	// A job tmux ran would write its file on its own time: a second for
+	// one to appear, then none may exist.
+	ran := func() []string {
+		var got []string
+		for _, f := range []string{"fmt", "sh", "tick"} {
+			if _, err := os.Stat(dir + "/" + f); err == nil {
+				got = append(got, f)
+			}
 		}
+		return got
+	}
+	tmuxtest.Eventually(time.Second, func() bool { return len(ran()) > 0 })
+	for _, f := range ran() {
+		t.Errorf("SECURE: the pane title ran a command: %s/%s exists", dir, f)
 	}
 }
 

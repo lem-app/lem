@@ -87,6 +87,7 @@ function TabButton({
         onClick={onSelect}
         title={`${tab.label} on ${tab.machineAlias}: ${statusLabel(s)}`}
         aria-description={titleDescription(sig.title)}
+        data-tab-select={tab.id}
       >
         <Icon
           className={cn('size-4 shrink-0', guest ? 'text-sky-700' : 'text-muted-foreground')}

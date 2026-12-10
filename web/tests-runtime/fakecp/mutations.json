@@ -2309,6 +2309,18 @@
       }
     ]
   },
+  "status-title-frame": {
+    "control": "Verification of d63838e8, 6: the chrome's title holds no quotation mark or bar like the dashboard's own around it",
+    "spec": "a hostile title: no bidi",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".replace(FRAME_LOOKALIKES, \"\")",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
   "status-title-gives-way": {
     "control": "Review of #303 S1-2: the title takes only the room left; the label and machine name never shrink for it",
     "spec": "a 120-byte title gives way first",

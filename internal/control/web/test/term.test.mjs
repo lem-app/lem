@@ -1059,7 +1059,7 @@ test('[secure] the frame never answers OSC 7501 or reports a title: its handler 
     const src = readFileSync(new URL('../term.js', import.meta.url), 'utf8');
     const at = src.indexOf('registerOscHandler(7501');
     const handler = src.slice(at, src.indexOf('});', at));
-    assert.match(handler, /sendStatus\(s\)/);
+    assert.match(handler, /tellStatus\(s\)/);
     assert.doesNotMatch(handler, /send\(|input\(|swsp|post\(/);
     assert.match(src, /getWinTitle: false/);
     assert.match(src, /getIconTitle: false/);
