@@ -11,9 +11,20 @@
 # production's coturn has an IPv4 relay address only
 # (deploy/turn/coturn-entrypoint.sh), and an IPv6 peer needs an IPv6 relay
 # (coturn answers 443 otherwise), so the IPv6 lines are tested here alone.
+# The probe speaks TURN over UDP, and over TCP for the TCP-relay check.
 # No TLS listener: it is not what this tests.
 #
-# Addresses: ${PEERS_NET4}.12 and ${PEERS_NET6}::12 coturn, .50 the probe.
+# Its external-ip is ${PEERS_PUB}/<its IPv4>, as production's behind 1:1
+# NAT: coturn then allows its own private address by itself (and maps a
+# peer equal to the public one to it), which no peer class of
+# TestRelayPeerPolicy is. The IPv6 subnet is a public-style one on this
+# internal network, so the IPv6 address is the no-NAT case: a public peer.
+# TestRelayOwnHost (probe-own) runs in coturn's network namespace with the
+# host firewall's template loaded there (fw), and checks that the relay
+# never reaches its own host but at a relay port.
+#
+# Addresses: ${PEERS_NET4}.12 and ${PEERS_NET6}::12 coturn (and fw and
+# probe-own, in its namespace), .50 the probe.
 
 networks:
   peers:
@@ -26,6 +37,7 @@ networks:
 
 volumes:
   coturn-template: {}
+  fw: {}
 
 x-hardening: &hardening
   read_only: true
@@ -41,7 +53,7 @@ services:
     # In the bounding set only so that turnserver can be executed
     # (deploy/turn/compose.yaml).
     cap_add: [NET_BIND_SERVICE]
-    environment: { V4: "${PEERS_NET4}.12", V6: "${PEERS_NET6}::12" }
+    environment: { V4: "${PEERS_NET4}.12", V6: "${PEERS_NET6}::12", PUB: "${PEERS_PUB:?}" }
     entrypoint:
       - sh
       - -euc
@@ -53,6 +65,7 @@ services:
           case "$$line" in
             "#listening-ip="*) printf 'listening-ip=%s\nlistening-ip=%s\n' "$$V4" "$$V6" >>"$$out"; continue ;;
             "#relay-ip="*) printf 'relay-ip=%s\nrelay-ip=%s\n' "$$V4" "$$V6" >>"$$out"; continue ;;
+            "#external-ip="*) line="external-ip=$$PUB/$$V4" ;;
             "static-auth-secret="*) line="static-auth-secret=$$secret" ;;
             "tls-listening-port="* | "cert="* | "pkey="*) continue ;;
           esac
@@ -79,3 +92,31 @@ services:
       LEM_E2E_TURN_SECRET: ${PEERS_TURN_SECRET:?}
     networks:
       peers: { ipv4_address: "${PEERS_NET4}.50" }
+
+  # The host firewall (deploy/host/nftables.nft.template, rendered as
+  # provision.sh renders it, seeded into fw), loaded into coturn's network
+  # namespace: its output rules match coturn's uid there as on the host.
+  fw:
+    image: lem-e2e/btools:${BUNDLE_TAG:?}
+    profiles: [run]
+    network_mode: service:coturn
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["nft", "-f", "/etc/lem-fw/nftables.nft"]
+    volumes:
+      - { type: volume, source: fw, target: /etc/lem-fw, read_only: true }
+
+  probe-own:
+    <<: *hardening
+    image: lem-e2e/bprobe:${BUNDLE_TAG:?}
+    profiles: [run]
+    network_mode: service:coturn
+    command: ["-test.v", "-test.timeout", "5m", "-test.run", "^TestRelayOwnHost$$"]
+    environment:
+      LEM_E2E_OWN_TURN: "${PEERS_NET4}.12:3478"
+      LEM_E2E_OWN_V4: "${PEERS_NET4}.12"
+      LEM_E2E_OWN_PUB: "${PEERS_PUB}"
+      LEM_E2E_OWN_V6: "${PEERS_NET6}::12"
+      LEM_E2E_TURN_SECRET: ${PEERS_TURN_SECRET:?}

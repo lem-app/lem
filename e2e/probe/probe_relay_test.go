@@ -728,9 +728,9 @@ func TestCoturn(t *testing.T) {
 	// private one refused. A range that matched every IPv4 peer
 	// (denied-peer-ip=::-::ffff:ffff did) left relay-to-relay the only path.
 	// The whole policy, IPv6 included, is TestRelayPeerPolicy's (bundle test).
-	r, err := rawAllocate(selfMinted(t, "turn.test:3478", "coturnpeerszzzzz", time.Minute), 4)
-	if err != nil {
-		t.Fatalf("allocate: %v", err)
+	r, code, err := rawAllocate(selfMinted(t, "turn.test:3478", "coturnpeerszzzzz", time.Minute), "udp", 4, 17)
+	if err != nil || code != 0 {
+		t.Fatalf("allocate: %d %v", code, err)
 	}
 	defer r.Release()
 	if code, err := r.Permit("1.1.1.1"); err != nil || code != 0 {

@@ -167,9 +167,11 @@ nothing, so after any change run `lem-up` itself (or `systemctl restart lem-stac
 reboot of each instance has not been observed yet; check this then.
 
 On both instances: `getent passwd 10001 64101 64534` prints nothing (provision.sh checked it). On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
-only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 (ADR-0006 S10, §4.4:
-if `LEM_TURN_ALLOWED_PEERS` must ever allow the instance's own private address, every UDP listener
-on the host becomes a relay target, so this list must stay this short). Also on the TURN instance:
+only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 (ADR-0006 S10).
+coturn always allows its own address as a peer (§4.4 as amended 2026-12-10), so the host firewall's
+output rules are what keep relay clients off these listeners: `sudo nft list chain inet lem_host
+output` shows the 169.254.169.254 rule and four `fib daddr type local` rules for uid 64534. Also on
+the TURN instance:
 
 ```sh
 sysctl net.ipv4.ip_unprivileged_port_start            # 443 (provision.sh; lem-up refuses above it, the self-check warns)

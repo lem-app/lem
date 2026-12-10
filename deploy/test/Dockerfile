@@ -41,7 +41,8 @@ ENTRYPOINT ["/app", "-config", "/test/config/lem-pebble.json"]
 
 # --- the world's throwaway CA, and a toolbox (openssl, curl) ----------------------
 FROM alpine AS tools
-RUN apk add --no-cache openssl curl jq >/dev/null
+# nftables: the host firewall's template, loaded in coturn's namespace (peers.yaml).
+RUN apk add --no-cache openssl curl jq nftables >/dev/null
 COPY deploy/test/world-certs.sh /usr/local/bin/world-certs.sh
 CMD ["sh", "/usr/local/bin/world-certs.sh"]
 

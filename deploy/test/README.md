@@ -23,10 +23,13 @@ Three compose projects, `lem-e2e-<checkout id>-bundle-<run>-{world,cp,turn}`:
   tests and the baseline ones).
 
 A fourth, `…-peers` ([`peers.yaml`](peers.yaml)), runs last in half 1: the pinned coturn from the
-template with only its CHANGE lines filled, an IPv4 and an IPv6 relay address and no
-`allowed-peer-ip`, on an internal dual-stack network of its own, and the probe's
-`TestRelayPeerPolicy` against it (the turn project allows the run's /24, which hides what the
-deny list does alone).
+template with only its CHANGE lines filled, an IPv4 and an IPv6 relay address, production's
+`external-ip` form and no `allowed-peer-ip`, on an internal dual-stack network of its own, and the
+probe's `TestRelayPeerPolicy` against it (the turn project allows the run's /24, which hides what
+the deny list does alone). Then the host firewall's template, rendered as `provision.sh` renders it,
+is loaded into coturn's namespace (`fw`), and `TestRelayOwnHost` (`probe-own`, in the same
+namespace) checks that the relay reaches its own host only at a relay port. Before it, coturn's
+entrypoint runs in the pinned image, with no network, once per range form it must refuse.
 
 What the overrides change, and nothing else: the outward networks become the world's one internal
 network with fixed addresses (`edge` stays its own internal network), nothing is published, coturn

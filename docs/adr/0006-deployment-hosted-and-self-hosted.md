@@ -93,8 +93,8 @@ egress. So host nftables on the CP instance drop inbound from the private range 
 established), and `lem-control` binds loopback, never `0.0.0.0`. The CP never needs to reach the
 TURN instance; they share only a secret. **Secrets reach a host by SSH into 0600 files**, never
 through the launch script (user data is readable through instance metadata by local processes [A]).
-**coturn's addresses.** The entrypoint derives `external-ip` (and `allowed-peer-ip`, if §4.4 needs
-it) from instance metadata at boot [A], because a rebuilt instance has a new private address.
+**coturn's addresses.** The entrypoint derives `external-ip` (no `allowed-peer-ip` is needed: §4.4
+as amended) from instance metadata at boot [A], because a rebuilt instance has a new private address.
 
 ### 3.2 Why VMs, and why Lightsail
 
@@ -296,13 +296,17 @@ pinned 4.6.2 before.
 line `denied-peer-ip=::-::ffff:ffff` (::/96) matched them all: coturn 4.19.2 reads an all-zero first
 address as no lower bound, and sorts every IPv4 address below every IPv6 one [V coturn
 `src/client/ns_turn_ioaddr.c` `ioa_addr_in_range`, `addr_less_eq`]. So a relay reached only what an
-`allowed-peer-ip` covered (§4.4): a connection relayed only when both ends did. The harness and the
+`allowed-peer-ip` covered and its own address (coturn allows `external-ip`'s private part by itself,
+§4.4): a connection relayed only when both ends did. The harness and the
 bundle test allow their test network, and allowed beats denied, so neither saw it. The line now
 starts at `::1` (coturn refuses `::` itself, `ioa_addr_is_zero`). The bundle test runs the template
 with no `allowed-peer-ip`, both families, and plants the removal of each line coturn does not
 enforce on its own (`TestRelayPeerPolicy`, `deploy/test/peers.yaml`). That run also answers the
 question above for 4.19.2: an IPv4-mapped peer (`::ffff:1.1.1.1`) is refused by the `::ffff:`
-line, and with that line removed it is permitted.*
+line, and with that line removed it is permitted. After review (2026-12-10) the list also denies
+`::ffff:0:0:0/96` (IPv4-translated, which coturn does not reduce to IPv4), `3fff::/20`
+(documentation) and `5f00::/16` (SRv6 SIDs), each with its plant, and the TCP-relay refusal (442,
+`no-tcp-relay`) has one too.*
 
 **One pin file**, `deploy/pins.env`, read by both the harness (`scripts/e2e.sh`) and the bundle
 (`docker compose --env-file`), holds the digests of nginx, coturn, lego, the base images and
@@ -446,6 +450,21 @@ adds the TLS path. Both ends may relay through one coturn behind Lightsail's 1:1
 hairpinning to the public address works as configured. If `allowed-peer-ip=<private address>` is
 needed, it exposes every UDP listener on the host to relay clients, so `ss -ulpn` must first show
 only coturn's sockets and loopback-bound ones.
+
+*Amended 2026-12-10 (branch `fix/relay-ipv4-peers`, review of #299): **the paragraph above was
+wrong.** No `allowed-peer-ip` is needed, and its condition already holds without one: coturn allows
+`external-ip`'s private part as a peer whatever the denied lines say, and maps a peer equal to the
+public part to it [V coturn 4.19.2 `src/apps/relay/mainrelay.c` ("Whitelisting external-ip
+private part"), `src/client/ns_turn_ioaddr.c` `map_addr_from_public_to_private`]. So both ends relay through one coturn as configured, and every
+listener on the TURN host's own addresses (3478, Docker's 9201, anything bound to `0.0.0.0`) was a
+relay target for any credential. The host firewall now drops, in `output` for coturn's uid, traffic
+to the host's own addresses except UDP from a relay port to a relay port (relay to relay) and except
+loopback (the relay meter's CLI) [V `deploy/host/nftables.nft.template`]. The bundle test loads that
+template in coturn's namespace and relays to its own private, public and IPv6 address on the STUN,
+an arbitrary and the warning port: nothing arrives, relay to relay delivers, and with the rules
+removed all three arrive (`TestRelayOwnHost`). The relay range in the rules is checked against
+`min-port`/`max-port`. The entrypoint now refuses `0.0.0.0` as either own address and any range
+coturn would read as unbounded (an all-zero end, mixed families, first above last).*
 
 *Amended 2026-12-03 (branch `feat/tls-pq-edge`): **`turns:` keeps TLS 1.2 and 1.3**; 1.0 and 1.1
 are refused (coturn's default and OpenSSL 3.5's security level; measured). Dropping 1.2 would buy
