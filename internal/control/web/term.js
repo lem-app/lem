@@ -36,8 +36,8 @@
  *     asks (copy_ask); where the browser refuses a write outside a gesture
  *     (Safari), a Copy button offers it;
  *   - windowOptions all false, so CSI 21 t and friends report no title;
- *   - a title the shell sets (OSC 0/2) goes nowhere: the dashboard shows no
- *     frame-supplied title;
+ *   - a title the shell sets (OSC 0/2) goes to the dashboard only as text
+ *     for the tab (Status below): cleaned, cut, and never reported back;
  *   - pasted text has ESC and the C1 controls (U+0080 to U+009F) removed.
  *     xterm (6.0.0, as 5.5.0) wraps a paste in
  *     ESC[200~ ... ESC[201~ in bracketed-paste mode but does not strip ESC
@@ -358,6 +358,27 @@
  * CSI ? 5 h and l, or full-screen colours, at the frame rate. That is
  * not limited here.)
  *
+ * Status (ADR-0015 §10). The terminal's tab shows what the program says of
+ * itself, and this frame tells the dashboard, display only:
+ *   - title {s}: the title the program set (OSC 0 or 2; tmux passes its
+ *     pane's title on with set-titles, the engine's tmux.conf), cleaned by
+ *     titleText (no controls, bidi or invisible characters, one line, at
+ *     most 120 bytes), '' for none;
+ *   - status {s}: OSC 7501's root record (programStatus,
+ *     docs/protocol/terminal-status.md): idle, working, blocked, done,
+ *     error, or none once cleared (a clear, RIS, a new attachment). msg,
+ *     title, app and progress stay here; a query is never answered. tmux
+ *     3.8 and older drop OSC 7501 (only 3.9's terminal feature
+ *     programstatus passes it on), so behind them no state arrives;
+ *   - bell: a BEL, at most one a second (SIGNALS.bellEvery), whether or not
+ *     the frame is shown: the dashboard marks a tab the user is not
+ *     looking at.
+ * A title and a state go at most once every SIGNALS.every ms, the last one
+ * made meanwhile (latestSender). The dashboard takes these from terminal
+ * frames only, holds each to 4 a second, cleans a title again and shows it
+ * beside its own label and the machine's name (runtime/terminal-signals.ts).
+ * A view sends them too, and nothing else changes for it.
+ *
  * Flow control. The engine's output takes the stream's SWSP v4 credit (a
  * 1 MiB window); this frame grants it back as xterm parses the output
  * (term.write's callback: outputCredit), not as it arrives, so output the
@@ -377,7 +398,8 @@
  * cursor style, DECSCA and DECSCL; anything else answers P0$r) and a colour
  * (OSC 4, 10, 11, 12 with ?). Each answer is fixed or numbers, never text
  * the program chose. It answers nothing else: no title or window report
- * (windowOptions), no OSC 52 query (this file's handler), and xterm 6, like
+ * (windowOptions), no OSC 52 query (this file's handler), no OSC 7501
+ * query (Status), and xterm 6, like
  * 5.5.0, has no XTVERSION, XTGETTCAP or kitty keyboard query. xterm 6's one
  * new sequence, synchronized output (DEC mode 2026), would hold the
  * screen's redraw for up to a second each time a program sets it, and a
@@ -409,6 +431,7 @@ import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
+import { sanitizeText } from './lem-wire.js';
 
 const TAG_STDIN = 0;
 const TAG_STDOUT = 1;
@@ -617,6 +640,92 @@ export const BELL = Object.freeze({ every: 1000, flash: 150 });
 /** Whether a bell rung at now flashes, the last flash at last (ms). */
 export function bellDue(last, now, shown, every = BELL.every) {
     return shown && now - last >= every;
+}
+
+/**
+ * Status (header comment): what the terminal's tab shows of it, display
+ * only. A title or a state goes to the dashboard at most once every `every`
+ * ms (the last one wins: latestSender), a bell at most once every
+ * `bellEvery` ms; the dashboard holds each to 4 a second again.
+ */
+export const SIGNALS = Object.freeze({ every: 300, bellEvery: 1000, titleMax: 120 });
+
+/**
+ * A program's title (OSC 0 or 2) as the tab may show it: what the text
+ * format refuses dropped (C0, DEL, C1, bidi controls, invisible
+ * characters: sanitizeText), each run of white space one space, trimmed,
+ * at most SIGNALS.titleMax bytes of UTF-8, cut at a character boundary.
+ */
+export function titleText(raw) {
+    // Line ends and tabs are spaces first, so two words stay two words.
+    const spaced = String(raw).slice(0, 8 * SIGNALS.titleMax).replace(/[\t\n\r\v\f\u0085\u2028\u2029]/g, ' ');
+    const clean = sanitizeText(spaced, 8 * SIGNALS.titleMax).replace(/\s+/g, ' ').trim();
+    return sanitizeText(clean, SIGNALS.titleMax).trimEnd();
+}
+
+/** OSC 7501's states (docs/protocol/terminal-status.md). */
+export const PROGRAM_STATES = Object.freeze(['idle', 'working', 'blocked', 'done', 'error']);
+
+/** OSC 7501's hard caps (revision 0.4): a report past one is dropped whole. */
+const STATUS_CAPS = Object.freeze({ report: 4096, key: 16, msg: 2732, title: 256, app: 32, id: 128 });
+
+/**
+ * One OSC 7501 report (what follows "7501;") as the tab's state: one of
+ * PROGRAM_STATES, 'none' for a clear of every record, or null when it
+ * changes nothing here: a query ('?', never answered), a report about a
+ * child record (an id), a missing or unknown state, a report past a cap.
+ * Pairs are key=value joined by ':'; a malformed pair is skipped, and the
+ * last of a repeated key wins. Only the root record's state is taken:
+ * msg, title, app and progress never leave this frame.
+ */
+export function programStatus(data) {
+    if (typeof data !== 'string' || data === '?' || data.length > STATUS_CAPS.report) return null;
+    const kv = new Map();
+    for (const pair of data.split(':')) {
+        const m = /^([a-z]+)=([A-Za-z0-9_.,+/=-]*)$/.exec(pair);
+        if (m === null || m[1].length > STATUS_CAPS.key) continue;
+        kv.set(m[1], m[2]);
+    }
+    for (const k of ['msg', 'title', 'app', 'id']) {
+        if (kv.has(k) && kv.get(k).length > STATUS_CAPS[k]) return null;
+    }
+    if (kv.has('id') && kv.get('id') !== '') return null;
+    const state = kv.get('state');
+    if (state === 'clear') return 'none';
+    return PROGRAM_STATES.includes(state) ? state : null;
+}
+
+/**
+ * Sends the latest of a value at most once every `every` ms: a change
+ * within that time waits, and only the last one made meanwhile goes. The
+ * same value as the last sent goes not at all.
+ */
+export function latestSender(send, every, { now = () => performance.now(), later = (fn, ms) => setTimeout(fn, ms) } = {}) {
+    let sent;
+    let has = false;
+    let at = -Infinity;
+    let waiting = false;
+    let next;
+    const flush = () => {
+        waiting = false;
+        if (has && next === sent) return;
+        sent = next;
+        has = true;
+        at = now();
+        send(sent);
+    };
+    return (v) => {
+        next = v;
+        if (waiting) return;
+        const t = now();
+        if (t - at >= every) {
+            flush();
+            return;
+        }
+        if (has && v === sent) return;
+        waiting = true;
+        later(flush, every - (t - at));
+    };
 }
 
 /**
@@ -1694,6 +1803,8 @@ function main() {
     // key bar's buttons). Key releases go on: they type nothing, and the key
     // bar and xterm keep their state by them.
     let tellKeys = () => {};
+    // Status's reset at a new attachment (set where the frame is made).
+    let resetStatus = () => {};
     const CLICK_TO_TYPE = 'Click here to type';
     const gate = new KeyGate({
         now: () => performance.now(),
@@ -3821,6 +3932,8 @@ function main() {
                 }));
                 term.reset();
                 gate.session();
+                // A new attachment: tmux tells its title again.
+                resetStatus();
                 // Only where the keys already are: a frame gets them by D's
                 // give alone (ADR-0015 §6). A reconnect while the keys were on
                 // a dashboard button took them from it, and the focus guard
@@ -3872,6 +3985,34 @@ function main() {
                 stream = null;
             },
         },
+    });
+    // Status (header comment): the program's title, its bell and its OSC
+    // 7501 state go to the dashboard for the tab, display only, in a view
+    // too. Nothing goes back to the program: no title report (windowOptions)
+    // and no answer to an OSC 7501 query.
+    const sendTitle = latestSender((s) => frame.post({ v: 1, t: 'title', s }), SIGNALS.every);
+    const sendStatus = latestSender((s) => frame.post({ v: 1, t: 'status', s }), SIGNALS.every);
+    resetStatus = () => {
+        sendTitle('');
+        sendStatus('none');
+    };
+    term.onTitleChange((title) => sendTitle(titleText(title)));
+    term.parser.registerOscHandler(7501, (data) => {
+        const s = programStatus(data);
+        if (s !== null) sendStatus(s);
+        return true;
+    });
+    // RIS ends every OSC 7501 record; xterm's own reset goes on (false).
+    term.parser.registerEscHandler({ final: 'c' }, () => {
+        sendStatus('none');
+        return false;
+    });
+    let lastBellPost = -Infinity;
+    term.onBell(() => {
+        const now = performance.now();
+        if (now - lastBellPost < SIGNALS.bellEvery) return;
+        lastBellPost = now;
+        frame.post({ v: 1, t: 'bell' });
     });
     frame.start();
 }

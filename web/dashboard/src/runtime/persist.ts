@@ -27,6 +27,7 @@
  */
 
 import { forgetIntents, hintKey } from '@/lib/own-tab';
+import { notifyKey } from './notify';
 import { copyKey } from './program-copy';
 
 export const RAIL_KEY = 'lem.workspace.rail.v1.';
@@ -122,7 +123,7 @@ export function pruneElsewhere(storage: Storage | null, userId: string, tabIds: 
 
 /** Removes everything of the workspace this browser holds (any lem.workspace
  * key): every user's but `keep`'s rail preference, open folds,
- * program-copy decisions (program-copy.ts) and own-tab lines dismissed
+ * program-copy decisions (program-copy.ts), Notifications (notify.ts) and own-tab lines dismissed
  * (lib/own-tab.ts), all of it without; and without `keep` (a sign-out),
  * every own-tab intent too. */
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
@@ -133,6 +134,7 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
       const kept =
         keep !== undefined &&
         (k === railKey(keep) ||
+          k === notifyKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
           k?.startsWith(openKey(keep, '')) === true ||
           k?.startsWith(elsewhereKey(keep, '')) === true ||

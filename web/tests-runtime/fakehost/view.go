@@ -155,6 +155,8 @@ func viewRedraw(cols, rows int) string {
 //	/view?do=lag-end             1 MiB of output, a tag 7 (61 x 21), then FIN:
 //	                             the size is parsed after the stream ended
 //	/view?do=link                an OSC 8 link whose text is not its target
+//	/view?do=status              a title, a bell, an OSC 7501 blocked report and
+//	                             the OSC 7501 query (term.js, Status)
 func viewAPI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	views := liveViews()
@@ -177,6 +179,10 @@ func viewAPI(w http.ResponseWriter, r *http.Request) {
 		// The engine's next poll, 250 ms on: past the frame's gap.
 		time.Sleep(250 * time.Millisecond)
 		size(90, 28)
+	case "status":
+		for _, v := range views {
+			v.s.termWrite(v.id, "\x1b]2;owner build\x07\a"+osc7501("state=blocked:kind=question:msg=QQ==")+osc7501("?")+"status sent\r\n$ ")
+		}
 	case "probe":
 		for _, v := range views {
 			v.s.termWrite(v.id, probeOutput)

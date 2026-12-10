@@ -936,6 +936,177 @@
       "note": "one version per channel"
     },
     {
+      "id": "title-ok",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"vim main.go — ~/src/lem\"}",
+      "ok": true
+    },
+    {
+      "id": "title-unknown-member",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"vim main.go — ~/src/lem\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "title-missing-v",
+      "name": "title",
+      "json": "{\"t\":\"title\",\"s\":\"vim main.go — ~/src/lem\"}",
+      "ok": false
+    },
+    {
+      "id": "title-missing-t",
+      "name": "title",
+      "json": "{\"v\":1,\"s\":\"vim main.go — ~/src/lem\"}",
+      "ok": false
+    },
+    {
+      "id": "title-missing-s",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\"}",
+      "ok": false
+    },
+    {
+      "id": "title-case-folded-duplicate",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"vim main.go — ~/src/lem\",\"S\":\"vim main.go — ~/src/lem\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "title-other-version",
+      "name": "title",
+      "json": "{\"v\":2,\"t\":\"title\",\"s\":\"vim main.go — ~/src/lem\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "title-none",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"\"}",
+      "ok": true
+    },
+    {
+      "id": "title-longest",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}",
+      "ok": true
+    },
+    {
+      "id": "bell-ok",
+      "name": "bell",
+      "json": "{\"v\":1,\"t\":\"bell\"}",
+      "ok": true
+    },
+    {
+      "id": "bell-unknown-member",
+      "name": "bell",
+      "json": "{\"v\":1,\"t\":\"bell\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "bell-missing-v",
+      "name": "bell",
+      "json": "{\"t\":\"bell\"}",
+      "ok": false
+    },
+    {
+      "id": "bell-missing-t",
+      "name": "bell",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "bell-case-folded-duplicate",
+      "name": "bell",
+      "json": "{\"v\":1,\"t\":\"bell\",\"T\":\"bell\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "bell-other-version",
+      "name": "bell",
+      "json": "{\"v\":2,\"t\":\"bell\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "status-none",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"none\"}",
+      "ok": true
+    },
+    {
+      "id": "status-unknown-member",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"none\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "status-missing-v",
+      "name": "status",
+      "json": "{\"t\":\"status\",\"s\":\"none\"}",
+      "ok": false
+    },
+    {
+      "id": "status-missing-t",
+      "name": "status",
+      "json": "{\"v\":1,\"s\":\"none\"}",
+      "ok": false
+    },
+    {
+      "id": "status-missing-s",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\"}",
+      "ok": false
+    },
+    {
+      "id": "status-case-folded-duplicate",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"none\",\"S\":\"none\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "status-other-version",
+      "name": "status",
+      "json": "{\"v\":2,\"t\":\"status\",\"s\":\"none\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "status-idle",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"idle\"}",
+      "ok": true
+    },
+    {
+      "id": "status-working",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"working\"}",
+      "ok": true
+    },
+    {
+      "id": "status-blocked",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"blocked\"}",
+      "ok": true
+    },
+    {
+      "id": "status-done",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"done\"}",
+      "ok": true
+    },
+    {
+      "id": "status-error",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"error\"}",
+      "ok": true
+    },
+    {
       "id": "clear-ok",
       "name": "clear",
       "json": "{\"v\":1,\"t\":\"clear\"}",
@@ -1512,6 +1683,118 @@
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}",
       "ok": false,
       "note": "kind agrees with the resource_id prefix"
+    },
+    {
+      "id": "title-over-cap",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "ok": false,
+      "note": "SECURE: a title is at most 120 bytes"
+    },
+    {
+      "id": "title-over-cap-multibyte",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}",
+      "ok": false,
+      "note": "SECURE: 120 bytes, not characters"
+    },
+    {
+      "id": "title-control",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"a\\u001b[31mb\"}",
+      "ok": false,
+      "note": "SECURE: no control characters in a title"
+    },
+    {
+      "id": "title-newline",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"line one\\nline two\"}",
+      "ok": false,
+      "note": "SECURE: one line"
+    },
+    {
+      "id": "title-bidi",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"abc\\u202edcba\"}",
+      "ok": false,
+      "note": "SECURE: no bidi overrides in a title"
+    },
+    {
+      "id": "title-isolate",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"abc\\u2067x\"}",
+      "ok": false,
+      "note": "SECURE: no bidi isolates in a title"
+    },
+    {
+      "id": "title-zero-width",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"a\\u200bb\"}",
+      "ok": false,
+      "note": "SECURE: no invisible characters in a title"
+    },
+    {
+      "id": "title-number",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":7}",
+      "ok": false,
+      "note": "s is a string"
+    },
+    {
+      "id": "title-html",
+      "name": "title",
+      "json": "{\"v\":1,\"t\":\"title\",\"s\":\"x\",\"html\":\"<b>x</b>\"}",
+      "ok": false,
+      "note": "a title carries text only"
+    },
+    {
+      "id": "bell-text",
+      "name": "bell",
+      "json": "{\"v\":1,\"t\":\"bell\",\"s\":\"ding\"}",
+      "ok": false,
+      "note": "bell carries nothing"
+    },
+    {
+      "id": "bell-count",
+      "name": "bell",
+      "json": "{\"v\":1,\"t\":\"bell\",\"n\":5}",
+      "ok": false,
+      "note": "bell carries nothing"
+    },
+    {
+      "id": "status-other",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"urgent\"}",
+      "ok": false,
+      "note": "SECURE: s is one of the six states"
+    },
+    {
+      "id": "status-clear",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"clear\"}",
+      "ok": false,
+      "note": "OSC 7501's clear is sent as none"
+    },
+    {
+      "id": "status-case",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"Working\"}",
+      "ok": false,
+      "note": "states are lower case"
+    },
+    {
+      "id": "status-msg",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"blocked\",\"msg\":\"Allow rm -rf?\"}",
+      "ok": false,
+      "note": "SECURE: no text from the program"
+    },
+    {
+      "id": "status-progress",
+      "name": "status",
+      "json": "{\"v\":1,\"t\":\"status\",\"s\":\"working\",\"progress\":50}",
+      "ok": false,
+      "note": "no progress"
     },
     {
       "id": "padded-over-cap",

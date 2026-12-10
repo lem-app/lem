@@ -41,6 +41,8 @@ import { TabPresence } from '@/components/sharing/Presence';
 import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, ELSEWHERE_TEXT, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
+import { NotifyToggle } from './NotifyToggle';
+import { TabStatus } from './TabStatus';
 
 export const kindIcon = (tab: Tab): Icon =>
   tab.ref.kind === 'terminal' ? TerminalWindowIcon : AppWindowIcon;
@@ -91,6 +93,7 @@ function TabButton({
         />
         {guest && <span className="sr-only">Shared with you: </span>}
         <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
+        <TabStatus tab={tab} active={active} />
         <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
         <TabPresence tab={tab} shown={false} />
         {s.status === 'elsewhere' ? (
@@ -218,6 +221,7 @@ export function TabStrip({
           <PlusIcon aria-hidden="true" />
         </Button>
       </div>
+      <NotifyToggle />
       <Button
         size="sm"
         variant="outline"

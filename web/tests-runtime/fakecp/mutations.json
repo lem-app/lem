@@ -2171,5 +2171,68 @@
         "replace": "tab.conn !== null ?"
       }
     ]
+  },
+  "status-terminal-only": {
+    "control": "ADR-0015 §6.7: a title, status or bell is taken from a terminal frame only, never an app's (an app's script shares its connection frame); both layers removed: the listener's kind check and the tab's",
+    "spec": "an app frame's title, status and bell are dropped",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.kind === \"terminal\") takeSignal(this, e2.data);",
+        "replace": "takeSignal(this, e2.data);",
+        "count": 2
+      },
+      {
+        "find": "const store = tab.host !== null && tab.ref.kind === \"terminal\" ? signalsOf(tab.host) : null;",
+        "replace": "const store = tab.host !== null ? signalsOf(tab.host) : null;"
+      }
+    ]
+  },
+  "status-rate": {
+    "control": "ADR-0015 §6.7: at most 4 titles, states and bells a second per terminal frame",
+    "spec": "a compromised terminal frame",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.times.length >= SIGNAL_RATE.max) return false;",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-clean": {
+    "control": "ADR-0015 §10: the frame cleans a program's title (no bidi, control or invisible character) and cuts it to 120 bytes",
+    "spec": "a hostile title: no bidi",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return sanitizeText(clean, SIGNALS.titleMax).trimEnd();",
+        "replace": "return String(raw);"
+      }
+    ]
+  },
+  "status-notify-opt-in": {
+    "control": "ADR-0015 §10: no notification without the user's own Notifications on, whatever the browser's permission",
+    "spec": "the browser's permission alone turns nothing on",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return this.chosen() && this.api.permission === \"granted\" ? \"on\" : \"off\";",
+        "replace": "return this.api.permission === \"granted\" ? \"on\" : \"off\";",
+        "count": 2
+      }
+    ]
+  },
+  "status-notify-guest": {
+    "control": "ADR-0015 §10: a shared terminal, a view-only one included, never raises a notification",
+    "spec": "a view-only guest: the owner",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (meta2 === null || meta2.guest) return;",
+        "replace": "if (meta2 === null) return;",
+        "count": 2
+      }
+    ]
   }
 }

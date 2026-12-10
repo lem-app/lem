@@ -19,12 +19,15 @@
  * The listener accepts a message only from exactly that iframe's window and
  * exactly that origin, with no ports, in the schema (acceptFrameEvent), and
  * only frame→D types. Sends name the exact target origin. The frame's title,
- * icon and location are never read: the dashboard draws the chrome.
+ * icon and location are never read: the dashboard draws the chrome. A
+ * terminal's program title reaches it only as a title message, cleaned and
+ * shown beside the dashboard's own names (terminal-signals.ts).
  */
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type { FrameIn, FrameOut } from '@/api/types';
 import { markGiven } from './focus-guard';
+import { SIGNAL_TYPES, takeSignal, type SignalMessage } from './terminal-signals';
 
 export type FrameKind = 'terminal' | 'app';
 
@@ -113,6 +116,12 @@ export class FrameHost implements FrameHostLike {
       }
       if (t === 'keys') {
         if (this.kind === 'terminal') this.onKeys?.((e.data as { has: boolean }).has);
+        return;
+      }
+      // A terminal's title, status and bell, for its tab (ADR-0015 §6.7):
+      // from terminal frames only, display only (terminal-signals.ts).
+      if (SIGNAL_TYPES.has(t)) {
+        if (this.kind === 'terminal') takeSignal(this, e.data as SignalMessage);
         return;
       }
       if (!F_TO_D.has(t)) return;

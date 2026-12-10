@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package tmux
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
+	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+)
+
+// oscTitle is a window title as tmux sends it to an xterm-256color client
+// (its title feature: tsl ESC ] 0 ;, fsl BEL).
+var oscTitle = regexp.MustCompile("\x1b\\]0;([^\x07\x1b]*)\x07")
+
+// lockedBuffer collects an attachment's output for a test to look at.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Terminal status (ADR-0015 §10; term.js, Status): units/tmux.conf's
+// set-titles passes the title a program set (OSC 2) to every attach client
+// as its window title, control and view alike, and its set-titles-string
+// sends no title before one (tmux names a pane after the host, which is no
+// program's word); a BEL reaches the client as a BEL. The terminal frame
+// takes both from there.
+func TestStatusTitleAndBellReachTheClient(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	host, _ := os.Hostname()
+	for _, mode := range []provider.AttachMode{provider.AttachControl, provider.AttachView} {
+		id := newID()
+		create(t, p, id)
+		// The program: a pause (the client attaches), a title, a pause, a
+		// bell, a pause, a second title.
+		s.Must(t, "respawn-pane", "-k", "-t", exact(id)+":",
+			`sleep 1; printf '\033]2;lem build: 3/5\033\\'; sleep 0.5; printf '\007'; sleep 0.5; printf '\033]0;second\007'; exec sleep 60`)
+
+		cmd, err := p.Attach(context.Background(), id, mode)
+		if err != nil {
+			t.Fatalf("%s: attach: %v", mode, err)
+		}
+		open := attach.Open
+		if mode == provider.AttachView {
+			open = attach.OpenView
+		}
+		st, err := open(cmd, 80, 24, func() (func(), string) { return func() {}, "" })
+		if err != nil {
+			t.Fatalf("%s: open: %v", mode, err)
+		}
+		var out lockedBuffer
+		ended := make(chan struct{})
+		go func() { _, _ = io.Copy(&out, st); close(ended) }()
+
+		titles := func() []string {
+			var got []string
+			for _, m := range oscTitle.FindAllStringSubmatch(out.String(), -1) {
+				got = append(got, m[1])
+			}
+			return got
+		}
+		if !tmuxtest.Eventually(8*time.Second, func() bool {
+			ts := titles()
+			return len(ts) > 0 && ts[len(ts)-1] == "second"
+		}) {
+			t.Fatalf("%s: titles %q, want the program's two (set-titles off?)", mode, titles())
+		}
+		ts := titles()
+		seen := map[string]bool{}
+		for _, x := range ts {
+			seen[x] = true
+			if x != "" && x != "lem build: 3/5" && x != "second" {
+				t.Errorf("%s: a title the program did not set: %q (all: %q)", mode, x, ts)
+			}
+			if host != "" && strings.Contains(x, host) {
+				t.Errorf("%s: the host's name as a title: %q", mode, x)
+			}
+		}
+		if !seen["lem build: 3/5"] {
+			t.Errorf("%s: the first title never came: %q", mode, ts)
+		}
+		// The bell: a BEL outside any OSC.
+		if rest := oscTitle.ReplaceAllString(out.String(), ""); !strings.Contains(rest, "\a") {
+			t.Errorf("%s: no BEL reached the client", mode)
+		}
+		_ = st.Close()
+		<-ended
+	}
+}
+
+// The status lines of units/tmux.conf load on every supported tmux (3.2a
+// to 3.8), the OSC 7501 feature included, which tmux before 3.9 does not
+// know: the server applies them, and an attach client starts.
+func TestStatusConfigLoads(t *testing.T) {
+	s := tmuxtest.Start(t)
+	if got := s.Must(t, "show-options", "-g", "-v", "set-titles"); got != "on" {
+		t.Fatalf("set-titles %q", got)
+	}
+	if got := s.Must(t, "show-options", "-g", "-v", "set-titles-string"); got != "#{?#{==:#{pane_title},#{host}},,#{pane_title}}" {
+		t.Fatalf("set-titles-string %q", got)
+	}
+	if got := s.Must(t, "show-options", "-s", "terminal-features"); !strings.Contains(got, "xterm*:programstatus") {
+		t.Fatalf("terminal-features %q", got)
+	}
+	// OSC 52 stays off whatever else changed (ADR-0003 §7).
+	if got := s.Must(t, "show-options", "-s", "-v", "set-clipboard"); got != "off" {
+		t.Fatalf("set-clipboard %q", got)
+	}
+}

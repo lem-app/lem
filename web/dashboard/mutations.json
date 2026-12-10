@@ -1533,5 +1533,82 @@
         "replace": "        dropWaitingGive();\n"
       }
     ]
+  },
+  "signal-terminal-only": {
+    "control": "ADR-0015 §6.7: a title, status or bell is taken from a terminal frame only, never an app's",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "if (this.kind === 'terminal') takeSignal(this, e.data as SignalMessage);",
+        "replace": "takeSignal(this, e.data as SignalMessage);"
+      }
+    ]
+  },
+  "signal-rate": {
+    "control": "ADR-0015 §6.7: at most 4 titles, states and bells a second per frame",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    if (this.times.length >= SIGNAL_RATE.max) return false;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-title-clean": {
+    "control": "ADR-0015 §10: a title is cleaned again before it is shown (no control, bidi or invisible character, at most 120 bytes)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "const title = cleanTitle(m.s);",
+        "replace": "const title = m.s;"
+      }
+    ]
+  },
+  "notify-guest": {
+    "control": "ADR-0015 §10: a shared terminal never raises a notification",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "if (meta === null || meta.guest) return;",
+        "replace": "if (meta === null) return;"
+      }
+    ]
+  },
+  "notify-opt-in": {
+    "control": "ADR-0015 §10: no notification without the user's own Notifications on, whatever the browser's permission",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "return this.chosen() && this.api.permission === 'granted' ? 'on' : 'off';",
+        "replace": "return this.api.permission === 'granted' ? 'on' : 'off';"
+      }
+    ]
+  },
+  "notify-hidden": {
+    "control": "ADR-0015 §10: a notification only while the page is hidden",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "    if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') return false;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "notify-rate": {
+    "control": "ADR-0015 §10: at most one notification per tab every 30 s",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts", "src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    if (last !== undefined && now - last < NOTIFY_RATE.perTab) return false;\n",
+        "replace": ""
+      }
+    ]
   }
 }

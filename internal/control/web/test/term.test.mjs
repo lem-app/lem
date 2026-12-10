@@ -30,7 +30,9 @@ import {
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser,
+    SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText,
 } from '../term.js';
+import { validateFrameMessage } from '../lem-wire.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
 
@@ -942,4 +944,124 @@ test('[secure] gridFocuser: no retry once find has the keys, or is open', () => 
     b.env.find = true;
     b.tick();
     assert.equal(b.env.calls, 1, '[secure] a retry took the keys to the grid while find was open');
+});
+
+// Status (header comment): a program's title, as the tab may show it.
+test('[secure] titleText: no controls, bidi or invisible characters, one line, at most 120 bytes', () => {
+    assert.equal(titleText('vim main.go'), 'vim main.go');
+    assert.equal(titleText('  a\tb\r\nc  '), 'a b c');
+    assert.equal(titleText('red\x1b[31m\x07\x9bx'), 'red[31mx');
+    assert.equal(titleText('evil‮gnp.exe'), 'evilgnp.exe');
+    assert.equal(titleText('a⁦b⁧c⁨d⁩e‎f‏g؜h'), 'abcdefgh');
+    assert.equal(titleText('a​b­c﻿d\u{e0041}e'), 'abcde');
+    assert.equal(titleText('line one line two'), 'line one line two');
+    assert.equal(titleText('<img src=x onerror=alert(1)>'), '<img src=x onerror=alert(1)>', 'text stays text: the dashboard never parses it');
+    assert.equal(titleText(''), '');
+    assert.equal(titleText('\x1b\x07 ‮'), '');
+    assert.equal(titleText('x'.repeat(10_000)).length, SIGNALS.titleMax);
+    // 120 bytes of UTF-8, cut at a character boundary.
+    assert.equal(new TextEncoder().encode(titleText('é'.repeat(100))).length, 120);
+    assert.equal(titleText('ab' + '\u{1f600}'.repeat(40)).length, 2 + 2 * 29);
+    for (const raw of ['x'.repeat(500), 'a‮b\nc\x00', 'é'.repeat(200), 'tab\tbell\x07']) {
+        assert.equal(validateFrameMessage({ v: 1, t: 'title', s: titleText(raw) }), 'title', JSON.stringify(raw));
+    }
+});
+
+test('[secure] programStatus: the root record\'s state only; a query, a child record, an unknown state or a report past a cap changes nothing', () => {
+    for (const s of PROGRAM_STATES) assert.equal(programStatus(`state=${s}`), s);
+    assert.equal(programStatus('state=clear'), 'none');
+    assert.equal(programStatus('state=blocked:kind=permission:msg=QWxsb3cgcm0/'), 'blocked');
+    assert.equal(programStatus('state=working:progress=40:app=cargo'), 'working');
+    // The last of a repeated key wins; a malformed pair is skipped.
+    assert.equal(programStatus('state=idle:state=done'), 'done');
+    assert.equal(programStatus('STATE=x:state=working:bad pair:=y'), 'working');
+    // Nothing for these.
+    assert.equal(programStatus('?'), null, 'a query is never taken (or answered)');
+    assert.equal(programStatus(''), null);
+    assert.equal(programStatus('state=urgent'), null);
+    assert.equal(programStatus('state=Working'), null);
+    assert.equal(programStatus('app=cargo'), null);
+    assert.equal(programStatus('state=done:id=build/test'), null, 'a child record');
+    assert.equal(programStatus('state=clear:id=build'), null, 'a child record\'s clear');
+    assert.equal(programStatus('state=done:id='), 'done');
+    assert.equal(programStatus(`state=done:msg=${'A'.repeat(2733)}`), null);
+    assert.equal(programStatus(`state=done:title=${'A'.repeat(257)}`), null);
+    assert.equal(programStatus(`state=done:app=${'a'.repeat(33)}`), null);
+    assert.equal(programStatus(`state=done:${'x'.repeat(4096)}`), null);
+    assert.equal(programStatus(`state=done:${'k'.repeat(17)}=v`), 'done', 'a long key is a malformed pair');
+    assert.equal(programStatus('state=done:msg=<b>'), 'done', 'a bad value is a skipped pair');
+    assert.equal(programStatus(7501), null);
+    for (const s of [...PROGRAM_STATES, 'none']) assert.equal(validateFrameMessage({ v: 1, t: 'status', s }), 'status');
+});
+
+// A fake clock for latestSender: later() runs once run() passes its time.
+function fakeClock() {
+    const c = { t: 0, timers: [] };
+    c.now = () => c.t;
+    c.later = (fn, ms) => c.timers.push({ at: c.t + ms, fn });
+    c.run = (to) => {
+        c.t = to;
+        for (let i = 0; i < c.timers.length; i++) {
+            if (c.timers[i].at <= c.t) {
+                const [x] = c.timers.splice(i, 1);
+                i--;
+                x.fn();
+            }
+        }
+    };
+    return c;
+}
+
+test('latestSender: at most one send an interval, the last value made meanwhile, never the same value twice in a row', () => {
+    const c = fakeClock();
+    const sent = [];
+    const send = latestSender((v) => sent.push(v), 300, c);
+    send('a');
+    assert.deepEqual(sent, ['a']);
+    send('a');
+    assert.deepEqual(sent, ['a'], 'the same value again');
+    c.t = 10;
+    send('b');
+    send('c');
+    send('d');
+    assert.deepEqual(sent, ['a'], 'within the interval');
+    c.run(300);
+    assert.deepEqual(sent, ['a', 'd'], 'the last one made meanwhile');
+    c.t = 400;
+    send('d');
+    c.run(700);
+    assert.deepEqual(sent, ['a', 'd']);
+    send('e');
+    assert.deepEqual(sent, ['a', 'd', 'e'], 'after the interval, at once');
+    // Back to what was sent, within the interval: nothing more goes.
+    c.t = 710;
+    send('f');
+    send('e');
+    c.run(1100);
+    assert.deepEqual(sent, ['a', 'd', 'e']);
+    // A flood of 1000 titles in 2 s: at most one a SIGNALS.every, the last
+    // one arrives.
+    const f = fakeClock();
+    const flood = [];
+    const fsend = latestSender((v) => flood.push(v), SIGNALS.every, f);
+    for (let i = 0; i < 1000; i++) {
+        f.run(i * 2);
+        fsend(`t${i}`);
+    }
+    f.run(5000);
+    assert.ok(flood.length <= Math.ceil(2000 / SIGNALS.every) + 1, `${flood.length} sends`);
+    assert.equal(flood.at(-1), 't999');
+    assert.ok(SIGNALS.every >= 250, 'more than 4 a second: the dashboard would drop some');
+    assert.ok(SIGNALS.bellEvery >= 1000);
+});
+
+test('[secure] the frame never answers OSC 7501 or reports a title: its handler only posts, and windowOptions stay off', () => {
+    const src = readFileSync(new URL('../term.js', import.meta.url), 'utf8');
+    const at = src.indexOf('registerOscHandler(7501');
+    const handler = src.slice(at, src.indexOf('});', at));
+    assert.match(handler, /sendStatus\(s\)/);
+    assert.doesNotMatch(handler, /send\(|input\(|swsp|post\(/);
+    assert.match(src, /getWinTitle: false/);
+    assert.match(src, /getIconTitle: false/);
+    assert.match(src, /pushTitle: false, popTitle: false/);
 });

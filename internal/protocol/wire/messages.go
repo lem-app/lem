@@ -1203,6 +1203,26 @@ type FrameContent struct {
 	S string `json:"s"`
 }
 
+// FrameTitle is a terminal frame's word of the title its program set (OSC 0
+// or 2), cleaned to the text format and at most 120 bytes: display only
+// (ADR-0015 §10). Empty: no title.
+type FrameTitle struct {
+	FrameEnvelope
+	S string `json:"s"`
+}
+
+// FrameBell is a terminal frame's word that its program rang the bell:
+// display only (ADR-0015 §10).
+type FrameBell struct{ FrameEnvelope }
+
+// FrameStatus is a terminal frame's word of its program's state (OSC 7501's
+// root record, docs/protocol/terminal-status.md): "none", "idle",
+// "working", "blocked", "done" or "error". Display only (ADR-0015 §10).
+type FrameStatus struct {
+	FrameEnvelope
+	S string `json:"s"`
+}
+
 // FrameCopyAsk is a terminal frame's request that D ask the user.
 type FrameCopyAsk struct{ FrameEnvelope }
 
