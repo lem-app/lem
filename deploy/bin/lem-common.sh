@@ -93,6 +93,9 @@ lem_load() {
     esac
   fi
   lem_env_format "$LEM_ENV" || exit 1
+  # Whether this is staging is lem.env's to say, never the caller's
+  # environment's (lem-staging-pull, lem-promote, lem-render).
+  unset LEM_STAGING LEM_STAGING_URL
   set -a
   # shellcheck disable=SC1090 # checked above: assignments only
   . "$LEM_ENV"
