@@ -1562,26 +1562,52 @@ probe healthz-clear BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBu
 # The relay's STUN, from the CP (the staging deployment whose LEM_TURN_HOST
 # did not resolve looked healthy everywhere): coturn answering, no warning;
 # a name that does not resolve, or an address where nothing answers STUN, a
-# warning naming it and what breaks.
-c_stun_warn() {
+# notice naming it and what breaks. A notice, never a warning: the byte
+# stop stops coturn on purpose for the rest of the month, and a warning
+# would hold /healthz (the CP's only liveness alarm) at 503 all that time.
+c_stun_notice() {
   local out rc=0
   out="$(cp_x "$SELFCHECK" status 2>&1)"
-  if grep -q "STUN at" <<<"$out"; then echo "a STUN warning while coturn answers: $out"; return 1; fi
+  if grep -q "STUN at" <<<"$out"; then echo "a STUN notice while coturn answers: $out"; return 1; fi
   setenv "$STAGE/cp.env" LEM_TURN_HOST nostun.lem.test
   out="$(cp_x "$SELFCHECK" status 2>&1)"
-  grep -q "STUN at nostun.lem.test:3478: the name does not resolve: no terminal or app can connect from outside the machine's own network" <<<"$out" ||
-    { echo "no warning for a name that does not resolve: $out"; rc=1; }
+  grep -q "^notice: STUN at nostun.lem.test:3478: the name does not resolve: no terminal or app can connect from outside the machine's own network" <<<"$out" ||
+    { echo "no notice for a name that does not resolve: $out"; rc=1; }
   setenv "$STAGE/cp.env" LEM_TURN_HOST app.lem.test
   out="$(cp_x "$SELFCHECK" status 2>&1)"
-  grep -q "STUN at app.lem.test:3478: no answer from $N.20: no terminal" <<<"$out" ||
-    { echo "no warning for an address that does not answer STUN: $out"; rc=1; }
+  grep -q "^notice: STUN at app.lem.test:3478: no answer from $N.20: no terminal" <<<"$out" ||
+    { echo "no notice for an address that does not answer STUN: $out"; rc=1; }
   setenv "$STAGE/cp.env" LEM_TURN_HOST turn.lem.test
   return "$rc"
 }
-p_stun_warn() { bin_plant lem-selfcheck 'w+=("$stun")' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
-r_stun_warn() { SELFCHECK=deploy/bin/lem-selfcheck; setenv "$STAGE/cp.env" LEM_TURN_HOST turn.lem.test; }
+p_stun_notice() { bin_plant lem-selfcheck 'lem_stun_problem' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+r_stun() { SELFCHECK=deploy/bin/lem-selfcheck; setenv "$STAGE/cp.env" LEM_TURN_HOST turn.lem.test; clear_cp; }
+# STUN dead: the self-check run (what the timer runs) exits 0, logs its
+# notice and no WARNING, "warnings:" stays empty, /healthz stays 200.
+c_stun_health() {
+  local out rc=0 st=0
+  clear_cp >/dev/null 2>&1
+  setenv "$STAGE/cp.env" LEM_TURN_HOST nostun.lem.test
+  out="$(cp_x "$SELFCHECK" 2>&1)" || st=$?
+  [ "$st" = 0 ] || { echo "the self-check exited $st with STUN dead: $out"; rc=1; }
+  grep -q "NOTICE: STUN at nostun.lem.test:3478" <<<"$out" || { echo "no NOTICE line: $out"; rc=1; }
+  if grep -q "WARNING" <<<"$out"; then echo "a WARNING with STUN dead: $out"; rc=1; fi
+  out="$(cp_x "$SELFCHECK" status 2>&1)"
+  grep -qx "warnings: " <<<"$out" || { echo "warnings not empty with STUN dead: $out"; rc=1; }
+  tb curl -fsS -o /dev/null --cacert /certs/ca.crt https://app.lem.test/healthz || { echo "/healthz not 200 with STUN dead"; rc=1; }
+  setenv "$STAGE/cp.env" LEM_TURN_HOST turn.lem.test
+  return "$rc"
+}
+# The plant: the STUN check put back among the warnings.
+p_stun_health() {
+  rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
+  sed -i 's/^  local IFS=.;.$/  [ "$LEM_ROLE" != cp ] || { local s; s="$(lem_stun_problem)"; [ -z "$s" ] || w+=("$s"); }\n&/' "$STAGE/plant/bin/lem-selfcheck"
+  if cmp -s deploy/bin/lem-selfcheck "$STAGE/plant/bin/lem-selfcheck"; then echo "plant: warnings() unchanged"; return 1; fi
+  SELFCHECK="$STAGE/plant/bin/lem-selfcheck"
+}
 say "the self-check: the relay's STUN from the CP"
-plant "STUN silent (self-check)" "unresolvable, then silent: a warning naming it" "lem-selfcheck without the STUN check" p_stun_warn r_stun_warn c_stun_warn
+plant "STUN silent (self-check)" "unresolvable, then silent: a notice naming it" "lem-selfcheck without the STUN check" p_stun_notice r_stun c_stun_notice
+plant "STUN silent leaves /healthz alone" "self-check exits 0, no WARNING, warnings empty, /healthz 200" "the STUN check among the warnings" p_stun_health r_stun c_stun_health
 
 # A TCP connection was made (a stopped container's address times out rather
 # than refusing, so the exit status alone cannot tell).

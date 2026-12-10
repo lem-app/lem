@@ -97,9 +97,11 @@ type hostConn struct {
 
 	// What a connection that never established logs (logUnestablished):
 	// the ICE servers it was given, and the candidates of each type it
-	// gathered and was sent. Counts only.
-	stunURLs, turnURLs int
-	gathered, remote   candidateCount
+	// gathered and was sent, and whether each side ended its candidates.
+	// Counts only.
+	stunURLs, turnURLs    int
+	gathered, remote      candidateCount
+	localDone, remoteDone bool
 
 	// asGuest makes a test's connection, which has no lease, a guest's.
 	asGuest bool
@@ -334,8 +336,12 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 	if !over && !set && m.Candidate != "" {
 		hc.pendingICE = append(hc.pendingICE, m.Candidate)
 	}
-	if !over && m.Candidate != "" {
+	switch {
+	case over:
+	case m.Candidate != "":
 		hc.remote.add(candidateType(m.Candidate))
+	default:
+		hc.remoteDone = true // the browser's end of candidates
 	}
 	hc.mu.Unlock()
 	switch {
@@ -360,11 +366,15 @@ func (hc *hostConn) onLocalCandidate(c *webrtc.ICECandidate) {
 	if h := hc.a.cfg.hooks.onGathered; h != nil && c != nil {
 		h(c)
 	}
+	hc.mu.Lock()
+	if c != nil {
+		hc.gathered.add(c.Typ.String())
+	} else {
+		hc.localDone = true // gathering complete
+	}
+	hc.mu.Unlock()
 	cand := ""
 	if c != nil {
-		hc.mu.Lock()
-		hc.gathered.add(c.Typ.String())
-		hc.mu.Unlock()
 		if hc.relay && c.Typ != webrtc.ICECandidateTypeRelay {
 			hc.a.logf("connection %s: dropping a %s candidate under trn=relay", hc.cid, c.Typ)
 			return
@@ -564,9 +574,11 @@ func (hc *hostConn) close(r closeReason) {
 // leaves in the engine's log (journalctl): why it ended, ICE's state, how
 // many STUN and TURN URLs it was given, and how many candidates of each
 // type it gathered and was sent. Counts only: no address of either end or
-// of a server. With no server-reflexive or relay candidate on either side,
-// no path exists unless both ends share a network: the line says so, since
-// that is what a deployment whose STUN does not answer looks like.
+// of a server. When both sides ended their candidates with no
+// server-reflexive or relay one on either, no path exists unless both ends
+// share a network: the line says so, since that is what a deployment whose
+// STUN does not answer looks like. A connection closed while either side
+// was still gathering (the tab closed, Try again) gets no such hint.
 func (hc *hostConn) logUnestablished(r closeReason, pc *webrtc.PeerConnection) {
 	state := "not started"
 	if pc != nil {
@@ -574,9 +586,10 @@ func (hc *hostConn) logUnestablished(r closeReason, pc *webrtc.PeerConnection) {
 	}
 	hc.mu.Lock()
 	stun, turn, local, remote := hc.stunURLs, hc.turnURLs, hc.gathered, hc.remote
+	done := hc.localDone && hc.remoteDone
 	hc.mu.Unlock()
 	hint := ""
-	if local.reflexive() == 0 && remote.reflexive() == 0 {
+	if done && local.reflexive() == 0 && remote.reflexive() == 0 {
 		hint = "; no STUN or relay candidate on either side, so no path unless both ends share a network"
 	}
 	hc.a.logf("connection %s: not established (%s): ice %s; servers stun=%d turn=%d; gathered %s; received %s%s",

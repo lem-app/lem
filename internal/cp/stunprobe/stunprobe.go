@@ -57,8 +57,12 @@ const Timeout = 5 * time.Second
 // maxAddrs bounds the addresses one name is tried at.
 const maxAddrs = 4
 
-// ErrNoName: the server's name has no address.
+// ErrNoName: the server's name has no address (NXDOMAIN, or no A or AAAA).
 var ErrNoName = errors.New("the name does not resolve")
+
+// ErrLookup: the lookup itself failed (a resolver that timed out, refused
+// or failed): nothing is known of the name.
+var ErrLookup = errors.New("the name could not be looked up")
 
 // NoAnswerError: no address of the server answered the request in time.
 type NoAnswerError struct{ Addrs []netip.Addr }
@@ -83,9 +87,11 @@ type Result struct {
 // Lookup resolves a host name; nil is the system resolver.
 type Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 
-// Probe resolves hostport's host and sends a binding request to each of its
-// addresses, IPv4 first, until one answers or ctx ends. Each address gets
-// the request three times (RFC 8489 §6.2.1's 500 ms, doubling).
+// Probe resolves hostport's host and sends a binding request to its
+// addresses (at most maxAddrs, IPv4 ones kept first), all at once, until
+// one answers, all have failed, or ctx ends: a silent address does not use
+// up the others' time. Each address gets the request three times (RFC 8489
+// §6.2.1's 500 ms, doubling: 3.5 s in all, inside Timeout).
 func Probe(ctx context.Context, hostport string, lookup Lookup) (Result, error) {
 	host, port, err := splitHostPort(hostport)
 	if err != nil {
@@ -97,13 +103,18 @@ func Probe(ctx context.Context, hostport string, lookup Lookup) (Result, error) 
 		}
 	}
 	addrs, err := lookup(ctx, host)
-	if err != nil || len(addrs) == 0 {
+	var dnsErr *net.DNSError
+	switch {
+	case err == nil && len(addrs) == 0, errors.As(err, &dnsErr) && dnsErr.IsNotFound:
 		return Result{}, ErrNoName
+	case err != nil:
+		return Result{}, ErrLookup
 	}
 	for i, a := range addrs {
 		addrs[i] = a.Unmap()
 	}
-	// IPv4 first: the relay's coturn listens on its IPv4 address.
+	// IPv4 first: the relay's coturn listens on its IPv4 address, so under
+	// the cap the IPv4 ones are kept.
 	slices.SortStableFunc(addrs, func(a, b netip.Addr) int {
 		switch {
 		case a.Is4() == b.Is4():
@@ -116,16 +127,26 @@ func Probe(ctx context.Context, hostport string, lookup Lookup) (Result, error) 
 	if len(addrs) > maxAddrs {
 		addrs = addrs[:maxAddrs]
 	}
-	var errorAnswer bool
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // the first answer ends the others
+	type outcome struct {
+		r   Result
+		err error
+	}
+	done := make(chan outcome, len(addrs))
 	for _, a := range addrs {
-		if ctx.Err() != nil {
-			break
+		go func() {
+			r, err := probeOne(ctx, netip.AddrPortFrom(a, port))
+			done <- outcome{r, err}
+		}()
+	}
+	var errorAnswer bool
+	for range addrs {
+		o := <-done
+		if o.err == nil {
+			return o.r, nil
 		}
-		r, err := probeOne(ctx, netip.AddrPortFrom(a, port))
-		if err == nil {
-			return r, nil
-		}
-		errorAnswer = errorAnswer || errors.Is(err, ErrRefused)
+		errorAnswer = errorAnswer || errors.Is(o.err, ErrRefused)
 	}
 	if errorAnswer {
 		return Result{}, ErrRefused
@@ -152,6 +173,9 @@ func probeOne(ctx context.Context, to netip.AddrPort) (Result, error) {
 		return Result{}, err
 	}
 	defer c.Close()
+	// ctx ending (another address answered) ends the read at once.
+	stop := context.AfterFunc(ctx, func() { _ = c.SetReadDeadline(time.Now()) })
+	defer stop()
 	var tx [12]byte
 	if _, err := rand.Read(tx[:]); err != nil {
 		return Result{}, err
@@ -162,6 +186,9 @@ func probeOne(ctx context.Context, to netip.AddrPort) (Result, error) {
 	copy(req[8:], tx[:])
 	buf := make([]byte, 1500)
 	for rto := 500 * time.Millisecond; rto <= 2*time.Second; rto *= 2 {
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
 		if _, err := c.Write(req); err != nil {
 			return Result{}, err
 		}

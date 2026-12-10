@@ -236,7 +236,9 @@ a coturn restart), as the stop alarm and coturn's log show.
 
 **The byte stop and the alarms** bound cost in both stages. Every 5 minutes the self-check adds the
 instance's bytes in and out to a file that survives reboots, per Lightsail month (UTC [A]); at **900
-GB** it stops coturn and fails the TURN health check; direct connections keep working. Lightsail
+GB** it stops coturn and fails the TURN health check. coturn is also the only STUN server, so only
+connections where the two ends reach each other at their own addresses keep working (one network, or
+a machine with a public address; `docs/operations/self-host.md`, "Relay and STUN"). Lightsail
 counts both directions but bills only outbound overage [W1], so an inbound flood can trip the stop
 cheaply (Q6 (c)). Recreating an instance does not reset Lightsail's count [W28], so a rebuilt TURN
 instance seeds its file from the console figure. `NetworkOut` alarms and Budgets at $30 back it up.

@@ -82,18 +82,17 @@ all at `LEM_TURN_HOST`, all coturn on the relay host:
   path exists (UDP blocked, a NAT that maps each destination apart, or Relay only). It costs
   transfer, bounded by `LEM_BYTE_STOP_GB`.
 
-Without STUN neither end learns a public address. A connection then works only where the browser
-reaches the machine at one of the machine's own addresses: on the same network (LAN, VPN), or a
-machine with a public address and its UDP open. The path is always the browser's: browsers hide
-their own local address behind an mDNS name (`….local`), which the machine cannot reach. Anything
-else fails after about 15 seconds. Without the relay as well, nothing falls back.
+Without STUN neither end learns a public address. A connection then works only where the two ends
+reach each other at their own addresses: on the same network (LAN, VPN), or a machine with a public
+address and its UDP open. Anything else fails. Without the relay as well, nothing falls back.
 
 **The bundle needs the relay host**, for STUN as much as for relay: `LEM_TURN_HOST` must resolve to
 it, coturn must run there, and UDP 3478 must be open to it. When it does not answer, `lem-up` on the
-control plane says so (`WARNING: STUN at …`), `lem-selfcheck` raises a warning (`/healthz` 503) until
-it answers, and the dashboard says "No network path to this machine." for a connection that got no
-STUN or relay candidate on either side. The byte stop (`LEM_BYTE_STOP_GB`) stops coturn, so it takes
-STUN with it until the month ends.
+control plane says so (`WARNING: STUN at …`), `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,
+`journalctl -t lem`) every 5 minutes until it answers, and the dashboard says "No network path to
+this machine." for a connection that got no STUN or relay candidate on either side. Neither changes
+`/healthz`, which stays the control plane's own health: the byte stop (`LEM_BYTE_STOP_GB`) stops
+coturn on purpose, and takes STUN with it until the month ends.
 
 **`lem-control` accepts a STUN-only list**, with no relay and no TURN secret, for example
 `"turn": {"urls": ["stun:stun.example.org:3478"]}`, on any STUN server, yours or a public one (it
