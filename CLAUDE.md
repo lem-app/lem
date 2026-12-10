@@ -147,6 +147,7 @@ automatically. Moving a pin is its own reviewed change.
       plan says so, and every push to main runs it. Put the `full-ci` label on a PR that needs it
       and whose paths do not say so. Run a full piece locally only when working on that piece, and
       a mutation only for a spec you changed.
+- [ ] Write the PR's description and labels when opening it: a later edit or label re-runs the gate.
 - [ ] Nothing left running; no images outside the per-checkout tags
 
 ---
