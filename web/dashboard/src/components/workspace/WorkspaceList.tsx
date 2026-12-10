@@ -270,13 +270,12 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
   const press = (e: ReactPointerEvent<HTMLElement>, w: Item, i: number) => {
     if (!startsGesture(e) || (e.target as Element).closest('[data-no-drag]') !== null) return;
     capture(e.currentTarget, e.pointerId);
-    setDragPhase('press');
-    workspace.hold(true, 'drag');
     const x0 = e.clientX;
     const y0 = e.clientY;
     let moving = false;
     let to = i;
     gesture.current = track(e.pointerId, {
+      hold: (on) => workspace.hold(on, 'drag'),
       move: (m) => {
         if (!moving && Math.hypot(m.clientX - x0, m.clientY - y0) <= DRAG_START) return;
         if (!moving) {
@@ -290,8 +289,6 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
       },
       end: (apply) => {
         setReorder(null);
-        setDragPhase(null);
-        workspace.hold(false, 'drag');
         if (!apply) return;
         if (!moving) go(w.id);
         else if (to !== i) workspace.moveWorkspace(w.id, to);

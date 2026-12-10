@@ -374,16 +374,16 @@ export function Tiling({
     if (!startsGesture(e)) return;
     e.preventDefault();
     capture(e.currentTarget, e.pointerId);
-    setDragPhase('press');
-    workspace.hold(true, 'drag');
     const row = d.dir === 'row';
     const start = row ? e.clientX : e.clientY;
     let moved = false;
     let had: Had | null = null;
     let delta = 0;
     let rest = 0;
-    setHeld(sizesNow());
+    // The gesture first (it gives up one under way, whose end clears its
+    // own state), then this one's held sizes.
     gesture.current = track(e.pointerId, {
+      hold: (on) => workspace.hold(on, 'drag'),
       move: (m) => {
         delta = (row ? m.clientX : m.clientY) - start;
         if (!moved && Math.abs(delta) <= DRAG_START) return;
@@ -398,12 +398,11 @@ export function Tiling({
         window.clearTimeout(rest);
         setHeld(null);
         setSlide(null);
-        setDragPhase(null);
-        workspace.hold(false, 'drag');
         if (apply && moved) workspace.resize(d.path, dragWeights(d, delta));
         if (moved) dragEnds(had);
       },
     });
+    setHeld(sizesNow());
   };
   const keyTimer = useRef(0);
   const keyDivider = (e: ReactKeyboardEvent<HTMLDivElement>, d: Divider) => {
@@ -471,14 +470,13 @@ export function Tiling({
     click: () => void,
   ) => {
     capture(e.currentTarget, e.pointerId);
-    setDragPhase('press');
-    workspace.hold(true, 'drag');
     const x0 = e.clientX;
     const y0 = e.clientY;
     let on = false;
     let had: Had | null = null;
     let target: Target | null = null;
     gesture.current = track(e.pointerId, {
+      hold: (on) => workspace.hold(on, 'drag'),
       move: (m) => {
         if (!on && Math.hypot(m.clientX - x0, m.clientY - y0) <= DRAG_START) return;
         if (!on) had = dragStarts();
@@ -490,8 +488,6 @@ export function Tiling({
       end: (apply) => {
         setGrab(null);
         setDropWorkspace(null);
-        setDragPhase(null);
-        workspace.hold(false, 'drag');
         if (on) dragEnds(had);
         if (!apply) return;
         if (!on) click();

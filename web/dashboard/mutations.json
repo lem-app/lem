@@ -1709,5 +1709,16 @@
         "replace": "const mine = (e: PointerEvent) => e.pointerId === e.pointerId;"
       }
     ]
+  },
+  "drag-handoff": {
+    "control": "Review of #305, V-S3-2: a new gesture gives up the one under way before it sets its own drag phase and hold: removed, the old gesture's end clears the new one's, and its slots take the pointer and other devices' documents are not held",
+    "file": "src/components/workspace/tiling/drag.ts",
+    "tests": ["src/components/workspace/tiling/drag.test.ts"],
+    "edits": [
+      {
+        "find": "  live?.();\n  setDragPhase('press');\n  g.hold?.(true);\n",
+        "replace": "  setDragPhase('press');\n  g.hold?.(true);\n  live?.();\n"
+      }
+    ]
   }
 }

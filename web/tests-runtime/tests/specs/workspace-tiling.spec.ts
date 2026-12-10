@@ -388,10 +388,18 @@ test.describe('frames and sizes', () => {
     await head(page, RES.termA).getByRole('button', { name: 'Unzoom' }).click();
     await check('zoom');
     // A swap (a centre drop), an edge drop, a keyboard step.
+    // Each drag asserted to have happened, so a missed one cannot pass (V-S3-4).
     await drag(page, await centreOf(head(page, RES.termA).getByTestId('pane-name')), [await centreOf(slot(page, RES.a1))]);
+    await expect
+      .poll(async () => (await boxOf(page, slot(page, RES.termA))).x, { message: 'the swap did not happen' })
+      .toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).x);
     await check('a swap');
     const ws = await boxOf(page, workspace(page).getByTestId('panes'));
     await drag(page, await centreOf(head(page, RES.termA).getByTestId('pane-name')), [{ x: ws.x + ws.width / 2, y: ws.y + ws.height - 5 }]);
+    await expect
+      .poll(async () => (await boxOf(page, slot(page, RES.termA))).width, { message: 'the edge drop did not happen' })
+      .toBeGreaterThan(ws.width - 20);
+    expect((await boxOf(page, slot(page, RES.termA))).y).toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).y);
     await check('an edge drop');
     await workspace(page).getByTestId('divider').first().focus();
     await page.keyboard.press('ArrowLeft');

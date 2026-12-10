@@ -797,3 +797,19 @@ Found while building, for the ADR's owner:
 
 Still Chromium-only: the runtime mutations (no entry names another project). The specs pass on
 WebKit in `rt-box`; on Firefox (`runtime-e2e.sh`) they were run before these fixes.
+
+Verification of 93adcf59 (review of #305):
+
+- **V-S3-2, fixed:** a new gesture gave up the one under way only after it had set its own drag
+  phase and hold, so the old one's end cleared them (two primary pointers at once: a mouse and a
+  finger). `track` now gives up the live gesture first, then sets the phase and the hold itself,
+  and clears both before the gesture's `end`; the handles no longer set them. `drag.test.ts`;
+  dashboard mutation `drag-handoff`, killed.
+- **V-S3-4, fixed:** WB-07 asserts that its swap and its edge drop happened before it checks the
+  frames.
+- **V-S3-1, a note:** the phone's pane chips give the keys (`show` sets `keysTo`) and are not under
+  the settle: a chip row shifted by another device's new pane can take a tap meant for its
+  neighbour, whose frame then gets the keys. The shown pane is the only one on a phone, so the
+  user sees which took them before typing; the same class as step 2b's tab strip.
+- **V-S3-3, a note:** stepping a second divider from the keyboard within 300 ms of the first drops
+  the first's uncommitted steps (one timer, one slide). Not a security matter; it predates the review.

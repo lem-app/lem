@@ -70,6 +70,11 @@ export function useDragPhase(): DragPhase {
   return useSyncExternalStore(subscribe, () => phase);
 }
 
+/** The drag phase now (for tests). */
+export function dragPhase(): DragPhase {
+  return phase;
+}
+
 /** The workspace entry a pane would be dropped on now, or null. */
 export function setDropWorkspace(id: string | null): void {
   if (id === dropWs) return;
@@ -87,6 +92,9 @@ export interface Gesture {
   /** Released (`apply`), or given up: pointercancel, Escape, the window's
    * blur, the handle losing the pointer (unmounted, say), the page's stop. */
   end: (apply: boolean, e?: PointerEvent) => void;
+  /** The document hold for the gesture (`hold('drag')`): on at its press,
+   * off at its end, before `end`. */
+  hold?: (on: boolean) => void;
 }
 
 /** Whether a press may start a gesture: the primary pointer's main button.
@@ -98,19 +106,26 @@ export function startsGesture(handlePress: { button: number; isPrimary: boolean 
 /** The gesture under way, if any: one at a time. */
 let live: (() => void) | null = null;
 
-/** Follows the gesture of pointer `pointerId` on the window until it ends
- * (§5.2: release, pointercancel, Escape, the window losing focus; and the
- * handle losing the pointer, review of #305, S3-2). Only that pointer's
- * events count. A gesture already under way is given up first. Returns a
- * stop that gives this one up (a component's unmount). */
+/** Begins the gesture of pointer `pointerId` at its press: the drag phase
+ * 'press' (no slot takes the pointer) and its hold; and follows it on the
+ * window until it ends (§5.2: release, pointercancel, Escape, the window
+ * losing focus; and the handle losing the pointer, review of #305, S3-2),
+ * when both are cleared before `end`. Only that pointer's events count. A
+ * gesture already under way is given up first, before this one's phase and
+ * hold, so its end clears nothing of this one's (V-S3-2). Returns a stop that
+ * gives this one up (a component's unmount). */
 export function track(pointerId: number, g: Gesture): () => void {
   live?.();
+  setDragPhase('press');
+  g.hold?.(true);
   let over = false;
   const done = (apply: boolean, e?: PointerEvent) => {
     if (over) return;
     over = true;
     if (live === stop) live = null;
     detach();
+    setDragPhase(null);
+    g.hold?.(false);
     g.end(apply, e);
   };
   const mine = (e: PointerEvent) => e.pointerId === pointerId;

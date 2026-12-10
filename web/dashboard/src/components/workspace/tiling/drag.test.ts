@@ -16,7 +16,7 @@
 // The gesture of a drag (review of #305, S3-1 to S3-3).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mayGiveBack, startsGesture, track } from './drag';
+import { dragPhase, mayGiveBack, startsGesture, track } from './drag';
 
 const ptr = (type: string, pointerId: number): Event => {
   const e = new Event(type, { bubbles: true });
@@ -72,6 +72,27 @@ describe('track', () => {
     expect(b.end.mock.calls[0]?.[0]).toBe(false);
     window.dispatchEvent(ptr('pointerup', 2));
     expect(b.end).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('one gesture at a time (review of #305, V-S3-2)', () => {
+  it('[secure] a second gesture gives up the first before its own press: the phase and the hold stay its own', () => {
+    let holds = 0;
+    const hold = (on: boolean) => {
+      holds += on ? 1 : -1;
+    };
+    const stops = [track(1, { move: vi.fn(), end: vi.fn(), hold })];
+    expect(dragPhase()).toBe('press');
+    expect(holds).toBe(1);
+    // A second primary pointer (a finger beside the mouse) presses a handle.
+    stops.push(track(2, { move: vi.fn(), end: vi.fn(), hold }));
+    expect(dragPhase(), 'the first gesture’s end cleared the second’s phase').toBe('press');
+    expect(holds, 'the first gesture’s end released the second’s hold').toBe(1);
+    window.dispatchEvent(ptr('pointerup', 2));
+    expect(dragPhase()).toBe(null);
+    expect(holds).toBe(0);
+    for (const s of stops) s();
+    expect(holds).toBe(0);
   });
 });
 
