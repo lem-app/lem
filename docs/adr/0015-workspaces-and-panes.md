@@ -5,7 +5,10 @@
   applies what they found (§12, Appendix B) without changing any ruling. The real-device checks of
   §12.1 remain. Revisions 2 and 3 answer the review `adr-0015-workspace-blocks-review.md` and its
   verification of revision 2; revision 4 applies the owner's naming ruling (§3.5); revision 5
-  records the rulings. Appendix A has the disposition of every finding. Nothing is built.
+  records the rulings. Appendix A has the disposition of every finding. **Built (amended
+  2026-12-10):** step 0's measurements; the focus guard, built ahead of this design (§13) and
+  shipped in 0.1.10 (2026-12-10); §8.4's second relay bucket (PR #250, migration 18). Steps 1 to 8
+  are not built.
 - **Date:** 2026-12-07, accepted 2026-12-08 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0014 resources in their own tab;
   0015 is the next free number.
@@ -826,8 +829,8 @@ opens two `turns:` allocations, so at `user-quota` 16 a relay-only Chromium user
 panes, under the 4 the rule asks for. The `auto` cost per browser is still to be measured on the
 hosted service (the measurements' M-3 procedure). The fix (fewer allocations per connection, relay
 only after a direct attempt fails, and the quota) is tracked on the relay track and **must land
-before build step 6**. The separate relay bucket for what is shared with a user (O-11) is in review
-as PR #250.
+before build step 6**. The separate relay bucket for what is shared with a user (O-11) landed as
+PR #250 (amended 2026-12-10).
 
 ## 8. Cross-machine and sharing (Q5)
 

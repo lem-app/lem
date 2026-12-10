@@ -1,6 +1,9 @@
 # ADR-0010: Sharing between Lem users
 
-- **Status:** Accepted 2026-12-04, with the owner's decisions in §14. **Nothing here is built.**
+- **Status:** Accepted 2026-12-04, with the owner's decisions in §14. **Built (amended
+  2026-12-10):** phase 1, sharing a terminal, shipped in 0.1.7 (2026-12-06), without what §17
+  item 16 lists as not built in phase 1 (blocking among them); phase 1b, sharing an app
+  ([ADR-0013](0013-sharing-apps.md)), shipped in 0.1.9 (2026-12-07). Phases 2 and 3 are not built.
   The phase plan is §11; the build order shared with publishing is ADR-0011 §20.
   *Amended 2026-12-08 ([ADR-0011](0011-publishing-apps.md) withdrawn):* publishing is not planned.
   Every passage below about publications, visitors, the visitor permit, the grantee kinds `link`,
