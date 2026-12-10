@@ -41,10 +41,10 @@
 #      referenced_workflows is at refs/pull/<pr>/merge with one sha, M; M's
 #      tree is <sha>'s tree, its second parent the head and its first
 #      parent on main. Then the run executed main's own gate.yml on main's
-#      own files. Runs that are not bound (another base, an older merge,
-#      a label or edit that ran nothing: no `gate` job) are passed over.
-#   4. The newest bound, completed run decides (a later red run beats an
-#      earlier green one): conclusion success, its `gate` job green, every
+#      own files. Runs that are not bound (another base, an older merge)
+#      are passed over; a run still going, bound or not, proves nothing yet.
+#   4. The newest bound run decides (a later red run beats an earlier
+#      green one): conclusion success, its `gate` job green, every
 #      job of the suite green, and exactly one gate-tested-tree-<tree>
 #      artifact (the plan job's record, a cross-check), naming this tree.
 # Equal trees are equal files, so however the pull request was merged,
@@ -134,12 +134,16 @@ r="$(api --paginate "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$head&
 runs="$(jq -s -r --arg head "$head" --arg ref "$ref" --arg repo "$REPO" \
   '[.[].workflow_runs[]] | sort_by(.created_at) | reverse | .[]
    | select(.path == ".github/workflows/gate.yml" and .event == "pull_request" and .head_sha == $head
-            and .head_branch == $ref and .head_repository.full_name == $repo and .status == "completed")
-   | .id' <<<"$r" 2>/dev/null)" || no "an unreadable run list for #$pr"
+            and .head_branch == $ref and .head_repository.full_name == $repo)
+   | [(.id | tostring), .status] | join(":")' <<<"$r" 2>/dev/null)" || no "an unreadable run list for #$pr"
 
 mapfile -t want < <(jobs_of "$SUITE")
-for run in $runs; do
+for rs in $runs; do
+  run="${rs%%:*}"
   [[ "$run" =~ ^[0-9]+$ ]] || continue
+  # A newer run on this head still going (its record perhaps not yet
+  # written) may yet say otherwise: nothing is proven until it ends.
+  [ "${rs#*:}" = completed ] || no "gate.yml run $run on #$pr's head is ${rs#*:}"  # check:running
   # Bound by GitHub's record to main's merge of this head (3.)?
   o="$(api "repos/$REPO/actions/runs/$run")" || no "no run $run: $(apierr)"
   mapfile -t refs < <(jq -r '.referenced_workflows[]? | .ref + " " + .sha' <<<"$o" 2>/dev/null | sort -u)
@@ -156,8 +160,6 @@ for run in $runs; do
   case "$(jq -r '.status' <<<"$st")" in ahead | identical) ;; *) continue ;; esac  # check:base-on-main
   j="$(api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100")" || no "no job list for run $run: $(apierr)"
   got="$(jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' <<<"$j" 2>/dev/null)" || no "an unreadable job list for run $run"
-  # A label or an edit that ran nothing has no `gate` job: it speaks for nothing.
-  awk -F'\t' '$1 == "gate" {f = 1} END {exit !f}' <<<"$got" || continue
   # The newest bound run decides (4.).
   [ "$(jq -r '.conclusion' <<<"$o")" = success ] || no "gate.yml run $run, the newest on this tree, ended $(jq -r '.conclusion' <<<"$o")"
   green() { awk -F'\t' -v j="$1" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; }

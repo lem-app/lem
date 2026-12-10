@@ -1,7 +1,7 @@
 # Build context for docker/harness-test.Dockerfile: the scripts, the deploy
 # host scripts (lem_rotate_coturn_log), the Claude Code settings that
-# wire the host guard hook, and the workflows (the reused suites' event
-# guard, section 16).
+# wire the host guard hook, and the workflows (their guards, sections 16
+# and 17).
 *
 !scripts/
 !deploy/bin/
