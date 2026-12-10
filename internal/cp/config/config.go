@@ -191,7 +191,26 @@ type Config struct {
 	// report a limit turned away can still reach the operator. "" names
 	// none.
 	AbuseContact string
+	// Staging marks a staging deployment (control.json's "staging" block,
+	// which the bundle's lem-render writes when lem.env has LEM_STAGING=on;
+	// docs/operations/staging.md): the dashboard says "Staging", and its
+	// page names the commit and image it runs. Nil everywhere else.
+	Staging *Staging
 }
+
+// Staging is control.json's "staging" block: what this staging deployment
+// runs, each "" when unknown.
+type Staging struct {
+	// Commit is the full commit of main the image was built from.
+	Commit string
+	// Image is the image's registry digest (sha256:<64 hex>).
+	Image string
+}
+
+var (
+	stagingCommitRE = regexp.MustCompile(`^([0-9a-f]{40})?$`)
+	stagingImageRE  = regexp.MustCompile(`^(sha256:[0-9a-f]{64})?$`)
+)
 
 // Sharing is control.json's "sharing" block (LEM_SHARING_ENABLED).
 type Sharing struct {
@@ -566,6 +585,10 @@ type fileConfig struct {
 	RuntimeDir   *string         `json:"runtime_dir"`
 	Plans        json.RawMessage `json:"plans"` // read by decodePlans, which refuses duplicate keys
 	AbuseContact *string         `json:"abuse_contact"`
+	Staging      *struct {
+		Commit string `json:"commit"`
+		Image  string `json:"image"`
+	} `json:"staging"`
 	Admin        *struct {
 		Socket      string `json:"socket"`
 		UIDir       string `json:"ui_dir"`
@@ -731,6 +754,15 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 		c.AbuseContact = *f.AbuseContact
 		if !abuseContactRE.MatchString(c.AbuseContact) {
 			errs = append(errs, fmt.Errorf("config: abuse_contact %q is not an email address", c.AbuseContact))
+		}
+	}
+	if f.Staging != nil {
+		c.Staging = &Staging{Commit: f.Staging.Commit, Image: f.Staging.Image}
+		if !stagingCommitRE.MatchString(c.Staging.Commit) {
+			errs = append(errs, fmt.Errorf("config: staging commit %q is not a full commit (40 hex digits) or empty", c.Staging.Commit))
+		}
+		if !stagingImageRE.MatchString(c.Staging.Image) {
+			errs = append(errs, fmt.Errorf("config: staging image %q is not sha256:<64 hex digits> or empty", c.Staging.Image))
 		}
 	}
 	c.TURN.TTL = DefaultTURNTTL

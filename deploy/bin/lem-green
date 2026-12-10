@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# The full tier green on a commit of main: the one rule that release-check.yml
+# (a release's tag), lem-staging-pull (what staging runs) and lem-promote
+# (what production runs) all apply. For each of main's workflows below, the
+# newest run on that commit from main's own triggers (a push, the schedule,
+# a manual run; never a pull request's) that completed with success, and in
+# that run every job named here, each with success. A run still in progress
+# is not green; nor is a workflow with no run on the commit.
+#
+# The pull request gate (`gate`, gate.yml) runs on pull requests only, never
+# on main's own commits: on main, these workflows are the tests, and they
+# hold every suite the gate can run.
+#
+#   lem-green github REPO SHA
+#       release-check.yml's form: GitHub's API through `gh` (CI's token),
+#       the runs on SHA, then each chosen run's jobs.
+#   lem-green judge SHA RUNS.tsv JOBS.tsv
+#       The rule alone, on data already fetched (deploy/bin/lem-deploy.sh,
+#       anonymously, and the harness tests). RUNS.tsv: one run a line,
+#       path<TAB>key<TAB>status<TAB>conclusion<TAB>created_at<TAB>event<TAB>head_sha;
+#       JOBS.tsv: key<TAB>job name<TAB>conclusion, the key naming the run the
+#       job is in (its id, or its check suite's id: the same either way).
+#
+# Exit 0: green. 1: not green (each reason on stderr). 2: usage or a failed
+# fetch.
+# ---------------------------------------------------------------------------
+
+# lem_green_want prints the rule: <workflow file>|<every job its run must
+# hold, green; ';' between>.
+lem_green_want() {
+  cat <<'WANT'
+runtime-e2e.yml|runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2)
+e2e.yml|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
+go.yml|go;go (tmux 3.8);go (tmux 3.2a)
+bundle.yml|bundle (part 1);bundle (part 2)
+installer.yml|installer (debian12);installer (ubuntu2204);installer (alma9);release pipeline
+macos.yml|darwin unit tests (macos-15 arm64)
+macos-installer.yml|test releases with the darwin tarball (ubuntu);install, both LaunchAgents, uninstall (macos-15 arm64);curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
+dashboard.yml|dashboard
+ci.yml|license-headers
+WANT
+}
+
+# lem_green_pick SHA RUNS.tsv WORKFLOW prints the key of the newest run of
+# WORKFLOW on SHA from main's triggers that completed with success; nothing
+# if none.
+lem_green_pick() {
+  awk -F'\t' -v w=".github/workflows/$3" -v sha="$1" '
+    $1 == w && $7 == sha && $3 == "completed" && $4 == "success" &&
+    ($6 == "push" || $6 == "schedule" || $6 == "workflow_dispatch") {print $5 "\t" $2}' "$2" |
+    sort -r | head -1 | cut -f2
+}
+
+# lem_green_running SHA RUNS.tsv WORKFLOW: a run of WORKFLOW on SHA from
+# main's triggers has not completed yet.
+lem_green_running() {
+  awk -F'\t' -v w=".github/workflows/$3" -v sha="$1" '
+    $1 == w && $7 == sha && $3 != "completed" &&
+    ($6 == "push" || $6 == "schedule" || $6 == "workflow_dispatch") {f = 1} END {exit !f}' "$2"
+}
+
+# lem_green_judge SHA RUNS.tsv JOBS_FN: the rule. JOBS_FN KEY prints that
+# run's jobs as name<TAB>conclusion lines (and fails if it cannot).
+lem_green_judge() {
+  local sha="$1" runs="$2" jobs_fn="$3" wf want key got j js missing=0
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "lem-green: $sha is not a full commit" >&2; return 2; }
+  while IFS='|' read -r wf want; do
+    key="$(lem_green_pick "$sha" "$runs" "$wf")"
+    if [ -z "$key" ]; then
+      if lem_green_running "$sha" "$runs" "$wf"; then
+        echo "lem-green: $wf on $sha is still running" >&2
+      else
+        echo "lem-green: no green run of $wf on $sha" >&2
+      fi
+      missing=1
+      continue
+    fi
+    got="$("$jobs_fn" "$key")" || { echo "lem-green: could not read the jobs of $wf run $key" >&2; return 2; }
+    IFS=';' read -ra js <<<"$want"
+    for j in "${js[@]}"; do
+      if ! awk -F'\t' -v j="$j" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; then
+        echo "lem-green: $wf run $key on $sha has no green job \"$j\"" >&2
+        missing=1
+      fi
+    done
+  done < <(lem_green_want)
+  return "$missing"
+}
+
+# The jobs of one run, from a JOBS.tsv file (key<TAB>name<TAB>conclusion).
+lem_green_jobs_file() { awk -F'\t' -v k="$1" '$1 == k {print $2 "\t" $3}' "$LEM_GREEN_JOBS"; }
+
+# The jobs of one run, from GitHub's API through gh (release-check.yml).
+lem_green_jobs_gh() {
+  gh api --paginate "repos/$LEM_GREEN_REPO/actions/runs/$1/jobs?per_page=100" --jq '.jobs[] | [.name, (.conclusion // "-")] | @tsv'
+}
+
+lem_green_main() {
+  set -euo pipefail
+  case "${1:-}" in
+    github)
+      [ $# = 3 ] || { echo "usage: lem-green github REPO SHA" >&2; return 2; }
+      LEM_GREEN_REPO="$2"
+      local runs
+      runs="$(mktemp)"
+      # shellcheck disable=SC2064 # expand now: the file of this call
+      trap "rm -f '$runs'" RETURN
+      gh api --paginate "repos/$2/actions/runs?head_sha=$3&per_page=100" \
+        --jq '.workflow_runs[] | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha] | @tsv' >"$runs" ||
+        { echo "lem-green: could not list the runs on $3" >&2; return 2; }
+      cut -f1-6 "$runs"
+      local rc=0
+      lem_green_judge "$3" "$runs" lem_green_jobs_gh || rc=$?
+      [ "$rc" != 0 ] || echo "lem-green: the full tier is green on $3"
+      return "$rc"
+      ;;
+    judge)
+      [ $# = 4 ] || { echo "usage: lem-green judge SHA RUNS.tsv JOBS.tsv" >&2; return 2; }
+      LEM_GREEN_JOBS="$4"
+      lem_green_judge "$2" "$3" lem_green_jobs_file
+      ;;
+    *)
+      echo "usage: lem-green github REPO SHA | judge SHA RUNS.tsv JOBS.tsv" >&2
+      return 2
+      ;;
+  esac
+}
+
+# Run, unless sourced (deploy/bin/lem-deploy.sh sources it for the rule).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  lem_green_main "$@"
+  exit $?
+fi

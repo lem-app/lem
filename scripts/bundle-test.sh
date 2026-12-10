@@ -666,18 +666,18 @@ static_checks() {
 }
 # Every host script the units and the runbook call is executable, in the
 # repository's index too (a checkout or `git archive` keeps the index's
-# mode); lem-common.sh is sourced, not run.
+# mode); lem-common.sh and lem-deploy.sh are sourced, not run.
 EXEC_DIR=deploy/bin
 c_exec() {
   local f bad=0
   for f in "$EXEC_DIR"/lem-*; do
-    [ "${f##*/}" = lem-common.sh ] && continue
+    case "${f##*/}" in lem-common.sh | lem-deploy.sh) continue ;; esac
     [ -x "$f" ] || { echo "not executable: $f"; bad=1; }
   done
   if [ "$EXEC_DIR" = deploy/bin ]; then
     while read -r mode path; do
       [ "$mode" = 100755 ] || { echo "not executable in git: $path"; bad=1; }
-    done < <(git ls-files -s deploy/bin | awk '$4 !~ /lem-common.sh$/ {print $1, $4}')
+    done < <(git ls-files -s deploy/bin | awk '$4 !~ /lem-(common|deploy).sh$/ {print $1, $4}')
   fi
   return "$bad"
 }

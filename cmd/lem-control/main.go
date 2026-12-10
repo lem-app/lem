@@ -29,6 +29,7 @@
 // this host instead (sign-up allowlist, restore steps; internal/cp/admin).
 // `lem-control relay-meter` is the relay meter, run beside coturn on the
 // TURN host when a relay allowance is set (internal/cp/relaymeter).
+// `lem-control schema` prints the newest database migration it holds.
 package main
 
 import (
@@ -51,7 +52,7 @@ import (
 )
 
 func main() {
-	if printVersion(os.Args[1:], os.Stdout) {
+	if printVersion(os.Args[1:], os.Stdout) || printSchema(os.Args[1:], os.Stdout) {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

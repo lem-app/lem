@@ -837,6 +837,30 @@ decided and recorded here, lem.gg is not called a second channel anywhere user-f
 
 ---
 
+## 16. Development images of main (amended 2026-12-09)
+
+The project publishes a second kind of artifact besides releases: an image of the control plane
+for each commit of main, so that the hosted service's staging instance runs main's newest green
+commit by itself and production takes exactly the bytes staging ran (`docs/operations/staging.md`).
+Releases are unchanged: §5's key, manifest and ceremony, and Q7's answer (a release ships
+`lem-control_V_linux_amd64.tar.gz`, no image).
+
+- **What:** `.github/workflows/publish-main.yml`, on a push to main only, builds the image from
+  source with `deploy/bin/lem-build-image` and pushes it as
+  `ghcr.io/lem-app/lem-control:main-<full commit>`, and under no other tag (no `latest`, `main` or
+  version). Its labels say "Unsupported development build of main. Not a release. Releases:
+  github.com/lem-app/lem/releases", and `org.lem.release.signed="no: built from source"`.
+- **Signed:** cosign keyless. The certificate names the workflow file on `refs/heads/main` of
+  `lem-app/lem`, the commit and the push trigger; the signature is in Sigstore's public log; no key
+  is stored. The instances verify it with a cosign pinned by version and SHA-256
+  (`deploy/pins.env`), without a token, before they pull by digest. GitHub's artifact attestations
+  were rejected for this: `gh attestation verify` needs a GitHub token unless a bundle is fetched
+  beforehand.
+- **Not §13's deferred image:** that one would be a release for anyone to run. This one is for the
+  project's own instances. Its trust is CI's: whoever controls main or this workflow controls the
+  image, which is why production changes only by a person's `lem-promote`, after staging ran it.
+  §14's objection to keyless signing as the root of releases still stands for releases.
+
 ## Appendix A. Lookups (2026-11-28)
 
 W 3 GitHub immutable releases and `gh release verify-asset` (notes editable, release deletable,

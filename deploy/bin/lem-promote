@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# Production takes a commit staging has run (docs/operations/staging.md):
+# run by a person, as root, on the production CP instance. Nothing else
+# changes production.
+#
+#   sudo /opt/lem/deploy/bin/lem-promote [--dry-run] [--force-untested] [--soak MINUTES] <full commit>
+#
+# It refuses unless: the commit is on main with the full tier green on it
+# (deploy/bin/lem-green); ghcr.io/lem-app/lem-control:main-<commit> names a
+# digest signed by publish-main.yml on main for that commit (cosign, pinned);
+# and staging (LEM_STAGING_URL, https://staging.lem.gg) serves that commit
+# and that digest, healthy, and has for at least --soak minutes (default
+# 30), unless --force-untested. Then the same steps staging took
+# (deploy/bin/lem-deploy.sh), with the exact bytes staging ran (the
+# digest): lem-backup first, always, to /root/lem-control-pre-<commit7>.tar;
+# the variables file kept as /etc/lem/lem.env.pre-<commit7> and the bundle
+# as /root/lem-bundle-pre-<commit7>.tar; the bundle made that commit's
+# tree, LEM_CONTROL_IMAGE the digest, lem-up, the checks. Unhealthy and no
+# migration: reverted by itself. Unhealthy after a migration: left as it is,
+# with what to do.
+#
+# --dry-run checks everything above (it reads only) and prints each step it
+# would take. Refuses where lem.env says LEM_STAGING=on (that is staging).
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+LEM_DEPLOY_DIR="${LEM_PROMOTE_STATE:-/var/lib/lem/promote}"
+LEM_PROMOTE_KEEP="${LEM_PROMOTE_KEEP:-/root}"
+# shellcheck source=lem-deploy.sh
+. "$LEM_BUNDLE/deploy/bin/lem-deploy.sh"
+
+usage() { lem_die "usage: lem-promote [--dry-run] [--force-untested] [--soak MINUTES] <full commit of main>"; }
+force=0 soak=30 sha=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) LEM_DRY_RUN=1 ;;
+    --force-untested) force=1 ;;
+    --soak)
+      [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{1,5}$ ]] || usage
+      soak="$2"
+      shift
+      ;;
+    -*) usage ;;
+    *) [ -z "$sha" ] || usage; sha="$1" ;;
+  esac
+  shift
+done
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || lem_die "REFUSED: \"$sha\" is not a full commit (40 lower-case hex digits)"
+[ "$LEM_ROLE" = cp ] || lem_die "REFUSED: lem-promote runs on the production CP instance (LEM_ROLE=cp)"
+[ "$LEM_STAGING" != on ] || lem_die "REFUSED: $LEM_ENV says LEM_STAGING=on: this is staging, which deploys itself (lem-staging-pull)"
+[ -n "${LEM_TEST:-}" ] || [ "$(id -u)" = 0 ] || lem_die "run as root (sudo)"
+lem_deploy_tools
+install -d -m 0700 "$LEM_DEPLOY_DIR"
+exec 9>"$LEM_DEPLOY_DIR/lock"
+flock -n 9 || lem_die "REFUSED: another lem-promote holds $LEM_DEPLOY_DIR/lock"
+
+s7="${sha:0:7}"
+say() { echo "lem-promote: $*"; }
+refuse() { lem_say "lem-promote: REFUSED: $*"; exit 1; }
+
+# A promotion cut short: finished or reverted before anything else.
+if [ -f "$LEM_DEPLOY_DIR/pre-current/switching" ]; then
+  [ "$LEM_DRY_RUN" != 1 ] || refuse "an earlier promotion was cut short; run lem-promote without --dry-run to finish or revert it first"
+  rc=0
+  was="$(lem_deploy_resume "$LEM_DEPLOY_DIR/pre-current")" || rc=$?
+  refuse "an earlier promotion to $was was cut short; it is now $([ "$rc" = 0 ] && echo kept, healthy || echo "reverted or left (lem-deploy $rc): read the log above"). Run lem-promote again if you still want $sha"
+fi
+
+# 1. On main, the full tier green.
+why="$(lem_on_main "$sha")" || refuse "${why:-could not ask GitHub whether $sha is on main}"
+say "$sha is on main"
+runs="$(mktemp)"
+trap 'rm -f "$runs"' EXIT
+lem_api "repos/$LEM_REPO/actions/runs?head_sha=$sha&per_page=100" | jq -r "$LEM_JQ_RUNS" >"$runs" ||
+  refuse "could not read the runs on $sha"
+why="$(lem_commit_green "$sha" "$runs")" || refuse "the full tier is not green on $sha: $(tr '\n' ' ' <<<"$why")"
+say "the full tier is green on $sha"
+
+# 2. The image, by digest, verified: built by publish-main.yml on main from it.
+rc=0
+digest="$(lem_image_digest "$sha")" || rc=$?
+[ "$rc" != 3 ] || refuse "no image for $sha ($LEM_DEV_IMAGE:main-$sha)"
+[ "$rc" = 0 ] || refuse "$digest"
+ref="$LEM_DEV_IMAGE@$digest"
+why="$(lem_verify_image "$ref" "$sha")" || refuse "$why"
+say "$ref is signed by $LEM_DEV_WORKFLOW on main for $sha"
+
+# 3. Staging has run exactly that, healthy, for --soak minutes. Its
+# dashboard page names what it runs and since when (lem-staging).
+if [ "$force" = 1 ]; then
+  lem_say "lem-promote: --force-untested: staging's run of $sha is NOT checked"
+else
+  page="$(curl -fsS --max-time 30 "$LEM_STAGING_URL/" 2>/dev/null)" || refuse "staging ($LEM_STAGING_URL) did not answer"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$LEM_STAGING_URL/healthz" 2>/dev/null)" || code=000
+  [ "$code" = 200 ] || refuse "staging's /healthz answered $code"
+  meta="$(grep -o '<meta name="lem-staging" content="[^"]*"' <<<"$page" | head -1 | sed 's/.*content="//; s/"$//')"
+  read -r st_commit st_image st_since <<<"$meta" || true
+  [ "${st_commit:-}" = "$sha" ] ||
+    refuse "staging runs ${st_commit:-nothing it names}, not $sha: wait for staging to run it (lem-staging-pull status), or --force-untested"
+  [ "${st_image:-}" = "$digest" ] ||
+    refuse "staging runs $sha as ${st_image:-an unnamed image}, not $digest"
+  since="$(date -u -d "${st_since:-x}" +%s 2>/dev/null)" || refuse "staging's start time \"${st_since:-}\" is not a time"
+  ran=$(($(lem_now) - since))
+  [ "$ran" -ge $((soak * 60)) ] ||
+    refuse "staging has run $sha for $((ran / 60)) minutes, under $soak: wait, or --force-untested"
+  say "staging has run $sha ($digest) for $((ran / 60)) minutes, healthy"
+fi
+
+# 4. The switch.
+backup="$LEM_PROMOTE_KEEP/lem-control-pre-$s7.tar"
+[ ! -e "$backup" ] || refuse "$backup exists (an earlier promotion of $sha?): move it away first"
+save="$LEM_DEPLOY_DIR/pre-current"
+[ "$LEM_DRY_RUN" = 1 ] || rm -rf "$save"
+rc=0
+lem_deploy "$sha" "$ref" "$save" "always:$backup" || rc=$?
+if [ "$LEM_DRY_RUN" = 1 ]; then
+  [ "$rc" = 0 ] || refuse "the dry run stopped: see above"
+  say "dry run: nothing changed"
+  exit 0
+fi
+# The kept copies, under the names upgrade.md uses.
+if [ "$rc" != 1 ] && [ -f "$save/bundle.tar" ]; then
+  cp -p "$save/lem.env" "$LEM_ENV.pre-$s7"
+  cp -p "$save/bundle.tar" "$LEM_PROMOTE_KEEP/lem-bundle-pre-$s7.tar"
+fi
+case "$rc" in
+  0)
+    lem_say "lem-promote: production runs $sha ($ref), healthy. Kept: $backup, $LEM_ENV.pre-$s7, $LEM_PROMOTE_KEEP/lem-bundle-pre-$s7.tar"
+    say "the relay meter on the TURN instance runs the lem-control image too: there, set LEM_CONTROL_IMAGE=$ref, bring its bundle to $sha, and run lem-up (docs/operations/upgrade.md step 5)"
+    ;;
+  1) refuse "$sha was not deployed, and nothing changed (the reason is above)" ;;
+  4) lem_die "lem-promote: $sha was UNHEALTHY; production is back on its previous image and bundle, healthy" ;;
+  5)
+    lem_die "lem-promote: $sha is UNHEALTHY and its image may have migrated the database: production is LEFT ON $sha, not reverted (an older image would refuse the database). Either fix forward (a later commit, through staging), or restore: docs/operations/backup-restore.md with $backup, then $LEM_ENV.pre-$s7 as $LEM_ENV and $LEM_PROMOTE_KEEP/lem-bundle-pre-$s7.tar as /opt/lem, then lem-up"
+    ;;
+  *) lem_die "lem-promote: $sha was UNHEALTHY and the revert is unhealthy too (lem-deploy $rc): production is DOWN; read the log above" ;;
+esac

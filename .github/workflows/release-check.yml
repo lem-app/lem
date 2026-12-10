@@ -15,7 +15,8 @@
 #
 # First, the tagged commit must be on main with the full tier green on it
 # (job full-green, which the rebuild needs: no green, no hashes, and the
-# maintainer's build has nothing to compare with). For each of main's
+# maintainer's build has nothing to compare with; the rule is
+# deploy/bin/lem-green, which staging and lem-promote apply too). For each of main's
 # workflows, a run on that commit (a push, the schedule, or a manual run)
 # that concluded success and holds every job it must (every shard of the
 # runtime and e2e suites, go with -race and both tmux jobs, the bundle's
@@ -74,6 +75,13 @@ jobs:
       contents: read
       actions: read
     steps:
+      # The rule is deploy/bin/lem-green, the tagged commit's own: the same
+      # one staging and lem-promote apply to main's commits
+      # (docs/operations/staging.md), tested by scripts/harness-test.sh.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: On main, each workflow's run on it green with every job it must hold
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,38 +92,6 @@ jobs:
           # On main: main is the tagged commit or ahead of it.
           st="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
           case "$st" in identical | behind) ;; *) echo "release-check: $SHA is not on main ($st)" >&2; exit 1 ;; esac
-          # The runs on the commit from main's own triggers, never a pull request's.
-          runs="$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
-            --jq '.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")
-                  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at] | @tsv')"
-          printf '%s\n' "$runs"
-          missing=0
-          # <workflow file>|<every job its run must hold, green; ';' between>
-          while IFS='|' read -r wf jobs; do
-            # The newest run of that workflow on the commit that succeeded.
-            id="$(awk -F'\t' -v w=".github/workflows/$wf" '$1 == w && $3 == "completed" && $4 == "success" {print $5 "\t" $2}' <<<"$runs" | sort -r | head -1 | cut -f2)"
-            if [ -z "$id" ]; then
-              echo "release-check: no green run of $wf on $SHA" >&2
-              missing=1
-              continue
-            fi
-            got="$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | [.name, (.conclusion // "-")] | @tsv')"
-            IFS=';' read -ra want <<<"$jobs"
-            for j in "${want[@]}"; do
-              if ! awk -F'\t' -v j="$j" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; then
-                echo "release-check: $wf run $id has no green job \"$j\"" >&2
-                missing=1
-              fi
-            done
-          done <<'WANT'
-          runtime-e2e.yml|runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2)
-          e2e.yml|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
-          go.yml|go;go (tmux 3.8);go (tmux 3.2a)
-          bundle.yml|bundle (part 1);bundle (part 2)
-          installer.yml|installer (debian12);installer (ubuntu2204);installer (alma9);release pipeline
-          macos.yml|darwin unit tests (macos-15 arm64)
-          macos-installer.yml|test releases with the darwin tarball (ubuntu);install, both LaunchAgents, uninstall (macos-15 arm64);curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
-          dashboard.yml|dashboard
-          ci.yml|license-headers
-          WANT
-          exit "$missing"
+          # The runs on the commit from main's own triggers, never a pull
+          # request's, and every job each must hold (deploy/bin/lem-green).
+          deploy/bin/lem-green github "$REPO" "$SHA"

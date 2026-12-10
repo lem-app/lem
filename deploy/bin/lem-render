@@ -114,7 +114,20 @@ $one"; fi
     shared_allowance=""
     [ -z "$LEM_TURN_SHARED_ALLOWANCE" ] || shared_allowance=",
     \"shared_allowance\": \"$LEM_TURN_SHARED_ALLOWANCE\""
-    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing$own_tabs" LEM_ABUSE_JSON="$abuse" \
+    # Staging (docs/operations/staging.md): its own line when on, naming
+    # the commit and digest the image runs, from the image's own label and
+    # LEM_CONTROL_IMAGE (each empty when not known); nothing when off, so an
+    # existing control.json renders byte for byte as before.
+    staging=""
+    if [ "$LEM_STAGING" = on ]; then
+      rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$LEM_CONTROL_IMAGE" 2>/dev/null || true)"
+      [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || rev=""
+      digest=""
+      [[ "$LEM_CONTROL_IMAGE" =~ @(sha256:[0-9a-f]{64})$ ]] && digest="${BASH_REMATCH[1]}"
+      staging="
+  \"staging\": {\"commit\": \"$rev\", \"image\": \"$digest\"},"
+    fi
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing$own_tabs$staging" LEM_ABUSE_JSON="$abuse" \
       LEM_OWNED_JSON="$owned" LEM_TURN_SHARED_JSON="$shared_allowance" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)

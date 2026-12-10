@@ -43,6 +43,9 @@
 #      without docs/fork/UPSTREAM.md, in a scratch repository (real git).
 #  12. scripts/check-license-headers.sh fails on an AGPL header on an
 #      imported file, as on a Lem file without one.
+#  ... 16. the staging and promotion scripts (scripts/test/staging-test.sh):
+#      the green rule, what staging deploys and refuses, revert, lock,
+#      and what lem-promote refuses.
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -773,6 +776,14 @@ for f in web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/
 done
 check "ci-paths: the dashboard's sharing code needs no -race pass" lacks go_race_cp web/dashboard/src/components/sharing/ShareDialog.tsx
 check "ci-paths: the frame runtime needs no -race pass" lacks go_race_cp internal/control/web/term.js
+# The deploy scripts staging and lem-promote run are tested here
+# (scripts/test/staging-test.sh): go runs these tests, and the bundle.
+for f in deploy/bin/lem-staging-pull deploy/bin/lem-promote deploy/bin/lem-deploy.sh deploy/bin/lem-green; do
+  check "ci-paths: $f runs the harness tests (in go)" has go "$f"
+  check "ci-paths: $f runs the bundle" has bundle "$f"
+done
+check "ci-paths: the staging tests run everything" is_all scripts/test/staging-test.sh
+check "ci-paths: publish-main.yml runs everything" is_all .github/workflows/publish-main.yml
 # A rename lists both paths (--no-renames), in a real repository.
 G=/tmp/cp-git
 gitr() { /usr/bin/git -C "$G" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null; }
@@ -860,6 +871,10 @@ sed '/:260:/d' "$SL/good" >"$SL/short"
 check "e2e shards: fewer tests read than Playwright's Total fails" unread "$SL/short"
 grep -v '^Total' "$SL/good" >"$SL/nototal"
 check "e2e shards: a list with no Total line fails" unread "$SL/nototal"
+
+# ---- 16. staging and promotion: lem-staging-pull, lem-promote, lem-deploy.sh, lem-green
+# Their own fakes, PATH and fixture repository (scripts/test/staging-test.sh).
+if bash scripts/test/staging-test.sh; then ok "staging and promotion scripts"; else bad "staging and promotion scripts"; fi
 
 echo "harness-test: $fails failed"
 [ "$fails" = 0 ]
