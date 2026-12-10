@@ -46,6 +46,7 @@ export const IDLE_DETAIL: Record<Idle, string> = {
   offline: 'Its machine is offline: it connects once the machine is back.',
   unknown: "Its machine's list could not be read.",
   ended: 'Access ended.',
+  pending: 'Waiting for access.',
 };
 
 const IDLE: Record<Idle, TabSnapshot> = {
@@ -54,6 +55,7 @@ const IDLE: Record<Idle, TabSnapshot> = {
   offline: idleSnapshot('offline'),
   unknown: idleSnapshot('unknown'),
   ended: idleSnapshot('ended'),
+  pending: idleSnapshot('pending'),
 };
 
 function idleSnapshot(why: Idle): TabSnapshot {

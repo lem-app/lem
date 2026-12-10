@@ -1122,6 +1122,49 @@ describe('the keys after a change of no act of the user’s (ADR-0015 §6.3 rule
     expect(p.seen).toEqual(['down Enter', 'up Enter', 'down Space', 'up Space']);
   });
 
+  it('[secure] a key held across the change: its repeats press nothing past HUSH_MS until it is released (review of #302, S3-3)', () => {
+    const w = setup();
+    give(w.term);
+    w.guard.setFrames(
+      w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)),
+      { auto: true },
+    );
+    w.button.focus();
+    // Enter went down in the terminal; D sees only its repeats.
+    vi.advanceTimersByTime(HUSH_MS);
+    expect(
+      key('keydown', { key: 'Enter', code: 'Enter', repeat: true }).defaultPrevented,
+      '[secure] a repeat of the Enter held for the terminal pressed a D button',
+    ).toBe(true);
+    key('keyup', { key: 'Enter', code: 'Enter' });
+    // Released: a fresh press, and its own repeats, are the user's.
+    expect(key('keydown', { key: 'Enter', code: 'Enter' }).defaultPrevented).toBe(false);
+    expect(key('keydown', { key: 'Enter', code: 'Enter', repeat: true }).defaultPrevented).toBe(false);
+    // Space, pressed afresh past the hush, held: its repeats are the user's too.
+    expect(key('keydown', { key: ' ', code: 'Space' }).defaultPrevented).toBe(false);
+    expect(key('keydown', { key: ' ', code: 'Space', repeat: true }).defaultPrevented).toBe(false);
+  });
+
+  it('[secure] a release in the hush still ends a strike’s swallow: the dashboard does not eat keys for seconds (review of #302, S3-1)', () => {
+    const w = setup();
+    give(w.other);
+    grab(w.app);
+    expect(w.strikes).toHaveLength(1);
+    // Enter held as the take-back's swallow starts.
+    key('keydown', { key: 'Enter', code: 'Enter' });
+    give(w.term);
+    w.guard.setFrames(
+      w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)),
+      { auto: true },
+    );
+    key('keyup', { key: 'Enter', code: 'Enter' });
+    vi.advanceTimersByTime(Math.max(SWALLOW_MS, HUSH_MS));
+    expect(
+      key('keydown', { key: 'b', code: 'KeyB' }).defaultPrevented,
+      'the swallow never saw Enter released',
+    ).toBe(false);
+  });
+
   it('such a change hiding a frame without the keys holds nothing back', () => {
     const w = setup();
     w.field.focus();

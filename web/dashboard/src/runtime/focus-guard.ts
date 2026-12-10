@@ -256,6 +256,9 @@ export class FocusGuard {
   private readonly autoHidden = new Set<string>();
   /** Until when Enter and Space do nothing outside a field (HUSH_MS). */
   private hushUntil = -Infinity;
+  /** Since the last hush began, the Enter and Space keys seen released:
+   * until then, a key's repeats are held back (onKey). */
+  private hushReleased: Set<string> | null = null;
   private readonly listeners = new Set<() => void>();
 
   /** Whether this browser lands a frame's focus late (LAND_MS): Chromium. */
@@ -329,6 +332,7 @@ export class FocusGuard {
   private moved(id: string, auto: boolean): void {
     if (auto) {
       this.hushUntil = this.now() + HUSH_MS;
+      this.hushReleased = new Set();
       const home = this.hooks.home();
       const a = this.doc.activeElement;
       if (home !== null && (a === null || a === this.doc.body)) home.focus({ preventScroll: true });
@@ -436,10 +440,11 @@ export class FocusGuard {
   private readonly onKey = (e: KeyboardEvent): void => {
     // Typing in a field that had the keys before any give was held.
     if (e.type === 'keydown' && e.target instanceof HTMLElement && typable(e.target)) this.hooks.userField();
+    const t = this.now();
+    const key = e.code !== '' ? e.code : e.key;
     // HUSH_MS: Enter and Space press nothing in D's chrome (a field takes
     // them: typing there is the user's own). Tab still moves.
     if (
-      this.now() < this.hushUntil &&
       (e.key === 'Enter' ||
         e.key === ' ' ||
         e.code === 'Space' ||
@@ -447,14 +452,26 @@ export class FocusGuard {
         e.code === 'NumpadEnter') &&
       !(e.target instanceof HTMLElement && typable(e.target))
     ) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      return;
+      if (this.hushReleased !== null && t >= this.hushUntil + SWALLOW_MAX_MS) this.hushReleased = null;
+      // Released, or pressed afresh past the hush: the user's own from then.
+      if (e.type === 'keyup' || (e.type === 'keydown' && !e.repeat && t >= this.hushUntil))
+        this.hushReleased?.add(key);
+      // A key held across the change (pressed for the frame, or in the
+      // hush): its repeats stay held back until it is released, at most
+      // SWALLOW_MAX_MS past the hush (review of #302, S3-3).
+      const heldOver =
+        e.type !== 'keyup' && e.repeat && this.hushReleased !== null && !this.hushReleased.has(key);
+      if (this.now() < this.hushUntil || heldOver) {
+        // The take-back's record of held keys still sees the release: a
+        // strike's swallow ends with it (review of #302, S3-1).
+        if (e.type === 'keyup') this.swallow?.held.delete(key);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
     }
     const s = this.swallow;
     if (s === null) return;
-    const t = this.now();
-    const key = e.code !== '' ? e.code : e.key;
     if (e.type === 'keydown') {
       const fresh = !e.repeat && !heldModifier(e);
       if (t >= s.until + SWALLOW_MAX_MS || (fresh && t >= s.until && s.held.size === 0)) {

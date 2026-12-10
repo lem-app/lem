@@ -32,4 +32,20 @@ describe('normalise: a second pass that changes the layout', () => {
   it('throws NotSettled outside a release build', () => {
     expect(() => normalise(layoutOf(row(L(1), L(2))), null)).toThrow(NotSettled);
   });
+
+  it('in a release build, logs a line naming NotSettled (the runtime harness fails a spec on it) and returns', async () => {
+    vi.stubEnv('DEV', false);
+    vi.resetModules();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const release = await import('./normalise');
+      const out = release.normalise(layoutOf(row(L(1), L(2))), null);
+      expect(out.layout.workspaces).toHaveLength(1);
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(String(err.mock.calls[0]?.[0])).toMatch(/^NotSettled: /);
+    } finally {
+      err.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });

@@ -117,8 +117,11 @@ export function normalise(input: Layout, stored: Layout | null = null): Normalis
     closed += r.closed;
     if (sameLayout(r.layout, l)) return { layout: l, closed };
     if (i === 1) {
-      if (STRICT) throw new NotSettled();
-      console.error(new NotSettled());
+      const e = new NotSettled();
+      if (STRICT) throw e;
+      // A line of text, the same in every browser's console: the runtime
+      // harness fails a spec on it (web/tests-runtime/tests/lib/fixtures.ts).
+      console.error(`${e.name}: ${e.message}`);
     }
     l = r.layout;
   }

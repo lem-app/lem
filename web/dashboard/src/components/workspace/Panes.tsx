@@ -58,12 +58,13 @@ import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
-import { granteeName, isOver, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
+import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
   chipTone,
   ELSEWHERE_TEXT,
+  IDLE_DETAIL,
   connecting,
   overText,
   statusLabel,
@@ -502,7 +503,7 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
     );
   // A share's pane whose share ended before it connected (synced from
   // another device): Access ended, never removed by itself (ADR-0015 §8.2).
-  if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended'))
+  if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended' || tab.idle === 'pending'))
     return <AppGuestState tab={tab} at={at} area={area} />;
   const signIn = s.reauth === true && tab.guest !== undefined;
   const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
@@ -586,18 +587,24 @@ function AppGuestState({ tab, at, area }: { tab: Tab; at: string; area?: CSSProp
   const share = shared.state === 'ok' ? shared.value.find((x) => x.id === id) : undefined;
   // 'ended': Shared with me lists no active share of this resource for it.
   const over = tab.idle === 'ended' || (share !== undefined && isOver(share));
+  // Listed, not active yet: it connects once the owner gives access.
+  const pending = !over && tab.idle === 'pending';
   const conn = tab.conn;
-  const offline = !over && (tab.idle === 'offline' || s.status === 'offline');
-  const title = over ? 'Access ended' : offline ? 'Offline' : statusLabel(s);
+  const offline = !over && !pending && (tab.idle === 'offline' || s.status === 'offline');
+  const title = over ? 'Access ended' : pending ? 'Waiting for access' : offline ? 'Offline' : statusLabel(s);
   const why = over
     ? share !== undefined && isOver(share)
       ? overText(share)
       : 'It is no longer shared with you.'
-    : offline
-      ? `${plain(tab.machineAlias)} is offline. ${plain(tab.label)} connects once it is back.`
-      : s.detail !== ''
-        ? s.detail
-        : `${plain(tab.label)} is not connected.`;
+    : pending
+      ? share !== undefined
+        ? `${stateText(share, 'grantee')}.`
+        : IDLE_DETAIL.pending
+      : offline
+        ? `${plain(tab.machineAlias)} is offline. ${plain(tab.label)} connects once it is back.`
+        : s.detail !== ''
+          ? s.detail
+          : `${plain(tab.label)} is not connected.`;
   return (
     <div
       className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}

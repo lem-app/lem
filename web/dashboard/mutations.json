@@ -1562,8 +1562,8 @@
     "tests": ["src/runtime/focus-guard.test.ts", "src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "      this.now() < this.hushUntil &&\n",
-        "replace": "      false &&\n"
+        "find": "      if (this.now() < this.hushUntil || heldOver) {\n",
+        "replace": "      if (heldOver) {\n"
       }
     ]
   },
@@ -1630,6 +1630,50 @@
       {
         "find": "        (shares === undefined || t.guest?.shareId === share)\n",
         "replace": "        true\n"
+      }
+    ]
+  },
+  "share-pane-one-terminal": {
+    "control": "Review of #302, S2-1: Open on a second share of a terminal already in a pane shows that pane (the document keeps one pane per terminal): removed, a second pane opens that the document drops and the next document taken closes, with its connection",
+    "file": "src/runtime/workspace.ts",
+    "tests": ["src/runtime/workspace-panes.test.ts"],
+    "edits": [
+      {
+        "find": "    const existing = !this.v2\n",
+        "replace": "    const existing = true\n"
+      }
+    ]
+  },
+  "share-pane-ended-replaced": {
+    "control": "Review of #302, S2-2: a pane whose access ended is never what Open on a share shows: it is closed and the new share's pane opens: removed, Open on a new share brings back the 'Access ended' pane",
+    "file": "src/runtime/workspace.ts",
+    "tests": ["src/runtime/workspace-panes.test.ts"],
+    "edits": [
+      {
+        "find": "    if (existing !== undefined && !(this.v2 && accessEnded(existing))) {\n",
+        "replace": "    if (existing !== undefined) {\n"
+      }
+    ]
+  },
+  "keys-hush-held": {
+    "control": "Review of #302, S3-3: a key held across the change has its repeats held back past HUSH_MS until it is released: removed, the repeats of an Enter held for the terminal press a dashboard button once the 800 ms are over",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "        e.type !== 'keyup' && e.repeat && this.hushReleased !== null && !this.hushReleased.has(key);\n",
+        "replace": "        false;\n"
+      }
+    ]
+  },
+  "keys-hush-release": {
+    "control": "Review of #302, S3-1: a release held back by the hush still reaches a strike's swallow's record of held keys: removed, the swallow never sees the key released and eats every key for about 5 s",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "        if (e.type === 'keyup') this.swallow?.held.delete(key);\n",
+        "replace": "\n"
       }
     ]
   }

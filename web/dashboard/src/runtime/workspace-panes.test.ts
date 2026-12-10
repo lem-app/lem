@@ -25,6 +25,7 @@ import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { L, apane, app, layoutOf, machine, pid, row, shareId, tpane, wid } from '@/test-layout';
 import { leaf, split, type Layout } from './layout/model';
+import { writeElsewhere } from './persist';
 import { Workspaces } from './workspace';
 
 vi.mock('./connection', () => ({
@@ -144,6 +145,116 @@ describe('a share’s pane in the document (§8)', () => {
     expect(after).not.toBe(before);
     expect(after?.guest?.shareId).toBe(shareId(7));
     expect(after?.idle, '[secure] the pane kept the other share’s access').toBe('ended');
+  });
+});
+
+describe('a share listed but not active yet (review of #302, S3-4)', () => {
+  it('is pending, not ended, and connects once the share is active', () => {
+    const ws = workspaces();
+    ws.adoptLayout(withShare());
+    ws.reconcileShares(listed(share({ state: 'accepted' })));
+    expect(tabOf(ws, pid(2))?.idle).toBe('pending');
+    ws.reconcileShares(listed(share()));
+    expect(tabOf(ws, pid(2))?.idle).toBe('ready');
+  });
+});
+
+describe('a share’s pane put in its own tab, then Use here (review of #302, S3-5)', () => {
+  it('is checked against Shared with me at once, by the user’s act (no hush)', () => {
+    localStorage.clear();
+    writeElsewhere(localStorage, 'u_1', pid(2), true);
+    const ws = new Workspaces(
+      CFG as unknown as DashboardConfig,
+      {} as never,
+      {} as never,
+      'u_1',
+      localStorage,
+      {
+        panes: true,
+      },
+    );
+    ws.reconcileShares(listed(share()));
+    ws.adoptLayout(withShare());
+    expect(tabOf(ws, pid(2))).toMatchObject({ elsewhere: true, idle: 'unchecked' });
+    const mark = ws.autoMark;
+    ws.useHere(pid(2));
+    expect(tabOf(ws, pid(2))?.idle, 'it waited for a change of the list').toBe('ready');
+    expect(ws.autoMark, 'the user’s Use here counted as no act of theirs').toBe(mark);
+    localStorage.clear();
+  });
+});
+
+describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)', () => {
+  const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9T5';
+  const termShare = (n: number, over: Partial<ShareItem> = {}): ShareItem =>
+    share({
+      id: shareId(n),
+      resource: T,
+      resource_label: 'build',
+      role: n === 1 ? 'terminal.viewer' : 'terminal.typist',
+      upstream: undefined,
+      ...over,
+    });
+  const names = { label: 'build', machine: "Owner's nas", owner: 'Owner' };
+  const appNames = { label: 'grafana', machine: "Owner's nas", owner: 'Owner' };
+  /** The connection's state, as a revoke sets it. */
+  const revoke = (ws: Workspaces, id: string) => {
+    const c = tabOf(ws, id)?.conn as unknown as { snapshot: Record<string, unknown> };
+    c.snapshot = { ...c.snapshot, revoked: true };
+  };
+
+  it('[secure] a second share of one terminal shows the pane there is: never a second pane the document drops and the next document closes', async () => {
+    const ws = workspaces();
+    const one = await ws.openShared(termShare(1), names);
+    const two = await ws.openShared(termShare(2), names);
+    expect(two, '[secure] a second pane of one terminal').toBe(one);
+    expect(ws.snapshot.tabs.filter((t) => t.ref.id === T)).toHaveLength(1);
+    expect(ws.toLayout().panes.map((p) => p.id)).toEqual([one]);
+    // Another device's document as this one stands: the pane stays, connected.
+    const conn = tabOf(ws, one)?.conn;
+    ws.adoptLayout(ws.toLayout());
+    expect(tabOf(ws, one)?.conn).toBe(conn);
+  });
+
+  it('[secure] an app’s pane whose access ended is not the answer: the new share’s pane takes its place', async () => {
+    const ws = workspaces();
+    const old = await ws.openShared(share(), appNames);
+    revoke(ws, old);
+    const fresh = await ws.openShared(share({ id: shareId(2) }), appNames);
+    expect(fresh, '[secure] Open on the new share brought back the ended pane').not.toBe(old);
+    expect(tabOf(ws, old)).toBeUndefined();
+    expect(tabOf(ws, fresh)?.guest?.shareId).toBe(shareId(2));
+    expect(ws.snapshot.panes).toContain(fresh);
+    expect(ws.toLayout().panes.map((p) => [p.id, p.share_id])).toEqual([[fresh, shareId(2)]]);
+  });
+
+  it('[secure] the same for a pane ended before it connected (another device’s, its share over)', async () => {
+    const ws = workspaces();
+    ws.adoptLayout(withShare());
+    ws.reconcileShares(listed(share({ state: 'revoked' }), share({ id: shareId(2) })));
+    expect(tabOf(ws, pid(2))?.idle).toBe('ended');
+    const fresh = await ws.openShared(share({ id: shareId(2) }), appNames);
+    expect(fresh).not.toBe(pid(2));
+    expect(tabOf(ws, pid(2))).toBeUndefined();
+    expect(tabOf(ws, fresh)?.guest?.shareId).toBe(shareId(2));
+  });
+
+  it('an app’s pane still open through another share is shown', async () => {
+    const ws = workspaces();
+    const one = await ws.openShared(share(), appNames);
+    expect(await ws.openShared(share({ id: shareId(2) }), appNames)).toBe(one);
+  });
+
+  it('LEM_PANES off: as before, by the share only (a second share, a new tab; its ended tab, shown)', async () => {
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
+    const a = await ws.openShared(share(), appNames);
+    const b = await ws.openShared(share({ id: shareId(2) }), appNames);
+    expect(b).not.toBe(a);
+    const t1 = await ws.openShared(termShare(1), names);
+    const t2 = await ws.openShared(termShare(2), names);
+    expect(t2).not.toBe(t1);
+    revoke(ws, a);
+    expect(await ws.openShared(share(), appNames)).toBe(a);
   });
 });
 

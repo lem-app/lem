@@ -30,7 +30,7 @@
  */
 
 import { AppWindowIcon, CircleNotchIcon, PlusIcon, TerminalWindowIcon } from '@phosphor-icons/react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -443,8 +443,8 @@ export function WorkspaceView({
       }),
     [],
   );
-  useEffect(() => guard.start(), [guard]);
-  useEffect(() => {
+  useLayoutEffect(() => guard.start(), [guard]);
+  useLayoutEffect(() => {
     guard.hooks = {
       home: () => (visible ? section.current : null),
       give: (id) => {
@@ -521,9 +521,11 @@ export function WorkspaceView({
   );
   // Whether this render follows a change of no act of the user's on this
   // device (another device's document, an inventory read, a share's end):
-  // the frame with the keys that it hid is hushed (§6.3 rule 3).
+  // the frame with the keys that it hid is hushed (§6.3 rule 3). Before the
+  // browser paints the change, as the slot is hidden: a key pressed between
+  // the paint and a passive effect would not be (review of #302, S3-2).
   const autoSeen = useRef(workspace.autoMark);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const mark = workspace.autoMark;
     const auto = mark !== autoSeen.current;
     autoSeen.current = mark;

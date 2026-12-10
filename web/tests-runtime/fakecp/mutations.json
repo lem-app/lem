@@ -2178,8 +2178,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "this.now() < this.hushUntil &&",
-        "replace": "false &&"
+        "find": "this.now() < this.hushUntil || heldOver",
+        "replace": "heldOver"
       }
     ]
   }

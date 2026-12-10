@@ -74,7 +74,7 @@ import type {
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
-import { isAppShare, ownerName, ownersMachine, resourceName } from '@/lib/sharing';
+import { isAppShare, isPending, ownerName, ownersMachine, resourceName } from '@/lib/sharing';
 import { stamp } from '@/lib/stamp';
 import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
@@ -203,11 +203,15 @@ export interface FramedTab extends TabBase {
  *   ready      confirmed: it connects when shown
  *   offline    its machine is not online: it waits for the machine
  *   unknown    its machine's list could not be read
- *   ended      a share's pane (version 2) whose share Shared with me no
- *              longer lists as active for this very resource: it never
- *              connects, and stays until the user removes it (§8.2)
+ *   ended      a share's pane (version 2) whose share Shared with me does
+ *              not list as active for this very resource: it does not
+ *              connect, and stays until the user removes it (§8.2); only
+ *              that share listed active again connects it
+ *   pending    a share's pane (version 2) whose share is listed but not
+ *              active yet (invited, or waiting for the owner): it does not
+ *              connect until the share is active
  */
-export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown' | 'ended';
+export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown' | 'ended' | 'pending';
 
 /** A share's pane whose access ended: its share over before it connected
  * (ended), or its connection ended by the share's end (a guest's view
@@ -651,20 +655,28 @@ export class Workspaces {
    * Its port comes from the share (upstream): without it, nothing opens.
    */
   openShared(share: ShareItem, names: { label: string; machine: string; owner: string }): Promise<string> {
-    // Its tab, or (an app) one of the same app through another share: one
-    // pane per shared resource (ADR-0015 §3.3; implementation notes §2 (c)).
-    const existing =
-      this.view.tabs.find((t) => t.guest?.shareId === share.id) ??
-      this.view.tabs.find(
-        (t) =>
-          t.guest !== undefined &&
-          t.ref.kind === 'app' &&
-          t.ref.id === share.resource &&
-          t.machineId === share.machine_id,
-      );
-    if (existing) {
+    // Its tab. Version 1: by the share only, as before. Version 2: one pane
+    // per shared resource, whichever share it is through, a terminal's as an
+    // app's (ADR-0015 §3.3; the document keeps one, rule 7 by resource, so a
+    // second would be shown but never saved, and closed by the next document
+    // taken: review of #302, S2-1). A pane whose access ended is never the
+    // answer: it gives way to this share's (S2-2).
+    const same = this.view.tabs.find((t) => t.guest?.shareId === share.id);
+    const existing = !this.v2
+      ? same
+      : (same ??
+        this.view.tabs.find(
+          (t) => t.guest !== undefined && t.ref.id === share.resource && t.machineId === share.machine_id,
+        ));
+    if (existing !== undefined && !(this.v2 && accessEnded(existing))) {
       this.show(existing.id);
       return Promise.resolve(existing.id);
+    }
+    // Version 2, its pane ended: closed, the user's act, so this share's
+    // opens in the focused pane, where that one was shown.
+    if (existing !== undefined) {
+      this.show(existing.id);
+      this.close(existing.id);
     }
     const key = `share:${share.id}`;
     const inFlight = this.opening.get(key);
@@ -995,6 +1007,9 @@ export class Workspaces {
     const here: IdleTab = { ...t };
     delete here.elsewhere;
     this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? here : x)) });
+    // A share's pane is checked against Shared with me now, not at its next
+    // change: it was skipped while in its own tab (review of #302, S3-5).
+    if (here.guest !== undefined && this.lastShared !== null) this.reconcileShares(this.lastShared, false);
   }
 
   close(tabId: string, reason: 'user' | 'signout' = 'user'): void {
@@ -1094,14 +1109,16 @@ export class Workspaces {
    * Version 2: the share panes not framed yet, against Shared with me (as
    * reconcile does with the inventory). One whose share is listed active,
    * for the very machine, kind and resource the pane names (an app's with
-   * its port), becomes 'ready', named by the share; one whose share is
-   * listed but over, or for another resource, or not listed at all, is
-   * 'ended': it never connects, and is never closed here (ADR-0015 §8.2:
-   * the user removes it). Until the list is read, unchecked. A forged
-   * share_id in a document thus opens nothing (and the control plane would
-   * refuse it anyway, §4.2).
+   * its port), becomes 'ready', named by the share; one listed for it but
+   * not active yet, 'pending'; one whose share is listed but over, or for
+   * another resource, or not listed at all, is 'ended': it does not
+   * connect, and is never closed here (ADR-0015 §8.2: the user removes it).
+   * Only that very share listed active again makes it 'ready'. Until the
+   * list is read, unchecked. A forged share_id in a document thus opens
+   * nothing (and the control plane would refuse it anyway, §4.2). `auto`:
+   * false when the user's own act on this device asks (useHere).
    */
-  reconcileShares(shared: Loaded<ShareItem[]>): void {
+  reconcileShares(shared: Loaded<ShareItem[]>, auto = true): void {
     this.lastShared = shared;
     if (shared.state !== 'ok' || this.signal.aborted) return;
     let changed = false;
@@ -1129,6 +1146,9 @@ export class Workspaces {
       } else if (s.state === 'active') {
         // An app's share with no port: the app is not on its machine now.
         next = t.idle === 'offline' ? t : { ...t, idle: 'offline' };
+      } else if (isPending(s)) {
+        // Invited, or waiting for the owner: not over (review of #302, S3-4).
+        next = t.idle === 'pending' ? t : { ...t, idle: 'pending' };
       } else next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
       const same =
         next.idle === t.idle &&
@@ -1141,7 +1161,7 @@ export class Workspaces {
       return next;
     });
     if (!changed) return;
-    this.auto();
+    if (auto) this.auto();
     this.update({ tabs });
     this.autoDone();
   }
