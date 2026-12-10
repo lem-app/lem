@@ -56,7 +56,7 @@ against the real control plane, coturn and engines on an isolated Docker network
 hostile-app tests: an app's script cannot reach the dashboard, other apps, terminals or other
 machines.
 
-**Not yet:** sharing with other people, workspaces, Compose/OCI app installs, and a local API.
+**Not yet:** several workspaces with tiled panes, Compose/OCI app installs, and a local API.
 Safari and iOS are untested, and the peer-binding protocol has had no external review. Open
 items are tracked in [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md).
 
@@ -118,7 +118,8 @@ scripts/go-test.sh          # Go: build, vet, node --test, go test (with -race o
 id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
   && docker run --rm --network none "$id"   # dashboard: tsc -b, eslint, prettier, vitest, build
 scripts/runtime-e2e.sh      # browser runtime against fakes
-scripts/e2e.sh              # end-to-end gate, four lanes in parallel (about 20 minutes)
+scripts/gate.sh             # what the pull-request gate runs for the paths you changed
+scripts/e2e.sh              # end-to-end harness, six lanes in parallel
 scripts/check-license-headers.sh
 scripts/e2e-clean.sh        # remove every image, container and cache the harnesses created
 ```
