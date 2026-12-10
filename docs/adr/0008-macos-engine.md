@@ -1438,8 +1438,11 @@ owner can change it for the length of the table read:
 - **On a Mac.** `TestSECUREDarwinForeignVflagFlip` (the macOS job) has `lemforeign` join the
   user's `[::]` and loop `bind()` on it, in both modes. Every read must stay ambiguous, every
   guarded dial refused, and neither listener may see a connection. It logs how many reads caught
-  the flip. That count is the only evidence of the kernel's side, and it is a race: a run that
-  caught none shows only that the guard held.
+  the flip. On the PR's run (macOS 15, arm64) 2000 of 2000 reads caught it in each mode: the
+  foreign row read as v6-only, or as a tcp `0.0.0.0`, on every read. So the kernel's side is
+  confirmed, not only read in source. That a dial the old guard allowed then reaches the other
+  user's socket was not run (the fix is in place); it rests on XNU's lookup, which takes either
+  mapped wildcard.
 
 **Left for the installer half** (P1.4-P1.6, P1.8, and P1.9's install step): the plists must set
 `LEM_TMUX_BIN`, `LEM_TMUX_SOCK` (absolute, at most 100 bytes) and `LEM_LOG_FILE` exactly as §6.2
