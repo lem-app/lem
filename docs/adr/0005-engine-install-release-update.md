@@ -860,6 +860,15 @@ Releases are unchanged: §5's key, manifest and ceremony, and Q7's answer (a rel
   project's own instances. Its trust is CI's: whoever controls main or this workflow controls the
   image, which is why production changes only by a person's `lem-promote`, after staging ran it.
   §14's objection to keyless signing as the root of releases still stands for releases.
+- **Green, with reused suites (the lead's decision, 2026-12-09):** staging and `lem-promote` take a
+  commit only with the full tier green on it, by release-check's table (`deploy/bin/lem-green`,
+  checked against `scripts/ci-full-green.sh --want`). A suite main's run skipped because its pull
+  request ran it green on the same tree (`reuse.yml`) counts only in a workflow that may be reused
+  (never e2e, the dashboard or the licence headers), in the run's first attempt, with no attempt of
+  any of its listed jobs failed or cancelled; anything else is refused. This trusts main's own run
+  of `reuse.yml` for the skip and does not prove it again (no token, no copy of
+  `scripts/ci-reuse.sh`): that independent proof stays `release-check.yml`'s, which every tagged
+  release passes. A staging that could deploy no commit after most merges would be of no use.
 
 ## Appendix A. Lookups (2026-11-28)
 

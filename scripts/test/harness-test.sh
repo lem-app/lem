@@ -1187,12 +1187,17 @@ check "SECURE: reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fail
 # ---- 17. staging and promotion: lem-staging-pull, lem-promote, lem-deploy.sh, lem-green
 # (Kept last: a section added before it renumbers this line only.)
 # Their own fakes, PATH and fixture repository (scripts/test/staging-test.sh).
-# lem-green's table is ci-full-green.sh's (release-check), less its suite column.
-green_tables_match() {
-  # (Only the second field goes: a job's name may hold a '|'.)
-  diff <(bash deploy/bin/lem-green want) <(bash scripts/ci-full-green.sh --want | sed 's/^\([^|]*\)|[^|]*|/\1|/')
-}
-check "lem-green: its workflows and jobs are release-check's (scripts/ci-full-green.sh --want)" green_tables_match
+# lem-green's table is ci-full-green.sh's (release-check), the suite column
+# included: a workflow marked - there is never counted skipped by staging.
+green_tables_match() { diff <(bash "$1" want) <(bash scripts/ci-full-green.sh --want) >/dev/null; }
+check "SECURE: lem-green: its workflows, suites and jobs are release-check's (scripts/ci-full-green.sh --want)" \
+  green_tables_match deploy/bin/lem-green
+LG="$(mktemp -d)"
+sed 's/^e2e\.yml|-|/e2e.yml|e2e|/' deploy/bin/lem-green >"$LG/suite"
+check "SECURE: lem-green: e2e.yml made reusable in lem-green alone fails the table check" not green_tables_match "$LG/suite"
+sed 's/;go (tmux 3\.2a)$//' deploy/bin/lem-green >"$LG/job"
+check "SECURE: lem-green: a job dropped from lem-green alone fails the table check" not green_tables_match "$LG/job"
+rm -rf "$LG"
 if bash scripts/test/staging-test.sh; then ok "staging and promotion scripts"; else bad "staging and promotion scripts"; fi
 
 echo "harness-test: $fails failed"

@@ -233,7 +233,7 @@ NOW=1796800000
 
 fxurl() { echo "$FX/http/$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/_/g')"; }
 RUNS_URL="https://api.test/repos/lem-app/lem/actions/runs?branch=main&per_page=100"
-checks_url() { echo "https://api.test/repos/lem-app/lem/commits/$1/check-runs?per_page=100&filter=latest"; }
+checks_url() { echo "https://api.test/repos/lem-app/lem/commits/$1/check-runs?per_page=100&filter=all"; }
 
 # world STAGING: a fresh instance on commit 1 (image D1, schema 18, healthy):
 # its lem.env, its bundle (commit 1's tree), its state, the staging marker
@@ -275,7 +275,7 @@ EOF
   echo "$NOW" >"$LEM_TEST_CLOCK"
   echo '{"token":"t0k"}' >"$(fxurl "https://registry.test/token?scope=repository:lem-app/lem-control:pull&service=ghcr.io")"
   : >"$(fxurl https://app.test/healthz)"
-  SUITE=1000
+  SUITE=1000 CHECK=5000
 }
 export LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="$T/promote" LEM_PROMOTE_KEEP="$T/keep"
 
@@ -286,21 +286,22 @@ api() {
   local n="$1" st="$2" sha="${C[$1]}" wf jobs status concl c j checks="$T/checks.tsv"
   local created="2026-12-09T0$n:00:00Z"
   : >"$checks"
-  while IFS='|' read -r wf jobs; do
+  while IFS='|' read -r wf _ jobs; do
     SUITE=$((SUITE + 1)) status=completed concl=success
     [ "$st" = red ] && [ "$wf" = go.yml ] && concl=failure
     [ "$st" = pending ] && [ "$wf" = e2e.yml ] && status=in_progress concl=""
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' ".github/workflows/$wf" "$SUITE" "$status" "$concl" "$created" push "$sha" >>"$T/runs.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t1\n' ".github/workflows/$wf" "$SUITE" "$status" "$concl" "$created" push "$sha" >>"$T/runs.tsv"
     IFS=';' read -ra js <<<"$jobs"
     for j in "${js[@]}"; do
       c=success
       [ "$st" = jobred ] && [ "$j" = "go (tmux 3.2a)" ] && c=failure
-      printf '%s\t%s\t%s\n' "$SUITE" "$j" "$c" >>"$checks"
+      CHECK=$((CHECK + 1))
+      printf '%s\t%s\t%s\t%s\n' "$SUITE" "$j" "$c" "$CHECK" >>"$checks"
     done
   done < <(lem_green_want)
   if [ "$st" != nopub ]; then
     SUITE=$((SUITE + 1))
-    printf '%s\t%s\tcompleted\tsuccess\t%s\tpush\t%s\n' .github/workflows/publish-main.yml "$SUITE" "$created" "$sha" >>"$T/runs.tsv"
+    printf '%s\t%s\tcompleted\tsuccess\t%s\tpush\t%s\t1\n' .github/workflows/publish-main.yml "$SUITE" "$created" "$sha" >>"$T/runs.tsv"
   fi
   checks_json "$checks" >"$(fxurl "$(checks_url "$sha")")"
   # The list of main's runs, and the runs on this commit (lem-promote's).
@@ -310,12 +311,12 @@ api() {
 }
 checks_json() {
   jq -R -s '{check_runs: [split("\n")[] | select(. != "") | split("\t")
-    | {check_suite: {id: (.[0] | tonumber)}, name: .[1], conclusion: (if .[2] == "" then null else .[2] end)}]}' "$1"
+    | {check_suite: {id: (.[0] | tonumber)}, name: .[1], conclusion: (if .[2] == "" then null else .[2] end), id: (.[3] | tonumber)}]}' "$1"
 }
 runs_json() {
   jq -R -s '{workflow_runs: [split("\n")[] | select(. != "") | split("\t")
     | {path: .[0], check_suite_id: (.[1] | tonumber), status: .[2], conclusion: (if .[3] == "" then null else .[3] end),
-       created_at: .[4], event: .[5], head_sha: .[6]}]}' "$1"
+       created_at: .[4], event: .[5], head_sha: .[6], run_attempt: (.[7] | tonumber)}]}' "$1"
 }
 # image N [DIGEST]: commit N's image published as DIGEST (default D[N]),
 # pullable, labelled, its schema 18, signed by publish-main.yml for it.
@@ -364,14 +365,50 @@ api 2 green
 api 3 red
 api 4 pending
 lg() { (LEM_GREEN_JOBS="$T/jobs.tsv" && lem_green_judge "$1" "$T/runs.tsv" lem_green_jobs_file 2>/dev/null); }
-jq -r '.check_runs[] | [(.check_suite.id | tostring), .name, (.conclusion // "-")] | @tsv' "$(fxurl "$(checks_url "${C[2]}")")" >"$T/jobs.tsv"
+jq -r '.check_runs[] | [(.check_suite.id | tostring), .name, (.conclusion // "-"), (.id | tostring)] | @tsv' "$(fxurl "$(checks_url "${C[2]}")")" >"$T/jobs.tsv"
 check "green rule: every workflow and job green is green" lg "${C[2]}"
 check "green rule: a failed workflow is not green" fails_with lg "${C[3]}"
 check "green rule: a workflow still running is not green" fails_with lg "${C[4]}"
 check "green rule: a commit with no runs is not green" fails_with lg "${C[1]}"
-sed 's/\tgo (tmux 3.8)\tsuccess$/\tgo (tmux 3.8)\tskipped/' "$T/jobs.tsv" >"$T/jobs.skip"
-check "green rule: a suite main skipped (reused from its pull request) is not green here" \
-  fails_with env LEM_GREEN_JOBS="$T/jobs.skip" bash "$REPO/deploy/bin/lem-green" judge "${C[2]}" "$T/runs.tsv" "$T/jobs.skip"
+# A suite main's run skipped (reuse.yml): counted only on all three clauses.
+# lgx JOBS RUNS: the rule on commit 2 with those files.
+lgx() { (LEM_GREEN_JOBS="$1" && lem_green_judge "${C[2]}" "$2" lem_green_jobs_file 2>/dev/null); }
+key_of() { awk -F'\t' -v w=".github/workflows/$1" -v s="${C[2]}" '$1 == w && $7 == s {print $2}' "$T/runs.tsv"; }
+GO="$(key_of go.yml)" E2E="$(key_of e2e.yml)" DASH="$(key_of dashboard.yml)"
+# skip KEY JOB...: those jobs of that run skipped instead of run.
+skip() {
+  local k="$1" j
+  shift
+  cp "$T/jobs.tsv" "$T/jobs.skip"
+  for j in "$@"; do
+    awk -F'\t' -v OFS='\t' -v k="$k" -v j="$j" '$1 == k && $2 == j {$3 = "skipped"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
+  done
+}
+skip "$GO" go "go (tmux 3.8)" "go (tmux 3.2a)"
+check "SECURE: reused suite: go.yml skipped on main's first attempt, every other attempt green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
+skip "$E2E" "e2e (chromium:1/4)"
+check "SECURE: reused suite: a skipped job of e2e.yml (suite -: never reused) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+skip "$DASH" dashboard
+check "SECURE: reused suite: dashboard.yml skipped (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+skip "$GO" go "go (tmux 3.8)" "go (tmux 3.2a)"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/runs.a2"
+check "SECURE: reused suite: skipped in run attempt 2 is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a2"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$8 = "-"} {print}' "$T/runs.tsv" >"$T/runs.a0"
+check "SECURE: reused suite: skipped in a run of unknown attempt is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a0"
+skip "$GO" "go (tmux 3.8)" "go (tmux 3.2a)"
+printf '%s\tgo\tfailure\t4000\n' "$GO" >>"$T/jobs.skip"
+check "SECURE: reused suite: skipped beside a job with an attempt that failed (its latest green) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+skip "$GO" "go (tmux 3.8)"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.2a)" {$3 = "cancelled"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
+check "SECURE: reused suite: skipped beside a cancelled job is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+skip "$GO" "go (tmux 3.8)"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutral"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
+check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+cp "$T/jobs.tsv" "$T/jobs.rerun"
+printf '%s\tgo (tmux 3.8)\tfailure\t3999\n' "$GO" >>"$T/jobs.rerun"
+check "green rule: a job whose older attempt failed and newest (highest id) passed is green" lgx "$T/jobs.rerun" "$T/runs.tsv"
+printf '%s\tgo (tmux 3.2a)\tfailure\t9999\n' "$GO" >>"$T/jobs.rerun"
+check "green rule: a job whose newest attempt failed is not green" fails_with lgx "$T/jobs.rerun" "$T/runs.tsv"
 grep -v $'\tgo (tmux 3.2a)\t' "$T/jobs.tsv" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.tsv"
 check "green rule: a run green without one of its jobs is not green" fails_with lg "${C[2]}"
 sed -i 's/\tpush\t/\tpull_request\t/' "$T/runs.tsv"

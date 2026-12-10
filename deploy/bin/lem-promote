@@ -26,7 +26,7 @@
 # LEM_STAGING=on, nor the staging marker, nor staging's host name); the
 # commit is on main and later than the one production runs (main's history,
 # by git; --allow-rollback to take an earlier one, never across a
-# migration); the full tier is green on it (deploy/bin/lem-green: every suite run on main);
+# migration); the full tier is green on it (deploy/bin/lem-green);
 # ghcr.io/lem-app/lem-control:main-<commit> names a digest signed by
 # publish-main.yml on main for that commit (cosign, pinned); staging
 # (LEM_STAGING_URL, https://staging.lem.gg) serves that commit and that

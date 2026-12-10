@@ -18,49 +18,62 @@
 # The full tier green on a commit of main, as lem-staging-pull (what
 # staging runs) and lem-promote (what production runs) judge it, from
 # GitHub's public API without a token. The table below is release-check's
-# (scripts/ci-full-green.sh --want, less its suite column; the harness tests
-# fail if the two differ). For each of main's workflows below, the newest
-# run on that commit from main's own triggers (a push, the schedule, a manual
-# run; never a pull request's) that completed with success, and in that run
-# every job named here, each with success. A run still in progress is not
-# green; nor is a workflow with no run on the commit.
+# (scripts/ci-full-green.sh --want; the harness tests fail if the two
+# differ). For each of main's workflows below, the newest run on that commit
+# from main's own triggers (a push, the schedule, a manual run; never a pull
+# request's) that completed with success, and in that run every job named
+# here, its latest attempt green. A run still in progress is not green; nor
+# is a workflow with no run on the commit.
 #
-# Stricter than release-check in one way: a suite main's push run skipped
-# because its pull request had already run it green on the same tree
-# (reuse.yml, proven by scripts/ci-reuse.sh) is NOT green here: its jobs
-# were skipped, not run. Such a commit is never deployed by these scripts
-# (they fail closed); a later commit whose suites main ran is.
+# A suite main skipped (the lead's decision, docs/operations/staging.md):
+# main's run left its jobs skipped because reuse.yml found its pull request
+# had run them green on the same tree. Such a job counts here only when all
+# of these hold, and the commit is on main (lem-deploy.sh, by git):
+#   1. the workflow may be reused: its suite column is not `-` (e2e.yml,
+#      dashboard.yml and ci.yml must always have run green on main);
+#   2. the run is its first attempt (run_attempt 1): a re-run's skip
+#      counts for nothing;
+#   3. every attempt of every job the table lists for that workflow, in
+#      that run, is success or skipped: none failed, was cancelled, or
+#      ended any other way.
+# Anything else, an unknown value included, is not green. What this trusts:
+# main's own run of reuse.yml decided the skip. It does not prove again
+# that the pull request's run stands for this tree; that independent check
+# is release-check's (scripts/ci-reuse.sh), which every tagged release
+# passes.
 #
 # The pull request gate (`gate`, gate.yml) runs on pull requests only, never
 # on main's own commits: on main, these workflows are the tests, and they
 # hold every suite the gate can run.
 #
 #   lem-green want
-#       The table: <workflow file>|<every job its run must hold>.
+#       The table: <workflow file>|<its suite, or - (never reused)>|<every
+#       job its run must hold; ';' between> (a job's name may hold a '|').
 #   lem-green judge SHA RUNS.tsv JOBS.tsv
 #       The rule alone, on data already fetched (deploy/bin/lem-deploy.sh,
 #       anonymously, and the harness tests). RUNS.tsv: one run a line,
-#       path<TAB>key<TAB>status<TAB>conclusion<TAB>created_at<TAB>event<TAB>head_sha;
-#       JOBS.tsv: key<TAB>job name<TAB>conclusion, the key naming the run the
-#       job is in (its id, or its check suite's id: the same either way).
+#       path<TAB>key<TAB>status<TAB>conclusion<TAB>created_at<TAB>event<TAB>head_sha<TAB>run_attempt;
+#       JOBS.tsv: key<TAB>job name<TAB>conclusion<TAB>id, one line for each
+#       attempt of a job (the newest attempt has the highest id), the key
+#       naming the run the job is in (its id, or its check suite's id: the
+#       same either way).
 #
 # Exit 0: green. 1: not green (each reason on stderr). 2: usage or a failed
 # fetch.
 # ---------------------------------------------------------------------------
 
-# lem_green_want prints the rule: <workflow file>|<every job its run must
-# hold, green; ';' between>.
+# lem_green_want prints the rule, as scripts/ci-full-green.sh --want does.
 lem_green_want() {
   cat <<'WANT'
-runtime-e2e.yml|runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2)
-e2e.yml|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
-go.yml|go;go (tmux 3.8);go (tmux 3.2a)
-bundle.yml|bundle (part 1);bundle (part 2)
-installer.yml|installer (debian12);installer (ubuntu2204);installer (alma9);release pipeline
-macos.yml|darwin unit tests (macos-15 arm64)
-macos-installer.yml|test releases with the darwin tarball (ubuntu);install, both LaunchAgents, uninstall (macos-15 arm64);curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
-dashboard.yml|dashboard
-ci.yml|license-headers
+runtime-e2e.yml|runtime|runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2)
+e2e.yml|-|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
+go.yml|go|go;go (tmux 3.8);go (tmux 3.2a)
+bundle.yml|bundle|bundle (part 1);bundle (part 2)
+installer.yml|installer|installer (debian12);installer (ubuntu2204);installer (alma9);release pipeline
+macos.yml|macos|darwin unit tests (macos-15 arm64)
+macos-installer.yml|macos_installer|test releases with the darwin tarball (ubuntu);install, both LaunchAgents, uninstall (macos-15 arm64);curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
+dashboard.yml|-|dashboard
+ci.yml|-|license-headers
 WANT
 }
 
@@ -74,6 +87,9 @@ lem_green_pick() {
     sort -r | head -1 | cut -f2
 }
 
+# lem_green_attempt RUNS.tsv KEY prints that run's attempt (run_attempt).
+lem_green_attempt() { awk -F'\t' -v k="$2" '$2 == k {print $8; exit}' "$1"; }
+
 # lem_green_running SHA RUNS.tsv WORKFLOW: a run of WORKFLOW on SHA from
 # main's triggers has not completed yet.
 lem_green_running() {
@@ -82,12 +98,22 @@ lem_green_running() {
     ($6 == "push" || $6 == "schedule" || $6 == "workflow_dispatch") {f = 1} END {exit !f}' "$2"
 }
 
+# lem_green_latest JOB: from a run's jobs (name<TAB>conclusion<TAB>id on
+# stdin, every attempt), the conclusion of JOB's newest attempt; nothing if
+# it has none.
+lem_green_latest() {
+  awk -F'\t' -v j="$1" '$1 == j && $3 ~ /^[0-9]+$/ && (!n || $3 + 0 > best) {best = $3 + 0; c = $2; n = 1}
+    END {if (n) print c}'
+}
+
 # lem_green_judge SHA RUNS.tsv JOBS_FN: the rule. JOBS_FN KEY prints that
-# run's jobs as name<TAB>conclusion lines (and fails if it cannot).
+# run's jobs as name<TAB>conclusion<TAB>id lines, every attempt (and fails
+# if it cannot).
 lem_green_judge() {
-  local sha="$1" runs="$2" jobs_fn="$3" wf want key got j js missing=0
+  local sha="$1" runs="$2" jobs_fn="$3" wf suite want key got j c why missing=0
+  local -a js skipped
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "lem-green: $sha is not a full commit" >&2; return 2; }
-  while IFS='|' read -r wf want; do
+  while IFS='|' read -r wf suite want; do
     key="$(lem_green_pick "$sha" "$runs" "$wf")"
     if [ -z "$key" ]; then
       if lem_green_running "$sha" "$runs" "$wf"; then
@@ -100,18 +126,44 @@ lem_green_judge() {
     fi
     got="$("$jobs_fn" "$key")" || { echo "lem-green: could not read the jobs of $wf run $key" >&2; return 2; }
     IFS=';' read -ra js <<<"$want"
+    skipped=()
     for j in "${js[@]}"; do
-      if ! awk -F'\t' -v j="$j" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; then
-        echo "lem-green: $wf run $key on $sha has no green job \"$j\"" >&2
-        missing=1
-      fi
+      c="$(lem_green_latest "$j" <<<"$got")"
+      case "$c" in
+        success) ;;
+        skipped) skipped+=("$j") ;;
+        *)
+          echo "lem-green: $wf run $key on $sha has no green job \"$j\"" >&2
+          missing=1
+          ;;
+      esac
     done
+    [ "${#skipped[@]}" != 0 ] || continue
+    # Skipped by main's run (reuse.yml): counted only on the three clauses.
+    why=""
+    if [ "$suite" = - ]; then
+      why="never reused: main must run it"
+    elif [ "$(lem_green_attempt "$runs" "$key")" != 1 ]; then
+      why="run attempt $(lem_green_attempt "$runs" "$key"), not 1: a re-run's skip counts for nothing"
+    else
+      for j in "${js[@]}"; do
+        if awk -F'\t' -v j="$j" '$1 == j && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got"; then
+          why="an attempt of \"$j\" did not pass"
+          break
+        fi
+      done
+    fi
+    if [ -n "$why" ]; then
+      for j in "${skipped[@]}"; do echo "lem-green: $wf run $key on $sha has no green job \"$j\" (skipped)" >&2; done
+      echo "lem-green: $wf: $why" >&2
+      missing=1
+    fi
   done < <(lem_green_want)
   return "$missing"
 }
 
-# The jobs of one run, from a JOBS.tsv file (key<TAB>name<TAB>conclusion).
-lem_green_jobs_file() { awk -F'\t' -v k="$1" '$1 == k {print $2 "\t" $3}' "$LEM_GREEN_JOBS"; }
+# The jobs of one run, from a JOBS.tsv file (key<TAB>name<TAB>conclusion<TAB>id).
+lem_green_jobs_file() { awk -F'\t' -v k="$1" '$1 == k {print $2 "\t" $3 "\t" $4}' "$LEM_GREEN_JOBS"; }
 
 lem_green_main() {
   set -euo pipefail

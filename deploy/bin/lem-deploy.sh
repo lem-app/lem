@@ -21,8 +21,8 @@
 # ran first.
 #
 #   - which commit: main's, with the full tier green on it (lem-green:
-#     release-check's table, every suite run on main; a suite main reused
-#     from its pull request does not count), read from GitHub's public API with no
+#     release-check's table; a suite main's first attempt skipped by reuse
+#     counts, never one of e2e, dashboard or the licence headers), read from GitHub's public API with no
 #     token, each answer kept with its ETag so an unchanged one is asked
 #     with If-None-Match; on main, and later than the one running, decided
 #     from main's history fetched with git (content addressed), not the API;
@@ -235,18 +235,18 @@ lem_api_all() {
 lem_api_expire() { find "$LEM_DEPLOY_DIR/http" -type f -mtime +7 -delete 2>/dev/null || true; }
 
 # The runs of main's workflows as lem-green reads them, keyed by check
-# suite: path, check suite, status, conclusion, created, event, commit.
-LEM_JQ_RUNS='.workflow_runs[] | [.path, (.check_suite_id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha] | @tsv'
-# The jobs on a commit (its check runs, each job's latest attempt), keyed by
-# check suite.
-LEM_JQ_CHECKS='.check_runs[] | [(.check_suite.id | tostring), .name, (.conclusion // "-")] | @tsv'
+# suite: path, check suite, status, conclusion, created, event, commit, attempt.
+LEM_JQ_RUNS='.workflow_runs[] | [.path, (.check_suite_id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha, (.run_attempt // "-" | tostring)] | @tsv'
+# The jobs on a commit (its check runs, every attempt of each job), keyed by
+# check suite, with each check run's id (the newest attempt's is the highest).
+LEM_JQ_CHECKS='.check_runs[] | [(.check_suite.id | tostring), .name, (.conclusion // "-"), (.id | tostring)] | @tsv'
 
 # lem_commit_green SHA RUNS.tsv: lem-green's rule on SHA, its jobs read from
 # the commit's check runs (every page). Prints why not, on failure.
 lem_commit_green() {
   local jobs rc=0
   jobs="$(mktemp)"
-  if ! lem_api_all "repos/$LEM_REPO/commits/$1/check-runs?per_page=100&filter=latest" "$LEM_JQ_CHECKS" >"$jobs"; then
+  if ! lem_api_all "repos/$LEM_REPO/commits/$1/check-runs?per_page=100&filter=all" "$LEM_JQ_CHECKS" >"$jobs"; then
     rm -f "$jobs"
     echo "could not read the jobs on $1"
     return 2

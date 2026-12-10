@@ -74,20 +74,35 @@ run:
    its ETag and asked again with `If-None-Match`; answers not asked for a week are dropped. A run
    makes 1 to 4 requests. A refusal (403, 429) fails the run; the next one asks again.
 3. Takes the newest commit pushed to main that has the full tier green (`deploy/bin/lem-green`,
-   with `release-check.yml`'s table of workflows and jobs: `scripts/ci-full-green.sh --want`): for
-   each of main's workflows, its newest *successful* run on the commit from a push, the schedule
-   or a manual run (a later failed re-run of the same commit does not cancel it), and in that run
-   every job the table lists, each succeeded (each job's latest attempt, every page of them). A
-   workflow with no successful run, still in progress or failed, is not green. Stricter than
-   `release-check.yml` in one way: a suite main's run skipped because its pull request had run it
-   green on the same tree (`reuse.yml`) does not count here, as its jobs were skipped; such a
-   commit is not deployed, and a later one whose suites main ran is. The pull-request `gate` check
+   with `release-check.yml`'s table of workflows, suites and jobs: `scripts/ci-full-green.sh
+   --want`): for each of main's workflows, its newest *successful* run on the commit from a push,
+   the schedule or a manual run (a later failed re-run of the same commit does not cancel it), and
+   in that run every job the table lists, each succeeded (each job's newest attempt, every page of
+   them). A workflow with no successful run, still in progress or failed, is not green. The
+   pull-request `gate` check
    never runs on main's commits: on main, these workflows are the tests, and they cover every suite
    the gate can run. The commit's image must have been published (`publish-main.yml` green). A
    red or pending commit is skipped, and an older green one taken. The commit must be later than
    the one running, which is read from the running image's own revision label, and "later" is
    decided by git from main's history (a clone of its commits only), never from the API: staging
    never goes back.
+
+   **A suite main skipped by reuse** (the lead's decision, 2026-12-09: a staging that finds no
+   deployable commit is of no use). Since `reuse.yml`, main's push run skips a suite whose pull
+   request ran it green on the same tree. A job the table lists may then be `skipped` and still
+   count, only when all of these hold, and refused otherwise (an API error, an unknown conclusion,
+   a missing job, an attempt that is not 1):
+   1. the workflow's suite in the table is not `-`: `e2e.yml`, `dashboard.yml` and `ci.yml` must
+      always have run green on main;
+   2. the run is its first attempt (`run_attempt` 1): a re-run's skip counts for nothing;
+   3. every attempt of every listed job of that workflow in the run (the commit's check runs, all
+      of them) is a success or skipped: none failed, was cancelled, or ended any other way;
+   4. the commit is on main, by git, as for any commit.
+
+   What this trusts: main's own run decided the skip, with `reuse.yml`. Staging does not prove again
+   that the pull request's run stands for this tree; it has no token, and does not copy
+   `scripts/ci-reuse.sh`. That independent proof stays `release-check.yml`'s, which every tagged
+   release still passes. Promotion applies the same rule as staging.
 4. Resolves `main-<commit>` to its digest, and verifies the signature as above for that commit. A
    digest not signed by `publish-main.yml` on main for that commit changes nothing.
 5. Refuses, changing nothing and blaming nothing, if `lem-control` is already unhealthy (below)
