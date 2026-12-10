@@ -158,6 +158,8 @@ func (h *Hub) dropBrowser(b *browserSession) {
 
 // browserGone forgets a closed socket. Its connections are not extended
 // again, so their hosts end them within the lease (ADR-0002 §10, N-28).
+// Those in their handshake are forgotten; established ones are kept as
+// orphans, which only a restart takes back (ADR-0017 §2, R10).
 func (h *Hub) browserGone(b *browserSession) {
 	b.p.close(wire.SignalingReconnect, "signaling closed")
 	b.p.drain()
@@ -165,13 +167,18 @@ func (h *Hub) browserGone(b *browserSession) {
 	delete(h.browsers, b)
 	for cid, c := range h.conns {
 		if c.browser == b {
-			delete(h.conns, cid)
+			if c.established {
+				c.orphan = true
+			} else {
+				delete(h.conns, cid)
+			}
 		}
 	}
 	h.mu.Unlock()
 }
 
-// mine returns the connection cid if this socket opened it.
+// mine returns the connection cid if this socket holds it: it opened it,
+// or a restart took it back on it.
 func (h *Hub) mine(b *browserSession, cid string) *conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -205,6 +212,8 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 			h.audit(ctx, audit.Event{Type: audit.ConnectionClientErr, MachineID: c.machineID, ActorID: c.userID,
 				SessionSID: c.sid, Reason: m.Code})
 		}
+	case *wire.BrowserConnectionRestart:
+		h.restart(ctx, b, m.CID)
 	default:
 		return false
 	}

@@ -158,6 +158,25 @@ func (h *Hub) HoldsConn(cid string) bool {
 	return h.conns[cid] != nil
 }
 
+// Orphan reports whether the hub holds connection cid as an orphan: its
+// socket gone, kept for a restart (ADR-0017).
+func (h *Hub) Orphan(cid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.conns[cid]
+	return c != nil && c.orphan
+}
+
+// RestartedAgo moves connection cid's last restart back by d, as if it
+// were accepted that long before (RestartEvery, RestartInFlight).
+func (h *Hub) RestartedAgo(cid string, d time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		c.restartAt = c.restartAt.Add(-d)
+	}
+}
+
 // AsMadeUnderKey records connection cid as made under another key jkt of
 // its tab session: the moment before a re-key's teardown ends it, which no
 // request can otherwise hold still.

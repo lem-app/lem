@@ -32,14 +32,14 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
 # An engine that offers control versions 1 to 3 only, as v0.1.8 does: this
 # checkout's engine with hello.proto cut below sharing apps (ADR-0013
-# §10.1), by a build overlay (the tree is not changed). The protocol suite
-# runs a machine on it (config/machine-engine.sh) to check what the control
+# §10.1) and the ICE restart (ADR-0017), by a build overlay (the tree is
+# not changed). The protocol suite runs a machine on it (config/machine-engine.sh) to check what the control
 # plane does with an engine session below 4. The sed must change exactly
 # the one line, or the build fails.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}$' "$f")" = 1 ] \
- && sed 's/^\(var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery\), wire.VersionAppSharing}$/\1}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery\), wire.VersionAppSharing, wire.VersionRestart}$/\1}/' "$f" >/tmp/control-proto3.go \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem

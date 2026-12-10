@@ -274,6 +274,13 @@ func (m *Machine) AppSharing() *Machine {
 	return m
 }
 
+// Restart makes m an engine that speaks the ICE restart's control version
+// (5, ADR-0017), and so every version before it.
+func (m *Machine) Restart() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
+	return m
+}
+
 // App is an inventory item for an app on a loopback port.
 func App(id string, port int) wire.InventoryItem {
 	published := false

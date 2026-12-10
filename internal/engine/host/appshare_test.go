@@ -54,7 +54,7 @@ func (b *browser) get(stream uint32, path string) (int, string, string) {
 	return meta.Status, ct, body
 }
 
-// SA-03: the engine offers version 4, and a guest of an app is admitted
+// SA-03: the engine offers version 4 (and 5, ADR-0017), and a guest of an app is admitted
 // only on a session at it; at 3 the guest permit for a share the engine
 // holds admits nothing, and the owner is unaffected.
 func TestAppGuestNeedsVersionFour(t *testing.T) {
@@ -62,7 +62,7 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 2 3 4]" {
+	if fmt.Sprint(hello.Proto) != "[1 2 3 4 5]" {
 		t.Fatalf("hello.proto %v", hello.Proto)
 	}
 	h.shareApp(time.Hour)

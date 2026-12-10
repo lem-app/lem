@@ -72,8 +72,14 @@ const (
 	// grants and mints app guest permits only on a session at 4, and an
 	// engine refuses both on any other.
 	VersionAppSharing = 4
+	// VersionRestart adds the ICE restart (ADR-0017): connection.restart,
+	// which restarts an established connection's ICE with fresh servers,
+	// and connection.disconnected, the host's word that its ICE went
+	// disconnected. Versions are cumulative, so the CP offers it only where
+	// it offers sharing's (ADR-0017 §8).
+	VersionRestart = 5
 	// MaxVersion is the newest control-channel version this code defines.
-	MaxVersion = VersionAppSharing
+	MaxVersion = VersionRestart
 )
 
 // Values of the app-sharing members (VersionAppSharing).
@@ -137,6 +143,7 @@ func init() {
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", EngineConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"disconnect", Disconnect{}},
+		{"connection.restart", ConnectionRestart{}}, {"connection.disconnected", ConnectionDisconnected{}},
 	} {
 		reg(ChanControl, r.name, r.v)
 	}
@@ -150,6 +157,8 @@ func init() {
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
 		{"operation.result", BrowserOperationResult{}}, {"heartbeat", Heartbeat{}},
 		{"tab.challenge", TabChallenge{}}, {"tab.auth", TabAuth{}}, {"tab.copy", TabCopy{}},
+		{"connection.restart", BrowserConnectionRestart{}}, {"connection.restarting", ConnectionRestarting{}},
+		{"connection.disconnected", ConnectionDisconnected{}},
 	} {
 		reg(ChanSignaling, r.name, r.v)
 	}

@@ -17,18 +17,18 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 
 | Channel | Messages | Cap | Version |
 |---|---|---|---|
-| [control](#control) | 22 | 256 KiB | `v: 1` in every message |
-| [signaling](#signaling) | 13 | 96 KiB | `v: 1` in every message |
+| [control](#control) | 24 | 256 KiB | `v: 1` in every message |
+| [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 20 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 8 | 16 KiB | the carrying channel's |
-| **total** | **117** | | |
+| **total** | **122** | | |
 
 ## control
 
 Engine ↔ control plane control channel. WSS /v1/engine/control; the engine dials with full TLS validation. Defined by ADR-0002 §7.1; ADR-0004 §9. Cap: 256 KiB per message.
 
-Envelope: `type` (the message name), `v` integer 1..4, `id` `ulid`, beside the message's own members.
+Envelope: `type` (the message name), `v` integer 1..5, `id` `ulid`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap | ADR |
 |---|---|---|---|---|---|
@@ -47,12 +47,14 @@ Envelope: `type` (the message name), `v` integer 1..4, `id` `ulid`, beside the m
 | `policy.revoke` | cp→engine | a revocation event (ADR-0002 §10 table); epoch only ever raises policy_epoch_max. From v2 (sharing): grants are shares the engine deletes, keeping each ID as a tombstone for 180 s of CP time so it is never added again, and closing every connection admitted under them (stop sharing, leave, block, account disabled, reconciliation) | `epoch` `u53`; `permit_ids` array of `id16` (0..1000); `grants?` array of `share_id` (0..1000), from v2 | — | ADR-0004 §9; ADR-0002 §10; ADR-0010 §6.2 |
 | `lease.extend` | cp→engine | every 120 s while the connection's own user, session and opening signaling socket are valid | `cid` `id16` | — | ADR-0002 §10 |
 | `connection.request` | cp→engine | a browser opened a connection (signaling connection.open); the only connection entry | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers` | 16 KiB | ADR-0002 §9 |
-| `connection.offer` | engine→cp | after the §8.3 checks pass; hp is Ed25519(M_host) | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — | ADR-0002 §9 |
-| `connection.answer` | cp→engine | the browser's answer, relayed | `cid` `id16`; `sdp` `sdp` | — | ADR-0002 §9 |
-| `connection.ice` | both | trickled candidates, relayed; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — | ADR-0002 §9; ADR-0003 §5 |
+| `connection.offer` | engine→cp | after the §8.3 checks pass; hp is Ed25519(M_host). From v5, once more per restart (connection.restart), with the same fp_H | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — | ADR-0002 §9 |
+| `connection.answer` | cp→engine | the browser's answer, relayed; once per offer | `cid` `id16`; `sdp` `sdp` | — | ADR-0002 §9 |
+| `connection.ice` | both | trickled candidates, relayed; at most 100 per cid in each direction, counted again from each restart | `cid` `id16`; `candidate` `candidate` | — | ADR-0002 §9; ADR-0003 §5 |
 | `connection.error` | engine→cp | the host refused connection.request or closed during the handshake; reason is for the CP's audit and is never relayed | `cid` `id16`; `code` `"rejected"`; `reason` `audit_reason` | — | ADR-0002 §8.3 |
-| `connection.established` | engine→cp | after the post-DTLS certificate check passes | `cid` `id16` | — | ADR-0002 §9 |
+| `connection.established` | engine→cp | after the post-DTLS certificate check passes. After a restart (v5), only once the certificate is still cnf, a relay-only connection's pair is still relayed, and a stream-0 session.ping has had its session.pong: never on ICE alone | `cid` `id16` | — | ADR-0002 §9 |
 | `connection.closed` | engine→cp | the host ended an established connection (lease end, revocation, peer close) | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"` | — | ADR-0003 §5 (CP-relayed host close) |
+| `connection.restart`, from v5 | cp→engine | an ICE restart of an established connection (ADR-0017): the browser asked for it (signaling connection.restart) and the CP re-checked the connection's authorisation and re-homed it to the asking socket; ice_servers are fresh, minted for the restart and charged as a new connection's, as the host gets them on connection.request (the STUN entries alone unless the connection is relay only). The engine restarts only a connection it holds established, whose lease grants now, with no restart in flight and none in the last 5 s; it keeps the connection's certificate and ICE transport policy, sends a new connection.offer with the same fp_H and a fresh hp, and takes one connection.answer whose fp_B is cnf. A restart it refuses ends the connection | `cid` `id16`; `ice_servers` `ice_servers` | 16 KiB | ADR-0017 §2, §4 |
+| `connection.disconnected`, from v5 | engine→cp | an established connection's ICE went disconnected on the host, at most once per connection in 5 s and never during a restart: the browser's word to ask for a restart (ADR-0017 §2, trigger c). It ends nothing and grants nothing | `cid` `id16` | — | ADR-0017 §2 |
 | `disconnect` | both | before closing the socket with the same code | `code` `4000` \| `4001` \| `4002` \| `4003` \| `4009` \| `4010`; `reason` string `^[\x20-\x7e]{0,123}$` | — | ADR-0004 §9; ADR-0002 §7.1, App. B |
 
 ## signaling
@@ -71,6 +73,9 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | `connection.established` | cp→browser | the host reported the connection established | `cid` `id16` | — | ADR-0002 §9 |
 | `connection.closed` | cp→browser | the host ended the connection; a reconnect is the dashboard's decision (3 per resource per 5 min) | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"` | — | ADR-0003 §5 |
 | `connection.client_error` | browser→cp | the browser aborted: host identity check failed, or the answer's fingerprint was not fp_B | `cid` `id16`; `code` `"host_identity_check_failed"` \| `"answer_fingerprint_mismatch"` | — | ADR-0002 §9 |
+| `connection.restart` | browser→cp | the dashboard asks for an ICE restart of an established connection it opened (ADR-0017): its signaling socket reopened, the browser came online, or the host said the connection's ICE went disconnected. The CP takes the connection back on this socket only for the same user, sign-in session and tab session and key (none for the dashboard's), established, within its lease, with no restart in flight and none in the last 5 s, on an engine session at version 5, and only after every check of the lease's extension passes again; then it answers connection.restarting and sends the host connection.restart. Anything else gets the uniform connection.error, the same for an unknown cid; a connection that is no longer allowed is also revoked | `cid` `id16` | — | ADR-0017 §2, §4 |
+| `connection.restarting` | cp→browser | the CP accepted connection.restart: the fresh ICE servers for the restart (minted and charged as a new connection's; STUN only, as for a new connection, when the relay allowance is used up or unavailable and the connection is not relay only). The host's new connection.offer follows, then the same answer, ICE and established as on the first round, each at most as often | `cid` `id16`; `ice_servers` `ice_servers` | — | ADR-0017 §2 |
+| `connection.disconnected` | cp→browser | the host said an established connection's ICE went disconnected (control connection.disconnected), relayed only to the socket that holds the connection, at most once per connection in 5 s. A hint for the dashboard to ask for a restart; it ends nothing | `cid` `id16` | — | ADR-0017 §2 |
 | `operation.result` | cp→browser | the engine's operation.result, relayed to the session that requested the operation and to no other. error.message comes from the engine (format-checked on intake): the dashboard renders it as text, never as markup. sealed is relayed as the engine sent it, on an app.discover's result only | `machine_id` `str16`; `key` `str16`; `op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`; `sealed?` `sealed` | — | ADR-0004 §9 (relay: this contract); ADR-0004 §4.4 |
 | `heartbeat` | both | keepalive | `ts` `unix_ms` | — | this contract |
 | `tab.challenge` | cp→browser | the CP's first frame on a tab's signaling socket (GET /__lem/tab/signaling on a t host, ADR-0014 §5.2), before anything else is sent or taken: a nonce for this socket only, valid 60 s, accepted on this socket and nowhere else | `nonce` `tab_nonce` | — | ADR-0014 §5.2 |
@@ -265,7 +270,7 @@ instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8
 
 | Code | Meaning | The dashboard |
 |---|---|---|
-| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10); the dashboard keeps each meanwhile and reconnects it once signaling and its machine are back (ADR-0002 notes N.12) |
+| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s, ADR-0002 §10); the dashboard keeps each meanwhile and reconnects it once signaling and its machine are back (ADR-0002 notes N.12), or takes an established one back on its new socket by an ICE restart (ADR-0017, "ICE restart" below) |
 | 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; ends its connections at once; signs in again |
 | 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute; or an upgrade naming no `user` (closed at once) | Does not reconnect automatically: it is a bug. Ends its connections at once |
 | 4003 | The upgrade's `user` is not the session's user: the browser signed in as someone else in another tab (closed at once) | Does not reconnect; ends the page's sign-in, saying so |
@@ -324,8 +329,11 @@ engines upgrade apart from the CP. The dashboard and frames are served by the CP
   `engine_outdated`), and the engine refuses it on any other; **4**, sharing apps (ADR-0013 §10.1):
   `share.grant` on an app (role `app.user`) and its `repin`, `inventory.snapshot.grants[].held`,
   `attached_by` entries for apps (mode `use`), and guest permits for apps (`app.open` under `grt`);
-  see "Sharing apps" below. Versions are cumulative, so the CP offers 3 only where it offers 2, and 4
-  only where it offers 3, with sharing on (whether the deployment has `app_sharing` or not).
+  see "Sharing apps" below; **5**, the ICE restart (ADR-0017): `connection.restart` and
+  `connection.disconnected`, see "ICE restart" below. Versions are cumulative, so the CP offers 3
+  only where it offers 2, 4 only where it offers 3, and 5 only where it offers 4, with sharing on
+  (whether the deployment has `app_sharing` or not): offering 5 without sharing would admit
+  sharing's messages too.
 - An operation document carries no `v`: it is checked at the version of the session that carries
   it (`wire.ValidateOperationAt`, `DecodeOperationAt`, `EncodeOperationAt`), so a message or member
   marked "from vN" is refused in a document for a session below N. Checked without a session
@@ -337,7 +345,8 @@ engines upgrade apart from the CP. The dashboard and frames are served by the CP
   `connection.established` and `connection.closed` only for a `cid` it assigned to **that machine**,
   and only to the signaling session that opened it. A browser's `connection.answer`,
   `connection.ice` and `connection.client_error` are relayed only for that session's own `cid`s
-  (ADR-0002 §9, N-24).
+  (ADR-0002 §9, N-24). A host's `connection.disconnected` goes, like them, only to the socket that
+  holds the `cid`, and a restart moves a `cid` to another socket only under "ICE restart" below.
 - A host's `operation.result` is routed by (machine, `request_id`) to the request, then by
   (machine, key) to the session that requested it. The relayed form carries `machine_id` and `key`
   and never `reason`, which stays in the CP's audit, as does `connection.error.reason`. The CP
@@ -353,6 +362,39 @@ engines upgrade apart from the CP. The dashboard and frames are served by the CP
 - The CP checks that `hello.machine_id` is the machine that authenticated, and parses an operation
   document with the operation channel's schema before minting its permit. It relays the document's
   bytes unchanged.
+
+## ICE restart (ADR-0017)
+
+An established connection's ICE path can be replaced without a new connection: the DTLS and SCTP
+associations, the data channel and its streams stay, so nothing in flight is lost and no permit
+is spent. The host stays the only offerer.
+
+- The dashboard sends signaling `connection.restart {cid}` on the socket it has now, possibly a new
+  one. A signaling socket that closes leaves its established connections with the CP, not
+  extended and relayed nothing, until their lease lapses or a restart takes them back; every
+  revocation still finds them.
+- The CP takes a connection back only for the same user, sign-in session and tab session and key
+  (none for the dashboard's), from a socket that is the connection's own or from one whose own
+  socket closed; established and within its lease; with no restart in flight (10 s) and none in
+  the last 5 s; on an engine session at version 5. It then checks again everything a lease
+  extension checks; a connection that fails it is revoked on its host. Anything else is answered
+  with the uniform `connection.error {code: rejected}`, the same as for an unknown `cid`.
+- Accepted, the CP mints fresh ICE servers for the connection's own pool and transport, charged
+  as a new connection's (a relay-only connection with no relay to give is refused), extends the
+  lease, answers `connection.restarting {cid, ice_servers}`, and sends the host
+  `connection.restart {cid, ice_servers}` with the host's share of them, as on `connection.request`.
+- The host restarts only a connection it holds established whose lease grants now, with no restart
+  in flight and none in the last 5 s; any refusal ends the connection. It keeps its certificate and
+  its ICE transport policy (relay only stays relay only), and sends a new `connection.offer` with the
+  same fp_H and a fresh `hp`. The dashboard checks fp_H is unchanged and `hp` again; the host takes
+  one `connection.answer` whose fp_B is `cnf`, and ends the connection on any other.
+- The offer, the answer and up to 100 candidates each way are counted again from each restart.
+- Once it took the answer, the host sends stream-0 `session.ping`. When its `session.pong` comes
+  back, the host checks again that the peer's certificate is `cnf` and, for relay only, that the
+  selected pair is relayed, and only then sends `connection.established`. ICE alone never does.
+- The host sends `connection.disconnected {cid}` when an established connection's ICE goes
+  disconnected, at most once per connection in 5 s and never during a restart; the CP relays it
+  as signaling `connection.disconnected`, at most once per connection in 5 s. It ends nothing.
 
 ## Display text
 
@@ -383,6 +425,8 @@ contract channel above carries them and the control plane never sees or relays t
 | Name | Direction | When | Fields |
 |---|---|---|---|
 | `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `"session.hello"`; `cid` `id16` |
+| `session.ping` | host→frame | in an ICE restart (ADR-0017), once the host took the restart's answer: an SWSP control frame, SYN\|FIN | `type` `"session.ping"`; `n` 16 random bytes, base64url |
+| `session.pong` | frame→host | the answer to `session.ping`, in the frame's open phase only; the host takes one whose `n` is the restart's and sends `connection.established` then | `type` `"session.pong"`; `n` as received |
 
 The browser sends nothing on the data channel before it has received `session.hello` with its own
 `cid`, and closes the connection if the first frame is anything else. A peer that speaks first

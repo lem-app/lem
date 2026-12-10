@@ -161,9 +161,11 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 }
 
 // replace ends the attempt req.Replaces names, when it is the caller's own
-// that never connected (connection.ts, 14): the same user, session, tab
-// session and key (none, for the dashboard's), machine, resource and
-// share, and not established. It is forgotten, so nothing counts it any
+// that never connected (connection.ts, 14), or the caller's own connection
+// a restart was asked for (ADR-0017 §2: the fallback after a restart that
+// did not work): the same user, session, tab session and key (none, for
+// the dashboard's), machine, resource and share, and not established
+// unless a restart was asked for it. It is forgotten, so nothing counts it any
 // more, and its permit is revoked on its engine, which ends the handshake
 // at once (policy.revoke ends a pending lease: the engine's watch). A
 // machine with no routable session gets the revocation with its next
@@ -180,7 +182,7 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 	}
 	h.mu.Lock()
 	c := h.conns[req.Replaces]
-	ok := c != nil && !c.established && c.userID == p.User.ID && c.sid == p.Session.SID &&
+	ok := c != nil && (!c.established || !c.restartAt.IsZero()) && c.userID == p.User.ID && c.sid == p.Session.SID &&
 		c.tabID == tab.tabID() && c.jkt == tab.key() &&
 		c.machineID == req.MachineID && c.resource == req.Resource && c.shareID == req.ShareID
 	if ok {
@@ -200,25 +202,38 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 // Own for the user's own machine, Shared for a connection through a share;
 // nothing in the request chooses it. false: it answered.
 func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID string, pool turn.Pool, transport string) (relay.State, bool) {
+	relayState, problem, err := h.relayDecision(r.Context(), userID, pool, transport)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return relayState, false
+	}
+	if problem != "" {
+		httpx.Problem(w, problem)
+		return relayState, false
+	}
+	return relayState, true
+}
+
+// relayDecision is relayFor's decision, also taken for a restart's fresh
+// servers (ADR-0017 §8): the allowance's state, and the problem a
+// relay-only connection gets instead ("" when it may go on).
+func (h *Hub) relayDecision(ctx context.Context, userID string, pool turn.Pool, transport string) (relay.State, string, error) {
 	relayState := relay.OK
 	if h.turn.RelayAvailable() {
 		var err error
-		if relayState, err = h.relay.Decide(r.Context(), userID, pool); err != nil {
-			httpx.Internal(w, r, err)
-			return relayState, false
+		if relayState, err = h.relay.Decide(ctx, userID, pool); err != nil {
+			return relayState, "", err
 		}
 	}
 	if transport == string(protocol.TransportRelay) {
 		switch {
 		case !h.turn.RelayAvailable() || relayState == relay.Unavailable:
-			httpx.Problem(w, "unavailable") // relay-only without a relay cannot work
-			return relayState, false
+			return relayState, "unavailable", nil // relay-only without a relay cannot work
 		case relayState == relay.Exhausted:
-			httpx.Problem(w, "relay_exhausted")
-			return relayState, false
+			return relayState, "relay_exhausted", nil
 		}
 	}
-	return relayState, true
+	return relayState, "", nil
 }
 
 // iceFor mints the connection's ICE servers once its permit exists: STUN
@@ -228,27 +243,42 @@ func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID string, po
 // pool, never the one their own machines use). false: it answered.
 func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID string, pool turn.Pool, machineID, transport string,
 	relayState relay.State) ([]wire.ICEServer, string, bool) {
-	switch relayState {
-	case relay.Exhausted:
-		return h.turn.STUN(), "exhausted", true
-	case relay.Unavailable:
-		return h.turn.STUN(), "unavailable", true
-	}
-	ice, err := h.turn.ICEServers(userID, machineID, pool)
-	if errors.Is(err, turn.ErrLimited) {
-		httpx.Problem(w, "rate_limited")
-		return nil, "", false
-	}
-	if err == nil && h.turn.RelayAvailable() {
-		// The handle is recorded before the credential leaves: a
-		// credential whose usage could not be charged is never handed out.
-		err = h.relay.Minted(r.Context(), userID, pool, transport == string(protocol.TransportRelay))
-	}
+	ice, note, problem, err := h.mintICE(r.Context(), userID, pool, machineID, transport, relayState)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return nil, "", false
 	}
-	return ice, "", true
+	if problem != "" {
+		httpx.Problem(w, problem)
+		return nil, "", false
+	}
+	return ice, note, true
+}
+
+// mintICE is iceFor's work, also done for a restart's fresh servers, which
+// are charged as a new connection's (ADR-0017 §8): the servers, the note,
+// and the problem the caller gets instead ("" when none).
+func (h *Hub) mintICE(ctx context.Context, userID string, pool turn.Pool, machineID, transport string,
+	relayState relay.State) ([]wire.ICEServer, string, string, error) {
+	switch relayState {
+	case relay.Exhausted:
+		return h.turn.STUN(), "exhausted", "", nil
+	case relay.Unavailable:
+		return h.turn.STUN(), "unavailable", "", nil
+	}
+	ice, err := h.turn.ICEServers(userID, machineID, pool)
+	if errors.Is(err, turn.ErrLimited) {
+		return nil, "", "rate_limited", nil
+	}
+	if err == nil && h.turn.RelayAvailable() {
+		// The handle is recorded before the credential leaves: a
+		// credential whose usage could not be charged is never handed out.
+		err = h.relay.Minted(ctx, userID, pool, transport == string(protocol.TransportRelay))
+	}
+	if err != nil {
+		return nil, "", "", err
+	}
+	return ice, "", "", nil
 }
 
 // opActions is the permit action of each operation kind: the document's

@@ -79,6 +79,8 @@ func (w *sworld) connect(proto int) {
 		w.m.Discovery()
 	case wire.VersionAppSharing:
 		w.m.AppSharing()
+	case wire.VersionRestart:
+		w.m.Restart()
 	default:
 		w.t.Fatalf("proto %d", proto)
 	}
@@ -220,7 +222,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 			t.Fatalf("apps off %v: me %+v", off, me)
 		}
 	}
-	if !slices.Equal(live.SharingProto, []int{1, 2, 3, 4}) {
+	if !slices.Equal(live.SharingProto, []int{1, 2, 3, 4, 5}) {
 		t.Fatalf("offered %v", live.SharingProto)
 	}
 }

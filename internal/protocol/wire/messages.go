@@ -371,6 +371,37 @@ type ConnectionOpen struct {
 }
 
 // BrowserConnectionError is what the browser sees: no reason.
+// ConnectionRestart is the CP's control message that restarts an
+// established connection's ICE with fresh servers (v5, ADR-0017).
+type ConnectionRestart struct {
+	Envelope
+	CID        string      `json:"cid"`
+	ICEServers []ICEServer `json:"ice_servers"`
+}
+
+// BrowserConnectionRestart is the dashboard's signaling request for an ICE
+// restart of a connection it opened (ADR-0017).
+type BrowserConnectionRestart struct {
+	Envelope
+	CID string `json:"cid"`
+}
+
+// ConnectionRestarting is the CP's answer to an accepted restart: the
+// browser's fresh ICE servers.
+type ConnectionRestarting struct {
+	Envelope
+	CID        string      `json:"cid"`
+	ICEServers []ICEServer `json:"ice_servers"`
+}
+
+// ConnectionDisconnected is the host's word that an established
+// connection's ICE went disconnected; the same shape on both channels (v5
+// on the control channel).
+type ConnectionDisconnected struct {
+	Envelope
+	CID string `json:"cid"`
+}
+
 type BrowserConnectionError struct {
 	Envelope
 	CID  string `json:"cid"`

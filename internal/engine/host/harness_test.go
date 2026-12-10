@@ -1079,6 +1079,11 @@ func (h *harness) pump(s *cpSession) {
 			if b != nil {
 				switch m := v.(type) {
 				case *wire.ConnectionOffer:
+					// A restart's offer (ADR-0017): the candidates that
+					// follow it wait for it, as the first offer's do.
+					b.mu.Lock()
+					b.remoteSet = false
+					b.mu.Unlock()
 					go b.onOffer(m)
 				case *wire.ConnectionICE:
 					b.onRemoteICE(m)
@@ -1272,6 +1277,9 @@ type browser struct {
 	opened    chan struct{}
 	verifyErr chan error
 	answered  chan struct{}
+	// answers counts the answers sent; the first closes answered. A
+	// restart (ADR-0017) answers again.
+	answers int
 }
 
 // newBrowser makes the frame's certificate and peer connection, mints the
@@ -1399,7 +1407,13 @@ func (b *browser) answer(sdp string) {
 		asdp = b.o.mangleAnswer(asdp)
 	}
 	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp})
-	close(b.answered)
+	b.mu.Lock()
+	b.answers++
+	first := b.answers == 1
+	b.mu.Unlock()
+	if first {
+		close(b.answered)
+	}
 }
 
 func (b *browser) onRemoteICE(m *wire.ConnectionICE) {

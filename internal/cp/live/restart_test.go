@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package live_test
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/relay"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// The ICE restart (ADR-0017): a connection whose signaling socket closed
+// is kept as an orphan, and the same user's same sign-in session and tab
+// key may take it back on a new socket, after every check of the lease's
+// extension passes again.
+
+// restartSetup is sharing on and Alice's machine's engine at version 5.
+func restartSetup(t *testing.T, opts ...func(*cptest.Setup)) *sworld {
+	t.Helper()
+	return appSetup(t, wire.VersionRestart, false, opts...)
+}
+
+// noLeaseRounds keeps the lease rounds out of a test: no extension, and no
+// check of an orphan, for an hour, so that only the restart's own check
+// can catch what changed.
+func noLeaseRounds(s *cptest.Setup) {
+	tm := *s.Server.Timing
+	tm.LeaseExtend, tm.Lease, tm.ShareSweep = time.Hour, 2*time.Hour, time.Hour
+	s.Server.Timing = &tm
+}
+
+// own opens Alice's connection to trm on sig, established, and returns
+// its cid and permit jti.
+func (w *sworld) own(sig *cptest.Socket, transport string) (string, string) {
+	w.t.Helper()
+	cr, jti := w.opened(sig, w.alice.Connections(w.m.ID, trm, transport), true)
+	return cr.CID, jti
+}
+
+// orphaned closes sig and waits until the hub keeps cid as an orphan.
+func (w *sworld) orphaned(sig *cptest.Socket, cid string) {
+	w.t.Helper()
+	sig.Close()
+	eventually(w.t, "the orphan", func() bool { return w.h.Core.Hub.Orphan(cid) })
+}
+
+func askRestart(sig *cptest.Socket, cid string) {
+	sig.Send(&wire.BrowserConnectionRestart{Envelope: cptest.Env(), CID: cid})
+}
+
+// restarted expects the restart of cid accepted: connection.restarting on
+// sig, and connection.restart on the engine.
+func (w *sworld) restarted(sig *cptest.Socket, cid string) (*wire.ConnectionRestarting, *wire.ConnectionRestart) {
+	w.t.Helper()
+	rs := cptest.Expect[wire.ConnectionRestarting](w.t, sig, wait)
+	if rs.CID != cid {
+		w.t.Fatalf("connection.restarting %+v", rs)
+	}
+	rq := cptest.Expect[wire.ConnectionRestart](w.t, w.ctl, wait)
+	if rq.CID != cid {
+		w.t.Fatalf("connection.restart %+v", rq)
+	}
+	return rs, rq
+}
+
+// refusedRestart expects the uniform answer on sig, and nothing else
+// there; the engine is sent no connection.restart. It returns the permits
+// the engine was told were revoked meanwhile.
+func (w *sworld) refusedRestart(sig *cptest.Socket, cid, what string) (revoked []string) {
+	w.t.Helper()
+	v := sig.Recv(wait)
+	if e, ok := v.(*wire.BrowserConnectionError); !ok || e.CID != cid || e.Code != "rejected" {
+		w.t.Fatalf("SECURE: %s: got %T %+v, want the uniform connection.error", what, v, v)
+	}
+	sig.Quiet(200 * time.Millisecond)
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for v := w.ctl.Recv(time.Until(deadline)); v != nil; v = w.ctl.Recv(time.Until(deadline)) {
+		switch m := v.(type) {
+		case *wire.ConnectionRestart:
+			w.t.Fatalf("SECURE: %s: the engine was sent %+v", what, m)
+		case *wire.PolicyRevoke:
+			revoked = append(revoked, m.PermitIDs...)
+		}
+	}
+	return revoked
+}
+
+func turnEntries(ice []wire.ICEServer) (urls int, creds bool) {
+	for _, s := range ice {
+		for _, u := range s.URLs {
+			if strings.HasPrefix(u, "turn:") || strings.HasPrefix(u, "turns:") {
+				urls++
+			}
+		}
+		if s.Username != "" || s.Credential != "" {
+			creds = true
+		}
+	}
+	return urls, creds
+}
+
+var offerHP = protocol.EncodeBase64URL(make([]byte, 64))
+
+// A page whose socket closed takes its connection back on its new socket:
+// fresh servers for it (the host gets their STUN entries alone, as on
+// connection.request for an auto connection), one more offer, answer and
+// 100 candidates each way relayed, and the connection is extended again
+// once it is established. The orphan was not extended meanwhile.
+func TestRestartTakesTheConnectionBackOnANewSocket(t *testing.T) {
+	w := restartSetup(t, withTURN)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	w.orphaned(sig, cid)
+	w.ctl.Drain()
+
+	sig2 := w.alice.Signal()
+	askRestart(sig2, cid)
+	rs, rq := w.restarted(sig2, cid)
+	if n, creds := turnEntries(rs.ICEServers); n == 0 || !creds {
+		t.Fatalf("the browser's fresh servers: %+v", rs.ICEServers)
+	}
+	if n, creds := turnEntries(rq.ICEServers); n != 0 || creds {
+		t.Fatalf("the host of an auto connection got relay servers: %+v", rq.ICEServers)
+	}
+	if w.h.Core.Hub.Orphan(cid) {
+		t.Fatal("still an orphan after the restart")
+	}
+
+	// The round: one offer relayed to the new socket, one answer to the
+	// engine, 100 candidates each way.
+	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n", HP: offerHP})
+	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n", HP: offerHP})
+	if o := cptest.Expect[wire.ConnectionOffer](t, sig2, wait); o.CID != cid {
+		t.Fatalf("offer %+v", o)
+	}
+	sig2.Quiet(200 * time.Millisecond) // the second offer of the round: dropped
+	sig2.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n"})
+	sig2.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n"})
+	if a := cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait); a.CID != cid {
+		t.Fatalf("answer %+v", a)
+	}
+	cand := "candidate:1 1 udp 1 192.0.2.10 5000 typ host"
+	for i := 0; i < live.MaxICEPerCID+1; i++ {
+		w.ctl.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cid, Candidate: cand})
+	}
+	n := 0
+	for v := sig2.Recv(300 * time.Millisecond); v != nil; v = sig2.Recv(300 * time.Millisecond) {
+		if _, ok := v.(*wire.ConnectionICE); ok {
+			n++
+		}
+	}
+	if n != live.MaxICEPerCID {
+		t.Fatalf("relayed %d candidates in the restart's round", n)
+	}
+	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+	cptest.Expect[wire.ConnectionEstablished](t, sig2, wait)
+	eventually(t, "an extension after the restart", func() bool {
+		le, ok := w.ctl.Recv(100 * time.Millisecond).(*wire.LeaseExtend)
+		return ok && le.CID == cid
+	})
+}
+
+// The host's word that a connection's ICE went disconnected reaches the
+// socket that holds it, once in 5 s; an orphan's goes nowhere.
+func TestDisconnectedReachesTheSocketThatHoldsIt(t *testing.T) {
+	w := restartSetup(t)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid})
+	w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid})
+	if d := cptest.Expect[wire.ConnectionDisconnected](t, sig, wait); d.CID != cid {
+		t.Fatalf("connection.disconnected %+v", d)
+	}
+	sig.Quiet(300 * time.Millisecond)
+
+	other := w.alice.Signal()
+	w.orphaned(sig, cid)
+	w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid})
+	other.Quiet(300 * time.Millisecond)
+}
+
+// SECURE (R4): a restart is taken only for the same user, sign-in session
+// and tab session and key, from the connection's own socket or one whose
+// own is gone, of an established connection; every other answer is the
+// uniform one an unknown cid gets, and the connection stays where it is.
+func TestRestartOnlyForTheSameSessionAndKey(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, jti := w.own(sig, "auto")
+	kept := func(what string, revoked []string) {
+		t.Helper()
+		if !w.h.Core.Hub.HoldsConn(cid) {
+			t.Fatalf("SECURE: %s ended the connection", what)
+		}
+		if slices.Contains(revoked, jti) {
+			t.Fatalf("SECURE: %s revoked the connection", what)
+		}
+	}
+
+	askRestart(sig, token22("unknown cid"))
+	w.refusedRestart(sig, token22("unknown cid"), "an unknown cid")
+
+	// Another live socket of the same session: the connection's own page
+	// keeps it.
+	twin := w.alice.Signal()
+	askRestart(twin, cid)
+	kept("another live socket", w.refusedRestart(twin, cid, "another live socket of the same session"))
+
+	w.orphaned(sig, cid)
+	// Another user.
+	bobSig := w.bob.Signal()
+	askRestart(bobSig, cid)
+	kept("another user", w.refusedRestart(bobSig, cid, "another user"))
+	// Another sign-in session of the same user.
+	again, _ := w.login("idp", cptest.Alice.Subject)
+	againSig := again.Signal()
+	askRestart(againSig, cid)
+	kept("another session", w.refusedRestart(againSig, cid, "another session of the same user"))
+
+	// The connection's own session takes it back.
+	askRestart(twin, cid)
+	w.restarted(twin, cid)
+}
+
+// token22 is a well-formed cid no connection has.
+func token22(label string) string {
+	return protocol.EncodeBase64URL([]byte((label + "................")[:16]))
+}
+
+// SECURE (R4): a connection still in its handshake is never restarted,
+// and a tab's connection only on a socket of its tab session under its
+// key, never on the dashboard's.
+func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, trm, "auto"), false)
+	askRestart(sig, cr.CID)
+	w.refusedRestart(sig, cr.CID, "a connection in its handshake")
+
+	tw := tabWorld(t, noLeaseRounds)
+	tw.reconnect(wire.VersionRestart)
+	tw.snap()
+	c := land(t, tw.h, mint(t, tw.alice, tw.aliceID, tw.m.ID, trm3, "", ""))
+	ts := c.socket()
+	tc, _ := tw.opened(ts, c.connectReq("auto"), true)
+	dash := tw.alice.Signal()
+	askRestart(dash, tc.CID)
+	tw.refusedRestart(dash, tc.CID, "a tab's connection on the dashboard's socket")
+	tw.orphaned(ts, tc.CID)
+	askRestart(dash, tc.CID)
+	tw.refusedRestart(dash, tc.CID, "a tab's orphan on the dashboard's socket")
+	ts2 := c.socket()
+	askRestart(ts2, tc.CID)
+	tw.restarted(ts2, tc.CID)
+}
+
+// SECURE (R5): before it takes a connection back the control plane checks
+// again what the lease's extension checks, against the engine session the
+// restart goes to. Here no lease round runs, so only the restart's own
+// check can see it: the session expired, or the guest's share ended. The
+// answer is the uniform one, and the connection is revoked on its host.
+func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
+	t.Run("the user was disabled", func(t *testing.T) {
+		// Written to the store alone: no listener tells the hub, so only
+		// the restart's check sees it.
+		w := restartSetup(t, noLeaseRounds)
+		sig := w.alice.Signal()
+		cid, jti := w.own(sig, "auto")
+		w.orphaned(sig, cid)
+		sig2 := w.alice.Signal()
+		w.exec("UPDATE users SET status = 'disabled' WHERE id = ?", w.aliceID)
+		askRestart(sig2, cid)
+		permits := w.refusedRestart(sig2, cid, "a restart by a disabled user")
+		if !slices.Contains(permits, jti) {
+			t.Fatalf("SECURE: the disabled user's connection was not revoked: %v", permits)
+		}
+		if w.h.Core.Hub.HoldsConn(cid) {
+			t.Fatal("SECURE: the disabled user's connection is still held")
+		}
+	})
+	// The session's end reaches the hub by its own listener too; whichever
+	// comes first, the connection ends and is not restarted.
+	t.Run("the session expired", func(t *testing.T) {
+		w := restartSetup(t, noLeaseRounds)
+		sig := w.alice.Signal()
+		cid, jti := w.own(sig, "auto")
+		w.orphaned(sig, cid)
+		sig2 := w.alice.Signal()
+		w.h.Clock.Advance(w.h.Core.Config.SessionIdle + time.Second)
+		askRestart(sig2, cid)
+		// The answer is the uniform refusal, or the socket's close if the
+		// session's end reached it first; either way the engine is sent no
+		// connection.restart, and the connection is revoked.
+		var permits []string
+		switch v := sig2.Recv(wait).(type) {
+		case *wire.BrowserConnectionError:
+			if v.CID != cid || v.Code != "rejected" {
+				t.Fatalf("SECURE: %+v", v)
+			}
+		case nil:
+			if code := sig2.CloseCode(time.Second); code != wire.SignalingSessionEnded {
+				t.Fatalf("SECURE: no answer, and the socket closed with %d", code)
+			}
+		default:
+			t.Fatalf("SECURE: a restart under an expired session: %T %+v", v, v)
+		}
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for v := w.ctl.Recv(time.Until(deadline)); v != nil; v = w.ctl.Recv(time.Until(deadline)) {
+			switch m := v.(type) {
+			case *wire.ConnectionRestart:
+				t.Fatalf("SECURE: the engine was sent %+v", m)
+			case *wire.PolicyRevoke:
+				permits = append(permits, m.PermitIDs...)
+			}
+		}
+		if !slices.Contains(permits, jti) {
+			t.Fatalf("SECURE: the expired session's connection was not revoked: %v", permits)
+		}
+		if w.h.Core.Hub.HoldsConn(cid) {
+			t.Fatal("SECURE: the expired session's connection is still held")
+		}
+	})
+	t.Run("the share ended", func(t *testing.T) {
+		w := restartSetup(t, noLeaseRounds)
+		s := w.shareFor(trm, "terminal.viewer", time.Hour)
+		sig := w.bob.Signal()
+		cr := w.guest(sig, s)
+		jti, _ := claims(t, cr.Permit)["jti"].(string)
+		w.orphaned(sig, cr.CID)
+		sig2 := w.bob.Signal()
+		w.h.Clock.Advance(2 * time.Hour)
+		askRestart(sig2, cr.CID)
+		permits := w.refusedRestart(sig2, cr.CID, "a restart past the share's end")
+		if !slices.Contains(permits, jti) {
+			t.Fatalf("SECURE: the ended share's connection was not revoked: %v", permits)
+		}
+	})
+}
+
+// SECURE (R10): an orphan is found by every revocation: signing out ends
+// it on its host at once, and no restart takes it back.
+func TestOrphanEndsWithTheSession(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, jti := w.own(sig, "auto")
+	w.orphaned(sig, cid)
+	if r := w.alice.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", r.Status, r.Body)
+	}
+	_, permits := revocations(w.ctl, 500*time.Millisecond)
+	if !slices.Contains(permits, jti) {
+		t.Fatalf("SECURE: sign-out did not revoke the orphan: %v", permits)
+	}
+	if w.h.Core.Hub.HoldsConn(cid) {
+		t.Fatal("SECURE: the orphan is still held after sign-out")
+	}
+}
+
+// R10: an orphan is never extended, and is forgotten when its lease
+// lapses.
+func TestOrphanLapses(t *testing.T) {
+	w := restartSetup(t)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	w.orphaned(sig, cid)
+	w.ctl.Drain()
+	deadline := time.Now().Add(cptest.FastTiming.Lease + 500*time.Millisecond)
+	for time.Now().Before(deadline) {
+		if le, ok := w.ctl.Recv(50 * time.Millisecond).(*wire.LeaseExtend); ok && le.CID == cid {
+			t.Fatal("SECURE: an orphan was extended")
+		}
+	}
+	if w.h.Core.Hub.HoldsConn(cid) {
+		t.Fatal("an orphan outlived its lease")
+	}
+	sig2 := w.alice.Signal()
+	askRestart(sig2, cid)
+	w.refusedRestart(sig2, cid, "a lapsed connection")
+}
+
+// R9: one restart in flight, and none within 5 s of the last.
+func TestRestartIsPaced(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	askRestart(sig, cid)
+	w.restarted(sig, cid)
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a second restart in flight")
+	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+	cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
+	w.h.Core.Hub.RestartedAgo(cid, -live.RestartEvery) // the last one just now
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a restart within 5 s of the last")
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery+time.Second)
+	askRestart(sig, cid)
+	w.restarted(sig, cid)
+}
+
+// An engine below version 5, or a deployment with sharing off (version 1
+// only), gets no restart: the uniform answer, and the connection is kept
+// for the page's reconnect, which may name it in replaces.
+func TestRestartNeedsVersionFive(t *testing.T) {
+	w := appSetup(t, wire.VersionAppSharing, false, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, jti := w.own(sig, "auto")
+	w.orphaned(sig, cid)
+	sig2 := w.alice.Signal()
+	askRestart(sig2, cid)
+	w.refusedRestart(sig2, cid, "an engine at version 4")
+	if !w.h.Core.Hub.HoldsConn(cid) {
+		t.Fatal("the refused restart ended the connection")
+	}
+	// The fallback's request names it: ended at once on the engine.
+	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
+	if r.Status != http.StatusCreated {
+		t.Fatalf("the fallback: %d %s", r.Status, r.Body)
+	}
+	w.revokedFirst(jti)
+	if w.h.Core.Hub.HoldsConn(cid) {
+		t.Fatal("the connection given up is still held")
+	}
+
+	v1 := setup(t)
+	vsig := v1.b.Signal()
+	cr, _ := connect(t, v1, vsig)
+	v1.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cr.CID})
+	cptest.Expect[wire.ConnectionEstablished](t, vsig, wait)
+	askRestart(vsig, cr.CID)
+	if e := cptest.Expect[wire.BrowserConnectionError](t, vsig, wait); e.CID != cr.CID || e.Code != "rejected" {
+		t.Fatalf("sharing off: %+v", e)
+	}
+}
+
+// SECURE (R7): a restart's servers are minted and charged as a new
+// connection's: over the relay allowance an auto connection gets STUN
+// alone, and a relay-only one is refused, uniformly.
+func TestRestartServersFollowTheRelayAllowance(t *testing.T) {
+	w := restartSetup(t, withAllowance)
+	sig := w.alice.Signal()
+	auto, _ := w.own(sig, "auto")
+	cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, trm2, "relay"), true)
+	relayOnly := cr.CID
+	m := &alive{t: t, h: w.h}
+	m.tick(relay.Interval, relay.Use{Handle: handleFor(&world{b: w.alice}), Bytes: allowance})
+
+	askRestart(sig, auto)
+	rs, rq := w.restarted(sig, auto)
+	if n, creds := turnEntries(rs.ICEServers); n != 0 || creds {
+		t.Fatalf("SECURE: over the allowance a restart got relay servers: %+v", rs.ICEServers)
+	}
+	if n, creds := turnEntries(rq.ICEServers); n != 0 || creds {
+		t.Fatalf("SECURE: over the allowance the host got relay servers: %+v", rq.ICEServers)
+	}
+	askRestart(sig, relayOnly)
+	w.refusedRestart(sig, relayOnly, "a relay-only restart over the allowance")
+}
+
+// R7: a relay-only connection's host gets the relay on a restart too.
+func TestRestartRelayOnlyHostGetsTheRelay(t *testing.T) {
+	w := restartSetup(t, withTURN)
+	sig := w.alice.Signal()
+	cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, trm, "relay"), true)
+	askRestart(sig, cr.CID)
+	_, rq := w.restarted(sig, cr.CID)
+	if n, creds := turnEntries(rq.ICEServers); n == 0 || !creds {
+		t.Fatalf("the relay-only host got %+v", rq.ICEServers)
+	}
+}
+
+// A guest's orphan holds no place under the guest limits, as before
+// orphans were kept; taking one back holds a place again, so it is
+// refused when the guest's other connections fill the limit.
+func TestRestartKeepsTheGuestLimits(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
+	s := w.share(trm, "terminal.viewer")
+	sig := w.bob.Signal()
+	first := w.guest(sig, s)
+	w.guest(sig, s)
+	w.orphaned(sig, first.CID)
+	sig2 := w.bob.Signal()
+	w.guest(sig2, s)
+	w.guest(sig2, s)
+	askRestart(sig2, first.CID)
+	w.refusedRestart(sig2, first.CID, "a guest's orphan taken back past the per-person limit")
+}

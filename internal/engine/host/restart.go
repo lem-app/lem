@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+package host
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/pion/webrtc/v4"
+
+	swsp "github.com/lem-app/lem/internal/engine/protocol"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// The ICE restart (ADR-0017): the host restarts an established
+// connection's ICE with fresh servers when the control plane says so; the
+// DTLS and SCTP associations, the data channel and the session stay.
+const (
+	// restartEvery is the least time between two restarts of a connection,
+	// restartInFlight how long one counts as in flight without its round
+	// trip (R9).
+	restartEvery    = 5 * time.Second
+	restartInFlight = 10 * time.Second
+	// disconnectedEvery: at most one connection.disconnected per
+	// connection in this long (R9).
+	disconnectedEvery = 5 * time.Second
+)
+
+var errRestartRefused = errors.New("not an established connection free to restart")
+
+// onRestart is control connection.restart (v5). A restart the host
+// refuses ends the connection: the browser then reconnects, and nothing is
+// left half restarted.
+func (a *Engine) onRestart(m *wire.ConnectionRestart) {
+	hc := a.conn(m.CID)
+	if hc == nil {
+		a.logf("connection.restart for %s: no such connection", m.CID)
+		a.sendConnError(m.CID, protocol.ReasonLease)
+		return
+	}
+	if err := hc.restart(m.ICEServers); err != nil {
+		a.logf("connection %s: restart refused: %v", m.CID, err)
+		select {
+		case <-hc.lease.Done():
+			// The lease no longer grants: watch ends the connection, with
+			// the reason (revoked or lease).
+		default:
+			hc.close(closeFailed)
+		}
+	}
+}
+
+// restart is the host's half of a restart (R3, R6, R8, R9): only an
+// established connection with a session, no restart in flight and none in
+// the last restartEvery, whose lease grants now; the lease is not
+// extended. The fresh servers replace the old ones; the certificate and
+// the ICE transport policy stay (relay only stays relay only, and the
+// candidate filter still applies). The offer carries the same fp_H, and a
+// fresh HP over it.
+func (hc *hostConn) restart(servers []wire.ICEServer) error {
+	now := time.Now()
+	hc.mu.Lock()
+	ok := hc.established && hc.sess != nil && !hc.closed && hc.pc != nil &&
+		!(hc.restarting && now.Sub(hc.restartAt) < restartInFlight) &&
+		now.Sub(hc.restartAt) >= restartEvery
+	pc := hc.pc
+	hc.mu.Unlock()
+	if !ok {
+		return errRestartRefused
+	}
+	if err := hc.lease.BeginRestart(); err != nil {
+		return err
+	}
+	conf := pc.GetConfiguration()
+	conf.ICEServers = nil
+	for _, s := range servers {
+		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: s.URLs, Username: s.Username, Credential: s.Credential})
+	}
+	if hc.relay {
+		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	}
+	if err := pc.SetConfiguration(conf); err != nil {
+		return err
+	}
+	hc.mu.Lock()
+	hc.restarting, hc.restartAt, hc.pingN = true, now, ""
+	// A round of its own: one offer, one answer, 100 candidates each way;
+	// remote candidates wait for the answer, local ones for the offer.
+	hc.offerSent, hc.localICE, hc.remoteSet, hc.pendingICE = false, nil, false, nil
+	hc.iceIn, hc.iceOut = 0, 0
+	hc.mu.Unlock()
+	return hc.offer(pc, hc.lease.HostProof().HostFingerprint, true)
+}
+
+// ping sends the restart's session.ping on stream 0, once its answer was
+// taken: only its session.pong says the association carries data again.
+func (hc *hostConn) ping() {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		hc.close(closeFailed)
+		return
+	}
+	n := protocol.EncodeBase64URL(b[:])
+	hc.mu.Lock()
+	hc.pingN = n
+	s := hc.sess
+	hc.mu.Unlock()
+	msg, _ := json.Marshal(struct {
+		Type string `json:"type"`
+		N    string `json:"n"`
+	}{"session.ping", n})
+	if s == nil || s.SendControl(msg) != nil {
+		hc.close(closeFailed)
+	}
+}
+
+// pongMark is in every stream-0 SYN payload pongOf takes: a cheap filter
+// before the strict decode (members in any order).
+var pongMark = []byte(`"session.pong"`)
+
+// pongOf reports whether data is a stream-0 session.pong, and its n: an
+// SWSP control frame (SYN) whose payload is exactly {"type":
+// "session.pong","n":<string>}. Anything else goes to the session as
+// before.
+func pongOf(data []byte) (string, bool) {
+	f, err := swsp.ParseFrame(data)
+	if err != nil || f.StreamID != 0 || !f.IsSYN() || !bytes.Contains(f.Payload, pongMark) {
+		return "", false
+	}
+	var m struct {
+		Type string `json:"type"`
+		N    string `json:"n"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(f.Payload))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&m) != nil || m.Type != "session.pong" || m.N == "" {
+		return "", false
+	}
+	return m.N, true
+}
+
+// onPong takes the restart's session.pong (R11): only one that echoes the
+// ping of the restart in flight; any other is dropped. Then the checks of
+// establishment run again, off pion's callback.
+func (hc *hostConn) onPong(n string) {
+	hc.mu.Lock()
+	ok := hc.restarting && hc.pingN != "" && n == hc.pingN
+	if ok {
+		hc.pingN = ""
+	}
+	hc.mu.Unlock()
+	if ok {
+		go hc.restarted()
+	}
+}
+
+// restarted ends a restart whose round trip came back (R3, R8): the peer's
+// certificate is still cnf, a relay-only connection's pair is still
+// relayed, and the lease still grants. Only then does the control plane
+// hear connection.established.
+func (hc *hostConn) restarted() {
+	der := hc.pc.SCTP().Transport().GetRemoteCertificate()
+	if err := hc.lease.CheckRestartCertificate(der); err != nil {
+		hc.a.logf("connection %s: after a restart: %v", hc.cid, err)
+		hc.close(closeLease)
+		return
+	}
+	if (hc.relay || hc.a.cfg.hooks.requireRelayPair) && !selectedPairIsRelay(hc.pc) {
+		hc.a.logf("connection %s: trn=relay but the restarted pair is not relayed", hc.cid)
+		hc.close(closeFailed)
+		return
+	}
+	if _, ok := hc.lease.Grant(); !ok {
+		hc.close(closeLease)
+		return
+	}
+	hc.mu.Lock()
+	done := hc.restarting && !hc.closed
+	hc.restarting = false
+	hc.mu.Unlock()
+	if done {
+		hc.a.send(&wire.ConnectionEstablished{Envelope: env(), CID: hc.cid})
+	}
+}
+
+// onDisconnected sends connection.disconnected (v5) when an established
+// connection's ICE went disconnected: the browser's word to ask for a
+// restart. At most once in disconnectedEvery, never during a restart, and
+// only on a session that negotiated the restart's version.
+func (hc *hostConn) onDisconnected() {
+	now := time.Now()
+	hc.mu.Lock()
+	ok := hc.established && !hc.closed &&
+		!(hc.restarting && now.Sub(hc.restartAt) < restartInFlight) &&
+		now.Sub(hc.disconnectedAt) >= disconnectedEvery
+	if ok {
+		hc.disconnectedAt = now
+	}
+	hc.mu.Unlock()
+	if ok && hc.a.controlVersion() >= wire.VersionRestart {
+		hc.a.send(&wire.ConnectionDisconnected{Envelope: env(), CID: hc.cid})
+	}
+}
+
+// controlVersion is the version the control session negotiated, 0 with
+// none.
+func (a *Engine) controlVersion() int {
+	a.mu.Lock()
+	c := a.ctrl
+	a.mu.Unlock()
+	if c == nil {
+		return 0
+	}
+	return c.version()
+}
