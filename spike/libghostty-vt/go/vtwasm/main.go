@@ -139,6 +139,8 @@ func (v *VT) newTerm(cols, rows int) term {
 	v.call("ghostty_wasm_free_opaque", slot)
 	v.mem.WriteUint32Le(v.tmp, 10000) // size_t is 4 bytes on wasm32
 	v.ok("ghostty_terminal_set", h, 29 /* SCROLLBACK_MAX_LINES */, uint64(v.tmp))
+	v.mem.WriteUint32Le(v.tmp, 0xFFFFFFFF) // SIZE_MAX: no byte limit (the default is 10,000 bytes)
+	v.ok("ghostty_terminal_set", h, 28 /* SCROLLBACK_MAX_BYTES */, uint64(v.tmp))
 	return term{v, h}
 }
 
@@ -252,7 +254,7 @@ func main() {
 				one = v
 			}
 			t := v.newTerm(120, 40)
-			for t.scrollbackRows() < 10000 {
+			for k := 0; k < 100 && t.scrollbackRows() < 10000; k++ {
 				t.write(rec)
 			}
 			mems = append(mems, v.mem.Size())

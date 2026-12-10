@@ -54,7 +54,10 @@ func must(err error) {
 func atoi(s string) int { n, err := strconv.Atoi(s); must(err); return n }
 
 func newTerm(cols, rows int) *gt.Terminal {
-	t, err := gt.NewTerminal(gt.WithSize(uint16(cols), uint16(rows)), gt.WithMaxScrollbackLines(10000))
+	t, err := gt.NewTerminal(gt.WithSize(uint16(cols), uint16(rows)), gt.WithMaxScrollbackLines(10000),
+		// The library default is 10,000 BYTES (one page): lift it so the
+		// line limit is the one that applies.
+		gt.WithMaxScrollbackBytes(^uint(0)))
 	must(err)
 	return t
 }
@@ -310,7 +313,7 @@ func main() {
 		for i := 0; i < count; i++ {
 			t := newTerm(120, 40)
 			// Fill until 10,000 scrollback lines.
-			for {
+			for k := 0; k < 100; k++ { // bounded: stops at 10,000 rows
 				t.VTWrite(rec)
 				if sb, _ := t.ScrollbackRows(); sb >= 10000 {
 					break

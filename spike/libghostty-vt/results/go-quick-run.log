@@ -1,0 +1,72 @@
+== go version
+go version go1.27.4 linux/arm64
+0.17.1
+== (a) cgo builds
+cgo linux/arm64: OK 18385216 B; ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=0hTT9XMPUuOA
+== ldd of the linux/arm64 binaries
+	not a dynamic executable
+	not a dynamic executable
+total 2592
+-rw-r--r-- 1 root root 652784 Dec 10 03:54 a.raw
+-rw-r--r-- 1 root root 652615 Dec 10 03:54 a.rec
+-rw-r--r-- 1 root root  20106 Dec 10 03:54 a.tim
+-rw-r--r-- 1 root root 654794 Dec 10 03:54 b.rec
+-rw-r--r-- 1 root root 652752 Dec 10 03:54 c.rec
+-rw-r--r-- 1 root root   2179 Dec 10 03:54 v.cut
+-rw-r--r-- 1 root root   2574 Dec 10 03:54 v.raw
+-rw-r--r-- 1 root root     39 Dec 10 03:54 v.tim
+== wasm module
+wasm /out/lib/wasm-small/bin/ghostty-vt.wasm: 910872 B, compile 488.63738ms, imports=0, exports=214
+  instantiate 583.565µs, initial memory 640 KiB
+wasm /out/lib/wasm-fast/bin/ghostty-vt.wasm: 5294986 B, compile 801.8291ms, imports=0, exports=214
+  instantiate 562.165µs, initial memory 640 KiB
+== snapshots (cgo)
+snap /out/res/a: rec=652615 B, scrollback_rows=5046, vt_snapshot=797056 B in 6.172413ms, reformat_identical=true, binary_snapshot=2286026 B in 6.325134ms
+cmp /out/res/a.orig.json vs /out/res/a.ghostty.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+cmp /out/res/a.orig.json vs /out/res/a.binary.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+snap wasm: scrollback_rows=5046, vt=797056 B in 57.548373ms
+wasm snapshot of a identical to cgo's
+snap /out/res/b: rec=654794 B, scrollback_rows=0, vt_snapshot=804787 B in 45.63591ms, reformat_identical=true, binary_snapshot=2286026 B in 7.646545ms
+cmp /out/res/b.orig.json vs /out/res/b.ghostty.json: active-cells-compared=1695 active-rows-compared=40 active-rows-got=40 active-rows-ref=40 primary-cells-compared=290419 primary-rows-compared=5086 primary-rows-got=5086 primary-rows-ref=5086
+cmp /out/res/b.orig.json vs /out/res/b.binary.json: active-cells-compared=1695 active-rows-compared=40 active-rows-got=40 active-rows-ref=40 primary-cells-compared=290419 primary-rows-compared=5086 primary-rows-got=5086 primary-rows-ref=5086
+snap wasm: scrollback_rows=0, vt=7839 B in 473.124µs
+snap /out/res/c: rec=652752 B, scrollback_rows=5046, vt_snapshot=797041 B in 6.080332ms, reformat_identical=true, binary_snapshot=2286298 B in 7.881588ms
+cmp /out/res/c.orig.json vs /out/res/c.ghostty.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+cmp /out/res/c.orig.json vs /out/res/c.binary.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+snap wasm: scrollback_rows=5046, vt=797041 B in 56.106ms
+wasm snapshot of c identical to cgo's
+== escape sequences outside text in the snapshots (head and tail)
+-- a head:
+^[]4;0;rgb:1d/1f/21^[\^[]4;1;rgb:cc/66/66^[\^[]4;2;rgb:b5/bd/68^[\^[]4;3;rgb:f0/c6/74^[\^[]4;4;rgb:81/a2/be^[\^[]4;5;rgb:b2/94/bb^[\^[]4;6;rgb:8a/be/b7^[\^[]4;7;rgb:c5/c8/c6^[\^[]4;8;rgb:66/66/66^[\^[]4;9;rgb:d5/4e/53^[\^[]4;10;rgb:b9/ca/4a^[\^[]4;11;rgb:e7/c5/47^[\^[]4;12;rgb:7a/a6/da^[\^[]4;13;rgb:c3/97/d8^[\^[]4;14;rgb:70/c0/b1^[\^[]4;15;rgb:ea/ea/ea^[\^[]4;16;rgb:00/00/00^[\^[]4;17;rgb:00/00/5
+-- a tail:
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx^M
+wide: M-dM-=M- M-eM-%M-=M-dM-8M-^VM-gM-^UM-^L emoji: M-pM-^_M-^NM-^IM-pM-^_M-^ZM-^@ zwj: M-pM-^_M-^QM-(M-bM-^@M-^MM-pM-^_M-^QM-)M-bM-^@M-^MM-pM-^_M-^QM-' vs16: M-bM-^]M-$M-oM-8M-^O flag: M-pM-^_M-^GM-)M-pM-^_M-^GM-* combining: eM-LM-^A ^[[0m^[[48;5;1m red bg ^[[0m^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ htop^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ vim /etc/services^M
+after vim^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ ^M
+^[[40;15H^[[0m
+-- b head:
+^[]4;0;rgb:1d/1f/21^[\^[]4;1;rgb:cc/66/66^[\^[]4;2;rgb:b5/bd/68^[\^[]4;3;rgb:f0/c6/74^[\^[]4;4;rgb:81/a2/be^[\^[]4;5;rgb:b2/94/bb^[\^[]4;6;rgb:8a/be/b7^[\^[]4;7;rgb:c5/c8/c6^[\^[]4;8;rgb:66/66/66^[\^[]4;9;rgb:d5/4e/53^[\^[]4;10;rgb:b9/ca/4a^[\^[]4;11;rgb:e7/c5/47^[\^[]4;12;rgb:7a/a6/da^[\^[]4;13;rgb:c3/97/d8^[\^[]4;14;rgb:70/c0/b1^[\^[]4;15;rgb:ea/ea/ea^[\^[]4;16;rgb:00/00/00^[\^[]4;17;rgb:00/00/5
+-- b tail:
+Login Host Protocol (TACACS)^M
+^[[0m^[[38;5;130m 31 ^[[0mtacacs^[[10C49/udp^M
+^[[0m^[[38;5;130m 32 ^[[0mdomain^[[10C53/tcp^[[26C# Domain Name Server^M
+^[[0m^[[38;5;130m 33 ^[[0mdomain^[[10C53/udp^M
+^[[0m^[[38;5;130m 34 ^[[0mbootps^[[10C67/udp^M
+^[[0m^[[38;5;130m 35 ^[[0mbootpc^[[10C68/udp^M
+^[[0m^[[38;5;130m 36 ^[[0mtftp^[[12C69/udp^M
+^[[0m^[[38;5;130m 37 ^[[0mgopher^[[10C70/tcp^[[26C# Internet Gopher^M
+^[[0m^[[38;5;130m 38 ^[[0mfinger^[[10C79/tcp^M
+^[[0m^[[38;5;130m 39 ^[[0mhttp^[[12C80/tcp^[[10Cwww^[[13C# WorldWideWeb HTTP^M
+^[[>4;2m^[[1;5H^[[0m
+-- c head:
+^[]4;0;rgb:1d/1f/21^[\^[]4;1;rgb:12/34/56^[\^[]4;2;rgb:b5/bd/68^[\^[]4;3;rgb:f0/c6/74^[\^[]4;4;rgb:81/a2/be^[\^[]4;5;rgb:b2/94/bb^[\^[]4;6;rgb:8a/be/b7^[\^[]4;7;rgb:c5/c8/c6^[\^[]4;8;rgb:66/66/66^[\^[]4;9;rgb:d5/4e/53^[\^[]4;10;rgb:b9/ca/4a^[\^[]4;11;rgb:e7/c5/47^[\^[]4;12;rgb:7a/a6/da^[\^[]4;13;rgb:c3/97/d8^[\^[]4;14;rgb:70/c0/b1^[\^[]4;15;rgb:ea/ea/ea^[\^[]4;16;rgb:00/00/00^[\^[]4;17;rgb:00/00/5
+-- c tail:
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx^M
+wide: M-dM-=M- M-eM-%M-=M-dM-8M-^VM-gM-^UM-^L emoji: M-pM-^_M-^NM-^IM-pM-^_M-^ZM-^@ zwj: M-pM-^_M-^QM-(M-bM-^@M-^MM-pM-^_M-^QM-)M-bM-^@M-^MM-pM-^_M-^QM-' vs16: M-bM-^]M-$M-oM-8M-^O flag: M-pM-^_M-^GM-)M-pM-^_M-^GM-* combining: eM-LM-^A ^[[0m^[[48;5;1m red bg ^[[0m^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ htop^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ vim /etc/services^M
+after vim^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ ^M
+^[[5;30r^[[12;34H^[[0m^[(0

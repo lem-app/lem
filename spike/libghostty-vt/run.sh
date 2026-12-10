@@ -82,7 +82,9 @@ go)
       go build -trimpath -buildvcs=false -ldflags "$ld" -o "$4" ./vtcgo
   }
   echo "== (a) cgo builds"
-  for spec in "aarch64-linux-musl linux arm64" "x86_64-linux-musl linux amd64" "aarch64-macos darwin arm64"; do
+  specs=("aarch64-linux-musl linux arm64" "x86_64-linux-musl linux amd64" "aarch64-macos darwin arm64")
+  [ -n "${QUICK:-}" ] && specs=("aarch64-linux-musl linux arm64")
+  for spec in "${specs[@]}"; do
     set -- $spec
     if cgo_build "$1" "$2" "$3" "/out/bin/vtcgo-$2-$3" 2>"$R/cgo-$2-$3.err"; then
       echo "cgo $2/$3: OK $(stat -c %s /out/bin/vtcgo-$2-$3) B; $(file -b /out/bin/vtcgo-$2-$3 | cut -c1-100)"
@@ -90,6 +92,9 @@ go)
       echo "cgo $2/$3: FAILED"; tail -15 "$R/cgo-$2-$3.err"
     fi
   done
+  if [ -n "${QUICK:-}" ]; then
+    for p in vtwasm vtnone; do CGO_ENABLED=0 go build -trimpath -o "/out/bin/$p-linux-arm64" "./$p"; done
+  else
   # Reproducibility: clean every cache, build again, compare.
   go clean -cache; rm -rf "$HOME/.cache/zig"
   for spec in "aarch64-linux-musl linux arm64" "x86_64-linux-musl linux amd64" "aarch64-macos darwin arm64"; do
@@ -109,7 +114,7 @@ go)
   echo "== (c) wasm2go: the wasm module translated to Go source"
   s=$(date +%s)
   # wasm2go has no SIMD: build the module without simd128 (-Dcpu=generic).
-  ( cd "$SRC" && ZIG_GLOBAL_CACHE_DIR="$(mktemp -d)" zig build --system "$DEPS" -Dtarget=wasm32-freestanding \
+  [ -f /out/lib/wasm-generic/bin/ghostty-vt.wasm ] || ( cd "$SRC" && ZIG_GLOBAL_CACHE_DIR="$(mktemp -d)" zig build --system "$DEPS" -Dtarget=wasm32-freestanding \
       -Dcpu=generic -Doptimize=ReleaseSmall --prefix /out/lib/wasm-generic ) || echo "wasm generic FAILED"
   echo "wasm generic (no simd128) built in $(( $(date +%s) - s ))s: $(stat -c %s /out/lib/wasm-generic/bin/ghostty-vt.wasm) B"
   s=$(date +%s)
@@ -122,6 +127,7 @@ go)
       else echo "vtw2g $os_arch: FAILED"; tail -5 /tmp/w2g.err; fi
     done
   else echo "wasm2go FAILED"; fi
+  fi
   echo "== ldd of the linux/arm64 binaries"; { ldd /out/bin/vtcgo-linux-arm64 2>&1; ldd /out/bin/vtwasm-linux-arm64 2>&1; } | head -4 || true
   } 2>&1 | tee "$R/build-report.txt"
 
@@ -147,6 +153,7 @@ go)
     echo "-- $c head:"; head -c 400 "$R/$c.snap.vt" | cat -v | head -c 400; echo
     echo "-- $c tail:"; tail -c 500 "$R/$c.snap.vt" | cat -v; echo
   done
+  if [ -z "${QUICK:-}" ]; then
   # ---- cost ------------------------------------------------------------------
   echo "== throughput"
   for i in $(seq 40); do cat "$R/rec/a.rec"; done >/tmp/typical.bin
@@ -165,6 +172,7 @@ go)
   [ -x /out/bin/vtw2g-linux-arm64 ] && /out/bin/vtw2g-linux-arm64 mem "$R/rec/a.rec" 20
   $WS bench /out/lib/wasm-generic/bin/ghostty-vt.wasm /tmp/typical.bin 128 || true
   $WS mem "$W" "$R/rec/a.rec" 1; $WS mem "$W" "$R/rec/a.rec" 20; $WS mem "$W" "$R/rec/a.rec" 20 shared
+  fi
   } 2>&1 | tee "$R/run-report.txt"
   tar -C /out -cf - res >&3
   ;;

@@ -57,11 +57,11 @@ if i >= 0:
     raw = raw[:i + 1]
 tim = sys.argv[3]
 if tim:
-    # Cut at the first pause of 1 s or more (vim sleeping on screen).
+    # Cut at the first pause of 0.5 s or more (vim sleeping on screen).
     off = 0
     for line in open(tim):
         d, n = line.split()[:2]
-        if float(d) >= 1.0:
+        if float(d) >= 0.5:
             break
         off += int(n)
     raw = raw[:off]

@@ -1,0 +1,30 @@
+built aarch64-linux-musl in 294s
+built x86_64-linux-musl in 297s
+built aarch64-macos in 281s
+built wasm in 511s
+== library files
+-rw-r--r-- 1 root root 5294986 Dec 10 03:16 /out/lib/wasm-fast/bin/ghostty-vt.wasm
+-rw-r--r-- 1 root root 7402908 Dec 10 03:16 /out/lib/wasm-fast/lib/libghostty-vt.a
+-rwxr-xr-x 1 root root 2156008 Dec 10 03:07 /out/lib/aarch64-macos/lib/libghostty-vt.1.0.2.dylib
+-rw-r--r-- 1 root root 12520888 Dec 10 03:07 /out/lib/aarch64-macos/lib/libghostty-vt.a
+-rw-r--r-- 1 root root 910872 Dec 10 03:11 /out/lib/wasm-small/bin/ghostty-vt.wasm
+-rw-r--r-- 1 root root 1481034 Dec 10 03:11 /out/lib/wasm-small/lib/libghostty-vt.a
+-rw-r--r-- 1 root root 22225588 Dec 10 02:58 /out/lib/aarch64-linux-musl/lib/libghostty-vt.a
+-rwxr-xr-x 1 root root 11382720 Dec 10 02:58 /out/lib/aarch64-linux-musl/lib/libghostty-vt.so.1.0.2
+-rw-r--r-- 1 root root 22446882 Dec 10 03:03 /out/lib/x86_64-linux-musl/lib/libghostty-vt.a
+-rwxr-xr-x 1 root root 12421944 Dec 10 03:03 /out/lib/x86_64-linux-musl/lib/libghostty-vt.so.1.0.2
+== reproducibility (second build at another path)
+b3e6fed745af517ff4555bf322425e92dd20f135804815851db815b757ecba97  /out/lib/aarch64-linux-musl/lib/libghostty-vt.a
+e8392f94fe8c5f75ab01c710fca3b5d08dbc9250023960a17e96560baa304f43  /tmp/repro/lib/libghostty-vt.a
+43616b43ef98c3da326cb718aaaeebaefc7632969f8401c0ec54eab453e761b0  /out/lib/wasm-small/bin/ghostty-vt.wasm
+43616b43ef98c3da326cb718aaaeebaefc7632969f8401c0ec54eab453e761b0  /tmp/repro-wasm/bin/ghostty-vt.wasm
+== published wasm (SHA256SUMS)
+96b619798ad941835cb29326182a46fd68a0aa948ee13c1b16e9bae9d1c84031  ghostty-vt-1.0.2.wasm
+db63f0ed3525b5b562bdc80158bdca2bbdc1e978f8db5baf28d0db56b3fbdc2a  ghostty-vt-1.0.2-small.wasm
+== ours
+5a359287d9a9af21262828425d1ff465763bd51bd24f62e1fccdff1abea4b12e  /out/lib/wasm-fast/bin/ghostty-vt.wasm
+43616b43ef98c3da326cb718aaaeebaefc7632969f8401c0ec54eab453e761b0  /out/lib/wasm-small/bin/ghostty-vt.wasm
+== static archive deps (undefined libc symbols, sample)
+ _ZN3hwy15GetChosenTargetEv _ZN3hwy16SupportedTargetsEv _ZN7simdutf16base64_to_binaryEPKcmPcNS_14base64_optionsENS_27last_chunk_handling_optionsE _ZN7simdutf25validate_utf8_with_errorsEPKcm _ZN7simdutf27convert_valid_utf8_to_utf32EPKcmPDi _ZN7simdutf33convert_utf8_to_utf32_with_errorsEPKcmPDi _ZN7simdutf33maximal_binary_length_from_base64EPKcm __errno_location __extenddftf2 __extendxftf2 __udivti3 bcmp calloc close exp expf free getenv log logf lseek madvise malloc malloc_usable_size memcpy memmove memset mmap mremap munmap openat posix_memalign preadv readlink readv realloc realpath shm_open shm_unlink sizeof__wuffs_zlib__decoder strlen sysconf unlinkat write wuffs_base__pixel_swizzler__prepare wuffs_base__pixel_swizzler__swizzle_interleaved_from_slice wuffs_base__suspension__short_write wuffs_private_impl__pixel_format__bits_per_channel wuffs_zlib__decoder__initialize wuffs_zlib__decoder__transform_io 
+== C++ runtime symbols in the archive?
+1

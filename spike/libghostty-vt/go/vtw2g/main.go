@@ -70,6 +70,8 @@ func (v *vt) term(cols, rows int) int32 {
 	v.m.Xghostty_wasm_free_opaque(slot)
 	binary.LittleEndian.PutUint32(v.mem()[v.tmp:], 10000)
 	ok("terminal_set", v.m.Xghostty_terminal_set(h, 29, v.tmp))
+	binary.LittleEndian.PutUint32(v.mem()[v.tmp:], 0xFFFFFFFF)
+	ok("terminal_set", v.m.Xghostty_terminal_set(h, 28, v.tmp))
 	return h
 }
 
@@ -147,7 +149,7 @@ func main() {
 		for i := 0; i < count; i++ {
 			v := newVT()
 			h := v.term(120, 40)
-			for v.sbRows(h) < 10000 {
+			for k := 0; k < 100 && v.sbRows(h) < 10000; k++ {
 				v.write(h, rec)
 			}
 			tot += len(v.mem())

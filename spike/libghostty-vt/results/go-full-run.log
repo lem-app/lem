@@ -1,0 +1,130 @@
+== go version
+go version go1.27.4 linux/arm64
+0.17.1
+== (a) cgo builds
+cgo linux/arm64: OK 18385216 B; ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=0hTT9XMPUuOA
+cgo linux/amd64: OK 19840464 B; ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=Ox9u4tR3zyUUjqgGY
+cgo darwin/arm64: FAILED
+# lem.spike/libghosttyvt/vtcgo
+/usr/local/go/pkg/tool/linux_arm64/link: running zig failed: exit status 1
+/opt/zig/zig cc -target aarch64-macos -arch arm64 -Wl,-S -Wl,-x -o $WORK/b001/exe/a.out /tmp/go-link-1202191435/go.o /tmp/go-link-1202191435/000000.o /tmp/go-link-1202191435/000001.o /tmp/go-link-1202191435/000002.o /tmp/go-link-1202191435/000003.o /tmp/go-link-1202191435/000004.o /tmp/go-link-1202191435/000005.o /tmp/go-link-1202191435/000006.o /tmp/go-link-1202191435/000007.o /tmp/go-link-1202191435/000008.o /tmp/go-link-1202191435/000009.o /tmp/go-link-1202191435/000010.o /tmp/go-link-1202191435/000011.o /tmp/go-link-1202191435/000012.o /tmp/go-link-1202191435/000013.o /tmp/go-link-1202191435/000014.o /tmp/go-link-1202191435/000015.o /tmp/go-link-1202191435/000016.o /tmp/go-link-1202191435/000017.o /tmp/go-link-1202191435/000018.o /tmp/go-link-1202191435/000019.o /tmp/go-link-1202191435/000020.o /tmp/go-link-1202191435/000021.o /tmp/go-link-1202191435/000022.o /tmp/go-link-1202191435/000023.o /tmp/go-link-1202191435/000024.o /tmp/go-link-1202191435/000025.o /tmp/go-link-1202191435/000026.o /tmp/go-link-1202191435/000027.o /tmp/go-link-1202191435/000028.o /tmp/go-link-1202191435/000029.o /tmp/go-link-1202191435/000030.o /tmp/go-link-1202191435/000031.o /tmp/go-link-1202191435/000032.o /tmp/go-link-1202191435/000033.o /tmp/go-link-1202191435/000034.o /tmp/go-link-1202191435/000035.o /tmp/go-link-1202191435/000036.o /tmp/go-link-1202191435/000037.o /tmp/go-link-1202191435/000038.o /tmp/go-link-1202191435/000039.o /tmp/go-link-1202191435/000040.o /tmp/go-link-1202191435/000041.o /tmp/go-link-1202191435/000042.o /tmp/go-link-1202191435/000043.o /tmp/go-link-1202191435/000044.o /tmp/go-link-1202191435/000045.o /tmp/go-link-1202191435/000046.o /tmp/go-link-1202191435/000047.o /tmp/go-link-1202191435/000048.o /tmp/go-link-1202191435/000049.o /tmp/go-link-1202191435/000050.o /tmp/go-link-1202191435/000051.o /tmp/go-link-1202191435/000052.o /tmp/go-link-1202191435/000053.o /tmp/go-link-1202191435/000054.o -O2 -g /out/lib/aarch64-macos/lib/libghostty-vt.a -lresolv -O2 -g -framework CoreFoundation -framework Security
+error: unable to find dynamic system library "resolv" using strategy paths_first. searched paths: none
+error: unable to find system framework "CoreFoundation". searched paths: none
+error: unable to find system framework "Security". searched paths: none
+
+cgo repro linux/arm64: 423d7a765672a94e vs 423d7a765672a94e
+cgo repro linux/amd64: d1672a60849c43fc vs d1672a60849c43fc
+== (b) pure-Go builds (CGO_ENABLED=0)
+vtwasm linux/arm64: 5701792 B; repro identical; ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go 
+vtwasm linux/amd64: 6070432 B; repro identical; ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go Build
+vtwasm darwin/arm64: 5813362 B; repro identical; Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+vtnone linux/arm64: 4194464 B; repro identical; ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go 
+vtnone linux/amd64: 4460704 B; repro identical; ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go Build
+vtnone darwin/arm64: 4251890 B; repro identical; Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== (c) wasm2go: the wasm module translated to Go source
+wasm generic (no simd128) built in 0s: 906092 B
+wasm2go translate: 11s, 4849315 B of Go
+vtw2g linux/arm64: 5963936 B, compiled in 11s
+vtw2g linux/amd64: 6250656 B, compiled in 12s
+vtw2g darwin/arm64: 5995618 B, compiled in 8s
+== ldd of the linux/arm64 binaries
+	not a dynamic executable
+	not a dynamic executable
+total 2592
+-rw-r--r-- 1 root root 652784 Dec 10 03:49 a.raw
+-rw-r--r-- 1 root root 652615 Dec 10 03:49 a.rec
+-rw-r--r-- 1 root root  19229 Dec 10 03:49 a.tim
+-rw-r--r-- 1 root root 654917 Dec 10 03:49 b.rec
+-rw-r--r-- 1 root root 652752 Dec 10 03:49 c.rec
+-rw-r--r-- 1 root root   2302 Dec 10 03:49 v.cut
+-rw-r--r-- 1 root root   2574 Dec 10 03:49 v.raw
+-rw-r--r-- 1 root root     39 Dec 10 03:49 v.tim
+== wasm module
+wasm /out/lib/wasm-small/bin/ghostty-vt.wasm: 910872 B, compile 454.398642ms, imports=0, exports=214
+  instantiate 676.286µs, initial memory 640 KiB
+wasm /out/lib/wasm-fast/bin/ghostty-vt.wasm: 5294986 B, compile 862.576209ms, imports=0, exports=214
+  instantiate 588.365µs, initial memory 640 KiB
+== snapshots (cgo)
+snap /out/res/a: rec=652615 B, scrollback_rows=5046, vt_snapshot=797056 B in 6.055251ms, reformat_identical=true, binary_snapshot=2286026 B in 6.452015ms
+cmp /out/res/a.orig.json vs /out/res/a.ghostty.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+cmp /out/res/a.orig.json vs /out/res/a.binary.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+snap wasm: scrollback_rows=5046, vt=797056 B in 50.476031ms
+snap wasm2go: scrollback_rows=5046, vt=797056 B
+wasm2go snapshot of a identical to wazero's
+wasm snapshot of a identical to cgo's
+snap /out/res/b: rec=654917 B, scrollback_rows=5046, vt_snapshot=797048 B in 5.938771ms, reformat_identical=true, binary_snapshot=2286026 B in 3.636831ms
+cmp /out/res/b.orig.json vs /out/res/b.ghostty.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+cmp /out/res/b.orig.json vs /out/res/b.binary.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+snap wasm: scrollback_rows=5046, vt=797048 B in 29.402332ms
+snap wasm2go: scrollback_rows=5046, vt=797048 B
+wasm2go snapshot of b identical to wazero's
+snap /out/res/c: rec=652752 B, scrollback_rows=5046, vt_snapshot=797041 B in 6.211013ms, reformat_identical=true, binary_snapshot=2286298 B in 4.351717ms
+cmp /out/res/c.orig.json vs /out/res/c.ghostty.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+cmp /out/res/c.orig.json vs /out/res/c.binary.json: active-cells-compared=290419 active-rows-compared=5086 active-rows-got=5086 active-rows-ref=5086
+snap wasm: scrollback_rows=5046, vt=797041 B in 62.955097ms
+snap wasm2go: scrollback_rows=5046, vt=797041 B
+wasm2go snapshot of c identical to wazero's
+wasm snapshot of c identical to cgo's
+== escape sequences outside text in the snapshots (head and tail)
+-- a head:
+^[]4;0;rgb:1d/1f/21^[\^[]4;1;rgb:cc/66/66^[\^[]4;2;rgb:b5/bd/68^[\^[]4;3;rgb:f0/c6/74^[\^[]4;4;rgb:81/a2/be^[\^[]4;5;rgb:b2/94/bb^[\^[]4;6;rgb:8a/be/b7^[\^[]4;7;rgb:c5/c8/c6^[\^[]4;8;rgb:66/66/66^[\^[]4;9;rgb:d5/4e/53^[\^[]4;10;rgb:b9/ca/4a^[\^[]4;11;rgb:e7/c5/47^[\^[]4;12;rgb:7a/a6/da^[\^[]4;13;rgb:c3/97/d8^[\^[]4;14;rgb:70/c0/b1^[\^[]4;15;rgb:ea/ea/ea^[\^[]4;16;rgb:00/00/00^[\^[]4;17;rgb:00/00/5
+-- a tail:
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx^M
+wide: M-dM-=M- M-eM-%M-=M-dM-8M-^VM-gM-^UM-^L emoji: M-pM-^_M-^NM-^IM-pM-^_M-^ZM-^@ zwj: M-pM-^_M-^QM-(M-bM-^@M-^MM-pM-^_M-^QM-)M-bM-^@M-^MM-pM-^_M-^QM-' vs16: M-bM-^]M-$M-oM-8M-^O flag: M-pM-^_M-^GM-)M-pM-^_M-^GM-* combining: eM-LM-^A ^[[0m^[[48;5;1m red bg ^[[0m^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ htop^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ vim /etc/services^M
+after vim^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ ^M
+^[[40;15H^[[0m
+-- b head:
+^[]4;0;rgb:1d/1f/21^[\^[]4;1;rgb:cc/66/66^[\^[]4;2;rgb:b5/bd/68^[\^[]4;3;rgb:f0/c6/74^[\^[]4;4;rgb:81/a2/be^[\^[]4;5;rgb:b2/94/bb^[\^[]4;6;rgb:8a/be/b7^[\^[]4;7;rgb:c5/c8/c6^[\^[]4;8;rgb:66/66/66^[\^[]4;9;rgb:d5/4e/53^[\^[]4;10;rgb:b9/ca/4a^[\^[]4;11;rgb:e7/c5/47^[\^[]4;12;rgb:7a/a6/da^[\^[]4;13;rgb:c3/97/d8^[\^[]4;14;rgb:70/c0/b1^[\^[]4;15;rgb:ea/ea/ea^[\^[]4;16;rgb:00/00/00^[\^[]4;17;rgb:00/00/5
+-- b tail:
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx^M
+wide: M-dM-=M- M-eM-%M-=M-dM-8M-^VM-gM-^UM-^L emoji: M-pM-^_M-^NM-^IM-pM-^_M-^ZM-^@ zwj: M-pM-^_M-^QM-(M-bM-^@M-^MM-pM-^_M-^QM-)M-bM-^@M-^MM-pM-^_M-^QM-' vs16: M-bM-^]M-$M-oM-8M-^O flag: M-pM-^_M-^GM-)M-pM-^_M-^GM-* combining: eM-LM-^A ^[[0m^[[48;5;1m red bg ^[[0m^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ htop^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ vim /etc/services^M
+after vim^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ ^M
+^[[40;15H^[[0m
+-- c head:
+^[]4;0;rgb:1d/1f/21^[\^[]4;1;rgb:12/34/56^[\^[]4;2;rgb:b5/bd/68^[\^[]4;3;rgb:f0/c6/74^[\^[]4;4;rgb:81/a2/be^[\^[]4;5;rgb:b2/94/bb^[\^[]4;6;rgb:8a/be/b7^[\^[]4;7;rgb:c5/c8/c6^[\^[]4;8;rgb:66/66/66^[\^[]4;9;rgb:d5/4e/53^[\^[]4;10;rgb:b9/ca/4a^[\^[]4;11;rgb:e7/c5/47^[\^[]4;12;rgb:7a/a6/da^[\^[]4;13;rgb:c3/97/d8^[\^[]4;14;rgb:70/c0/b1^[\^[]4;15;rgb:ea/ea/ea^[\^[]4;16;rgb:00/00/00^[\^[]4;17;rgb:00/00/5
+-- c tail:
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx^M
+wide: M-dM-=M- M-eM-%M-=M-dM-8M-^VM-gM-^UM-^L emoji: M-pM-^_M-^NM-^IM-pM-^_M-^ZM-^@ zwj: M-pM-^_M-^QM-(M-bM-^@M-^MM-pM-^_M-^QM-)M-bM-^@M-^MM-pM-^_M-^QM-' vs16: M-bM-^]M-$M-oM-8M-^O flag: M-pM-^_M-^GM-)M-pM-^_M-^GM-* combining: eM-LM-^A ^[[0m^[[48;5;1m red bg ^[[0m^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ htop^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ vim /etc/services^M
+after vim^M
+^[[0m^[[1m^[[38;5;2muser@box^[[0m:^[[0m^[[1m^[[38;5;4m~/w^[[0m$ ^M
+^[[5;30r^[[12;34H^[[0m^[(0
+== throughput
+xargs: cat: terminated by signal 13
+-rw-r--r-- 1 root root 67108864 Dec 10 03:49 /tmp/cat.bin
+-rw-r--r-- 1 root root 40812387 Dec 10 03:49 /tmp/sgr.bin
+-rw-r--r-- 1 root root 26104600 Dec 10 03:49 /tmp/typical.bin
+-rw-r--r-- 1 root root 67108864 Dec 10 03:49 /tmp/yes.bin
+bench cgo /tmp/typical.bin: 273 MiB, parse 110.7 MB/s, baseline copy 11384 MB/s
+bench wasm2go /tmp/typical.bin: 149 MiB, parse 36.4 MB/s
+bench wasm /out/lib/wasm-small/bin/ghostty-vt.wasm /tmp/typical.bin: 149 MiB, parse 32.3 MB/s
+bench wasm /out/lib/wasm-fast/bin/ghostty-vt.wasm /tmp/typical.bin: 149 MiB, parse 33.1 MB/s
+bench cgo /tmp/yes.bin: 256 MiB, parse 30.4 MB/s, baseline copy 13033 MB/s
+bench wasm2go /tmp/yes.bin: 128 MiB, parse 15.1 MB/s
+bench wasm /out/lib/wasm-small/bin/ghostty-vt.wasm /tmp/yes.bin: 128 MiB, parse 6.7 MB/s
+bench wasm /out/lib/wasm-fast/bin/ghostty-vt.wasm /tmp/yes.bin: 128 MiB, parse 7.2 MB/s
+bench cgo /tmp/cat.bin: 256 MiB, parse 161.7 MB/s, baseline copy 13679 MB/s
+bench wasm2go /tmp/cat.bin: 128 MiB, parse 63.4 MB/s
+bench wasm /out/lib/wasm-small/bin/ghostty-vt.wasm /tmp/cat.bin: 128 MiB, parse 48.2 MB/s
+bench wasm /out/lib/wasm-fast/bin/ghostty-vt.wasm /tmp/cat.bin: 128 MiB, parse 53.9 MB/s
+bench cgo /tmp/sgr.bin: 272 MiB, parse 113.5 MB/s, baseline copy 12471 MB/s
+bench wasm2go /tmp/sgr.bin: 155 MiB, parse 40.6 MB/s
+bench wasm /out/lib/wasm-small/bin/ghostty-vt.wasm /tmp/sgr.bin: 155 MiB, parse 34.5 MB/s
+bench wasm /out/lib/wasm-fast/bin/ghostty-vt.wasm /tmp/sgr.bin: 155 MiB, parse 35.5 MB/s
+== memory, 10,000 lines of scrollback at 120x40
+mem cgo /out/res/rec/a.rec: 1 terminals, scrollback_rows=10000, lib resident=11640 KiB/terminal (pages=30), process RSS delta=14088 KiB/terminal, compression_supported=true
+mem cgo after Compress: resident=1949 KiB (result 2)
+mem cgo /out/res/rec/a.rec: 20 terminals, scrollback_rows=10000, lib resident=11640 KiB/terminal (pages=30), process RSS delta=11497 KiB/terminal, compression_supported=true
+mem cgo after Compress: resident=1949 KiB (result 2)
+mem wasm2go module per terminal: 20 terminals, linear memory 13632 KiB/terminal, RSS delta 3172 KiB/terminal
+bench wasm /out/lib/wasm-generic/bin/ghostty-vt.wasm /tmp/typical.bin: 149 MiB, parse 30.7 MB/s
+mem wasm instance per terminal: 1 terminals, linear memory 13632 KiB/terminal, RSS delta 36136 KiB/terminal
+mem wasm instance per terminal: 20 terminals, linear memory 13632 KiB/terminal, RSS delta 28227 KiB/terminal
+mem wasm shared instance: 20 terminals, linear memory 225536 KiB total (11276 KiB/terminal), RSS delta 32567 KiB/terminal
