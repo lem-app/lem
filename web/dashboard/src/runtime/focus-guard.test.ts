@@ -23,6 +23,7 @@ import {
   AWAY_POLL_MS,
   FocusGuard,
   GIVE_MS,
+  HUSH_MS,
   HIDE_MS,
   LAND_MS,
   LEAVE_MS,
@@ -52,6 +53,8 @@ interface World {
   rearms: string[];
   /** D's own gives the guard asked for (hooks.give). */
   gives: string[];
+  /** The keys taken back as a shown frame stopped being shown (hooks.moved). */
+  moves: [string, boolean][];
   /** How many times the user was seen going to a field of D's (hooks.userField). */
   fields: () => number;
   frames: GuardFrame[];
@@ -91,6 +94,7 @@ function setup(lateLanding = false): World {
   const strikes: Strike[] = [];
   const rearms: string[] = [];
   const gives: string[] = [];
+  const moves: [string, boolean][] = [];
   let fields = 0;
   const guard = new FocusGuard(
     document,
@@ -100,6 +104,7 @@ function setup(lateLanding = false): World {
       give: (id) => gives.push(id),
       rearm: (id) => rearms.push(id),
       userField: () => fields++,
+      moved: (id, auto) => moves.push([id, auto]),
     },
     () => Date.now(),
     lateLanding,
@@ -124,6 +129,7 @@ function setup(lateLanding = false): World {
     strikes,
     rearms,
     gives,
+    moves,
     fields: () => fields,
     frames,
     stop,
@@ -1045,5 +1051,86 @@ describe('the keys back after a modal dialog of D’s (keysBack, #272)', () => {
     keysBack(() => gone, give);
     vi.advanceTimersByTime(0);
     expect(give).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the keys after a change of no act of the user’s (ADR-0015 §6.3 rule 3)', () => {
+  /** Tab to a D button, then Enter and Space on it: what got through. */
+  function pressAfter(w: World): { enter: KeyboardEvent; space: KeyboardEvent; seen: string[] } {
+    const seen: string[] = [];
+    const down = (e: KeyboardEvent) => seen.push(`down ${e.code}`);
+    const up = (e: KeyboardEvent) => seen.push(`up ${e.code}`);
+    w.button.addEventListener('keydown', down);
+    w.button.addEventListener('keyup', up);
+    w.button.focus();
+    const enter = key('keydown', { key: 'Enter', code: 'Enter' });
+    key('keyup', { key: 'Enter', code: 'Enter' });
+    key('keydown', { key: ' ', code: 'Space' });
+    const space = key('keyup', { key: ' ', code: 'Space' });
+    w.button.removeEventListener('keydown', down);
+    w.button.removeEventListener('keyup', up);
+    return { enter, space, seen };
+  }
+
+  it('[secure] the pane with the keys hidden by another device’s document: the keys to the Workspace, said, and for HUSH_MS Enter and Space press nothing', () => {
+    const w = setup();
+    give(w.term);
+    w.guard.setFrames(
+      w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)),
+      { auto: true },
+    );
+    expect(document.activeElement).toBe(w.home);
+    expect(w.moves).toEqual([['term', true]]);
+    expect(w.strikes).toEqual([]);
+    const p = pressAfter(w);
+    expect(p.enter.defaultPrevented, '[secure] an Enter typed for the terminal pressed a D button').toBe(
+      true,
+    );
+    expect(p.space.defaultPrevented, '[secure] a Space typed for the terminal pressed a D button').toBe(true);
+    expect(p.seen).toEqual([]);
+    // Typing in a field is the user's own: never held back.
+    w.field.focus();
+    expect(key('keydown', { key: 'Enter', code: 'Enter' }).defaultPrevented).toBe(false);
+    // Tab still moves.
+    w.button.focus();
+    expect(key('keydown', { key: 'Tab', code: 'Tab' }).defaultPrevented).toBe(false);
+    vi.advanceTimersByTime(HUSH_MS);
+    expect(pressAfter(w).enter.defaultPrevented, 'past HUSH_MS').toBe(false);
+  });
+
+  it('[secure] the frame with the keys removed by such a change (its pane closed elsewhere): the keys to the Workspace, hushed', () => {
+    const w = setup();
+    give(w.term);
+    w.term.remove();
+    w.guard.setFrames(
+      w.frames.filter((f) => f.id !== 'term'),
+      { auto: true },
+    );
+    expect(document.activeElement).toBe(w.home);
+    expect(w.moves).toEqual([['term', true]]);
+    expect(pressAfter(w).enter.defaultPrevented, '[secure] an Enter pressed a D button').toBe(true);
+  });
+
+  it('the user’s own change (a tab picked, another page): the keys to the Workspace, nothing held back', () => {
+    const w = setup();
+    give(w.term);
+    w.guard.setFrames(w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)));
+    expect(document.activeElement).toBe(w.home);
+    expect(w.moves).toEqual([['term', false]]);
+    const p = pressAfter(w);
+    expect(p.enter.defaultPrevented).toBe(false);
+    expect(p.seen).toEqual(['down Enter', 'up Enter', 'down Space', 'up Space']);
+  });
+
+  it('such a change hiding a frame without the keys holds nothing back', () => {
+    const w = setup();
+    w.field.focus();
+    vi.advanceTimersByTime(POLL_MS);
+    w.guard.setFrames(
+      w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)),
+      { auto: true },
+    );
+    expect(w.moves).toEqual([]);
+    expect(pressAfter(w).enter.defaultPrevented).toBe(false);
   });
 });

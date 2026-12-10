@@ -14,7 +14,8 @@
 // Public License for more details.
 
 /**
- * The workspace: the resources open in this tab, each in its own frame, as
+ * Workspaces (ADR-0015 §3.1; today's one Workspace until step 3's tiling):
+ * the resources open in this tab, each in its own frame, as
  * tabs in one pane or two (side by side or one above the other). While it
  * has frames, the tab holds the shared Web Lock lem-frames (ADR-0003 §9.4),
  * which sign-out waits on.
@@ -38,7 +39,14 @@
  * workspaces model of ADR-0015 §4 (toLayout, adoptLayout; layout/). The
  * view above is its current workspace on this device (kept in this
  * browser, persist.ts), and every change made in the view is folded into
- * the model (layout/today.ts). A guest's tab stays this page's, as before.
+ * the model (layout/today.ts). A guest's tab is a pane like any other, its
+ * share named in it (§8: shared panes are synced): adopted on another
+ * device, it waits for Shared with me (reconcileShares) as an own tab waits
+ * for the inventory, connects only through an active share of that very
+ * resource, and is never closed by a read (§8.2: "Access ended"). Version 1
+ * cannot say "through a share", so there a guest's tab stays this page's.
+ * The current workspace can be switched (switchTo); another device's
+ * document waits while the page holds (hold: a press, a drag).
  *
  * A tab adopted from the document is closed by reconcile (its resource or
  * machine gone) only on an inventory read made after it was adopted: one
@@ -66,11 +74,19 @@ import type {
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
+import { isAppShare, ownerName, ownersMachine, resourceName } from '@/lib/sharing';
 import { stamp } from '@/lib/stamp';
 import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
-import { MINTED_MACHINE, type Layout as Model, type PaneDoc } from './layout/model';
+import {
+  MINTED_MACHINE,
+  leaf,
+  split,
+  type Layout as Model,
+  type PaneDoc,
+  type TreeNode,
+} from './layout/model';
 import { currentOf, fold, project } from './layout/today';
 import {
   elsewhereKey,
@@ -125,6 +141,53 @@ export interface GuestInfo {
   ownerEmail?: string;
 }
 
+/** A share's resource as its frame is made: an app's port and family from
+ * the share (without them nothing opens), a terminal as running. */
+export function shareItem(share: ShareItem, label: string): InventoryItem {
+  return share.role === 'app.user' && share.upstream !== undefined
+    ? {
+        ref: { kind: 'app', id: share.resource },
+        label,
+        created_at: share.created_at,
+        updated_at: share.created_at,
+        upstream: { kind: 'loopback', port: share.upstream.port, family: share.upstream.family },
+        published: true,
+        reachability: 'reachable',
+      }
+    : {
+        ref: { kind: 'terminal', id: share.resource },
+        label,
+        created_at: share.created_at,
+        updated_at: share.created_at,
+        state: 'running',
+        attached: 0,
+      };
+}
+
+/** Whose a share is, and the role it gives, as its pane says it. */
+export function guestInfo(share: ShareItem, ownerName: string): GuestInfo {
+  return {
+    shareId: share.id,
+    role: share.role,
+    ownerName,
+    ownerId: share.owner_id,
+    ...(share.owner_provider !== undefined ? { ownerProvider: share.owner_provider } : {}),
+    ...(share.owner_email !== undefined ? { ownerEmail: share.owner_email } : {}),
+  };
+}
+
+/** A share's pane adopted from the document, before Shared with me says
+ * whose it is: the least it can be (an app's one role; a terminal "View
+ * only", never more than it may turn out to be), no owner named. */
+function guestUnknown(shareId: string, kind: ResourceRef['kind']): GuestInfo {
+  return {
+    shareId,
+    role: kind === 'app' ? 'app.user' : 'terminal.viewer',
+    ownerName: PLACEHOLDER.alias,
+    ownerId: '',
+  };
+}
+
 /** A tab with its frame and connection. */
 export interface FramedTab extends TabBase {
   idle: null;
@@ -140,8 +203,23 @@ export interface FramedTab extends TabBase {
  *   ready      confirmed: it connects when shown
  *   offline    its machine is not online: it waits for the machine
  *   unknown    its machine's list could not be read
+ *   ended      a share's pane (version 2) whose share Shared with me no
+ *              longer lists as active for this very resource: it never
+ *              connects, and stays until the user removes it (§8.2)
  */
-export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown';
+export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown' | 'ended';
+
+/** A share's pane whose access ended: its share over before it connected
+ * (ended), or its connection ended by the share's end (a guest's view
+ * ended, a revoke). It counts as not shown for the keys (ADR-0015 §6.3
+ * rule 3): the pane is a card, not the resource. */
+export function accessEnded(t: Tab): boolean {
+  if (t.guest === undefined) return false;
+  if (t.idle === 'ended') return true;
+  if (t.conn === null) return false;
+  const s = t.conn.snapshot;
+  return s.viewEnd !== undefined || s.revoked === true;
+}
 
 /** A tab from the stored workspace, not connected yet. */
 export interface IdleTab extends TabBase {
@@ -219,7 +297,7 @@ export interface InventoryState {
   read: Readonly<Record<string, number>>;
 }
 
-export class Workspace {
+export class Workspaces {
   private view: WorkspaceView = {
     tabs: [],
     panes: [null, null],
@@ -282,6 +360,19 @@ export class Workspace {
   private currentAt = 0;
   /** Adopting a stored document: the view follows the model, not the reverse. */
   private adopting = false;
+  /** Counts the changes made by no act of the user's on this device (another
+   * device's document, an inventory read, Shared with me, a share's end, a
+   * pane taken to its own tab from another page): the focus guard's reading
+   * of ADR-0015 §6.3 rule 3 (autoMark). */
+  private autos = 0;
+  private autoNext = false;
+  /** Shared with me as last read, for share panes adopted later. */
+  private lastShared: Loaded<ShareItem[]> | null = null;
+  /** The guest connections watched for their end (accessEnded). */
+  private readonly watched = new Map<string, () => void>();
+  /** What holds another device's document back (hold): 'press', 'drag', … */
+  private readonly holds = new Set<string>();
+  private onHold: ((on: boolean) => void) | null = null;
 
   constructor(
     cfg: DashboardConfig,
@@ -314,7 +405,11 @@ export class Workspace {
         (e: StorageEvent) => {
           if (e.storageArea !== store || e.key === null || !e.key.startsWith(mine) || e.newValue !== '1')
             return;
+          // Not this page's act: the keys, if its frame had them, go to the
+          // Workspace with Enter and Space held back (ADR-0015 §6.3 rule 3).
+          this.auto();
           this.elsewhere(e.key.slice(mine.length));
+          this.autoDone();
         },
         { signal: this.signal },
       );
@@ -332,6 +427,9 @@ export class Workspace {
 
   private update(v: Partial<WorkspaceView>): void {
     this.view = { ...this.view, ...v };
+    // This update is part of a change of no act of the user's (autoMark).
+    if (this.autoNext) this.autos++;
+    if (v.tabs !== undefined) this.watchEnds();
     if (
       this.v2 &&
       !this.adopting &&
@@ -342,18 +440,69 @@ export class Workspace {
     this.wake();
   }
 
+  /**
+   * How many views were made by a change of no act of the user's on this
+   * device so far: it moves with the snapshot that change made, and with no
+   * other. A pane that stops being shown while it has the keys is then not
+   * the user's doing: the keys go to the Workspace and Enter and Space are
+   * ignored a moment (ADR-0015 §6.3 rule 3; WorkspaceView, focus guard).
+   */
+  get autoMark(): number {
+    return this.autos;
+  }
+
+  /** A change of no act of the user's on this device begins: every update
+   * until autoDone is counted (autoMark). Each caller ends it with
+   * autoDone, in the same task, so no later update of the user's is. */
+  private auto(): void {
+    this.autoNext = true;
+  }
+
+  private autoDone(): void {
+    this.autoNext = false;
+  }
+
+  /** A guest's connection that ends by the share's end (accessEnded) is a
+   * change of no act of the user's: watched while its tab is framed. */
+  private watchEnds(): void {
+    const framed = new Map(
+      this.view.tabs.flatMap((t) => (t.guest !== undefined && t.conn !== null ? [[t.id, t]] : [])),
+    );
+    for (const [id, off] of [...this.watched]) {
+      if (framed.has(id)) continue;
+      off();
+      this.watched.delete(id);
+    }
+    for (const [id, t] of framed) {
+      if (this.watched.has(id) || t.conn === null) continue;
+      let ended = accessEnded(t);
+      this.watched.set(
+        id,
+        t.conn.subscribe(() => {
+          const now = this.view.tabs.find((x) => x.id === id);
+          if (now === undefined || ended || !accessEnded(now)) return;
+          ended = true;
+          this.auto();
+          this.update({});
+          this.autoDone();
+        }),
+      );
+    }
+  }
+
   /** Version 2: a change made in the view, made in the model (layout/today.ts). */
   private refold(): void {
     const v = this.view;
     const panes: PaneDoc[] = v.tabs
-      // A guest's tab stays this page's (as in version 1); a machine ID the
-      // control plane never mints could open nothing, and the wire refuses it.
-      .filter((t) => t.guest === undefined && MINTED_MACHINE.test(t.machineId))
-      .map((t) =>
-        t.ref.kind === 'app'
-          ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id }
-          : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id },
-      );
+      // A machine ID the control plane never mints could open nothing, and
+      // the wire refuses it. A guest's tab is a pane through its share.
+      .filter((t) => MINTED_MACHINE.test(t.machineId))
+      .map((t) => {
+        const share = t.guest === undefined ? {} : { share_id: t.guest.shareId };
+        return t.ref.kind === 'app'
+          ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id, ...share }
+          : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id, ...share };
+      });
     this.model = fold(this.model, this.current, panes, { layout: v.layout, slots: v.panes }, newTabId);
     const c = currentOf(this.model, this.current, this.currentAt);
     this.setCurrent(c.item.id, c.index);
@@ -365,6 +514,83 @@ export class Workspace {
     if (id === this.current) return;
     this.current = id;
     if (!this.signal.aborted) writeCurrent(this.store, this.userId, id);
+  }
+
+  /**
+   * The tree this device draws its panes from (ADR-0015 §5.1;
+   * layout/place.ts): the view's arrangement as a tree, one leaf or a split
+   * of two in the layout's direction (row: side by side; column: one above
+   * the other), each leaf the tab in that pane. In version 2 a split takes
+   * its weights from the current workspace's tree when that is the same
+   * split, as stored; else, and in version 1, equal. A narrow screen draws
+   * one leaf, narrowTab's.
+   */
+  shownTree(narrow: boolean): TreeNode {
+    const v = this.view;
+    if (narrow || v.layout === 'single') return leaf(narrow ? narrowTab(v) : v.panes[0]);
+    const dir = v.layout === 'split' ? 'row' : 'column';
+    let w: [number, number] = [5000, 5000];
+    if (this.v2) {
+      const r = currentOf(this.model, this.current, this.currentAt).item.root;
+      const [a, b] = r.kind === 'split' && r.dir === dir && r.children.length === 2 ? r.children : [];
+      if (a !== undefined && b !== undefined) w = [a.weight, b.weight];
+    }
+    return split(dir, [leaf(v.panes[0], w[0]), leaf(v.panes[1], w[1])]);
+  }
+
+  /** Version 2: this device's current workspace (its ID); '' in version 1. */
+  get currentWorkspace(): string {
+    return this.v2 ? this.current : '';
+  }
+
+  /** Version 2: the workspaces' IDs, in order; none in version 1. */
+  get workspaceIds(): string[] {
+    return this.v2 ? this.model.workspaces.map((w) => w.id) : [];
+  }
+
+  /**
+   * Version 2: makes `id` this device's current workspace, the user's act
+   * (ADR-0015 §3.5, Switch; step 3's strip calls it). Its panes are shown,
+   * the others' hidden; no frame moves, and none is given the keys: the
+   * frame that had them stops being shown, and the focus guard puts them on
+   * the Workspace (§6.3 rule 3, the user's own act). Never another device's
+   * doing: a remote document keeps the current one (rule 4). False if there
+   * is no such workspace, or in version 1.
+   */
+  switchTo(id: string): boolean {
+    if (!this.v2 || this.signal.aborted) return false;
+    const at = this.model.workspaces.findIndex((w) => w.id === id);
+    if (at < 0) return false;
+    if (id === this.current) return true;
+    this.setCurrent(id, at);
+    const p = project(this.model, this.current, this.currentAt, this.view.focus);
+    this.adopting = true;
+    try {
+      this.take(p.doc, p.shares);
+    } finally {
+      this.adopting = false;
+    }
+    return true;
+  }
+
+  /**
+   * Holds another device's document back while `on` for `who` (a press in
+   * the dashboard, step 3's drags): one that arrives meanwhile is taken at
+   * the last release, merged with this page's (ADR-0015 §4.6, §5.2). Each
+   * holder is its own: a drag's end does not end a press still down.
+   */
+  hold(on: boolean, who = 'press'): void {
+    const was = this.holds.size > 0;
+    if (on) this.holds.add(who);
+    else this.holds.delete(who);
+    const now = this.holds.size > 0;
+    if (now !== was) this.onHold?.(now);
+  }
+
+  /** Where hold goes: the sync's (session/page.ts). */
+  setHold(fn: ((on: boolean) => void) | null): void {
+    this.onHold = fn;
+    if (this.holds.size > 0) fn?.(true);
   }
 
   /** Opens a resource in a new tab (or shows its tab) in the focused pane.
@@ -425,7 +651,17 @@ export class Workspace {
    * Its port comes from the share (upstream): without it, nothing opens.
    */
   openShared(share: ShareItem, names: { label: string; machine: string; owner: string }): Promise<string> {
-    const existing = this.view.tabs.find((t) => t.guest?.shareId === share.id);
+    // Its tab, or (an app) one of the same app through another share: one
+    // pane per shared resource (ADR-0015 §3.3; implementation notes §2 (c)).
+    const existing =
+      this.view.tabs.find((t) => t.guest?.shareId === share.id) ??
+      this.view.tabs.find(
+        (t) =>
+          t.guest !== undefined &&
+          t.ref.kind === 'app' &&
+          t.ref.id === share.resource &&
+          t.machineId === share.machine_id,
+      );
     if (existing) {
       this.show(existing.id);
       return Promise.resolve(existing.id);
@@ -439,43 +675,24 @@ export class Workspace {
     if (!app && !share.resource.startsWith('trm_'))
       return Promise.reject(new Error('This share cannot be opened.'));
     if (this.full()) return this.refuse();
-    const item: InventoryItem =
-      app && share.upstream !== undefined
-        ? {
-            ref: { kind: 'app', id: share.resource },
-            label: names.label,
-            created_at: share.created_at,
-            updated_at: share.created_at,
-            upstream: { kind: 'loopback', port: share.upstream.port, family: share.upstream.family },
-            published: true,
-            reachability: 'reachable',
-          }
-        : {
-            ref: { kind: 'terminal', id: share.resource },
-            label: names.label,
-            created_at: share.created_at,
-            updated_at: share.created_at,
-            state: 'running',
-            attached: 0,
-          };
-    const guest: GuestInfo = {
-      shareId: share.id,
-      role: share.role,
-      ownerName: names.owner,
-      ownerId: share.owner_id,
-      ...(share.owner_provider !== undefined ? { ownerProvider: share.owner_provider } : {}),
-      ...(share.owner_email !== undefined ? { ownerEmail: share.owner_email } : {}),
-    };
-    const p = this.openNew(share.machine_id, names.machine, item, 'auto', undefined, guest).finally(() =>
-      this.opening.delete(key),
-    );
+    const p = this.openNew(
+      share.machine_id,
+      names.machine,
+      shareItem(share, names.label),
+      'auto',
+      undefined,
+      guestInfo(share, names.owner),
+    ).finally(() => this.opening.delete(key));
     this.opening.set(key, p);
     return p;
   }
 
-  /** No room for another tab: those there are and those being opened. */
+  /** No room for another tab: those there are and those being opened. In
+   * version 2, the model's panes count too (review of #298, S3-3: a pane
+   * the view does not have, past the cap, would be closed unsaid). */
   private full(): boolean {
-    return this.view.tabs.length + this.opening.size + this.besides.size >= MAX_TABS;
+    const have = this.v2 ? Math.max(this.view.tabs.length, this.model.panes.length) : this.view.tabs.length;
+    return have + this.opening.size + this.besides.size >= MAX_TABS;
   }
 
   /** Says why, and refuses the open. */
@@ -863,9 +1080,70 @@ export class Workspace {
       changed = true;
       return next;
     });
-    if (changed) this.update({ tabs });
-    for (const id of gone) this.close(id);
+    if (changed || gone.length > 0) this.auto();
+    try {
+      if (changed) this.update({ tabs });
+      for (const id of gone) this.close(id);
+    } finally {
+      this.autoDone();
+    }
     for (const [key, since] of wanted) this.ask(key, since);
+  }
+
+  /**
+   * Version 2: the share panes not framed yet, against Shared with me (as
+   * reconcile does with the inventory). One whose share is listed active,
+   * for the very machine, kind and resource the pane names (an app's with
+   * its port), becomes 'ready', named by the share; one whose share is
+   * listed but over, or for another resource, or not listed at all, is
+   * 'ended': it never connects, and is never closed here (ADR-0015 §8.2:
+   * the user removes it). Until the list is read, unchecked. A forged
+   * share_id in a document thus opens nothing (and the control plane would
+   * refuse it anyway, §4.2).
+   */
+  reconcileShares(shared: Loaded<ShareItem[]>): void {
+    this.lastShared = shared;
+    if (shared.state !== 'ok' || this.signal.aborted) return;
+    let changed = false;
+    const tabs = this.view.tabs.map((t): Tab => {
+      if (t.guest === undefined || t.idle === null || t.elsewhere === true) return t;
+      const s = shared.value.find((x) => x.id === t.guest?.shareId);
+      const fits =
+        s !== undefined &&
+        s.machine_id === t.machineId &&
+        s.resource === t.ref.id &&
+        isAppShare(s) === (t.ref.kind === 'app') &&
+        (t.ref.kind === 'app') === (s.role === 'app.user');
+      let next: Tab;
+      if (s === undefined || !fits) next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
+      else if (s.state === 'active' && (!isAppShare(s) || s.upstream !== undefined)) {
+        const label = resourceName(s);
+        next = {
+          ...t,
+          idle: 'ready',
+          item: shareItem(s, label),
+          label,
+          machineAlias: ownersMachine(s),
+          guest: guestInfo(s, ownerName(s)),
+        };
+      } else if (s.state === 'active') {
+        // An app's share with no port: the app is not on its machine now.
+        next = t.idle === 'offline' ? t : { ...t, idle: 'offline' };
+      } else next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
+      const same =
+        next.idle === t.idle &&
+        next.label === t.label &&
+        next.machineAlias === t.machineAlias &&
+        JSON.stringify(next.guest) === JSON.stringify(t.guest) &&
+        JSON.stringify(next.item) === JSON.stringify(t.item);
+      if (same) return t;
+      changed = true;
+      return next;
+    });
+    if (!changed) return;
+    this.auto();
+    this.update({ tabs });
+    this.autoDone();
   }
 
   /** Frames the kept tabs that are ready and shown in a pane, while the
@@ -888,11 +1166,23 @@ export class Workspace {
     if (item === null) return;
     this.activating.add(t.id);
     try {
-      const framed = await this.frame(t.machineId, item, 'auto', () =>
-        this.view.tabs.some((x) => x.id === t.id),
+      // A share's pane connects as the guest, through its share, as when it
+      // was opened (openShared).
+      const framed = await this.frame(
+        t.machineId,
+        item,
+        'auto',
+        () => this.view.tabs.some((x) => x.id === t.id && x.idle !== 'ended'),
+        t.guest,
       );
       const now = this.view.tabs.find((x) => x.id === t.id);
-      if (framed === null || now === undefined || now.idle === null || now.elsewhere === true) {
+      if (
+        framed === null ||
+        now === undefined ||
+        now.idle === null ||
+        now.idle === 'ended' ||
+        now.elsewhere === true
+      ) {
         // Closed as it was framed: the frame was never mounted.
         framed?.conn.close('user');
         if (!this.hasFrames()) this.dropLock();
@@ -942,7 +1232,12 @@ export class Workspace {
    */
   adopt(doc: WorkspaceDoc): void {
     if (this.signal.aborted) return;
-    this.take(doc);
+    this.auto();
+    try {
+      this.take(doc);
+    } finally {
+      this.autoDone();
+    }
     if (this.lastInv !== null) this.reconcile(this.lastInv);
   }
 
@@ -969,14 +1264,19 @@ export class Workspace {
       if (i === 0 || i === 1) focus = i;
     }
     const p = project(l, this.current, this.currentAt, focus);
+    // Never another workspace by this: the current one by ID, else the one
+    // now at its place (§6.3 rule 4).
     this.setCurrent(p.current, p.index);
+    this.auto();
     this.adopting = true;
     try {
-      this.take(p.doc);
+      this.take(p.doc, p.shares);
     } finally {
       this.adopting = false;
+      this.autoDone();
     }
     if (this.lastInv !== null) this.reconcile(this.lastInv);
+    if (this.lastShared !== null) this.reconcileShares(this.lastShared);
   }
 
   /** The workspace as runtime/workspace-sync.ts keeps version 2 (V2). */
@@ -991,21 +1291,33 @@ export class Workspace {
   }
 
   /** Takes a version-1 document as the view (adopt's work, but for the
-   * inventory's check that follows it). */
-  private take(doc: WorkspaceDoc): void {
+   * inventory's check that follows it). `shares`, in version 2: the share
+   * each shared pane is through (project); the document then has every
+   * tab, a guest's too. */
+  private take(doc: WorkspaceDoc, shares?: ReadonlyMap<string, string>): void {
     const d = sanitize(doc);
     const since = stamp();
     const have = new Map(this.view.tabs.map((t) => [t.id, t]));
     const tabs: Tab[] = d.tabs.map((k): Tab => {
       const t = have.get(k.id);
-      if (t !== undefined && t.ref.id === k.ref && t.machineId === k.machine_id) return t;
+      const share = shares?.get(k.id);
+      if (
+        t !== undefined &&
+        t.ref.id === k.ref &&
+        t.machineId === k.machine_id &&
+        (shares === undefined || t.guest?.shareId === share)
+      )
+        return t;
+      const kind = k.kind === 'app' ? 'app' : 'terminal';
       return {
         id: k.id,
         seq: ++this.seq,
         machineId: k.machine_id,
         machineAlias: PLACEHOLDER.alias,
-        ref: k.kind === 'app' ? { kind: 'app', id: k.ref } : { kind: 'terminal', id: k.ref },
+        ref: { kind, id: k.ref },
         label: PLACEHOLDER[k.kind],
+        // Whose, from Shared with me (reconcileShares); until then the least.
+        ...(share === undefined ? {} : { guest: guestUnknown(share, kind) }),
         // Open in its own tab in this browser before a reload: it stays so.
         ...(readElsewhere(this.store, this.userId, k.id) ? { elsewhere: true as const } : {}),
         idle: 'unchecked',
@@ -1015,8 +1327,9 @@ export class Workspace {
         host: null,
       };
     });
-    // Shared terminals are this page's own: the document never has them.
-    const guests = this.view.tabs.filter((t) => t.guest !== undefined);
+    // Version 1: shared terminals and apps are this page's own, as the
+    // document cannot have them. Version 2's has them.
+    const guests = shares === undefined ? this.view.tabs.filter((t) => t.guest !== undefined) : [];
     tabs.push(...guests.slice(0, Math.max(0, MAX_TABS - tabs.length)));
     const kept = new Set(tabs);
     const gone = this.view.tabs.filter((t) => !kept.has(t));

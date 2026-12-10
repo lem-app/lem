@@ -45,6 +45,7 @@ export const IDLE_DETAIL: Record<Idle, string> = {
   ready: 'Not connected yet: it connects when shown.',
   offline: 'Its machine is offline: it connects once the machine is back.',
   unknown: "Its machine's list could not be read.",
+  ended: 'Access ended.',
 };
 
 const IDLE: Record<Idle, TabSnapshot> = {
@@ -52,11 +53,12 @@ const IDLE: Record<Idle, TabSnapshot> = {
   ready: idleSnapshot('ready'),
   offline: idleSnapshot('offline'),
   unknown: idleSnapshot('unknown'),
+  ended: idleSnapshot('ended'),
 };
 
 function idleSnapshot(why: Idle): TabSnapshot {
   return {
-    status: why === 'offline' ? 'offline' : 'idle',
+    status: why === 'offline' ? 'offline' : why === 'ended' ? 'closed' : 'idle',
     path: null,
     transport: 'auto',
     reconnectsLeft: 0,

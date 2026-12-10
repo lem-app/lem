@@ -23,8 +23,8 @@
  * read from the control plane (in a merge, the remote one): it only breaks
  * ties.
  *
- * The steps, in §4.4's order; the whole is run again until a pass changes
- * nothing, which the order makes the second pass (asserted in the tests):
+ * The steps, in §4.4's order. A second pass changes nothing (the order
+ * makes it so); that is checked at every call, and loud if not (NotSettled):
  *
  *   0. IDs (rule 1, which §4.4's steps do not name): a pane repeating an
  *      earlier pane's ID is dropped (the leaves naming the ID name the first);
@@ -83,16 +83,43 @@ export interface Normalised {
   closed: number;
 }
 
-/** Passes until one changes nothing (§4.4); the second is that one. */
+/** Not a release build (vitest, the dev server): a second pass that still
+ * changes the layout throws, so a test meets it. */
+const STRICT = import.meta.env.DEV;
+
+/** A second pass of normalise changed what the first returned (review of
+ * #298, S3-1): a bug of this build's, said, never passed over quietly. */
+export class NotSettled extends Error {
+  constructor() {
+    super('normalise: a second pass changed the layout');
+    this.name = 'NotSettled';
+  }
+}
+
+/** How many passes a release build makes before it gives up (NotSettled). */
 const MAX_PASSES = 4;
 
+/**
+ * One pass, and a second that must change nothing (§4.4: the order of the
+ * steps makes it so). If it does, that is loud: thrown where this is not a
+ * release (STRICT); in a release, logged, and more passes are made until one
+ * changes nothing. One that still does is returned as it is, and the
+ * dashboard's own check before any write keeps it from the control plane
+ * and shows the refused-write banner (§4.6).
+ */
 export function normalise(input: Layout, stored: Layout | null = null): Normalised {
-  let l = input;
-  let closed = 0;
-  for (let i = 0; i < MAX_PASSES; i++) {
+  const first = pass(input, stored);
+  if (sameLayout(first.layout, input)) return { layout: input, closed: first.closed };
+  let l = first.layout;
+  let closed = first.closed;
+  for (let i = 1; i < MAX_PASSES; i++) {
     const r = pass(l, stored);
     closed += r.closed;
-    if (sameLayout(r.layout, l)) return { layout: i === 0 ? input : r.layout, closed };
+    if (sameLayout(r.layout, l)) return { layout: l, closed };
+    if (i === 1) {
+      if (STRICT) throw new NotSettled();
+      console.error(new NotSettled());
+    }
     l = r.layout;
   }
   return { layout: l, closed };

@@ -36,7 +36,7 @@ import { forgetOnSignOut, INVITATION_PATH, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
-import type { Workspace } from '@/runtime/workspace';
+import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
@@ -292,7 +292,7 @@ export function App({
   // user (PageSignIn).
   const api = useMemo(() => new HttpApi(), []);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
-  const workspace = useRef<Workspace | null>(null);
+  const workspace = useRef<Workspaces | null>(null);
   const workspaceSync = useRef<SyncHandle | null>(null);
   const signingOut = useRef(false);
   const signOutRef = useRef<(then?: string) => void>(() => {});

@@ -2171,5 +2171,16 @@
         "replace": "tab.conn !== null ?"
       }
     ]
+  },
+  "keys-hush": {
+    "control": "ADR-0015 §6.3 rule 3 (WB-19): after another device's document hides the pane with the keys, Enter and Space press nothing in the dashboard for 800 ms: removed, a Tab, Enter typed for the terminal shows a tab and gives its frame the keys",
+    "spec": "WB-19",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.now() < this.hushUntil &&",
+        "replace": "false &&"
+      }
+    ]
   }
 }

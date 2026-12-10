@@ -16,8 +16,9 @@
 /**
  * The panes: one grid holds, in this order, a head per pane, every tab's
  * frame slot (in the order the tabs were opened) and the state cards over
- * the panes. A layout is only where each of them is placed in the grid
- * (PLACE): a slot is never moved in the DOM, as moving an iframe reloads it.
+ * the panes. A layout is only where each of them is placed in the grid,
+ * drawn from the tree (runtime/layout/place.ts): a slot is never moved in
+ * the DOM, as moving an iframe reloads it.
  */
 
 import {
@@ -43,7 +44,7 @@ import {
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { OWN_TAB, SafariLine, useOpenOwnTab } from '@/components/own-tab/OwnTab';
@@ -59,7 +60,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName, isOver, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import type { FramedTab, Layout, Tab } from '@/runtime/workspace';
+import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
   chipTone,
   ELSEWHERE_TEXT,
@@ -74,40 +75,6 @@ import {
 } from './conn';
 import { CopyAsk } from './CopyAsk';
 import { kindIcon } from './TabStrip';
-
-/** One tab full screen, or the workspace's layout. */
-export type Placement = Layout | 'full';
-
-/** The grid's tracks. A pane's body row is minmax(0, 1fr): the frame gets
- * what is left, and nothing in it can push the page past the viewport. */
-export const GRID: Record<Placement, string> = {
-  single: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
-  split: 'grid-cols-2 grid-rows-[auto_minmax(0,1fr)] gap-x-3',
-  stack: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]',
-  full: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
-};
-
-/** Where pane 0 and pane 1 go: their head, and their body (a frame slot,
- * the state card over it). 'hidden': not shown in this placement. */
-export const PLACE: Record<Placement, { head: readonly [string, string]; body: readonly [string, string] }> =
-  {
-    single: {
-      head: ['row-start-1 col-start-1', 'hidden'],
-      body: ['row-start-2 col-start-1', 'hidden'],
-    },
-    split: {
-      head: ['row-start-1 col-start-1', 'row-start-1 col-start-2'],
-      body: ['row-start-2 col-start-1', 'row-start-2 col-start-2'],
-    },
-    stack: {
-      head: ['row-start-1 col-start-1', 'row-start-3 col-start-1 mt-3'],
-      body: ['row-start-2 col-start-1', 'row-start-4 col-start-1'],
-    },
-    full: {
-      head: ['hidden', 'hidden'],
-      body: ['row-start-2 col-start-1', 'hidden'],
-    },
-  };
 
 /** The two panes' names, in the layouts that have two. */
 export const PANE_NAME: Record<'split' | 'stack', readonly [string, string]> = {
@@ -443,9 +410,19 @@ const STATE_ICON: Partial<Record<TabStatus, Icon>> = {
 
 /** Over a pane: what it waits for, as a pill over the frame, and what can
  * be done meanwhile. */
-function Waiting({ at, children, action }: { at: string; children: string; action?: ReactNode }) {
+function Waiting({
+  at,
+  area,
+  children,
+  action,
+}: {
+  at: string;
+  area?: CSSProperties;
+  children: string;
+  action?: ReactNode;
+}) {
   return (
-    <div className={cn(at, 'pointer-events-none flex flex-col items-center gap-2 p-4')}>
+    <div className={cn(at, 'pointer-events-none flex flex-col items-center gap-2 p-4')} style={area}>
       <p
         role="status"
         className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
@@ -462,10 +439,14 @@ function Waiting({ at, children, action }: { at: string; children: string; actio
 export const USE_HERE = 'Use here';
 
 /** A pane whose tab is open in its own tab: its state, and Use here. */
-function Elsewhere({ tab, at }: { tab: Tab; at: string }) {
+function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
   const { workspace } = useLem();
   return (
-    <div className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')} data-testid="pane-elsewhere">
+    <div
+      className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')}
+      style={area}
+      data-testid="pane-elsewhere"
+    >
       <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
         <span
           aria-hidden="true"
@@ -485,16 +466,17 @@ function Elsewhere({ tab, at }: { tab: Tab; at: string }) {
   );
 }
 
-/** Over a pane that is not connected: what happened, and what to do. */
-export function PaneState({ tab, place }: { tab: Tab; place: string }) {
+/** Over a pane that is not connected: what happened, and what to do.
+ * `area`: the pane's body in the grid (runtime/layout/place.ts). */
+export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string; area?: CSSProperties }) {
   const s = useConn(tab);
   const inv = useInventory();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
-  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} />;
+  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} area={area} />;
   // Open: an app's hint if it has shown nothing yet.
   if (s.status === 'open')
     return tab.conn !== null && tab.ref.kind === 'app' ? (
-      <StillLoading conn={tab.conn} label={tab.label} className={at} />
+      <StillLoading conn={tab.conn} label={tab.label} className={at} style={area} />
     ) : null;
   const where = `${tab.label} on ${tab.machineAlias}`;
   const again = (
@@ -508,20 +490,27 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   // that does not come (or says nothing yet) can be asked for again.
   if (tab.idle === 'unchecked')
     return (
-      <Waiting at={at} action={again}>
+      <Waiting at={at} area={area} action={again}>
         {tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}
       </Waiting>
     );
-  if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
+  if (tab.idle === 'ready' || connecting(s))
+    return <Waiting at={at} area={area}>{`Connecting to ${where}…`}</Waiting>;
   if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)
-    return <ViewEnded tab={tab} at={at} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />;
-  if (tab.guest !== undefined && tab.ref.kind === 'app') return <AppGuestState tab={tab} at={at} />;
+    return (
+      <ViewEnded tab={tab} at={at} area={area} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />
+    );
+  // A share's pane whose share ended before it connected (synced from
+  // another device): Access ended, never removed by itself (ADR-0015 §8.2).
+  if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended'))
+    return <AppGuestState tab={tab} at={at} area={area} />;
   const signIn = s.reauth === true && tab.guest !== undefined;
   const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
   const conn = tab.conn;
   return (
     <div
       className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      style={area}
     >
       {/* Narrow (a split pane on a phone is about 165 px): less padding, so
           the card and its button stay inside the pane. */}
@@ -589,27 +578,30 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
  * connection said (no longer shared, limit reached, …) and Try again.
  * Fixed words and the share's own, never the app's.
  */
-function AppGuestState({ tab, at }: { tab: Tab; at: string }) {
+function AppGuestState({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
   const s = useConn(tab);
   const { workspace } = useLem();
   const { shared } = useSharing();
   const id = tab.guest?.shareId;
   const share = shared.state === 'ok' ? shared.value.find((x) => x.id === id) : undefined;
-  const over = share !== undefined && isOver(share);
+  // 'ended': Shared with me lists no active share of this resource for it.
+  const over = tab.idle === 'ended' || (share !== undefined && isOver(share));
   const conn = tab.conn;
   const offline = !over && (tab.idle === 'offline' || s.status === 'offline');
   const title = over ? 'Access ended' : offline ? 'Offline' : statusLabel(s);
-  const why =
-    over && share !== undefined
+  const why = over
+    ? share !== undefined && isOver(share)
       ? overText(share)
-      : offline
-        ? `${plain(tab.machineAlias)} is offline. ${plain(tab.label)} connects once it is back.`
-        : s.detail !== ''
-          ? s.detail
-          : `${plain(tab.label)} is not connected.`;
+      : 'It is no longer shared with you.'
+    : offline
+      ? `${plain(tab.machineAlias)} is offline. ${plain(tab.label)} connects once it is back.`
+      : s.detail !== ''
+        ? s.detail
+        : `${plain(tab.label)} is not connected.`;
   return (
     <div
       className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      style={area}
       data-testid="app-guest-state"
       data-over={over ? 'true' : undefined}
     >
@@ -656,12 +648,14 @@ function AppGuestState({ tab, at }: { tab: Tab; at: string }) {
 function ViewEnded({
   tab,
   at,
+  area,
   end,
   revoked,
   conn,
 }: {
   tab: Tab;
   at: string;
+  area?: CSSProperties;
   end: 'refused' | 'ended';
   revoked: boolean;
   conn: NonNullable<Tab['conn']>;
@@ -674,6 +668,7 @@ function ViewEnded({
   return (
     <div
       className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      style={area}
       data-testid="view-end"
       data-reason={end}
     >
@@ -700,18 +695,22 @@ function ViewEnded({
 }
 
 /** A tab's frame. Mounted once, where the tab's slot is, once the tab has
- * one (a kept tab gets it when first shown); only its classes change after
- * that. */
+ * one (a kept tab gets it when first shown); only its classes and its grid
+ * area change after that (runtime/layout/place.ts): it is never moved. */
 export function FrameSlot({
   tab,
   place,
+  area,
   bare,
   keys = false,
   covered = false,
   onGive,
 }: {
   tab: Tab;
+  /** 'hidden' when not shown. */
   place: string;
+  /** Its pane's body in the grid, from the tree; none while hidden. */
+  area?: CSSProperties;
   bare: boolean;
   /** Its frame has the keys (the focus guard's reading): the ring. */
   keys?: boolean;
@@ -737,6 +736,7 @@ export function FrameSlot({
         !bare && (keys ? 'border-brand' : 'border-border'),
         place,
       )}
+      style={area}
       data-testid={`slot-${tab.ref.id}`}
       data-tab={tab.id}
       data-keys={keys ? 'true' : undefined}

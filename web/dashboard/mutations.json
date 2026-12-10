@@ -1063,8 +1063,8 @@
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
       {
-        "find": "else if (was.get(f.el) === true) this.hiddenAt.set(f.el, t);",
-        "replace": "else this.hiddenAt.set(f.el, t);"
+        "find": "      } else if (was.get(f.el) === true) {\n        this.hiddenAt.set(f.el, t);",
+        "replace": "      } else {\n        this.hiddenAt.set(f.el, t);"
       }
     ]
   },
@@ -1553,6 +1553,83 @@
       {
         "find": "        workspace.dropKeys();\n        dropWaitingGive();\n",
         "replace": "        dropWaitingGive();\n"
+      }
+    ]
+  },
+  "keys-hush": {
+    "control": "ADR-0015 §6.3 rule 3: after the frame with the keys stops being shown by no act of the user's, Enter and Space press nothing in the dashboard for HUSH_MS (800 ms): removed, an Enter typed for the terminal presses the next button",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts", "src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "      this.now() < this.hushUntil &&\n",
+        "replace": "      false &&\n"
+      }
+    ]
+  },
+  "keys-hush-hidden": {
+    "control": "ADR-0015 §6.3 rule 3: a frame with the keys that another device's document (an inventory read, a share's end) stops showing is known as such: removed, its keys come back unhushed",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts", "src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "        if (change.auto === true) this.autoHidden.add(f.id);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "keys-hush-gone": {
+    "control": "ADR-0015 §6.3 rule 3: a frame with the keys removed by such a change (its pane closed elsewhere): the keys to the Workspace, hushed; removed, they are left on the body and Enter is not held back",
+    "file": "src/runtime/focus-guard.ts",
+    "tests": ["src/runtime/focus-guard.test.ts"],
+    "edits": [
+      {
+        "find": "      if (change.auto === true && (a === null || a === this.doc.body)) this.moved(gone, true);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "keys-share-end": {
+    "control": "ADR-0015 §6.3 rule 3: a share's pane whose access ended is not shown for the keys: removed, the ended view keeps them",
+    "file": "src/components/WorkspaceView.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "shown: visible && paneOf(t.id) !== null && !accessEnded(t),",
+        "replace": "shown: visible && paneOf(t.id) !== null,"
+      }
+    ]
+  },
+  "keys-share-end-auto": {
+    "control": "ADR-0015 §6.3 rule 3: a share's end is a change of no act of the user's: removed, the keys come back from its pane unhushed",
+    "file": "src/runtime/workspace.ts",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "          ended = true;\n          this.auto();\n",
+        "replace": "          ended = true;\n"
+      }
+    ]
+  },
+  "share-pane-fits": {
+    "control": "ADR-0015 §8: a share's pane from the document connects only through an active share of that very machine, resource and kind (Shared with me): removed, a forged or stale share_id opens it",
+    "file": "src/runtime/workspace.ts",
+    "tests": ["src/runtime/workspace-panes.test.ts"],
+    "edits": [
+      {
+        "find": "        s !== undefined &&\n        s.machine_id === t.machineId &&\n        s.resource === t.ref.id &&\n        isAppShare(s) === (t.ref.kind === 'app') &&\n        (t.ref.kind === 'app') === (s.role === 'app.user');\n",
+        "replace": "        s !== undefined;\n"
+      }
+    ]
+  },
+  "share-pane-new-share": {
+    "control": "ADR-0015 §8: another device's document naming another share for a pane makes it a new pane, checked again: removed, it keeps the old share's connection",
+    "file": "src/runtime/workspace.ts",
+    "tests": ["src/runtime/workspace-panes.test.ts"],
+    "edits": [
+      {
+        "find": "        (shares === undefined || t.guest?.shareId === share)\n",
+        "replace": "        true\n"
       }
     ]
   }
