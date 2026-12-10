@@ -19,17 +19,25 @@
 // PUT behind the exact-Origin rule, as every cookie route that changes
 // state: server.HandleCookie).
 //
-// The document names resources by machine ID and resource ID, checked for
-// format only. Nothing here checks that the user owns them, and nothing
-// needs to: a tab grants nothing. Opening it asks POST /v1/connections,
-// which authorises the machine and resource for the caller as it always
-// does (an unknown and another user's resource get the same not_found), so
-// a forged ID in the document gains nothing.
+// The document names resources by machine ID and resource ID, and in
+// version 2 shares by share ID, checked for format only. Nothing here
+// checks that the user owns them, and nothing needs to: a tab or pane
+// grants nothing. Opening it asks POST /v1/connections, which authorises
+// the machine and resource (and the share, whose machine and resource they
+// must be) for the caller as it always does (an unknown and another user's
+// resource get the same not_found), so a forged ID in the document gains
+// nothing.
+//
+// The document is version 1 (tabs, two panes) or version 2 (ADR-0015 §4.2:
+// workspaces of panes as flat cells). Both are accepted and stored as
+// decoded; a user with nothing stored reads the empty version 1, so a
+// dashboard that writes version 1 keeps working.
 package workspace
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -41,9 +49,11 @@ import (
 )
 
 // MaxBody caps PUT /v1/workspace's body, read before it is parsed (the
-// wire contract's max_bytes for workspace.put.request). 50 tabs fit well
-// within it.
-const MaxBody = 16 << 10
+// wire contract's max_bytes for workspace.put.request). The largest
+// version-2 document the schema allows, 20 workspaces, 50 panes and 120
+// cells at their longest, is about 24 KB (ADR-0015 §4.2, M-10): over the
+// 16 KiB version 1 had, under this.
+const MaxBody = 32 << 10
 
 // WritesPerMinute bounds a user's stored writes. The dashboard writes at
 // most about once a second while the workspace changes (debounced), so a
@@ -188,10 +198,210 @@ func stateOf(doc store.Workspace) (wire.WorkspaceState, error) {
 // ErrInvalid is what Check finds wrong with a state the schema accepts.
 var ErrInvalid = errors.New("workspace: inconsistent state")
 
-// Check applies the rules the schema cannot say: tab IDs are distinct;
-// each pane is empty or names a tab of the state; the two panes are not
-// the same tab; a single layout has no second pane and focus 0.
+// CheckError is a version-2 state refused by one rule of ADR-0015 §4.3,
+// Rule its number. It wraps ErrInvalid.
+type CheckError struct {
+	Rule int
+	Why  string
+}
+
+func (e *CheckError) Error() string { return fmt.Sprintf("workspace: rule %d: %s", e.Rule, e.Why) }
+
+func (e *CheckError) Unwrap() error { return ErrInvalid }
+
+func refuse(rule int, format string, args ...any) error {
+	return &CheckError{Rule: rule, Why: fmt.Sprintf(format, args...)}
+}
+
+// The tree's bounds (ADR-0015 §4.1, §4.8): a split's weights sum to
+// WeightTotal over 2 to MaxChildren children; a workspace has at most
+// MaxLeaves leaves, at most one of them the empty pane.
+const (
+	WeightTotal = 10000
+	MaxChildren = 8
+	MaxLeaves   = 8
+)
+
+// Check applies the rules the schema cannot say, for the state's version.
+// Version 1: tab IDs are distinct; each pane is empty or names a tab of
+// the state; the two panes are not the same tab; a single layout has no
+// second pane and focus 0. Version 2: every rule of ADR-0015 §4.3
+// (checkV2). A state is stored only if Check passes it.
 func Check(st wire.WorkspaceState) error {
+	switch {
+	case st.V == 1 && st.V2 == nil:
+		return checkV1(st)
+	case st.V == 2 && st.V2 != nil:
+		return checkV2(*st.V2)
+	}
+	return ErrInvalid
+}
+
+// checkV2 is ADR-0015 §4.3, rule by rule, each refusal a *CheckError
+// naming its rule. Every rule is a security control (WB-08): the
+// dashboard's normalisation always produces a document that passes, so a
+// refusal here is a bug or a forged write, and nothing is stored.
+func checkV2(d wire.WorkspaceStateV2) error {
+	// 1. Workspace IDs are distinct; pane IDs are distinct.
+	seen := make(map[string]bool, len(d.Workspaces))
+	for _, w := range d.Workspaces {
+		if seen[w.ID] {
+			return refuse(1, "workspace ID %s twice", w.ID)
+		}
+		seen[w.ID] = true
+	}
+	panes := make(map[string]bool, len(d.Panes))
+	for _, p := range d.Panes {
+		if panes[p.ID] {
+			return refuse(1, "pane ID %s twice", p.ID)
+		}
+		panes[p.ID] = true
+	}
+	// 2. Every cell's workspace is below the number of workspaces; cells are
+	// grouped by workspace in ascending order; every workspace has a cell.
+	// A cell names its own workspace, the one after it (its first cell), or
+	// nothing else; the count of workspaces with cells is then exactly
+	// theirs, so a cell on workspace n or past it is refused too.
+	n := len(d.Workspaces)
+	starts := make([]int, 0, n) // each workspace's first cell
+	for i, c := range d.Cells {
+		switch {
+		case c.Workspace < len(starts)-1:
+			return refuse(2, "cell %d on workspace %d after workspace %d's", i, c.Workspace, len(starts)-1)
+		case c.Workspace > len(starts):
+			return refuse(2, "cell %d on workspace %d before workspace %d has a cell", i, c.Workspace, len(starts))
+		case c.Workspace == len(starts):
+			starts = append(starts, i)
+		}
+	}
+	if len(starts) != n {
+		return refuse(2, "cells on %d workspaces of %d", len(starts), n)
+	}
+	// 3 to 5 per workspace, counting rule 6's leaves on the way.
+	named := make(map[string]int, len(d.Panes))
+	for w, s := range starts {
+		e := len(d.Cells)
+		if w+1 < n {
+			e = starts[w+1]
+		}
+		if err := checkTree(w, d.Cells[s:e], panes, named); err != nil {
+			return err
+		}
+	}
+	// 6. Every pane is named by exactly one leaf (checkTree refused a leaf
+	// naming no pane).
+	for _, p := range d.Panes {
+		if named[p.ID] != 1 {
+			return refuse(6, "pane %s is in %d leaves", p.ID, named[p.ID])
+		}
+	}
+	// 7. No two panes show the same terminal; no two panes have the same
+	// share_id. Different terminals are each in their own pane.
+	terms := make(map[[2]string]bool, len(d.Panes))
+	shares := make(map[string]bool, len(d.Panes))
+	for _, p := range d.Panes {
+		if p.Kind == "terminal" {
+			k := [2]string{p.MachineID, p.Ref}
+			if terms[k] {
+				return refuse(7, "terminal %s on %s in two panes", p.Ref, p.MachineID)
+			}
+			terms[k] = true
+		}
+		if p.ShareID != "" {
+			if shares[p.ShareID] {
+				return refuse(7, "share %s in two panes", p.ShareID)
+			}
+			shares[p.ShareID] = true
+		}
+	}
+	return nil
+}
+
+// checkTree is rules 3 to 5 for workspace w's cells, in their order, and
+// counts in named the leaves naming each pane (rule 6).
+func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named map[string]int) error {
+	kids := make([]int, len(cells))
+	sums := make([]int, len(cells))
+	path := make([]int, 0, len(cells)) // the root to the previous cell
+	leaves, empty := 0, 0
+	for k, c := range cells {
+		// 4. A cell has at most one of split and pane.
+		if c.Split != "" && c.Pane != "" {
+			return refuse(4, "workspace %d cell %d is a split and a leaf", w, k)
+		}
+		if k == 0 {
+			// 3. The first cell has no parent and weight 10000.
+			if c.Parent != nil {
+				return refuse(3, "workspace %d: its first cell has a parent", w)
+			}
+			if c.Weight != WeightTotal {
+				return refuse(3, "workspace %d: its root weighs %d", w, c.Weight)
+			}
+		} else {
+			// 3. A later cell's parent is an earlier split cell of the same
+			// workspace, and the cell is in pre-order: its parent is the cell
+			// before it or an ancestor of that cell.
+			if c.Parent == nil {
+				return refuse(3, "workspace %d cell %d has no parent", w, k)
+			}
+			p := *c.Parent
+			if p >= k {
+				return refuse(3, "workspace %d cell %d: parent %d not before it", w, k, p)
+			}
+			if cells[p].Split == "" {
+				return refuse(3, "workspace %d cell %d: parent %d is not a split", w, k, p)
+			}
+			for len(path) > 0 && path[len(path)-1] != p {
+				path = path[:len(path)-1]
+			}
+			if len(path) == 0 {
+				return refuse(3, "workspace %d cell %d: not in pre-order", w, k)
+			}
+			kids[p]++
+			sums[p] += c.Weight
+			// 4. A child split's direction differs from its parent's.
+			if c.Split != "" && c.Split == cells[p].Split {
+				return refuse(4, "workspace %d cell %d splits as its parent does", w, k)
+			}
+		}
+		path = append(path, k)
+		if c.Split != "" {
+			continue
+		}
+		leaves++
+		if c.Pane == "" {
+			empty++
+			continue
+		}
+		// 6. Every leaf's pane exists.
+		if !panes[c.Pane] {
+			return refuse(6, "workspace %d cell %d shows no pane of the document", w, k)
+		}
+		named[c.Pane]++
+	}
+	// 4. A split has 2 to 8 children whose weights sum to 10000.
+	for k, c := range cells {
+		if c.Split == "" {
+			continue
+		}
+		if kids[k] < 2 || kids[k] > MaxChildren {
+			return refuse(4, "workspace %d cell %d splits into %d", w, k, kids[k])
+		}
+		if sums[k] != WeightTotal {
+			return refuse(4, "workspace %d cell %d's children weigh %d", w, k, sums[k])
+		}
+	}
+	// 5. At most 8 leaves, at most 1 of them empty.
+	if leaves > MaxLeaves {
+		return refuse(5, "workspace %d has %d leaves", w, leaves)
+	}
+	if empty > 1 {
+		return refuse(5, "workspace %d has %d empty panes", w, empty)
+	}
+	return nil
+}
+
+func checkV1(st wire.WorkspaceState) error {
 	ids := make(map[string]bool, len(st.Tabs))
 	for _, t := range st.Tabs {
 		if ids[t.ID] {

@@ -478,3 +478,24 @@ disarm on a blur). The reconnect's disarm has a spec of its own ("armed no more"
 suppressed, the keys on a dashboard button, a reconnect; a key event then shows "Click here to
 type"), which `focus-term-session` (no disarm at the reconnect) fails, and a node test of
 `KeyGate.session()`.
+
+## 2. Wire and CP (§13 step 1)
+
+Branch `feat/panes-step1-wire-cp`. `workspace_state` is one of version 1 (today's, unchanged) and
+version 2 (§4.2's flat cells); the CP checks either, stores either, and answers what it stored. No
+dashboard writes version 2 yet: step 2 does. The body cap is 32 KiB for both versions (M-10).
+
+| What | Code |
+|---|---|
+| The schema: `workspace_state`'s two versions, `workspace_item`, `workspace_pane`, `workspace_cell`, `machine_id`; the 32 KiB cap | `internal/protocol/wire/schema.json`; `docs/protocol/messages.md` generated |
+| The Go type: version 2 in `WorkspaceState.V2` | `internal/protocol/wire/messages.go` |
+| §4.3's checks, rules 1-7, each refusal a `CheckError` naming its rule; `MaxBody` | `internal/cp/workspace/workspace.go` |
+| Vectors: §4.3's cases, each accepted or breaking one rule, by number; the schema-maximal document (about 23 KB); the schema's refusals | `internal/protocol/wire/gen/main.go` writes `protocol/vectors/wire/workspace-v2.json` and the `workspace*` cases of `http.json` |
+| Tests | `internal/cp/workspace/check_test.go` (every vector's rule, every rule covered); `internal/cp/server/workspace_test.go` (`TestWorkspaceVersion2*`: round trip, refusals store nothing, the cap at 32768 and 32769, a forged `share_id` reaches nothing); `wire_test.go`; `workspace-sync.test.ts` (a version-1 page never adopts or writes over version 2) |
+| The fake CP: the same checks, checked against the vectors at start; machine IDs `m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`, `…MB`, `…MG` | `web/tests-runtime/fakecp/workspace.mjs`, `server.mjs` |
+
+Readings where §4.3 left a choice, the stricter taken: a workspace's name is `text` (bidi refused,
+`#` allowed); a split's at most 8 children is rule 4's and is checked before rule 5's 8 leaves; the
+empty pane counts as a leaf; a cell's `parent` is an index into its own workspace's cells, so one
+in another workspace is out of range (rule 3); a workspace ID equal to a pane ID is allowed (nothing
+names both); `v` and the members must agree (Go's `V`, `V2`).

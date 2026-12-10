@@ -362,8 +362,8 @@ test.describe('touch selection', () => {
 });
 
 // Whether a drag at a tmux prompt goes to the engine (term.js, touchScroll):
-// an engine that says so in its SYN reply (m_alpha's), whatever its version
-// reads; else by the version the dashboard has for it (m_beta's SYN reply is
+// an engine that says so in its SYN reply (alpha's), whatever its version
+// reads; else by the version the dashboard has for it (beta's SYN reply is
 // empty, as v0.1.3's and the released v0.1.4's are). Only an engine known to
 // be older gets the note.
 for (const c of [
@@ -388,7 +388,7 @@ for (const c of [
     await page.keyboard.type('alt\r');
     await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
     if (c.fullscreen === true) {
-      // (m_alpha has the history view too: tag 5 is for a full-screen program.)
+      // (alpha has the history view too: tag 5 is for a full-screen program.)
       await page.keyboard.type('fullscreen\r');
       await expect(f.locator('.lem-test-rows')).toContainText('full screen');
     }

@@ -377,6 +377,55 @@ describe('WorkspaceSync', () => {
     expect(sync.status).toBe('saved');
   });
 
+  // ADR-0015 §4.5: this build's contract accepts a version-2 document, but
+  // this build's workspace is version 1. Given one (a later build wrote
+  // it), the page adopts nothing and never stores over it: before a read it
+  // writes nothing, and after one its writes name the revision it read, so
+  // they only conflict.
+  it('[secure] a version-2 document is never adopted or written over', async () => {
+    // A later build's document, which this build's types do not describe.
+    const v2 = {
+      v: 2,
+      workspaces: [{ id: 'ws_main_01' }],
+      panes: [
+        { id: 'pn_term_01', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MC', kind: 'terminal', ref: 'trm_x' },
+      ],
+      cells: [{ workspace: 0, weight: 10000, pane: 'pn_term_01' }],
+    } as unknown as WorkspaceDoc;
+    // Read first: nothing adopted, nothing written, however long it runs.
+    {
+      const { api, puts, s } = cp({ revision: 5, state: v2 });
+      const ws = new FakeWs();
+      const sync = new WorkspaceSync(ws, api, U);
+      sync.start();
+      await tick();
+      ws.set(doc(['tab_cccc']));
+      await tick(10 * 60_000);
+      expect(puts).toEqual([]);
+      expect(ws.adopted).toEqual([]);
+      expect(s).toEqual({ revision: 5, state: v2 });
+      sync.stop();
+    }
+    // Written by another device after this page's read: this page's writes
+    // conflict and are never stored.
+    {
+      const { api, puts, s, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa']) });
+      const ws = new FakeWs();
+      const sync = new WorkspaceSync(ws, api, U);
+      sync.start();
+      await tick();
+      elsewhere(v2);
+      ws.set(doc(['tab_aaaa', 'tab_cccc']));
+      await tick(10 * 60_000);
+      expect(puts.length).toBeGreaterThan(0);
+      expect(puts.every((p) => p.revision === 1)).toBe(true);
+      expect(ws.adopted.some((d) => d.v !== 1)).toBe(false);
+      expect(sync.status).toBe('unsaved');
+      expect(s).toEqual({ revision: 2, state: v2 });
+      sync.stop();
+    }
+  });
+
   it('a write refused as signed out (401) stops: nothing is read or written after', async () => {
     const { api } = cp();
     const ws = new FakeWs();
