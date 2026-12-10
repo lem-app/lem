@@ -1,0 +1,10 @@
+{
+  "name": "spike-xterm-headless",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "dependencies": {
+    "@xterm/headless": "6.0.0",
+    "@xterm/addon-unicode11": "0.9.0"
+  }
+}
