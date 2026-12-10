@@ -40,10 +40,12 @@
 # suite (main runs its full form), and any merge that changes .github/ or
 # scripts/.
 #
-# A label other than full-ci, or an edit that leaves the base where it was,
-# changes nothing the gate tests: such a run gets a concurrency group of
-# its own, runs nothing, and its last job is named apart, so it never
-# stands for `gate`. A new base or the full-ci label is a new plan.
+# Every pull_request event this workflow takes runs the whole gate, the
+# verdict job named `gate` every time: an edit or a label too. A newer run
+# on the head may be the one GitHub reads, so no run may test less. One
+# concurrency group per pull request: a newer event's run cancels the older
+# one, whose `gate` sees its cancelled jobs and is red (green only if every
+# job it asked for had already passed).
 # scripts/gate.sh runs this gate locally.
 #
 # No `continue-on-error`: a red gate must be red.
@@ -52,11 +54,11 @@ name: Gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, edited]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
   workflow_dispatch:
 
 concurrency:
-  group: gate-${{ github.event.pull_request.number || github.ref }}${{ !((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)) && format('-{0}', github.run_id) || '' }}
+  group: gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -65,7 +67,6 @@ permissions:
 jobs:
   plan:
     name: plan
-    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -410,11 +411,11 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/macos-installer.yml
 
-  # The one check to require. It always runs and always reports: a run that
-  # changes nothing (a label other than full-ci, an edit that keeps the
-  # base) names it apart, so it never stands for `gate`.
+  # The one check to require. It always runs and always reports, under the
+  # one name: `always()`, not `!cancelled()`, since a skipped required check
+  # counts as passed, and a cancelled run's gate must see its cancelled jobs.
   gate:
-    name: ${{ ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)) && 'gate' || 'gate (nothing to test, a label or an edit)' }}
+    name: gate
     if: always()
     needs: [plan, license-headers, dashboard, go, harness, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer]
     runs-on: ubuntu-24.04
@@ -424,12 +425,7 @@ jobs:
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
-          RELEVANT: ${{ ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)) && 'true' || 'false' }}
         run: |
-          if [ "$RELEVANT" != true ]; then
-            echo "a label other than full-ci, or an edit that keeps the base: nothing to test, and this is not the gate"
-            exit 0
-          fi
           result() { jq -r --arg j "$1" '.[$j].result // "missing"' <<<"$NEEDS"; }
           out() { jq -r --arg k "$1" '.plan.outputs[$k] // "missing"' <<<"$NEEDS"; }
           fail=0
