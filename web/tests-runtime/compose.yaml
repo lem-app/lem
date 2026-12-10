@@ -96,6 +96,7 @@ services:
     profiles: ["run"]
     init: true
     shm_size: 1gb
+    cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
       RT_MUTATE: ${RT_MUTATE:-}
@@ -162,6 +163,7 @@ services:
     profiles: ["shard2"]
     init: true
     shm_size: 1gb
+    cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
       RT_MUTATE: ${RT_MUTATE:-}

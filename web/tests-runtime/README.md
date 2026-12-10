@@ -16,6 +16,7 @@ RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken
 RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
 RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
 RT_SPLIT=2 scripts/runtime-e2e.sh                        # two runners here, each against fakes of its own
+RT_CPUS=1 RT_ALL_ENGINES=1 RT_PROJECT=webkit scripts/runtime-e2e.sh -g flick --repeat-each=10   # the browsers on one CPU: a loaded CI runner
 ```
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never

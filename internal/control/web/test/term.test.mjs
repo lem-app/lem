@@ -25,7 +25,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
     FONT, LONG_PRESS, MOMENTUM, PROGRAM_COPY, SCROLL_WAIT, autoFont, before, blankPress, clampFont, insertAsPaste, cleanCopy, cleanPaste, clipboardKey, dragRoute, dragSteps,
-    gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
+    eventTime, gestureAxis, keyBytes, menuToApp, momentum, pinchFont, programCopy, releaseVelocity, safeLink, scrollPayload, selectRange,
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, pausedCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
@@ -319,6 +319,29 @@ test('the release velocity is over the last 100 ms only', () => {
     assert.equal(releaseVelocity([[0, 0], [10, 300], [190, 300], [200, 310]], 200), 1);
     assert.equal(releaseVelocity([[0, 0], [50, 100]], 300), 0);
     assert.equal(releaseVelocity([[100, 5]], 100), 0);
+});
+
+test('a flick\'s velocity is from its events\' own times, however late the page runs them', () => {
+    // A touch event's time is its timeStamp, on performance.now()'s clock.
+    assert.equal(eventTime(1000, 1400), 1000);
+    assert.equal(eventTime(1000, 1000), 1000);
+    // Not a time on that clock from the last ten seconds: the time it is run.
+    assert.equal(eventTime(1.7e12, 5000), 5000);
+    assert.equal(eventTime(6000, 5000), 5000);
+    assert.equal(eventTime(0, 5000), 5000);
+    assert.equal(eventTime(undefined, 5000), 5000);
+    assert.equal(eventTime(Number.NaN, 5000), 5000);
+    assert.equal(eventTime(1000, 12000), 12000);
+    // A flick at 1 px/ms: touched at 1000, moves every 16 ms, lifted at
+    // 1064. The page, busy, runs its events at 1100, 1300, 1320, 1340, 1360
+    // and the lift at 1480.
+    const moves = [[1000, 0], [1016, 16], [1032, 32], [1048, 48], [1064, 64]];
+    const run = [1100, 1300, 1320, 1340, 1360];
+    const byEvent = moves.map(([t, y], i) => [eventTime(t, run[i]), y]);
+    assert.equal(releaseVelocity(byEvent, eventTime(1064, 1480)), 1);
+    // Timed by when the page ran them, the same flick does not coast.
+    const byRun = moves.map(([, y], i) => [run[i], y]);
+    assert.equal(releaseVelocity(byRun, 1480), 0);
 });
 
 test('a step is the program\'s wheel report while it tracks the mouse; tmux scrolls only its own alternate screen', () => {
