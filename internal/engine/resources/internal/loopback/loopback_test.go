@@ -28,7 +28,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -256,10 +258,38 @@ func TestLinuxV6OnlyBesideIPv4AppIsAllowed(t *testing.T) {
 	}
 }
 
-// acceptCounter is a listener that counts accepted connections.
+// acceptCounter is a listener that counts accepted connections and keeps
+// each one's remote address.
 type acceptCounter struct {
 	net.Listener
-	n atomic.Int32
+	n       atomic.Int32
+	mu      sync.Mutex
+	remotes []netip.AddrPort
+}
+
+// from counts the accepted connections that came from src. A dual-stack
+// listener sees an IPv4 peer as ::ffff:a.b.c.d.
+func (a *acceptCounter) from(src netip.AddrPort) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	k := 0
+	for _, r := range a.remotes {
+		if r.Addr().Unmap() == src.Addr().Unmap() && r.Port() == src.Port() {
+			k++
+		}
+	}
+	return k
+}
+
+// settledFrom waits until at least want connections from src are accepted
+// (5 s at most), then 100 ms more, and returns how many there were: one
+// that was coming is counted by then.
+func (a *acceptCounter) settledFrom(src netip.AddrPort, want int) int {
+	for deadline := time.Now().Add(5 * time.Second); a.from(src) < want && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	return a.from(src)
 }
 
 func listen(t *testing.T, network, addr string) *acceptCounter {
@@ -275,6 +305,9 @@ func listen(t *testing.T, network, addr string) *acceptCounter {
 			if err != nil {
 				return
 			}
+			a.mu.Lock()
+			a.remotes = append(a.remotes, c.RemoteAddr().(*net.TCPAddr).AddrPort())
+			a.mu.Unlock()
 			a.n.Add(1)
 			_ = c.Close()
 		}
@@ -376,8 +409,58 @@ func TestT18PinnedListenerUID(t *testing.T) {
 	}
 }
 
+// guardChecks is what watchedDialer saw of a dial's guard checks.
+type guardChecks struct {
+	n     atomic.Int32 // Control calls: one per socket the dial opens
+	bound atomic.Bool  // a socket had a local port when its check returned
+}
+
+// watchedDialer is g's dialer with its guard checks watched: counted, and
+// each socket's local port read as the check returns. A socket the check
+// connected (or bound) has one; the dialer binds and connects only after.
+func watchedDialer(g Guard) (*net.Dialer, *guardChecks) {
+	d := g.Dialer(time.Second)
+	var w guardChecks
+	ctl := d.Control
+	d.Control = func(network, address string, c syscall.RawConn) error {
+		w.n.Add(1)
+		err := ctl(network, address, c)
+		_ = c.Control(func(fd uintptr) {
+			sa, serr := syscall.Getsockname(int(fd))
+			switch a := sa.(type) {
+			case *syscall.SockaddrInet4:
+				w.bound.Store(serr != nil || a.Port != 0)
+			case *syscall.SockaddrInet6:
+				w.bound.Store(serr != nil || a.Port != 0)
+			default:
+				w.bound.Store(true)
+			}
+		})
+		return err
+	}
+	return d, &w
+}
+
+// freeSource is a loopback address and port nothing holds now, for a dial's
+// LocalAddr: a connection from it to a test's listener is that dial's.
+func freeSource(t *testing.T) netip.AddrPort {
+	t.Helper()
+	r, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := r.Addr().(*net.TCPAddr).AddrPort()
+	_ = r.Close()
+	return src
+}
+
 // T18 (dual-stack): an engine-owned [::]:P listener serves a 127.0.0.1:P
-// route; the same socket owned by another UID is refused.
+// route; the same socket owned by another UID is refused before connect.
+// The listener is the test user's in the real tables, so any process of
+// that user in this network namespace may connect to it (`go test ./...`
+// runs the discovery tests of other packages beside this one, and their
+// title fetch dials every listener of the user): the test counts only the
+// connections that come from its own dials' source addresses.
 func TestT18DualStack(t *testing.T) {
 	l := listen(t, "tcp", "[::]:0")
 	target := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l))
@@ -389,26 +472,39 @@ func TestT18DualStack(t *testing.T) {
 		t.Skipf("no dual-stack row for %v (IPv6 disabled?): %+v", target, got)
 	}
 	g := Guard{Target: target, Pin: resource.ListenerPin{UID: me}}
-	if r := reason(dial(g, target.String())); r != "connected" {
-		t.Fatalf("own dual-stack listener: %s", r)
+	// Own listener: one check, one socket, one connection, accepted.
+	d, w := watchedDialer(g)
+	c, err := d.DialContext(context.Background(), "tcp", target.String())
+	if err != nil {
+		t.Fatalf("own dual-stack listener: %s", reason(err))
 	}
-	// The accept loop counts that connection on its own goroutine: wait for
-	// it, or it can land after `before` and look like the foreign dial.
-	for deadline := time.Now().Add(5 * time.Second); l.n.Load() < 1; {
-		if time.Now().After(deadline) {
-			t.Fatal("own dual-stack listener: the connection was never accepted")
-		}
-		time.Sleep(5 * time.Millisecond)
+	src := c.LocalAddr().(*net.TCPAddr).AddrPort()
+	_ = c.Close()
+	if n := l.settledFrom(src, 1); n != 1 || w.n.Load() != 1 {
+		t.Fatalf("own dual-stack listener: %d connection(s) accepted from %v, %d guard check(s); want 1 and 1", n, src, w.n.Load())
 	}
+	// The same socket, another UID's in the tables: refused by the one
+	// check, on a socket the check left unconnected, and nothing from this
+	// dial's source is ever accepted. The source is fixed (LocalAddr) so
+	// that a connect the dialer made anyway is told apart from another
+	// process's.
 	wildcard := netip.AddrPortFrom(netip.IPv6Unspecified(), port(l))
 	g.ProcRoot = fakeProc(t, nil, []sock{{wildcard.String(), 0x0A, other}})
-	before := l.n.Load()
-	if r := reason(dial(g, target.String())); r != ReasonForeign {
-		t.Fatalf("foreign dual-stack listener: %s", r)
+	d, w = watchedDialer(g)
+	src = freeSource(t)
+	d.LocalAddr = net.TCPAddrFromAddrPort(src)
+	c, err = d.DialContext(context.Background(), "tcp", target.String())
+	if err == nil {
+		_ = c.Close()
 	}
-	time.Sleep(100 * time.Millisecond) // an accept, had there been one, is counted by now
-	if l.n.Load() != before {
-		t.Fatal("foreign dual-stack listener reached")
+	if r := reason(err); r != ReasonForeign || w.n.Load() != 1 {
+		t.Fatalf("foreign dual-stack listener: %s after %d guard check(s)", r, w.n.Load())
+	}
+	if w.bound.Load() {
+		t.Fatal("SECURE: the refusing check left its socket bound or connected")
+	}
+	if n := l.settledFrom(src, 0); n != 0 {
+		t.Fatalf("SECURE: foreign dual-stack listener reached: %d connection(s) from the refused dial's source %v", n, src)
 	}
 }
 
