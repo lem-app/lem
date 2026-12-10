@@ -116,6 +116,14 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 
 The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except across v0.1.4 (below).
 
+**Turning `LEM_PANES` on** (ADR-0015 §4.5): a user's version-1 workspace is moved to version 2 when
+they next open it, and the move is saved over it. A tab version 2 cannot hold is dropped then,
+without a notice: a second tab of the same terminal, and any tab on a machine whose ID is not of the
+form this control plane mints (`m_` and 26 characters). Every machine enrolled by a Lem control plane
+has such an ID; a row written by hand may not. Before turning it on, this lists any other, in any
+SQLite client on `/var/lib/lem/control/control.db`:
+`SELECT id FROM machines WHERE length(id) <> 28 OR substr(id, 1, 3) NOT GLOB 'm_[0-7]' OR substr(id, 4) GLOB '*[^0-9A-HJKMNP-TV-Z]*';`.
+
 ## Rolling back
 
 - **Before any migration ran** (the new release has no new migration, or step 4 failed before it
