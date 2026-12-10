@@ -98,41 +98,22 @@ export interface BesideAction {
   run: () => void;
 }
 
-/**
- * A pane's head: what is in it, its connection (a button: the connection
- * dialog), another one beside it, Open in its own tab (Use here while it is
- * there), Full screen and More (the resource dialog).
- *
- * Narrow (a phone, 320 px up), the buttons are icons only and all stay: one
- * tap each. What gives way, in order: the machine's name (a screen reader's
- * only, below sm), Full screen's word (below sm), then the connection chip's
- * words, down to its dot (it shrinks first, by weight), and only then the
- * resource's name, which keeps what the chip has given up.
- */
-export function PaneHead({
-  tab,
-  onFull,
-  beside,
-  shown = true,
-}: {
-  tab: Tab;
-  onFull: () => void;
-  beside: BesideAction;
-  /** The workspace is on screen (a shared terminal's presence is read then). */
-  shown?: boolean;
-}) {
-  const s = useConn(tab);
+/** What a pane's head offers for its resource, whatever draws the head:
+ * Open in its own tab (Use here while it is there) and More's items (Rename…,
+ * Details, Share…, Stop sharing; none for someone else's). */
+export function usePaneMenu(tab: Tab): {
+  more: MenuItem[];
+  ownTab: { name: string; icon: ReactNode; disabled: boolean; run: () => void } | null;
+  sharing: boolean;
+  moved: () => void;
+} {
   const dialogs = useDialogs();
-  const openConn = useConnectionOpen(tab);
   const inv = useInventory();
   const sharing = useSharing().state === 'on';
   const appsOn = useAppSharing();
   const mine = useSharedByMe(tab);
   const shares = useActiveShares(tab.machineId, tab.ref.id, mine);
   const stop = useStopSharing();
-  const Icon = kindIcon(tab);
-  const t = tone(s);
-  const label = tab.label;
   // A terminal shared with the user is someone else's: nothing here renames,
   // inspects, shares or adds to it.
   const guest = tab.guest !== undefined;
@@ -206,6 +187,40 @@ export function PaneHead({
             ]
           : []),
       ];
+  return { more, ownTab, sharing, moved };
+}
+
+/**
+ * A pane's head: what is in it, its connection (a button: the connection
+ * dialog), another one beside it, Open in its own tab (Use here while it is
+ * there), Full screen and More (the resource dialog).
+ *
+ * Narrow (a phone, 320 px up), the buttons are icons only and all stay: one
+ * tap each. What gives way, in order: the machine's name (a screen reader's
+ * only, below sm), Full screen's word (below sm), then the connection chip's
+ * words, down to its dot (it shrinks first, by weight), and only then the
+ * resource's name, which keeps what the chip has given up.
+ */
+export function PaneHead({
+  tab,
+  onFull,
+  beside,
+  shown = true,
+}: {
+  tab: Tab;
+  onFull: () => void;
+  beside: BesideAction;
+  /** The workspace is on screen (a shared terminal's presence is read then). */
+  shown?: boolean;
+}) {
+  const s = useConn(tab);
+  const openConn = useConnectionOpen(tab);
+  const Icon = kindIcon(tab);
+  const t = tone(s);
+  const label = tab.label;
+  const guest = tab.guest !== undefined;
+  const app = tab.ref.kind === 'app';
+  const { more, ownTab, sharing, moved } = usePaneMenu(tab);
   return (
     <>
       <div className="flex items-center gap-x-2 px-3 py-1.5 text-xs sm:gap-x-3" data-testid="pane-head">
@@ -701,6 +716,20 @@ function ViewEnded({
   );
 }
 
+/** A slot in version 2's tiling (components/workspace/Tiling.tsx). */
+export interface TiledSlot {
+  /** Its rectangle (and padding) in the panes' container. */
+  style: CSSProperties;
+  /** Compact: edge to edge, no border. */
+  edge: boolean;
+  /** Someone else's (a share): the sky border (§8.1). */
+  share: boolean;
+  /** No pointer for the frame: a drag, or the settle. */
+  off: boolean;
+  /** The frame's size held while a divider moves, or null. */
+  held: { w: number; h: number } | null;
+}
+
 /** A tab's frame. Mounted once, where the tab's slot is, once the tab has
  * one (a kept tab gets it when first shown); only its classes and its grid
  * area change after that (runtime/layout/place.ts): it is never moved. */
@@ -712,6 +741,7 @@ export function FrameSlot({
   keys = false,
   covered = false,
   onGive,
+  tiled,
 }: {
   tab: Tab;
   /** 'hidden' when not shown. */
@@ -727,6 +757,9 @@ export function FrameSlot({
   /** The user gives this frame the keys (a press on its cover, its Type
    * in): before the dashboard's focus call. */
   onGive?: () => void;
+  /** Version 2's tiling (Tiling.tsx): the slot's rectangle and how it is
+   * drawn, instead of a grid area. */
+  tiled?: TiledSlot;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -735,18 +768,29 @@ export function FrameSlot({
   }, [tab]);
   const [held, press] = usePress();
   const cover = covered || held;
+  const t = tiled;
   return (
     <div
       className={cn(
         'relative flex min-h-0 flex-col overflow-hidden bg-surface',
-        !bare && 'rounded-b-xl border border-t-0',
-        !bare && (keys ? 'border-brand' : 'border-border'),
+        t === undefined && !bare && 'rounded-b-xl border border-t-0',
+        t === undefined && !bare && (keys ? 'border-brand' : 'border-border'),
+        // The padding a divider's hit area reaches over is the slot's own,
+        // painted as the frame's background, so a press there is never the
+        // frame's (layout/tile.ts).
+        t !== undefined && cn('absolute', tab.ref.kind === 'terminal' ? 'bg-black' : 'bg-surface'),
+        t !== undefined && !t.edge && 'rounded-b-lg border border-t-0',
+        t !== undefined && !t.edge && (keys ? 'border-brand' : t.share ? 'border-sky-500' : 'border-border'),
+        // While anything is dragged and until the settle, no frame takes the
+        // pointer (§5.2, M-5): the third part of the cover.
+        t?.off === true && 'pointer-events-none',
         place,
       )}
-      style={area}
+      style={t === undefined ? area : t.style}
       data-testid={`slot-${tab.ref.id}`}
       data-tab={tab.id}
       data-keys={keys ? 'true' : undefined}
+      data-off={t?.off === true ? 'true' : undefined}
     >
       {/* Before the frame: Tab from one frame to the next passes through
           the dashboard here (the user's own act), never straight across. */}
@@ -758,6 +802,9 @@ export function FrameSlot({
       <div
         ref={ref}
         className={cn('min-h-0 flex-1', cover && 'pointer-events-none')}
+        // A terminal held at its size while a divider moves (Tiling.tsx): its
+        // engine is told once the pointer rests, not at every step.
+        style={t?.held == null ? undefined : { width: t.held.w, height: t.held.h, flex: 'none' }}
         aria-hidden={cover ? 'true' : undefined}
       />
       {tab.idle === null && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}
