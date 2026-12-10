@@ -164,6 +164,11 @@ darwin (the code path is not taken or is replaced by its launchd counterpart). B
 platform-tagged files on the engine side are `cmd/lem/flush_{linux,other}.go` and the imported
 `internal/engine/streamtype/shell_platform_*.go` (`unix` and `windows` tags, already portable).
 
+*Amended 2026-12-10:* this inventory is the tree as read before the darwin build, and its
+`file:line` cites are to that tree; the build moved much of it. The account lookup of §4.1's first
+row, for one, is now `LookupAccount` in `tmux/platform_other.go` (getent, then `/etc/passwd`) and
+`tmux/platform_darwin.go` (`id -P`). The code is the reference for where things are now.
+
 ### 4.1 Engine runtime (`lem engine run`, the providers)
 
 | Where | Assumes | Verdict and darwin answer |

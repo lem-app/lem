@@ -6,6 +6,8 @@
   2026-12-09 (amended 2026-12-09); the control plane (#226); the
   engine (#227). **Pending:** the dashboard (#229, in review), the end-to-end suite (PR 6) and the
   engine release, 0.1.9. App sharing stays dark in production until then (§14).
+  *Amended 2026-12-10:* all three are done: the dashboard (#229) and the end-to-end suite (#232)
+  merged, and app sharing shipped in 0.1.9 (2026-12-07).
   *Amended 2026-12-07* to what was built and ruled, from the reviews app-sharing-engine-1 and -2,
   app-sharing-cp-1 and -2, frame-domain-move-1 and -2 and app-sharing-dashboard-1: each change is a
   dated note where it applies, and the sentences the build made false are corrected in place, marked

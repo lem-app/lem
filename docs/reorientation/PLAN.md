@@ -1,6 +1,6 @@
 # Lem reorientation plan
 
-**Status:** active — alpha slice merged to trunk 2026-11-28 (not released, not pushed) · **Started:** 2026-11-27 · **Trunk:** `refactor/platform` (pre-reorientation state tagged `pre-reorientation`)
+**Status:** active — public alpha; 0.1.10 released 2026-12-10 (see [Status](#status-2026-12-10-0110)) · **Started:** 2026-11-27 · **Trunk:** `main` (until 2026-11-28 `refactor/platform`; pre-reorientation state tagged `pre-reorientation`)
 
 Lem is being rebuilt into an identity-centric, multi-machine, browser-native platform:
 install Lem Engine on each machine, sign in from any browser, and reach terminals, apps and
@@ -93,6 +93,9 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 
 - **End-to-end harness is the merge gate.** Docker topology: control plane, coturn, two
   engine containers, Playwright. Per-service green suites are not evidence the system works.
+  *Since 2026-12-09* the merge gate is GitHub Actions' `gate` job (`.github/workflows/gate.yml`):
+  one verdict over the checks `scripts/ci-paths.sh` plans for the change, the end-to-end harness
+  among them; the full tier runs on every push to `main` and on a pull request that needs it.
 - **Every security control has a test that fails without it.** Plant the attack, watch the
   gate fail, then land the control.
 - **ADRs before code** for: transport (001), identity/enrollment/permit protocol (002),
@@ -123,9 +126,30 @@ Evidence reports (file:line, pinned upstream SHAs) live outside the repo in
 | P6 | Compose/OCI app installs, sharing, revocation, audit | Two Compose apps installed, updated and removed with data kept; revocation bounded (defined 2026-12-04, ADR-0010 §6.5: seconds when healthy, ≤ 300 s partitioned, expiry enforced by the engine) |
 | P7 | Self-host and AWS deployment, backups, signed releases | Clean self-host with upstream domains blocked |
 
+## Status (2026-12-10, 0.1.10)
+
+Public alpha: the hosted service runs at `app.lem.gg` with open sign-up; signed releases for Linux
+(amd64, arm64) and Apple-silicon Macs; the latest is 0.1.10, released 2026-12-10.
+
+- **Built and shipped:** sign-in with Google and GitHub (ADR-0007); install, update and signed
+  releases (ADR-0005), macOS (ADR-0008); persistent terminals and apps on isolated origins, frames
+  on `lemhosted.app` since 2026-12-09 (ADR-0003, ADR-0013 §7); sharing a terminal with another
+  user, 0.1.7 (ADR-0010 phase 1), and an app, 0.1.9 (ADR-0013); picking an app to connect, 0.1.8;
+  resources in their own tab, 0.1.10, behind `LEM_OWN_TABS` (ADR-0014); the focus guard and a
+  separate relay allowance for what is shared with a user, 0.1.10 (ADR-0015 §13, §8.4).
+- **Withdrawn:** publishing apps to the public (ADR-0011, 2026-12-08). Publishing is not planned.
+- **Decided, not built:** several workspaces with tiled panes (ADR-0015 steps 1-8); direct-only
+  connections (ADR-0016, proposed); sharing's phases 2 and 3 (ADR-0010 §11).
+- **CI:** the merge gate is `gate.yml`'s `gate` job on GitHub-hosted runners (`scripts/gate.sh`
+  runs its own checks locally); the full tier on every push to `main`, and on a pull request whose
+  paths need it or that carries the `full-ci` label.
+- **Still open:** external review of the peer-binding protocol (ADR-0002).
+
 ## Status after the alpha slice (2026-11-28)
 
-On trunk and passing the end-to-end gate (`scripts/e2e.sh`, four lanes, known-failing list
+*History:* the status as it was recorded from 2026-11-28; the current status is the section above.
+
+On trunk and passing the end-to-end gate (`scripts/e2e.sh`, four lanes then, six now; known-failing list
 empty): sign-in, enrollment of two machines, persistent tmux terminals, one published app
 per machine, direct and forced-relay paths, machine revoke, sign-out.
 

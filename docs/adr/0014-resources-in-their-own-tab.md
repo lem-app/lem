@@ -3,7 +3,9 @@
 - **Status:** **Accepted** 2026-12-07 (revision 5): the owner ruled on every question as
   recommended (§20). The build is gated on step 0's measurements, M-1 first (§17). Revisions 2 to 5
   answer the review `adr-0014-own-tab-review.md` and its verifications of revisions 2 to 4;
-  Appendix A has the disposition of every finding. Nothing is built.
+  Appendix A has the disposition of every finding. **Built (amended 2026-12-10):** own tabs
+  shipped in 0.1.10 (2026-12-10), §17 steps 0 to 5 with the end-to-end suite, behind the
+  deployment switch `LEM_OWN_TABS` (off by default); the switch is not yet removed (step 6).
   *Amended 2026-12-09:* the hosted frame domain, and so every `t`, `a` and `r` host below, is
   `lemhosted.app`: production's frames and own tabs moved there from `lemhost.app` on 2026-12-09
   ([`frame-domain.md`](../operations/frame-domain.md)), and `lemhost.app` is retired and kept
