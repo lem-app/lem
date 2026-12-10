@@ -84,24 +84,45 @@ export function useDropWorkspace(): string | null {
 /** A press on a handle, from its pointerdown to its end. */
 export interface Gesture {
   move: (e: PointerEvent) => void;
-  /** Released (`apply`), or given up: pointercancel, Escape, the window's blur. */
+  /** Released (`apply`), or given up: pointercancel, Escape, the window's
+   * blur, the handle losing the pointer (unmounted, say), the page's stop. */
   end: (apply: boolean, e?: PointerEvent) => void;
 }
 
-/** Follows a gesture on the window until it ends (§5.2: release,
- * pointercancel, Escape or the window losing focus). Returns a stop that
- * gives it up. */
-export function track(g: Gesture): () => void {
+/** Whether a press may start a gesture: the primary pointer's main button.
+ * A second finger starts nothing (review of #305, S3-3). */
+export function startsGesture(handlePress: { button: number; isPrimary: boolean }): boolean {
+  return handlePress.button === 0 && handlePress.isPrimary;
+}
+
+/** The gesture under way, if any: one at a time. */
+let live: (() => void) | null = null;
+
+/** Follows the gesture of pointer `pointerId` on the window until it ends
+ * (§5.2: release, pointercancel, Escape, the window losing focus; and the
+ * handle losing the pointer, review of #305, S3-2). Only that pointer's
+ * events count. A gesture already under way is given up first. Returns a
+ * stop that gives this one up (a component's unmount). */
+export function track(pointerId: number, g: Gesture): () => void {
+  live?.();
   let over = false;
   const done = (apply: boolean, e?: PointerEvent) => {
     if (over) return;
     over = true;
+    if (live === stop) live = null;
     detach();
     g.end(apply, e);
   };
-  const move = (e: PointerEvent) => g.move(e);
-  const up = (e: PointerEvent) => done(true, e);
-  const cancel = () => done(false);
+  const mine = (e: PointerEvent) => e.pointerId === pointerId;
+  const move = (e: PointerEvent) => {
+    if (mine(e)) g.move(e);
+  };
+  const up = (e: PointerEvent) => {
+    if (mine(e)) done(true, e);
+  };
+  const cancel = (e: PointerEvent) => {
+    if (mine(e)) done(false);
+  };
   const key = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return;
     e.preventDefault();
@@ -114,15 +135,35 @@ export function track(g: Gesture): () => void {
     window.removeEventListener('pointermove', move, true);
     window.removeEventListener('pointerup', up, true);
     window.removeEventListener('pointercancel', cancel, true);
+    window.removeEventListener('lostpointercapture', cancel, true);
     window.removeEventListener('keydown', key, true);
     window.removeEventListener('blur', blur, true);
   }
   window.addEventListener('pointermove', move, true);
   window.addEventListener('pointerup', up, true);
   window.addEventListener('pointercancel', cancel, true);
+  // After a release the capture goes too, but the release has ended the
+  // gesture by then: a loss before it is a handle gone (or taken).
+  window.addEventListener('lostpointercapture', cancel, true);
   window.addEventListener('keydown', key, true);
   window.addEventListener('blur', blur, true);
-  return () => done(false);
+  const stop = () => done(false);
+  live = stop;
+  return stop;
+}
+
+/** Whether the keys go back, at a drag's end, to the frame that had them at
+ * its start (reading 35): only if its pane is still shown, its access has not
+ * ended, and no change of no act of the user's came meanwhile (the guard's
+ * autoMark); else they stay on the Workspace (review of #305, S3-1). */
+export function mayGiveBack(o: {
+  had: string | null;
+  shown: readonly string[];
+  ended: boolean;
+  markThen: number;
+  markNow: number;
+}): boolean {
+  return o.had !== null && o.shown.includes(o.had) && !o.ended && o.markThen === o.markNow;
 }
 
 /** The keys to the Workspace (the section holding `el`) for a drag: Escape

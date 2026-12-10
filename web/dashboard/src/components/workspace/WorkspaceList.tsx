@@ -37,6 +37,7 @@ import {
   ArrowDownIcon,
 } from '@phosphor-icons/react';
 import {
+  useEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -58,6 +59,7 @@ import {
   capture,
   captureMarks,
   setDragPhase,
+  startsGesture,
   takeKeys,
   track,
   useDropWorkspace,
@@ -244,6 +246,9 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
   const { itemsFor, dialogs } = useEntryMenu();
   const [reorder, setReorder] = useState<Reorder | null>(null);
   const list = useRef<HTMLOListElement>(null);
+  // The reorder under way from this list: given up if the list goes.
+  const gesture = useRef<(() => void) | null>(null);
+  useEffect(() => () => gesture.current?.(), []);
   if (t === null) return null;
   const n = t.workspaces.length;
   const row = mount === 'toolbar';
@@ -263,7 +268,7 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
     return i;
   };
   const press = (e: ReactPointerEvent<HTMLElement>, w: Item, i: number) => {
-    if (e.button !== 0 || (e.target as Element).closest('[data-no-drag]') !== null) return;
+    if (!startsGesture(e) || (e.target as Element).closest('[data-no-drag]') !== null) return;
     capture(e.currentTarget, e.pointerId);
     setDragPhase('press');
     workspace.hold(true, 'drag');
@@ -271,7 +276,7 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
     const y0 = e.clientY;
     let moving = false;
     let to = i;
-    track({
+    gesture.current = track(e.pointerId, {
       move: (m) => {
         if (!moving && Math.hypot(m.clientX - x0, m.clientY - y0) <= DRAG_START) return;
         if (!moving) {

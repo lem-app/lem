@@ -2260,5 +2260,50 @@
         "replace": "const h = null;"
       }
     ]
+  },
+  "tiling-head-settle": {
+    "control": "Review of #305, S2-1: through the settle the pane headers take no pointer: removed, a click on a header a change just moved under the pointer gives that pane's frame the keys",
+    "spec": "a header a change moved under the pointer",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const headOff = settling;",
+        "replace": "const headOff = false;"
+      }
+    ]
+  },
+  "tiling-primary": {
+    "control": "Review of #305, S3-3: only the primary pointer starts a gesture: removed, a second finger on another handle takes over the drag and its release ends the first finger's press (the hold and the slots' cover lapse)",
+    "spec": "a second finger on another handle",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return handlePress.button === 0 && handlePress.isPrimary;",
+        "replace": "return handlePress.button === 0;"
+      }
+    ]
+  },
+  "tiling-hit-coarse": {
+    "control": "ADR-0015 §5.2: a divider's hit area is 24 px on a coarse pointer: removed, 8 px",
+    "spec": "a coarse pointer: the divider takes 24 px",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const hit = coarse ? 24 : 8;",
+        "replace": "const hit = 8;"
+      }
+    ]
+  },
+  "tiling-key-held": {
+    "control": "Review of #305, S3-4: the terminals keep their size while a divider is stepped from the keyboard and take the new one at the commit: removed, the terminal's engine is told its size at every press",
+    "spec": "a divider stepped from the keyboard: the terminal",
+    "target": "dashboard",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "if (!stepping) setHeld(sizesNow());",
+        "replace": "if (!stepping) void 0;"
+      }
+    ]
   }
 }

@@ -81,7 +81,7 @@ import { chipTone, connecting, statusLabel, tone, useConn, useConnectionOpen } f
 import { usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
 import { kindIcon } from './TabStrip';
-import { captureMarks } from './tiling/drag';
+import { captureMarks, startsGesture } from './tiling/drag';
 import { useViewPrefs } from './tiling/view-prefs';
 import { WorkspaceList, workspaceLabel } from './WorkspaceList';
 
@@ -263,6 +263,7 @@ export function PaneHeader({
   onEnter,
   onHeight,
   exitFocus,
+  inert = false,
 }: {
   /** Null: the empty pane. */
   tab: Tab | null;
@@ -282,6 +283,8 @@ export function PaneHeader({
   onHeight: (h: number) => void;
   /** Focus: the button that ends it, in the top-right pane's header. */
   exitFocus: (() => void) | null;
+  /** Takes no pointer (the settle, §5.2): neither the header nor its buttons. */
+  inert?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -322,10 +325,12 @@ export function PaneHeader({
             : 'bg-surface',
         tried && 'ring-2 ring-amber-500 ring-inset',
         !narrow && 'cursor-grab active:cursor-grabbing',
+        inert && 'pointer-events-none',
       )}
       style={style}
+      data-inert={inert ? 'true' : undefined}
       onPointerDown={(e) => {
-        if (e.button !== 0 || !onHandle(e.target)) return;
+        if (!startsGesture(e) || !onHandle(e.target)) return;
         // The keys stay where they are; no text is selected.
         e.preventDefault();
         onPress(e);

@@ -71,7 +71,7 @@ import {
   type Tile,
   type Zone,
 } from '@/runtime/layout/tile';
-import { WorkspaceFull, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
+import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
 import { FrameSlot, PaneState, type BesideAction } from './Panes';
 import { EmptyPane, PaneHeader, PhoneBar, type PaneActions } from './PaneHeader';
 import {
@@ -79,7 +79,9 @@ import {
   capture,
   captureMarks,
   setDragPhase,
+  mayGiveBack,
   setDropWorkspace,
+  startsGesture,
   takeKeys,
   track,
   useDragPhase,
@@ -166,6 +168,12 @@ function usePresses(): { down: RefObject<boolean>; ended: RefObject<number> } {
 
 /** Where a dragged pane or resource would land. */
 type Target = { edge: Side } | { key: string; zone: Zone } | { ws: string };
+
+/** Who had the keys when a drag began, and the guard's mark then. */
+interface Had {
+  tab: string | null;
+  mark: number;
+}
 
 interface Grab {
   src: { pane: string } | { res: { machine: MachineSummary; item: InventoryItem } };
@@ -313,6 +321,14 @@ export function Tiling({
   // first move; no slot taking the pointer, from its press and through the settle.
   const coverUp = dragNow === 'move';
   const slotsOff = dragNow !== null || settling;
+  // And the headers through the settle: a press on a header gives its pane
+  // the keys, and one that a change moved under the pointer is not the one
+  // the user meant (review of #305, S2-1).
+  const headOff = settling;
+
+  // The gesture under way from this view: given up if the view goes.
+  const gesture = useRef<(() => void) | null>(null);
+  useEffect(() => () => gesture.current?.(), []);
 
   /** The terminals' frame sizes now (held while a divider moves). */
   const sizesNow = (): ReadonlyMap<string, { w: number; h: number }> => {
@@ -331,22 +347,31 @@ export function Tiling({
    * Workspace, so Escape (which ends a drag) is the dashboard's and never
    * reaches a frame (the implementer's reading of §5.2). Returns the tab
    * that had them, given them back by dragEnds. */
-  const dragStarts = (): string | null => {
-    const had = latest.current.keys;
+  const dragStarts = (): Had => {
+    const had = { tab: latest.current.keys, mark: workspace.autoMark };
     setDragPhase('move');
     takeKeys(box.current);
     return had;
   };
-  const dragEnds = (had: string | null) => {
-    const tab = had === null ? undefined : latest.current.slots.find((t) => t.id === had);
+  const dragEnds = (had: Had | null) => {
+    if (had === null) return;
+    const tab = had.tab === null ? undefined : latest.current.slots.find((t) => t.id === had.tab);
     if (tab === undefined || tab.idle !== null) return;
+    const back = mayGiveBack({
+      had: had.tab,
+      shown: workspace.shownPanes(),
+      ended: accessEnded(tab),
+      markThen: had.mark,
+      markNow: workspace.autoMark,
+    });
+    if (!back) return;
     onGive();
     tab.host.focus();
   };
 
   // ---- dividers ------------------------------------------------------------
   const pressDivider = (e: ReactPointerEvent<HTMLDivElement>, d: Divider) => {
-    if (e.button !== 0) return;
+    if (!startsGesture(e)) return;
     e.preventDefault();
     capture(e.currentTarget, e.pointerId);
     setDragPhase('press');
@@ -354,11 +379,11 @@ export function Tiling({
     const row = d.dir === 'row';
     const start = row ? e.clientX : e.clientY;
     let moved = false;
-    let had: string | null = null;
+    let had: Had | null = null;
     let delta = 0;
     let rest = 0;
     setHeld(sizesNow());
-    track({
+    gesture.current = track(e.pointerId, {
       move: (m) => {
         delta = (row ? m.clientX : m.clientY) - start;
         if (!moved && Math.abs(delta) <= DRAG_START) return;
@@ -395,11 +420,17 @@ export function Tiling({
               : null;
     if (k === null) return;
     e.preventDefault();
-    const now = slide !== null && slide.div.path.join('.') === d.path.join('.') ? slide.weights : d.weights;
+    const stepping = slide !== null && slide.div.path.join('.') === d.path.join('.');
+    const now = stepping ? slide.weights : d.weights;
     const weights = keyWeights({ index: d.index, weights: now }, k);
+    // The terminals keep their size while the keys step, and take the new
+    // one when it is committed: one engine resize, not one a press (review
+    // of #305, S3-4).
+    if (!stepping) setHeld(sizesNow());
     setSlide({ div: d, weights });
     window.clearTimeout(keyTimer.current);
     keyTimer.current = window.setTimeout(() => {
+      setHeld(null);
       setSlide(null);
       workspace.resize(d.path, weights);
     }, KEY_COMMIT_MS);
@@ -445,9 +476,9 @@ export function Tiling({
     const x0 = e.clientX;
     const y0 = e.clientY;
     let on = false;
-    let had: string | null = null;
+    let had: Had | null = null;
     let target: Target | null = null;
-    track({
+    gesture.current = track(e.pointerId, {
       move: (m) => {
         if (!on && Math.hypot(m.clientX - x0, m.clientY - y0) <= DRAG_START) return;
         if (!on) had = dragStarts();
@@ -582,6 +613,7 @@ export function Tiling({
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
                 width={t.rect.w}
+                inert={headOff}
                 exitFocus={
                   topRight !== null && topRight.key === t.key ? () => setPrefs({ focus: false }) : null
                 }

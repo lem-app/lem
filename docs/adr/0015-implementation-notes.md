@@ -782,3 +782,18 @@ Found while building, for the ADR's owner:
   pointer, then a click) is not planted on its own: the settle is one rule for every cause (it
   watches the shown slots' rectangles, whatever moved them), planted here through a drop and a
   keyboard resize.
+
+### 5.1 Review of #305
+
+| Note | Fix | Test; planted fault |
+|---|---|---|
+| S2-1: through the settle a header press gave its pane the keys, though a change had just moved it under the pointer | The headers take no pointer through the settle (`headOff`), as the slots: no keys, no drag, split, zoom or close | `workspace-tiling.spec.ts` (`[secure]` a header moved under the pointer by keyboard steps, clicked at once: no keys; after the settle, the keys); runtime mutation `tiling-head-settle`, killed |
+| S3-1: the keys given back at a drag's end without checking the frame | `mayGiveBack`: only to a pane still shown, its access not ended, and no change of no act of the user's (`autoMark`) since the drag began; else they stay on the Workspace | `drag.test.ts`; dashboard mutation `drag-give-back-checks`, killed |
+| S3-2: a gesture outlived its handle | `track` ends the gesture, applying nothing, when its pointer's capture is lost (the handle unmounted) and when the view or list unmounts | `drag.test.ts`; dashboard mutation `drag-lost-capture`, killed |
+| S3-3: two touches shared one gesture | Only the primary pointer starts a gesture (`startsGesture`); a gesture follows its own pointer only; one gesture at a time | `drag.test.ts`; `workspace-tiling.spec.ts` (`[secure]` a second finger on the divider during a header press, Chromium); dashboard mutation `drag-own-pointer`, runtime `tiling-primary`, both killed |
+| S3-4: a keyboard step resized the terminals at each press | The terminals are held at their size from the first step until the commit, as for the pointer | `workspace-tiling.spec.ts` (four steps: one or two engine resizes); runtime mutation `tiling-key-held` (`[regression]`), killed |
+| S3-5: `aria-valuenow` behind the keyboard steps | Already live: the dividers are laid from the live weights. A test now reads it at each press, before the commit | `workspace.test.tsx` |
+| S3-6: WB-07's reach; the coarse hit area | WB-07 records any node holding a frame removed or added (a `MutationObserver`), the frames' order, and a mark in every frame, through a swap, an edge drop, keyboard steps, a drop on another workspace's entry, a switch and a reorder. The coarse pointer's 24 px is checked | `workspace-tiling.spec.ts`; runtime mutation `tiling-hit-coarse`, killed |
+
+Still Chromium-only: the runtime mutations (no entry names another project). The specs pass on
+WebKit in `rt-box`; on Firefox (`runtime-e2e.sh`) they were run before these fixes.
