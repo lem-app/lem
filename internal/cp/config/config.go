@@ -105,6 +105,7 @@ const (
 	EnvTURNSecret        = "LEM_TURN_SECRET"
 	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
 	EnvOwnTabs           = "LEM_OWN_TABS"
+	EnvPanes             = "LEM_PANES"
 )
 
 // scalarEnv lists the variables that, when any is set, switch the control
@@ -113,6 +114,7 @@ var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvOriginSuffixOwned, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
 	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled, EnvOwnTabs,
+	EnvPanes,
 }
 
 // Config is everything ADR-0002 and ADR-0003 make configurable.
@@ -186,6 +188,14 @@ type Config struct {
 	// tab (ADR-0014; control.json's "own_tabs" block, LEM_OWN_TABS): off by
 	// default. OwnTabs says whether they are on.
 	OwnTabsEnabled bool
+	// PanesEnabled is the deployment's switch for workspaces and panes
+	// (ADR-0015 step 2; control.json's "panes" block, LEM_PANES): on, the
+	// dashboard migrates the user's workspace document to version 2 and
+	// writes version 2; off (the default), it keeps version 1 and refuses
+	// a stored version 2. It only tells the dashboard (me.response's
+	// panes): the control plane accepts and stores either version whatever
+	// it says.
+	PanesEnabled bool
 	// AbuseContact is the deployment's abuse mailbox (ADR-0011 §12.3), an
 	// email address: every refused report names it, so a reporter whose
 	// report a limit turned away can still reach the operator. "" names
@@ -573,6 +583,9 @@ type fileConfig struct {
 	OwnTabs *struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"own_tabs"`
+	Panes *struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"panes"`
 	Session *struct {
 		Idle     *string `json:"idle"`
 		Absolute *string `json:"absolute"`
@@ -707,6 +720,33 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: own tabs enabled %q is not a boolean", s))
 		}
 		c.OwnTabsEnabled = b
+	}
+	var panesFile *bool
+	if f.Panes != nil {
+		panesFile = f.Panes.Enabled
+	}
+	// LEM_PANES is on or off (lem.env's words), or a boolean; on and off
+	// are read as true and false, so they agree with the file's.
+	panesEnv := func(name string) (string, bool) {
+		v, ok := env(name)
+		if name == EnvPanes {
+			switch v {
+			case "on":
+				v = "true"
+			case "off":
+				v = "false"
+			}
+		}
+		return v, ok
+	}
+	if s, err := merge(panesEnv, EnvPanes, boolPtrString(panesFile)); err != nil {
+		errs = append(errs, err)
+	} else if s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: %s %q is not on, off or a boolean", EnvPanes, s))
+		}
+		c.PanesEnabled = b
 	}
 	var idleFile, absFile *string
 	if f.Session != nil {

@@ -1258,6 +1258,8 @@ func examples() map[string][]example {
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, Sharing: true}),
 			ex("app-sharing", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, Sharing: true, AppSharing: true}),
+			ex("panes", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, Panes: true}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},

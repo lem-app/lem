@@ -240,6 +240,9 @@ const conns = new Map();      // cid -> connection
 let globalHooks = new Set();
 // The own-tab deployment switch (ADR-0014): off unless the hook says on.
 const ownTab = () => globalHooks.has('own-tab');
+// The panes deployment switch (ADR-0015 step 2, LEM_PANES): off unless the
+// hook says on; it only sets me.response's panes.
+const panes = () => globalHooks.has('panes');
 // Harness only, what a first visit on a slow browser can meet (the field
 // report of 2026-12-08). `sw-late-claim` serves the label worker with no
 // clients.claim() on activation, and none on the start page's `claim` until
@@ -416,7 +419,9 @@ async function api(req, res, url) {
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
                 step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
                 // config.OwnTabs: the deployment's switch (the global hook).
-                ...(ownTab() ? { own_tab: true } : {}) });
+                ...(ownTab() ? { own_tab: true } : {}),
+                // config.PanesEnabled: the deployment's switch (the global hook).
+                ...(panes() ? { panes: true } : {}) });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
             // A session's hook engine:<machine>:<version> gives that machine

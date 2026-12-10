@@ -20,7 +20,7 @@ import type { MeResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { NoticesStore } from '@/lib/notices';
 import type { Workspace } from '@/runtime/workspace';
-import type { WorkspaceSync } from '@/runtime/workspace-sync';
+import type { SyncHandle } from '@/runtime/workspace-sync';
 
 export interface Lem {
   cfg: DashboardConfig;
@@ -30,7 +30,7 @@ export interface Lem {
   workspace: Workspace;
   /** Reads and writes the workspace on the control plane; absent in tests
    * that need none (then the workspace counts as saved). */
-  workspaceSync?: WorkspaceSync;
+  workspaceSync?: SyncHandle;
   /** The undismissed machine notices, shared by the banner and the top bar. */
   machineNotices: NoticesStore;
   signOut: () => void;

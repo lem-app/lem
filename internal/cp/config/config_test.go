@@ -485,6 +485,46 @@ func TestOwnTabsSwitch(t *testing.T) {
 	}
 }
 
+// Workspaces and panes (ADR-0015 step 2) are off unless panes.enabled or
+// LEM_PANES turns them on. LEM_PANES takes on and off (lem.env's words) as
+// well as a boolean, and agrees with the file by value.
+func TestPanesSwitch(t *testing.T) {
+	c, err := withFile(nil, goodFile)
+	if err != nil || c.PanesEnabled {
+		t.Fatalf("panes on by default: %+v %v", c, err)
+	}
+	on := strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": true}, "signup"`, 1)
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		file string
+		on   bool
+		want string
+	}{
+		"file on":              {file: on, on: true},
+		"file off":             {file: strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": false}, "signup"`, 1)},
+		"env on":               {env: map[string]string{config.EnvPanes: "on"}, file: goodFile, on: true},
+		"env off":              {env: map[string]string{config.EnvPanes: "off"}, file: goodFile},
+		"env a boolean":        {env: map[string]string{config.EnvPanes: "1"}, file: goodFile, on: true},
+		"env on, file on":      {env: map[string]string{config.EnvPanes: "on"}, file: on, on: true},
+		"env not on or off":    {env: map[string]string{config.EnvPanes: "maybe"}, file: goodFile, want: "LEM_PANES"},
+		"unknown key":          {file: strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": true, "x": 1}, "signup"`, 1), want: "unknown field"},
+		"env contradicts file": {env: map[string]string{config.EnvPanes: "off"}, file: on, want: "disagree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := withFile(tc.env, tc.file)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want an error containing %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || c.PanesEnabled != tc.on {
+				t.Fatalf("%+v %v", c, err)
+			}
+		})
+	}
+}
+
 // TrustedEmail: lower-cased, and only from an issuer marked
 // email_verified_trusted that verified it.
 func TestTrustedEmail(t *testing.T) {

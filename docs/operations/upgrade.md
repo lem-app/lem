@@ -146,6 +146,11 @@ The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except acro
   `/var/lib/lem/control/control.db`:
   `DELETE FROM workspaces WHERE state LIKE '{"v":2,%';`. Those users start again with an empty
   workspace; their own tabs and shares are untouched.
+- **`LEM_PANES` turned off again** (ADR-0015 step 2). With it on, the dashboard moves each user's
+  workspace document to version 2 when they open it and saves version 2. Turned off, the
+  dashboard keeps version 1 and refuses a stored version 2: those users' Workspace keeps working in
+  the page but shows "Not saved" and saves nothing, until the switch is on again or the operator
+  deletes their rows as above (only layouts are lost).
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.
