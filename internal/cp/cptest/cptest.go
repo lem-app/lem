@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -41,6 +42,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/server"
+	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -206,6 +208,11 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	for _, f := range opts {
 		f(&Setup{Config: cfg, Server: &o})
 	}
+	if cfg.DatabasePath == filepath.Join(dir, "cp.db") {
+		if err := os.WriteFile(cfg.DatabasePath, migrated(t), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	core, err := server.Open(context.Background(), cfg, o)
 	if err != nil {
 		t.Fatal(err)
@@ -227,6 +234,48 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 		gh.Close()
 	})
 	return h
+}
+
+// schema is the bytes of a database file with every migration applied and
+// nothing else, made once per test process. Migrating a new database is
+// SQLite parsing a few hundred statements, about a second of CPU under the
+// race detector (whose checkptr instruments the transpiled SQLite), and was
+// a third of a harness's CPU: internal/cp/live ran past go test's
+// 10-minute limit on a busy machine. Each harness starts from its own copy;
+// server.Open still runs the migrations over it, finds each applied and
+// checks its checksum. The store's own tests migrate from nothing.
+var schema struct {
+	once sync.Once
+	b    []byte
+	err  error
+}
+
+func migrated(t testing.TB) []byte {
+	t.Helper()
+	schema.once.Do(func() {
+		dir, err := os.MkdirTemp("", "cptest-schema-")
+		if err != nil {
+			schema.err = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "cp.db")
+		db, err := store.Open(context.Background(), p)
+		if err != nil {
+			schema.err = err
+			return
+		}
+		// Closing the last connection checkpoints the WAL into the file.
+		if err := db.Close(); err != nil {
+			schema.err = err
+			return
+		}
+		schema.b, schema.err = os.ReadFile(p)
+	})
+	if schema.err != nil {
+		t.Fatalf("cptest: the migrated database: %v", schema.err)
+	}
+	return schema.b
 }
 
 // Response is a finished request.
