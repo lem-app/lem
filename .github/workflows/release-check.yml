@@ -22,12 +22,12 @@
 # halves, the installers and the release pipeline, both macOS workflows,
 # the dashboard, the licence headers), each green. Runs are matched by
 # workflow file and jobs by name within that run, so no pull request's run
-# counts. A suite main's push run skipped because the pull request that
-# merged the commit had already run it green on the same tree (reuse.yml)
-# counts only if that proof holds here, checked again from the API by the
-# same script (scripts/ci-reuse.sh: the merge commit's tree is the tree
-# gate.yml's run on the pull request tested, and every job of the suite in
-# that run green); a skip alone counts for nothing. A tag pushed before
+# counts (scripts/ci-full-green.sh). A suite main's push run skipped
+# because the pull request that merged the commit had already run it green
+# on the same tree (reuse.yml) counts only if that proof holds here,
+# checked again from the API by the same script (scripts/ci-reuse.sh), and
+# no attempt of its jobs ran on main and failed; a skip alone counts for
+# nothing. A tag pushed before
 # main's runs finish fails it: re-run the failed jobs once they are green
 # (a v* tag cannot be moved). Read-only, like the rebuild.
 
@@ -80,68 +80,21 @@ jobs:
       actions: read
       pull-requests: read
     steps:
-      - name: Checkout (scripts/ci-reuse.sh)
+      - name: Checkout (scripts/ci-full-green.sh, scripts/ci-reuse.sh)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci-reuse.sh
+          sparse-checkout: |
+            scripts/ci-full-green.sh
+            scripts/ci-reuse.sh
           sparse-checkout-cone-mode: false
 
-      - name: On main, each workflow's run on it green with every job it must hold
+      # The table of workflows and their jobs, and the check of a suite main
+      # skipped on its pull request's proof, are in the script (tested in
+      # scripts/test/harness-test.sh section 16).
+      - name: On main, each workflow's run on it green with every job it must hold (scripts/ci-full-green.sh)
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # On main: main is the tagged commit or ahead of it.
-          st="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
-          case "$st" in identical | behind) ;; *) echo "release-check: $SHA is not on main ($st)" >&2; exit 1 ;; esac
-          # The runs on the commit from main's own triggers, never a pull request's.
-          runs="$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
-            --jq '.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")
-                  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at] | @tsv')"
-          printf '%s\n' "$runs"
-          missing=0
-          # <workflow file>|<its suite for scripts/ci-reuse.sh, or ->|<every job its run must hold, green; ';' between>
-          while IFS='|' read -r wf suite jobs; do
-            # The newest run of that workflow on the commit that succeeded.
-            id="$(awk -F'\t' -v w=".github/workflows/$wf" '$1 == w && $3 == "completed" && $4 == "success" {print $5 "\t" $2}' <<<"$runs" | sort -r | head -1 | cut -f2)"
-            if [ -z "$id" ]; then
-              echo "release-check: no green run of $wf on $SHA" >&2
-              missing=1
-              continue
-            fi
-            got="$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | [.name, (.conclusion // "-")] | @tsv')"
-            IFS=';' read -ra want <<<"$jobs"
-            short=()
-            for j in "${want[@]}"; do
-              awk -F'\t' -v j="$j" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got" || short+=("$j")
-            done
-            [ "${#short[@]}" = 0 ] && continue
-            # Not run on main: green only if the pull request's run proves it
-            # for this very tree, checked here, not taken from main's run.
-            if [ "$suite" != - ]; then
-              proof="$(scripts/ci-reuse.sh "$suite" "$SHA")" || proof="proven=false"
-              printf '%s: %s\n' "$wf" "$proof"
-              if grep -qx 'proven=true' <<<"$proof"; then
-                echo "release-check: $wf: not run on main, proven on its pull request for this tree ($(sed -n 's/^reason=//p' <<<"$proof"))"
-                continue
-              fi
-            fi
-            for j in "${short[@]}"; do
-              echo "release-check: $wf run $id has no green job \"$j\"" >&2
-            done
-            missing=1
-          done <<'WANT'
-          runtime-e2e.yml|runtime|runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2)
-          e2e.yml|-|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
-          go.yml|go|go;go (tmux 3.8);go (tmux 3.2a)
-          bundle.yml|bundle|bundle (part 1);bundle (part 2)
-          installer.yml|installer|installer (debian12);installer (ubuntu2204);installer (alma9);release pipeline
-          macos.yml|macos|darwin unit tests (macos-15 arm64)
-          macos-installer.yml|macos_installer|test releases with the darwin tarball (ubuntu);install, both LaunchAgents, uninstall (macos-15 arm64);curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
-          dashboard.yml|-|dashboard
-          ci.yml|-|license-headers
-          WANT
-          exit "$missing"
+        run: scripts/ci-full-green.sh "$SHA"

@@ -34,7 +34,11 @@
 # gate-tested-tree-<tree>). When this pull request is merged and main's
 # commit has that very tree, main's push run skips each full-tier suite
 # this run passed (reuse.yml, scripts/ci-reuse.sh; release-check.yml checks
-# the same proof). The e2e suite is not reused: main runs its full form.
+# the same proof). The proof rests on GitHub's record of the run (its
+# referenced_workflows at this pull request's merge ref, a merge of this
+# head onto main), the artifact only cross-checks it. Not reused: the e2e
+# suite (main runs its full form), and any merge that changes .github/ or
+# scripts/.
 #
 # A label other than full-ci, or an edit that leaves the base where it was,
 # changes nothing the gate tests: such a run gets a concurrency group of

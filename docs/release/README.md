@@ -90,7 +90,12 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    `full-green`, refuses unless `SHA` is on main and CI's full tier is green on it. For each of
    main's workflows (runtime, e2e, Go, bundle, installer, both macOS ones, dashboard, CI), a run on
    `SHA` from a push, the schedule or a manual run must have succeeded, with every shard and job it
-   must hold green. Only then does `build` run: it builds `SHA` in the same containers, read-only,
+   must hold green (`scripts/ci-full-green.sh`). A suite main skipped because the merged pull
+   request already passed it on the same tree (`reuse.yml`) counts only if `scripts/ci-reuse.sh`
+   proves that again. Its proof needs the pull request's gate run, which GitHub deletes after 90
+   days: for an older commit, run each skipped workflow by hand (`gh workflow run <file> --ref
+   vX.Y.Z`), which runs everything and counts. A merge pushed with `[skip ci]` has no main run at
+   all, so a tag on it cannot be released. Only then does `build` run: it builds `SHA` in the same containers, read-only,
    and publishes only `SHA256SUMS` and the unsigned manifest as the artifact
    `release-hashes-vX.Y.Z`. No green, no artifact, so step 2 has nothing to compare with. If you
    tagged before main's runs finished, re-run the failed jobs once they are green (the tag cannot

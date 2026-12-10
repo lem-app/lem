@@ -22,6 +22,8 @@ RUN apt-get update \
  && useradd --uid 10001 --create-home --home-dir /home/t t \
  && install -d -o 10001 -g 10001 /work /work/repo /work/repo/.git /work/repo/.claude
 COPY --chown=10001:10001 scripts /work/repo/scripts
+# The reused suites behave the same on a pull request as on main (section 16).
+COPY --chown=10001:10001 .github/workflows /work/repo/.github/workflows
 # lem_rotate_coturn_log (deploy/bin/lem-common.sh): the coturn log's size bound.
 COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
 # The host guard hook's wiring (scripts/hooks/host-guard.sh).

@@ -7,8 +7,9 @@
 # this commit's tree (scripts/ci-reuse.sh: the proof, and why it fails
 # closed). Each full-tier workflow calls it first on a push, and runs its
 # jobs unless the output `proven` is exactly true: a failed, cancelled or
-# skipped check runs them. A pull request that ran the gate only, a fork's,
-# a merge after main moved, the schedule and workflow_dispatch run them.
+# skipped check runs them, and so does a re-run. A pull request that ran the
+# gate only, a fork's, a merge after main moved, a merge that changes CI
+# itself, the schedule and workflow_dispatch run them.
 # release-check.yml's full-green checks the same proof itself for a commit
 # whose run skipped a suite.
 
@@ -55,9 +56,18 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           SUITE: ${{ inputs.suite }}
+          ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          out="$(scripts/ci-reuse.sh "$SUITE" "$SHA")"
+          # A re-run always runs the suite: its first attempt may have run
+          # it on this very commit and failed (review pr-289 S2.2).
+          if [ "$ATTEMPT" != 1 ]; then
+            out="$(printf 'proven=false\nreason=attempt %s: a re-run on main runs the suite' "$ATTEMPT")"
+          else
+            out="$(scripts/ci-reuse.sh "$SUITE" "$SHA")" || out="proven=false"
+          fi
           printf '%s\n' "$out"
-          printf '%s\n' "$out" >>"$GITHUB_OUTPUT"
           { echo "### $SUITE on $SHA"; echo; printf '%s\n' "$out" | sed 's/^/- /'; } >>"$GITHUB_STEP_SUMMARY"
+          # The output is the contract alone, and last: true only on an
+          # exact proven=true line.
+          if grep -qx 'proven=true' <<<"$out"; then echo proven=true; else echo proven=false; fi >>"$GITHUB_OUTPUT"

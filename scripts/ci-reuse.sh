@@ -24,26 +24,37 @@
 # Prints proven=true|false and reason=<why> ($GITHUB_OUTPUT's format); with
 # proven=true also pr=, run= and tree=. A verdict exits 0, a usage error 2.
 #
-# It fails closed: whatever it cannot prove, an API error included, is
-# proven=false, and main runs the suite. Every part of the proof is needed:
+# It fails closed: whatever it cannot prove, an API error included (its
+# message kept in reason=), is proven=false, and main runs the suite. The
+# evidence is what GitHub records, not what a run says of itself (review
+# pr-289 S1.1); every part is needed:
 #   1. <sha> is the merge commit (merge_commit_sha) of exactly one merged
-#      pull request into main, whose head is a branch of this repository.
-#      A fork's pull request is never reused: its run's files came from
-#      outside, and such runs are rare enough to run again.
-#   2. A run of gate.yml on that pull request, event pull_request, on its
-#      last head (head_sha, head branch and head repository the pull
-#      request's), completed, conclusion success, its `gate` job green.
-#      A cancelled or failed run proves nothing.
-#   3. That run's plan job uploaded the artifact gate-tested-tree-<tree>,
-#      <tree> being the tree of the merge commit the run checked out
-#      (refs/pull/N/merge, the same in every job of the run), and <tree> is
-#      <sha>'s tree. Equal trees are equal files, so whatever main moved or
-#      however the pull request was merged, nothing main holds went
-#      untested; main having moved since the run makes the trees differ.
-#   4. In that run, every job of the suite (named as gate.yml calls it)
-#      green. A pull request that ran the gate only has them skipped.
-# release-check.yml's full-green runs this same check itself for a commit
-# whose main run skipped a suite on its strength.
+#      pull request into main, whose head is a branch of this repository
+#      (a fork's is never reused), and no other pull request, in any state
+#      or base, was ever opened from that branch: a sibling cannot have run
+#      a gate.yml of its own on the same head.
+#   2. The merge changes nothing under .github/ or scripts/: CI's own
+#      changes get a full run on main.
+#   3. The runs of gate.yml on that head (event pull_request, the pull
+#      request's head branch and repository), newest first. A run speaks
+#      for this commit when GitHub's record binds it: every entry of its
+#      referenced_workflows is at refs/pull/<pr>/merge with one sha, M; M's
+#      tree is <sha>'s tree, its second parent the head and its first
+#      parent on main. Then the run executed main's own gate.yml on main's
+#      own files. Runs that are not bound (another base, an older merge,
+#      a label or edit that ran nothing: no `gate` job) are passed over.
+#   4. The newest bound, completed run decides (a later red run beats an
+#      earlier green one): conclusion success, its `gate` job green, every
+#      job of the suite green, and exactly one gate-tested-tree-<tree>
+#      artifact (the plan job's record, a cross-check), naming this tree.
+# Equal trees are equal files, so however the pull request was merged,
+# nothing main holds went untested; main having moved since the run makes
+# the trees differ. release-check.yml's full-green (scripts/ci-full-green.sh)
+# runs this same check itself.
+#
+# Each check is one line ending in `# check:<name>`: the harness tests
+# (scripts/test/harness-test.sh section 16) take each out in turn and show
+# its forged case then passing.
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -85,55 +96,81 @@ no() {
   echo "reason=$*"
   exit 0
 }
-api() { "$GH" api "$1" 2>/dev/null; }
+ERR="$(mktemp)"
+trap 'rm -f "$ERR"' EXIT
+# api [--paginate] PATH: the JSON (pages one after another); on failure,
+# status 1 and the error in apierr.
+api() { "$GH" api "$@" 2>"$ERR"; }
+apierr() { tr '\n' ' ' <"$ERR" | cut -c1-200; }
 hex40() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
-tree="$(api "repos/$REPO/git/commits/$SHA" | jq -r '.tree.sha // empty' 2>/dev/null)"
-hex40 "$tree" || no "no tree for $SHA"
+c="$(api "repos/$REPO/git/commits/$SHA")" || no "no commit $SHA: $(apierr)"
+tree="$(jq -r '.tree.sha // empty' <<<"$c" 2>/dev/null)"
+parent="$(jq -r '.parents[0].sha // empty' <<<"$c" 2>/dev/null)"
+hex40 "$tree" && hex40 "$parent" || no "no tree or first parent for $SHA"
 
-pulls="$(api "repos/$REPO/commits/$SHA/pulls" | jq -c --arg sha "$SHA" \
-  '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main")]' 2>/dev/null)" ||
-  no "no pull request list for $SHA"
-[ "$(jq length <<<"$pulls")" = 1 ] || no "$SHA is the merge of $(jq length <<<"$pulls" 2>/dev/null || echo no) pull requests into main, not one"
+p="$(api "repos/$REPO/commits/$SHA/pulls")" || no "no pull request list for $SHA: $(apierr)"
+pulls="$(jq -c --arg sha "$SHA" '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main")]' <<<"$p" 2>/dev/null)" ||
+  no "an unreadable pull request list for $SHA"
+[ "$(jq length <<<"$pulls")" = 1 ] || no "$SHA is the merge of $(jq length <<<"$pulls") pull requests into main, not one"
 pr="$(jq -r '.[0].number' <<<"$pulls")"
 head="$(jq -r '.[0].head.sha' <<<"$pulls")"
 ref="$(jq -r '.[0].head.ref' <<<"$pulls")"
 from="$(jq -r '.[0].head.repo.full_name // empty' <<<"$pulls")"
-[ "$from" = "$REPO" ] || no "pull request #$pr is from ${from:-a deleted repository}, not a branch of $REPO"
-hex40 "$head" || no "pull request #$pr has no head"
+[[ "$pr" =~ ^[0-9]+$ ]] && hex40 "$head" && [ -n "$ref" ] || no "pull request #$pr has no head"
+[ "$from" = "$REPO" ] || no "pull request #$pr is from ${from:-a deleted repository}, not a branch of $REPO"  # check:same-repo
 
-runs="$(api "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$head&event=pull_request&per_page=100" | jq -r \
-  --arg head "$head" --arg ref "$ref" --arg repo "$REPO" \
-  '.workflow_runs | sort_by(.created_at) | reverse | .[]
+s="$(api --paginate "repos/$REPO/pulls?head=${REPO%%/*}:$ref&state=all&per_page=100")" || no "no pull requests from $ref: $(apierr)"
+mapfile -t siblings < <(jq -r '.[].number' <<<"$s" 2>/dev/null)
+[ "${#siblings[@]}" = 1 ] && [ "${siblings[0]}" = "$pr" ] || no "$ref is the head of pull requests ${siblings[*]:-none}, not #$pr alone"  # check:one-pr-from-head
+
+d="$(api "repos/$REPO/compare/$parent...$SHA")" || no "no diff for $SHA: $(apierr)"
+mapfile -t files < <(jq -r '.files[]?.filename' <<<"$d" 2>/dev/null)
+[ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the merge's diff lists ${#files[@]} files (none, or perhaps cut short)"
+! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the merge changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
+
+r="$(api --paginate "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$head&event=pull_request&per_page=100")" ||
+  no "no gate.yml runs for #$pr: $(apierr)"
+runs="$(jq -s -r --arg head "$head" --arg ref "$ref" --arg repo "$REPO" \
+  '[.[].workflow_runs[]] | sort_by(.created_at) | reverse | .[]
    | select(.path == ".github/workflows/gate.yml" and .event == "pull_request" and .head_sha == $head
-            and .head_branch == $ref and .head_repository.full_name == $repo
-            and .status == "completed" and .conclusion == "success")
-   | .id' 2>/dev/null)" || no "no gate.yml runs for #$pr"
-[ -n "$runs" ] || no "no green gate.yml run on #$pr's head $head"
+            and .head_branch == $ref and .head_repository.full_name == $repo and .status == "completed")
+   | .id' <<<"$r" 2>/dev/null)" || no "an unreadable run list for #$pr"
 
 mapfile -t want < <(jobs_of "$SUITE")
-why=""
 for run in $runs; do
   [[ "$run" =~ ^[0-9]+$ ]] || continue
-  arts="$(api "repos/$REPO/actions/runs/$run/artifacts?per_page=100" | jq -r '.artifacts[].name' 2>/dev/null)" ||
-    { why="run $run: no artifact list"; continue; }
-  if ! grep -qxF "gate-tested-tree-$tree" <<<"$arts"; then
-    t="$(grep -m1 -oE '^gate-tested-tree-[0-9a-f]{40}$' <<<"$arts" | cut -d- -f4)"
-    why="run $run tested tree ${t:-unrecorded}, $SHA has $tree"
-    continue
-  fi
-  got="$(api "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100" |
-    jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' 2>/dev/null)" || { why="run $run: no job list"; continue; }
+  # Bound by GitHub's record to main's merge of this head (3.)?
+  o="$(api "repos/$REPO/actions/runs/$run")" || no "no run $run: $(apierr)"
+  mapfile -t refs < <(jq -r '.referenced_workflows[]? | .ref + " " + .sha' <<<"$o" 2>/dev/null | sort -u)
+  [ "${#refs[@]}" = 1 ] || continue  # check:one-merge-commit
+  m="${refs[0]#* }"
+  [ "${refs[0]%% *}" = "refs/pull/$pr/merge" ] || continue  # check:this-pr
+  hex40 "$m" || continue
+  mc="$(api "repos/$REPO/git/commits/$m")" || no "no commit $m: $(apierr)"
+  [ "$(jq -r '.tree.sha' <<<"$mc")" = "$tree" ] || continue  # check:merge-tree
+  [ "$(jq -r '.parents | length' <<<"$mc")" = 2 ] && [ "$(jq -r '.parents[1].sha' <<<"$mc")" = "$head" ] || continue  # check:merge-head
+  base="$(jq -r '.parents[0].sha' <<<"$mc")"
+  hex40 "$base" || continue
+  st="$(api "repos/$REPO/compare/$base...main")" || no "no comparison of $base with main: $(apierr)"
+  case "$(jq -r '.status' <<<"$st")" in ahead | identical) ;; *) continue ;; esac  # check:base-on-main
+  j="$(api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100")" || no "no job list for run $run: $(apierr)"
+  got="$(jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' <<<"$j" 2>/dev/null)" || no "an unreadable job list for run $run"
+  # A label or an edit that ran nothing has no `gate` job: it speaks for nothing.
+  awk -F'\t' '$1 == "gate" {f = 1} END {exit !f}' <<<"$got" || continue
+  # The newest bound run decides (4.).
+  [ "$(jq -r '.conclusion' <<<"$o")" = success ] || no "gate.yml run $run, the newest on this tree, ended $(jq -r '.conclusion' <<<"$o")"
   green() { awk -F'\t' -v j="$1" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; }
-  green gate || { why="run $run: its gate job is not green"; continue; }
-  miss=""
-  for j in "${want[@]}"; do green "$j" || { miss="$j"; break; }; done
-  [ -z "$miss" ] || { why="run $run: \"$miss\" is not green (the plan did not ask for $SUITE, or it failed)"; continue; }
+  green gate || no "run $run: its gate job is not green"
+  for w in "${want[@]}"; do green "$w" || no "run $run: \"$w\" is not green (the plan did not ask for $SUITE, or it failed)"; done
+  a="$(api --paginate "repos/$REPO/actions/runs/$run/artifacts?per_page=100")" || no "no artifact list for run $run: $(apierr)"
+  mapfile -t trees < <(jq -r '.artifacts[].name' <<<"$a" 2>/dev/null | grep '^gate-tested-tree-')
+  [ "${#trees[@]}" = 1 ] && [ "${trees[0]}" = "gate-tested-tree-$tree" ] || no "run $run recorded ${trees[*]:-no tested tree}, not gate-tested-tree-$tree alone"  # check:artifact
   echo "proven=true"
-  echo "reason=gate.yml run $run on #$pr tested tree $tree, $SUITE green"
+  echo "reason=gate.yml run $run on #$pr tested merge $m, tree $tree; $SUITE green"
   echo "pr=$pr"
   echo "run=$run"
   echo "tree=$tree"
   exit 0
 done
-no "${why:-no run proves it}"
+no "no completed gate.yml run on #$pr's head tested $SHA's tree $tree on main"
