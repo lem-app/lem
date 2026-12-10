@@ -39,8 +39,25 @@ permissions:
   contents: read
 
 jobs:
+  # On a push to main, first: did this suite pass on these very files, on
+  # the pull request this commit merges (reuse.yml, scripts/ci-reuse.sh)?
+  # Its jobs run unless that is proven (a failed or skipped check runs
+  # them); a pull request's call, the schedule and workflow_dispatch skip
+  # the check and run them.
+  reuse:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/reuse.yml
+    with:
+      suite: go
+
   go:
     name: go
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     # Image build plus a full test run is a few minutes; the handler and
     # pion e2e packages account for most of it.
@@ -66,6 +83,8 @@ jobs:
   # them.
   go-tmux:
     name: go (tmux 3.8)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -78,6 +97,8 @@ jobs:
   # The oldest tmux supported (Ubuntu 22.04's), beside the newest above.
   go-tmux-32a:
     name: go (tmux 3.2a)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

@@ -30,6 +30,16 @@
 # have passed, one it did not must have been skipped, and a missing or
 # malformed plan fails it.
 #
+# The plan job records the tree the run tests (artifact
+# gate-tested-tree-<tree>). When this pull request is merged and main's
+# commit has that very tree, main's push run skips each full-tier suite
+# this run passed (reuse.yml, scripts/ci-reuse.sh; release-check.yml checks
+# the same proof). The proof rests on GitHub's record of the run (its
+# referenced_workflows at this pull request's merge ref, a merge of this
+# head onto main), the artifact only cross-checks it. Not reused: the e2e
+# suite (main runs its full form), and any merge that changes .github/ or
+# scripts/.
+#
 # A label other than full-ci, or an edit that leaves the base where it was,
 # changes nothing the gate tests: such a run gets a concurrency group of
 # its own, runs nothing, and its last job is named apart, so it never
@@ -76,6 +86,7 @@ jobs:
       macos_installer: ${{ steps.paths.outputs.macos_installer }}
       full: ${{ steps.paths.outputs.full }}
       plan_ok: ${{ steps.paths.outputs.plan_ok }}
+      tree: ${{ steps.tree.outputs.tree }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,6 +107,32 @@ jobs:
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
+
+      # The tree this run tests: every job checks out the same merge commit
+      # (refs/pull/N/merge as it was when the run started). Recorded as an
+      # artifact's name, which the API lists: main's push run of a merge
+      # whose tree is this one reuses this run's full-tier suites
+      # (reuse.yml, scripts/ci-reuse.sh), and release-check.yml checks it.
+      - name: The tree under test
+        id: tree
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          t="$(git rev-parse 'HEAD^{tree}')"
+          [[ "$t" =~ ^[0-9a-f]{40}$ ]]
+          echo "tree=$t" >>"$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/tested-tree"
+          printf 'tree %s\ncommit %s\n' "$t" "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/tested-tree/tested-tree.txt"
+          { echo "### Tested tree"; echo; echo "\`$t\` (merge commit \`$(git rev-parse HEAD)\`)"; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Record the tree under test
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-tested-tree-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree
+          retention-days: 90
+          overwrite: true
+          if-no-files-found: error
 
   license-headers:
     name: license-headers
@@ -322,31 +359,55 @@ jobs:
   runtime-full:
     needs: plan
     if: needs.plan.outputs.runtime_full == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     uses: ./.github/workflows/runtime-e2e.yml
 
   go-full:
     needs: plan
     if: needs.plan.outputs.go_full == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     uses: ./.github/workflows/go.yml
 
   bundle:
     needs: plan
     if: needs.plan.outputs.bundle == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     uses: ./.github/workflows/bundle.yml
 
   installer:
     needs: plan
     if: needs.plan.outputs.installer == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     uses: ./.github/workflows/installer.yml
 
   macos:
     needs: plan
     if: needs.plan.outputs.macos == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     uses: ./.github/workflows/macos.yml
 
   macos-installer:
     needs: plan
     if: needs.plan.outputs.macos_installer == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     uses: ./.github/workflows/macos-installer.yml
 
   # The one check to require. It always runs and always reports: a run that
