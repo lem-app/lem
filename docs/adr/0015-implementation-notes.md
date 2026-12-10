@@ -686,10 +686,21 @@ two are security improvements; none changes what is saved.
 | Change | Before (main) | Now | Where |
 |---|---|---|---|
 | The pane with the keys hidden by another device's version-1 document, an inventory read that closes or changes tabs, or another page putting the pane in its own tab | the keys taken back to the Workspace, silently | the same, and the keys line says so, and Enter and Space press nothing for 800 ms | `adopt`, `reconcile`, the `elsewhere` storage event count as automatic (`autoMark`); `focus-guard.ts` (`HUSH_MS`) |
-| A guest's view ending (the share's end, a revoke) with the keys in its frame | the ended frame kept the keys | the guard takes them back to the Workspace, with the line and the 800 ms | `watchEnds`; `accessEnded` in `WorkspaceView`'s guarded frames |
+| A guest's view ending (the share's end, a revoke) with the keys in its frame | the ended frame kept the keys | the guard takes them back to the Workspace, with the line and the 800 ms; the frame, losing them, posts `keys` `{has: false}` (below) | `watchEnds`; `accessEnded` in `WorkspaceView`'s guarded frames |
 | A strike (a frame found with the keys) | the note that stays | the same note, and the keys line for 5 s with a ring on the pane that tried | `WorkspaceView.tsx` (`onStrike`) |
 | Panes drawn | the `GRID` and `PLACE` class tables | `place()` from the tree, through `style`: the same tracks (`minmax(0, 10000fr)` for `1fr`); the unplaced second head no longer mounted hidden; the tab strip in a `relative` wrapper (the keys line's anchor) | `WorkspaceView.tsx`, `Panes.tsx`, `layout/place.ts` |
 | `openShared` | by the share only | unchanged: the one-pane-per-resource rule (and replacing an ended pane) is version 2's only (review of #302, S2-2) | `runtime/workspace.ts` |
+
+**A view frame's `keys` message** (found by `view.spec.ts` "view_size and stream_end carry numbers
+and an enum only…", which lists what a view frame may post). The message is main's (the terminal's
+KeyGate, §6.6), sent by every terminal frame, a view's included; a view's ended one now posts it
+because the take-back above blurs it. Kept, and allowed in that list, for a reason of the design: a
+view frame takes and holds the keys like any frame (its find field, its scroll keys; it sends no
+input, but the keys are in it), and the guard needs its word both ways: `has: false` to read at once
+where the keys went (the take-back, the ring, the line), `has: true` to give them back on a return to
+the browser window only if it gave them. The spec now checks every `keys` message is exactly
+`{v: 1, t: 'keys', has: <boolean>}`, nothing of the engine's, the pane's or the user's; runtime
+mutation `term-keys-fields` (a title added) fails it.
 
 ## 5. Steps 3 and 4: the tiling, dividers and drag (§13 rows 3 and 4)
 

@@ -2305,5 +2305,16 @@
         "replace": "if (!stepping) void 0;"
       }
     ]
+  },
+  "term-keys-fields": {
+    "control": "ADR-0015 §6.6: a frame's keys message is a boolean only (has): removed, a view frame's keys message carries text of the pane's (its title) to the dashboard",
+    "spec": "view_size and stream_end carry numbers",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });",
+        "replace": "tellKeys = (has) => frame.post({ v: 1, t: 'keys', has, title: document.title });"
+      }
+    ]
   }
 }
