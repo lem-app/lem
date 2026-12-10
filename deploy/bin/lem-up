@@ -22,7 +22,10 @@
 #   CP:   makes the admin dashboard's socket directory (/var/lib/lem/admin,
 #         ADR-0012; on or off by LEM_ADMIN_DASHBOARD), renders control.json
 #         into /etc/lem/control/ (a change restarts lem-control, which ends
-#         every connection: ADR-0006 §9.2), then nginx and lem-control.
+#         every connection: ADR-0006 §9.2), then nginx and lem-control;
+#         then a WARNING when the relay's STUN does not answer from here
+#         (lem_stun_problem: no connection from outside a machine's own
+#         network could work).
 #   TURN: fills the instance's addresses (lem.env, or the instance
 #         metadata), then coturn and the warning listener; coturn stays
 #         stopped while this month's byte stop holds (lem-selfcheck). With
@@ -71,6 +74,10 @@ if [ "$LEM_ROLE" = cp ]; then
     # compose does not see a changed bind-mounted file: restart to read it.
     lem_compose restart control
   fi
+  # The STUN server both ends get (the relay): a warning, never a refusal.
+  # At boot the relay may come up after this instance, and the control
+  # plane serves sign-in and the engines without it.
+  if stun="$(lem_stun_problem)" && [ -n "$stun" ]; then lem_say "WARNING: $stun"; fi
 else
   lem_turn_addresses
   # coturn binds 443 on the host's network with no capability in effect

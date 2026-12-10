@@ -466,6 +466,24 @@ lem_nginx_env() {
   docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" | sed -n "s/^$1=//p"
 }
 
+# lem_stun_problem, on the CP: prints what is wrong with the STUN server
+# control.json hands both ends of every connection (stun:LEM_TURN_HOST:3478,
+# the relay's coturn), as seen from this host, and nothing when it answers.
+# Without STUN neither end learns its public address, so no terminal or app
+# connects from outside the machine's own network, while /healthz, sign-in
+# and the engines' control channel all look fine. One binding request from
+# the probe service (the control image, lem-control's way out, nothing
+# mounted). Its exit status 3 is a STUN failure; any other (Docker, an
+# image from before the probe) prints nothing: only a missing answer warns.
+lem_stun_problem() {
+  [ "$LEM_ROLE" = cp ] || return 0
+  local out rc=0
+  out="$(timeout 60 "${LEM_COMPOSE[@]}" --profile probe run --rm --no-deps -T probe "$LEM_TURN_HOST:3478" 2>/dev/null)" || rc=$?
+  [ "$rc" = 3 ] || return 0
+  out="$(head -n 1 <<<"$out" | tr -cd '[:alnum:] .,:-')"
+  echo "STUN at $LEM_TURN_HOST:3478: ${out:-no answer}: no terminal or app can connect from outside the machine's own network. Run the relay at that name, or fix LEM_TURN_HOST (docs/operations/self-host.md, \"Relay and STUN\")"
+}
+
 # lem_cert_cat prints the certificate lego holds (nothing if none yet),
 # read through a one-off lego container (lego's own data directory), so
 # that it works whether the serving container runs or not, and never makes
