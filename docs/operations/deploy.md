@@ -171,7 +171,8 @@ only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201 
 coturn always allows its own address as a peer (§4.4 as amended 2026-12-10), so the host firewall's
 output rules are what keep relay clients off these listeners: `sudo nft list chain inet lem_host
 output` shows the 169.254.169.254 rule and four `fib daddr type local` rules for uid 64534 (`lem-up`
-refuses to start coturn without them, and the self-check warns), and `sysctl
+refuses to start coturn without them and stops a running one, and the self-check stops coturn and
+warns until they are back, [`coturn.md`](coturn.md)), and `sysctl
 net.ipv4.ip_local_reserved_ports` shows the relay range, 49160-49999. Also on the TURN instance:
 
 ```sh

@@ -221,17 +221,32 @@ if [ "$role" = turn ]; then
   # reservation allows.
   relay_ports="$(sed -n 's/^min-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")-$(sed -n 's/^max-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")"
   [[ "$relay_ports" =~ ^[0-9]+-[0-9]+$ ]] || { echo "provision: no min-port/max-port in deploy/coturn/turnserver.conf" >&2; exit 1; }
+  # Merged with what the host already reserves (the value is one list for
+  # the whole host: a line of ours alone would drop an operator's own
+  # reservation). An operator's own sysctl.d file that sets it after ours
+  # (a name sorting after 60-lem-turn.conf) replaces this one at boot: it
+  # must then hold the relay range itself (docs/operations/self-host.md).
+  reserved="$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null || true)"
+  covered=0
+  IFS=, read -ra spans <<<"$reserved"
+  for s in "${spans[@]}"; do
+    s="${s// /}"
+    lo="${s%-*}" hi="${s#*-}"
+    [[ "$lo" =~ ^[0-9]+$ && "$hi" =~ ^[0-9]+$ ]] || continue
+    if [ "$lo" -le "${relay_ports%-*}" ] && [ "$hi" -ge "${relay_ports#*-}" ]; then covered=1; fi
+  done
+  if [ "$covered" = 1 ]; then want_reserved="$reserved"; else want_reserved="${reserved:+$reserved,}$relay_ports"; fi
   floor_tmp="$(mktemp)"
   printf '%s\n' "# Lem (deploy/host/provision.sh): coturn binds 443 with no effective capability (ADR-0006 R1.3)." \
     "net.ipv4.ip_unprivileged_port_start = 443" \
-    "# coturn's relay ports, never an ephemeral port of another socket (deploy/coturn/turnserver.conf)." \
-    "net.ipv4.ip_local_reserved_ports = $relay_ports" >"$floor_tmp"
+    "# coturn's relay ports ($relay_ports, deploy/coturn/turnserver.conf), never another socket's" \
+    "# ephemeral port, merged with this host's own reservations." \
+    "net.ipv4.ip_local_reserved_ports = $want_reserved" >"$floor_tmp"
   install_file "$floor_tmp" /etc/sysctl.d/60-lem-turn.conf 0644 || true
   rm -f "$floor_tmp"
-  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" != 443 ] ||
-    [ "$(sysctl -n net.ipv4.ip_local_reserved_ports)" != "$relay_ports" ]; then
+  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" != 443 ] || [ "$covered" = 0 ]; then
     sysctl -q -p /etc/sysctl.d/60-lem-turn.conf
-    changed "net.ipv4.ip_unprivileged_port_start = 443, net.ipv4.ip_local_reserved_ports = $relay_ports (applied)"
+    changed "net.ipv4.ip_unprivileged_port_start = 443, net.ipv4.ip_local_reserved_ports = $want_reserved (applied)"
   fi
 fi
 

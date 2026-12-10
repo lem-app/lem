@@ -261,32 +261,80 @@ lem_gate_reopen() {
 # holds one of them, so that no host process owns a secret by accident).
 LEM_UID_CONTROL=10001 LEM_UID_NGINX=64101 LEM_UID_TURN=64534
 
-# lem_turn_firewall_missing: the host firewall's rules for coturn's uid (the
-# `meta skuid` lines of deploy/host/nftables.nft.template's output chain:
-# the metadata service, and the relay kept off this host's own addresses)
-# that the loaded ruleset lacks, one per line; nothing when all are loaded.
-# coturn allows its own address as a peer whatever its deny list says, so
-# without them a TURN credential reaches every listener on the host; a
-# failed `nft -f` at boot or another firewall's `flush ruleset` removes them
-# without a word (review of #299, S2-4). LEM_NFT_OUTPUT_FILE: the bundle
-# test's stand-in for `nft list chain inet lem_host output`.
-lem_turn_firewall_missing() {
-  local loaded want line
-  if [ -n "${LEM_NFT_OUTPUT_FILE:-}" ]; then
-    loaded="$(cat "$LEM_NFT_OUTPUT_FILE" 2>/dev/null || true)"
-  else
-    loaded="$(nft list chain inet lem_host output 2>/dev/null || true)"
+# The host firewall's output chain for coturn's uid (the `meta skuid` rules
+# of deploy/host/nftables.nft.template: the metadata service, and the relay
+# kept off this host's own addresses). coturn allows its own address as a
+# peer whatever its deny list says, so without them a TURN credential
+# reaches every listener on the host; a failed `nft -f` at boot or another
+# firewall's `flush ruleset` removes them without a word (review of #299,
+# S2-4). lem-up refuses to start coturn without them and stops a running
+# one; lem-selfcheck stops coturn while they are missing (the firewall
+# stop) and starts it again when they are back.
+#
+# Overrides, for the bundle test only: LEM_NFT (this host's nft) and
+# LEM_NFT_SCRATCH (a command that loads the ruleset on its stdin into a
+# throwaway network namespace and lists its inet lem_host output chain).
+
+# lem_nft_norm: a chain listing's lines, leading blanks and comments gone.
+lem_nft_norm() { sed -e 's/^[[:space:]]*//' -e '/^$/d' -e '/^#/d'; }
+
+# lem_nft_scratch FILE: the ruleset in FILE loaded into a throwaway network
+# namespace by this host's nft, and its inet lem_host output chain as that
+# nft prints it; fails when no namespace can be made.
+lem_nft_scratch() {
+  if [ -n "${LEM_NFT_SCRATCH:-}" ]; then
+    "$LEM_NFT_SCRATCH" <"$1"
+    return
   fi
-  loaded="$(sed 's/^[[:space:]]*//' <<<"$loaded")"
-  want="$(sed -n 's/^[[:space:]]*\(meta skuid @LEM_UID_TURN@ .*\)$/\1/p' "$LEM_BUNDLE/deploy/host/nftables.nft.template" |
-    sed "s/@LEM_UID_TURN@/$LEM_UID_TURN/g")"
-  if [ "$(grep -c . <<<"$want")" -lt 5 ]; then
-    echo "(fewer than 5 rules for coturn's uid in $LEM_BUNDLE/deploy/host/nftables.nft.template)"
+  command -v unshare >/dev/null 2>&1 || return 1
+  unshare -n sh -c '"$0" -f "$1" && "$0" list chain inet lem_host output' "${LEM_NFT:-nft}" "$1" 2>/dev/null
+}
+
+# lem_turn_firewall_missing: why the loaded inet lem_host output chain is
+# not the template's, in one line; nothing when it is. The template's chain
+# is loaded into a throwaway network namespace and listed by this host's
+# own nft, and the two listings must be the same, so how this nft prints a
+# rule does not matter, and a rule missing, a rule added (an accept before
+# the drops) or the chain without its output hook each counts. With no
+# namespace (no privilege, no unshare) the template's text is compared, and
+# the reason says so.
+lem_turn_firewall_missing() {
+  local nft="${LEM_NFT:-nft}" tpl="$LEM_BUNDLE/deploy/host/nftables.nft.template" chain have ref tmp rv hv miss extra how=""
+  if ! command -v "$nft" >/dev/null 2>&1; then
+    echo "nft is not installed, so nothing is loaded and nothing can be checked (deploy/host/provision.sh installs it)"
     return 0
   fi
-  while IFS= read -r line; do
-    grep -qxF -- "$line" <<<"$loaded" || printf '%s\n' "$line"
-  done <<<"$want"
+  chain="$(sed -n '/^\tchain output {$/,/^\t}$/p' "$tpl" | sed "s/@LEM_UID_TURN@/$LEM_UID_TURN/g")"
+  if [ "$(grep -c "^[[:space:]]*meta skuid $LEM_UID_TURN " <<<"$chain")" -lt 5 ]; then
+    echo "fewer than 5 rules for coturn's uid in the template's output chain ($tpl)"
+    return 0
+  fi
+  if ! have="$("$nft" list chain inet lem_host output 2>/dev/null)" || [ -z "$have" ]; then
+    echo "the chain inet lem_host output is not loaded (sudo systemctl restart lem-nftables)"
+    return 0
+  fi
+  tmp="$(mktemp)"
+  printf 'table inet lem_host {\n%s\n}\n' "$chain" >"$tmp"
+  ref=""
+  ref="$(lem_nft_scratch "$tmp")" || ref=""
+  rm -f "$tmp"
+  if [ -n "$ref" ]; then
+    rv="$(lem_nft_norm <<<"$ref")"
+  else
+    rv="$(printf 'table inet lem_host {\n%s\n}\n' "$chain" | lem_nft_norm)"
+    how=" (no throwaway network namespace here, so the template's text was compared: another nft release may print the same rules otherwise)"
+  fi
+  hv="$(lem_nft_norm <<<"$have")"
+  [ "$hv" = "$rv" ] && return 0
+  miss="$(grep -vxF -f <(printf '%s\n' "$hv") <<<"$rv" | paste -sd '|' || true)"
+  extra="$(grep -vxF -f <(printf '%s\n' "$rv") <<<"$hv" | paste -sd '|' || true)"
+  if [ -n "$miss$extra" ]; then
+    miss="missing: ${miss:-none}, unexpected: ${extra:-none}"
+  else
+    miss="the same lines in another order"
+  fi
+  # One line, no semicolons: the self-check joins its warnings with them.
+  echo "the loaded chain inet lem_host output is not the template's ($miss)$how: reload it with sudo systemctl restart lem-nftables after deploy/host/provision.sh" | tr ';' ','
 }
 
 # lem_stop_service SERVICE: stop that service's container by its compose

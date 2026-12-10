@@ -301,22 +301,28 @@ a template change: the template is a bind-mounted file, which compose does not c
 of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it. Check as
 [`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
 
-The same release (and the one after it) changes three more things on the TURN host. In order:
+The same release (and the one after it) also adds the host firewall's rules that keep the relay off
+its own host, and checks for them. Without them `lem-up` refuses to start coturn and stops a running
+one, and the self-check stops coturn within 5 minutes, whoever started it, and starts it again once
+they are back. On the TURN host, in this order:
 
-1. **Before the bundle moves, check `LEM_TURN_DENIED_PEERS` and `LEM_TURN_ALLOWED_PEERS`** in
-   `/etc/lem/lem.env`. coturn's entrypoint now refuses a range coturn would read as unbounded or
-   as matching nothing: an end at `::` or `0.0.0.0`, two families, a first address above the last, a
-   leading zero, or an IPv4-mapped end (`::ffff:a.b.c.d`: write it as IPv4). A refused entry stops
+1. **Check `LEM_TURN_DENIED_PEERS` and `LEM_TURN_ALLOWED_PEERS`** in `/etc/lem/lem.env`. coturn's
+   entrypoint now refuses a range coturn would read as unbounded or as matching nothing: an end at
+   `::` or `0.0.0.0`, two families, a first address above the last, a leading zero, or an IPv4-mapped
+   or IPv4-compatible end (`::ffff:a.b.c.d`, `::a.b.c.d`: write it as IPv4). A refused entry stops
    coturn starting, and relaying stops until it is fixed; the log names the entry
    (`sudo docker logs lem-turn-coturn-1`). Lem needs no `LEM_TURN_ALLOWED_PEERS` at all.
-2. **After `provision.sh` (step 5), confirm the host firewall's rules for coturn are loaded:**
-   `sudo nft list chain inet lem_host output` shows the 169.254.169.254 rule and four
-   `fib daddr type local` rules for `meta skuid 64534`. `lem-up` now refuses to start coturn without
-   them, and `lem-selfcheck` warns (the relay's health check goes red). If they are missing,
-   `sudo systemctl restart lem-nftables`; never enable Ubuntu's `nftables.service` beside it (its
-   `flush ruleset` removes the table). `provision.sh` also reserves the relay ports from the
-   kernel's ephemeral ports (`sysctl net.ipv4.ip_local_reserved_ports` shows `49160-49999`).
-3. Then restart coturn as above.
+2. Extract the bundle and load the image ("Upgrading lem-control" step 5).
+3. `sudo /opt/lem/deploy/host/provision.sh`: it installs the new firewall file, reloads
+   `lem-nftables`, and reserves the relay ports from the kernel's ephemeral ports.
+4. **Confirm the rules are loaded and the check agrees:** `sudo nft list chain inet lem_host output`
+   shows the 169.254.169.254 rule and four `fib daddr type local` rules for `meta skuid 64534`,
+   **and** `sudo /opt/lem/deploy/bin/lem-selfcheck status` shows no warning about the host firewall.
+   If either does not, `sudo systemctl restart lem-nftables` and look again; never enable Ubuntu's
+   `nftables.service` beside it (its `flush ruleset` removes the table).
+5. `sudo /opt/lem/deploy/bin/lem-up`.
+6. Restart coturn as above, unless the byte stop holds.
+7. Check as [`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`, and read coturn's log.
 
 ## The plans block (LEM_PLANS)
 

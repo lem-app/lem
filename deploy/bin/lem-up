@@ -25,7 +25,8 @@
 #         every connection: ADR-0006 §9.2), then nginx and lem-control.
 #   TURN: fills the instance's addresses (lem.env, or the instance
 #         metadata), checks the port floor and that the host firewall's
-#         rules for coturn are loaded, then coturn and the warning listener; coturn stays
+#         rules for coturn are loaded (without them it stops a running
+#         coturn and refuses), then coturn and the warning listener; coturn stays
 #         stopped while this month's byte stop holds (lem-selfcheck). With
 #         LEM_TURN_ALLOWANCE set, also the relay meter (ADR-0006 App. C),
 #         which runs even while the byte stop holds: its reports keep the
@@ -81,10 +82,17 @@ else
   [[ "$floor" =~ ^[0-9]+$ ]] && [ "$floor" -le 443 ] ||
     lem_die "net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn could not bind 443 for turns:. Run deploy/host/provision.sh (it sets 443 on the TURN host, /etc/sysctl.d/60-lem-turn.conf); nothing started"
   # The host firewall's rules for coturn's uid: without them the relay
-  # reaches every listener on this host (lem_turn_firewall_missing).
+  # reaches every listener on this host (lem_turn_firewall_missing). A
+  # running coturn (Docker's restart policy at boot) is stopped too, under
+  # the self-check's firewall stop, which starts it again once they load.
+  install -d -m 0700 "$LEM_STATE_DIR"
   fw="$(lem_turn_firewall_missing)"
-  [ -z "$fw" ] ||
-    lem_die "the host firewall's rules for coturn are not loaded (missing: $(paste -sd '|' <<<"$fw")): without them a relay reaches every listener on this host. Load them with sudo systemctl restart lem-nftables (deploy/host/provision.sh installs it; never a firewall that runs flush ruleset), check with sudo nft list chain inet lem_host output; nothing started"
+  if [ -n "$fw" ]; then
+    : >"$LEM_STATE_DIR/firewall-stop"
+    lem_stop_service coturn
+    lem_die "the host firewall's rules for coturn: $fw. Without them a relay reaches every listener on this host: coturn is stopped, and the self-check starts it again once they are loaded (sudo systemctl restart lem-nftables; never a firewall that runs flush ruleset); nothing started"
+  fi
+  rm -f "$LEM_STATE_DIR/firewall-stop"
   [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
   month="$(date -u +%Y-%m)"
   meter=()

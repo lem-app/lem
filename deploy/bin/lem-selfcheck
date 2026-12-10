@@ -35,7 +35,12 @@
 # per UTC month in $LEM_STATE_DIR (it survives reboots; a counter reset at
 # boot is a new start, not a negative delta). At LEM_BYTE_STOP_GB coturn is
 # stopped and stays stopped for the rest of the month; direct connections
-# keep working. Only the byte stop stops coturn.
+# keep working.
+#
+# The firewall stop (TURN only): while the host firewall's rules for coturn
+# are not loaded, coturn is stopped (whoever started it), and started again
+# when they are back, unless the byte stop holds (fw_stop, fw_lift). These
+# two are the only stops.
 #
 #   lem-selfcheck              one check (what the timer runs)
 #   lem-selfcheck seed GB      set this month's count, from the Lightsail
@@ -106,9 +111,39 @@ byte_stop() {
 byte_lift() {
   if compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null; then
     rm -f "$LEM_STATE_DIR"/stopped-*
+    if [ -e "$FW_MARK" ]; then lem_say "byte stop lifted; the firewall stop holds: coturn stays stopped" && return 0; fi
     lem_say "byte stop lifted ($((total / 1000000000)) GB of $LEM_BYTE_STOP_GB GB this month): starting coturn"
     lem_compose up --detach coturn
   fi
+}
+
+# The firewall stop (TURN only): while the host firewall's rules for
+# coturn are not loaded (lem_turn_firewall_missing), coturn is stopped,
+# whoever started it (Docker's restart policy at boot or after a crash, a
+# hand-run restart), and marked by FW_MARK: never the byte stop's marker,
+# so that neither stop lifts the other. lem-up sets it too when it refuses.
+FW_MARK="$LEM_STATE_DIR/firewall-stop"
+# fw_stop WHY: WHY non-empty: mark and stop coturn, by its labels (no
+# metadata or compose interpolation needed).
+fw_stop() {
+  [ -n "$1" ] || return 0
+  if [ ! -e "$FW_MARK" ]; then
+    : >"$FW_MARK"
+    lem_say "FIREWALL STOP: the host firewall's rules for coturn: $1: stopping coturn until they are loaded"
+  fi
+  lem_stop_service coturn # the firewall stop
+}
+# fw_lift WHY: WHY empty and the mark set: start coturn again, unless the
+# byte stop holds. Needs the addresses.
+fw_lift() {
+  [ -z "$1" ] && [ -e "$FW_MARK" ] || return 0
+  rm -f "$FW_MARK"
+  if compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null; then
+    lem_say "firewall stop lifted; the byte stop holds: coturn stays stopped"
+    return 0
+  fi
+  lem_say "firewall stop lifted (the host firewall's rules for coturn are loaded): starting coturn"
+  lem_compose up --detach coturn # the firewall stop lifted
 }
 
 warnings() {
@@ -147,11 +182,10 @@ warnings() {
     fi
     # The host firewall's rules for coturn: a failed load at boot, or
     # another firewall's flush ruleset, leaves the relay reaching every
-    # listener on this host (lem_turn_firewall_missing).
-    local fw
-    fw="$(lem_turn_firewall_missing)"
-    if [ -n "$fw" ]; then
-      w+=("the host firewall's rules for coturn are not loaded ($(grep -c . <<<"$fw") missing from nft list chain inet lem_host output): a relay reaches every listener on this host (systemctl restart lem-nftables)")
+    # listener on this host (lem_turn_firewall_missing); FW_WHY, from check
+    # or status.
+    if [ -n "$FW_WHY" ]; then
+      w+=("the host firewall's rules for coturn: $FW_WHY. coturn is stopped until they are (the firewall stop)")
     fi
   fi
   if lem_meter_on; then
@@ -197,12 +231,16 @@ case "${1:-check}" in
     fi
     # Count and stop first: they need neither the metadata nor compose.
     stopped=1
+    FW_WHY=""
     if [ "$LEM_ROLE" = turn ]; then
       total="$(count)"
       if byte_stop "$total"; then stopped=0; fi
+      FW_WHY="$(lem_turn_firewall_missing)"
+      fw_stop "$FW_WHY"
     fi
     lem_turn_addresses
     if [ "$LEM_ROLE" = turn ] && [ "$stopped" = 1 ]; then byte_lift; fi
+    if [ "$LEM_ROLE" = turn ]; then fw_lift "$FW_WHY"; fi
     # coturn's verbose log, bounded by size between the weekly rotations.
     if lem_meter_on; then
       done_="$(lem_rotate_coturn_log "$LEM_COTURN_LOG_MAX_MB")"
@@ -222,6 +260,9 @@ case "${1:-check}" in
   status)
     if [ -f "$total_file" ]; then echo "this month ($month): $(($(cat "$total_file") / 1000000000)) GB of ${LEM_BYTE_STOP_GB:-?} GB"; fi
     compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null && echo "byte stop: holding"
+    [ ! -e "$FW_MARK" ] || echo "firewall stop: holding"
+    FW_WHY=""
+    if [ "$LEM_ROLE" = turn ]; then FW_WHY="$(lem_turn_firewall_missing)"; fi
     lem_turn_addresses # as check does: the certificate check needs the names
     echo "warnings: $(warnings)"
     ;;

@@ -123,8 +123,11 @@ any user of that host may then bind 443-1023, which is why the relay host should
 `net.ipv4.ip_local_reserved_ports` = the relay ports, which no other socket is then given. Do not
 enable Ubuntu's own `nftables.service`: its `/etc/nftables.conf` flushes the whole ruleset, Docker's
 rules and Lem's table included. Without Lem's table a relay reaches every listener on the relay
-host, so on that host `lem-up` refuses to start coturn and the self-check warns until
-`sudo systemctl restart lem-nftables` loads it again ([`coturn.md`](coturn.md)).
+host, so on that host `lem-up` refuses to start coturn (and stops a running one), and within 5
+minutes the self-check stops coturn and warns, until `sudo systemctl restart lem-nftables` loads it
+again; the next self-check then starts coturn ([`coturn.md`](coturn.md)). An own reservation in
+another `sysctl.d` file that sorts after `60-lem-turn.conf` replaces Lem's at boot: include the relay
+range (49160-49999) in it. `provision.sh` merges its range with what the host reserves when it runs.
 
 ## Alerting
 

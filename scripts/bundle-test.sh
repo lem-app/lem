@@ -152,7 +152,7 @@ turn_x() {
     LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/turn.yaml" LEM_GATE="$STAGE/turn-gate" LEM_ETC="$STAGE/turn-etc" \
     LEM_STATE_DIR="$STAGE/turn-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes LEM_NET_STATS="$STAGE/netstats" \
     LEM_INSTANCE_ID_FILE="$STAGE/turn-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-turn" LEM_PORT_FLOOR_FILE="$STAGE/turn-port-floor" \
-    LEM_NFT_OUTPUT_FILE="$STAGE/turn-nft-output" "$@"
+    LEM_NFT="${LEM_NFT_TEST:-$STAGE/nft}" LEM_NFT_SCRATCH="$STAGE/nft-scratch" "$@"
 }
 
 # ---- teardown, whatever happens ------------------------------------------------
@@ -260,13 +260,25 @@ fw_render() { # TEMPLATE OUT
   sed -e "s/@LEM_EXT_IF@/eth0/g" -e "s|@LEM_PRIVATE_DROP@||g" -e "s/@LEM_UID_TURN@/64534/g" "$1" >"$2"
   sed -i '/@private_drop/d; /set private_drop/,/^\t}/d' "$2"
 }
-# What `nft list chain inet lem_host output` prints on the TURN host, which
-# lem-up and lem-selfcheck read (LEM_NFT_OUTPUT_FILE), from nft itself: the
-# template loaded (turn-nft-loaded), then the ruleset flushed as another
-# firewall's `flush ruleset` does (turn-nft-flushed), and a host provisioned
-# before the own-host rules, the metadata rule alone (turn-nft-old).
+# The TURN host's nft, for lem-up and lem-selfcheck (lem-common.sh): LEM_NFT
+# answers `list chain inet lem_host output` with turn-nft-output, a listing
+# nft itself printed; LEM_NFT_SCRATCH loads a ruleset into a throwaway
+# network namespace (a container with no network) and lists it with the
+# same nft, passed through nft-print.sed (empty: as nft prints it), and
+# fails while nft-scratch-off exists (no namespace to be had). The listings:
+#   turn-nft-loaded   the template loaded
+#   turn-nft-flushed  then `flush ruleset`, as another firewall does
+#   turn-nft-old      a host provisioned before the own-host rules (the
+#                     metadata rule alone)
+#   turn-nft-accept   an accept for coturn's uid before the drops
+#   turn-nft-nohook   the chain without its output hook
+#   turn-nft-alt      the template's rules as another nft release might
+#                     print them (nft-print-alt.sed: each port match with
+#                     its protocol shown)
 fw_render deploy/host/nftables.nft.template "$STAGE/fw-host.nft"
 grep -v 'fib daddr type local' "$STAGE/fw-host.nft" >"$STAGE/fw-host-old.nft"
+sed '/type filter hook output/a\		meta skuid 64534 accept' "$STAGE/fw-host.nft" >"$STAGE/fw-host-accept.nft"
+sed '/type filter hook output/d' "$STAGE/fw-host.nft" >"$STAGE/fw-host-nohook.nft"
 fw_list() { # NFT-FILE: the output chain's listing after loading it
   docker run --rm -i --network none --label "$LEM_LABEL=bundle" --cap-drop ALL --cap-add NET_ADMIN --entrypoint sh \
     "lem-e2e/btools:$BUNDLE_TAG" -c 'cat >/tmp/f.nft && nft -f /tmp/f.nft && nft list chain inet lem_host output && nft flush ruleset &&
@@ -275,11 +287,36 @@ fw_list() { # NFT-FILE: the output chain's listing after loading it
 fwl="$(fw_list "$STAGE/fw-host.nft")" || { echo "bundle: the host firewall's template did not load" >&2; exit 1; }
 sed '/^===$/,$d' <<<"$fwl" >"$STAGE/turn-nft-loaded"
 sed '1,/^===$/d' <<<"$fwl" >"$STAGE/turn-nft-flushed"
-fw_list "$STAGE/fw-host-old.nft" | sed '/^===$/,$d' >"$STAGE/turn-nft-old"
+for l in old accept nohook; do
+  fwl="$(fw_list "$STAGE/fw-host-$l.nft")" || { echo "bundle: the host firewall's $l variant did not load" >&2; exit 1; }
+  sed '/^===$/,$d' <<<"$fwl" >"$STAGE/turn-nft-$l"
+done
+printf '%s\n' 's/ udp sport / meta l4proto udp udp sport /' 's/ tcp sport / meta l4proto tcp tcp sport /' >"$STAGE/nft-print-alt.sed"
+sed -f "$STAGE/nft-print-alt.sed" "$STAGE/turn-nft-loaded" >"$STAGE/turn-nft-alt"
+: >"$STAGE/nft-print.sed"
 grep -q 'fib daddr type local' "$STAGE/turn-nft-loaded" && ! grep -q skuid "$STAGE/turn-nft-flushed" &&
-  grep -q 'skuid 64534 ip daddr 169.254.169.254' "$STAGE/turn-nft-old" && ! grep -q 'fib daddr' "$STAGE/turn-nft-old" ||
+  grep -q 'skuid 64534 ip daddr 169.254.169.254' "$STAGE/turn-nft-old" && ! grep -q 'fib daddr' "$STAGE/turn-nft-old" &&
+  grep -qx $'\t\tmeta skuid 64534 accept' "$STAGE/turn-nft-accept" && grep -q 'fib daddr type local' "$STAGE/turn-nft-nohook" &&
+  ! grep -q 'hook output' "$STAGE/turn-nft-nohook" && grep -q 'meta l4proto udp udp sport' "$STAGE/turn-nft-alt" ||
   { echo "bundle: the host firewall's listings are not what they should be ($STAGE/turn-nft-*)" >&2; exit 1; }
 cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+{
+  echo '#!/usr/bin/env bash'
+  echo '# The bundle test'"'"'s stand-in for the TURN host'"'"'s nft (LEM_NFT).'
+  echo '[ "$*" = "list chain inet lem_host output" ] || { echo "nft stand-in: not $*" >&2; exit 2; }'
+  printf '[ -s %q ] || { echo "Error: No such file or directory" >&2; exit 1; }\n' "$STAGE/turn-nft-output"
+  printf 'cat %q\n' "$STAGE/turn-nft-output"
+} >"$STAGE/nft"
+{
+  echo '#!/usr/bin/env bash'
+  echo '# The bundle test'"'"'s throwaway namespace for the TURN host'"'"'s nft (LEM_NFT_SCRATCH).'
+  echo 'set -o pipefail'
+  printf '[ ! -e %q ] || exit 1\n' "$STAGE/nft-scratch-off"
+  printf 'docker run --rm -i --network none --label %q --cap-drop ALL --cap-add NET_ADMIN --entrypoint sh %q \\\n' "$LEM_LABEL=bundle" "lem-e2e/btools:$BUNDLE_TAG"
+  echo "  -c 'cat >/tmp/f.nft && nft -f /tmp/f.nft && nft list chain inet lem_host output' |"
+  printf '  sed -f %q\n' "$STAGE/nft-print.sed"
+} >"$STAGE/nft-scratch"
+chmod 0755 "$STAGE/nft" "$STAGE/nft-scratch"
 
 # The production lem-control image is the signed release's (review
 # deploy-bundle-2 S8): a TEST release, signed by a throwaway key that its
@@ -1571,25 +1608,83 @@ c_floor() {
 p_floor() { bin_plant lem-up 'lem_die "net.ipv4.ip_unprivileged_port_start is' && FLOORUP="$STAGE/plant/bin/lem-up"; }
 r_floor() { FLOORUP=deploy/bin/lem-up; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
 plant "lem-up: the TURN host's port floor" "a floor of 1024: refused, said why" "lem-up without the floor check" p_floor r_floor c_floor
+# The host firewall's check (lem_turn_firewall_missing), as lem-selfcheck
+# status reports it: the template's chain loaded into a throwaway namespace
+# and listed by the host's own nft is what the loaded chain must be. So the
+# same rules printed otherwise (another nft release) pass; a rule missing,
+# an accept before the drops, or the chain without its output hook fail; no
+# nft is said as such; with no namespace the template's text is compared,
+# and said (review of #304, S2-6).
+FWCHECK=deploy/bin/lem-selfcheck
+fw_why() { # LISTING: the firewall reason lem-selfcheck status gives with it loaded
+  cp "$STAGE/turn-nft-$1" "$STAGE/turn-nft-output"
+  turn_x "$FWCHECK" status 2>&1 | grep -o "the host firewall's rules for coturn: .*" || true
+}
+c_fw_cmp() {
+  local rc=0 w
+  w="$(fw_why loaded)"
+  [ -z "$w" ] || { echo "loaded, refused: $w"; rc=1; }
+  cp "$STAGE/nft-print-alt.sed" "$STAGE/nft-print.sed"
+  w="$(fw_why alt)"
+  : >"$STAGE/nft-print.sed"
+  [ -z "$w" ] || { echo "the same rules printed otherwise, refused: $w"; rc=1; }
+  w="$(fw_why old)"
+  grep -q "missing: .*fib daddr type local" <<<"$w" || { echo "a rule missing, not refused: $w"; rc=1; }
+  w="$(fw_why accept)"
+  grep -q "unexpected: meta skuid 64534 accept" <<<"$w" || { echo "an accept before the drops, not refused: $w"; rc=1; }
+  w="$(fw_why nohook)"
+  grep -q "missing: .*hook output" <<<"$w" || { echo "the chain without its hook, not refused: $w"; rc=1; }
+  w="$(fw_why flushed)"
+  grep -q "inet lem_host output is not loaded" <<<"$w" || { echo "flushed: $w"; rc=1; }
+  w="$(LEM_NFT_TEST=/nonexistent/nft fw_why loaded)"
+  grep -q "nft is not installed" <<<"$w" || { echo "no nft: $w"; rc=1; }
+  : >"$STAGE/nft-scratch-off"
+  w="$(fw_why loaded)"
+  [ -z "$w" ] || { echo "no namespace, loaded, refused: $w"; rc=1; }
+  w="$(fw_why old)"
+  grep -q "the template's text was compared" <<<"$w" || { echo "no namespace, a rule missing: not said how it was compared: $w"; rc=1; }
+  rm -f "$STAGE/nft-scratch-off"
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  return "$rc"
+}
+r_fw_cmp() { FWCHECK=deploy/bin/lem-selfcheck; rm -f "$STAGE/nft-scratch-off"; : >"$STAGE/nft-print.sed"; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; }
+p_fw_ns() { bin_plant lem-common.sh 'ref="$(lem_nft_scratch' && FWCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+# The comparison reduced to the drop rules (the check before this review).
+p_fw_drops() {
+  rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
+  printf '%s\n' "lem_nft_norm() { sed -n 's/^[[:space:]]*\\(.* drop\\)\$/\\1/p'; }" >"$STAGE/plant/norm"
+  sed -i -e "/^lem_nft_norm() {/r $STAGE/plant/norm" -e '/^lem_nft_norm() {/d' "$STAGE/plant/bin/lem-common.sh"
+  grep -qF "(.* drop" "$STAGE/plant/bin/lem-common.sh" || { echo "plant: lem_nft_norm not replaced"; return 1; }
+  FWCHECK="$STAGE/plant/bin/lem-selfcheck"
+}
+plant "host firewall check: as this nft prints it" "the same rules printed otherwise: pass" "the template's text compared (no namespace)" p_fw_ns r_fw_cmp c_fw_cmp
+plant "host firewall check: the whole chain" "an accept before the drops, no hook: refused" "only the drop rules compared" p_fw_drops r_fw_cmp c_fw_cmp
+
 # lem-up starts no coturn while the host firewall's rules for it are not
-# loaded: the table flushed, or a host provisioned before the own-host rules.
+# loaded (the table flushed, or a host provisioned before the own-host
+# rules), and stops one already running (Docker's restart policy at boot).
 FWUP=deploy/bin/lem-up
 c_fw_up() {
   local out rc=0 l
   for l in flushed old; do
-    "${TURNC[@]}" stop coturn >/dev/null 2>&1
+    cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+    "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
+    [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ] || { echo "coturn did not start ($l)"; rc=1; }
     cp "$STAGE/turn-nft-$l" "$STAGE/turn-nft-output"
     if out="$(turn_x "$FWUP" 2>&1)"; then echo "lem-up started the TURN stack with the firewall $l"; rc=1; fi
-    grep -q "the host firewall's rules for coturn are not loaded" <<<"$out" || { echo "lem-up did not say why ($l): $(tail -n 2 <<<"$out")"; rc=1; }
-    if [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ]; then echo "coturn runs with the firewall $l"; rc=1; fi
+    grep -q "the host firewall's rules for coturn" <<<"$out" || { echo "lem-up did not say why ($l): $(tail -n 2 <<<"$out")"; rc=1; }
+    if [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ]; then echo "coturn still runs with the firewall $l"; rc=1; fi
   done
   cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
   turn_x deploy/bin/lem-up >/dev/null 2>&1 || { echo "lem-up refused with the firewall loaded"; rc=1; }
+  [ ! -e "$STAGE/turn-state/firewall-stop" ] || { echo "lem-up left the firewall stop's mark"; rc=1; }
   return "$rc"
 }
 p_fw_up() { bin_plant lem-up 'lem_die "the host firewall' && FWUP="$STAGE/plant/bin/lem-up"; }
+p_fw_up_stop() { bin_plant lem-up 'lem_stop_service coturn' && FWUP="$STAGE/plant/bin/lem-up"; }
 r_fw_up() { FWUP=deploy/bin/lem-up; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
 plant "lem-up: the host firewall loaded" "flushed, or no own-host rules: refused, said why, coturn down" "lem-up without the firewall check" p_fw_up r_fw_up c_fw_up
+plant "lem-up: a running coturn stopped" "flushed, or no own-host rules: the running coturn stopped" "lem-up refuses but leaves coturn running" p_fw_up_stop r_fw_up c_fw_up
 
 # ---- coturn's entrypoint: no range coturn would read as unbounded -------------------------------------
 # coturn 4.19.2 reads an all-zero end of a range as "no bound" on that side
@@ -1627,7 +1722,7 @@ c_ep_ipzero() { ep_refuses "which coturn reads as any address" LEM_TURN_PRIVATE_
 c_ep_accepts() {
   local v out bad=0
   for v in LEM_TURN_DENIED_PEERS=10.0.0.0-10.255.255.255 LEM_TURN_ALLOWED_PEERS=172.30.1.0-172.30.1.255 \
-    LEM_TURN_ALLOWED_PEERS=10.1.2.3-10.1.2.3 LEM_TURN_DENIED_PEERS=::1-::ffff:ffff \
+    LEM_TURN_ALLOWED_PEERS=10.1.2.3-10.1.2.3 LEM_TURN_DENIED_PEERS=64:ff9b::-64:ff9b::ffff:ffff \
     LEM_TURN_DENIED_PEERS=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff LEM_TURN_DENIED_PEERS=fe80::-FEBF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF; do
     out="$(ep_try "$v")"
     grep -q "turn-secret is missing" <<<"$out" || { echo "$v: refused: $out"; bad=1; }
@@ -1651,6 +1746,10 @@ p_ep_ipzero() { ep_plant 'reads as any address'; }
 c_ep_mapped() { ep_refuses "never matches an IPv4 peer" LEM_TURN_DENIED_PEERS=::ffff:10.0.0.0-::ffff:10.255.255.255 \
   LEM_TURN_ALLOWED_PEERS=::ffff:0.0.0.1-::ffff:255.255.255.255 LEM_TURN_DENIED_PEERS=2001:db8::-::ffff:1.2.3.4; }
 p_ep_mapped() { ep_plant 'an end is IPv4-mapped'; }
+# The same for an IPv4-compatible end (::a.b.c.d).
+c_ep_compat() { ep_refuses "never matches an IPv4 peer" LEM_TURN_DENIED_PEERS=::10.0.0.0-::10.255.255.255 \
+  LEM_TURN_ALLOWED_PEERS=::1-::ffff:ffff LEM_TURN_DENIED_PEERS=2001:db8::-::1.2.3.4; }
+p_ep_compat() { ep_plant 'an end is IPv4-compatible'; }
 say "coturn's entrypoint: ranges coturn would read as unbounded"
 if out="$(c_ep_accepts 2>&1)"; then row "entrypoint: valid ranges accepted" "a deployment's ranges pass the checks" "-" "pass"
 else fail "entrypoint: $out"; row "entrypoint: valid ranges accepted" "a deployment's ranges pass the checks" "-" "FAIL"; fi
@@ -1659,6 +1758,7 @@ plant "entrypoint: one family per range" "10.0.0.0-::1, ::1-10.0.0.0: refused" "
 plant "entrypoint: first <= last" "10.0.0.9-10.0.0.1, 2001:db8::2-::1: refused" "the order checks removed" p_ep_order ep_restore c_ep_order
 plant "entrypoint: no 0.0.0.0 own address" "LEM_TURN_{PUBLIC,PRIVATE}_IP=0.0.0.0: refused" "the 0.0.0.0 checks removed" p_ep_ipzero ep_restore c_ep_ipzero
 plant "entrypoint: no IPv4-mapped end" "::ffff:10.0.0.0-::ffff:10.255.255.255 and the like: refused" "the mapped check removed" p_ep_mapped ep_restore c_ep_mapped
+plant "entrypoint: no IPv4-compatible end" "::10.0.0.0-::10.255.255.255 and the like: refused" "the compatible check removed" p_ep_compat ep_restore c_ep_compat
 
 # ---- coturn: whom the relay reaches, from the template alone ---------------------------------------
 # The TURN stack above runs with LEM_TURN_ALLOWED_PEERS over the run's /24,
@@ -1934,7 +2034,7 @@ c_fw_warn() {
     port_open "$N.31:9201" || { echo "the listener did not open with the firewall loaded"; rc=1; }
     if turn_x "$SELFCHECK" status 2>&1 | grep -q "the host firewall's rules"; then echo "a firewall warning with the firewall loaded"; rc=1; fi
     cp "$STAGE/turn-nft-$l" "$STAGE/turn-nft-output"
-    turn_x "$SELFCHECK" status 2>&1 | grep -q "the host firewall's rules for coturn are not loaded" || { echo "no firewall warning ($l)"; rc=1; }
+    turn_x "$SELFCHECK" status 2>&1 | grep -q "the host firewall's rules for coturn: " || { echo "no firewall warning ($l)"; rc=1; }
     turn_x "$SELFCHECK" >/dev/null 2>&1
     if port_open "$N.31:9201"; then echo "the listener stayed open with the firewall $l"; rc=1; fi
   done
@@ -1948,6 +2048,50 @@ r_warn_listener >/dev/null 2>&1 || true
 
 bytes() { printf '%s\n' "$1" >"$STAGE/netstats/rx_bytes"; printf '%s\n' "$2" >"$STAGE/netstats/tx_bytes"; }
 coturn_up() { [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ]; }
+# The firewall stop (review of #304, S2-5): whoever starts coturn without
+# the host firewall's rules (Docker's restart policy at a boot whose nft
+# load failed, or after a crash), one self-check stops it; the byte stop's
+# lift does not start it while they are missing; with them back, the next
+# self-check starts it again.
+FWSC=deploy/bin/lem-selfcheck
+c_fw_stops() {
+  local rc=0 m
+  m="$(date -u +%Y-%m)"
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  rm -f "$STAGE/turn-state/firewall-stop" "$STAGE"/turn-state/stopped-*
+  "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
+  for i in $(seq 1 10); do coturn_up && break; sleep 1; done
+  coturn_up || { echo "coturn did not start"; return 1; }
+  cp "$STAGE/turn-nft-flushed" "$STAGE/turn-nft-output"
+  turn_x "$FWSC" >/dev/null 2>&1
+  if coturn_up; then echo "coturn still runs after a self-check with the firewall flushed"; rc=1; fi
+  # The byte stop lifting (its mark, the count under the limit) meanwhile.
+  : >"$STAGE/turn-state/stopped-$m"
+  turn_x "$FWSC" >/dev/null 2>&1
+  [ ! -e "$STAGE/turn-state/stopped-$m" ] || { echo "the byte stop did not lift"; rc=1; }
+  sleep 2
+  if coturn_up; then echo "the byte stop's lift started coturn with the firewall flushed"; rc=1; fi
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  turn_x "$FWSC" >/dev/null 2>&1
+  for i in $(seq 1 10); do coturn_up && break; sleep 1; done
+  coturn_up || { echo "coturn did not come back with the firewall loaded"; rc=1; }
+  [ ! -e "$STAGE/turn-state/firewall-stop" ] || { echo "the firewall stop's mark stayed"; rc=1; }
+  return "$rc"
+}
+r_fw_stops() {
+  FWSC=deploy/bin/lem-selfcheck
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  rm -f "$STAGE/turn-state/firewall-stop" "$STAGE"/turn-state/stopped-*
+  "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
+  r_warn_listener
+}
+p_fw_stop() { bin_plant lem-selfcheck 'lem_stop_service coturn # the firewall stop' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
+p_fw_bytelift() { bin_plant lem-selfcheck 'the firewall stop holds: coturn stays stopped' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
+p_fw_lift() { bin_plant lem-selfcheck 'lem_compose up --detach coturn # the firewall stop lifted' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
+say "the self-check: the firewall stop"
+plant "firewall stop: coturn stopped" "started without the rules: one self-check stops it" "lem-selfcheck never stops coturn for the firewall" p_fw_stop r_fw_stops c_fw_stops
+plant "firewall stop: no byte lift past it" "the byte stop lifting: coturn stays stopped" "byte_lift without the firewall stop's check" p_fw_bytelift r_fw_stops c_fw_stops
+plant "firewall stop: lifted" "the rules back: the next self-check starts coturn" "lem-selfcheck never lifts the firewall stop" p_fw_lift r_fw_stops c_fw_stops
 c_bytestop() {
   # From a known state: coturn up, nothing counted.
   "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
