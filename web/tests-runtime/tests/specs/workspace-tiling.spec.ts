@@ -377,6 +377,9 @@ test.describe('frames and sizes', () => {
       expect(r.moved, `${SECURE} ${what} moved or re-created a frame`).toEqual([]);
       expect(r.same, `${SECURE} ${what} changed the frames or their order`).toBe(true);
     };
+    // A press on a header waits out the settle, as a user's would: through
+    // it the headers take no pointer (S2-1).
+    const settled = () => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
     const centreOf = async (l: ReturnType<Page['getByTestId']>) => {
       const b = await boxOf(page, l);
       return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
@@ -389,12 +392,14 @@ test.describe('frames and sizes', () => {
     await check('zoom');
     // A swap (a centre drop), an edge drop, a keyboard step.
     // Each drag asserted to have happened, so a missed one cannot pass (V-S3-4).
+    await settled();
     await drag(page, await centreOf(head(page, RES.termA).getByTestId('pane-name')), [await centreOf(slot(page, RES.a1))]);
     await expect
       .poll(async () => (await boxOf(page, slot(page, RES.termA))).x, { message: 'the swap did not happen' })
       .toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).x);
     await check('a swap');
     const ws = await boxOf(page, workspace(page).getByTestId('panes'));
+    await settled();
     await drag(page, await centreOf(head(page, RES.termA).getByTestId('pane-name')), [{ x: ws.x + ws.width / 2, y: ws.y + ws.height - 5 }]);
     await expect
       .poll(async () => (await boxOf(page, slot(page, RES.termA))).width, { message: 'the edge drop did not happen' })
@@ -410,6 +415,7 @@ test.describe('frames and sizes', () => {
     await page.getByRole('button', { name: 'New workspace' }).first().click();
     await page.getByRole('button', { name: /workspace 1 of 2/ }).click();
     await page.waitForTimeout(SETTLE_MS + 100);
+    await settled();
     await drag(page, await centreOf(head(page, RES.a1).getByTestId('pane-name')), [
       await centreOf(page.locator('[data-ws-entry]').nth(1)),
     ]);
