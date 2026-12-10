@@ -254,8 +254,10 @@ a reload, another dashboard tab or another device opens the workspace as it was 
   what is stored (below) and written. Signed out (`401`) it stops; a write refused as it stands
   (`400`, `413`, `403`) says "Not saved" and is not sent again until the workspace changes.
 - **Writing**: about a second after the last change (debounced), and at once when the page is
-  hidden or left. Every write is sent with `keepalive` (a document is at most 16 KiB, under the
-  64 KiB keepalive allowance), so a write under way outlives the page. A write is only ever sent
+  hidden or left. Every write is sent with `keepalive` (a document is at most 32 KiB, about
+  24 KB in practice, ADR-0015 M-10; the 64 KiB keepalive allowance is shared by every keepalive
+  request in flight, and one workspace write is in flight at most), so a write under way outlives
+  the page. A write is only ever sent
   over a revision the control plane answered (a read, a stored write or a conflict), never a
   guessed one: a guess could land over another device's write and replace it unmerged. So a
   page hidden or left while a read or write is under way sends what changed since the moment

@@ -465,7 +465,7 @@ func main() {
 	}
 	startTURN(env("TURN_PUBLIC_IP", "127.0.0.1"))
 	machines := []machine{}
-	for _, id := range strings.Split(env("MACHINES", "m_alpha,m_beta"), ",") {
+	for _, id := range strings.Split(env("MACHINES", "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA,m_01JDX5Q0Z8K3M4N5P6R7S8T9MB"), ",") {
 		machines = append(machines, newMachine(id))
 	}
 	for _, m := range machines {

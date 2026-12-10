@@ -503,8 +503,9 @@ export type WorkspaceTabDoc =
   | { id: string; machine_id: string; kind: 'terminal'; ref: string }
   | { id: string; machine_id: string; kind: 'app'; ref: string };
 
-/** The workspace document (workspace_state): the same on every device. */
-export interface WorkspaceState {
+/** The workspace document of version 1 (workspace_state), the one this
+ * build reads and writes: the same on every device. */
+export interface WorkspaceStateV1 {
   v: 1;
   tabs: WorkspaceTabDoc[];
   layout: 'single' | 'split' | 'stack';
@@ -512,6 +513,32 @@ export interface WorkspaceState {
   panes: [string, string];
   focus: 0 | 1;
 }
+
+/** A pane of version 2: a view of one resource, shared when share_id is set. */
+export type WorkspacePaneDoc =
+  | { id: string; machine_id: string; kind: 'terminal'; ref: string; share_id?: string }
+  | { id: string; machine_id: string; kind: 'app'; ref: string; share_id?: string };
+
+/** One node of a workspace's split tree, in pre-order (ADR-0015 §4.2). */
+export interface WorkspaceCellDoc {
+  workspace: number;
+  parent?: number;
+  weight: number;
+  split?: 'row' | 'column';
+  pane?: string;
+}
+
+/** The workspace document of version 2 (ADR-0015 §4.2), which the contract
+ * accepts and this build never adopts or writes over (runtime/workspace-sync.ts). */
+export interface WorkspaceStateV2 {
+  v: 2;
+  workspaces: { id: string; name?: string }[];
+  panes: WorkspacePaneDoc[];
+  cells: WorkspaceCellDoc[];
+}
+
+/** What the control plane may store and answer: either version. */
+export type WorkspaceState = WorkspaceStateV1 | WorkspaceStateV2;
 
 export interface WorkspaceResponse {
   /** Whose document this is: the session's user. */

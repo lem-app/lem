@@ -3,6 +3,7 @@
 !go.mod
 !go.sum
 !internal/
+!protocol/vectors/wire/workspace-v2.json
 !web/dashboard/
 !web/tests-runtime/
 **/node_modules

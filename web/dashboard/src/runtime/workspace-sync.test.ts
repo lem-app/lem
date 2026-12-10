@@ -22,7 +22,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspacePut } from '@/api/client';
 import { ProblemError } from '@/api/client';
-import type { AppItem, TerminalItem, WorkspaceResponse } from '@/api/types';
+import type { AppItem, TerminalItem, WorkspaceResponse, WorkspaceStateV2 } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import { stamp } from '@/lib/stamp';
 import { Workspace, type InventoryState } from './workspace';
@@ -375,6 +375,82 @@ describe('WorkspaceSync', () => {
     await tick(DEBOUNCE_MS);
     expect(api.putWorkspace).toHaveBeenCalledTimes(2);
     expect(sync.status).toBe('saved');
+  });
+
+  // ADR-0015 §4.5: this build's contract accepts a version-2 document, but
+  // this build keeps version 1. Given one (a later build wrote it), the
+  // page checks the version first (WorkspaceSync's `later`): it adopts and
+  // merges nothing, writes nothing, and says "not saved" until a read finds
+  // version 1 again.
+  it('[secure] a version-2 document is never adopted, merged into or written over', async () => {
+    const v2: WorkspaceStateV2 = {
+      v: 2,
+      workspaces: [{ id: 'ws_main_01' }],
+      panes: [
+        { id: 'pn_term_01', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MC', kind: 'terminal', ref: 'trm_x' },
+      ],
+      cells: [{ workspace: 0, weight: 10000, pane: 'pn_term_01' }],
+    };
+    // The fake control plane holds this build's type: what it stores is
+    // given as the wire would give it.
+    const stored = v2 as unknown as WorkspaceDoc;
+    // The first read finds it: nothing adopted or written, however long.
+    {
+      const { api, puts, s } = cp({ revision: 5, state: stored });
+      const ws = new FakeWs();
+      const sync = new WorkspaceSync(ws, api, U);
+      sync.start();
+      await tick();
+      ws.set(doc(['tab_cccc']));
+      await tick(10 * 60_000);
+      expect(puts).toEqual([]);
+      expect(ws.adopted).toEqual([]);
+      expect(sync.status).toBe('unsaved');
+      expect(s).toEqual({ revision: 5, state: v2 });
+      sync.stop();
+    }
+    // Another device stores it after this page's read; a later read (focus)
+    // finds it: "not saved", and this page's changes are not written.
+    {
+      const { api, puts, s, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa']) });
+      const ws = new FakeWs();
+      const sync = new WorkspaceSync(ws, api, U);
+      sync.start();
+      await tick();
+      elsewhere(stored);
+      await tick(REFOCUS_MS);
+      window.dispatchEvent(new Event('focus'));
+      await tick();
+      expect(sync.status).toBe('unsaved');
+      ws.set(doc(['tab_aaaa', 'tab_cccc']));
+      await tick(10 * 60_000);
+      expect(puts).toEqual([]);
+      expect(ws.adopted).toEqual([doc(['tab_aaaa'])]);
+      expect(s).toEqual({ revision: 2, state: v2 });
+      // Back to version 1 (written by an older build): merged and written.
+      elsewhere(doc(['tab_dddd']));
+      window.dispatchEvent(new Event('focus'));
+      await tick(DEBOUNCE_MS);
+      expect(puts.map((p) => p.revision)).toEqual([3]);
+      expect(sync.status).toBe('saved');
+      sync.stop();
+    }
+    // A write conflicts with it: written once, never again.
+    {
+      const { api, puts, s, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa']) });
+      const ws = new FakeWs();
+      const sync = new WorkspaceSync(ws, api, U);
+      sync.start();
+      await tick();
+      elsewhere(stored);
+      ws.set(doc(['tab_aaaa', 'tab_cccc']));
+      await tick(10 * 60_000);
+      expect(puts.map((p) => p.revision)).toEqual([1]);
+      expect(ws.adopted).toEqual([doc(['tab_aaaa'])]);
+      expect(sync.status).toBe('unsaved');
+      expect(s).toEqual({ revision: 2, state: v2 });
+      sync.stop();
+    }
   });
 
   it('a write refused as signed out (401) stops: nothing is read or written after', async () => {
