@@ -1208,8 +1208,22 @@ export function momentum(v, dt) {
 }
 
 /**
- * The release velocity, px/ms, from [time, y] samples: over the last
- * MOMENTUM.window ms, 0 if the finger stopped before lifting.
+ * When a touch event happened, in ms on performance.now()'s clock: its
+ * timeStamp, the platform's time of the input, not the time it is
+ * handled. A busy page runs touch events late and unevenly (a long task
+ * between a flick's last move and its lift), and a flick's speed is the
+ * finger's, not the page's. now (performance.now()) instead where the
+ * timeStamp is not a time on that clock from the last ten seconds: an
+ * engine whose base differs.
+ */
+export function eventTime(timeStamp, now) {
+    return Number.isFinite(timeStamp) && timeStamp > 0 && timeStamp <= now && now - timeStamp < 10000 ? timeStamp : now;
+}
+
+/**
+ * The release velocity, px/ms, from [time, y] samples (eventTime): over
+ * the last MOMENTUM.window ms before now (the lift's eventTime), 0 if the
+ * finger stopped before lifting.
  */
 export function releaseVelocity(samples, now) {
     const recent = samples.filter(([t]) => now - t <= MOMENTUM.window);
@@ -3397,8 +3411,8 @@ function main() {
         }
         refit();
     };
-    // Times are performance.now(), not the events' timeStamp, whose base
-    // has differed between engines.
+    // Times are the events' own (eventTime): when the finger moved, however
+    // late the page runs the event.
     // Capture, on the container: ahead of xterm's own touch handling (which
     // scrolls only its scrollback, and nothing while the mouse is tracked).
     // A touch's later events go to the node it started on even once xterm has
@@ -3447,7 +3461,7 @@ function main() {
             pasteLayer.inputMode = up ? 'text' : 'none';
         }
         const g = {
-            kind: 'pending', x0: t.clientX, y0: t.clientY, y: t.clientY, samples: [[performance.now(), t.clientY]],
+            kind: 'pending', x0: t.clientX, y0: t.clientY, y: t.clientY, samples: [[eventTime(e.timeStamp, performance.now()), t.clientY]],
             hadSel: menuOpen(), timer: 0,
         };
         g.timer = setTimeout(() => {
@@ -3489,7 +3503,7 @@ function main() {
         e.preventDefault();
         const dy = t.clientY - gesture.y;
         gesture.y = t.clientY;
-        gesture.samples.push([performance.now(), t.clientY]);
+        gesture.samples.push([eventTime(e.timeStamp, performance.now()), t.clientY]);
         if (gesture.samples.length > 32) gesture.samples.shift();
         if (gesture.history) histTravel(dy, true, t.clientX, t.clientY);
         else travel(dy, t.clientX, t.clientY);
@@ -3530,7 +3544,7 @@ function main() {
         }
         if (gesture.kind === 'drag' && e.type === 'touchend') {
             const t = e.changedTouches[0];
-            const v = releaseVelocity(gesture.samples, performance.now());
+            const v = releaseVelocity(gesture.samples, eventTime(e.timeStamp, performance.now()));
             if (Math.abs(v) >= MOMENTUM.start) {
                 startGlide(v, t.clientX, t.clientY, gesture.history ? (dy, x, y) => histTravel(dy, false, x, y) : travel);
             }
