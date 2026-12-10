@@ -434,6 +434,13 @@ required and checked, and nothing enforces them. They come from the **`plans` bl
   every `/__lem/tab/` route answer `not_found` and a `t` host gets the refusal page. No edge change:
   `t` hosts are label hosts, already under the wildcard certificate and DNS name, and the edge already
   strips `Cookie` there. A guest's tab needs sharing on too.
+- **Workspaces and panes are off by default** (ADR-0015 step 2). The bundle's `LEM_PANES=on` in
+  `lem.env` writes `"panes": {"enabled": true}` into `control.json`; `off` (the default) or unset
+  writes nothing, and any other value is refused, naming the variable. By hand, `panes.enabled` in
+  `control.json`, or `lem-control`'s own `LEM_PANES` (`on`, `off` or a boolean). On, `me.response`
+  says `panes: true` and the dashboard migrates each user's workspace document to version 2 when
+  they open it, and saves version 2. The control plane stores either version whatever the switch
+  says. Turning it off again: [`upgrade.md`](upgrade.md), "Rolling back". No edge change.
 
 **Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
 `lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.

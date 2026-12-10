@@ -103,6 +103,11 @@ $one"; fi
         lem_say "warning: LEM_OWN_TABS=on, but LEM_ORIGIN_SUFFIX ($LEM_ORIGIN_SUFFIX) is on the dashboard's site (under ${LEM_APP_HOST#*.}): own tabs stay off there, and lem-control logs so at start. Put the frames on a domain of their own (docs/operations/frame-domain.md) to turn them on"
       fi
     fi
+    # Workspaces and panes (ADR-0015 step 2): its own line when on; nothing
+    # when off, so an existing control.json renders byte for byte as before.
+    panes=""
+    [ "$LEM_PANES" != on ] || panes='
+  "panes": {"enabled": true},'
     # The suffix as the operator's own public suffix list entry: its own
     # line when yes, nothing otherwise (byte for byte as before).
     owned=""
@@ -114,7 +119,7 @@ $one"; fi
     shared_allowance=""
     [ -z "$LEM_TURN_SHARED_ALLOWANCE" ] || shared_allowance=",
     \"shared_allowance\": \"$LEM_TURN_SHARED_ALLOWANCE\""
-    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing$own_tabs" LEM_ABUSE_JSON="$abuse" \
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing$own_tabs$panes" LEM_ABUSE_JSON="$abuse" \
       LEM_OWNED_JSON="$owned" LEM_TURN_SHARED_JSON="$shared_allowance" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)
