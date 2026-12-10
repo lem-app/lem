@@ -140,7 +140,7 @@ func TestCheckVersionMismatch(t *testing.T) {
 }
 
 // MaxBody is the contract's max_bytes for workspace.put.request, which the
-// schema-maximal document needs (ADR-0015 M-10: over 16 KiB).
+// near-maximal document needs (ADR-0015 M-10: over 16 KiB).
 func TestMaxBodyIsTheContracts(t *testing.T) {
 	ch, _ := wire.Contract().Channel(wire.ChanHTTP)
 	m, ok := ch.Message("workspace.put.request")

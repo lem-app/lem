@@ -68,9 +68,11 @@ function treeRule(cells, panes, named) {
 
 function v2Rule(st) {
     const n = st.workspaces.length;
-    if (new Set(st.workspaces.map((w) => w.id)).size !== n) return 1;
+    const wsIds = new Set(st.workspaces.map((w) => w.id));
+    if (wsIds.size !== n) return 1;
     const panes = new Set(st.panes.map((p) => p.id));
     if (panes.size !== st.panes.length) return 1;
+    if (st.panes.some((p) => wsIds.has(p.id))) return 1;
     const starts = [];
     for (const [i, c] of st.cells.entries()) {
         if (c.workspace < starts.length - 1 || c.workspace > starts.length) return 2;

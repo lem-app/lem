@@ -1,4 +1,15 @@
 {
+  "workspace-later-version": {
+    "control": "ADR-0015 §4.5: a stored document of a later version is never adopted, merged into or written over",
+    "file": "src/runtime/workspace-sync.ts",
+    "tests": ["src/runtime/workspace-sync.test.ts"],
+    "edits": [
+      {
+        "find": "    if (state.v === 1) {",
+        "replace": "    if (state.v === 1 || state.v === 2) {"
+      }
+    ]
+  },
   "fragment-extra-members": {
     "control": "ADR-0014 §4.2: the fragment holds only i, b and w, each once",
     "file": "src/lib/own-tab.ts",

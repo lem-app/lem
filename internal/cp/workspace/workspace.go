@@ -242,7 +242,10 @@ func Check(st wire.WorkspaceState) error {
 // dashboard's normalisation always produces a document that passes, so a
 // refusal here is a bug or a forged write, and nothing is stored.
 func checkV2(d wire.WorkspaceStateV2) error {
-	// 1. Workspace IDs are distinct; pane IDs are distinct.
+	// 1. Workspace IDs are distinct; pane IDs are distinct; and no pane has
+	// a workspace's ID (stricter than §4.3, which leaves the two sets apart:
+	// nothing in the dashboard can then key one map, DOM id or drop target
+	// by both and confuse them).
 	seen := make(map[string]bool, len(d.Workspaces))
 	for _, w := range d.Workspaces {
 		if seen[w.ID] {
@@ -254,6 +257,9 @@ func checkV2(d wire.WorkspaceStateV2) error {
 	for _, p := range d.Panes {
 		if panes[p.ID] {
 			return refuse(1, "pane ID %s twice", p.ID)
+		}
+		if seen[p.ID] {
+			return refuse(1, "pane ID %s is a workspace's", p.ID)
 		}
 		panes[p.ID] = true
 	}

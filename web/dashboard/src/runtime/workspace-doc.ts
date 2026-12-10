@@ -20,9 +20,10 @@
  * pane and the pane tabs open in. No names: the inventory has those.
  */
 
-import type { WorkspaceState, WorkspaceTabDoc } from '@/api/types';
+import type { WorkspaceStateV1, WorkspaceTabDoc } from '@/api/types';
 
-export type WorkspaceDoc = WorkspaceState;
+/** The document this build keeps: version 1 only. */
+export type WorkspaceDoc = WorkspaceStateV1;
 
 /** The wire contract's cap. */
 export const MAX_TABS = 50;

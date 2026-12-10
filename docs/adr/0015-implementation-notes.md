@@ -490,12 +490,29 @@ dashboard writes version 2 yet: step 2 does. The body cap is 32 KiB for both ver
 | The schema: `workspace_state`'s two versions, `workspace_item`, `workspace_pane`, `workspace_cell`, `machine_id`; the 32 KiB cap | `internal/protocol/wire/schema.json`; `docs/protocol/messages.md` generated |
 | The Go type: version 2 in `WorkspaceState.V2` | `internal/protocol/wire/messages.go` |
 | §4.3's checks, rules 1-7, each refusal a `CheckError` naming its rule; `MaxBody` | `internal/cp/workspace/workspace.go` |
-| Vectors: §4.3's cases, each accepted or breaking one rule, by number; the schema-maximal document (about 23 KB); the schema's refusals | `internal/protocol/wire/gen/main.go` writes `protocol/vectors/wire/workspace-v2.json` and the `workspace*` cases of `http.json` |
-| Tests | `internal/cp/workspace/check_test.go` (every vector's rule, every rule covered); `internal/cp/server/workspace_test.go` (`TestWorkspaceVersion2*`: round trip, refusals store nothing, the cap at 32768 and 32769, a forged `share_id` reaches nothing); `wire_test.go`; `workspace-sync.test.ts` (a version-1 page never adopts or writes over version 2) |
+| Vectors: §4.3's cases, each accepted or breaking its rule alone (but `nine-children`), by number; a near-maximal document (about 23 KB, within 1 KB of the maximum); the schema's refusals | `internal/protocol/wire/gen/main.go` writes `protocol/vectors/wire/workspace-v2.json` and the `workspace*` cases of `http.json` |
+| The dashboard: `WorkspaceState` is version 1 or 2; a stored version 2 is never adopted, merged into or written over (`later`), the page says "not saved" | `web/dashboard/src/api/types.ts`, `runtime/workspace-sync.ts` |
+| Tests | `internal/cp/workspace/check_test.go` (every vector's rule, every rule covered); `internal/cp/server/workspace_test.go` (`TestWorkspaceVersion2*`: round trip, refusals store nothing, the cap at 32768 and 32769); `internal/cp/live/workspace_share_test.go` (another user's real share in a pane reaches nothing); `wire_test.go`; `workspace-sync.test.ts` (mutation `workspace-later-version`) |
 | The fake CP: the same checks, checked against the vectors at start; machine IDs `m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`, `…MB`, `…MG` | `web/tests-runtime/fakecp/workspace.mjs`, `server.mjs` |
+| Rolling back past version 2 | `docs/operations/upgrade.md`, "Rolling back" |
 
-Readings where §4.3 left a choice, the stricter taken: a workspace's name is `text` (bidi refused,
-`#` allowed); a split's at most 8 children is rule 4's and is checked before rule 5's 8 leaves; the
-empty pane counts as a leaf; a cell's `parent` is an index into its own workspace's cells, so one
-in another workspace is out of range (rule 3); a workspace ID equal to a pane ID is allowed (nothing
-names both); `v` and the members must agree (Go's `V`, `V2`).
+Readings of §4.2-§4.3, none a choice: the empty pane counts as a leaf against 8 (§2, §4.8); a cell's
+`parent` is an index into its own workspace's cells, so one in another workspace is out of range
+(rule 3); `v` and the members must agree (Go's `V`, `V2`); 9 children are refused as rule 4,
+checked before rule 5's 9 leaves (only the rule number differs).
+
+Implementation decisions (the lead's, at review of #291; not the product owner's):
+
+- **(a) A pane ID equal to a workspace ID is refused** (rule 1), stricter than §4.3: step 2 can
+  then key a map, DOM id or drop target by either without confusing them.
+- **(b) Version 1 written over a stored version 2 stays accepted by the CP** (§4.5 has the CP accept
+  both versions on PUT). No legitimate client sends it: an older build never learns the version-2
+  revision, and this build refuses to adopt or write over version 2 (the dashboard's `later`).
+- **(c) Rule 7 keys a shared pane by `share_id`, not by resource.** A guest holding two active shares
+  of one app could store two panes of it, which §3.3 forbids. A known gap: step 2's dashboard must
+  key shared panes by resource (`machine_id`, `kind`, `ref`).
+- **(d) A workspace's name is format `text`**, as every other user-typed name in the product:
+  control, bidi and invisible characters refused, so emoji built with the zero-width joiner are
+  refused too; `#` is allowed. Step 3's rename must say why a name is refused.
+- **(e) No `panes` lab gates version 2**: labs is dropped. The CP stores version 2 for any account;
+  only a hand-written client can write it before step 2, and it affects only its own account.

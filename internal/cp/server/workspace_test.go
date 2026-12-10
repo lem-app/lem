@@ -502,16 +502,16 @@ func TestWorkspaceVersion2ChecksRefuse(t *testing.T) {
 func TestWorkspaceVersion2BodyCap(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
-	maximal := v2Cases(t)["maximal"]
+	maximal := v2Cases(t)["near-maximal"]
 	body := putRaw(a, 0, maximal.JSON)
 	if len(body) <= 16<<10 {
-		t.Fatalf("the schema-maximal document is %d bytes, not over 16 KiB", len(body))
+		t.Fatalf("the near-maximal document is %d bytes, not over 16 KiB", len(body))
 	}
 	if r := a.Do(http.MethodPut, "/v1/workspace", body); r.Status != http.StatusOK {
-		t.Fatalf("SECURE: the schema-maximal document (%d bytes): %d %s", len(body), r.Status, r.Body)
+		t.Fatalf("SECURE: the near-maximal document (%d bytes): %d %s", len(body), r.Status, r.Body)
 	}
 	if got := getWorkspace(t, a); got.Revision != 1 || !reflect.DeepEqual(got.State, v2State(t, maximal)) {
-		t.Fatalf("the schema-maximal document read back: revision %d", got.Revision)
+		t.Fatalf("the near-maximal document read back: revision %d", got.Revision)
 	}
 	if r := a.Do(http.MethodPut, "/v1/workspace", pad(putRaw(a, 1, maximal.JSON), workspace.MaxBody)); r.Status != http.StatusOK {
 		t.Fatalf("SECURE: a body of exactly %d bytes: %d %s", workspace.MaxBody, r.Status, r.Body)
@@ -523,33 +523,4 @@ func TestWorkspaceVersion2BodyCap(t *testing.T) {
 	if got := getWorkspace(t, a); got.Revision != 2 {
 		t.Fatalf("SECURE: the oversized body was stored: revision %d", got.Revision)
 	}
-}
-
-// A share_id grants nothing (ADR-0015 §4.2): a pane naming another user's
-// machine and terminal through a share that is not the user's is stored,
-// and opening it is the same not_found as an unknown machine.
-func TestWorkspaceForgedShareGainsNothing(t *testing.T) {
-	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing)
-	a := h.NewBrowser()
-	a.Login("idp", cptest.Alice.Subject)
-	m := cptest.EnrollMachine(t, a, h.NewEngine("192.0.2.10"))
-	ctl := m.Connect(t, h)
-	m.Snapshot(t, ctl, 1, cptest.Terminal(wsTerm))
-
-	b := wsSignedIn(t, h, cptest.Bob.Subject)
-	forged := "shr_01JDX5Q0Z8K3M4N5P6R7S8T9FS"
-	st := wire.WorkspaceState{V: 2, V2: &wire.WorkspaceStateV2{
-		Workspaces: []wire.WorkspaceItem{{ID: "ws_forged1"}},
-		Panes:      []wire.WorkspacePane{{ID: "pn_forged1", MachineID: m.ID, Kind: "terminal", Ref: wsTerm, ShareID: forged}},
-		Cells:      []wire.WorkspaceCell{{Workspace: 0, Weight: workspace.WeightTotal, Pane: "pn_forged1"}},
-	}}
-	mustPut(t, b, 0, st)
-	if got := getWorkspace(t, b); !reflect.DeepEqual(got.State, st) {
-		t.Fatalf("Bob's document: %+v", got)
-	}
-	missing := b.GuestConnection(forged, "m_01NOSUCHMACHINE0000000000", wsTerm, "auto")
-	if r := b.GuestConnection(forged, m.ID, wsTerm, "auto"); r.Status != http.StatusNotFound || !bytes.Equal(r.Body, missing.Body) {
-		t.Fatalf("SECURE: Bob opening the forged pane: %d %s (an unknown machine: %d %s)", r.Status, r.Body, missing.Status, missing.Body)
-	}
-	ctl.Quiet(300 * time.Millisecond) // nothing reached the host
 }

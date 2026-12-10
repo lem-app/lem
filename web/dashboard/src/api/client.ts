@@ -48,6 +48,7 @@ import type {
   TabResolveResponse,
   WorkspaceResponse,
   WorkspaceState,
+  WorkspaceStateV1,
 } from './types';
 
 /** A refusal from the CP, with its problem body. */
@@ -90,9 +91,13 @@ export interface Api {
   /** The user's workspace, the same on every device (revision 0: none yet). */
   workspace(): Promise<WorkspaceResponse>;
   /** Writes user `userId`'s workspace over `revision`, the one last read
-   * or written; with keepalive, so a write under way outlives the page (the
-   * body is at most 16 KiB, under the 64 KiB keepalive allowance). */
-  putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut>;
+   * or written; with keepalive, so a write under way outlives the page. The
+   * body is at most 32 KiB (about 24 KB in practice, ADR-0015 M-10), and
+   * the 64 KiB keepalive allowance is shared by every keepalive request the
+   * page has in flight: runtime/workspace-sync.ts keeps one write in flight
+   * at most (busy), which keeps it within the allowance. This build writes
+   * version 1 only. */
+  putWorkspace(userId: string, revision: number, state: WorkspaceStateV1): Promise<WorkspacePut>;
 
   // Sharing (docs/design/sharing-api.md). With sharing off every one of
   // these is the uniform not_found an unknown path gets.
@@ -364,7 +369,7 @@ export class HttpApi implements Api {
   }
 
   /** PUT /v1/workspace. A 409 is no error: its body says what is stored. */
-  async putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut> {
+  async putWorkspace(userId: string, revision: number, state: WorkspaceStateV1): Promise<WorkspacePut> {
     const res = await this.fetch('/v1/workspace', {
       method: 'PUT',
       credentials: 'same-origin',
