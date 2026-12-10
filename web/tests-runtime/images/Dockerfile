@@ -79,10 +79,11 @@ RUN pnpm exec tsc --noEmit -p .
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]
 
-# --- previews (scripts/preview.sh): the fakes, the dashboard and the runner
-# in one container with its own resolver, on a network of its own, so a run
-# never waits for the lem-rt topology's lock; not part of the merge gate ----
-FROM playwright AS preview
+# --- a box (scripts/rt-box.sh, scripts/preview.sh): the fakes, the dashboard
+# and the runner in one container with its own resolver, on a network of its
+# own, so a run never waits for the lem-rt topology's lock; not part of the
+# merge gate. The entry scripts last: a change to them rebuilds nothing else -
+FROM playwright AS box
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends dnsmasq-base >/dev/null \
  && rm -rf /var/lib/apt/lists/*
@@ -92,7 +93,7 @@ COPY internal/protocol/wire/schema.json /srv/schema.json
 COPY protocol/vectors/wire/workspace-v2.json /srv/workspace-v2.json
 COPY --from=dash-build /src/web/dashboard/dist /srv/dashboard
 COPY web/tests-runtime/fakecp /srv/fakecp
-COPY web/tests-runtime/config/preview-entry.sh /usr/local/bin/preview-entry.sh
+COPY web/tests-runtime/config/box-entry.sh web/tests-runtime/config/preview-entry.sh /usr/local/bin/
 ENTRYPOINT []
 
 # --- ADR-0015's step-0 measurements (scripts/panes-measure.sh): the fakes,

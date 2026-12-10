@@ -1216,5 +1216,98 @@ check "SECURE: gate.yml guard: an event type dropped fails" plant types 's/edite
 check "SECURE: gate.yml guard: a concurrency group per run fails" plant group 's/^  group: gate-\(.*\)}}$/  group: gate-\1}}-${{ github.run_id }}/'
 check "SECURE: gate.yml guard: runs that do not cancel each other fail" plant cancel 's/^  cancel-in-progress: true$/  cancel-in-progress: false/'
 
+# ---- 18. scripts/gate.sh --quick: the runtime specs a change reaches -----------
+# A planted tree: specs, the libs they import (one through another), and
+# dashboard files, in the repository gate.sh runs in.
+QS=web/tests-runtime/tests/specs QL=web/tests-runtime/tests/lib
+mkdir -p "$QS" "$QL" web/dashboard/src/tab web/dashboard/src/lib web/dashboard/src/components/sharing \
+  web/dashboard/src/components/own-tab
+printf "import { x } from './rt.ts';\n" >"$QL/tab-shell.ts"
+printf "export const x = 1;\n" >"$QL/rt.ts"
+printf "export const y = 1;\n" >"$QL/touch.ts"
+for s in own-tab-shell-bar own-tab-shell-copy screens-tab-bar; do printf "import { x } from '../lib/tab-shell.ts';\n" >"$QS/$s.spec.ts"; done
+for s in keybar guest-phone view own-tab; do printf "import { x } from '../lib/rt.ts';\n" >"$QS/$s.spec.ts"; done
+printf "import { y } from '../lib/touch.ts';\n" >>"$QS/keybar.spec.ts"
+touch web/dashboard/src/tab/TabApp.tsx web/dashboard/src/tab/TabApp.test.tsx web/dashboard/src/lib/utils.ts \
+  web/dashboard/src/components/sharing/Presence.tsx web/dashboard/src/components/own-tab/OwnTab.tsx
+QF=/tmp/qf
+quick() { # the paths; prints the plan's lines
+  printf '%s\n' "$@" >"$QF"
+  bash scripts/gate.sh --quick --dry-run --files "$QF"
+}
+qhas() { # a line, then paths: the plan for them has that line
+  local l="$1" out
+  shift
+  out="$(quick "$@")"
+  grep -qxF -- "$l" <<<"$out"
+}
+OTS="specs/own-tab-shell-bar.spec.ts specs/own-tab-shell-copy.spec.ts"
+check "gate --quick: a tab bar change: dev.sh on it" qhas '==> quick: dev.sh on 1 file(s)' web/dashboard/src/tab/TabApp.tsx
+check "gate --quick: a tab bar change: rt-box on the own-tab-shell specs alone" \
+  qhas "==> quick: rt-box on $OTS" web/dashboard/src/tab/TabApp.tsx
+check "gate --quick: an unmapped dashboard path: every spec a box can run" \
+  qhas '==> quick: rt-box on every spec a box can run (for web/dashboard/src/lib/utils.ts)' web/dashboard/src/lib/utils.ts
+check "gate --quick: an unmapped path wins over a mapped one" \
+  qhas '==> quick: rt-box on every spec a box can run (for web/dashboard/src/lib/utils.ts)' web/dashboard/src/tab/TabApp.tsx web/dashboard/src/lib/utils.ts
+check "gate --quick: a dashboard path outside src (the build): every spec" \
+  qhas '==> quick: rt-box on every spec a box can run (for web/dashboard/vite.config.ts)' web/dashboard/vite.config.ts
+check "gate --quick: the frame runtime: every spec" \
+  qhas '==> quick: rt-box on every spec a box can run (for internal/control/web/term.js)' internal/control/web/term.js
+check "gate --quick: the fakes: every spec" \
+  qhas '==> quick: rt-box on every spec a box can run (for web/tests-runtime/fakecp/server.mjs)' web/tests-runtime/fakecp/server.mjs
+out="$(quick web/dashboard/src/tab/TabApp.test.tsx)"
+check "gate --quick: a dashboard test alone: dev.sh" grep -qx '==> quick: dev.sh on 1 file(s)' <<<"$out"
+check "gate --quick: a dashboard test alone: no rt-box" not grep -q rt-box <<<"$out"
+check "gate --quick: a spec changed: that spec" qhas '==> quick: rt-box on specs/keybar.spec.ts' "$QS/keybar.spec.ts"
+check "gate --quick: a deleted spec: nothing" qhas '==> quick: no dashboard or runtime path changed' "$QS/gone.spec.ts"
+check "gate --quick: a lib changed: the specs that import it" qhas '==> quick: rt-box on specs/keybar.spec.ts' "$QL/touch.ts"
+check "gate --quick: a lib imported through another lib: its specs too" \
+  qhas "==> quick: rt-box on specs/guest-phone.spec.ts specs/keybar.spec.ts specs/own-tab-shell-bar.spec.ts specs/own-tab-shell-copy.spec.ts specs/own-tab.spec.ts specs/screens-tab-bar.spec.ts specs/view.spec.ts" "$QL/rt.ts"
+check "gate --quick: tab-shell.ts: its specs and no other" \
+  qhas "==> quick: rt-box on $OTS specs/screens-tab-bar.spec.ts" "$QL/tab-shell.ts"
+check "gate --quick: the sharing components: their specs" \
+  qhas "==> quick: rt-box on specs/guest-phone.spec.ts $OTS specs/view.spec.ts" web/dashboard/src/components/sharing/Presence.tsx
+check "gate --quick: Go and docs: left to gate.sh, each named" \
+  test "$(quick internal/cp/a.go docs/x.md | grep -c '^==> quick leaves to scripts/gate.sh: ')" = 2
+check "gate --quick: a mapped path: its spec" qhas '==> quick: rt-box on specs/own-tab.spec.ts' web/dashboard/src/components/own-tab/OwnTab.tsx
+rm "$QS/own-tab.spec.ts"
+check "gate --quick: a mapped path whose specs are gone: every spec, not none" \
+  qhas '==> quick: rt-box on every spec a box can run (for web/dashboard/src/components/own-tab/OwnTab.tsx)' web/dashboard/src/components/own-tab/OwnTab.tsx
+# Run (not dry): the box check gets the specs, the dev check the files.
+GQ=/tmp/gq
+mkdir -p "$GQ"
+cat >"$GQ/check" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$GATE_QUICK_SPECS" >"/tmp/gq/specs-$1"
+printf '%s\n' "$GATE_QUICK_DEV" >"/tmp/gq/dev-$1"
+EOF
+chmod +x "$GQ/check"
+printf '%s\n' web/dashboard/src/tab/TabApp.tsx >"$QF"
+GATE_TEST_CHECK="$GQ/check" GATE_LOGS="$GQ/logs" bash scripts/gate.sh --quick --files "$QF" >"$GQ/out" 2>&1
+check "gate --quick: two checks, dev and box" test -f "$GQ/specs-box" -a -f "$GQ/dev-dev"
+check "gate --quick: the box check gets the specs" test "$(paste -sd' ' "$GQ/specs-box" 2>/dev/null)" = "$OTS"
+check "gate --quick: the dev check gets the files" grep -qx web/dashboard/src/tab/TabApp.tsx "$GQ/dev-dev"
+rm -rf web/tests-runtime web/dashboard
+
+# ---- 19. scripts/rt-box.sh: which spec files a filter names, and refusals ------
+# spec_files and refused_why, from the script itself, over a planted tree.
+eval "$(sed -n '/^spec_files() {/,/^}/p; /^refused_why() {/,/^}/p' scripts/rt-box.sh)"
+SPEC_DIR=/tmp/rb/specs
+mkdir -p "$SPEC_DIR"
+for s in own-tab own-tab-shell-bar own-tab-shell-copy baseline; do touch "$SPEC_DIR/$s.spec.ts"; done
+files_of() { spec_files "$1" | paste -sd' '; }
+check "rt-box: own-tab-shell names its split files" test "$(files_of own-tab-shell)" = "own-tab-shell-bar.spec.ts own-tab-shell-copy.spec.ts"
+check "rt-box: a file:line names that file" test "$(files_of own-tab-shell-bar.spec.ts:40)" = own-tab-shell-bar.spec.ts
+check "rt-box: specs/own-tab.spec.ts names that file alone" test "$(files_of specs/own-tab.spec.ts)" = own-tab.spec.ts
+check "rt-box: a filter matching nothing names nothing" test -z "$(files_of nosuch)"
+BOX_REFUSED=("baseline.spec.ts=planted")
+check "rt-box: a refused spec is refused, with why" test "$(refused_why baseline.spec.ts)" = planted
+check "rt-box: another spec is not" not refused_why own-tab.spec.ts
+# Firefox (no WebRTC connection in a box) is refused before anything is built.
+out="$(bash scripts/rt-box.sh --project firefox own-tab 2>&1)"
+check "rt-box: Firefox is refused, pointing at runtime-e2e.sh" \
+  test "$?" = 2 -a -n "$(grep -F 'scripts/runtime-e2e.sh --project=firefox' <<<"$out")"
+check "rt-box: --shards 0 is refused" not bash scripts/rt-box.sh --shards 0 own-tab 2>/dev/null
+
 echo "harness-test: $fails failed"
 [ "$fails" = 0 ]

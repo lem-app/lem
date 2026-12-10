@@ -31,9 +31,10 @@
 # $RT_PREVIEW_OUT; deleted before a run only if these scripts made it, see
 # lem_fresh_out in lib/build.sh).
 #
-# One container (the runtime harness Dockerfile's target preview, tag
-# lem-rt-preview:local-<checkout id>, run by the ID just built) holding the
-# fake CP, the fake host, a resolver and the runner, on a fresh --internal
+# One container (a box, as scripts/rt-box.sh runs: the runtime harness
+# Dockerfile's target box, tag lem-rt-box:local-<checkout id>, run by the ID
+# just built) holding the fake CP, the fake host, a resolver and the runner,
+# on a fresh --internal
 # network of its own (no route out): it never waits for or touches the
 # lem-rt topology, so it runs beside any checkout's runtime-e2e.sh. No bind
 # mounts, no published ports. Not part of the merge gate.
@@ -46,7 +47,7 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-IMAGE="lem-rt-preview:local-$LEM_CHECKOUT_ID"
+IMAGE="lem-rt-box:local-$LEM_CHECKOUT_ID"
 CONTAINER="lem-rt-preview-$LEM_CHECKOUT_ID-$$"
 NETWORK="$CONTAINER"
 DEFAULT_OUT="$REPO_ROOT/web/tests-runtime/preview-out"
@@ -58,7 +59,7 @@ case "${1:--}" in -*) set -- screens-tab-bar "$@" ;; esac
 lem_builder
 docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BAKE_PROGRESS:-quiet}" \
   --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
-  --target preview --file web/tests-runtime/images/Dockerfile --tag "$IMAGE" . >/dev/null
+  --target box --file web/tests-runtime/images/Dockerfile --tag "$IMAGE" . >/dev/null
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
 lem_after_build
