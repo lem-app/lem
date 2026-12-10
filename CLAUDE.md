@@ -57,6 +57,8 @@ scripts/ci-paths.sh                 # what a change needs (the gate's plan; fail
 scripts/dev.sh [file ...]           # dashboard inner loop, seconds: tsc -b, eslint, prettier and
                                     # related vitest on the changed dashboard files
 scripts/preview.sh [-g state]       # PNGs of the tab bar and Workspace header states, 320-1280 px
+scripts/rt-box.sh <spec>... [-g x]  # runtime specs in sealed boxes at once, no lock (--shards, --project)
+scripts/gate.sh --quick             # inner loop: dev.sh, and rt-box on the specs the change reaches
 scripts/go-test.sh [-run TestFoo]   # Go: build, vet, node --test, go test; extra args to `go test`
 
 # Dashboard check: tsc -b, eslint, prettier --check, vitest, build, check-rules, no network
