@@ -24,8 +24,10 @@
 #     release-check's table; a suite main's first attempt skipped by reuse
 #     counts, never one of e2e, dashboard or the licence headers), read from GitHub's public API with no
 #     token, each answer kept with its ETag so an unchanged one is asked
-#     with If-None-Match; on main, and later than the one running, decided
-#     from main's history fetched with git (content addressed), not the API;
+#     with If-None-Match; later than the one running, decided from main's
+#     history fetched with git (content addressed), not the API (lem-promote
+#     also checks there that it is on main; staging relies on the signature
+#     below, bound to a push to refs/heads/main, and on that descent);
 #   - which image: ghcr.io/lem-app/lem-control:main-<commit>, resolved to
 #     its digest, verified with cosign (pinned in deploy/pins.env): signed
 #     by .github/workflows/publish-main.yml on refs/heads/main of

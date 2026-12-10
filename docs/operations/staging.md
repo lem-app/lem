@@ -97,7 +97,16 @@ run:
    2. the run is its first attempt (`run_attempt` 1): a re-run's skip counts for nothing;
    3. every attempt of every listed job of that workflow in the run (the commit's check runs, all
       of them) is a success or skipped: none failed, was cancelled, or ended any other way;
-   4. the commit is on main, by git, as for any commit.
+   4. the commit is main's, as for any commit. Staging does not run a separate on-main check: it
+      relies on the commit's image being signed by `publish-main.yml` for a push to
+      `refs/heads/main` (the certificate's identity, verified for that commit), and on the commit
+      descending, by git, from the one running. `lem-promote` also checks with git that the commit
+      is on main.
+
+   A skip can come only from `reuse.yml`: `scripts/harness-test.sh` fails if a job of a reusable
+   workflow carries any job condition but the reuse one (or, in `macos-installer.yml`, success of
+   the job before it), or if a job of `e2e.yml`, `dashboard.yml` or `ci.yml` carries any condition
+   at all. Without that guard, a later `if: false` on a suite would make a never-run suite count.
 
    What this trusts: main's own run decided the skip, with `reuse.yml`. Staging does not prove again
    that the pull request's run stands for this tree; it has no token, and does not copy

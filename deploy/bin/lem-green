@@ -28,7 +28,11 @@
 # A suite main skipped (the lead's decision, docs/operations/staging.md):
 # main's run left its jobs skipped because reuse.yml found its pull request
 # had run them green on the same tree. Such a job counts here only when all
-# of these hold, and the commit is on main (lem-deploy.sh, by git):
+# of these hold (that the commit is main's is the callers' to show: its
+# image signed for a push to refs/heads/main, its descent from the running
+# commit by git, and for lem-promote a git check that it is on main; that a
+# skip comes only from reuse.yml is a guard on the workflows'
+# conditions in scripts/test/harness-test.sh):
 #   1. the workflow may be reused: its suite column is not `-` (e2e.yml,
 #      dashboard.yml and ci.yml must always have run green on main);
 #   2. the run is its first attempt (run_attempt 1): a re-run's skip

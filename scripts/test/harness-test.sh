@@ -1242,6 +1242,78 @@ check "SECURE: lem-green: e2e.yml made reusable in lem-green alone fails the tab
 sed 's/;go (tmux 3\.2a)$//' deploy/bin/lem-green >"$LG/job"
 check "SECURE: lem-green: a job dropped from lem-green alone fails the table check" not green_tables_match "$LG/job"
 rm -rf "$LG"
+# lem-green counts a skipped job of a reusable workflow, whatever skipped
+# it: so the only thing that may skip one is reuse.yml's verdict (review
+# pr-296 N1). In each workflow of lem-green's table, read job by job (the
+# job-level `needs:`, `if:` and `uses:`): a reusable one (suite not -) has
+# its reuse job (push only, reuse.yml, its own suite) and every other job
+# exactly the reuse condition on `needs: reuse`, or, chained, exactly
+# success of one such job; a `-` one has no job condition at all.
+REUSE_IF="\${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}"
+wf_jobs() { # FILE: id, needs, number of if lines, if, uses (0x1f between: not whitespace, so an empty field stays), a job a line
+  awk 'function out() {if (id != "") print id "\037" nd "\037" n "\037" cond "\037" us}
+    /^jobs:$/ {j = 1; next}
+    j && /^[^ #]/ {out(); id = ""; j = 0}
+    j && /^  [A-Za-z0-9_-]+:$/ {out(); id = substr($0, 3, length($0) - 3); nd = ""; n = 0; cond = ""; us = ""; next}
+    j && id != "" && /^    needs:/ {nd = substr($0, 12)}
+    j && id != "" && /^    if:/ {n++; cond = substr($0, 9)}
+    j && id != "" && /^    uses:/ {us = substr($0, 11)}
+    END {out()}' "$1"
+}
+skip_only_by_reuse() { # the workflows directory
+  local d="$1" wf suite jobs f id nd n cond us direct
+  while IFS='|' read -r wf suite jobs; do
+    f="$d/$wf"
+    [ -f "$f" ] && [ -n "$(wf_jobs "$f")" ] || return 1
+    if [ "$suite" = - ]; then
+      while IFS=$'\037' read -r id nd n cond us; do [ "$n" = 0 ] || return 1; done < <(wf_jobs "$f")
+      continue
+    fi
+    direct=" "
+    while IFS=$'\037' read -r id nd n cond us; do
+      [ "$id" != reuse ] && [ "$nd" = reuse ] && [ "$n" = 1 ] && [ "$cond" = "$REUSE_IF" ] && direct="$direct$id "
+    done < <(wf_jobs "$f")
+    [ "$direct" != " " ] || return 1
+    while IFS=$'\037' read -r id nd n cond us; do
+      [ "$n" = 1 ] || return 1
+      if [ "$id" = reuse ]; then
+        [ "$cond" = "github.event_name == 'push'" ] && [ "$us" = ./.github/workflows/reuse.yml ] && [ -z "$nd" ] || return 1
+        awk '/^  reuse:$/ {p = 1; next} p && /^  [^ ]/ {p = 0} p' "$f" | grep -qx "      suite: $suite" || return 1
+      elif [ "$nd" = reuse ]; then
+        [ "$cond" = "$REUSE_IF" ] || return 1
+      else
+        [[ "$direct" == *" $nd "* ]] && [ "$cond" = "\${{ !cancelled() && needs.$nd.result == 'success' }}" ] || return 1
+      fi
+    done < <(wf_jobs "$f")
+  done < <(bash deploy/bin/lem-green want)
+}
+check "SECURE: lem-green: in its workflows only reuse.yml's verdict can skip a job" skip_only_by_reuse .github/workflows
+SK=/tmp/skip-guard
+skip_plant() { # file, sed expression: the guard passes the copy, and fails once it is planted
+  rm -rf "$SK" && cp -r .github/workflows "$SK"
+  skip_only_by_reuse "$SK" || return 1
+  sed -i "$2" "$SK/$1"
+  ! cmp -s ".github/workflows/$1" "$SK/$1" && ! skip_only_by_reuse "$SK"
+}
+check "SECURE: skip guard: \`if: false\` on macos.yml's job fails" \
+  skip_plant macos.yml "s/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/    if: false/"
+check "SECURE: skip guard: an added \`&& vars.X == 'true'\` on installer.yml's job fails" \
+  skip_plant installer.yml "0,/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/s//    if: \${{ !cancelled() \&\& needs.reuse.outputs.proven != 'true' \&\& vars.X == 'true' }}/"
+check "SECURE: skip guard: the condition removed from go.yml's \`go (tmux 3.8)\` fails" \
+  skip_plant go.yml '/^  go-tmux:$/,/^    if:/{/^    if:/d}'
+check "SECURE: skip guard: a second job condition in bundle.yml fails" \
+  skip_plant bundle.yml "/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/a\\    if: false"
+check "SECURE: skip guard: \`if: false\` before the reuse condition of go.yml's \`go (tmux 3.8)\` fails" \
+  skip_plant go.yml '/^  go-tmux:$/,/^    if:/{/^    if:/s/^/    if: false\n/}'
+check "SECURE: skip guard: a chained job in macos-installer.yml on an added condition fails" \
+  skip_plant macos-installer.yml "0,/needs.release.result == 'success' }}\$/s//needs.release.result == 'success' \&\& vars.X == 'true' }}/"
+check "SECURE: skip guard: a reuse job asking for another suite (go.yml) fails" \
+  skip_plant go.yml 's/^      suite: go$/      suite: bundle/'
+check "SECURE: skip guard: a job condition in dashboard.yml (suite -) fails" \
+  skip_plant dashboard.yml "/^    name: dashboard\$/a\\    if: github.ref == 'refs/heads/main'"
+check "SECURE: skip guard: \`if: false\` on e2e.yml's job (suite -) fails" \
+  skip_plant e2e.yml '/^    name: e2e (/a\    if: false'
+rm -rf "$SK"
 if bash scripts/test/staging-test.sh; then ok "staging and promotion scripts"; else bad "staging and promotion scripts"; fi
 
 echo "harness-test: $fails failed"
