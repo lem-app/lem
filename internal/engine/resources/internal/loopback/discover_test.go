@@ -33,6 +33,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/loopback/loopbacktest"
 )
 
 // procRow is one /proc/net/tcp* row with its inode.
@@ -221,7 +223,10 @@ func TestDiscoverPcblistFixtures(t *testing.T) {
 }
 
 // ---- page titles: real sockets, the live tables (/proc on Linux, the
-// kernel's pcblist_n on darwin, which the macOS CI job runs) ----
+// kernel's pcblist_n on darwin, which the macOS CI job runs). A scan with
+// titles reads loopbacktest.OwnProc on Linux, the live rows of this
+// process's own sockets: the namespace's whole table would send GET / to
+// every other test binary's listeners in the same container ----
 
 func needProc(t *testing.T) {
 	t.Helper()
@@ -239,7 +244,7 @@ func needProc(t *testing.T) {
 func TestDiscoverLiveNameAndSelf(t *testing.T) {
 	needProc(t)
 	s := serve(t, answer("200 OK", "<title>t</title>"))
-	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc"}, s.port())
+	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t)}, s.port())
 	if d.Foreign || !strings.HasPrefix(d.Process, "loopback") {
 		t.Errorf("own listener: %+v, want this process's name", d)
 	}
@@ -336,7 +341,7 @@ func TestDiscoverTitle(t *testing.T) {
 	long := strings.Repeat("x", 200)
 	s := serve(t, answer("200 OK", "<html><head><TITLE>\n  Vite \x07App\u202e &amp; <b>x</b>\t</TITLE><title>second</title></head></html>"))
 	l := serve(t, answer("200 OK", "<title>"+long+"</title>"))
-	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc"}, s.port())
+	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t)}, s.port())
 	if d.Title != "Vite App & <b>x</b>" {
 		t.Errorf("title %q", d.Title)
 	}
@@ -345,7 +350,7 @@ func TestDiscoverTitle(t *testing.T) {
 	if len(s.reqs) != 1 {
 		t.Fatalf("%d requests in one scan, want exactly 1", len(s.reqs))
 	}
-	if d2, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc", Skip: map[uint16]bool{s.port(): true}}, l.port()); d2.Title != strings.Repeat("x", TitleMaxRunes) {
+	if d2, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t), Skip: map[uint16]bool{s.port(): true}}, l.port()); d2.Title != strings.Repeat("x", TitleMaxRunes) {
 		t.Errorf("long title %q", d2.Title)
 	}
 	want := fmt.Sprintf("GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUser-Agent: lem-engine-discovery\r\nAccept: text/html\r\nConnection: close\r\n\r\n", s.port())
@@ -378,7 +383,7 @@ func TestSECUREDiscoverTitleDialsThroughTheGuard(t *testing.T) {
 	s := serve(t, answer("200 OK", "<title>secret</title>"))
 	guardRoot := t.TempDir()
 	writeTables(t, guardRoot, []procRow{{fmt.Sprintf("127.0.0.1:%d", s.port()), stListen, other, 1}}, nil)
-	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc", GuardProcRoot: guardRoot}, s.port())
+	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t), GuardProcRoot: guardRoot}, s.port())
 	time.Sleep(100 * time.Millisecond)
 	if d.Foreign || d.Title != "" || s.accepts.Load() != 0 {
 		t.Fatalf("SECURE: the guard was not consulted: %+v, %d accepts", d, s.accepts.Load())
@@ -394,7 +399,7 @@ func TestDiscoverTitleFollowsNoRedirect(t *testing.T) {
 		readRequest(c, s)
 		_, _ = io.WriteString(c, fmt.Sprintf("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/\r\nContent-Length: 22\r\n\r\n<title>moved</title>xx", target.port()))
 	})
-	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc", Skip: map[uint16]bool{target.port(): true}}, r.port())
+	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t), Skip: map[uint16]bool{target.port(): true}}, r.port())
 	time.Sleep(100 * time.Millisecond)
 	if d.Title != "" || target.accepts.Load() != 0 {
 		t.Fatalf("redirect: title %q, target accepts %d", d.Title, target.accepts.Load())
@@ -426,7 +431,7 @@ func TestDiscoverTitleBounds(t *testing.T) {
 	})
 	notHTTP := serve(t, func(c net.Conn, _ *server) { _, _ = io.WriteString(c, "SSH-2.0-OpenSSH_9.6\r\n") })
 	for _, s := range []*server{silent, stream, notHTTP} {
-		d, took := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc"}, s.port())
+		d, took := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t)}, s.port())
 		if d.Title != "" || took > TitleDeadline+time.Second {
 			t.Errorf("port %d: title %q after %s", s.port(), d.Title, took)
 		}
@@ -577,11 +582,11 @@ func TestDiscoverTitleReadCap(t *testing.T) {
 	needProc(t)
 	late := serve(t, answer("200 OK", strings.Repeat(" ", TitleReadMax)+"<title>late</title>"))
 	inside := serve(t, answer("200 OK", strings.Repeat(" ", TitleReadMax-512)+"<title>inside</title>"))
-	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc"}, late.port())
+	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t)}, late.port())
 	if d.Title != "" {
 		t.Errorf("a title past %d bytes was read: %q", TitleReadMax, d.Title)
 	}
-	if d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: "/proc"}, inside.port()); d.Title != "inside" {
+	if d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t)}, inside.port()); d.Title != "inside" {
 		t.Errorf("a title inside the cap: %q", d.Title)
 	}
 }
