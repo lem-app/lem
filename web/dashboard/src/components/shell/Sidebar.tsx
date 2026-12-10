@@ -142,7 +142,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
           Terminals
         </NavLink>
         <NavLink variant="side" path="/workspace" current={route.name === 'workspace'} icon={LayoutIcon}>
-          Workspace
+          Workspaces
           <OpenCount n={open} className="ml-auto" />
         </NavLink>
         {sharing && (

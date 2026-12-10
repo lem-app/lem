@@ -51,6 +51,7 @@ import {
 import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
+import { TilingFrame, TilingView, spikeVariant, useTiling } from '@/components/workspace/Tiling';
 import { closedText, movedText, strikeText } from '@/components/workspace/keys';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
@@ -353,6 +354,10 @@ export function WorkspaceView({
     return id === null ? undefined : view.tabs.find((t) => t.id === id);
   };
   const beside = useBeside(setSaid);
+  // SPIKE: the tiling layer (components/workspace/Tiling.tsx).
+  const variant = useMemo(() => spikeVariant(), []);
+  const tiling = useTiling(view.tabs, narrow);
+  const isShown = (id: string) => tiling.shown.has(id);
   // The frames' slots in the order the tabs were made, which never changes:
   // a tab opened next to another goes there in the strip, not in the DOM.
   const slots = useMemo(() => [...view.tabs].sort((a, b) => a.seq - b.seq), [view.tabs]);
@@ -430,7 +435,7 @@ export function WorkspaceView({
   });
   const guarded: GuardFrame[] = slots.flatMap((t) =>
     t.idle === null
-      ? [{ id: t.id, el: t.host.el, kind: t.ref.kind, shown: visible && paneOf(t.id) !== null }]
+      ? [{ id: t.id, el: t.host.el, kind: t.ref.kind, shown: visible && isShown(t.id) }]
       : [],
   );
   useEffect(() => guard.setFrames(guarded));
@@ -447,7 +452,7 @@ export function WorkspaceView({
   useEffect(() => {
     const id = workspace.wantsKeys();
     const t = id === null ? undefined : view.tabs.find((x) => x.id === id);
-    if (t?.idle === null && t.host.el.isConnected && visible && paneOf(t.id) !== null) {
+    if (t?.idle === null && t.host.el.isConnected && visible && isShown(t.id)) {
       workspace.gaveKeys();
       t.host.focus();
     }
@@ -485,18 +490,6 @@ export function WorkspaceView({
       <p role="status" className="sr-only">
         {said}
       </p>
-      <TabStrip
-        className={cn((full || typing) && 'hidden')}
-        tabs={view.tabs}
-        active={(id) => paneOf(id) !== null}
-        current={shownPanes[focus] ?? null}
-        layout={view.layout}
-        rail={rail}
-        onSelect={(id) => workspace.show(id)}
-        onClose={(id) => workspace.close(id)}
-        onLayout={(l) => workspace.setLayout(l)}
-        onRail={() => workspace.setRail(!rail)}
-      />
       {view.notice !== null && !full && (
         <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
           <div className="flex items-center gap-3">
@@ -507,73 +500,21 @@ export function WorkspaceView({
           </div>
         </Alert>
       )}
-      {!full && <RefusedWrite />}
-      <div className="flex min-h-0 flex-1 gap-3">
-        <Rail actions={!empty} className={cn('max-md:hidden', (!rail || full) && 'hidden')} />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {loading ? <LoadingWorkspace /> : empty && <EmptyWorkspace />}
-          {/* The frames' container: its children never change order. */}
-          <div className={cn('grid min-h-0 flex-1', GRID[place], empty && 'hidden')} data-testid="panes">
-            {([0, 1] as const).map((i) => {
-              const tab = tabIn(i);
-              const focused = two && focus === i;
-              const keyed = tab !== undefined && tab.id === keys;
-              return (
-                <div
-                  key={`head-${i}`}
-                  className={cn(
-                    'rounded-t-xl border border-b-0 bg-surface',
-                    PLACE[place].head[i],
-                    keyed ? 'border-brand' : 'border-border',
-                  )}
-                  data-keys={keyed ? 'true' : undefined}
-                >
-                  {layout !== 'single' && (
-                    <PaneFocus
-                      name={PANE_NAME[layout][i]}
-                      focused={focused}
-                      onFocus={() => workspace.setFocus(i)}
-                    />
-                  )}
-                  {keyed && <span className="sr-only">Has the keyboard.</span>}
-                  {tab ? (
-                    <PaneHead tab={tab} onFull={() => enter(tab)} beside={beside(tab)} shown={visible} />
-                  ) : (
-                    <p className="px-3 py-2 text-xs text-muted-foreground">Empty pane: choose a tab.</p>
-                  )}
-                </div>
-              );
-            })}
-            {slots.map((t) => (
-              <FrameSlot
-                key={t.id}
-                tab={t}
-                place={bodyOf(t.id)}
-                bare={full}
-                keys={t.id === keys}
-                covered={t.id !== granted}
-                // The user's own give ends the one an open was waiting to make.
-                onGive={() => workspace.gaveKeys()}
-              />
-            ))}
-            {full ? (
-              <PaneState key={`state-${fullTab.id}`} tab={fullTab} place={PLACE.full.body[0]} />
-            ) : (
-              panes.map((i) => {
-                const tab = tabIn(i);
-                return tab ? (
-                  <PaneState key={`state-${tab.id}`} tab={tab} place={PLACE[place].body[i]} />
-                ) : null;
-              })
-            )}
-          </div>
-        </div>
-      </div>
-      <StatusBar
-        tab={empty ? null : tabIn(focus)}
-        unsaved={status === 'unsaved'}
-        className={cn(((empty && status !== 'unsaved') || full || typing) && 'hidden')}
-      />
+      {loading ? (
+        <LoadingWorkspace />
+      ) : (
+        <TilingFrame variant={variant} t={tiling} narrow={narrow}>
+          <TilingView
+            variant={variant}
+            t={tiling}
+            slots={slots}
+            narrow={narrow}
+            keys={keys}
+            granted={granted}
+            onGive={() => workspace.gaveKeys()}
+          />
+        </TilingFrame>
+      )}
     </section>
   );
 }

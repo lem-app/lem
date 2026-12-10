@@ -43,7 +43,7 @@ import {
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { OWN_TAB, SafariLine, useOpenOwnTab } from '@/components/own-tab/OwnTab';
@@ -705,6 +705,7 @@ function ViewEnded({
 export function FrameSlot({
   tab,
   place,
+  style,
   bare,
   keys = false,
   covered = false,
@@ -712,6 +713,8 @@ export function FrameSlot({
 }: {
   tab: Tab;
   place: string;
+  /** SPIKE: a rectangle placed from the tree. */
+  style?: CSSProperties;
   bare: boolean;
   /** Its frame has the keys (the focus guard's reading): the ring. */
   keys?: boolean;
@@ -737,6 +740,7 @@ export function FrameSlot({
         !bare && (keys ? 'border-brand' : 'border-border'),
         place,
       )}
+      style={style}
       data-testid={`slot-${tab.ref.id}`}
       data-tab={tab.id}
       data-keys={keys ? 'true' : undefined}

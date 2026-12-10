@@ -55,6 +55,11 @@ func testApp(app string) http.Handler {
 			html.EscapeString(title), html.EscapeString(title), html.EscapeString(app), body)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if preview.Load() && r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, previewApp(app))
+			return
+		}
 		extra := ""
 		if neverImage.Load() {
 			extra = `<img id=never alt="" src="` + neverImagePath + `">`
@@ -485,6 +490,7 @@ func main() {
 	})
 	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/stream", streamAPI)
+	mux.HandleFunc("/preview", previewAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
 		w.WriteHeader(http.StatusNoContent)

@@ -822,6 +822,13 @@ async function testApi(req, res, url) {
         for (const s of sessions.values()) for (const ws of [...s.sockets]) ws.close(4000, 'restart');
         return send(res, 204, '');
     }
+    if (url.pathname === '/__rt/names/set' && req.method === 'POST') {
+        // SPIKE (panes step 3 screenshots): realistic names.
+        const body = JSON.parse(await readBody(req));
+        for (const [id, alias] of Object.entries(body.machines ?? {})) if (MACHINES[id]) MACHINES[id].alias = alias;
+        for (const m of Object.values(MACHINES)) for (const r of m.resources) if (body.resources?.[r.ref.id] !== undefined) r.label = body.resources[r.ref.id];
+        return send(res, 204, '');
+    }
     if (url.pathname === '/__rt/names/reset' && req.method === 'POST') {
         for (const [id, n] of Object.entries(JSON.parse(START_NAMES))) {
             MACHINES[id].alias = n.alias;
