@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# On a push to main, whether a full-tier suite already passed on the very
+# files of this commit: on the pull request it merges, in gate.yml's run
+# whose tested tree (its plan job's artifact gate-tested-tree-<tree>) is
+# this commit's tree (scripts/ci-reuse.sh: the proof, and why it fails
+# closed). Each full-tier workflow calls it first on a push, and runs its
+# jobs unless the output `proven` is exactly true: a failed, cancelled or
+# skipped check runs them. A pull request that ran the gate only, a fork's,
+# a merge after main moved, the schedule and workflow_dispatch run them.
+# release-check.yml's full-green checks the same proof itself for a commit
+# whose run skipped a suite.
+
+name: Reuse
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: the suite (scripts/ci-reuse.sh)
+        type: string
+        required: true
+    outputs:
+      proven:
+        description: true only when the suite's result on the pull request stands for this commit
+        value: ${{ jobs.reuse.outputs.proven }}
+
+permissions:
+  contents: read
+
+jobs:
+  reuse:
+    name: tested on its pull request? (${{ inputs.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      proven: ${{ steps.check.outputs.proven }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-reuse.sh
+          sparse-checkout-cone-mode: false
+
+      - name: The suite's result on the pull request, for this tree (scripts/ci-reuse.sh)
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          SUITE: ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          out="$(scripts/ci-reuse.sh "$SUITE" "$SHA")"
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" >>"$GITHUB_OUTPUT"
+          { echo "### $SUITE on $SHA"; echo; printf '%s\n' "$out" | sed 's/^/- /'; } >>"$GITHUB_STEP_SUMMARY"

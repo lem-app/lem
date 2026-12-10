@@ -38,8 +38,25 @@ permissions:
   contents: read
 
 jobs:
+  # On a push to main, first: did this suite pass on these very files, on
+  # the pull request this commit merges (reuse.yml, scripts/ci-reuse.sh)?
+  # Its jobs run unless that is proven (a failed or skipped check runs
+  # them); a pull request's call, the schedule and workflow_dispatch skip
+  # the check and run them.
+  reuse:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/reuse.yml
+    with:
+      suite: bundle
+
   bundle:
     name: bundle (part ${{ matrix.part }})
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       # Both halves run to the end: one failing says nothing about the other.

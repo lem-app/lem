@@ -20,6 +20,9 @@
 # through the relay instead of 100 MB; pushes to the trunk, the schedule and
 # workflow_dispatch run the full one (E2E_FULL=1). Nothing tagged SECURE:
 # or [secure] is skipped in either.
+# Unlike the other full-tier suites, main does not reuse a pull request's
+# run of this one (reuse.yml): the pull request ran the short form, so
+# main's full run is evidence the pull request did not give.
 #
 # Under CI a failed Playwright test is retried once. A [secure] failure is
 # never forgiven by its retry, and a test that passed only on retry is listed
