@@ -723,4 +723,20 @@ func TestCoturn(t *testing.T) {
 			t.Errorf("coturn ignored a line of the template: %s", line)
 		}
 	}
+	// The template's peer policy, past e2e/config/coturn.sh's allowed-peer-ip
+	// (the run's 172.30.x/24 only): a public IPv4 peer is permitted and a
+	// private one refused. A range that matched every IPv4 peer
+	// (denied-peer-ip=::-::ffff:ffff did) left relay-to-relay the only path.
+	// The whole policy, IPv6 included, is TestRelayPeerPolicy's (bundle test).
+	r, err := rawAllocate(selfMinted(t, "turn.test:3478", "coturnpeerszzzzz", time.Minute), 4)
+	if err != nil {
+		t.Fatalf("allocate: %v", err)
+	}
+	defer r.Release()
+	if code, err := r.Permit("1.1.1.1"); err != nil || code != 0 {
+		t.Errorf("a relay to the public peer 1.1.1.1 was refused: %d %v", code, err)
+	}
+	if code, err := r.Permit("10.0.0.1"); err != nil || code != 403 {
+		t.Errorf("SECURE: a relay to 10.0.0.1 was not refused: %d %v", code, err)
+	}
 }

@@ -136,6 +136,9 @@ CPC=(docker compose --project-name "$CP" --project-directory deploy/control --fi
   --file deploy/test/cp.yaml --env-file deploy/pins.env --env-file "$STAGE/cp.env")
 TURNC=(docker compose --project-name "$TURN" --project-directory deploy/turn --file deploy/turn/compose.yaml
   --file deploy/test/turn.yaml --env-file deploy/pins.env --env-file "$STAGE/turn.env")
+# The template's own coturn, half 1's last check (deploy/test/peers.yaml).
+PEERS="$P-peers"
+PEERSC=(docker compose --project-name "$PEERS" --file deploy/test/peers.yaml --env-file deploy/pins.env)
 
 # The bundle's own scripts, as on each instance, pointed at this run.
 cp_x() {
@@ -172,8 +175,8 @@ cleanup() {
     exit 1
   fi
   docker rm -f "$CP-echo" "$CP-hang" "$WORLD-run" >/dev/null 2>&1
-  say "tearing down $P-{world,cp,turn}"
-  for p in "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
+  say "tearing down $P-{world,cp,turn,peers}"
+  for p in "$P-peers" "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
   for i in $(docker image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do docker image rm -f "$i" >/dev/null 2>&1; done
   echo
   cat "$RESULTS"
@@ -190,8 +193,8 @@ start_reaper() {
       while kill -0 "$1" 2>/dev/null; do sleep 2; done
       '"$(declare -f lem_teardown_project)"'
       docker rm -f "$3-echo" "$3-hang" >/dev/null 2>&1
-      for p in "$3" "$4" "$2"; do lem_teardown_project "$p"; done
-    ' reaper "$pid" "$WORLD" "$CP" "$TURN" </dev/null >/dev/null 2>&1 &
+      for p in "$5" "$3" "$4" "$2"; do lem_teardown_project "$p"; done
+    ' reaper "$pid" "$WORLD" "$CP" "$TURN" "$P-peers" </dev/null >/dev/null 2>&1 &
   )
 }
 trap cleanup EXIT
@@ -1479,6 +1482,11 @@ coturn_tls_plant() { # sed-expression on the template
   "${TURNC[@]}" restart coturn >/dev/null
   sleep 3
 }
+# The relay reaches public peers: the template's old ::/96 line, whose
+# first address :: coturn reads as "no lower bound", refused every IPv4
+# peer, and only allowed-peer-ip (here the run's /24) got past it.
+p_relay_any() { coturn_tls_plant 's|^denied-peer-ip=::1-::ffff:ffff$|denied-peer-ip=::-::ffff:ffff|'; }
+plant "relay reaches public peers" "TestBundleRelayDeniesInward (1.1.1.1)" "denied-peer-ip=::-::ffff:ffff (the old line)" p_relay_any r_relay c_relay
 p_turn_tls10() { coturn_tls_plant 's|^\(pkey=.*\)$|\1\ntlsv1\ncipher-list=DEFAULT:@SECLEVEL=0|'; }
 p_turn_hybrid() { coturn_tls_plant 's|^\(pkey=.*\)$|\1\nec-curve-name=secp384r1|'; }
 c_turn_tls() { check_probe turntls '^TestBundleTLS$' 'TestBundleTLS/protocols-turn'; }
@@ -1524,6 +1532,109 @@ c_floor() {
 p_floor() { bin_plant lem-up 'lem_die "net.ipv4.ip_unprivileged_port_start is' && FLOORUP="$STAGE/plant/bin/lem-up"; }
 r_floor() { FLOORUP=deploy/bin/lem-up; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
 plant "lem-up: the TURN host's port floor" "a floor of 1024: refused, said why" "lem-up without the floor check" p_floor r_floor c_floor
+
+# ---- coturn: whom the relay reaches, from the template alone ---------------------------------------
+# The TURN stack above runs with LEM_TURN_ALLOWED_PEERS over the run's /24,
+# and allowed-peer-ip beats denied-peer-ip, so it cannot show what the list
+# does to a peer by itself. deploy/test/peers.yaml runs the pinned coturn
+# from the template with only its CHANGE lines filled, an IPv4 and an IPv6
+# relay address (production has IPv4 only), and no allowed-peer-ip at all,
+# on an internal network of its own; the probe's TestRelayPeerPolicy asks it
+# for a permission to each class of peer (CreatePermission is decided on the
+# address alone: a public peer is permitted with no route to it). Then each
+# line whose class coturn does not refuse by itself is removed in turn, and
+# that class's subtest must fail; the old ::/96 line must fail public-ipv4.
+PEERS_NET4="$(pick_subnet)" || exit 1
+PEERS_NET6="fd6c:656d:${RUN:0:4}:${RUN:4:2}00"
+PEERS_TURN_SECRET="$(rnd 33)"
+export PEERS_NET4 PEERS_NET6 PEERS_TURN_SECRET
+# peers_seed DIR: DIR's template and the run's secret into coturn's volume.
+peers_seed() {
+  printf '%s' "$PEERS_TURN_SECRET" >"$1/turn-secret"
+  seed "$PEERS" coturn-template "$1" 64534:64534 0700 0600
+}
+peers_restore() {
+  rm -rf "$STAGE/peers" && cp -r deploy/coturn "$STAGE/peers"
+  peers_seed "$STAGE/peers"
+  "${PEERSC[@]}" restart coturn >/dev/null
+  sleep 2
+}
+peers_plant() { # sed-expression on the template
+  rm -rf "$STAGE/peers" && cp -r deploy/coturn "$STAGE/peers"
+  sed -i "$1" "$STAGE/peers/turnserver.conf"
+  if cmp -s deploy/coturn/turnserver.conf "$STAGE/peers/turnserver.conf"; then echo "plant: $1 changed nothing"; return 1; fi
+  peers_seed "$STAGE/peers"
+  "${PEERSC[@]}" restart coturn >/dev/null
+  sleep 2
+}
+# peers_probe NAME: TestRelayPeerPolicy, its log in $OUT/probe-NAME.log.
+peers_probe() {
+  check_images "probe $1"
+  "${PEERSC[@]}" --profile run run --rm --no-deps probe >"$OUT/probe-$1.log" 2>&1 || true
+}
+say "coturn's peer policy from the template alone (TestRelayPeerPolicy)"
+rm -rf "$STAGE/peers" && cp -r deploy/coturn "$STAGE/peers"
+peers_seed "$STAGE/peers"
+"${PEERSC[@]}" up --detach --quiet-pull coturn >/dev/null
+sleep 2
+peers_probe peers
+grep -E -- '--- (PASS|FAIL|SKIP)' "$OUT/probe-peers.log" | sed 's/^/    /'
+for c in public-ipv4 public-ipv6; do
+  v="$(verdict peers "TestRelayPeerPolicy/$c")"
+  row "relay peers: $c" "TestRelayPeerPolicy/$c: permitted" "-" "$v"
+done
+[ "$(verdict peers TestRelayPeerPolicy)" = pass ] || fail "TestRelayPeerPolicy (probe-peers.log)"
+# The classes coturn 4.19.2 refuses by itself, whatever the list says
+# (good_peer_addr: loopback, zero, link-local and the metadata service,
+# unique-local, site-local, and multicast with no-multicast-peers): their
+# lines removed together, each is still refused. No plant of the template
+# can open them, so their rows are this, not a plant.
+NATIVE=(this-network loopback link-local-metadata multicast-reserved ipv6-unspecified ipv6-loopback unique-local
+  link-local-v6 site-local multicast-v6)
+if peers_plant '/^denied-peer-ip=\(0\.0\.0\.0\|127\.\|169\.254\.\|224\.\|::1-\|fc00:\|fe80:\|fec0:\|ff00:\)/d'; then
+  peers_probe peers-native
+  for c in "${NATIVE[@]}"; do
+    v="$(verdict peers "TestRelayPeerPolicy/$c")"
+    w="$(verdict peers-native "TestRelayPeerPolicy/$c")"
+    row "relay peers: $c" "TestRelayPeerPolicy/$c: refused" "its line removed: coturn's own check" "$v; with no line: $w"
+    [ "$v" = pass ] && [ "$w" = pass ] || fail "TestRelayPeerPolicy/$c: $v, with no line $w (probe-peers*.log)"
+  done
+else
+  fail "relay peers: planting the native classes failed"
+fi
+peers_restore
+# peers_class CLASS LINE-REGEX RANGE: with the class's line removed, its
+# subtest fails (each line is the only one that refuses its class's
+# addresses: TestRelayPeerPolicy's peerClasses).
+p_peers_line() { peers_plant "/^denied-peer-ip=$PEERS_RE/d"; }
+c_peers_class() { peers_probe "peers-$PEERS_CLS"; [ "$(verdict "peers-$PEERS_CLS" "TestRelayPeerPolicy/$PEERS_CLS")" = pass ]; }
+peers_class() {
+  PEERS_CLS="$1" PEERS_RE="$2"
+  PLANT_NO_BEFORE=1 plant "relay peers: $1" "TestRelayPeerPolicy/$1: refused" "denied-peer-ip $3 removed" p_peers_line peers_restore c_peers_class
+}
+peers_class rfc1918-10 '10\.0\.0\.0-' '10.0.0.0/8'
+peers_class cgnat '100\.64\.0\.0-' '100.64.0.0/10'
+peers_class rfc1918-172 '172\.16\.0\.0-' '172.16.0.0/12'
+peers_class ietf-192-0-0 '192\.0\.0\.0-' '192.0.0.0/24'
+peers_class test-net-1 '192\.0\.2\.0-' '192.0.2.0/24'
+peers_class 6to4-relay-anycast '192\.88\.99\.0-' '192.88.99.0/24'
+peers_class rfc1918-192 '192\.168\.0\.0-' '192.168.0.0/16'
+peers_class benchmarking '198\.18\.0\.0-' '198.18.0.0/15'
+peers_class test-net-2 '198\.51\.100\.0-' '198.51.100.0/24'
+peers_class test-net-3 '203\.0\.113\.0-' '203.0.113.0/24'
+peers_class ipv4-compatible '::1-' '::1-::ffff:ffff'
+peers_class ipv4-mapped '::ffff:0\.0\.0\.0-' '::ffff:0:0/96'
+peers_class nat64 '64:ff9b::-' '64:ff9b::/96'
+peers_class nat64-local '64:ff9b:1::-' '64:ff9b:1::/48'
+peers_class discard-only '100::-' '100::/64'
+peers_class ietf-2001-23 '2001::-' '2001::/23'
+peers_class documentation-v6 '2001:db8::-' '2001:db8::/32'
+peers_class 6to4 '2002::-' '2002::/16'
+p_peers_any() { peers_plant 's|^denied-peer-ip=::1-::ffff:ffff$|denied-peer-ip=::-::ffff:ffff|'; }
+c_peers_any() { peers_probe peers-any; [ "$(verdict peers-any TestRelayPeerPolicy/public-ipv4)" = pass ]; }
+PLANT_NO_BEFORE=1 plant "relay peers: public IPv4 permitted" "TestRelayPeerPolicy/public-ipv4: permitted" "denied-peer-ip=::-::ffff:ffff (the old line)" p_peers_any peers_restore c_peers_any
+timeout 60 "${PEERSC[@]}" logs --no-color --timestamps coturn >"$OUT/peers.log" 2>&1
+lem_teardown_project "$PEERS" || fail "tearing down $PEERS"
 
 fi # half 1
 

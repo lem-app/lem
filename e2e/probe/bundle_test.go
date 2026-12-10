@@ -367,7 +367,8 @@ func TestBundleSignUp(t *testing.T) {
 
 // TestBundleRelayDeniesInward: the production coturn configuration refuses
 // relaying to private, loopback and link-local peers (the metadata service
-// included), whatever credential is used; a peer it allows still works.
+// included), whatever credential is used; a public peer, and a peer it
+// allows, still work.
 func TestBundleRelayDeniesInward(t *testing.T) {
 	bundleOnly(t)
 	c := selfMinted(t, "turn."+strings.TrimPrefix(bundleHost(), "app.")+":3478", "bundleprobezzzzz", 5*time.Minute)
@@ -381,6 +382,12 @@ func TestBundleRelayDeniesInward(t *testing.T) {
 		if _, err := a.relay.WriteTo([]byte("x"), addr); err == nil || !strings.Contains(err.Error(), "403") {
 			t.Errorf("SECURE: a relay to %s was permitted (err %v)", peer, err)
 		}
+	}
+	// A public peer, outside the run's allowed-peer-ip (its /24): coturn
+	// grants the permission on the address alone (the network has no route
+	// to it). denied-peer-ip=::-::ffff:ffff refused every IPv4 peer here.
+	if _, err := a.relay.WriteTo([]byte("x"), &net.UDPAddr{IP: net.IPv4(1, 1, 1, 1), Port: 9}); err != nil {
+		t.Errorf("a relay to the public peer 1.1.1.1 was refused: %v", err)
 	}
 	// The probe's own address is on the test's /24, allowed for the run.
 	self, err := net.Dial("udp4", c.Server)

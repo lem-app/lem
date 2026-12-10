@@ -188,6 +188,10 @@ and each end of a connection allocates once per relay URL it is given, whatever 
   harness's machine c (behind NAT, out of the browser's reach): with its UDP out open, `auto` goes
   through the browser's relay in 8.1-8.4 s (the host's 8 s relay wait); with its UDP blocked (TCP
   out only) `auto` cannot connect (connection.error after 30 s), relay only connects within 0.4 s.
+  *Amended 2026-12-09: in production the browser's relay reached no host's public address until the
+  template's `::-::ffff:ffff` line was fixed (§3.7): it refused every IPv4 peer, and the harness
+  allows its own network, which hid it. The field report's `auto`
+  failure is consistent with that defect as well.*
   "The user chooses relay only" is now the dashboard's: an `auto` attempt the host has not reported
   established within 15 s is replaced once by a relay-only one, spending no reconnect
   [V `connection.ts`, 11; `nat.spec.ts`, `TestBehindNAT`]. What an `auto` connection costs is
@@ -287,6 +291,18 @@ CVE-2026-27624 ("IPv4-mapped IPv6 bypasses denied-peer-ip ACL", fixed in 4.9.0 [
 the control that keeps a harvested credential from reaching inward. Whether the template's `::ffff:`
 deny line mitigates it is unknown. The harness runs 4.19.2 since R-6 [V `deploy/pins.env`]; it
 pinned 4.6.2 before.
+
+*Amended 2026-12-09 (branch `fix/relay-ipv4-peers`): **the template refused every IPv4 peer.** Its
+line `denied-peer-ip=::-::ffff:ffff` (::/96) matched them all: coturn 4.19.2 reads an all-zero first
+address as no lower bound, and sorts every IPv4 address below every IPv6 one [V coturn
+`src/client/ns_turn_ioaddr.c` `ioa_addr_in_range`, `addr_less_eq`]. So a relay reached only what an
+`allowed-peer-ip` covered (§4.4): a connection relayed only when both ends did. The harness and the
+bundle test allow their test network, and allowed beats denied, so neither saw it. The line now
+starts at `::1` (coturn refuses `::` itself, `ioa_addr_is_zero`). The bundle test runs the template
+with no `allowed-peer-ip`, both families, and plants the removal of each line coturn does not
+enforce on its own (`TestRelayPeerPolicy`, `deploy/test/peers.yaml`). That run also answers the
+question above for 4.19.2: an IPv4-mapped peer (`::ffff:1.1.1.1`) is refused by the `::ffff:`
+line, and with that line removed it is permitted.*
 
 **One pin file**, `deploy/pins.env`, read by both the harness (`scripts/e2e.sh`) and the bundle
 (`docker compose --env-file`), holds the digests of nginx, coturn, lego, the base images and

@@ -63,7 +63,7 @@ other credential of the same user. The template bounds what they can do together
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). An allocation sends at most 2 × `max-bps` out, one to the peer and one to the client; one user's 16 at most 20 MB/s out (measured below). A relayed connection crosses two allocations, so it moves at most `max-bps` each way: 100 MiB took about 200 s each way (measured below). |
 | no `bps-capacity` | unset | coturn reserves `max-bps` of it per allocation and refuses past it (`486 Allocation Bandwidth Quota Reached`): a second admission limit hidden behind `total-quota`. `total-quota` and `max-bps` already bound the server's rate. |
 | `max-allocate-lifetime` | 120 s | How long an allocation lives without a Refresh: what bounds an abandoned one (a killed engine, a crashed browser) from holding its user's quota. coturn caps a request at it only when the request asks for 600 s or more (one asking for nothing counts as 600 s): an Allocate or a Refresh that asks for less than 600 s gets 600 s. So an abandoned allocation holds the quota for 120 s, or for **600 s** after such a request, whatever this is set to (measured below). |
-| `denied-peer-ip` | loopback, RFC 1918, CGNAT 100.64/10, link-local (cloud metadata 169.254.169.254), documentation, benchmarking, multicast and reserved ranges; IPv6 loopback, mapped, NAT64, ULA, link-local, multicast | A relay must never reach inward. Without these, a harvested credential is an SSRF pivot into your networks. **Add your own networks.** |
+| `denied-peer-ip` | loopback, RFC 1918, CGNAT 100.64/10, link-local (cloud metadata 169.254.169.254), documentation, benchmarking, multicast and reserved ranges; IPv6 loopback, IPv4-compatible (`::1-::ffff:ffff`), mapped, NAT64, ULA, link-local, multicast | A relay must never reach inward. Without these, a harvested credential is an SSRF pivot into your networks. **Add your own networks.** Never start a range at `::`: coturn reads an all-zero first address as no lower bound, and it sorts every IPv4 address below every IPv6 one, so `::-<IPv6>` matches every IPv4 peer (in an `allowed-peer-ip`, it allows them all). |
 | `no-multicast-peers`, `no-tcp-relay` | on | No multicast; no TCP relaying (RFC 6062) to arbitrary TCP services. WebRTC needs neither. |
 | `min-port`, `max-port` | 49160–49999 | A bounded relay range. Open exactly this range in the firewall. |
 | no `cli`, no `web-admin` | unset | No management listener: in 4.19.2 the telnet CLI is off unless `cli` is set (the old `no-cli` is deprecated and only logs an error). There are no static users, so no `userdb`. With a relay allowance the bundle's entrypoint adds `cli` and a `cli-password` (127.0.0.1:5766), `verbose` and a `log-file` for the relay meter alone, which shares coturn's network namespace ([`deploy.md`](deploy.md), "The relay allowance"; ADR-0006 Appendix C). The CLI can stop coturn and change its quotas: keep its password as you keep the TURN secret. |
@@ -151,3 +151,13 @@ E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe"
   with 486.
 - With `-e` naming a peer in a denied range (`127.0.0.1`, `10.0.0.1`, `169.254.169.254`), the
   permission is refused (`403 Forbidden IP`).
+- With `-e 1.1.1.1` (any public address), the permission is granted, and coturn's log has no
+  `A peer IP 1.1.1.1 denied` line. A template that refuses it relays only to what an
+  `allowed-peer-ip` covers.
+
+A relay set up from the template before 2026-12-09 refuses **every** IPv4 peer: its line
+`denied-peer-ip=::-::ffff:ffff` matches them all (above), so it relays only to what an
+`allowed-peer-ip` covers: at best another allocation on itself, so a relayed connection works only
+when both ends relay. Take the current template, or change that line to
+`denied-peer-ip=::1-::ffff:ffff`, and restart coturn
+([`upgrade.md`](upgrade.md), "The relay's peer list (2026-12-09)").

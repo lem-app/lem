@@ -22,6 +22,12 @@ Three compose projects, `lem-e2e-<checkout id>-bundle-<run>-{world,cp,turn}`:
   TLS front, two machines (as `e2e/compose.yaml`'s) and the probe (`e2e/probe`, its `TestBundle*`
   tests and the baseline ones).
 
+A fourth, `…-peers` ([`peers.yaml`](peers.yaml)), runs last in half 1: the pinned coturn from the
+template with only its CHANGE lines filled, an IPv4 and an IPv6 relay address and no
+`allowed-peer-ip`, on an internal dual-stack network of its own, and the probe's
+`TestRelayPeerPolicy` against it (the turn project allows the run's /24, which hides what the
+deny list does alone).
+
 What the overrides change, and nothing else: the outward networks become the world's one internal
 network with fixed addresses (`edge` stays its own internal network), nothing is published, coturn
 leaves host networking (and gets the provisioned TURN host's port floor, `ip_unprivileged_port_start=443`, in its own
@@ -59,7 +65,9 @@ both machines, terminals direct and through the relay (the production nginx and 
 P-384 for a classical client on nginx, P-384 certificate keys, TLS 1.2-1.3 on nginx and on
 `turns:`, nothing older; a key type change alone re-issues nothing; the operator's `nginx -t`
 before a restart; only a matching certificate and key reloaded), HSTS, the CP's own headers through nginx, the port-80 redirect, `/healthz`; carol, never allowed,
-is refused with no row written; no relay to a private, loopback or link-local peer; no query string
+is refused with no row written; no relay to a private, loopback or link-local peer, and a relay to
+a public one (each denied class of the template, IPv4 and IPv6, refused by its own line: removing
+the line fails its check; public IPv4 and IPv6 permitted); no query string
 in the access log; the terminator's request side with an echo backend in lem-control's place (Host
 whole, X-Real-IP overwritten, Cookie stripped on label hosts, a 700 KB Cookie over HTTP/1.1 and
 HTTP/2, no Origin added, a WebSocket idle for 95 s, at most 64 HTTP/1.1 connections and 512 HTTP/2
