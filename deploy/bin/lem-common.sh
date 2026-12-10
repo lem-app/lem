@@ -261,6 +261,34 @@ lem_gate_reopen() {
 # holds one of them, so that no host process owns a secret by accident).
 LEM_UID_CONTROL=10001 LEM_UID_NGINX=64101 LEM_UID_TURN=64534
 
+# lem_turn_firewall_missing: the host firewall's rules for coturn's uid (the
+# `meta skuid` lines of deploy/host/nftables.nft.template's output chain:
+# the metadata service, and the relay kept off this host's own addresses)
+# that the loaded ruleset lacks, one per line; nothing when all are loaded.
+# coturn allows its own address as a peer whatever its deny list says, so
+# without them a TURN credential reaches every listener on the host; a
+# failed `nft -f` at boot or another firewall's `flush ruleset` removes them
+# without a word (review of #299, S2-4). LEM_NFT_OUTPUT_FILE: the bundle
+# test's stand-in for `nft list chain inet lem_host output`.
+lem_turn_firewall_missing() {
+  local loaded want line
+  if [ -n "${LEM_NFT_OUTPUT_FILE:-}" ]; then
+    loaded="$(cat "$LEM_NFT_OUTPUT_FILE" 2>/dev/null || true)"
+  else
+    loaded="$(nft list chain inet lem_host output 2>/dev/null || true)"
+  fi
+  loaded="$(sed 's/^[[:space:]]*//' <<<"$loaded")"
+  want="$(sed -n 's/^[[:space:]]*\(meta skuid @LEM_UID_TURN@ .*\)$/\1/p' "$LEM_BUNDLE/deploy/host/nftables.nft.template" |
+    sed "s/@LEM_UID_TURN@/$LEM_UID_TURN/g")"
+  if [ "$(grep -c . <<<"$want")" -lt 5 ]; then
+    echo "(fewer than 5 rules for coturn's uid in $LEM_BUNDLE/deploy/host/nftables.nft.template)"
+    return 0
+  fi
+  while IFS= read -r line; do
+    grep -qxF -- "$line" <<<"$loaded" || printf '%s\n' "$line"
+  done <<<"$want"
+}
+
 # lem_stop_service SERVICE: stop that service's container by its compose
 # labels: works without lem.env's compose interpolation (the byte stop and
 # the failure signal must act even when the addresses cannot be had).

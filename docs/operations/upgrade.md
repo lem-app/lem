@@ -301,6 +301,23 @@ a template change: the template is a bind-mounted file, which compose does not c
 of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it. Check as
 [`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
 
+The same release (and the one after it) changes three more things on the TURN host. In order:
+
+1. **Before the bundle moves, check `LEM_TURN_DENIED_PEERS` and `LEM_TURN_ALLOWED_PEERS`** in
+   `/etc/lem/lem.env`. coturn's entrypoint now refuses a range coturn would read as unbounded or
+   as matching nothing: an end at `::` or `0.0.0.0`, two families, a first address above the last, a
+   leading zero, or an IPv4-mapped end (`::ffff:a.b.c.d`: write it as IPv4). A refused entry stops
+   coturn starting, and relaying stops until it is fixed; the log names the entry
+   (`sudo docker logs lem-turn-coturn-1`). Lem needs no `LEM_TURN_ALLOWED_PEERS` at all.
+2. **After `provision.sh` (step 5), confirm the host firewall's rules for coturn are loaded:**
+   `sudo nft list chain inet lem_host output` shows the 169.254.169.254 rule and four
+   `fib daddr type local` rules for `meta skuid 64534`. `lem-up` now refuses to start coturn without
+   them, and `lem-selfcheck` warns (the relay's health check goes red). If they are missing,
+   `sudo systemctl restart lem-nftables`; never enable Ubuntu's `nftables.service` beside it (its
+   `flush ruleset` removes the table). `provision.sh` also reserves the relay ports from the
+   kernel's ephemeral ports (`sysctl net.ipv4.ip_local_reserved_ports` shows `49160-49999`).
+3. Then restart coturn as above.
+
 ## The plans block (LEM_PLANS)
 
 The release with ADR-0011 §20 step 2's groundwork reads `LEM_PLANS` from `lem.env`. It has no

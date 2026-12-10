@@ -20,7 +20,9 @@
 #
 # A warning: the certificate expires within LEM_CERT_WARN_DAYS, the root
 # file system is fuller than LEM_DISK_WARN_PCT, or the clock is not
-# synchronised (permit times are CP time); on a TURN instance with a relay
+# synchronised (permit times are CP time); on a TURN instance, also the port
+# floor above 443, or the host firewall's rules for coturn not loaded
+# (nft list chain inet lem_host output); with a relay
 # allowance, also the relay meter's own warning, or a status file older
 # than 2 minutes (the meter is down: the CP fails closed, ADR-0006
 # Appendix C.7). A warning is a signal, never an
@@ -42,7 +44,8 @@
 #
 # Overrides, for the bundle test only: LEM_NET_STATS (the statistics
 # directory, default /sys/class/net/<default route's interface>/statistics),
-# LEM_DISK_PATH (default /), LEM_CLOCK_SYNCED (yes/no instead of timedatectl).
+# LEM_DISK_PATH (default /), LEM_CLOCK_SYNCED (yes/no instead of timedatectl),
+# LEM_PORT_FLOOR_FILE and LEM_NFT_OUTPUT_FILE (lem-common.sh).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 # shellcheck source=lem-common.sh
@@ -141,6 +144,14 @@ warnings() {
     floor="$(cat "${LEM_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo unknown)"
     if ! [[ "$floor" =~ ^[0-9]+$ ]] || [ "$floor" -gt 443 ]; then
       w+=("net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn cannot bind 443 (deploy/host/provision.sh sets 443)")
+    fi
+    # The host firewall's rules for coturn: a failed load at boot, or
+    # another firewall's flush ruleset, leaves the relay reaching every
+    # listener on this host (lem_turn_firewall_missing).
+    local fw
+    fw="$(lem_turn_firewall_missing)"
+    if [ -n "$fw" ]; then
+      w+=("the host firewall's rules for coturn are not loaded ($(grep -c . <<<"$fw") missing from nft list chain inet lem_host output): a relay reaches every listener on this host (systemctl restart lem-nftables)")
     fi
   fi
   if lem_meter_on; then

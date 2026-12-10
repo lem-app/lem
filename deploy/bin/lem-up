@@ -24,7 +24,8 @@
 #         into /etc/lem/control/ (a change restarts lem-control, which ends
 #         every connection: ADR-0006 §9.2), then nginx and lem-control.
 #   TURN: fills the instance's addresses (lem.env, or the instance
-#         metadata), then coturn and the warning listener; coturn stays
+#         metadata), checks the port floor and that the host firewall's
+#         rules for coturn are loaded, then coturn and the warning listener; coturn stays
 #         stopped while this month's byte stop holds (lem-selfcheck). With
 #         LEM_TURN_ALLOWANCE set, also the relay meter (ADR-0006 App. C),
 #         which runs even while the byte stop holds: its reports keep the
@@ -79,6 +80,11 @@ else
   floor="$(cat "${LEM_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo unknown)"
   [[ "$floor" =~ ^[0-9]+$ ]] && [ "$floor" -le 443 ] ||
     lem_die "net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn could not bind 443 for turns:. Run deploy/host/provision.sh (it sets 443 on the TURN host, /etc/sysctl.d/60-lem-turn.conf); nothing started"
+  # The host firewall's rules for coturn's uid: without them the relay
+  # reaches every listener on this host (lem_turn_firewall_missing).
+  fw="$(lem_turn_firewall_missing)"
+  [ -z "$fw" ] ||
+    lem_die "the host firewall's rules for coturn are not loaded (missing: $(paste -sd '|' <<<"$fw")): without them a relay reaches every listener on this host. Load them with sudo systemctl restart lem-nftables (deploy/host/provision.sh installs it; never a firewall that runs flush ruleset), check with sudo nft list chain inet lem_host output; nothing started"
   [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
   month="$(date -u +%Y-%m)"
   meter=()

@@ -131,7 +131,9 @@ hexle() {
 # side, and orders every IPv4 address below every IPv6 one
 # (ioa_addr_in_range, addr_less_eq): so ::-<IPv6>, 0.0.0.0-0.0.0.0,
 # 10.0.0.0-0.0.0.0 or 10.0.0.0-::1 would each match far more than it says,
-# and in LEM_TURN_ALLOWED_PEERS open the relay to every private network.
+# and in LEM_TURN_ALLOWED_PEERS open the relay to every private network. An
+# IPv4-mapped end (::ffff:a.b.c.d) is refused too: it reads as bounded, but
+# coturn compares it as IPv6, so on this IPv4 relay it matches nothing.
 range() {
   case "$1" in
     *[!0-9A-Fa-f.:-]* | -* | *- | *-*-*) echo "not one first-last range" && return 1 ;;
@@ -151,6 +153,13 @@ range() {
     { a=$(v6hex "$lo") && b=$(v6hex "$hi"); } || { echo "not two IPv6 addresses" && return 1; }
     zero=00000000000000000000000000000000
     { [ "$a" != "$zero" ] && [ "$b" != "$zero" ]; } || { echo "an end is ::, which coturn reads as no bound" && return 1; }
+    # coturn compares an IPv4-mapped range as IPv6, and this relay is IPv4
+    # only: ::ffff:10.0.0.0-::ffff:10.255.255.255 would match no peer.
+    case "$a$b" in
+      00000000000000000000ffff* | ????????????????????????????????00000000000000000000ffff*)
+        echo "an end is IPv4-mapped (::ffff:a.b.c.d), which coturn compares as IPv6 and never matches an IPv4 peer: write it as IPv4" && return 1
+        ;;
+    esac
     hexle "$a" "$b" || { echo "its first address is above its last" && return 1; }
   fi
 }

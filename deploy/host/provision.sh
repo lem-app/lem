@@ -43,10 +43,11 @@
 #   8. lists what is still missing (secrets, certificate, image), and
 #      starts nothing until it is all there.
 # No swap: ADR-0006 asks for none, and every container has a memory limit.
-# One host sysctl, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
+# Two host sysctls, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
 # = 443, so that coturn (host networking, no-new-privileges) binds 443 with no
-# capability in effect (ADR-0006 R1.3). The CP gets none: nginx's low ports
-# are its own network namespace's.
+# capability in effect (ADR-0006 R1.3), and net.ipv4.ip_local_reserved_ports =
+# coturn's relay ports, so that no other socket gets one as its ephemeral
+# port. The CP gets none: nginx's low ports are its own network namespace's.
 # It never copies a secret: secrets reach the host by SSH (the runbook).
 # ---------------------------------------------------------------------------
 set -euo pipefail
@@ -212,14 +213,25 @@ if [ "$role" = turn ]; then
   # coturn binds 443 on the host's network with no capability in effect:
   # this host lets any uid bind 443 and up (ADR-0006 R1.3). The CP gets no
   # sysctl (nginx's low ports are its own network namespace's).
+  # And coturn's relay ports (min-port..max-port) kept out of the kernel's
+  # ephemeral ports: the host firewall lets the relay reach this host's own
+  # relay ports (relay to relay), so a host socket given one of them as its
+  # ephemeral port would be reachable through the relay, and coturn's own
+  # allocations would collide with it. coturn binds them explicitly, which a
+  # reservation allows.
+  relay_ports="$(sed -n 's/^min-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")-$(sed -n 's/^max-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")"
+  [[ "$relay_ports" =~ ^[0-9]+-[0-9]+$ ]] || { echo "provision: no min-port/max-port in deploy/coturn/turnserver.conf" >&2; exit 1; }
   floor_tmp="$(mktemp)"
   printf '%s\n' "# Lem (deploy/host/provision.sh): coturn binds 443 with no effective capability (ADR-0006 R1.3)." \
-    "net.ipv4.ip_unprivileged_port_start = 443" >"$floor_tmp"
+    "net.ipv4.ip_unprivileged_port_start = 443" \
+    "# coturn's relay ports, never an ephemeral port of another socket (deploy/coturn/turnserver.conf)." \
+    "net.ipv4.ip_local_reserved_ports = $relay_ports" >"$floor_tmp"
   install_file "$floor_tmp" /etc/sysctl.d/60-lem-turn.conf 0644 || true
   rm -f "$floor_tmp"
-  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" != 443 ]; then
+  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" != 443 ] ||
+    [ "$(sysctl -n net.ipv4.ip_local_reserved_ports)" != "$relay_ports" ]; then
     sysctl -q -p /etc/sysctl.d/60-lem-turn.conf
-    changed "net.ipv4.ip_unprivileged_port_start = 443 (applied)"
+    changed "net.ipv4.ip_unprivileged_port_start = 443, net.ipv4.ip_local_reserved_ports = $relay_ports (applied)"
   fi
 fi
 

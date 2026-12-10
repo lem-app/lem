@@ -151,7 +151,8 @@ turn_x() {
   env LEM_TEST=1 LEM_NO_SYSLOG=1 LEM_BUNDLE="$REPO_ROOT" LEM_ENV="$STAGE/turn.env" LEM_PROJECT="$TURN" \
     LEM_COMPOSE_OVERRIDES="$REPO_ROOT/deploy/test/turn.yaml" LEM_GATE="$STAGE/turn-gate" LEM_ETC="$STAGE/turn-etc" \
     LEM_STATE_DIR="$STAGE/turn-state" LEM_DISK_PATH="$STAGE" LEM_CLOCK_SYNCED=yes LEM_NET_STATS="$STAGE/netstats" \
-    LEM_INSTANCE_ID_FILE="$STAGE/turn-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-turn" LEM_PORT_FLOOR_FILE="$STAGE/turn-port-floor" "$@"
+    LEM_INSTANCE_ID_FILE="$STAGE/turn-instance-id" LEM_GATE_HOOK="$STAGE/gate-hook-turn" LEM_PORT_FLOOR_FILE="$STAGE/turn-port-floor" \
+    LEM_NFT_OUTPUT_FILE="$STAGE/turn-nft-output" "$@"
 }
 
 # ---- teardown, whatever happens ------------------------------------------------
@@ -253,6 +254,32 @@ lem_after_build
 printf '%s\n' "$IMAGES" | sed 's/^/==> image /'
 SOURCE_IMAGE="$(awk -v t="lem-e2e/bcontrol:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES")"
 [[ "$SOURCE_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bundle: the lem-control image was not built" >&2; exit 1; }
+
+# The host firewall as provision.sh renders it (no private-drop set).
+fw_render() { # TEMPLATE OUT
+  sed -e "s/@LEM_EXT_IF@/eth0/g" -e "s|@LEM_PRIVATE_DROP@||g" -e "s/@LEM_UID_TURN@/64534/g" "$1" >"$2"
+  sed -i '/@private_drop/d; /set private_drop/,/^\t}/d' "$2"
+}
+# What `nft list chain inet lem_host output` prints on the TURN host, which
+# lem-up and lem-selfcheck read (LEM_NFT_OUTPUT_FILE), from nft itself: the
+# template loaded (turn-nft-loaded), then the ruleset flushed as another
+# firewall's `flush ruleset` does (turn-nft-flushed), and a host provisioned
+# before the own-host rules, the metadata rule alone (turn-nft-old).
+fw_render deploy/host/nftables.nft.template "$STAGE/fw-host.nft"
+grep -v 'fib daddr type local' "$STAGE/fw-host.nft" >"$STAGE/fw-host-old.nft"
+fw_list() { # NFT-FILE: the output chain's listing after loading it
+  docker run --rm -i --network none --label "$LEM_LABEL=bundle" --cap-drop ALL --cap-add NET_ADMIN --entrypoint sh \
+    "lem-e2e/btools:$BUNDLE_TAG" -c 'cat >/tmp/f.nft && nft -f /tmp/f.nft && nft list chain inet lem_host output && nft flush ruleset &&
+      echo === && { nft list chain inet lem_host output 2>/dev/null || true; }' <"$1"
+}
+fwl="$(fw_list "$STAGE/fw-host.nft")" || { echo "bundle: the host firewall's template did not load" >&2; exit 1; }
+sed '/^===$/,$d' <<<"$fwl" >"$STAGE/turn-nft-loaded"
+sed '1,/^===$/d' <<<"$fwl" >"$STAGE/turn-nft-flushed"
+fw_list "$STAGE/fw-host-old.nft" | sed '/^===$/,$d' >"$STAGE/turn-nft-old"
+grep -q 'fib daddr type local' "$STAGE/turn-nft-loaded" && ! grep -q skuid "$STAGE/turn-nft-flushed" &&
+  grep -q 'skuid 64534 ip daddr 169.254.169.254' "$STAGE/turn-nft-old" && ! grep -q 'fib daddr' "$STAGE/turn-nft-old" ||
+  { echo "bundle: the host firewall's listings are not what they should be ($STAGE/turn-nft-*)" >&2; exit 1; }
+cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
 
 # The production lem-control image is the signed release's (review
 # deploy-bundle-2 S8): a TEST release, signed by a throwaway key that its
@@ -1544,6 +1571,25 @@ c_floor() {
 p_floor() { bin_plant lem-up 'lem_die "net.ipv4.ip_unprivileged_port_start is' && FLOORUP="$STAGE/plant/bin/lem-up"; }
 r_floor() { FLOORUP=deploy/bin/lem-up; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
 plant "lem-up: the TURN host's port floor" "a floor of 1024: refused, said why" "lem-up without the floor check" p_floor r_floor c_floor
+# lem-up starts no coturn while the host firewall's rules for it are not
+# loaded: the table flushed, or a host provisioned before the own-host rules.
+FWUP=deploy/bin/lem-up
+c_fw_up() {
+  local out rc=0 l
+  for l in flushed old; do
+    "${TURNC[@]}" stop coturn >/dev/null 2>&1
+    cp "$STAGE/turn-nft-$l" "$STAGE/turn-nft-output"
+    if out="$(turn_x "$FWUP" 2>&1)"; then echo "lem-up started the TURN stack with the firewall $l"; rc=1; fi
+    grep -q "the host firewall's rules for coturn are not loaded" <<<"$out" || { echo "lem-up did not say why ($l): $(tail -n 2 <<<"$out")"; rc=1; }
+    if [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ]; then echo "coturn runs with the firewall $l"; rc=1; fi
+  done
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  turn_x deploy/bin/lem-up >/dev/null 2>&1 || { echo "lem-up refused with the firewall loaded"; rc=1; }
+  return "$rc"
+}
+p_fw_up() { bin_plant lem-up 'lem_die "the host firewall' && FWUP="$STAGE/plant/bin/lem-up"; }
+r_fw_up() { FWUP=deploy/bin/lem-up; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
+plant "lem-up: the host firewall loaded" "flushed, or no own-host rules: refused, said why, coturn down" "lem-up without the firewall check" p_fw_up r_fw_up c_fw_up
 
 # ---- coturn's entrypoint: no range coturn would read as unbounded -------------------------------------
 # coturn 4.19.2 reads an all-zero end of a range as "no bound" on that side
@@ -1582,7 +1628,7 @@ c_ep_accepts() {
   local v out bad=0
   for v in LEM_TURN_DENIED_PEERS=10.0.0.0-10.255.255.255 LEM_TURN_ALLOWED_PEERS=172.30.1.0-172.30.1.255 \
     LEM_TURN_ALLOWED_PEERS=10.1.2.3-10.1.2.3 LEM_TURN_DENIED_PEERS=::1-::ffff:ffff \
-    LEM_TURN_DENIED_PEERS=::ffff:0.0.0.0-::ffff:255.255.255.255 LEM_TURN_DENIED_PEERS=fe80::-FEBF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF; do
+    LEM_TURN_DENIED_PEERS=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff LEM_TURN_DENIED_PEERS=fe80::-FEBF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF; do
     out="$(ep_try "$v")"
     grep -q "turn-secret is missing" <<<"$out" || { echo "$v: refused: $out"; bad=1; }
   done
@@ -1600,6 +1646,11 @@ p_ep_zero() { ep_plant 'echo "an end is'; }
 p_ep_family() { ep_plant 'two families'; }
 p_ep_order() { ep_plant 'above its last'; }
 p_ep_ipzero() { ep_plant 'reads as any address'; }
+# An IPv4-mapped end passes the checks above, but coturn compares the range
+# as IPv6: on this IPv4 relay it matches no peer.
+c_ep_mapped() { ep_refuses "never matches an IPv4 peer" LEM_TURN_DENIED_PEERS=::ffff:10.0.0.0-::ffff:10.255.255.255 \
+  LEM_TURN_ALLOWED_PEERS=::ffff:0.0.0.1-::ffff:255.255.255.255 LEM_TURN_DENIED_PEERS=2001:db8::-::ffff:1.2.3.4; }
+p_ep_mapped() { ep_plant 'an end is IPv4-mapped'; }
 say "coturn's entrypoint: ranges coturn would read as unbounded"
 if out="$(c_ep_accepts 2>&1)"; then row "entrypoint: valid ranges accepted" "a deployment's ranges pass the checks" "-" "pass"
 else fail "entrypoint: $out"; row "entrypoint: valid ranges accepted" "a deployment's ranges pass the checks" "-" "FAIL"; fi
@@ -1607,6 +1658,7 @@ plant "entrypoint: no all-zero range end" "::-::1, 0.0.0.0-0.0.0.0, X-0.0.0.0, X
 plant "entrypoint: one family per range" "10.0.0.0-::1, ::1-10.0.0.0: refused" "the family check removed" p_ep_family ep_restore c_ep_family
 plant "entrypoint: first <= last" "10.0.0.9-10.0.0.1, 2001:db8::2-::1: refused" "the order checks removed" p_ep_order ep_restore c_ep_order
 plant "entrypoint: no 0.0.0.0 own address" "LEM_TURN_{PUBLIC,PRIVATE}_IP=0.0.0.0: refused" "the 0.0.0.0 checks removed" p_ep_ipzero ep_restore c_ep_ipzero
+plant "entrypoint: no IPv4-mapped end" "::ffff:10.0.0.0-::ffff:10.255.255.255 and the like: refused" "the mapped check removed" p_ep_mapped ep_restore c_ep_mapped
 
 # ---- coturn: whom the relay reaches, from the template alone ---------------------------------------
 # The TURN stack above runs with LEM_TURN_ALLOWED_PEERS over the run's /24,
@@ -1758,8 +1810,7 @@ else
 fi
 fw_seed() { # TEMPLATE: rendered and seeded into fw
   mkdir -p "$STAGE/peers-fw"
-  sed -e "s/@LEM_EXT_IF@/eth0/g" -e "s|@LEM_PRIVATE_DROP@||g" -e "s/@LEM_UID_TURN@/64534/g" "$1" >"$STAGE/peers-fw/nftables.nft"
-  sed -i '/@private_drop/d; /set private_drop/,/^\t}/d' "$STAGE/peers-fw/nftables.nft"
+  fw_render "$1" "$STAGE/peers-fw/nftables.nft"
   seed "$PEERS" fw "$STAGE/peers-fw" 0:0 0755 0644
 }
 # own_probe NAME: the firewall loaded, then TestRelayOwnHost.
@@ -1870,6 +1921,29 @@ c_floor_warn() {
 r_floor_warn() { printf '443\n' >"$STAGE/turn-port-floor"; r_warn_listener; }
 p_floor_warn() { bin_plant lem-selfcheck 'above 443: coturn cannot bind 443' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
 plant "the TURN host's port floor (self-check)" "a floor of 1024: a warning, :9201 refused" "lem-selfcheck without the floor test" p_floor_warn r_floor_warn c_floor_warn
+# The host firewall's rules for coturn gone (another firewall's flush
+# ruleset, a failed load at boot, or a host provisioned before the own-host
+# rules) is a warning: the listener closes (review of #299, S2-4).
+c_fw_warn() {
+  local rc=0 l
+  for l in flushed old; do
+    setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 100
+    cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+    "${TURNC[@]}" up --detach warn >/dev/null 2>&1
+    for i in $(seq 1 20); do port_open "$N.31:9201" && break; sleep 1; done
+    port_open "$N.31:9201" || { echo "the listener did not open with the firewall loaded"; rc=1; }
+    if turn_x "$SELFCHECK" status 2>&1 | grep -q "the host firewall's rules"; then echo "a firewall warning with the firewall loaded"; rc=1; fi
+    cp "$STAGE/turn-nft-$l" "$STAGE/turn-nft-output"
+    turn_x "$SELFCHECK" status 2>&1 | grep -q "the host firewall's rules for coturn are not loaded" || { echo "no firewall warning ($l)"; rc=1; }
+    turn_x "$SELFCHECK" >/dev/null 2>&1
+    if port_open "$N.31:9201"; then echo "the listener stayed open with the firewall $l"; rc=1; fi
+  done
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  return "$rc"
+}
+r_fw_warn() { cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; r_warn_listener; }
+p_fw_warn() { bin_plant lem-selfcheck "w+=(\"the host firewall's rules for coturn" && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+plant "the host firewall loaded (self-check)" "flushed, or no own-host rules: a warning, :9201 refused" "lem-selfcheck without the firewall test" p_fw_warn r_fw_warn c_fw_warn
 r_warn_listener >/dev/null 2>&1 || true
 
 bytes() { printf '%s\n' "$1" >"$STAGE/netstats/rx_bytes"; printf '%s\n' "$2" >"$STAGE/netstats/tx_bytes"; }
