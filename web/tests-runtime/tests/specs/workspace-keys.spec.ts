@@ -22,7 +22,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, U1, activate, open, resourceFrame, setGlobalHooks, setLayout, signIn, workspace } from '../lib/rt.ts';
+import { D, RES, SECURE, U1, activate, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
 
 test.afterEach(async () => {
   await setGlobalHooks([]);
@@ -58,7 +58,10 @@ test(`${SECURE} WB-19: another device moves the pane with the keys away: the key
   await signIn(page, 'u1', '/workspace');
   // app one left, the terminal right, the keys in the terminal.
   await open(page, RES.a1);
-  await setLayout(page, 'split');
+  await workspace(page)
+    .getByRole('group', { name: /^App: app one on / })
+    .getByRole('button', { name: 'Split right' })
+    .click();
   await open(page, RES.termA);
   await activate(page, RES.termA);
   const term = await resourceFrame(page, RES.termA);
