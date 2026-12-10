@@ -165,6 +165,30 @@ function useSyncStatus(): SyncStatus {
   return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
 }
 
+/**
+ * A write the control plane refused, or one the dashboard's own check kept
+ * back (ADR-0015 §4.6; version 2 only): said until a write succeeds or the
+ * user chooses the stored layout or another try.
+ */
+function RefusedWrite() {
+  const sync = useLem().workspaceSync;
+  const refused = useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.refused ?? false);
+  if (sync === undefined || !refused) return null;
+  return (
+    <Alert variant="warning" data-testid="workspace-refused" className="items-center py-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="min-w-0 flex-1">Your layout could not be saved</span>
+        <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
+          Use the saved layout
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => sync.tryAgain()}>
+          Try again
+        </Button>
+      </div>
+    </Alert>
+  );
+}
+
 /** Until the workspace is read: never an empty one that is then filled. */
 function LoadingWorkspace() {
   return (
@@ -483,6 +507,7 @@ export function WorkspaceView({
           </div>
         </Alert>
       )}
+      {!full && <RefusedWrite />}
       <div className="flex min-h-0 flex-1 gap-3">
         <Rail actions={!empty} className={cn('max-md:hidden', (!rail || full) && 'hidden')} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

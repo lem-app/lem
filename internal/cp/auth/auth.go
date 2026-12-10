@@ -808,6 +808,9 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		// Whether resources open in their own tab (ADR-0014 §11): on, and
 		// the frames cross-site with the dashboard.
 		OwnTab: s.cfg.OwnTabs(),
+		// Whether the dashboard writes version-2 workspace documents
+		// (ADR-0015 step 2, LEM_PANES).
+		Panes: s.cfg.PanesEnabled,
 	})
 }
 

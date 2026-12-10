@@ -514,5 +514,69 @@ Implementation decisions (the lead's, at review of #291; not the product owner's
 - **(d) A workspace's name is format `text`**, as every other user-typed name in the product:
   control, bidi and invisible characters refused, so emoji built with the zero-width joiner are
   refused too; `#` is allowed. Step 3's rename must say why a name is refused.
-- **(e) No `panes` lab gates version 2**: labs is dropped. The CP stores version 2 for any account;
-  only a hand-written client can write it before step 2, and it affects only its own account.
+- **(e) No per-account switch gates version 2.** The CP stores version 2 for any account; only a
+  hand-written client can write it before step 2, and it affects only its own account. Which
+  dashboards write version 2 is a server-wide setting, `LEM_PANES` (§3, decision (f)).
+
+## 3. Model, no new controls (§13 step 2)
+
+Branch `feat/panes-step2-model`. With `LEM_PANES` on, the dashboard keeps the workspace as version
+2: a tree of splits and leaves per workspace, panes as the leaves' content. A stored version 1 is
+migrated and the migration written. Today's view (a tab strip, one pane or two) runs on that model
+unchanged. With it off (the default), everything is as before: version 1, and `later()` refuses a
+stored version 2.
+
+| What | Code | Tests |
+|---|---|---|
+| The switch: `LEM_PANES` (`on`/`off`/boolean), `control.json` `panes.enabled`, me.response `panes`; the bundle, deploy docs, rollback | `internal/cp/config/config.go`, `internal/cp/server/auth.go`, `internal/protocol/wire/{schema.json,messages.go}`, `deploy/`, `docs/operations/{self-host,deploy,upgrade}.md` | `config_test.go` `TestPanesSwitch`; `site_test.go` `TestMePanesFollowsConfig`; `scripts/bundle-test.sh` |
+| The model: tree, limits (8 leaves, 20 workspaces, 50 panes, 120 cells), encode and decode, the CP's check (rules 1-7) ported, rule 7 by resource, `w(x)` | `web/dashboard/src/runtime/layout/model.ts`, `sha256.ts` | `model.test.ts`: round trip over generated trees, decode total, `checkRule` equal to every vector's rule, SHA-256 against WebCrypto |
+| `normalise` (§4.4) | `layout/normalise.ts` | `normalise.test.ts`: every vector, each step, a property over 1,500 generated states the schema takes |
+| Migration (§4.5) | `layout/migrate.ts` | `migrate.test.ts`: empty, one tab, many, single/split/stack, 20 and 21 tabs, the largest version 1, dropped tabs, determinism |
+| The edits step 3 needs: create, rename, close, reorder a workspace; open, duplicate, split, close, move, swap a pane; resize by weight; each refusal named | `layout/ops.ts` | `ops.test.ts`, with random edit sequences (`[secure]`: always a document the CP takes) |
+| The per-workspace merge (§4.6) | `layout/merge.ts` | `merge.test.ts`: WB-09's named cases, two devices migrating, random edits on two sides |
+| Today's view on the model: `project` (model to a version-1-shaped view), `fold` (a view change into the model) | `layout/today.ts`, `runtime/workspace.ts` | `today.test.ts`: a migrated version 1 shows as it did (400 generated documents) |
+| Version-2 sync: the format (`V1`, `V2`), migration written over its revision, a stored version 2 normalised as untrusted input, the 409 merge, the deferred take (`hold`), the own check before any write, the refused-write banner | `runtime/workspace-format.ts`, `workspace-sync.ts`, `components/WorkspaceView.tsx` (`RefusedWrite`), `session/page.ts`, `App.tsx` | `workspace-sync-v2.test.ts`; `workspace.test.tsx` (the banner); mutations `workspace-v2-own-check`, `workspace-v2-normalise-read` |
+| The current workspace per device | `runtime/persist.ts` (`lem.workspace.current.v1.<user>`) | through `workspace-sync-v2.test.ts` |
+| A version-1 account migrates; a second browser sees the same layout; off again, "Not saved" | `web/tests-runtime/fakecp/server.mjs` (global hook `panes`) | `web/tests-runtime/tests/specs/workspace-panes.spec.ts` |
+
+Implementation decisions (the lead's, not the product owner's):
+
+- **(f) `LEM_PANES` replaces a per-account labs switch.** A server-wide setting, default off, wired
+  like `LEM_OWN_TABS`. Turning it off after version 2 was written leaves the users whose documents
+  moved "Not saved": the version-1 dashboard refuses to adopt or write over version 2 (`later()`),
+  so nothing is lost, and turning it on again resumes. `docs/operations/upgrade.md`, "Rolling back".
+- **(g) Step 2 is §13's model rows only, as the lead scoped it.** Left for step 3 or later: the
+  `Workspace` class renamed `Workspaces`; slots placed from the tree; shared panes stored (they need
+  the shares list in the runtime, and change what is visible); the keys ring and keys line; §6.3's
+  rules with the 800 ms guard. The deferred take exists (`WorkspaceSync.hold`), with no caller until
+  step 3's drags.
+
+Readings of the ADR where another reading was possible:
+
+1. **Rule 7 by resource is the dashboard's, stricter than the CP's** (decision (c)): a shared pane
+   is keyed by its share and by `machine_id`, `kind`, `ref`; a terminal by `machine_id` and `ref`.
+   "An accepted document comes back unchanged" therefore means one that passes the dashboard's check;
+   every accepted vector does.
+2. **`normalise` has a step 0 for IDs** (rule 1): a pane ID twice keeps the first entry; a workspace
+   ID repeated or equal to a pane ID gets a fresh one. §4.4 lists no step for it; without it, a
+   stored document breaking rule 1 could not be made writable.
+3. **Overflow:** past 20 workspaces (only a merge makes that), the stored ones are kept first. A
+   workspace past 8 leaves sends the rest in chunks of 8 to new workspaces after it; panes in no
+   leaf go to new workspaces at the end, or past 20 workspaces into the last one with room, else are
+   closed and counted. When every workspace is leafless, the first stays, holding the empty pane.
+4. **A cell with both `split` and `pane`** is read as a split; its pane is then in no leaf and is
+   placed as such.
+5. **Migration's "the remainder to the last"** is the weight remainder (10000 split equally, the
+   last child taking what does not divide); the last chunk of ⌈n/19⌉ tabs is naturally the smaller.
+6. **A version 1 at revision 0 is not written back** (it is no stored document); at any later
+   revision the migration is written at once, so every device then reads the same version 2.
+7. **Focus is per device** in version 2 (the document has none); the migration's focused pane is
+   selected on the device that migrates.
+8. **Two empty panes in a split are one** in the model (§4.4 step 4), so another device, or a
+   reload, shows one empty pane where this page still shows two. Accepted: an edge of today's view.
+9. **Every write is checked first** (the CP's rules, rule 7 by resource, the schema with its 32 KiB
+   cap). One that fails is a bug of this build: never sent, and the refused-write banner shows.
+10. **Share panes found in a stored document are kept**, hidden, in the model: today's view never
+    shows or closes them, and they are written back as they were.
+11. **A workspace closed here and changed on another device** is kept (the stored one), with the
+    panes closed here as its empty pane (§4.6).

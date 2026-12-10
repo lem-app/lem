@@ -184,6 +184,10 @@ lem_load() {
     # same-site, and lem-control logs so at start.
     LEM_OWN_TABS="${LEM_OWN_TABS:-off}"
     lem_need LEM_OWN_TABS '^(on|off)$' "on or off"
+    # Workspaces and panes (ADR-0015 step 2): off unless on. Rendered into
+    # control.json only, as LEM_OWN_TABS.
+    LEM_PANES="${LEM_PANES:-off}"
+    lem_need LEM_PANES '^(on|off)$' "on or off"
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
       lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"

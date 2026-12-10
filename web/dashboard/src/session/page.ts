@@ -30,31 +30,38 @@ import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
 import { Workspace } from '@/runtime/workspace';
-import { WorkspaceSync } from '@/runtime/workspace-sync';
+import { V2 } from '@/runtime/workspace-format';
+import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
 
 export class PageSignIn {
   readonly userId: string;
   readonly api: HttpApi;
   readonly signaling: SignalingSocket;
   readonly workspace: Workspace;
-  readonly sync: WorkspaceSync;
+  readonly sync: SyncHandle;
   private over = false;
 
   /** meApi: the unbound API the page read GET /v1/me with. onForeign: the
-   * session is another user's; it runs once, after this sign-in ended. */
+   * session is another user's; it runs once, after this sign-in ended.
+   * panes: the deployment keeps the workspace as version 2 (me.response
+   * panes, ADR-0015 step 2). */
   constructor(
     cfg: DashboardConfig,
     meApi: HttpApi,
     userId: string,
     onForeign: () => void,
     store?: Storage | null,
+    opts: { panes?: boolean } = {},
   ) {
     const foreign = () => this.end(onForeign);
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
-    this.workspace = new Workspace(cfg, this.api, this.signaling, userId, store);
-    this.sync = new WorkspaceSync(this.workspace, this.api, userId, { onForeign: foreign });
+    this.workspace = new Workspace(cfg, this.api, this.signaling, userId, store, opts);
+    this.sync =
+      opts.panes === true
+        ? new WorkspaceSync(this.workspace.asLayout(), this.api, userId, { onForeign: foreign, format: V2 })
+        : new WorkspaceSync(this.workspace, this.api, userId, { onForeign: foreign });
   }
 
   get ended(): boolean {
