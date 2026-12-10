@@ -78,6 +78,11 @@ deployed, the release notes say "lem-control image built from source at <commit>
 signed release". It is carried over and loaded the same way: the tar's SHA-256, then the id
 `docker load` prints.
 
+**Development builds of main, on the hosted service:** staging runs main's newest green commit by
+itself, and production takes a commit staging ran with `lem-promote`, which pulls the signed
+development image by digest, backs up, switches and checks ([`staging.md`](staging.md)). It replaces
+the build, copy and `docker load` above for those builds only; releases are deployed as above.
+
 Compose refuses to start an image id that is not loaded (`pull_policy: missing` cannot pull an
 id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 

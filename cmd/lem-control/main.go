@@ -32,6 +32,7 @@
 // `lem-control stun-probe HOST:PORT` sends one STUN binding request and
 // says whether it was answered (internal/cp/stunprobe; deploy/bin/lem-up
 // and lem-selfcheck run it).
+// `lem-control schema` prints the newest database migration it holds.
 package main
 
 import (
@@ -55,7 +56,7 @@ import (
 )
 
 func main() {
-	if printVersion(os.Args[1:], os.Stdout) {
+	if printVersion(os.Args[1:], os.Stdout) || printSchema(os.Args[1:], os.Stdout) {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

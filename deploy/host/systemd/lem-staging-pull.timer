@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Every 5 minutes, on the staging instance only (docs/operations/staging.md).
+# Pause: `systemctl disable --now lem-staging-pull.timer`, or touch
+# /var/lib/lem/staging/paused.
+[Unit]
+Description=Lem staging: deploy main's newest green build, every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

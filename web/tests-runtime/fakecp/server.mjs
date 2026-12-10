@@ -124,6 +124,7 @@ function splice(text) {
         .replaceAll('__LEM_ORIGIN_SUFFIX__', SUFFIX).replaceAll('__LEM_ORIGIN_PORT__', '')
         .replaceAll('__LEM_INSTALL__', 'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://app.lem.test')
         .replaceAll('__LEM_SITE__', '')
+        .replaceAll('__LEM_STAGING__', '')
         .replaceAll('__LEM_PROVIDERS__', '[{&quot;slug&quot;:&quot;fake&quot;,&quot;name&quot;:&quot;Fake CP&quot;}]');
 }
 

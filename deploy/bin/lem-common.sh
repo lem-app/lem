@@ -93,6 +93,9 @@ lem_load() {
     esac
   fi
   lem_env_format "$LEM_ENV" || exit 1
+  # Whether this is staging is lem.env's to say, never the caller's
+  # environment's (lem-staging-pull, lem-promote, lem-render).
+  unset LEM_STAGING LEM_STAGING_URL
   set -a
   # shellcheck disable=SC1090 # checked above: assignments only
   . "$LEM_ENV"
@@ -188,6 +191,14 @@ lem_load() {
     # control.json only, as LEM_OWN_TABS.
     LEM_PANES="${LEM_PANES:-off}"
     lem_need LEM_PANES '^(on|off)$' "on or off"
+    # A staging instance (docs/operations/staging.md): off unless on. On,
+    # the dashboard says "Staging", and deploy/bin/lem-staging-pull may run
+    # here; lem-promote, production's, refuses to. Production never sets it.
+    LEM_STAGING="${LEM_STAGING:-off}"
+    lem_need LEM_STAGING '^(on|off)$' "on or off"
+    # Where lem-promote, on production, reads what staging runs.
+    LEM_STAGING_URL="${LEM_STAGING_URL:-https://staging.lem.gg}"
+    lem_need LEM_STAGING_URL "$LEM_RE_URL" "an https URL (staging's dashboard)"
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
       lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"
