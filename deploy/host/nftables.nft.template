@@ -24,7 +24,15 @@
 #     (169.254.169.254): user data and instance details stay with the
 #     host's own processes;
 #   - nor may coturn (host networking, uid @LEM_UID_TURN@), for which the
-#     hop limit does not apply: the output rule.
+#     hop limit does not apply: the output rule;
+#   - and coturn's relay may not reach this host itself, beyond another
+#     allocation's relay port. coturn never refuses its own address
+#     (external-ip's private part is allowed implicitly; without NAT it is
+#     a public peer), so without these rules a TURN credential sends UDP to
+#     every listener on the host. Keyed on the relay ports (coturn's
+#     min-port..max-port, deploy/coturn/turnserver.conf: the bundle test
+#     checks they agree) as the source, so coturn's answers from 3478/443,
+#     and the relay meter's TCP to coturn's CLI on loopback, pass.
 # Ingress by port is Lightsail's firewall's job (docs/operations/lightsail.md).
 
 table inet lem_host
@@ -55,5 +63,10 @@ table inet lem_host {
 	chain output {
 		type filter hook output priority filter; policy accept;
 		meta skuid @LEM_UID_TURN@ ip daddr 169.254.169.254 drop
+		# The relay to this host: only UDP to a relay port (relay to relay).
+		meta skuid @LEM_UID_TURN@ fib daddr type local ip daddr != 127.0.0.0/8 udp sport 49160-49999 udp dport != 49160-49999 drop
+		meta skuid @LEM_UID_TURN@ fib daddr type local ip6 daddr != ::1 udp sport 49160-49999 udp dport != 49160-49999 drop
+		meta skuid @LEM_UID_TURN@ fib daddr type local ip daddr != 127.0.0.0/8 tcp sport 49160-49999 drop
+		meta skuid @LEM_UID_TURN@ fib daddr type local ip6 daddr != ::1 tcp sport 49160-49999 drop
 	}
 }

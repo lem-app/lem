@@ -295,6 +295,17 @@ until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS`
 `unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command, `lem-admin hold-report`, is
 there too.
 
+## The relay's peer list (2026-12-09)
+
+A TURN host set up before 2026-12-09 refuses every IPv4 peer (the template's
+`denied-peer-ip=::-::ffff:ffff` line; [`coturn.md`](coturn.md), "Checking it"), so a connection
+relays only when both ends relay. **Update the template and restart coturn:** bring the TURN
+host's bundle to a release with the fix (as in "Upgrading lem-control" step 5), then `sudo docker
+restart lem-turn-coturn-1`, unless the byte stop holds. `lem-up` alone does not restart coturn for
+a template change: the template is a bind-mounted file, which compose does not compare. A coturn
+of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it. Check as
+[`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
+
 ## The plans block (LEM_PLANS)
 
 The release with ADR-0011 §20 step 2's groundwork reads `LEM_PLANS` from `lem.env`. It has no
