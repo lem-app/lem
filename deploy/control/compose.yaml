@@ -174,7 +174,8 @@ services:
     networks: [outbound]
     entrypoint: ["lem-control", "stun-probe"]
     mem_limit: 64m
-    pids_limit: 32
+    # Threads count: the Go runtime alone needs more than 32 (measured).
+    pids_limit: 128
 
   # Certificates (ADR-0006 §4.2): app host and the label wildcard, DNS-01
   # through Route 53 with the scoped key. Run by deploy/bin/lem-renew
