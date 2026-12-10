@@ -29,7 +29,7 @@ lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what eac
 | Service | What |
 |---|---|
 | `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with ADR-0003's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
-| `fakehost` (.20) | machines `m_alpha` and `m_beta`: pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
+| `fakehost` (.20) | machines alpha (`m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`) and beta (`…MB`), IDs in the form the CP mints (ADR-0015 §4.2): pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
 | `playwright` (.30) | the specs (`tests/specs/`) |
 | `dns2` (.3), `fakecp2` (.11), `fakehost2` (.21), `playwright2` (.31) | the second pair (`RT_SPLIT=2`, profile `shard2`), the same images: its resolver sends every name to `fakecp2` |
 

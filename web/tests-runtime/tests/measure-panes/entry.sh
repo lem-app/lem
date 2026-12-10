@@ -44,7 +44,7 @@ dnsmasq --no-resolv --no-hosts --listen-address=127.0.0.1 --bind-interfaces --us
 printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf
 
 CP_CONTROL_URL=ws://127.0.0.1:8090/v1/engine/control CP_ORIGIN=https://app.lem.test \
-  TURN_PUBLIC_IP="$IP" MACHINES=m_alpha,m_beta fakehost >"$LOGS/fakehost.log" 2>&1 &
+  TURN_PUBLIC_IP="$IP" MACHINES=m_01JDX5Q0Z8K3M4N5P6R7S8T9MA,m_01JDX5Q0Z8K3M4N5P6R7S8T9MB fakehost >"$LOGS/fakehost.log" 2>&1 &
 SUFFIX="${PANES_LABEL_SUFFIX:-lemhost.test}"
 RT_LABEL_SUFFIX="$SUFFIX" TURN_URL="turn:$IP:3478?transport=udp" HOST_API=http://127.0.0.1:8091 \
   node /srv/fakecp/server.mjs >"$LOGS/fakecp.log" 2>&1 &

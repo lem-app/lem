@@ -564,13 +564,13 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			s.openView(id, st)
 			return
 		}
-		// m_alpha's engine says it takes tags 5 and 6 (the history view,
-		// history.go) and carries program copies; m_beta's SYN reply is
+		// alpha's engine says it takes tags 5 and 6 (the history view,
+		// history.go) and carries program copies; beta's SYN reply is
 		// empty, as v0.1.3's and the released v0.1.4's are: the frame then
 		// goes by the engine's version (the fake CP's engine: hook), and
 		// scrolls with tag 5.
 		var reply []byte
-		if s.c.m.id == "m_alpha" {
+		if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
 			reply = []byte(`{"scroll":true,"history":true,"copy":true}`)
 		}
 		s.send(id, flagSYN, reply)

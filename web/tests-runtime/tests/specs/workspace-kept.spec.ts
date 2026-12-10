@@ -301,7 +301,7 @@ test('[secure] the session becoming another user while a page is open: that page
   // here): the cookie is theirs now, and they have a workspace of their own.
   const p2 = await context.newPage();
   await signIn(p2, 'u2', '/');
-  const theirs = { v: 1 as const, tabs: [{ id: 'tab_bobbobbob', machine_id: 'm_gamma', kind: 'app', ref: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A4' }], layout: 'single', panes: ['tab_bobbobbob', ''] as [string, string], focus: 0 };
+  const theirs = { v: 1 as const, tabs: [{ id: 'tab_bobbobbob', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MG', kind: 'app', ref: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A4' }], layout: 'single', panes: ['tab_bobbobbob', ''] as [string, string], focus: 0 };
   await storeAs(p2, U2, theirs);
   const before = await stored(p2, 'u2');
   // The first page reads the workspace again (shown again), naming the user

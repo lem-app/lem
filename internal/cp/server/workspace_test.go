@@ -17,8 +17,11 @@ package server_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -184,11 +187,14 @@ func TestWorkspaceRefusesBadBodies(t *testing.T) {
 		return `{"id":"` + id + `","machine_id":"` + wsMach + `","kind":"terminal","ref":"` + wsTerm + `"}`
 	}
 	ok := `"layout":"single","panes":["",""],"focus":0`
+	if n := len(state(big.String(), ok)); n <= 16<<10 || n > workspace.MaxBody {
+		t.Fatalf("50 tabs of the longest machine IDs: %d bytes", n)
+	}
 	for name, c := range map[string]struct {
 		body   []byte
 		status int
 	}{
-		"over 16 KiB":        {state(big.String(), ok), http.StatusRequestEntityTooLarge},
+		"over 32 KiB":        {pad(state(big.String(), ok), workspace.MaxBody+1), http.StatusRequestEntityTooLarge},
 		"not JSON":           {[]byte(`{` + u + `"revision":1,"state":`), http.StatusBadRequest},
 		"unknown member":     {state("", ok+`,"rail":true`), http.StatusBadRequest},
 		"a label":            {state(`{"id":"tab_00000001","machine_id":"`+wsMach+`","kind":"terminal","ref":"`+wsTerm+`","label":"x"}`, ok), http.StatusBadRequest},
@@ -358,4 +364,163 @@ func TestWorkspaceForgedTabGainsNothing(t *testing.T) {
 		t.Fatalf("SECURE: Bob opening the forged tab: %d %s", r.Status, r.Body)
 	}
 	ctl.Quiet(300 * time.Millisecond) // nothing reached the host
+}
+
+// pad puts spaces before body's last byte (its closing brace) until it is
+// n bytes long: the same document, only longer.
+func pad(body []byte, n int) []byte {
+	if len(body) > n {
+		panic(fmt.Sprintf("a body of %d bytes padded to %d", len(body), n))
+	}
+	out := append([]byte{}, body[:len(body)-1]...)
+	out = append(out, bytes.Repeat([]byte(" "), n-len(body))...)
+	return append(out, body[len(body)-1])
+}
+
+// v2Case is a case of protocol/vectors/wire/workspace-v2.json: a
+// version-2 state the schema accepts and the rule of ADR-0015 §4.3 that
+// refuses it (0: none).
+type v2Case struct {
+	ID   string `json:"id"`
+	Rule int    `json:"rule"`
+	JSON string `json:"json"`
+}
+
+func v2Cases(t *testing.T) map[string]v2Case {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "protocol", "vectors", "wire", "workspace-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Cases []v2Case `json:"cases"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]v2Case{}
+	for _, c := range f.Cases {
+		out[c.ID] = c
+	}
+	return out
+}
+
+// putRaw is a write of a state given as JSON text, for the client's own
+// user.
+func putRaw(b wsClient, rev uint64, state string) []byte {
+	return []byte(fmt.Sprintf(`{"user_id":%q,"revision":%d,"state":%s}`, b.user, rev, state))
+}
+
+// v2State decodes a vector's state as the CP's contract does.
+func v2State(t *testing.T, c v2Case) wire.WorkspaceState {
+	t.Helper()
+	v, err := wire.Decode(wire.ChanHTTP, "workspace.put.request", []byte(`{"user_id":"u","revision":0,"state":`+c.JSON+`}`))
+	if err != nil {
+		t.Fatalf("%s: %v", c.ID, err)
+	}
+	return v.(*wire.WorkspacePutRequest).State
+}
+
+// Version 2 (ADR-0015 §4.2) is accepted, stored and read back as written,
+// on every device, in the 409 too; a version-1 write replaces it, and a
+// version-2 one the version 1 again.
+func TestWorkspaceVersion2RoundTrip(t *testing.T) {
+	h := cptest.New(t)
+	a := wsSignedIn(t, h, cptest.Alice.Subject)
+	cases := v2Cases(t)
+	base := cases["base"]
+	if r := a.Do(http.MethodPut, "/v1/workspace", putRaw(a, 0, base.JSON)); r.Status != http.StatusOK {
+		t.Fatalf("version 2: %d %s", r.Status, r.Body)
+	}
+	want := v2State(t, base)
+	got := getWorkspace(t, a)
+	if got.Revision != 1 || !reflect.DeepEqual(got.State, want) {
+		t.Fatalf("read back: %+v", got)
+	}
+	// What is answered is the document as sent.
+	if r := a.Do(http.MethodGet, "/v1/workspace", nil); !bytes.Contains(r.Body, []byte(`"state":`+base.JSON+`}`)) {
+		t.Fatalf("the stored document differs from the one sent: %s", r.Body)
+	}
+	other := wsSignedIn(t, h, cptest.Alice.Subject)
+	if got := getWorkspace(t, other); got.Revision != 1 || !reflect.DeepEqual(got.State, want) {
+		t.Fatalf("another device: %+v", got)
+	}
+	c := putWorkspace(other, 0, split())
+	if c.Status != http.StatusConflict {
+		t.Fatalf("stale: %d %s", c.Status, c.Body)
+	}
+	if body := cptest.Body[wire.WorkspaceConflict](t, c, "workspace.conflict"); body.Revision != 1 || !reflect.DeepEqual(body.State, want) {
+		t.Fatalf("the conflict's document: %+v", body)
+	}
+	// A dashboard of an older build still writes version 1 over it.
+	mustPut(t, other, 1, split())
+	if got := getWorkspace(t, a); got.Revision != 2 || !reflect.DeepEqual(got.State, split()) {
+		t.Fatalf("version 1 over version 2: %+v", got)
+	}
+	if r := a.Do(http.MethodPut, "/v1/workspace", putRaw(a, 2, cases["new-user"].JSON)); r.Status != http.StatusOK {
+		t.Fatalf("version 2 over version 1: %d %s", r.Status, r.Body)
+	}
+	if got := getWorkspace(t, a); got.Revision != 3 || got.State.V != 2 {
+		t.Fatalf("version 2 over version 1: %+v", got)
+	}
+}
+
+// Every rule of ADR-0015 §4.3 holds at the endpoint (WB-08): each case of
+// the shared vectors that breaks one is refused with 400, and nothing is
+// stored; each that breaks none is stored. Which rule refuses which case is
+// internal/cp/workspace's test; this one is that Put applies Check.
+func TestWorkspaceVersion2ChecksRefuse(t *testing.T) {
+	h := cptest.New(t)
+	a := wsSignedIn(t, h, cptest.Alice.Subject)
+	rev := mustPut(t, a, 0, split())
+	refused := 0
+	for _, c := range v2Cases(t) {
+		r := a.Do(http.MethodPut, "/v1/workspace", putRaw(a, rev, c.JSON))
+		if c.Rule == 0 {
+			if r.Status != http.StatusOK {
+				t.Fatalf("%s: %d %s", c.ID, r.Status, r.Body)
+			}
+			rev++
+			continue
+		}
+		refused++
+		if r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
+			t.Errorf("SECURE: %s (rule %d): %d %s", c.ID, c.Rule, r.Status, r.Body)
+		}
+		if got := getWorkspace(t, a); got.Revision != rev {
+			t.Fatalf("SECURE: %s (rule %d) was stored: %+v", c.ID, c.Rule, got)
+		}
+	}
+	if refused == 0 {
+		t.Fatal("no refused case")
+	}
+}
+
+// The body cap is 32 KiB (ADR-0015 M-10, required): the schema-maximal
+// version-2 document, over 16 KiB, is stored; the same padded to 32 KiB
+// exactly is stored; one byte more is 413, and nothing is stored.
+func TestWorkspaceVersion2BodyCap(t *testing.T) {
+	h := cptest.New(t)
+	a := wsSignedIn(t, h, cptest.Alice.Subject)
+	maximal := v2Cases(t)["near-maximal"]
+	body := putRaw(a, 0, maximal.JSON)
+	if len(body) <= 16<<10 {
+		t.Fatalf("the near-maximal document is %d bytes, not over 16 KiB", len(body))
+	}
+	if r := a.Do(http.MethodPut, "/v1/workspace", body); r.Status != http.StatusOK {
+		t.Fatalf("SECURE: the near-maximal document (%d bytes): %d %s", len(body), r.Status, r.Body)
+	}
+	if got := getWorkspace(t, a); got.Revision != 1 || !reflect.DeepEqual(got.State, v2State(t, maximal)) {
+		t.Fatalf("the near-maximal document read back: revision %d", got.Revision)
+	}
+	if r := a.Do(http.MethodPut, "/v1/workspace", pad(putRaw(a, 1, maximal.JSON), workspace.MaxBody)); r.Status != http.StatusOK {
+		t.Fatalf("SECURE: a body of exactly %d bytes: %d %s", workspace.MaxBody, r.Status, r.Body)
+	}
+	r := a.Do(http.MethodPut, "/v1/workspace", pad(putRaw(a, 2, maximal.JSON), workspace.MaxBody+1))
+	if r.Status != http.StatusRequestEntityTooLarge || r.Error() != "too_large" {
+		t.Fatalf("SECURE: a body of %d bytes: %d %s", workspace.MaxBody+1, r.Status, r.Body)
+	}
+	if got := getWorkspace(t, a); got.Revision != 2 {
+		t.Fatalf("SECURE: the oversized body was stored: revision %d", got.Revision)
+	}
 }

@@ -18,7 +18,8 @@
 //	protocol/vectors/wire/<channel>.json      golden examples, accept and reject
 //	protocol/vectors/wire/terminal-history.json  terminal DAT tag 6, accept and reject
 //	protocol/vectors/wire/terminal-size.json     terminal DAT tag 7, accept and reject
-//	docs/protocol/messages.md                 the message catalogue
+//	protocol/vectors/wire/workspace-v2.json      workspace_state v2, the CP's checks (ADR-0015 §4.3)
+//	docs/protocol/messages.md                the message catalogue
 //	internal/control/web/lem-wire-frame.js    the frame channel's contract, for frames
 //
 // Accepted examples are Go values encoded by wire.Encode, so the Go round
@@ -110,6 +111,11 @@ func generate() (map[string][]byte, error) {
 		return nil, err
 	}
 	files["protocol/vectors/wire/terminal-size.json"] = size
+	ws, err := workspaceVectors()
+	if err != nil {
+		return nil, err
+	}
+	files["protocol/vectors/wire/workspace-v2.json"] = ws
 	ex := examples()
 	for _, c := range wire.Contract().Channels {
 		var cases []Case
@@ -148,6 +154,13 @@ func generate() (map[string][]byte, error) {
 			}
 		}
 		cases = append(cases, handRejects(c.Name)...)
+		if c.Name == wire.ChanHTTP {
+			rej, err := workspaceRejects()
+			if err != nil {
+				return nil, err
+			}
+			cases = append(cases, rej...)
+		}
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
@@ -629,6 +642,388 @@ func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflic
 	return wire.WorkspaceConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Revision: rev, State: st}
 }
 
+// ---------------------------------------------------------------------------
+// Workspace version 2 (ADR-0015 §4.2, §4.3)
+
+const (
+	wsMachine2 = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD"
+	wsTerm2    = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VY"
+	wsApp2     = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VZ"
+)
+
+// wc is one cell; parent -1 is none (the root).
+func wc(ws, parent, weight int, split, pane string) wire.WorkspaceCell {
+	c := wire.WorkspaceCell{Workspace: ws, Weight: weight, Split: split, Pane: pane}
+	if parent >= 0 {
+		c.Parent = ptr(parent)
+	}
+	return c
+}
+
+func v2(d *wire.WorkspaceStateV2) wire.WorkspaceState { return wire.WorkspaceState{V: 2, V2: d} }
+
+// wsBase is a valid version-2 document, fresh at every call: two
+// workspaces, the second named; a terminal, the user's own app twice (a
+// duplicate), a shared terminal and a shared app.
+//
+//	workspace 0: row [ terminal 6000 | column [ app 5000 / empty pane 5000 ] 4000 ]
+//	workspace 1: column [ app 3000 / row [ shared terminal 2500 | shared app 7500 ] 7000 ]
+func wsBase() *wire.WorkspaceStateV2 {
+	return &wire.WorkspaceStateV2{
+		Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}, {ID: "ws_side_02", Name: "build"}},
+		Panes: []wire.WorkspacePane{
+			{ID: "pn_term_01", MachineID: machineID, Kind: "terminal", Ref: termID},
+			{ID: "pn_app_01a", MachineID: machineID, Kind: "app", Ref: appID},
+			{ID: "pn_app_01b", MachineID: machineID, Kind: "app", Ref: appID},
+			{ID: "pn_shterm1", MachineID: wsMachine2, Kind: "terminal", Ref: wsTerm2, ShareID: shareID},
+			{ID: "pn_shapp01", MachineID: wsMachine2, Kind: "app", Ref: wsApp2, ShareID: appShare},
+		},
+		Cells: []wire.WorkspaceCell{
+			wc(0, -1, 10000, "row", ""), wc(0, 0, 6000, "", "pn_term_01"), wc(0, 0, 4000, "column", ""),
+			wc(0, 2, 5000, "", "pn_app_01a"), wc(0, 2, 5000, "", ""),
+			wc(1, -1, 10000, "column", ""), wc(1, 0, 3000, "", "pn_app_01b"), wc(1, 0, 7000, "row", ""),
+			wc(1, 2, 2500, "", "pn_shterm1"), wc(1, 2, 7500, "", "pn_shapp01"),
+		},
+	}
+}
+
+// wsEdit is wsBase changed by f.
+func wsEdit(f func(d *wire.WorkspaceStateV2)) *wire.WorkspaceStateV2 {
+	d := wsBase()
+	f(d)
+	return d
+}
+
+// wsChain is workspace w's tree over leaves (a pane ID, "" for the empty
+// pane), at least two: a chain of splits in alternating directions, each
+// holding a leaf and the next split, the last two leaves; 2n - 1 cells.
+func wsChain(w int, leaves []string) []wire.WorkspaceCell {
+	dirs := [2]string{"row", "column"}
+	var cells []wire.WorkspaceCell
+	parent, weight := -1, 10000
+	for i := 0; i < len(leaves)-1; i++ {
+		split := len(cells)
+		cells = append(cells, wc(w, parent, weight, dirs[i%2], ""), wc(w, split, 5000, "", leaves[i]))
+		parent, weight = split, 5000
+	}
+	return append(cells, wc(w, parent, 5000, "", leaves[len(leaves)-1]))
+}
+
+// wsFlat is workspace w as one split of the given direction over leaves,
+// equal weights, the remainder to the last.
+func wsFlat(w int, split string, leaves []string) []wire.WorkspaceCell {
+	cells := []wire.WorkspaceCell{wc(w, -1, 10000, split, "")}
+	each := 10000 / len(leaves)
+	for i, p := range leaves {
+		weight := each
+		if i == len(leaves)-1 {
+			weight = 10000 - each*(len(leaves)-1)
+		}
+		cells = append(cells, wc(w, 0, weight, "", p))
+	}
+	return cells
+}
+
+// wsPanes is n terminal panes on machineID, pn_many_00 onwards.
+func wsPanes(n int) ([]wire.WorkspacePane, []string) {
+	var panes []wire.WorkspacePane
+	var ids []string
+	for i := range n {
+		id := fmt.Sprintf("pn_many_%02d", i)
+		panes = append(panes, wire.WorkspacePane{ID: id, MachineID: machineID, Kind: "terminal", Ref: fmt.Sprintf("trm_01JDX5Q0Z8K3M4N5P6R7S8%04d", i)})
+		ids = append(ids, id)
+	}
+	return panes, ids
+}
+
+// maximalWorkspace is a near-maximal version-2 document, one the schema
+// allows that also passes ADR-0015 §4.3, as measured for M-10: 20 workspaces
+// with 32-character IDs and names of 32 '<' (6 bytes each once the CP's
+// encoder escapes them); 50 panes with 32-character IDs and a share_id
+// each; every workspace's empty pane, so 70 leaves; each tree a chain of
+// alternating splits, so 2 × 70 − 20 = 120 cells. Not the exact maximum:
+// trees placed on two-digit workspaces, column-first chains and 15-cell
+// trees (two-digit parents) would add well under 1 KB, against a margin of
+// over 8 KB under the cap.
+func maximalWorkspace() *wire.WorkspaceStateV2 {
+	long := func(prefix string, i int) string {
+		s := fmt.Sprintf("%s%02d", prefix, i)
+		return s + strings.Repeat("x", 32-len(s))
+	}
+	ulid := func(prefix string, i int) string { return fmt.Sprintf("%s_01JDX5Q0Z8K3M4N5P6R7S8%04d", prefix, i) }
+	d := &wire.WorkspaceStateV2{}
+	for i := range 50 {
+		p := wire.WorkspacePane{ID: long("pane_", i), MachineID: ulid("m", i%7), Kind: "terminal", Ref: ulid("trm", i), ShareID: ulid("shr", i)}
+		if i%2 == 1 {
+			p.Kind, p.Ref = "app", ulid("app", i)
+		}
+		d.Panes = append(d.Panes, p)
+	}
+	next := 0
+	for w := range 20 {
+		d.Workspaces = append(d.Workspaces, wire.WorkspaceItem{ID: long("ws_", w), Name: strings.Repeat("<", 32)})
+		n := 2
+		if w < 10 {
+			n = 3
+		}
+		var leaves []string
+		for range n {
+			leaves = append(leaves, d.Panes[next].ID)
+			next++
+		}
+		d.Cells = append(d.Cells, wsChain(w, append(leaves, ""))...)
+	}
+	return d
+}
+
+// maximalUser is a 255-character user ID of '<', the longest str16 and
+// the costliest once escaped: with maximalWorkspace, the largest body.
+var maximalUser = strings.Repeat("<", 255)
+
+// wsCase is one case of protocol/vectors/wire/workspace-v2.json: a
+// version-2 state the schema accepts, and the rule of ADR-0015 §4.3 that
+// refuses it (0: none, accepted).
+type wsCase struct {
+	ID   string `json:"id"`
+	Rule int    `json:"rule"`
+	Note string `json:"note,omitempty"`
+	JSON string `json:"json"`
+}
+
+// workspaceVectors: the CP's checks beyond the schema for version 2, one
+// case per way to break each rule, every case one edit of wsBase that
+// breaks that rule alone (or as noted). Each state is checked here to pass
+// the schema, so the cases exercise the checks, not the schema.
+func workspaceVectors() ([]byte, error) {
+	type c struct {
+		id   string
+		rule int
+		note string
+		d    *wire.WorkspaceStateV2
+	}
+	nine, nineIDs := wsPanes(9)
+	eight, eightIDs := wsPanes(7)
+	cases := []c{
+		{"base", 0, "two workspaces; a terminal, the user's own app twice, a shared terminal and a shared app", wsBase()},
+		{"new-user", 0, "one workspace holding the empty pane, no panes", &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Cells: []wire.WorkspaceCell{wc(0, -1, 10000, "", "")}}},
+		{"one-pane", 0, "a workspace of one leaf: the root is the leaf", &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}},
+			Panes:      []wire.WorkspacePane{{ID: "pn_term_01", MachineID: machineID, Kind: "terminal", Ref: termID}},
+			Cells:      []wire.WorkspaceCell{wc(0, -1, 10000, "", "pn_term_01")}}},
+		{"eight-leaves", 0, "8 leaves, one of them the empty pane, under one split of 8 children", &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Panes: eight, Cells: wsFlat(0, "row", append(eightIDs, ""))}},
+		{"eight-leaves-chain", 0, "8 leaves as a chain of 7 splits: 15 cells, the most one workspace can have, parents up to 12", &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Panes: eight, Cells: wsChain(0, append(append([]string{}, eightIDs...), ""))}},
+		{"terminal-other-machine", 0, "the same terminal ID on two machines is two terminals", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes[3].Ref = termID
+		})},
+		{"near-maximal", 0, "the near-maximal document (M-10): within 1 KB of the largest the schema and §4.3 allow", maximalWorkspace()},
+
+		{"workspace-id-twice", 1, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Workspaces[1].ID = "ws_main_01" })},
+		{"pane-id-a-workspace-id", 1, "a pane with a workspace's ID (stricter than §4.3: the two sets are apart)", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes[0].ID = "ws_side_02"
+			d.Cells[1].Pane = "ws_side_02"
+		})},
+		{"pane-id-twice", 1, "the second pane's ID repeated, its leaf naming it", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes[2].ID = "pn_app_01a"
+			d.Cells[6].Pane = "pn_app_01a"
+		})},
+
+		{"cells-past-workspaces", 2, "2 workspaces, the second's cells on workspace 5", wsEdit(func(d *wire.WorkspaceStateV2) {
+			for i := 5; i < 10; i++ {
+				d.Cells[i].Workspace = 5
+			}
+		})},
+		{"cells-not-grouped", 2, "a cell of workspace 0 after workspace 1's", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells = append(append(d.Cells[:4:4], d.Cells[5:]...), d.Cells[4])
+		})},
+		{"cells-descending", 2, "workspace 1's cells first", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells = append(append([]wire.WorkspaceCell{}, d.Cells[5:]...), d.Cells[:5]...)
+		})},
+		{"workspace-without-cells", 2, "a third workspace with no cell", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Workspaces = append(d.Workspaces, wire.WorkspaceItem{ID: "ws_more_03"})
+		})},
+		{"workspace-gap", 2, "three workspaces, cells on 0 and 2", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Workspaces = append(d.Workspaces, wire.WorkspaceItem{ID: "ws_more_03"})
+			for i := 5; i < 10; i++ {
+				d.Cells[i].Workspace = 2
+			}
+		})},
+		{"cells-skip-ahead", 2, "a cell of workspace 2 before workspace 1's, then workspace 2's own", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Workspaces = append(d.Workspaces, wire.WorkspaceItem{ID: "ws_more_03"})
+			d.Panes = append(d.Panes, wire.WorkspacePane{ID: "pn_more_03", MachineID: machineID, Kind: "app", Ref: appID})
+			d.Cells = append(append(append(d.Cells[:5:5], wc(2, -1, 10000, "", "")), d.Cells[5:]...), wc(2, -1, 10000, "", "pn_more_03"))
+		})},
+		{"cells-on-workspace-count", 2, "2 workspaces, a third tree on workspace 2", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells = append(d.Cells, wc(2, -1, 10000, "", ""))
+		})},
+
+		{"root-with-parent", 3, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[5].Parent = ptr(0) })},
+		{"root-weight", 3, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[5].Weight = 9000 })},
+		{"no-parent", 3, "a later cell with no parent: a second root", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[3].Parent = nil })},
+		{"parent-ahead", 3, "a parent after its child", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[1].Parent = ptr(2) })},
+		{"parent-self", 3, "a cycle: a cell its own parent", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[2].Parent = ptr(2) })},
+		{"parent-past-workspace", 3, "a parent past its workspace's cells: workspace 1's cell named by its index in the document", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells[8].Parent = ptr(7)
+		})},
+		{"parent-a-leaf", 3, "a leaf under a leaf, the only defect: the split's children still 2, weighing 10000", &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}},
+			Panes: []wire.WorkspacePane{
+				{ID: "pn_term_01", MachineID: machineID, Kind: "terminal", Ref: termID},
+				{ID: "pn_app_01a", MachineID: machineID, Kind: "app", Ref: appID},
+				{ID: "pn_app_01b", MachineID: machineID, Kind: "app", Ref: appID},
+			},
+			Cells: []wire.WorkspaceCell{
+				wc(0, -1, 10000, "row", ""), wc(0, 0, 5000, "", "pn_term_01"), wc(0, 0, 5000, "", "pn_app_01a"),
+				wc(0, 2, 10000, "", "pn_app_01b"),
+			}}},
+		{"not-pre-order", 3, "a child of a split that an earlier sibling's subtree closed", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells[1], d.Cells[2] = wc(0, 0, 4000, "column", ""), wc(0, 0, 6000, "", "pn_term_01")
+			d.Cells[3].Parent, d.Cells[4].Parent = ptr(1), ptr(1)
+		})},
+
+		{"split-and-pane", 4, "a split that also names a pane", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[2].Pane = "pn_app_01a" })},
+		{"split-one-child", 4, "", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells = append(d.Cells[:4:4], d.Cells[5:]...)
+			d.Cells[3].Weight = 10000
+		})},
+		{"split-no-child", 4, "a split with no cell under it", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[4].Split = "row" })},
+		{"nine-children", 4, "9 leaves under one split: past rule 5's 8 leaves too, refused by rule 4 first", &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Panes: nine, Cells: wsFlat(0, "row", nineIDs)}},
+		{"weights-over", 4, "children weighing 10001", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[1].Weight = 6001 })},
+		{"weights-under", 4, "children weighing 9999", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[9].Weight = 7499 })},
+		{"same-direction", 4, "a row split inside a row split", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[2].Split = "row" })},
+
+		{"nine-leaves", 5, "9 leaves, no split of more than 8 children", &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Panes: nine,
+			Cells: append([]wire.WorkspaceCell{wc(0, -1, 10000, "row", ""), wc(0, 0, 2000, "", nineIDs[0])},
+				append([]wire.WorkspaceCell{wc(0, 0, 8000, "column", "")}, reparent(wsFlat(0, "", nineIDs[1:])[1:], 2)...)...)}},
+		{"two-empty", 5, "a second empty pane in one workspace", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = d.Panes[1:]
+			d.Cells[1].Pane = ""
+		})},
+
+		{"leaf-of-no-pane", 6, "", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = d.Panes[1:]
+			d.Cells[1].Pane = "pn_nosuch1"
+		})},
+		{"pane-in-no-leaf", 6, "", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = append(d.Panes, wire.WorkspacePane{ID: "pn_loose01", MachineID: machineID, Kind: "app", Ref: appID})
+		})},
+		{"pane-in-two-leaves", 6, "one workspace", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[4].Pane = "pn_term_01" })},
+		{"pane-in-two-workspaces", 6, "", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = append(d.Panes[:2:2], d.Panes[3:]...)
+			d.Cells[6].Pane = "pn_app_01a"
+		})},
+
+		{"terminal-twice", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[2].Kind, d.Panes[2].Ref = "terminal", termID })},
+		{"terminal-twice-one-shared", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[3].MachineID, d.Panes[3].Ref = machineID, termID })},
+		{"share-twice", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[4].ShareID = shareID })},
+		{"shared-app-twice", 7, "a shared app duplicated: one share in two panes", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes[2].MachineID, d.Panes[2].Ref, d.Panes[2].ShareID = wsMachine2, wsApp2, appShare
+		})},
+	}
+	out := make([]wsCase, 0, len(cases))
+	for _, k := range cases {
+		b, err := json.Marshal(v2(k.d))
+		if err != nil {
+			return nil, fmt.Errorf("workspace case %s: %w", k.id, err)
+		}
+		if _, err := wire.Validate(wire.ChanHTTP, "workspace.put.request", []byte(`{"user_id":"`+userID+`","revision":0,"state":`+string(b)+`}`)); err != nil {
+			return nil, fmt.Errorf("workspace case %s: the schema refuses it: %w", k.id, err)
+		}
+		out = append(out, wsCase{ID: k.id, Rule: k.rule, Note: k.note, JSON: string(b)})
+	}
+	var buf bytes.Buffer
+	e := json.NewEncoder(&buf)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	err := e.Encode(struct {
+		Comment string   `json:"$comment"`
+		Cases   []wsCase `json:"cases"`
+	}{
+		Comment: "workspace_state version 2 (ADR-0015 §4.2): states the schema accepts, generated by " +
+			"internal/protocol/wire/gen. rule is the rule of ADR-0015 §4.3 that refuses the state, 0 for none. " +
+			"Every refusing case breaks its rule alone, except nine-children (9 children are also 9 leaves, " +
+			"rule 5). A consumer must match rule exactly, not only refuse: the control plane " +
+			"(internal/cp/workspace Check), the fake control plane and the dashboard's own check before a " +
+			"write.",
+		Cases: out,
+	})
+	return buf.Bytes(), err
+}
+
+// reparent gives cells parent p.
+func reparent(cells []wire.WorkspaceCell, p int) []wire.WorkspaceCell {
+	for i := range cells {
+		cells[i].Parent = ptr(p)
+	}
+	return cells
+}
+
+// workspaceRejects are version-2 states the schema itself refuses (ADR-0015
+// §4.2; WB-08's schema half), and the 32 KiB body cap.
+func workspaceRejects() ([]Case, error) {
+	put := func(state string) string { return `{"user_id":"` + userID + `","revision":0,"state":` + state + `}` }
+	pane := `{"id":"pn_term_01","machine_id":"` + machineID + `","kind":"terminal","ref":"` + termID + `"}`
+	root := `{"workspace":0,"weight":10000}`
+	state := func(workspaces, panes, cells string) string {
+		return put(`{"v":2,"workspaces":[` + workspaces + `],"panes":[` + panes + `],"cells":[` + cells + `]}`)
+	}
+	one := `{"id":"ws_main_01"}`
+	named := func(name string) string { return `{"id":"ws_main_01","name":"` + name + `"}` }
+	leaf := func(extra string) string { return `{"workspace":0,"weight":10000,"pane":"pn_term_01"` + extra + `}` }
+	many := func(item string, n int) string { return strings.TrimSuffix(strings.Repeat(item+",", n), ",") }
+	r := func(id, text, note string) Case { return rj("workspace-v2-"+id, "workspace.put.request", text, note) }
+	// The near-maximal put padded with spaces to one byte past the cap:
+	// every member valid, only the body cap refuses it.
+	b, err := wire.Encode(wire.ChanHTTP, wire.WorkspacePutRequest{UserID: maximalUser, Revision: 9007199254740991, State: v2(maximalWorkspace())})
+	if err != nil {
+		return nil, err
+	}
+	if len(b) <= 16<<10 || len(b) > 32<<10 {
+		return nil, fmt.Errorf("the near-maximal workspace is %d bytes: not between 16 and 32 KiB", len(b))
+	}
+	over := string(b[:len(b)-1]) + strings.Repeat(" ", 32<<10+1-len(b)) + "}"
+	return []Case{
+		r("oversize", over, "the near-maximal document padded past 32 KiB: every member valid, but the body is capped at 32 KiB"),
+		r("unknown-member", put(`{"v":2,"workspaces":[`+one+`],"panes":[],"cells":[`+root+`],"current":0}`), "the current workspace is per device, never stored"),
+		r("v1-members", put(`{"v":2,"workspaces":[`+one+`],"panes":[],"cells":[`+root+`],"layout":"single"}`), "version 2 with a version-1 member"),
+		r("v3", put(`{"v":3,"workspaces":[`+one+`],"panes":[],"cells":[`+root+`]}`), "no version 3"),
+		r("v1-with-cells", put(`{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0,"cells":[`+root+`]}`), "version 1 with a version-2 member"),
+		r("no-workspaces", state(``, ``, root), "at least one workspace"),
+		r("21-workspaces", state(many(one, 21), ``, root), "at most 20 workspaces"),
+		r("no-cells", state(one, ``, ``), "at least one cell"),
+		r("121-cells", state(one, ``, many(root, 121)), "at most 120 cells"),
+		r("51-panes", state(one, many(pane, 51), leaf("")), "at most 50 panes"),
+		r("no-panes-member", put(`{"v":2,"workspaces":[`+one+`],"cells":[`+root+`]}`), "panes is always sent, [] for none"),
+		r("workspace-unknown-member", state(`{"id":"ws_main_01","zoom":true}`, ``, root), "zoom is per device, never stored"),
+		r("workspace-id-short", state(`{"id":"w1"}`, ``, root), "IDs are 8 to 32 characters"),
+		r("name-empty", state(named(""), ``, root), "no name is no member, never an empty one"),
+		r("name-33-bytes", state(named(strings.Repeat("あ", 11)), ``, root), "a name is at most 32 UTF-8 bytes: 11 three-byte characters are 33"),
+		r("name-control", state(named(`build\u0007`), ``, root), "display text: no control characters"),
+		r("name-bidi", state(named(`‮build`), ``, root), "display text: no bidi controls"),
+		r("pane-label", state(one, `{"id":"pn_term_01","machine_id":"`+machineID+`","kind":"terminal","ref":"`+termID+`","label":"build"}`, leaf("")), "no names: they come from the inventory"),
+		r("machine-not-minted", state(one, `{"id":"pn_term_01","machine_id":"m_alpha","kind":"terminal","ref":"`+termID+`"}`, leaf("")), "a machine ID in the form the CP mints, not any str16"),
+		r("machine-long", state(one, `{"id":"pn_term_01","machine_id":"`+strings.Repeat("m", 255)+`","kind":"terminal","ref":"`+termID+`"}`, leaf("")), "a machine ID in the form the CP mints, not any str16"),
+		r("kind-ref-mismatch", state(one, `{"id":"pn_term_01","machine_id":"`+machineID+`","kind":"terminal","ref":"`+appID+`"}`, leaf("")), "an app ID under kind terminal"),
+		r("share-malformed", state(one, `{"id":"pn_term_01","machine_id":"`+machineID+`","kind":"terminal","ref":"`+termID+`","share_id":"shr_1"}`, leaf("")), ""),
+		r("share-empty", state(one, `{"id":"pn_term_01","machine_id":"`+machineID+`","kind":"terminal","ref":"`+termID+`","share_id":""}`, leaf("")), "no share is no member"),
+		r("cell-unknown-member", state(one, ``, `{"workspace":0,"weight":10000,"zoom":true}`), "zoom is per device, never stored"),
+		r("cell-workspace-20", state(one, ``, `{"workspace":20,"weight":10000}`), "workspace indices are 0 to 19"),
+		r("cell-parent-15", state(one, ``, `{"workspace":0,"parent":15,"weight":10000}`), "a workspace has at most 15 cells"),
+		r("cell-parent-negative", state(one, ``, `{"workspace":0,"parent":-1,"weight":10000}`), "no parent is no member"),
+		r("cell-weight-999", state(one, ``, `{"workspace":0,"weight":999}`), "a child is at least 10 %"),
+		r("cell-weight-10001", state(one, ``, `{"workspace":0,"weight":10001}`), "weights are ten-thousandths"),
+		r("cell-no-weight", state(one, ``, `{"workspace":0}`), "every cell has a weight, the root's 10000"),
+		r("cell-weight-string", state(one, ``, `{"workspace":0,"weight":"10000"}`), ""),
+		r("cell-split-grid", state(one, ``, `{"workspace":0,"weight":10000,"split":"grid"}`), "row or column"),
+		r("cell-pane-empty", state(one, ``, `{"workspace":0,"weight":10000,"pane":""}`), "the empty pane has no pane member"),
+		r("cell-pane-nested", state(one, pane, `{"workspace":0,"weight":10000,"pane":{"id":"pn_term_01"}}`), "a cell's members are scalars: five levels deep"),
+	}, nil
+}
+
 func examples() map[string][]example {
 	termItem := wire.InventoryItem{
 		Ref: wire.Ref{Kind: "terminal", ID: termID}, Label: "build", CreatedAt: now - 60000, UpdatedAt: now,
@@ -878,15 +1273,21 @@ func examples() map[string][]example {
 		"http/workspace.response": {
 			ex("none", wire.WorkspaceResponse{UserID: userID, Revision: 0, State: emptyWorkspace}),
 			ex("split", wire.WorkspaceResponse{UserID: userID, Revision: 7, State: splitWorkspace}),
+			ex("v2", wire.WorkspaceResponse{UserID: userID, Revision: 8, State: v2(wsBase())}),
+			{id: "v2-near-maximal", note: "the near-maximal version-2 document as the CP writes it back, with the longest user ID: about 23.5 KB (ADR-0015 M-10)",
+				v: wire.WorkspaceResponse{UserID: maximalUser, Revision: 9007199254740991, State: v2(maximalWorkspace())}},
 		},
 		"http/workspace.put.request": {
 			ex("first", wire.WorkspacePutRequest{UserID: userID, Revision: 0, State: wire.WorkspaceState{V: 1,
 				Tabs:   []wire.WorkspaceTab{{ID: "tab_Kq2mVbX1", MachineID: machineID, Kind: "terminal", Ref: termID}},
 				Layout: "single", Panes: []string{"tab_Kq2mVbX1", ""}, Focus: 0}}),
 			ex("split", wire.WorkspacePutRequest{UserID: userID, Revision: 7, State: splitWorkspace}),
+			ex("v2", wire.WorkspacePutRequest{UserID: userID, Revision: 8, State: v2(wsBase())}),
+			{id: "v2-near-maximal", note: "the near-maximal version-2 document with the longest user ID: under the 32 KiB cap, over 16 KiB (ADR-0015 M-10)",
+				v: wire.WorkspacePutRequest{UserID: maximalUser, Revision: 9007199254740991, State: v2(maximalWorkspace())}},
 		},
 		"http/workspace.put.response":  {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
-		"http/workspace.conflict":      {ex("ok", workspaceConflict(9, splitWorkspace))},
+		"http/workspace.conflict":      {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
@@ -1136,10 +1537,9 @@ func handRejects(channel string) []Case {
 			rj("workspace-one-pane", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":[""],"focus":0}}`, "two panes, always"),
 			rj("workspace-focus-2", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":2}}`, "focus is pane 0 or 1"),
 			rj("workspace-layout-grid", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[],"layout":"grid","panes":["",""],"focus":0}}`, ""),
-			rj("workspace-v2", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":2,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "a new shape is a new version"),
+			rj("workspace-v2", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":2,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "version 2 with version 1's members: each version has its own"),
 			rj("workspace-pane-null", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":[null,null],"focus":0}}`, "an empty pane is the empty string"),
 			rj("workspace-negative-revision", "workspace.put.request", `{"user_id":"`+userID+`","revision":-1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, ""),
-			rj("workspace-oversize", "workspace.put.request", `{"user_id":"`+userID+`","revision":0,"state":{"v":1,"tabs":[`+strings.TrimSuffix(strings.Repeat(`{"id":"tab_Kq2mVbX1","machine_id":"`+strings.Repeat("m", 255)+`","kind":"terminal","ref":"`+termID+`"},`, 50), ",")+`],"layout":"single","panes":["",""],"focus":0}}`, "50 tabs of the longest machine IDs: every member valid, but the body is capped at 16 KiB"),
 			rj("workspace-put-no-user", "workspace.put.request", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "a write names the user it is for"),
 			rj("workspace-response-no-user", "workspace.response", `{"revision":0,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the document says whose it is"),
 			rj("workspace-conflict-no-user", "workspace.conflict", `{"type":"about:blank","title":"Conflict","status":409,"code":"conflict","revision":1,"state":{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}}`, "the conflict says whose document it carries"),

@@ -55,6 +55,7 @@ import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
 import { extname, join } from 'node:path';
 import { ownTabs } from './tabs.mjs';
+import { selfCheck, workspaceRule } from './workspace.mjs';
 import { accept } from './ws.mjs';
 
 // me.response's session_id as the real CP derives it (auth.SessionDiscriminator).
@@ -64,6 +65,9 @@ const sessionDiscriminator = (sid) =>
 const RUNTIME = process.env.RUNTIME_DIR ?? '/srv/runtime';
 const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
+// The CP's workspace checks, as shared vectors: the fake's own must agree
+// with every case before it serves anything (workspace.mjs).
+selfCheck(JSON.parse(readFileSync(process.env.WORKSPACE_VECTORS ?? '/srv/workspace-v2.json', 'utf8')));
 const { validate, validateText, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
 const { isOriginHost, originHost, originCore } = await import(`${RUNTIME}/lem-label.js`);
 const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protocol.js`);
@@ -208,18 +212,18 @@ const item = (kind, id, label, extra = {}) => ({ ref: { kind, id }, label, creat
 const term = (id, label) => item('terminal', id, label, { state: 'running', attached: 0 });
 const app = (id, label, port = 8080) => item('app', id, label, { upstream: { kind: 'loopback', port, family: 'v4' }, published: true, reachability: 'reachable' });
 const MACHINES = {
-    m_alpha: { owner: 'u1', alias: 'alpha', resources: [term('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', 'shell'),
+    m_01JDX5Q0Z8K3M4N5P6R7S8T9MA: { owner: 'u1', alias: 'alpha', resources: [term('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', 'shell'),
         app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', 'app one'), app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A2', 'app two')] },
-    m_beta: { owner: 'u1', alias: 'beta', resources: [term('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TB', 'shell'),
+    m_01JDX5Q0Z8K3M4N5P6R7S8T9MB: { owner: 'u1', alias: 'beta', resources: [term('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TB', 'shell'),
         app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', 'app three')] },
-    m_gamma: { owner: 'u2', alias: 'gamma', resources: [app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A4', 'bob app')] },
+    m_01JDX5Q0Z8K3M4N5P6R7S8T9MG: { owner: 'u2', alias: 'gamma', resources: [app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A4', 'bob app')] },
 };
 // Shares, for own tabs only (tabs.mjs): u1's terminal shell on alpha with
 // u2, who can type, and u1's app one with u2. The dashboard's sharing
 // routes are not faked here.
 const SHARES = [
-    { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner: 'u1', grantee: 'u2', machine: 'm_alpha', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', role: 'terminal.typist' },
-    { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2', owner: 'u1', grantee: 'u2', machine: 'm_alpha', resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', role: 'app.user' },
+    { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner: 'u1', grantee: 'u2', machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', role: 'terminal.typist' },
+    { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2', owner: 'u1', grantee: 'u2', machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', role: 'app.user' },
 ];
 // The names as they start: /__rt/names/reset puts them back after a spec
 // that renames.
@@ -280,7 +284,7 @@ async function loadHostKeys() {
         try {
             const r = await fetch(`${HOST_API}/machines`);
             Object.assign(hostKeys, await r.json());
-            hostKeys.m_gamma ??= hostKeys.m_alpha;
+            hostKeys.m_01JDX5Q0Z8K3M4N5P6R7S8T9MG ??= hostKeys.m_01JDX5Q0Z8K3M4N5P6R7S8T9MA;
             return;
         } catch { await new Promise((r) => setTimeout(r, 500)); }
     }
@@ -418,7 +422,7 @@ async function api(req, res, url) {
             // an engine_version (none otherwise: the version cannot tell).
             const version = (id) => [...s.hooks].map((h) => /^engine:([^:]+):(.+)$/.exec(h)).find((m) => m?.[1] === id)?.[2];
             const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {
-                const online = hosts[id] !== undefined || id === 'm_gamma';
+                const online = hosts[id] !== undefined || id === 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MG';
                 const v = version(id);
                 const base = { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, ...(v === undefined ? {} : { engine_version: v }) };
                 return online ? base : { ...base, last_seen: now() - 120_000 };
@@ -521,16 +525,6 @@ function createConnection(res, s, text, via = 'dashboard') {
     return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
 }
 
-// The CP's rules beyond the schema (internal/cp/workspace): tab IDs once,
-// panes naming its tabs and not one twice, one pane in single.
-function workspaceConsistent(st) {
-    const ids = new Set(st.tabs.map((t) => t.id));
-    if (ids.size !== st.tabs.length) return false;
-    for (const pane of st.panes) if (pane !== '' && !ids.has(pane)) return false;
-    if (st.panes[0] !== '' && st.panes[0] === st.panes[1]) return false;
-    return st.layout !== 'single' || (st.panes[1] === '' && st.focus === 0);
-}
-
 async function workspace(req, res, s) {
     if (s.hooks.has('workspace-503')) return problem(res, 503, 'unavailable', 'Unavailable');
     const cur = workspaces.get(s.user) ?? { revision: 0, state: EMPTY_WORKSPACE };
@@ -538,7 +532,7 @@ async function workspace(req, res, s) {
     if (req.method === 'GET') return json(res, 200, 'workspace.response', { user_id: userId, ...cur });
     let text;
     try {
-        text = await readBody(req, 16384);
+        text = await readBody(req, 32768);
     } catch {
         return problem(res, 413, 'too_large', 'Too large');
     }
@@ -547,8 +541,11 @@ async function workspace(req, res, s) {
     // Another user's document is never written (a page whose session
     // became someone else's): refused, nothing stored.
     if (body.user_id !== userId) return problem(res, 403, 'user_mismatch', 'Not this user');
-    if (!workspaceConsistent(body.state)) return problem(res, 400, 'bad_request', 'Bad request');
-    log.workspace_puts.push({ at: now(), user: s.user, revision: body.revision, stored: body.revision === cur.revision, tabs: body.state.tabs.length });
+    // The CP's rules beyond the schema (internal/cp/workspace Check).
+    if (workspaceRule(body.state) !== 0) return problem(res, 400, 'bad_request', 'Bad request');
+    // tabs: version 1's tabs, version 2's panes.
+    log.workspace_puts.push({ at: now(), user: s.user, revision: body.revision, stored: body.revision === cur.revision, v: body.state.v,
+        tabs: (body.state.v === 2 ? body.state.panes : body.state.tabs).length });
     if (body.revision !== cur.revision) {
         const conflict = { type: 'about:blank', title: 'Conflict', status: 409, code: 'conflict', user_id: userId, revision: cur.revision, state: cur.state };
         validate(SCHEMA, 'http', 'workspace.conflict', conflict);
