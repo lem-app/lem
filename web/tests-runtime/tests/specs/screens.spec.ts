@@ -62,14 +62,14 @@ const min = 60_000;
 const day = 24 * 60 * min;
 const MIXED = {
   machines: [
-    { machine_id: 'm_alpha', alias: 'alpha', status: 'active', online: true, key_version: 1 },
-    { machine_id: 'm_beta', alias: 'beta', status: 'active', online: false, key_version: 1, last_seen: Date.now() - 190 * min },
+    { machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', alias: 'alpha', status: 'active', online: true, key_version: 1 },
+    { machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB', alias: 'beta', status: 'active', online: false, key_version: 1, last_seen: Date.now() - 190 * min },
     { machine_id: 'm_oldbox', alias: 'old-laptop', status: 'revoked', online: false, key_version: 2, last_seen: Date.now() - 9 * day },
   ],
 };
 const NOTICES = [
-  { seq: 2, kind: 'added', machine_id: 'm_alpha', alias: 'alpha', at: Date.now() - 30 * min, network: '203.0.113.0/24' },
-  { seq: 1, kind: 'rekeyed', machine_id: 'm_beta', alias: 'beta', at: Date.now() - 3 * day },
+  { seq: 2, kind: 'added', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', alias: 'alpha', at: Date.now() - 30 * min, network: '203.0.113.0/24' },
+  { seq: 1, kind: 'rekeyed', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB', alias: 'beta', at: Date.now() - 3 * day },
 ];
 
 /** What the fake CP does not serve: the sign-ins (with the machine
@@ -169,7 +169,7 @@ test('screens: pages', async ({ page }) => {
 
   await page.reload();
   // Two of its terminals stopped, which the fake host does not make.
-  await page.route(`${D}/v1/machines/m_alpha/resources`, async (r) => {
+  await page.route(`${D}/v1/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA/resources`, async (r) => {
     const body = (await (await r.fetch()).json()) as { resources: unknown[] };
     const ended = (id: string, label: string, state: string) => ({
       ref: { kind: 'terminal', id },
@@ -182,7 +182,7 @@ test('screens: pages', async ({ page }) => {
     body.resources.push(ended('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TC', 'build', 'exited'), ended('trm_01JDX5Q0Z8K3M4N5P6R7S8T9TD', 'logs', 'stopped'));
     await jsonBody(r, 200, body);
   });
-  await go(page, '/machines/m_alpha');
+  await go(page, '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA');
   await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
   const stopped = page.getByRole('button', { name: /^Stopped/ });
   await expect(stopped).toHaveAttribute('aria-expanded', 'false');
@@ -191,10 +191,10 @@ test('screens: pages', async ({ page }) => {
   await expect(page.getByRole('list', { name: 'Stopped terminals' })).toBeVisible();
   await shot(page, '09c-machine-stopped-open');
   await stopped.click();
-  await page.unroute(`${D}/v1/machines/m_alpha/resources`);
+  await page.unroute(`${D}/v1/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA/resources`);
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
-  await go(page, '/machines/m_beta');
+  await go(page, '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MB');
   await page.reload();
   await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
   await shot(page, '09b-machine-offline', { sizes: ['desktop'] });
@@ -220,7 +220,7 @@ test('screens: dialogs', async ({ page }) => {
   await securityAnswers(page);
   await withNotices(page);
   await signIn(page);
-  await go(page, '/machines/m_alpha');
+  await go(page, '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA');
   await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
   const header = page.getByRole('banner');
   const escape = async () => {
@@ -418,7 +418,7 @@ test('screens: offline machine', async ({ page }) => {
   await go(page, '/apps');
   await expect(page.getByRole('list', { name: 'Apps' }).getByText('Machine offline')).toBeVisible();
   await shot(page, '52-offline-apps');
-  await go(page, '/machines/m_beta');
+  await go(page, '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MB');
   await expect(page.getByRole('list', { name: 'Terminals' }).getByText('Machine offline')).toBeVisible();
   await shot(page, '53-offline-machine');
 
@@ -447,7 +447,7 @@ test('screens: offline machine', async ({ page }) => {
 
   // alpha reports offline too; its open terminal keeps its tab and pane.
   await page.unroute(`${D}/v1/machines`);
-  const allDown = { machines: MIXED.machines.map((m) => (m.machine_id === 'm_alpha' ? { ...m, online: false, last_seen: Date.now() - 2 * min } : m)) };
+  const allDown = { machines: MIXED.machines.map((m) => (m.machine_id === 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA' ? { ...m, online: false, last_seen: Date.now() - 2 * min } : m)) };
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, allDown));
   // The inventory is read again on focus, at most every 15 s.
   await page.waitForTimeout(15_500);

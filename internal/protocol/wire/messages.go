@@ -17,6 +17,7 @@ package wire
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 )
@@ -902,15 +903,116 @@ type WorkspaceTab struct {
 	Ref       string `json:"ref"`
 }
 
-// WorkspaceState is the user's workspace, the same on every device: its
-// tabs in order, the layout, the tab in each pane ("" for none) and the
-// pane tabs open in. No names: the dashboard takes them from the inventory.
+// WorkspaceState is the user's workspace document, the same on every
+// device, in version V. Version 1: its tabs in order, the layout, the tab in
+// each pane ("" for none) and the pane tabs open in. Version 2 (ADR-0015
+// §4.2) is V2 alone, and the version-1 fields are then unset. No names: the
+// dashboard takes them from the inventory.
 type WorkspaceState struct {
 	V      int            `json:"v"`
 	Tabs   []WorkspaceTab `json:"tabs"`
 	Layout string         `json:"layout"`
 	Panes  []string       `json:"panes"`
 	Focus  int            `json:"focus"`
+	// V2 is the version-2 document, set exactly when V is 2. Its panes
+	// member shares version 1's name, so the two are encoded apart
+	// (MarshalJSON).
+	V2 *WorkspaceStateV2 `json:"-"`
+}
+
+// WorkspaceStateV2 is version 2 of the workspace document (ADR-0015 §4.2):
+// the user's workspaces in order, every pane (one resource view, a
+// version-1 tab's successor) and each workspace's split tree as flat cells,
+// grouped by workspace and in pre-order, which keeps the document four
+// levels deep. The CP's checks beyond the schema are ADR-0015 §4.3's.
+type WorkspaceStateV2 struct {
+	Workspaces []WorkspaceItem `json:"workspaces"`
+	Panes      []WorkspacePane `json:"panes"`
+	Cells      []WorkspaceCell `json:"cells"`
+}
+
+// WorkspaceItem is one workspace of version 2: its own ID and its name,
+// at most 32 bytes ("" for none: the dashboard labels it by its panes).
+type WorkspaceItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+// WorkspacePane is one pane of version 2: its own ID, the resource it
+// shows and, for another user's resource, the share it is reached through.
+// None of it grants anything: a connection is authorised when it is asked
+// for, the share's machine and resource included.
+type WorkspacePane struct {
+	ID        string `json:"id"`
+	MachineID string `json:"machine_id"`
+	Kind      string `json:"kind"`
+	Ref       string `json:"ref"`
+	ShareID   string `json:"share_id,omitempty"`
+}
+
+// WorkspaceCell is one node of a workspace's tree: a split (Split set), a
+// leaf showing a pane (Pane set) or the empty pane (neither). Parent is the
+// position of its parent among its workspace's cells, nil for the root;
+// Weight its share of the parent in ten-thousandths.
+type WorkspaceCell struct {
+	Workspace int    `json:"workspace"`
+	Parent    *int   `json:"parent,omitempty"`
+	Weight    int    `json:"weight"`
+	Split     string `json:"split,omitempty"`
+	Pane      string `json:"pane,omitempty"`
+}
+
+// workspaceV1 is WorkspaceState's version-1 encoding: its own members, no
+// methods.
+type workspaceV1 WorkspaceState
+
+// workspaceV2 is the version-2 encoding: v, then the document's members.
+type workspaceV2 struct {
+	V int `json:"v"`
+	WorkspaceStateV2
+}
+
+// MarshalJSON writes the version V names: version 2 from V2 alone (an
+// empty pane list as [], never null), any other from the version-1 fields.
+// Encode then checks the result against the contract as for every message.
+func (s WorkspaceState) MarshalJSON() ([]byte, error) {
+	if s.V != 2 {
+		return json.Marshal(workspaceV1(s))
+	}
+	if s.V2 == nil {
+		return nil, errors.New("wire: workspace_state version 2 without its document")
+	}
+	d := *s.V2
+	if d.Panes == nil {
+		d.Panes = []WorkspacePane{}
+	}
+	return json.Marshal(workspaceV2{V: 2, WorkspaceStateV2: d})
+}
+
+// UnmarshalJSON reads either version, by v. It is reached only through
+// Decode (after the contract's check) and the CP's own stored documents,
+// which it wrote after that check.
+func (s *WorkspaceState) UnmarshalJSON(b []byte) error {
+	var head struct {
+		V int `json:"v"`
+	}
+	if err := json.Unmarshal(b, &head); err != nil {
+		return err
+	}
+	if head.V != 2 {
+		var v1 workspaceV1
+		if err := json.Unmarshal(b, &v1); err != nil {
+			return err
+		}
+		*s = WorkspaceState(v1)
+		return nil
+	}
+	var v2 workspaceV2
+	if err := json.Unmarshal(b, &v2); err != nil {
+		return err
+	}
+	*s = WorkspaceState{V: 2, V2: &v2.WorkspaceStateV2}
+	return nil
 }
 
 // WorkspaceResponse is GET /v1/workspace: the session's user, and the

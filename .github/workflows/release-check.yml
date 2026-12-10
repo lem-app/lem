@@ -15,17 +15,21 @@
 #
 # First, the tagged commit must be on main with the full tier green on it
 # (job full-green, which the rebuild needs: no green, no hashes, and the
-# maintainer's build has nothing to compare with; the rule is
-# deploy/bin/lem-green, which staging and lem-promote apply too). For each of main's
+# maintainer's build has nothing to compare with). For each of main's
 # workflows, a run on that commit (a push, the schedule, or a manual run)
 # that concluded success and holds every job it must (every shard of the
 # runtime and e2e suites, go with -race and both tmux jobs, the bundle's
 # halves, the installers and the release pipeline, both macOS workflows,
 # the dashboard, the licence headers), each green. Runs are matched by
 # workflow file and jobs by name within that run, so no pull request's run
-# counts. A tag pushed before main's runs finish fails it: re-run the
-# failed jobs once they are green (a v* tag cannot be moved). Read-only,
-# like the rebuild.
+# counts (scripts/ci-full-green.sh). A suite main's push run skipped
+# because the pull request that merged the commit had already run it green
+# on the same tree (reuse.yml) counts only if that proof holds here,
+# checked again from the API by the same script (scripts/ci-reuse.sh), and
+# no attempt of its jobs ran on main and failed; a skip alone counts for
+# nothing. A tag pushed before
+# main's runs finish fails it: re-run the failed jobs once they are green
+# (a v* tag cannot be moved). Read-only, like the rebuild.
 
 name: Release check
 
@@ -74,24 +78,23 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     steps:
-      # The rule is deploy/bin/lem-green, the tagged commit's own: the same
-      # one staging and lem-promote apply to main's commits
-      # (docs/operations/staging.md), tested by scripts/harness-test.sh.
-      - name: Checkout
+      - name: Checkout (scripts/ci-full-green.sh, scripts/ci-reuse.sh)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: On main, each workflow's run on it green with every job it must hold
+          sparse-checkout: |
+            scripts/ci-full-green.sh
+            scripts/ci-reuse.sh
+          sparse-checkout-cone-mode: false
+
+      # The table of workflows and their jobs, and the check of a suite main
+      # skipped on its pull request's proof, are in the script (tested in
+      # scripts/test/harness-test.sh section 16).
+      - name: On main, each workflow's run on it green with every job it must hold (scripts/ci-full-green.sh)
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # On main: main is the tagged commit or ahead of it.
-          st="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
-          case "$st" in identical | behind) ;; *) echo "release-check: $SHA is not on main ($st)" >&2; exit 1 ;; esac
-          # The runs on the commit from main's own triggers, never a pull
-          # request's, and every job each must hold (deploy/bin/lem-green).
-          deploy/bin/lem-green github "$REPO" "$SHA"
+        run: scripts/ci-full-green.sh "$SHA"

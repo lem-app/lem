@@ -18,6 +18,7 @@ package wire
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -213,6 +214,9 @@ func jsonFields(t reflect.Type) []goField {
 		}
 		tag := f.Tag.Get("json")
 		name, opts, _ := strings.Cut(tag, ",")
+		if name == "-" {
+			continue
+		}
 		out = append(out, goField{name: name, omitempty: strings.Contains(opts, "omitempty"), typ: f.Type})
 	}
 	return out
@@ -254,6 +258,61 @@ func checkStruct(t *testing.T, where string, typ reflect.Type, fields []Field, o
 				checkStruct(t, where+"."+f.Name+"[]", gt.Elem(), it.Fields, it.Optional)
 			}
 		}
+	}
+}
+
+// TestWorkspaceStateMatchesSchema: workspace_state and workspace_pane are
+// one_of, which TestTypesMatchSchema does not descend into, so each
+// alternative is checked here: version 1 against WorkspaceState's own
+// members, version 2 against v and WorkspaceStateV2's (ADR-0015 §4.2),
+// and both pane kinds against WorkspacePane.
+func TestWorkspaceStateMatchesSchema(t *testing.T) {
+	sp := Contract().Resolve(&Spec{Ref: "workspace_state"})
+	if len(sp.OneOf) != 2 {
+		t.Fatalf("workspace_state: %d alternatives, want versions 1 and 2", len(sp.OneOf))
+	}
+	v1, v2 := Contract().Resolve(sp.OneOf[0]), Contract().Resolve(sp.OneOf[1])
+	checkStruct(t, "workspace_state v1", reflect.TypeOf(WorkspaceState{}), v1.Fields, v1.Optional)
+	checkStruct(t, "workspace_state v2", reflect.TypeOf(workspaceV2{}), v2.Fields, v2.Optional)
+	for i, a := range Contract().Resolve(&Spec{Ref: "workspace_pane"}).OneOf {
+		a = Contract().Resolve(a)
+		checkStruct(t, fmt.Sprintf("workspace_pane[%d]", i), reflect.TypeOf(WorkspacePane{}), a.Fields, a.Optional)
+	}
+}
+
+// Version 2 round-trips through the Go type, and the two versions are
+// encoded apart: a version-2 state carries none of version 1's members,
+// and its pane list is never null.
+func TestWorkspaceStateVersions(t *testing.T) {
+	zero := 0
+	two := WorkspaceState{V: 2, V2: &WorkspaceStateV2{
+		Workspaces: []WorkspaceItem{{ID: "ws_000001"}},
+		Cells: []WorkspaceCell{{Workspace: 0, Weight: 10000, Split: "row"},
+			{Workspace: 0, Parent: &zero, Weight: 5000}, {Workspace: 0, Parent: &zero, Weight: 5000}},
+	}}
+	b, err := json.Marshal(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"v":2,"workspaces":[{"id":"ws_000001"}],"panes":[],"cells":[{"workspace":0,"weight":10000,"split":"row"},` +
+		`{"workspace":0,"parent":0,"weight":5000},{"workspace":0,"parent":0,"weight":5000}]}`
+	if string(b) != want {
+		t.Fatalf("version 2:\n got %s\nwant %s", b, want)
+	}
+	var back WorkspaceState
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	two.V2.Panes = []WorkspacePane{}
+	if !reflect.DeepEqual(back, two) {
+		t.Fatalf("version 2 read back: %+v", back)
+	}
+	if _, err := json.Marshal(WorkspaceState{V: 2}); err == nil {
+		t.Fatal("version 2 without its document was encoded")
+	}
+	one := WorkspaceState{V: 1, Tabs: []WorkspaceTab{}, Layout: "single", Panes: []string{"", ""}}
+	if b, err := json.Marshal(one); err != nil || string(b) != `{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0}` {
+		t.Fatalf("version 1: %s %v", b, err)
 	}
 }
 
@@ -325,9 +384,9 @@ func TestSanitizeText(t *testing.T) {
 	for in, want := range map[string]string{
 		"Ada Lovelace": "Ada Lovelace",
 		"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645": "\u0645\u06cc\u062e\u0648\u0627\u0647\u0645", // ZWNJ dropped
-		"A\u001b[31mB\u202e":                               "A[31mB",
-		"\U0001f469\u200d\U0001f4bb":                       "\U0001f469\U0001f4bb",
-		"bad\xffutf8":                                      "badutf8",
+		"A\u001b[31mB\u202e":         "A[31mB",
+		"\U0001f469\u200d\U0001f4bb": "\U0001f469\U0001f4bb",
+		"bad\xffutf8":                "badutf8",
 	} {
 		got := SanitizeText(in, 128)
 		if got != want {

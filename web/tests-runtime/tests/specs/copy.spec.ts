@@ -173,11 +173,11 @@ test("the machine page shows the program-copy setting once the machine's engine 
   await go(page, `/machines/${RES.termA.machine}`);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Program copy' }), 'a setting that promises nothing').toHaveCount(0);
-  // m_alpha's engine replies "copy":true: no copy needed for the setting.
+  // alpha's engine replies "copy":true: no copy needed for the setting.
   await shell(page);
   await go(page, `/machines/${RES.termA.machine}`);
   await expect(page.getByRole('region', { name: 'Program copy' })).toContainText("Programs can copy to this device's clipboard: Ask first");
-  // m_beta's engine says nothing of copies (as v0.1.4): no setting there.
+  // beta's engine says nothing of copies (as v0.1.4): no setting there.
   await open(page, RES.termB);
   await expect((await resourceFrame(page, RES.termB)).locator('.lem-test-rows')).toContainText('$');
   await go(page, `/machines/${RES.termB.machine}`);

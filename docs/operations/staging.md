@@ -73,12 +73,15 @@ run:
    GitHub allows 60 requests an hour from one address, a 304 included. Every answer is kept with
    its ETag and asked again with `If-None-Match`; answers not asked for a week are dropped. A run
    makes 1 to 4 requests. A refusal (403, 429) fails the run; the next one asks again.
-3. Takes the newest commit pushed to main that has the full tier green, by the rule
-   `release-check.yml` applies to a release's commit (`deploy/bin/lem-green`): for each of main's
-   workflows, its newest *successful* run on the commit from a push, the schedule or a manual run
-   (a later failed re-run of the same commit does not cancel it), and in that run every job the
-   rule lists, each succeeded (each job's latest attempt, every page of them). A workflow with
-   no successful run, still in progress or failed, is not green. The pull-request `gate` check
+3. Takes the newest commit pushed to main that has the full tier green (`deploy/bin/lem-green`,
+   with `release-check.yml`'s table of workflows and jobs: `scripts/ci-full-green.sh --want`): for
+   each of main's workflows, its newest *successful* run on the commit from a push, the schedule
+   or a manual run (a later failed re-run of the same commit does not cancel it), and in that run
+   every job the table lists, each succeeded (each job's latest attempt, every page of them). A
+   workflow with no successful run, still in progress or failed, is not green. Stricter than
+   `release-check.yml` in one way: a suite main's run skipped because its pull request had run it
+   green on the same tree (`reuse.yml`) does not count here, as its jobs were skipped; such a
+   commit is not deployed, and a later one whose suites main ran is. The pull-request `gate` check
    never runs on main's commits: on main, these workflows are the tests, and they cover every suite
    the gate can run. The commit's image must have been published (`publish-main.yml` green). A
    red or pending commit is skipped, and an older green one taken. The commit must be later than

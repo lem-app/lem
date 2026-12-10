@@ -139,6 +139,13 @@ The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except acro
   gives up an earlier attempt names it in `replaces`. A control plane from before then answers
   that request 400 (an unknown member). The page cannot connect again (a relay fallback or a
   Reconnect) until it is reloaded; the reload serves the older dashboard.
+- **Workspace documents of version 2** (ADR-0015 §4.2, no migration: the same `workspaces.state`
+  column). A control plane from before version 2 cannot read such a row: that user's
+  `GET /v1/workspace` fails until the row goes. Rolling back past it, first delete those rows,
+  with `lem-control` stopped and the database copied, in any SQLite client on
+  `/var/lib/lem/control/control.db`:
+  `DELETE FROM workspaces WHERE state LIKE '{"v":2,%';`. Those users start again with an empty
+  workspace; their own tabs and shares are untouched.
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.

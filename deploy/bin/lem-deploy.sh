@@ -20,8 +20,9 @@
 # so that both take the same steps: production runs the code path staging
 # ran first.
 #
-#   - which commit: main's, with the full tier green on it (lem-green, the
-#     rule release-check.yml applies), read from GitHub's public API with no
+#   - which commit: main's, with the full tier green on it (lem-green:
+#     release-check's table, every suite run on main; a suite main reused
+#     from its pull request does not count), read from GitHub's public API with no
 #     token, each answer kept with its ETag so an unchanged one is asked
 #     with If-None-Match; on main, and later than the one running, decided
 #     from main's history fetched with git (content addressed), not the API;

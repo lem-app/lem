@@ -15,21 +15,28 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# The full tier green on a commit of main: the one rule that release-check.yml
-# (a release's tag), lem-staging-pull (what staging runs) and lem-promote
-# (what production runs) all apply. For each of main's workflows below, the
-# newest run on that commit from main's own triggers (a push, the schedule,
-# a manual run; never a pull request's) that completed with success, and in
-# that run every job named here, each with success. A run still in progress
-# is not green; nor is a workflow with no run on the commit.
+# The full tier green on a commit of main, as lem-staging-pull (what
+# staging runs) and lem-promote (what production runs) judge it, from
+# GitHub's public API without a token. The table below is release-check's
+# (scripts/ci-full-green.sh --want, less its suite column; the harness tests
+# fail if the two differ). For each of main's workflows below, the newest
+# run on that commit from main's own triggers (a push, the schedule, a manual
+# run; never a pull request's) that completed with success, and in that run
+# every job named here, each with success. A run still in progress is not
+# green; nor is a workflow with no run on the commit.
+#
+# Stricter than release-check in one way: a suite main's push run skipped
+# because its pull request had already run it green on the same tree
+# (reuse.yml, proven by scripts/ci-reuse.sh) is NOT green here: its jobs
+# were skipped, not run. Such a commit is never deployed by these scripts
+# (they fail closed); a later commit whose suites main ran is.
 #
 # The pull request gate (`gate`, gate.yml) runs on pull requests only, never
 # on main's own commits: on main, these workflows are the tests, and they
 # hold every suite the gate can run.
 #
-#   lem-green github REPO SHA
-#       release-check.yml's form: GitHub's API through `gh` (CI's token),
-#       the runs on SHA, then each chosen run's jobs.
+#   lem-green want
+#       The table: <workflow file>|<every job its run must hold>.
 #   lem-green judge SHA RUNS.tsv JOBS.tsv
 #       The rule alone, on data already fetched (deploy/bin/lem-deploy.sh,
 #       anonymously, and the harness tests). RUNS.tsv: one run a line,
@@ -106,37 +113,17 @@ lem_green_judge() {
 # The jobs of one run, from a JOBS.tsv file (key<TAB>name<TAB>conclusion).
 lem_green_jobs_file() { awk -F'\t' -v k="$1" '$1 == k {print $2 "\t" $3}' "$LEM_GREEN_JOBS"; }
 
-# The jobs of one run, from GitHub's API through gh (release-check.yml).
-lem_green_jobs_gh() {
-  gh api --paginate "repos/$LEM_GREEN_REPO/actions/runs/$1/jobs?per_page=100" --jq '.jobs[] | [.name, (.conclusion // "-")] | @tsv'
-}
-
 lem_green_main() {
   set -euo pipefail
   case "${1:-}" in
-    github)
-      [ $# = 3 ] || { echo "usage: lem-green github REPO SHA" >&2; return 2; }
-      LEM_GREEN_REPO="$2"
-      local runs
-      runs="$(mktemp)"
-      # shellcheck disable=SC2064 # expand now: the file of this call
-      trap "rm -f '$runs'" RETURN
-      gh api --paginate "repos/$2/actions/runs?head_sha=$3&per_page=100" \
-        --jq '.workflow_runs[] | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha] | @tsv' >"$runs" ||
-        { echo "lem-green: could not list the runs on $3" >&2; return 2; }
-      cut -f1-6 "$runs"
-      local rc=0
-      lem_green_judge "$3" "$runs" lem_green_jobs_gh || rc=$?
-      [ "$rc" != 0 ] || echo "lem-green: the full tier is green on $3"
-      return "$rc"
-      ;;
+    want) lem_green_want ;;
     judge)
       [ $# = 4 ] || { echo "usage: lem-green judge SHA RUNS.tsv JOBS.tsv" >&2; return 2; }
       LEM_GREEN_JOBS="$4"
       lem_green_judge "$2" "$3" lem_green_jobs_file
       ;;
     *)
-      echo "usage: lem-green github REPO SHA | judge SHA RUNS.tsv JOBS.tsv" >&2
+      echo "usage: lem-green want | judge SHA RUNS.tsv JOBS.tsv" >&2
       return 2
       ;;
   esac

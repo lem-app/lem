@@ -16,6 +16,7 @@ RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken
 RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
 RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
 RT_SPLIT=2 scripts/runtime-e2e.sh                        # two runners here, each against fakes of its own
+RT_CPUS=1 RT_ALL_ENGINES=1 RT_PROJECT=webkit scripts/runtime-e2e.sh -g flick --repeat-each=10   # the browsers on one CPU: a loaded CI runner
 ```
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never
@@ -28,7 +29,7 @@ lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what eac
 | Service | What |
 |---|---|
 | `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with ADR-0003's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
-| `fakehost` (.20) | machines `m_alpha` and `m_beta`: pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
+| `fakehost` (.20) | machines alpha (`m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`) and beta (`…MB`), IDs in the form the CP mints (ADR-0015 §4.2): pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
 | `playwright` (.30) | the specs (`tests/specs/`) |
 | `dns2` (.3), `fakecp2` (.11), `fakehost2` (.21), `playwright2` (.31) | the second pair (`RT_SPLIT=2`, profile `shard2`), the same images: its resolver sends every name to `fakecp2` |
 

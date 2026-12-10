@@ -23,7 +23,7 @@ export default async function globalSetup(): Promise<void> {
     try {
       const r = await fetch('https://app.lem.test/__rt/state');
       const s = (await r.json()) as { hosts: string[]; host_keys: string[]; mutations: string[] };
-      if (s.hosts.includes('m_alpha') && s.hosts.includes('m_beta') && s.host_keys.length >= 2) {
+      if (s.hosts.includes('m_01JDX5Q0Z8K3M4N5P6R7S8T9MA') && s.hosts.includes('m_01JDX5Q0Z8K3M4N5P6R7S8T9MB') && s.host_keys.length >= 2) {
         console.log(`runtime harness ready; mutations: ${s.mutations.join(', ') || 'none'}`);
         return;
       }

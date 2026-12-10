@@ -779,8 +779,10 @@ each on WebKit (macOS and iOS), Chrome with third-party cookies blocked, Firefox
 
 ### 9.1 Assets (closes defect 7)
 
-**The runtime bundle** (TS, pnpm) carries `@xterm/xterm` and `@xterm/addon-fit`, pinned and recorded
-in `THIRD_PARTY_NOTICES.md`.
+**The runtime** carries xterm.js 6.0.0 and its fit, WebGL, search, web-links and unicode-graphemes
+addons, vendored verbatim under `internal/control/web/vendor/`, pinned by hash in
+`third_party/vendored.sha256` and recorded in `THIRD_PARTY_NOTICES.md` (amended 2026-12-10: the
+text said a TS/pnpm bundle of xterm 5.5.0 and addon-fit).
 
 **Not carried from upstream:** eruda, web fonts, the device-served pages (`shellweb`, `fileshare`,
 `proxyweb`, `capbar`).
@@ -793,7 +795,7 @@ in `THIRD_PARTY_NOTICES.md`.
 - every paste is the browser's `paste` event, its text without ESC and 8-bit CSI, so no clipboard-read
   is needed. Off a Mac, Ctrl+V pastes (xterm would send `^V`) and Ctrl+C with a selection copies it,
   otherwise `^C`;
-- Shift+Enter sends ESC CR, as Alt+Enter does (xterm 5.5.0 sends a bare CR, the same as Enter);
+- Shift+Enter sends ESC CR, as Alt+Enter does (xterm 6.0.0, as 5.5.0, sends a bare CR, the same as Enter);
 - multi-line paste confirmation is LATER.
 
 **CI** fails when any built asset references an external origin.

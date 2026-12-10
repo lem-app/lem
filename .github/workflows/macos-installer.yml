@@ -54,8 +54,25 @@ permissions:
   contents: read
 
 jobs:
+  # On a push to main, first: did this suite pass on these very files, on
+  # the pull request this commit merges (reuse.yml, scripts/ci-reuse.sh)?
+  # Its jobs run unless that is proven (a failed or skipped check runs
+  # them); a pull request's call, the schedule and workflow_dispatch skip
+  # the check and run them.
+  reuse:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/reuse.yml
+    with:
+      suite: macos_installer
+
   release:
     name: test releases with the darwin tarball (ubuntu)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -81,6 +98,9 @@ jobs:
   macos:
     name: install, both LaunchAgents, uninstall (macos-15 arm64)
     needs: release
+    # Explicit: a skipped `reuse` (a pull request's call) would otherwise
+    # skip this job too, though `release` ran and passed.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -213,6 +233,9 @@ jobs:
   shipped:
     name: curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
     needs: release
+    # Explicit: a skipped `reuse` (a pull request's call) would otherwise
+    # skip this job too, though `release` ran and passed.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:

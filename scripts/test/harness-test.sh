@@ -43,9 +43,10 @@
 #      without docs/fork/UPSTREAM.md, in a scratch repository (real git).
 #  12. scripts/check-license-headers.sh fails on an AGPL header on an
 #      imported file, as on a Lem file without one.
-#  ... 16. the staging and promotion scripts (scripts/test/staging-test.sh):
-#      the green rule, what staging deploys and refuses, revert, lock,
-#      and what lem-promote refuses.
+#  ... and, last, the staging and promotion scripts
+#      (scripts/test/staging-test.sh): lem-green's table is release-check's,
+#      what staging deploys and refuses, revert, lock, and what
+#      lem-promote refuses.
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -872,8 +873,326 @@ check "e2e shards: fewer tests read than Playwright's Total fails" unread "$SL/s
 grep -v '^Total' "$SL/good" >"$SL/nototal"
 check "e2e shards: a list with no Total line fails" unread "$SL/nototal"
 
-# ---- 16. staging and promotion: lem-staging-pull, lem-promote, lem-deploy.sh, lem-green
+# ---- 16. main reuses a pull request's suite only on proof (scripts/ci-reuse.sh, review pr-289) ----
+# A fake gh answers each API path (its last argument) from a file; a missing
+# one is an API error. --paginate's pages are JSON documents one after
+# another in the file. The base scenario: pull request #7 (fix/x, head H)
+# merged into main as commit S (tree T, first parent P); gate.yml run 101 on
+# H is bound by GitHub's record (referenced_workflows at refs/pull/7/merge,
+# sha M; M has tree T and parents P, H; P is on main), ran every full-tier
+# suite (the job names of a real full run, 48436732541) and recorded T.
+CR=/tmp/cr
+CRF="$CR/fix"
+mkdir -p "$CR/bin"
+cat >"$CR/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = api ] || exit 1
+f="$CRF/$(printf '%s' "${!#}" | tr '/?&=' '____')"
+[ -f "$f" ] && exec cat "$f"
+echo "gh: Not Found (HTTP 404): ${!#}" >&2
+exit 1
+EOF
+chmod +x "$CR/bin/gh"
+export CRF
+CR_REPO=lem-app/lem
+CR_SHA=1111111111111111111111111111111111111111
+CR_TREE=2222222222222222222222222222222222222222
+CR_HEAD=3333333333333333333333333333333333333333
+CR_OTHER=4444444444444444444444444444444444444444
+CR_P=5555555555555555555555555555555555555555
+CR_M=6666666666666666666666666666666666666666
+CR_X=7777777777777777777777777777777777777777
+CR_M2=8888888888888888888888888888888888888888
+fxp() { printf '%s' "$1" | tr '/?&=' '____'; }
+fx() { printf '%s\n' "$2" >"$CRF/$(fxp "$1")"; }
+cr_pulls() { # [head repo] [merge commit]
+  fx "repos/$CR_REPO/commits/$CR_SHA/pulls" "[{\"number\":7,\"merged_at\":\"2026-12-09T00:00:00Z\",\"merge_commit_sha\":\"${2:-$CR_SHA}\",\"base\":{\"ref\":\"main\"},\"head\":{\"sha\":\"$CR_HEAD\",\"ref\":\"fix/x\",\"repo\":{\"full_name\":\"${1:-$CR_REPO}\"}}}]"
+}
+cr_siblings() { fx "repos/$CR_REPO/pulls?head=lem-app:fix/x&state=all&per_page=100" "[$(for n in "$@"; do printf '{"number":%s},' "$n"; done | sed 's/,$//')]"; }
+cr_files() { fx "repos/$CR_REPO/compare/$CR_P...$CR_SHA" "{\"files\":[$(for f in "$@"; do printf '{"filename":"%s"},' "$f"; done | sed 's/,$//')]}"; }
+cr_run() { # id conclusion [head sha] [path] [head branch] [head repo]
+  printf '{"id":%s,"path":"%s","event":"pull_request","head_sha":"%s","head_branch":"%s","head_repository":{"full_name":"%s"},"status":"completed","conclusion":"%s","created_at":"2026-12-09T00:0%s:00Z"}' \
+    "$1" "${4:-.github/workflows/gate.yml}" "${3:-$CR_HEAD}" "${5:-fix/x}" "${6:-$CR_REPO}" "$2" "$(($1 % 10))"
+}
+cr_runs() { fx "repos/$CR_REPO/actions/workflows/gate.yml/runs?head_sha=$CR_HEAD&event=pull_request&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "$*")]}"; }
+cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its referenced_workflows
+  local id="$1" c="$2" w=() e
+  shift 2
+  for e in "$@"; do w+=("{\"path\":\"lem-app/lem/.github/workflows/go.yml@${e#* }\",\"ref\":\"${e%% *}\",\"sha\":\"${e#* }\"}"); done
+  fx "repos/$CR_REPO/actions/runs/$id" "{\"id\":$id,\"conclusion\":\"$c\",\"referenced_workflows\":[$(IFS=,; echo "${w[*]}")]}"
+}
+cr_merge() { fx "repos/$CR_REPO/git/commits/$1" "{\"sha\":\"$1\",\"tree\":{\"sha\":\"$2\"},\"parents\":[{\"sha\":\"$3\"},{\"sha\":\"$4\"}]}"; }
+cr_onmain() { fx "repos/$CR_REPO/compare/$1...main" "{\"status\":\"$2\"}"; }
+cr_tree() { fx "repos/$CR_REPO/actions/runs/$1/artifacts?per_page=100" "{\"artifacts\":[$(for t in "${@:2}"; do printf '{"name":"gate-tested-tree-%s"},' "$t"; done | sed 's/,$//')]}"; }
+CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4);runtime-full / runtime-e2e (webkit 1/2);runtime-full / runtime-e2e (webkit 2/2);runtime-full / runtime-e2e (firefox 1/2);runtime-full / runtime-e2e (firefox 2/2);go-full / go;go-full / go (tmux 3.8);go-full / go (tmux 3.2a);bundle / bundle (part 1);bundle / bundle (part 2);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
+CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4)'
+cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
+  local green="$2" j c
+  fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=latest&per_page=100" "$(
+    IFS=';' read -ra all <<<"${3:-$CR_FULL}"
+    for j in "${all[@]}"; do
+      c=skipped
+      [[ ";$green;" == *";$j;"* ]] && c=success
+      jq -n --arg n "$j" --arg c "$c" '{name: $n, conclusion: $c}'
+    done | jq -s '{jobs: .}')"
+}
+cr_run_bound() { # id conclusion: a run on the base scenario's merge M, every suite green
+  cr_refs "$1" "$2" "refs/pull/7/merge $CR_M" "refs/pull/7/merge $CR_M"
+  cr_tree "$1" "$CR_TREE"
+  cr_jobs "$1" "$CR_FULL"
+}
+cr_base() {
+  rm -rf "$CRF" && mkdir -p "$CRF"
+  fx "repos/$CR_REPO/git/commits/$CR_SHA" "{\"sha\":\"$CR_SHA\",\"tree\":{\"sha\":\"$CR_TREE\"},\"parents\":[{\"sha\":\"$CR_P\"},{\"sha\":\"$CR_HEAD\"}]}"
+  cr_pulls
+  cr_siblings 7
+  cr_files internal/cp/x.go web/dashboard/src/a.tsx
+  cr_runs "$(cr_run 101 success)"
+  cr_merge "$CR_M" "$CR_TREE" "$CR_P" "$CR_HEAD"
+  cr_onmain "$CR_P" ahead
+  cr_run_bound 101 success
+}
+CR_SCRIPT=scripts/ci-reuse.sh
+reuse() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash "$CR_SCRIPT" "$1" "${2:-$CR_SHA}" 2>/dev/null; }
+proven() { reuse "$@" | grep -qx 'proven=true'; }
+unproven() { local o; o="$(reuse "$@")" && grep -qx 'proven=false' <<<"$o" && ! grep -q '^run=' <<<"$o"; }
+# without CHECK: the script with that check's line taken out proves the
+# scenario set up now (each forged case passes once its check is gone).
+without() {
+  local n="$1"
+  grep -q "# check:$n\$" scripts/ci-reuse.sh || return 1
+  sed -E "s/^([[:space:]]*).*# check:$n\$/\1: # check:$n (taken out)/" scripts/ci-reuse.sh >"$CR/mutant.sh"
+  CR_SCRIPT="$CR/mutant.sh" proven go
+}
+secure() { # name, check, then the scenario's setup command: refused with the check, proven without it
+  local name="$1" chk="$2"
+  shift 2
+  cr_base
+  "$@"
+  check "SECURE: ci-reuse: $name: runs" unproven go
+  check "ci-reuse: ... and with check:$chk taken out it would be reused" without "$chk"
+}
+CR_SUITES="runtime go bundle installer macos macos_installer"
+
+cr_base
+for s in $CR_SUITES; do
+  check "ci-reuse: the run tested main's merge of this head, tree equal: $s reused" proven "$s"
+done
+names() { [ "$(reuse go | grep -E '^(pr|run|tree)=' | tr '\n' ' ')" = "pr=7 run=101 tree=$CR_TREE " ]; }
+check "ci-reuse: the proof names the run, the pull request and the tree" names
+# Main moved between the run and the merge (as for #280: its run tested a
+# merge onto 2e1ed31, it was merged onto bc4d3b1): another tree.
+cr_merge "$CR_M" "$CR_OTHER" "$CR_P" "$CR_HEAD"
+cr_tree 101 "$CR_OTHER"
+for s in $CR_SUITES; do check "ci-reuse: main moved (the run tested another tree): $s runs" unproven "$s"; done
+
+# Forged evidence (review pr-289 S1.1): a gate.yml of another base, or a
+# record that is not GitHub's binding of this run to main's merge.
+fork_pr() { cr_pulls octo/lem; }
+secure "a fork's pull request" same-repo fork_pr
+other_base_pr() { cr_siblings 7 8; } # 8: closed, from fix/x into another base; its run plants refs/pull/7/merge
+secure "another pull request (closed, another base) from the same head branch" one-pr-from-head other_base_pr
+second_pr() { cr_siblings 9 7; }
+secure "two open pull requests from one head branch" one-pr-from-head second_pr
+retargeted() { # the run tested #7's merge when #7 was into another base: M2's first parent X is not on main
+  cr_refs 101 success "refs/pull/7/merge $CR_M2"
+  cr_merge "$CR_M2" "$CR_TREE" "$CR_X" "$CR_HEAD"
+  cr_onmain "$CR_X" diverged
+}
+secure "a run on a merge onto another base (a retargeted pull request)" base-on-main retargeted
+other_ref() { cr_refs 101 success "refs/pull/8/merge $CR_M"; }
+secure "the artifact names the tree, but the run's workflows are another pull request's" this-pr other_ref
+two_shas() { cr_refs 101 success "refs/pull/7/merge $CR_M" "refs/pull/7/merge $CR_M2"; cr_merge "$CR_M2" "$CR_TREE" "$CR_P" "$CR_HEAD"; }
+secure "the run's workflows from two commits" one-merge-commit two_shas
+lying_artifact() { cr_merge "$CR_M" "$CR_OTHER" "$CR_P" "$CR_HEAD"; } # the artifact still says T
+secure "the artifact names the tree, the merge the run checked out has another" merge-tree lying_artifact
+other_head() { cr_merge "$CR_M" "$CR_TREE" "$CR_P" "$CR_OTHER"; }
+secure "the run's merge is not of this head" merge-head other_head
+two_trees() { cr_tree 101 "$CR_TREE" "$CR_OTHER"; }
+secure "two tested-tree artifacts in one run" artifact two_trees
+ci_change() { cr_files internal/cp/x.go .github/workflows/go.yml; }
+secure "a merge that changes .github/" not-ci ci_change
+script_change() { cr_files scripts/go-test.sh; }
+secure "a merge that changes scripts/" not-ci script_change
+cr_base
+cr_refs 101 success
+check "SECURE: ci-reuse: a run with no referenced workflows (no record of what it ran): runs" unproven go
+cr_base
+rm "$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/artifacts?per_page=100")"
+check "SECURE: ci-reuse: a run that recorded no tested tree: runs" unproven go
+cr_base
+cr_runs "$(cr_run 101 success "$CR_HEAD" .github/workflows/gate.yml fix/x octo/lem)"
+check "SECURE: ci-reuse: a run whose head repository is a fork: runs" unproven go
+cr_runs "$(cr_run 101 success "$CR_HEAD" .github/workflows/gate.yml other/branch)"
+check "SECURE: ci-reuse: a run from another head branch: runs" unproven go
+cr_runs "$(cr_run 101 success "$CR_OTHER")"
+check "ci-reuse: a run on an earlier head of the pull request proves nothing" unproven go
+cr_runs "$(cr_run 101 success "$CR_HEAD" .github/workflows/other.yml)"
+check "ci-reuse: a run of another workflow proves nothing" unproven go
+
+# The newest bound run decides (S2.1).
+cr_base
+cr_refs 101 cancelled "refs/pull/7/merge $CR_M"
+check "ci-reuse: the gate run was cancelled: runs" unproven go
+cr_refs 101 failure "refs/pull/7/merge $CR_M"
+check "ci-reuse: the gate run failed: runs" unproven go
+cr_base
+cr_runs "$(cr_run 102 failure)" "$(cr_run 101 success)"
+cr_run_bound 102 failure
+check "ci-reuse: a later run on the same tree failed, an earlier one passed: runs" unproven go
+cr_base
+cr_runs "$(cr_run 102 success)" "$(cr_run 101 success)"
+cr_refs 102 success "refs/pull/7/merge $CR_M"
+cr_jobs 102 '' 'plan;gate (nothing to test, a label or an edit)'
+check "ci-reuse: a later label run that ran nothing (no gate job) is passed over" proven go
+cr_base
+cr_runs "$(cr_run 102 success)" "$(cr_run 101 success)"
+cr_refs 102 success "refs/pull/7/merge $CR_M2"
+cr_merge "$CR_M2" "$CR_OTHER" "$CR_OTHER" "$CR_HEAD"
+cr_run_bound 101 success
+cr_refs 101 success "refs/pull/7/merge $CR_M"
+check "ci-reuse: a later run on another tree (main moved, then back) is passed over" proven go
+
+# The suite's own jobs.
+cr_base
+cr_jobs 101 "$CR_GATEONLY"
+for s in $CR_SUITES; do check "ci-reuse: the pull request ran the gate only: $s runs" unproven "$s"; done
+cr_jobs 101 "${CR_FULL/;macos \/ darwin unit tests (macos-15 arm64)/}"
+check "ci-reuse: a suite the plan left out runs (macos)" unproven macos
+check "ci-reuse: ... and the suites it asked for are reused" proven bundle
+cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go (tmux 3.8)/}"
+check "ci-reuse: a job of the suite absent from the run (not skipped): runs" unproven go
+cr_jobs 101 "${CR_FULL/;gate;/;}"
+check "ci-reuse: the run's gate job not green: runs" unproven go
+cr_base
+# Past 100 jobs: --paginate's second page holds the suite.
+f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+jq -c '{jobs: .jobs[0:10]}' "$f" >"$f.1" && jq -c '{jobs: .jobs[10:]}' "$f" >"$f.2" && cat "$f.1" "$f.2" >"$f" && rm "$f.1" "$f.2"
+check "ci-reuse: the jobs on two pages (--paginate): reused" proven go
+
+# No pull request, API errors, usage.
+cr_base
+cr_pulls "$CR_REPO" "$CR_OTHER"
+check "ci-reuse: a commit that merged no pull request (a direct push): runs" unproven go
+fx "repos/$CR_REPO/commits/$CR_SHA/pulls" '[]'
+check "ci-reuse: no pull request at all: runs" unproven go
+cr_base
+rm "$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+check "ci-reuse: an API error (no job list): runs" unproven go
+apierr_kept() { reuse go | grep -q '^reason=no job list for run 101: gh: Not Found (HTTP 404)'; }
+check "ci-reuse: ... and the reason keeps the API's error" apierr_kept
+cr_base
+rm "$CRF/$(fxp "repos/$CR_REPO/git/commits/$CR_SHA")"
+check "ci-reuse: an API error (no commit): runs" unproven go
+cr_base
+cr_files
+check "ci-reuse: a merge whose diff lists no files: runs" unproven go
+usage() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-reuse.sh "$@" >/dev/null 2>&1; [ $? = 2 ]; }
+check "ci-reuse: an unknown suite is a usage error" usage e2e "$CR_SHA"
+check "ci-reuse: a short sha is a usage error" usage go 1111111
+check "ci-paths: ci-reuse.sh itself runs everything" is_all scripts/ci-reuse.sh
+check "ci-paths: ci-full-green.sh itself runs everything" is_all scripts/ci-full-green.sh
+
+# ---- full-green (scripts/ci-full-green.sh): main's runs, or the proof checked again ----
+# Each of main's workflows has a push run on S, every job green; a stub
+# stands for ci-reuse.sh (tested above): proven=true unless FG_PROOF=false.
+FGS="$CR/reuse-stub.sh"
+printf '#!/usr/bin/env bash\necho "proven=${FG_PROOF:-true}"\necho "reason=stub"\n' >"$FGS"
+fg_base() {
+  rm -rf "$CRF" && mkdir -p "$CRF"
+  fx "repos/$CR_REPO/compare/main...$CR_SHA" '{"status":"identical"}'
+  local i=0 runs=() wf suite jobs
+  while IFS='|' read -r wf suite jobs; do
+    i=$((i + 1))
+    runs+=("{\"path\":\".github/workflows/$wf\",\"id\":$((500 + i)),\"event\":\"push\",\"status\":\"completed\",\"conclusion\":\"success\",\"created_at\":\"2026-12-09T01:00:00Z\"}")
+    fg_jobs "$((500 + i))" "$jobs" success
+  done < <(bash scripts/ci-full-green.sh --want)
+  fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${runs[*]}")]}"
+}
+fg_jobs() { # run id, job names joined by ';', conclusion, [filter]
+  local j
+  fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=${4:-latest}&per_page=100" "$(
+    IFS=';' read -ra all <<<"$2"
+    for j in "${all[@]}"; do jq -n --arg n "$j" --arg c "$3" '{name: $n, conclusion: $c}'; done | jq -s '{jobs: .}')"
+  [ -n "${4:-}" ] || fg_jobs "$1" "$2" "$3" all
+}
+fg_wf() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print $3}'; }
+fg_id() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print 500 + NR}'; }
+green_full() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" REUSE="$FGS" bash scripts/ci-full-green.sh "$CR_SHA" >/dev/null 2>&1; }
+fg_base
+check "full-green: every workflow's run on main green: passes" green_full
+fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml)" skipped
+check "full-green: go skipped on main, proven on its pull request: passes" green_full
+unproven_full() { FG_PROOF=false green_full; }
+check "SECURE: full-green: go skipped on main, not proven: refused" not unproven_full
+fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml)" skipped latest
+fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml);go" failure all
+check "SECURE: full-green: go skipped in a re-run, failed in an earlier attempt: refused, though proven" not green_full
+fg_base
+fg_jobs "$(fg_id e2e.yml)" "$(fg_wf e2e.yml)" skipped
+check "SECURE: full-green: e2e (never reused) skipped: refused, whatever the proof" not green_full
+fg_base
+fg_jobs "$(fg_id bundle.yml)" "bundle (part 1)" success
+check "SECURE: full-green: a job missing from main's run (not skipped): refused, though proven" not green_full
+fg_base
+fx "repos/$CR_REPO/compare/main...$CR_SHA" '{"status":"ahead"}'
+check "SECURE: full-green: a commit not on main: refused" not green_full
+fg_base
+fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs":[]}'
+check "SECURE: full-green: no runs on main: refused" not green_full
+
+# ---- the reused suites behave alike on a pull request and on main (review pr-289 S2.3) ----
+# In the six reused workflows and gate.yml's runtime job, nothing may
+# depend on the event outside this allowlist: the reuse job's own `if`
+# (once, in the reuse job), runtime-e2e's Chromium exclusion on a pull
+# request (gate.yml's `runtime (chromium n/4)` runs every Chromium spec
+# there), and RT_ALL_ENGINES, a constant "1" on every event.
+event_free() { # the workflows directory
+  local d="$1" f bad=0 body
+  for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
+    [ -f "$d/$f" ] || return 1
+    if [ "$f" = gate.yml ]; then
+      body="$(awk '/^  runtime:$/ {p = 1; print; next} p && /^  [a-z]/ {p = 0} p' "$d/$f")"
+      [ -n "$body" ] || return 1
+    else
+      body="$(cat "$d/$f")"
+      [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
+      grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
+    fi
+    grep -vE '^[[:space:]]*#' <<<"$body" |
+      grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
+      grep -vxF "    if: github.event_name == 'push'" |
+      grep -vxF "        exclude: \${{ fromJSON(github.event_name == 'pull_request' && '[{\"engine\":\"chromium\"}]' || '[]') }}" |
+      grep -vxF '          RT_ALL_ENGINES: "1"' | grep -q . && bad=1
+  done
+  [ "$bad" = 0 ]
+}
+WFT=/tmp/wf
+check "reused suites: no event-dependent step in the workflows as they are" event_free .github/workflows
+plant() { # file, after this line (fixed string), insert this line
+  rm -rf "$WFT" && cp -r .github/workflows "$WFT"
+  awk -v a="$2" -v l="$3" '{print} $0 == a && !d {print l; d = 1}' "$WFT/$1" >"$WFT/x" && mv "$WFT/x" "$WFT/$1"
+}
+plant bundle.yml '    steps:' "      - if: github.event_name == 'push'"
+check "SECURE: reused suites: a main-only step in bundle.yml fails the guard" not event_free "$WFT"
+plant installer.yml '    steps:' "    if: github.event_name == 'push'"
+check "SECURE: reused suites: a second event \`if\` in installer.yml fails the guard" not event_free "$WFT"
+plant go.yml '    steps:' '    env: { E2E_FULL: "${{ github.ref == '"'"'refs/heads/main'"'"' }}" }'
+check "SECURE: reused suites: a value from github.ref in go.yml fails the guard" not event_free "$WFT"
+plant gate.yml '          RT_SPLIT: "2"' '          RT_ALL_ENGINES: ${{ github.event_name }}'
+check "SECURE: reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
+plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
+check "SECURE: reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
+
+# ---- 17. staging and promotion: lem-staging-pull, lem-promote, lem-deploy.sh, lem-green
+# (Kept last: a section added before it renumbers this line only.)
 # Their own fakes, PATH and fixture repository (scripts/test/staging-test.sh).
+# lem-green's table is ci-full-green.sh's (release-check), less its suite column.
+green_tables_match() {
+  # (Only the second field goes: a job's name may hold a '|'.)
+  diff <(bash deploy/bin/lem-green want) <(bash scripts/ci-full-green.sh --want | sed 's/^\([^|]*\)|[^|]*|/\1|/')
+}
+check "lem-green: its workflows and jobs are release-check's (scripts/ci-full-green.sh --want)" green_tables_match
 if bash scripts/test/staging-test.sh; then ok "staging and promotion scripts"; else bad "staging and promotion scripts"; fi
 
 echo "harness-test: $fails failed"

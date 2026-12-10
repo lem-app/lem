@@ -22,9 +22,9 @@ import { expect, type Frame, type Page } from '@playwright/test';
 import { D, HOST_API, open, originOf, type Res } from '../lib/rt.ts';
 import { sleep } from './lib.ts';
 
-/** Adds `count` terminals to m_alpha on the fake CP. */
+/** Adds `count` terminals to alpha on the fake CP. */
 export async function addTerminals(count: number): Promise<Res[]> {
-  const r = await fetch(`${D}/__rt/terminals`, { method: 'POST', body: JSON.stringify({ machine: 'm_alpha', count }) });
+  const r = await fetch(`${D}/__rt/terminals`, { method: 'POST', body: JSON.stringify({ machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', count }) });
   if (r.status !== 200) throw new Error(`terminals: ${r.status}`);
   return ((await r.json()) as { machine: string; id: string; label: string }[]).map((t) => ({ machine: t.machine, id: t.id, label: t.label }) as unknown as Res);
 }

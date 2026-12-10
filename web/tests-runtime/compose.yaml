@@ -85,7 +85,7 @@ services:
       CP_CONTROL_URL: ws://172.30.232.10:8090/v1/engine/control
       CP_ORIGIN: https://app.lem.test
       TURN_PUBLIC_IP: 172.30.232.20
-      MACHINES: m_alpha,m_beta
+      MACHINES: m_01JDX5Q0Z8K3M4N5P6R7S8T9MA,m_01JDX5Q0Z8K3M4N5P6R7S8T9MB
     networks:
       rt: { ipv4_address: 172.30.232.20 }
 
@@ -96,6 +96,7 @@ services:
     profiles: ["run"]
     init: true
     shm_size: 1gb
+    cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
       RT_MUTATE: ${RT_MUTATE:-}
@@ -150,7 +151,7 @@ services:
       CP_CONTROL_URL: ws://172.30.232.11:8090/v1/engine/control
       CP_ORIGIN: https://app.lem.test
       TURN_PUBLIC_IP: 172.30.232.21
-      MACHINES: m_alpha,m_beta
+      MACHINES: m_01JDX5Q0Z8K3M4N5P6R7S8T9MA,m_01JDX5Q0Z8K3M4N5P6R7S8T9MB
     networks:
       rt: { ipv4_address: 172.30.232.21 }
 
@@ -162,6 +163,7 @@ services:
     profiles: ["shard2"]
     init: true
     shm_size: 1gb
+    cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
       RT_MUTATE: ${RT_MUTATE:-}

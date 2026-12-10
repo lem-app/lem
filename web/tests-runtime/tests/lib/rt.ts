@@ -29,11 +29,11 @@ export const SECURE = '[secure]';
 export const U1 = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
 export const U2 = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2';
 export const RES = {
-  termA: { machine: 'm_alpha', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', label: 'shell' },
-  termB: { machine: 'm_beta', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TB', label: 'shell' },
-  a1: { machine: 'm_alpha', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', label: 'app one' },
-  a2: { machine: 'm_alpha', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A2', label: 'app two' },
-  a3: { machine: 'm_beta', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', label: 'app three' },
+  termA: { machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', label: 'shell' },
+  termB: { machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB', id: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TB', label: 'shell' },
+  a1: { machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', label: 'app one' },
+  a2: { machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A2', label: 'app two' },
+  a3: { machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB', id: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', label: 'app three' },
 } as const;
 export type Res = (typeof RES)[keyof typeof RES];
 

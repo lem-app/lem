@@ -27,8 +27,10 @@
  *     (mergeDocs), not written over it.
  *   - A change here is written about DEBOUNCE_MS later, over the revision
  *     last read or written; the page going away (hidden, pagehide) sends it
- *     at once. Every write goes with keepalive (a document is at most 16 KiB),
- *     so one under way outlives the page. A write is only ever sent over a
+ *     at once. Every write goes with keepalive (a document is at most 32 KiB,
+ *     about 24 KB in practice, ADR-0015 M-10; one write in flight at most,
+ *     so within the 64 KiB keepalive allowance), so one under way outlives
+ *     the page. A write is only ever sent over a
  *     revision the control plane answered, never a guessed one, which could
  *     write over another device's change unmerged. So when the page goes
  *     while a read or write is under way, what changed since waits for its
@@ -47,6 +49,9 @@
  *     user than this page's (the browser's session became someone else's,
  *     signed in in another tab) is never adopted, nothing is written after,
  *     and the page is told (onForeign): this sign-in has ended here.
+ *   - A document of a later version than this build's (version 2, ADR-0015
+ *     §4.5) is never adopted, merged into or written over: the page says
+ *     "not saved" and writes nothing until a read finds version 1 again.
  *   - Signed out (401): it stops. A write the control plane refuses as it
  *     stands (400, 413, 403) is not sent again until the workspace changes.
  *
@@ -57,6 +62,7 @@
 
 import type { Api } from '@/api/client';
 import { ProblemError } from '@/api/client';
+import type { WorkspaceState, WorkspaceStateV2 } from '@/api/types';
 import { REFOCUS_MS } from '@/lib/inventory';
 import {
   EMPTY_DOC,
@@ -119,6 +125,9 @@ export class WorkspaceSync {
   private refused: WorkspaceDoc | null = null;
   private failures = 0;
   private conflicts = 0;
+  /** What is stored is of a later version than this build's: nothing is
+   * adopted or written until a read finds version 1. */
+  private newer = false;
   private stopped = false;
   private readonly listeners = new Set<() => void>();
   private readonly offs: (() => void)[] = [];
@@ -206,7 +215,7 @@ export class WorkspaceSync {
   }
 
   private changed = (): void => {
-    if (this.stopped || this.base === null) return;
+    if (this.stopped || this.base === null || this.newer) return;
     if (this.pending()) {
       if (this.refused !== null && sameDoc(this.ws.toDoc(), this.refused)) return;
       this.refused = null;
@@ -243,7 +252,7 @@ export class WorkspaceSync {
    * under way it is sent the moment that answers, over the revision it
    * answers: never over a guessed one. */
   private flush = (): void => {
-    if (this.stopped || this.base === null || !this.pending()) return;
+    if (this.stopped || this.base === null || this.newer || !this.pending()) return;
     if (this.refused !== null && sameDoc(this.ws.toDoc(), this.refused)) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
@@ -270,7 +279,19 @@ export class WorkspaceSync {
   private refresh(minMs: number): void {
     if (this.stopped || this.busy) return;
     if (this.base !== null && Date.now() - this.lastRead < minMs) return;
-    if (this.base === null || !this.pending()) void this.load();
+    if (this.base === null || this.newer || !this.pending()) void this.load();
+  }
+
+  /** A stored document of a later version: say so, adopt and write nothing.
+   * The check every answer passes before it is used (ADR-0015 §4.5). */
+  private later(state: WorkspaceState): state is WorkspaceStateV2 {
+    if (state.v === 1) {
+      this.newer = false;
+      return false;
+    }
+    this.newer = true;
+    this.set('unsaved');
+    return true;
   }
 
   /** Signed out: nothing more is read or written. */
@@ -291,10 +312,12 @@ export class WorkspaceSync {
     try {
       const r = await this.api.workspace();
       if (this.stopped || this.foreign(r.user_id)) return;
+      const state = r.state;
+      if (this.later(state)) return;
       ok = true;
       this.failures = 0;
       if (this.retryTimer !== null && this.base === null) clearTimeout(this.retryTimer);
-      const remote = sanitize(r.state);
+      const remote = sanitize(state);
       const base = this.base;
       if (base === null || r.revision !== base.revision) {
         const local = this.ws.toDoc();
@@ -345,6 +368,10 @@ export class WorkspaceSync {
    * answered (a read, a stored write or a conflict); with keepalive. */
   private async write(): Promise<void> {
     if (this.stopped || this.base === null) return;
+    if (this.newer) {
+      this.set('unsaved');
+      return;
+    }
     if (this.busy) {
       this.schedule(this.debounceMs);
       return;
@@ -370,7 +397,9 @@ export class WorkspaceSync {
       } else {
         // Another device wrote since: its document, with this page's
         // change made again on it, unless that keeps conflicting.
-        const remote = sanitize(r.state);
+        const state = r.state;
+        if (this.later(state)) return;
+        const remote = sanitize(state);
         this.base = { revision: r.revision, doc: remote };
         this.conflicts++;
         this.take(base.doc, this.ws.toDoc(), remote, this.conflicts > MAX_CONFLICTS);

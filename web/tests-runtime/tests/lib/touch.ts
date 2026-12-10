@@ -31,6 +31,8 @@ export interface Pt {
   y: number;
 }
 
+type TouchType = 'start' | 'move' | 'end';
+
 /** Touches in frame coordinates, as real (CDP) or synthetic touch events. */
 export class Finger {
   private constructor(
@@ -48,25 +50,41 @@ export class Finger {
   }
 
   /** One touch event with these points (frame coordinates). */
-  async fire(type: 'start' | 'move' | 'end', pts: Pt[]): Promise<void> {
+  async fire(type: TouchType, pts: Pt[]): Promise<void> {
     if (this.cdp !== null) {
-      const touchPoints = type === 'end' ? [] : pts.map((p, i) => ({ x: this.origin.x + p.x, y: this.origin.y + p.y, id: i + 1 }));
-      const cdpType = ({ start: 'touchStart', move: 'touchMove', end: 'touchEnd' } as const)[type];
-      await this.cdp.send('Input.dispatchTouchEvent', { type: cdpType, touchPoints });
+      await this.cdpTouch(type, pts);
       return;
     }
-    await this.f.evaluate(
-      ({ type, pts }) => {
-        const w = window as unknown as { __touchTarget?: Element; __last?: { x: number; y: number }[] };
+    await this.synthetic([{ type, pts }]);
+  }
+
+  /** One real touch event (Chromium); timestamp: CDP's, seconds since the epoch. */
+  private async cdpTouch(type: TouchType, pts: Pt[], timestamp?: number): Promise<void> {
+    if (this.cdp === null) throw new Error('no CDP session');
+    const touchPoints = type === 'end' ? [] : pts.map((p, i) => ({ x: this.origin.x + p.x, y: this.origin.y + p.y, id: i + 1 }));
+    const cdpType = ({ start: 'touchStart', move: 'touchMove', end: 'touchEnd' } as const)[type];
+    await this.cdp.send('Input.dispatchTouchEvent', { type: cdpType, touchPoints, ...(timestamp === undefined ? {} : { timestamp }) });
+  }
+
+  /**
+   * Synthetic touch events in the frame, in order, in one go. An event with
+   * `ago` carries the timeStamp performance.now() - ago, as a touch screen's
+   * events carry the time of the input; without, the time it was made.
+   */
+  private async synthetic(events: { type: TouchType; pts: Pt[]; ago?: number }[]): Promise<void> {
+    await this.f.evaluate((events) => {
+      const w = window as unknown as { __touchTarget?: Element; __last?: { x: number; y: number }[] };
+      let hasTouch = false;
+      try {
+        hasTouch = new Touch({ identifier: 1, target: document.body, clientX: 0, clientY: 0 }) instanceof Touch && typeof TouchEvent === 'function';
+      } catch {
+        hasTouch = false;
+      }
+      const at = performance.now();
+      for (const { type, pts, ago } of events) {
         const p0 = pts[0] ?? { x: 0, y: 0 };
         if (type === 'start') w.__touchTarget = document.elementFromPoint(p0.x, p0.y) ?? document.body;
         const target = w.__touchTarget ?? document.body;
-        let hasTouch = false;
-        try {
-          hasTouch = new Touch({ identifier: 1, target, clientX: 0, clientY: 0 }) instanceof Touch && typeof TouchEvent === 'function';
-        } catch {
-          hasTouch = false;
-        }
         const mk = (p: { x: number; y: number }, i: number) => {
           const init = { identifier: i + 1, target, clientX: p.x, clientY: p.y, pageX: p.x, pageY: p.y, screenX: p.x, screenY: p.y };
           return hasTouch ? new Touch(init) : init;
@@ -75,16 +93,43 @@ export class Finger {
         const changed = type === 'end' ? (w.__last ?? []).map(mk) : now;
         w.__last = pts;
         const lists = { touches: now, targetTouches: now, changedTouches: changed };
+        let e: Event;
         if (hasTouch) {
-          target.dispatchEvent(new TouchEvent(`touch${type}`, { ...(lists as unknown as TouchEventInit), bubbles: true, cancelable: true }));
-          return;
+          e = new TouchEvent(`touch${type}`, { ...(lists as unknown as TouchEventInit), bubbles: true, cancelable: true });
+        } else {
+          e = new Event(`touch${type}`, { bubbles: true, cancelable: true });
+          for (const [k, v] of Object.entries(lists)) Object.defineProperty(e, k, { value: v });
         }
-        const e = new Event(`touch${type}`, { bubbles: true, cancelable: true });
-        for (const [k, v] of Object.entries(lists)) Object.defineProperty(e, k, { value: v });
+        if (ago !== undefined) Object.defineProperty(e, 'timeStamp', { value: at - ago });
         target.dispatchEvent(e);
-      },
-      { type, pts },
-    );
+      }
+    }, events);
+  }
+
+  /**
+   * A flick: `steps` moves `stepMs` apart, lifted at the last, each event
+   * carrying the time of its input (its timeStamp), as a touch screen's do.
+   * term.js takes the release velocity from those times, so this is the
+   * same flick however slowly a busy machine delivers it. (Sent one round
+   * trip a step, the steps came hundreds of ms apart on a loaded runner:
+   * the 100 ms before the lift held one of them, and nothing coasted.)
+   * Chromium: real touches with CDP's timestamp, the lift at the moment the
+   * flick starts here; elsewhere one synthetic batch, timed back from its
+   * dispatch. Every time is past when its event is run.
+   */
+  async flick(from: Pt, to: Pt, { steps = 4, stepMs = 16 } = {}): Promise<void> {
+    const at = (i: number): Pt => ({ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps });
+    if (this.cdp !== null) {
+      const t0 = Date.now() - steps * stepMs;
+      await this.cdpTouch('start', [from], t0 / 1000);
+      for (let i = 1; i <= steps; i++) await this.cdpTouch('move', [at(i)], (t0 + i * stepMs) / 1000);
+      await this.cdpTouch('end', [to], (t0 + steps * stepMs) / 1000);
+      return;
+    }
+    const events: { type: TouchType; pts: Pt[]; ago: number }[] = [{ type: 'start', pts: [from], ago: steps * stepMs }];
+    for (let i = 1; i <= steps; i++) events.push({ type: 'move', pts: [at(i)], ago: (steps - i) * stepMs });
+    events.push({ type: 'end', pts: [to], ago: 0 });
+    await this.synthetic(events);
   }
 
   /** A still finger held holdMs, then lifted: a long press past term.js's LONG_PRESS. */
@@ -94,7 +139,7 @@ export class Finger {
     await this.fire('end', [at]);
   }
 
-  /** A one-finger drag in steps; pauseMs before lifting (0: a flick, which coasts on). */
+  /** A one-finger drag in steps, held pauseMs before lifting (a flick: flick()). */
   async drag(from: Pt, to: Pt, { steps = 12, stepMs = 16, pauseMs = 250 } = {}): Promise<void> {
     await this.fire('start', [from]);
     for (let i = 1; i <= steps; i++) {

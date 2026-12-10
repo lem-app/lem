@@ -21,9 +21,13 @@ accounts: `[{"id":1001,"login":"alice-gh","name":"Alice","emails":[{"email":"ali
 A control plane reaches it through a `github` issuer whose issuer URL is the
 fake's own, with its three endpoints configured.
 
-It is **not wired into `compose.yaml` yet**. To add it:
+The harness runs it from `e2e/compose.yaml`: service `idp` at `https://idp.lem.test`, and the same
+image with `FAKE_KIND=github` as service `github` at `https://github.lem.test`, both behind the
+edge (`e2e/config/nginx.conf.template`), with the issuers in `e2e/config/control*.json`. What it
+takes:
 
-- build target: `docker build -f e2e/fakeoidc/Dockerfile .` (context: repo root);
+- build: target `fakeoidc` of `e2e/images/Dockerfile` (`e2e/fakeoidc/Dockerfile` builds it alone;
+  context: repo root);
 - environment: `FAKE_OIDC_ISSUER` (e.g. `https://idp.lem.test`, the URL nginx
   serves it at; it speaks plain HTTP on `FAKE_OIDC_LISTEN`, default `:8090`),
   `FAKE_OIDC_CLIENT_ID`, `FAKE_OIDC_CLIENT_SECRET`, and `FAKE_OIDC_USERS`, a JSON

@@ -171,9 +171,17 @@ test('a drag over a program that tracks the mouse sends it wheel reports at the 
 
   // A flick coasts on: more reports than rows travelled.
   t = Date.now();
-  await finger.drag({ x, y: g.top + 4.5 * ch }, { x, y: g.top + 12.5 * ch }, { steps: 4, stepMs: 0, pauseMs: 0 });
-  await page.waitForTimeout(1500);
-  expect((await typedSince(t)).match(/\x1b\[<64;/g)?.length ?? 0, 'no momentum after a flick').toBeGreaterThan(8);
+  const span = await touchSpan(f);
+  await finger.flick({ x, y: g.top + 4.5 * ch }, { x, y: g.top + 12.5 * ch });
+  expect(Math.abs((await span()) - 64), 'the flick\'s events carry their own times, 64 ms from touch to lift').toBeLessThan(2);
+  const wheels = async () => (await typedSince(t)).match(/\x1b\[<64;/g)?.length ?? 0;
+  await expect.poll(wheels, { message: 'no momentum after a flick' }).toBeGreaterThan(8);
+  // The glide over (nothing new in 300 ms) before the next drag.
+  await expect.poll(async () => {
+    const a = await wheels();
+    await page.waitForTimeout(300);
+    return (await wheels()) - a;
+  }).toBe(0);
 
   // Sideways: nothing.
   t = Date.now();
@@ -362,8 +370,8 @@ test.describe('touch selection', () => {
 });
 
 // Whether a drag at a tmux prompt goes to the engine (term.js, touchScroll):
-// an engine that says so in its SYN reply (m_alpha's), whatever its version
-// reads; else by the version the dashboard has for it (m_beta's SYN reply is
+// an engine that says so in its SYN reply (alpha's), whatever its version
+// reads; else by the version the dashboard has for it (beta's SYN reply is
 // empty, as v0.1.3's and the released v0.1.4's are). Only an engine known to
 // be older gets the note.
 for (const c of [
@@ -388,7 +396,7 @@ for (const c of [
     await page.keyboard.type('alt\r');
     await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
     if (c.fullscreen === true) {
-      // (m_alpha has the history view too: tag 5 is for a full-screen program.)
+      // (alpha has the history view too: tag 5 is for a full-screen program.)
       await page.keyboard.type('fullscreen\r');
       await expect(f.locator('.lem-test-rows')).toContainText('full screen');
     }
@@ -501,6 +509,20 @@ test('a fast drag against an engine that answers at once: at most one scroll an 
 // scrolls in the page. The desktop's side, rendering and the [secure]
 // checks are in history.spec.ts.
 
+/** From now on, the frame's touch events' timeStamps; the function returned reads the span, first to last (-1: fewer than two). */
+async function touchSpan(f: Frame): Promise<() => Promise<number>> {
+  await f.evaluate(() => {
+    const w = window as unknown as { __touchTimes: number[] };
+    w.__touchTimes = [];
+    for (const type of ['touchstart', 'touchmove', 'touchend']) document.addEventListener(type, (e) => w.__touchTimes.push(e.timeStamp), { capture: true });
+  });
+  return () =>
+    f.evaluate(() => {
+      const ts = (window as unknown as { __touchTimes: number[] }).__touchTimes;
+      return ts.length < 2 ? -1 : Math.max(...ts) - Math.min(...ts);
+    });
+}
+
 /** Records, in the frame, when a touch started and when the view showed (performance.now()). */
 async function watchView(f: Frame): Promise<void> {
   await f.evaluate(() => {
@@ -573,7 +595,9 @@ test('a flick at tmux\'s shell prompt coasts on in the history view, and typing 
   const ch = g.height / g.rows;
   const x = g.left + g.width / 2;
   const t = Date.now();
-  await finger.drag({ x, y: g.top + 3 * ch }, { x, y: g.top + 9 * ch }, { steps: 4, stepMs: 0, pauseMs: 0 });
+  const span = await touchSpan(f);
+  await finger.flick({ x, y: g.top + 3 * ch }, { x, y: g.top + 9 * ch });
+  expect(Math.abs((await span()) - 64), 'the flick\'s events carry their own times, 64 ms from touch to lift').toBeLessThan(2);
   await expect(f.locator('.lem-history')).toBeVisible();
   // How far back the view is (sign-free: its lines' bottom below its own).
   const back = () => f.evaluate(() => {
