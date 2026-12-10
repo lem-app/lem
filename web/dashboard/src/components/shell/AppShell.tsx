@@ -35,6 +35,7 @@ import { TabOpenPage } from '@/components/pages/TabOpenPage';
 import { TerminalsPage } from '@/components/pages/TerminalsPage';
 import { SettingsPage } from '@/components/pages/SettingsPage';
 import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
+import { useUi } from '@/components/workspace/Tiling';
 import { InvitationPage } from '@/components/sharing/Invitation';
 import { ShareResume, SharingSignals } from '@/components/sharing/OwnerSharing';
 import { PresenceAnnouncer } from '@/components/sharing/Presence';
@@ -117,6 +118,9 @@ function Layout() {
   // Typing in a terminal on a phone, the keyboard up: the chrome over the
   // workspace steps aside (WorkspaceView, useChromeAway).
   const away = useChromeAway(onWorkspace, full);
+  // SPIKE (round 2): the Workspaces view draws its own chrome.
+  const spikeUi = useUi();
+  const chromeless = onWorkspace && spikeUi.chrome !== null;
   // A page change reads the inventory again, unless it was just read.
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
@@ -182,15 +186,17 @@ function Layout() {
       <Sidebar
         route={route}
         open={open}
-        className={cn('min-h-0 max-md:hidden', inset && 'pb-[env(safe-area-inset-bottom)]', full && 'hidden')}
+        className={cn('min-h-0 max-md:hidden', inset && 'pb-[env(safe-area-inset-bottom)]', (full || chromeless) && 'hidden')}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar route={route} open={open} className={cn((full || away) && 'hidden')} />
+        <TopBar route={route} open={open} className={cn((full || away || chromeless) && 'hidden')} />
         <main
           ref={scroller}
           className={cn(
             'flex min-h-0 flex-1 flex-col',
-            onWorkspace
+            onWorkspace && chromeless
+              ? ''
+              : onWorkspace
               ? cn(
                   'p-2 md:p-3',
                   inset &&
@@ -200,7 +206,7 @@ function Layout() {
           )}
           data-page-scroll={onWorkspace ? undefined : ''}
         >
-          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', (full || away) && 'hidden')}>
+          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', (full || away || chromeless) && 'hidden')}>
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>

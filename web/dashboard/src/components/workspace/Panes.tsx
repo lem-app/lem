@@ -706,6 +706,7 @@ export function FrameSlot({
   tab,
   place,
   style,
+  innerStyle,
   bare,
   keys = false,
   covered = false,
@@ -715,6 +716,8 @@ export function FrameSlot({
   place: string;
   /** SPIKE: a rectangle placed from the tree. */
   style?: CSSProperties;
+  /** SPIKE: the frame held at a size while its box is resized live. */
+  innerStyle?: CSSProperties;
   bare: boolean;
   /** Its frame has the keys (the focus guard's reading): the ring. */
   keys?: boolean;
@@ -755,6 +758,7 @@ export function FrameSlot({
       <div
         ref={ref}
         className={cn('min-h-0 flex-1', cover && 'pointer-events-none')}
+        style={innerStyle}
         aria-hidden={cover ? 'true' : undefined}
       />
       {tab.idle === null && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}
