@@ -547,6 +547,38 @@ describe('Workspace from the control plane', () => {
     await waitFor(() => expect(status('trm_2')).toBe('open'));
     expect(made).toEqual(['trm_1', 'trm_2']);
   });
+
+  it('a refused write (version 2): a banner with Use the saved layout and Try again, gone once it is not', () => {
+    const fns = new Set<() => void>();
+    const sync = {
+      status: 'unsaved' as const,
+      refused: true,
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      start: vi.fn(),
+      stop: vi.fn(),
+      useSaved: vi.fn(),
+      tryAgain: vi.fn(),
+    };
+    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+    renderSignedIn(<WorkspaceView visible />, {
+      api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
+      lem: { workspace: ws, workspaceSync: sync },
+    });
+    const banner = screen.getByTestId('workspace-refused');
+    expect(banner.textContent).toContain('Your layout could not be saved');
+    fireEvent.click(within(banner).getByRole('button', { name: 'Use the saved layout' }));
+    fireEvent.click(within(banner).getByRole('button', { name: 'Try again' }));
+    expect(sync.useSaved).toHaveBeenCalledTimes(1);
+    expect(sync.tryAgain).toHaveBeenCalledTimes(1);
+    act(() => {
+      sync.refused = false;
+      for (const fn of fns) fn();
+    });
+    expect(screen.queryByTestId('workspace-refused')).toBeNull();
+  });
 });
 
 describe('A full workspace', () => {
