@@ -492,6 +492,20 @@ connected over a blank pane for good.
 
 No other imported file changes.
 
+### `Staging pipeline: lem-control schema`
+
+Reason: `docs/operations/staging.md`. Before it switches images, `deploy/bin/lem-deploy.sh` asks
+the new image which database migration it holds (`lem-control schema`), to tell whether the switch
+may migrate the database and so whether a failed one can be swapped back. `cmd/lem-control/main.go`
+is on the `scripts/fork-upstream.sh map` list, although nothing of the upstream main remains in it
+(`cp: the live control plane`).
+
+| Files | Change |
+|---|---|
+| `cmd/lem-control/main.go` | `main` also hands `os.Args[1:]` to `printSchema` (`lem-control schema`, in the Lem file `cmd/lem-control/version.go`), after `printVersion`, and returns if either printed; the package comment names the command. The server path is unchanged. |
+
+No other imported file changes.
+
 ## Prune candidates (kept for now)
 
 Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not

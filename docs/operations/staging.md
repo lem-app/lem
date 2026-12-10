@@ -8,10 +8,15 @@ person runs `lem-promote` on it, and then takes exactly the image staging ran.
 |---|---|---|
 | Dashboard | `app.lem.gg` | `staging.lem.gg` |
 | Frames | `*.lemhosted.app` | `*.staging.lemhosted.app` |
-| Relay | `lem-turn-2` | none (connections are direct only) |
+| STUN and relay | `lem-turn-2` | a small coturn beside the control plane, outside the bundle |
 | Data | the service's | its own, empty at first, may be wiped |
 | Sign-in | the production OAuth client | its own client, in a Testing-mode project, by allowlist |
 | Updates | `lem-promote`, by a person | `lem-staging-pull`, every 5 minutes |
+
+Staging needs STUN and a relay at its `LEM_TURN_HOST` for any connection across networks: the
+relay host is also the only STUN server, so without it nothing connects from outside the machine's
+own network. Ours runs a small coturn beside the control plane, outside the bundle, until the bundle
+supports a one-host mode.
 
 Staging holds nothing of production's: no AWS key, DNS key, TURN secret, OAuth secret or SSH key
 of production's. Its `lem.env` says `LEM_STAGING=on`, which production's never does. With it on,
@@ -188,8 +193,8 @@ remove `paused`.
 
 As [`lightsail.md`](lightsail.md) and [`deploy.md`](deploy.md) "Provisioning" describe, with these
 differences in `/etc/lem/lem.env`: `LEM_STAGING=on`, `LEM_APP_HOST=staging.lem.gg`,
-`LEM_ORIGIN_SUFFIX=staging.lemhosted.app`, a `LEM_TURN_HOST` that names no running relay, staging's
-own OAuth client id and zone, and `LEM_CONTROL_IMAGE` set to a development image by digest (any
+`LEM_ORIGIN_SUFFIX=staging.lemhosted.app`, `LEM_TURN_HOST` naming staging's own STUN and relay
+server, staging's own OAuth client id and zone, and `LEM_CONTROL_IMAGE` set to a development image by digest (any
 recent one: the first run moves on from it). Then, on the staging host only, the second mark, by
 hand:
 
