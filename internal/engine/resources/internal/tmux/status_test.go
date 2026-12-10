@@ -123,6 +123,63 @@ func TestStatusTitleAndBellReachTheClient(t *testing.T) {
 	}
 }
 
+// SECURE: a pane title is a value in set-titles-string's format, never
+// format text itself: a hostile title with tmux's own format, command and
+// strftime syntax reaches the client literally, and runs nothing (no file
+// appears). On every tmux the Go workflow covers (3.2a, 3.3a, 3.8).
+func TestStatusHostileTitleIsLiteral(t *testing.T) {
+	s := tmuxtest.Start(t)
+	p := newProv(t, s)
+	dir := t.TempDir()
+	hostile := "#(touch " + dir + "/fmt)|#{host}|%Y|#[fg=red]|##|#{pane_id}|#{E:pane_id}|$(touch " + dir + "/sh)|`touch " + dir + "/tick`"
+	id := newID()
+	create(t, p, id)
+	// printf's %s: the title is an argument, never printf's format.
+	s.Must(t, "respawn-pane", "-k", "-t", exact(id)+":",
+		`sleep 1; printf '\033]2;%s\007' '`+hostile+`'; sleep 0.5; printf '\033]2;after\007'; exec sleep 60`)
+	cmd, err := p.Attach(context.Background(), id, provider.AttachControl)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	st, err := attach.Open(cmd, 80, 24, func() (func(), string) { return func() {}, "" })
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	var out lockedBuffer
+	ended := make(chan struct{})
+	go func() { _, _ = io.Copy(&out, st); close(ended) }()
+	defer func() { _ = st.Close(); <-ended }()
+	titles := func() []string {
+		var got []string
+		for _, m := range oscTitle.FindAllStringSubmatch(out.String(), -1) {
+			got = append(got, m[1])
+		}
+		return got
+	}
+	if !tmuxtest.Eventually(8*time.Second, func() bool {
+		ts := titles()
+		return len(ts) > 0 && ts[len(ts)-1] == "after"
+	}) {
+		t.Fatalf("titles %q, want the hostile one, then after", titles())
+	}
+	// tmux 3.8 writes a title's "#(" as "_(" (its own guard against a job in
+	// a title); every other character arrives as the program sent it.
+	found := false
+	for _, x := range titles() {
+		if x == hostile || x == strings.Replace(hostile, "#(", "_(", 1) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("SECURE: the hostile title did not arrive literally: %q, want %q", titles(), hostile)
+	}
+	for _, f := range []string{"fmt", "sh", "tick"} {
+		if _, err := os.Stat(dir + "/" + f); err == nil {
+			t.Errorf("SECURE: the pane title ran a command: %s/%s exists", dir, f)
+		}
+	}
+}
+
 // The status lines of units/tmux.conf load on every supported tmux (3.2a
 // to 3.8), the OSC 7501 feature included, which tmux before 3.9 does not
 // know: the server applies them, and an attach client starts.

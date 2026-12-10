@@ -278,12 +278,14 @@ test('[secure] view_size and stream_end carry numbers and an enum only, whatever
   await expect.poll(async () => checkShapes(await posts()).sizes, { message: `${SECURE} a tag 7 outside the rules made a view_size` })
     .toEqual([[100, 30], [120, 40], [90, 28]]);
   // The engine's words, then the end: stream_end says ended, and nothing more.
+  // (A view's status and bell are its program's, for the guest's tab: the
+  // dashboard's own words only. Never a title: status.spec.ts.)
   await owner('do=end');
   await expect(f.locator('.lem-test-rows')).toContainText('[session ended]');
   await expect.poll(async () => checkShapes(await posts()).ends, { message: 'stream_end' }).toEqual(['ended']);
   const all = await posts();
   const types = [...new Set(all.map((p) => String(p.data.t)))].sort();
-  expect(types.filter((t) => !['answer', 'fp', 'ice', 'ready', 'state', 'stream_end', 'view_size'].includes(t)),
+  expect(types.filter((t) => !['answer', 'bell', 'fp', 'ice', 'ready', 'state', 'status', 'stream_end', 'view_size'].includes(t)),
     `${SECURE} the view frame posted a message it has no reason to`).toEqual([]);
   expect(JSON.stringify(all), `${SECURE} the engine's words reached the dashboard`).not.toMatch(/onerror|viewing ended|owned/);
 });

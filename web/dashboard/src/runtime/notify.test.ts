@@ -122,4 +122,35 @@ describe('Notifier', () => {
     expect(await n.turnOn()).toBe('unsupported');
     expect(n.show(ABOUT, 'bell')).toBe(false);
   });
+
+  it("[secure] a click on a notification leaves the keys in the dashboard, on the named tab's button, never in a terminal", () => {
+    // A terminal had the keys (another one than the notification names).
+    const other = document.createElement('iframe');
+    document.body.appendChild(other);
+    const named = document.createElement('div');
+    named.setAttribute('data-tab', ABOUT.tabId);
+    const button = document.createElement('button');
+    named.appendChild(button);
+    document.body.appendChild(named);
+    const made: { onclick: unknown; close(): void }[] = [];
+    const api = fakeApi('granted', [], made);
+    const n = new Notifier('u1', localStorage, api, () => 0);
+    localStorage.setItem(notifyKey('u1'), 'on');
+    const click = (about: typeof ABOUT) => {
+      other.focus();
+      expect(document.activeElement).toBe(other);
+      expect(n.show(about, 'blocked')).toBe(true);
+      const onclick = made.at(-1)?.onclick;
+      if (typeof onclick !== 'function') throw new Error('no onclick');
+      (onclick as () => void)();
+    };
+    click(ABOUT);
+    expect(document.activeElement).toBe(button);
+    // The named tab not in the page: the keys leave the frame all the same.
+    click({ ...ABOUT, tabId: 't-gone' });
+    expect(document.activeElement).not.toBe(other);
+    expect(document.activeElement?.tagName).not.toBe('IFRAME');
+    other.remove();
+    named.remove();
+  });
 });

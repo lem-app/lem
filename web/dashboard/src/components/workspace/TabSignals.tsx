@@ -14,13 +14,22 @@
 // Public License for more details.
 
 /**
- * A terminal tab's status (ADR-0015 §10; runtime/terminal-signals.ts): the
- * program's title after the tab's own label, as plain text in a quieter
- * style; the program's state as the dashboard's own icon and word; and a
- * dot while it needs the user (a bell, or blocked, done or failed, while
- * the tab was not being looked at). The tab's label, machine name, guest
- * mark and connection dot stay where they are: a title can say anything,
- * but only in its own place.
+ * A terminal tab's signals (ADR-0015 §10, as proposed 2026-12-10;
+ * runtime/terminal-signals.ts): the program's state as the dashboard's own
+ * icon and word, a dot while it needs the user (a bell, or blocked, done or
+ * failed, while the tab was not being looked at), and the program's title.
+ *
+ * The title is text any printed bytes can set, so it never passes for the
+ * dashboard's own words: it is shown only on a tab of the user's own
+ * machine (never a terminal shared with them); it comes last, after the
+ * label, the machine name and every mark; in a style of its own (italic,
+ * quieter, in the dashboard's quotation marks, behind a rule); in <bdi>;
+ * and it gives way first: it takes only the room left once the label and
+ * machine name have theirs, so it is cut to nothing before either loses a
+ * character. It is not part of the tab button's name (a description).
+ *
+ * All of it only while the tab's connection is open: a reload, the
+ * connection leaving open, a view's end or a share's access ending clears it.
  */
 
 import {
@@ -36,6 +45,7 @@ import { LemContext } from '@/app-context';
 import { cn } from '@/lib/utils';
 import { NO_SIGNALS, signalsOf, type ProgramState, type Signals } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
+import type { TabSnapshot } from './conn';
 
 /** The dashboard's word for each state (ADR-0015 §10). */
 export const STATE_WORD: Record<ProgramState, string> = {
@@ -56,13 +66,21 @@ const STATE_ICON: Record<ProgramState, { icon: Icon; className: string }> = {
 
 const none = () => () => {};
 
-/** The tab's signals, kept told whether the user is looking at it. */
-export function useTabSignals(tab: Tab, active: boolean): Signals {
+/** Whether what the tab's frame says stands: its connection open, its view
+ * not ended, its access not revoked. */
+function live(conn: TabSnapshot): boolean {
+  return conn.status === 'open' && conn.viewEnd === undefined && conn.revoked !== true;
+}
+
+/** The tab's signals, kept told whether the user is looking at it; nothing
+ * while its connection is not open, and no title on a shared terminal. */
+export function useTabSignals(tab: Tab, active: boolean, conn: TabSnapshot): Signals {
   const lem = useContext(LemContext);
   const store = tab.host !== null && tab.ref.kind === 'terminal' ? signalsOf(tab.host) : null;
   const snap = useSyncExternalStore(store?.subscribe ?? none, () => store?.snapshot ?? NO_SIGNALS);
   const userId = lem?.session.user.id ?? null;
   const guest = tab.guest !== undefined;
+  const isLive = live(conn);
   useEffect(() => {
     if (store === null) return;
     store.meta =
@@ -75,24 +93,24 @@ export function useTabSignals(tab: Tab, active: boolean): Signals {
     document.addEventListener('visibilitychange', look);
     return () => document.removeEventListener('visibilitychange', look);
   }, [store, active]);
-  return snap;
+  useEffect(() => {
+    if (store !== null && !isLive) store.reset();
+  }, [store, isLive]);
+  if (!isLive) return NO_SIGNALS;
+  // Someone else's machine: its title is a stranger's text, never in the
+  // guest's chrome. Its state and bell show as the dashboard's own words.
+  return guest && snap.title !== '' ? { ...snap, title: '' } : snap;
 }
 
-export function TabStatus({ tab, active }: { tab: Tab; active: boolean }) {
-  const s = useTabSignals(tab, active);
+/** The program's state and the attention dot: the dashboard's own marks. */
+export function TabMarks({ signals: s }: { signals: Signals }) {
   const state = s.state === null ? null : STATE_ICON[s.state];
   return (
     <>
-      {s.title !== '' && (
-        <span className="min-w-0 max-w-40 truncate text-xs text-muted-foreground" data-testid="tab-title">
-          <span className="sr-only">, title: </span>
-          {s.title}
-        </span>
-      )}
       {state !== null && s.state !== null && (
         <span
           className="inline-flex shrink-0"
-          data-testid="tab-state"
+          data-testid="term-state"
           data-state={s.state}
           title={STATE_WORD[s.state]}
         >
@@ -101,11 +119,37 @@ export function TabStatus({ tab, active }: { tab: Tab; active: boolean }) {
         </span>
       )}
       {s.attention && (
-        <span className="inline-flex shrink-0" data-testid="tab-attention" title="Needs attention">
+        <span className="inline-flex shrink-0" data-testid="term-attention" title="Needs attention">
           <span aria-hidden="true" className="size-2 rounded-full bg-amber-500 ring-2 ring-amber-200" />
           <span className="sr-only">, needs attention</span>
         </span>
       )}
     </>
   );
+}
+
+/** The program's title, last in the tab, in the room left over. Hidden from
+ * the button's name: the button describes it (titleDescription). */
+export function TabTitle({ title }: { title: string }) {
+  if (title === '') return null;
+  return (
+    <span aria-hidden="true" className="min-w-0 grow basis-0 overflow-hidden" data-testid="term-title-box">
+      <span className="flex w-full min-w-0 items-center border-l border-border pl-2 text-xs italic text-muted-foreground/80">
+        <span aria-hidden="true" className="shrink-0">
+          “
+        </span>
+        <bdi className="min-w-0 truncate" data-testid="term-title">
+          {title}
+        </bdi>
+        <span aria-hidden="true" className="shrink-0">
+          ”
+        </span>
+      </span>
+    </span>
+  );
+}
+
+/** The tab button's description while a title shows. */
+export function titleDescription(title: string): string | undefined {
+  return title === '' ? undefined : `Program title: ${title}`;
 }

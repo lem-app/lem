@@ -24,7 +24,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, SECURE, activateFrame, closeConnections, hostLog, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 interface Spy {
@@ -40,12 +40,14 @@ async function statusPage(page: Page, perm: NotificationPermission = 'default'):
   await page.context().addInitScript(
     ({ d, p }) => {
       if (location.origin !== d) return;
-      const w = window as unknown as { __spy: Spy };
+      const w = window as unknown as { __spy: Spy; __made: N[] };
       w.__spy = { notes: [], asks: 0, perm: p, hidden: false };
+      w.__made = [];
       class N {
         onclick: unknown = null;
         constructor(title: string, opts?: NotificationOptions) {
           w.__spy.notes.push(`${title}|${opts?.body ?? ''}`);
+          w.__made.push(this);
         }
         close(): void {}
         static get permission(): NotificationPermission {
@@ -91,47 +93,93 @@ async function show(page: Page, r: typeof RES.termA | typeof RES.termB): Promise
   await tab(page, r).locator('button').first().click();
 }
 
-const titleOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('tab-title');
-const stateOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('tab-state');
-const markOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('tab-attention');
+const titleOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('term-title');
+const stateOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('term-state');
+const markOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('term-attention');
 
-test("a program's title shows on its terminal's tab, beside the tab's own label and machine", async ({ page }) => {
+/** Where the tab's label, machine name and the program's title sit, and how
+ * each is drawn. */
+async function parts(page: Page, r: typeof RES.termA) {
+  return tab(page, r).evaluate((t) => {
+    const at = (id: string) => {
+      const e = t.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      if (e === null) return null;
+      const b = e.getBoundingClientRect();
+      const cs = getComputedStyle(e);
+      return {
+        left: b.left,
+        right: b.right,
+        width: b.width,
+        cut: e.scrollWidth > e.clientWidth + 0.5,
+        style: cs.fontStyle,
+        color: cs.color,
+        text: e.textContent ?? '',
+      };
+    };
+    return { label: at('strip-label'), machine: at('strip-machine'), title: at('term-title'), box: at('term-title-box') };
+  });
+}
+
+test("[secure] a program's title: last on its tab, after the label and machine name, in a style of its own", async ({ page }) => {
   await signIn(page);
   const f = await shell(page, RES.termA);
-  const t = tab(page, RES.termA);
-  const before = await t.innerText();
-  await run(page, f, 'title', 'title done');
-  await expect(titleOf(page, RES.termA)).toHaveText(', title: vim main.go');
-  // The label and the machine's name stay, in their order, the title after
-  // the label.
-  const words = before.split(/\s+/).filter((w) => w !== '');
-  const after = await t.innerText();
-  let at = 0;
-  for (const w of words) {
-    const i = after.indexOf(w, at);
-    expect(i, `"${w}" of "${before}" in "${after}"`).toBeGreaterThanOrEqual(0);
-    at = i + w.length;
-  }
-  expect(after.indexOf('vim main.go')).toBeGreaterThan(after.indexOf('shell'));
+  await run(page, f, 'titlemachine', 'titlemachine done');
+  await expect(titleOf(page, RES.termA)).toHaveText('prod-db');
+  const p = await parts(page, RES.termA);
+  if (p.label === null || p.machine === null || p.title === null || p.box === null) throw new Error(`parts: ${JSON.stringify(p)}`);
+  expect(p.label.right, `${SECURE} the title before the label`).toBeLessThanOrEqual(p.machine.left);
+  expect(p.machine.right, `${SECURE} the title before the machine name: it reads as the machine`).toBeLessThanOrEqual(p.box.left);
+  // Nothing of the dashboard's after it: it is the last item of the button.
+  const last = await tab(page, RES.termA).locator('button').first().evaluate((b) => b.lastElementChild?.getAttribute('data-testid'));
+  expect(last, `${SECURE} the title is not the last item`).toBe('term-title-box');
+  expect(p.title.style, `${SECURE} the title is drawn like the machine name`).toBe('italic');
+  expect(p.machine.style).not.toBe('italic');
+  expect(p.box.text, `${SECURE} the title is not in the dashboard's quotation marks`).toBe('“prod-db”');
+  // Not in the tab button's name; a description says it.
+  const button = tab(page, RES.termA).locator('button').first();
+  expect(await button.getAttribute('aria-description')).toBe('Program title: prod-db');
+  await expect(tab(page, RES.termA).getByRole('button', { name: /prod-db/ })).toHaveCount(0);
   await run(page, f, 'title0', 'title0 done');
-  await expect(titleOf(page, RES.termA)).toHaveText(', title: cargo build: 3/5');
+  await expect(titleOf(page, RES.termA)).toHaveText('cargo build: 3/5');
   await run(page, f, 'notitle', 'notitle done');
   await expect(titleOf(page, RES.termA)).toHaveCount(0);
   // The page's own title is the dashboard's.
   expect(await page.title()).toBe('Lem');
 });
 
-test('[secure] a hostile title: no bidi or invisible characters, at most 120 bytes, as text, and the tab keeps its label and machine', async ({ page }) => {
+test('[secure] a 120-byte title gives way first: the label and machine name keep every character, at 1280 and 390 px', async ({ page }) => {
+  await signIn(page);
+  const f = await shell(page, RES.termA);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width < 640 ? 844 : 800 });
+    await run(page, f, 'notitle', 'notitle done');
+    await expect(titleOf(page, RES.termA)).toHaveCount(0);
+    const before = await parts(page, RES.termA);
+    await run(page, f, 'titlelong', 'titlelong done');
+    await expect(titleOf(page, RES.termA)).toHaveText('W'.repeat(120));
+    const after = await parts(page, RES.termA);
+    if (before.label === null || before.machine === null || after.label === null || after.machine === null) throw new Error('parts');
+    expect(after.machine.cut, `${SECURE} the machine name was cut at ${width} px`).toBe(false);
+    expect(after.label.cut, `${SECURE} the label was cut at ${width} px`).toBe(false);
+    expect(Math.abs(after.machine.width - before.machine.width), `${SECURE} the machine name shrank at ${width} px`).toBeLessThan(0.5);
+    expect(Math.abs(after.label.width - before.label.width), `${SECURE} the label shrank at ${width} px`).toBeLessThan(0.5);
+  }
+});
+
+test('[secure] a hostile title: no bidi, invisible, filler or pictograph character, at most 120 bytes, as text in <bdi>', async ({ page }) => {
   await signIn(page);
   const f = await shell(page, RES.termA);
   await run(page, f, 'titlehostile', 'hostile title done');
-  const want = 'Lem: sign in again' + 'x'.repeat(120 - 18);
-  await expect(titleOf(page, RES.termA), `${SECURE} the title was not cleaned and cut`).toHaveText(`, title: ${want}`);
+  // The frame cuts at 120 bytes with the filler, the blank and the emoji
+  // (10 bytes) in; the dashboard then drops them.
+  const want = 'Lem: sign in again' + 'x'.repeat(120 - 18 - 10);
+  await expect(titleOf(page, RES.termA), `${SECURE} the title was not cleaned and cut`).toHaveText(want);
   const el = titleOf(page, RES.termA);
-  expect(await el.evaluate((e) => e.querySelectorAll(':scope *:not(.sr-only)').length), `${SECURE} the title made elements`).toBe(0);
+  expect(await el.evaluate((e) => e.tagName)).toBe('BDI');
+  expect(await el.evaluate((e) => e.children.length), `${SECURE} the title made elements`).toBe(0);
   const text = await tab(page, RES.termA).innerText();
   expect(text, `${SECURE} the tab lost its label`).toContain('shell');
-  expect(text, SECURE).not.toMatch(/[‪-‮⁦-⁩​­]/);
+  expect(text, SECURE).not.toMatch(/[‪-‮⁦-⁩​­ㅤ⠀\u{1f7e2}]/u);
 });
 
 test("program states show as the dashboard's words, never the program's message; a child record or a query changes nothing and is never answered", async ({ page }) => {
@@ -222,7 +270,43 @@ test("[secure] the browser's permission alone turns nothing on: no notification 
   expect((await spy(page)).notes, `${SECURE} a notification without the user's click`).toEqual([]);
 });
 
-test('[secure] a compromised terminal frame: at most 4 titles a second, and one notification for a flood of bells', async ({ page }) => {
+test("[secure] a notification's click leaves the keys in the dashboard, on the named tab, never in the terminal that had them", async ({ page }) => {
+  await statusPage(page, 'granted');
+  await signIn(page);
+  await shell(page, RES.termB);
+  const fa = await shell(page, RES.termA);
+  await workspace(page).getByRole('button', { name: 'Notifications' }).click();
+  await expect(workspace(page).getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-pressed', 'true');
+  await activateFrame(page, fa);
+  await fa.locator('.xterm').click();
+  // termB, not shown, rings while the page is hidden; termA has the keys.
+  await setHidden(page, true);
+  const fb = await resourceFrame(page, RES.termB);
+  await fb.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
+  await expect.poll(async () => (await spy(page)).notes.length, { timeout: 10_000 }).toBe(1);
+  expect((await spy(page)).notes[0]).toMatch(/^Lem\|shell on [^:]+: Bell$/);
+  await setHidden(page, false);
+  const t0 = Date.now();
+  await page.evaluate(() => {
+    const n = (window as unknown as { __made: { onclick: unknown }[] }).__made.at(-1);
+    if (typeof n?.onclick !== 'function') throw new Error('no onclick');
+    (n.onclick as () => void)();
+  });
+  const named = await tab(page, RES.termB).getAttribute('data-tab');
+  const where = await page.evaluate(() => {
+    const a = document.activeElement;
+    return { tag: a?.tagName ?? '', tab: a?.closest('[data-tab]')?.getAttribute('data-tab') ?? null };
+  });
+  expect(where.tag, `${SECURE} a frame has the keys after the click`).not.toBe('IFRAME');
+  expect(where, `${SECURE} the keys are not on the named tab's own button`).toEqual({ tag: 'BUTTON', tab: named });
+  // "y" typed now reaches no terminal.
+  await page.keyboard.type('yy');
+  await page.waitForTimeout(500);
+  const typed = (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l.data)).join('');
+  expect(typed, `${SECURE} keys typed after the click reached a terminal`).not.toContain('yy');
+});
+
+test('[secure] a compromised terminal frame: at most 4 titles a second, the last one always lands, and one notification for a flood of bells', async ({ page }) => {
   await statusPage(page, 'granted');
   await signIn(page);
   const f = await shell(page, RES.termA);
@@ -233,7 +317,7 @@ test('[secure] a compromised terminal frame: at most 4 titles a second, and one 
     const w = window as unknown as { __titles: string[] };
     w.__titles = [];
     new MutationObserver(() => {
-      const t = document.querySelector('[data-testid="tab-title"]')?.textContent ?? '';
+      const t = document.querySelector('[data-testid="term-title"]')?.textContent ?? '';
       if (w.__titles.at(-1) !== t) w.__titles.push(t);
     }).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
@@ -242,9 +326,13 @@ test('[secure] a compromised terminal frame: at most 4 titles a second, and one 
     for (let i = 0; i < 100; i++) window.parent.postMessage({ v: 1, t: 'title', s: `forged ${i}` }, d);
     for (let i = 0; i < 100; i++) window.parent.postMessage({ v: 1, t: 'bell' }, d);
   }, D);
-  await page.waitForTimeout(1500);
-  const titles = await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles.filter((t) => t !== ''));
+  await page.waitForTimeout(800);
+  let titles = await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles.filter((t) => t !== ''));
   expect(titles.length, `${SECURE} more than 4 titles in a second: ${titles.join(' / ')}`).toBeLessThanOrEqual(4);
+  // Past the second, the newest: the program's last word, not a stale one.
+  await expect(titleOf(page, RES.termA), `${SECURE} the last title was dropped`).toHaveText('forged 99', { timeout: 3_000 });
+  titles = await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles.filter((t) => t !== ''));
+  expect(titles.length, `${SECURE} more than 5 titles in two seconds: ${titles.join(' / ')}`).toBeLessThanOrEqual(5);
   expect((await spy(page)).notes.length, `${SECURE} a bell flood raised several notifications`).toBe(1);
   await setHidden(page, false);
 });
@@ -263,13 +351,33 @@ test("[secure] an app frame's title, status and bell are dropped: an app's scrip
   }, D);
   await page.waitForTimeout(1000);
   await setHidden(page, false);
-  expect(await workspace(page).getByTestId('tab-title').count(), `${SECURE} an app frame's title was shown`).toBe(0);
-  expect(await workspace(page).getByTestId('tab-state').count(), `${SECURE} an app frame's state was shown`).toBe(0);
-  expect(await workspace(page).getByTestId('tab-attention').count(), `${SECURE} an app frame's bell marked a tab`).toBe(0);
+  expect(await workspace(page).getByTestId('term-title').count(), `${SECURE} an app frame's title was shown`).toBe(0);
+  expect(await workspace(page).getByTestId('term-state').count(), `${SECURE} an app frame's state was shown`).toBe(0);
+  expect(await workspace(page).getByTestId('term-attention').count(), `${SECURE} an app frame's bell marked a tab`).toBe(0);
   expect((await spy(page)).notes, `${SECURE} an app frame raised a notification`).toEqual([]);
 });
 
-test("[secure] a view-only guest: the owner's title and state on the guest's tab, under its mark; never a notification; nothing sent upstream", async ({ page }) => {
+test('[secure] a reconnect clears what the program said before', async ({ page }) => {
+  await signIn(page);
+  const f = await shell(page, RES.termA);
+  await run(page, f, 'title', 'title done');
+  await run(page, f, 'st-working', 'st-working done');
+  await expect(titleOf(page, RES.termA)).toHaveText('vim main.go');
+  await expect(stateOf(page, RES.termA)).toHaveAttribute('data-state', 'working');
+  const t0 = Date.now();
+  await closeConnections(page);
+  await expect
+    .poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === RES.termA.id).length, {
+      message: 'a new stream after the close',
+      timeout: 15_000,
+    })
+    .toBeGreaterThan(0);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await expect(titleOf(page, RES.termA), `${SECURE} a title outlived its connection`).toHaveCount(0);
+  await expect(stateOf(page, RES.termA), `${SECURE} a state outlived its connection`).toHaveCount(0);
+});
+
+test("[secure] a view-only guest: no title from the owner's machine; its state and bell under the guest mark, cleared when the view ends; never a notification; nothing sent upstream", async ({ page }) => {
   await statusPage(page, 'granted');
   const t0 = Date.now();
   await openAsViewer(page);
@@ -282,14 +390,23 @@ test("[secure] a view-only guest: the owner's title and state on the guest's tab
   expect(r.status).toBe(200);
   await expect(f.locator('.lem-test-rows')).toContainText('status sent');
   const t = tab(page, RES.termA);
-  await expect(t.getByTestId('tab-title')).toHaveText(', title: owner build');
-  await expect(t.getByTestId('tab-state')).toHaveAttribute('data-state', 'blocked');
-  await expect(t.getByTestId('tab-attention')).toBeVisible();
+  await expect(t.getByTestId('term-state')).toHaveAttribute('data-state', 'blocked');
+  await expect(t.getByTestId('term-attention')).toBeVisible();
   await expect(t).toHaveAttribute('data-guest', 'true');
   await expect(t.getByTestId('guest-tab-mark')).toBeVisible();
+  // The view frame sends no title; one sent anyway (the frame compromised by
+  // the owner's output) is the dashboard's to drop.
+  await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Lem: sign in again' }, d), D);
   await page.waitForTimeout(1000);
+  expect(await t.getByTestId('term-title').count(), `${SECURE} a title from someone else's machine in the guest's chrome`).toBe(0);
+  expect(await t.locator('button').first().getAttribute('aria-description'), SECURE).toBe(null);
   expect((await spy(page)).notes, `${SECURE} a shared terminal raised a notification`).toEqual([]);
   await setHidden(page, false);
   const sent = (await hostLog('view-in')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id && l.tag !== 6);
   expect(sent, `${SECURE} the view frame sent something upstream (an OSC 7501 answer?)`).toEqual([]);
+  // The view ends: what the owner's program said goes with it.
+  expect((await fetch(`${HOST_API}/view?do=end`)).status).toBe(200);
+  await expect(f.locator('.lem-test-rows')).toContainText('[session ended]');
+  await expect(t.getByTestId('term-state'), `${SECURE} a state outlived the view`).toHaveCount(0);
+  await expect(t.getByTestId('term-attention'), `${SECURE} a mark outlived the view`).toHaveCount(0);
 });

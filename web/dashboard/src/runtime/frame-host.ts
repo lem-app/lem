@@ -27,7 +27,7 @@
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type { FrameIn, FrameOut } from '@/api/types';
 import { markGiven } from './focus-guard';
-import { SIGNAL_TYPES, takeSignal, type SignalMessage } from './terminal-signals';
+import { SIGNAL_TYPES, resetSignals, takeSignal, type SignalMessage } from './terminal-signals';
 
 export type FrameKind = 'terminal' | 'app';
 
@@ -171,8 +171,10 @@ export class FrameHost implements FrameHostLike {
    * at once, with its element.
    */
   reload(): void {
-    // A new document: a give waits for its init (focus).
+    // A new document: a give waits for its init (focus), and what the old
+    // one said of its program is gone.
     this.inited = false;
+    resetSignals(this);
     const old = this.frameEl;
     // Not in the page: no document to replace, and an element swapped here
     // would read as never mounted (start() would run again). Its src only.

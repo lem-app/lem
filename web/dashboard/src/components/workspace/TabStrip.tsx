@@ -42,7 +42,7 @@ import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, ELSEWHERE_TEXT, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
 import { NotifyToggle } from './NotifyToggle';
-import { TabStatus } from './TabStatus';
+import { TabMarks, TabTitle, titleDescription, useTabSignals } from './TabSignals';
 
 export const kindIcon = (tab: Tab): Icon =>
   tab.ref.kind === 'terminal' ? TerminalWindowIcon : AppWindowIcon;
@@ -59,6 +59,7 @@ function TabButton({
   onClose: () => void;
 }) {
   const s = useConn(tab);
+  const sig = useTabSignals(tab, active, s);
   const guest = tab.guest !== undefined;
   // Someone else's terminal: Lem's own mark and tint, whatever its name says.
   const Icon = guest ? UsersThreeIcon : kindIcon(tab);
@@ -85,6 +86,7 @@ function TabButton({
         className="flex h-full max-w-64 items-center gap-2 rounded-l-lg pl-2.5 pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onSelect}
         title={`${tab.label} on ${tab.machineAlias}: ${statusLabel(s)}`}
+        aria-description={titleDescription(sig.title)}
       >
         <Icon
           className={cn('size-4 shrink-0', guest ? 'text-sky-700' : 'text-muted-foreground')}
@@ -92,9 +94,12 @@ function TabButton({
           data-testid={guest ? 'guest-tab-mark' : undefined}
         />
         {guest && <span className="sr-only">Shared with you: </span>}
-        <span className={cn('truncate', active && 'font-medium text-foreground')}>{tab.label}</span>
-        <TabStatus tab={tab} active={active} />
-        <span className="truncate text-xs text-muted-foreground">{tab.machineAlias}</span>
+        <span className={cn('truncate', active && 'font-medium text-foreground')} data-testid="strip-label">
+          {tab.label}
+        </span>
+        <span className="truncate text-xs text-muted-foreground" data-testid="strip-machine">
+          {tab.machineAlias}
+        </span>
         <TabPresence tab={tab} shown={false} />
         {s.status === 'elsewhere' ? (
           // Open in its own tab: its mark in place of the connection's dot.
@@ -118,6 +123,8 @@ function TabButton({
             relay
           </span>
         )}
+        <TabMarks signals={sig} />
+        <TabTitle title={sig.title} />
       </button>
       <button
         type="button"

@@ -15,16 +15,25 @@
 
 // A terminal's title, status and bell on the dashboard's side (ADR-0015
 // §6.7, §10): taken from terminal frames only, through the listener's
-// checks and the schema, held to SIGNAL_RATE, a title cleaned again,
-// attention only while the tab is not looked at, and a notification never
-// for a shared terminal.
+// checks and the schema, held to SIGNAL_RATE with the newest value kept, a
+// title cleaned again for the chrome, cleared with its stream, attention
+// only while the tab is not looked at, and a notification never for a
+// shared terminal.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FrameIn } from '@/api/types';
-import { fakeApi, hide, resetVisibility, setVisibility } from '@/test-notify';
+import { fakeApi, fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
 import { FrameHost, type FrameKind } from './frame-host';
 import { notifierFor, notifyKey } from './notify';
-import { cleanTitle, NO_SIGNALS, SIGNAL_RATE, SignalStore, signalsOf, TITLE_MAX } from './terminal-signals';
+import {
+  chromeTitle,
+  MARKS_MAX,
+  NO_SIGNALS,
+  SIGNAL_RATE,
+  SignalStore,
+  signalsOf,
+  TITLE_MAX,
+} from './terminal-signals';
 
 const ORIGIN = 'https://r-abc.u.lem.test';
 
@@ -114,6 +123,58 @@ describe("FrameHost: a terminal's title, status and bell", () => {
     for (const m of bad) f.deliver(m);
     expect(signalsOf(f.host).snapshot).toEqual(NO_SIGNALS);
   });
+
+  it('[secure] a reload clears what the old document said: its title and state go with it', () => {
+    const f = frame();
+    f.deliver({ v: 1, t: 'title', s: 'old title' });
+    f.deliver({ v: 1, t: 'status', s: 'working' });
+    expect(signalsOf(f.host).snapshot.title).toBe('old title');
+    f.host.reload();
+    expect(signalsOf(f.host).snapshot).toEqual(NO_SIGNALS);
+  });
+});
+
+describe('chromeTitle: the title as the tab shows it', () => {
+  // Each class the review of #303 named (S2-1), and what stays.
+  const cases: [string, string, string][] = [
+    ['Hangul fillers', 'aㅤᅟᅠﾠb', 'ab'],
+    ['the Braille blank', 'a⠀⠀⠀b', 'ab'],
+    ['variation selectors', 'a️︀\u{e0100}b', 'ab'],
+    ['the combining grapheme joiner', 'a͏b', 'ab'],
+    ['U+206A to U+206F', 'a⁪⁫⁯b', 'ab'],
+    ['interlinear annotation, U+FFF9 to U+FFFB', 'a￹￺￻b', 'ab'],
+    ['tag characters', 'a\u{e0041}\u{e0042}\u{e007f}b', 'ab'],
+    ['zero-width characters', 'a​‌‍⁠﻿b', 'ab'],
+    ['bidi controls', 'a‮‪⁦⁩‎‏؜b', 'ab'],
+    ['Mongolian variation selectors', 'a᠋᠎᠏b', 'ab'],
+    ['Arabic prepended marks', 'a؀؅b', 'ab'],
+    ['shorthand format controls and Egyptian format controls', 'a\u{1bca0}\u{13430}b', 'ab'],
+    ['soft hyphen', 'a­b', 'ab'],
+    ['private use and unassigned', 'a\u{10ffff}͸b', 'ab'],
+    ['a combining stack, cut to MARKS_MAX', 'e' + '́'.repeat(50) + 'x', 'e' + '́'.repeat(MARKS_MAX) + 'x'],
+    ['marks with no letter under them', '́̂x ́y', 'x y'],
+    ['emoji and pictographs like the dashboard marks', '\u{1f7e2} prod ✅❌\u{1f465}✋▣●⬤ db', 'prod db'],
+    ['box drawing and arrows', '│ a → b ─', 'a b'],
+    ['every space and line break as one space', 'a\t\n\r　   b', 'a b'],
+    [
+      'letters, digits and punctuation of other scripts',
+      'ビルド: 3/5 — привет, مرحبا «x»',
+      'ビルド: 3/5 — привет, مرحبا «x»',
+    ],
+    ['printable ASCII', '~/src $ a+b=c | x^y `z` <i>', '~/src $ a+b=c | x^y `z` <i>'],
+  ];
+  for (const [name, input, want] of cases) {
+    it(`[secure] ${name}`, () => {
+      expect(chromeTitle(input)).toBe(want);
+    });
+  }
+
+  it('[secure] at most TITLE_MAX bytes, on a character boundary; not a string: none', () => {
+    expect(chromeTitle('x'.repeat(500))).toBe('x'.repeat(TITLE_MAX));
+    expect(new TextEncoder().encode(chromeTitle('é'.repeat(100))).length).toBe(TITLE_MAX);
+    expect(chromeTitle(7)).toBe('');
+    expect(chromeTitle('ㅤ⠀ ​')).toBe('');
+  });
 });
 
 describe('SignalStore', () => {
@@ -121,75 +182,100 @@ describe('SignalStore', () => {
     localStorage.clear();
   });
 
-  it(`[secure] holds each kind to ${SIGNAL_RATE.max} in any ${SIGNAL_RATE.per} ms, whatever the frame sends`, () => {
-    const s = new SignalStore();
+  it(`[secure] holds each kind to ${SIGNAL_RATE.max} in any ${SIGNAL_RATE.per} ms, and the newest value always lands`, () => {
+    const c = fakeClock();
+    const s = new SignalStore(c);
     s.setShown(true);
     let changes = 0;
     s.subscribe(() => changes++);
-    for (let i = 0; i < 100; i++) s.take({ v: 1, t: 'title', s: `t${i}` }, i);
-    expect(s.snapshot.title).toBe('t3');
+    for (let i = 0; i < 100; i++) {
+      s.take({ v: 1, t: 'title', s: `t${i}` });
+      c.advance(1);
+    }
     expect(changes).toBe(SIGNAL_RATE.max);
-    // A second later, four more.
-    for (let i = 0; i < 100; i++) s.take({ v: 1, t: 'title', s: `u${i}` }, 1000 + i);
-    expect(s.snapshot.title).toBe('u3');
-    // States, the same.
-    const states = ['working', 'idle', 'working', 'idle', 'working', 'blocked'] as const;
-    states.forEach((st, i) => s.take({ v: 1, t: 'status', s: st }, 2000 + i));
-    expect(s.snapshot.state).toBe('idle');
+    expect(s.snapshot.title).toBe('t3');
+    // The window has room again: the last one sent, not a stale one.
+    c.advance(SIGNAL_RATE.per);
+    expect(s.snapshot.title).toBe('t99');
+    expect(changes).toBe(SIGNAL_RATE.max + 1);
+    // A state flapping, then blocked last: blocked shows, and marks the tab.
+    s.setShown(false);
+    for (const st of ['working', 'idle', 'working', 'idle', 'working', 'idle', 'blocked'] as const) {
+      s.take({ v: 1, t: 'status', s: st });
+      c.advance(10);
+    }
+    expect(s.snapshot.state).not.toBe('blocked');
+    c.advance(SIGNAL_RATE.per);
+    expect(s.snapshot.state).toBe('blocked');
+    expect(s.snapshot.attention).toBe(true);
   });
 
-  it('[secure] a bell flood: four taken a second, and at most one notification', async () => {
+  it('[secure] a bell flood: four taken a second, and at most one notification', () => {
     const shown: string[] = [];
     const api = fakeApi('granted', shown);
     const n = notifierFor('u-flood');
     Object.assign(n, { api });
     localStorage.setItem(notifyKey('u-flood'), 'on');
-    const s = new SignalStore();
+    const c = fakeClock();
+    const s = new SignalStore(c);
     s.meta = { userId: 'u-flood', tabId: 'tab1', label: 'build', machine: 'alpha', guest: false };
     const hidden = hide();
     let changes = 0;
     s.subscribe(() => changes++);
     // A bell every 10 ms for 10 s.
-    for (let i = 0; i < 1000; i++) s.take({ v: 1, t: 'bell' }, i * 10);
+    for (let i = 0; i < 1000; i++) {
+      s.take({ v: 1, t: 'bell' });
+      c.advance(10);
+    }
     hidden.restore();
     expect(s.snapshot.attention).toBe(true);
     expect(changes).toBe(1);
     expect(shown).toEqual(['Lem|build on alpha: Bell']);
   });
 
-  it('[secure] cleans a title again: whatever reached it, text with no control or bidi character, one line, at most 120 bytes', () => {
-    expect(cleanTitle('a‮b\u0007c\n⁦d')).toBe('abc d');
-    expect(cleanTitle('x'.repeat(500))).toBe('x'.repeat(TITLE_MAX));
-    expect(new TextEncoder().encode(cleanTitle('é'.repeat(100))).length).toBe(120);
-    expect(cleanTitle(7)).toBe('');
-    // Taken directly, past the schema (a store's own guard).
-    const s = new SignalStore();
-    s.take({ v: 1, t: 'title', s: 'safe‮\u0000 text' }, 0);
+  it('[secure] cleans a title again, whatever reached it (a store taken directly, past the schema)', () => {
+    const s = new SignalStore(fakeClock());
+    s.take({ v: 1, t: 'title', s: 'safe‮\u0000ㅤ \u{1f7e2} text' });
     expect(s.snapshot.title).toBe('safe text');
   });
 
+  it('[secure] reset clears all, and a value waiting on the rate never lands after it', () => {
+    const c = fakeClock();
+    const s = new SignalStore(c);
+    for (let i = 0; i < 6; i++) s.take({ v: 1, t: 'title', s: `t${i}` });
+    s.take({ v: 1, t: 'status', s: 'working' });
+    s.take({ v: 1, t: 'bell' });
+    expect(s.snapshot).toEqual({ title: 't3', state: 'working', attention: true });
+    s.reset();
+    expect(s.snapshot).toEqual(NO_SIGNALS);
+    c.advance(5000);
+    expect(s.snapshot).toEqual(NO_SIGNALS);
+  });
+
   it('marks the tab for a bell or a blocked, done or failed state only while not looked at, and clears when looked at', () => {
-    const s = new SignalStore();
+    const c = fakeClock();
+    const s = new SignalStore(c);
     s.setShown(true);
-    s.take({ v: 1, t: 'bell' }, 0);
-    s.take({ v: 1, t: 'status', s: 'blocked' }, 0);
+    s.take({ v: 1, t: 'bell' });
+    s.take({ v: 1, t: 'status', s: 'blocked' });
     expect(s.snapshot.attention).toBe(false);
     s.setShown(false);
-    s.take({ v: 1, t: 'status', s: 'working' }, 1000);
+    s.take({ v: 1, t: 'status', s: 'working' });
     expect(s.snapshot.attention).toBe(false);
-    s.take({ v: 1, t: 'status', s: 'done' }, 2000);
+    s.take({ v: 1, t: 'status', s: 'done' });
     expect(s.snapshot).toEqual({ title: '', state: 'done', attention: true });
     s.setShown(true);
     expect(s.snapshot.attention).toBe(false);
     s.setShown(false);
-    s.take({ v: 1, t: 'bell' }, 3000);
+    s.take({ v: 1, t: 'bell' });
     expect(s.snapshot.attention).toBe(true);
     // Shown in a pane of a hidden page: not looked at.
     s.setShown(true);
-    s.take({ v: 1, t: 'status', s: 'none' }, 4000);
+    c.advance(1000);
+    s.take({ v: 1, t: 'status', s: 'none' });
     expect(s.snapshot.state).toBe(null);
     const h = hide();
-    s.take({ v: 1, t: 'status', s: 'error' }, 5000);
+    s.take({ v: 1, t: 'status', s: 'error' });
     s.setShown(true);
     expect(s.snapshot.attention).toBe(true);
     h.restore();
@@ -203,16 +289,16 @@ describe('SignalStore', () => {
     Object.assign(n, { api: fakeApi('granted', shown) });
     localStorage.setItem(notifyKey('u-guest'), 'on');
     const h = hide();
-    const guest = new SignalStore();
+    const guest = new SignalStore(fakeClock());
     guest.meta = { userId: 'u-guest', tabId: 'g1', label: 'their shell', machine: 'their box', guest: true };
-    guest.take({ v: 1, t: 'bell' }, 0);
-    guest.take({ v: 1, t: 'status', s: 'blocked' }, 0);
+    guest.take({ v: 1, t: 'bell' });
+    guest.take({ v: 1, t: 'status', s: 'blocked' });
     expect(guest.snapshot.attention).toBe(true);
     expect(shown).toEqual([]);
     // The user's own terminal, the same moment: one.
-    const own = new SignalStore();
+    const own = new SignalStore(fakeClock());
     own.meta = { userId: 'u-guest', tabId: 'o1', label: 'shell', machine: 'laptop', guest: false };
-    own.take({ v: 1, t: 'bell' }, 0);
+    own.take({ v: 1, t: 'bell' });
     h.restore();
     expect(shown).toEqual(['Lem|shell on laptop: Bell']);
   });

@@ -82,16 +82,19 @@ test('terminal status on the tabs', async ({ page }) => {
   await tab(page, RES.termA).locator('button').first().click();
   await run(page, a, 'title', 'title done');
   await shoot(page, 'titles');
+  await run(page, a, 'titlelong', 'titlelong done');
+  await shoot(page, 'title-long');
+  await run(page, a, 'title', 'title done');
 
   await tab(page, RES.termB).locator('button').first().click();
   await run(page, b, 'belllater', '$');
   await tab(page, RES.termA).locator('button').first().click();
-  await expect(tab(page, RES.termB).getByTestId('tab-attention')).toBeVisible({ timeout: 10_000 });
+  await expect(tab(page, RES.termB).getByTestId('term-attention')).toBeVisible({ timeout: 10_000 });
   await shoot(page, 'attention');
 
   for (const s of ['working', 'blocked', 'done', 'error', 'idle']) {
     await run(page, a, `st-${s}`, `st-${s} done`);
-    await expect(tab(page, RES.termA).getByTestId('tab-state')).toHaveAttribute('data-state', s);
+    await expect(tab(page, RES.termA).getByTestId('term-state')).toHaveAttribute('data-state', s);
     await shoot(page, `state-${s}`);
   }
 

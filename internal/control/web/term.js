@@ -376,8 +376,10 @@
  * A title and a state go at most once every SIGNALS.every ms, the last one
  * made meanwhile (latestSender). The dashboard takes these from terminal
  * frames only, holds each to 4 a second, cleans a title again and shows it
- * beside its own label and the machine's name (runtime/terminal-signals.ts).
- * A view sends them too, and nothing else changes for it.
+ * on a tab of the user's own machine only, last, in a style of its own
+ * (runtime/terminal-signals.ts, docs/protocol/terminal-status.md). A view
+ * sends its state and bell, never a title (someone else's machine: its
+ * dashboard shows none, and the frame sends none).
  *
  * Flow control. The engine's output takes the stream's SWSP v4 credit (a
  * 1 MiB window); this frame grants it back as xterm parses the output
@@ -3987,10 +3989,13 @@ function main() {
         },
     });
     // Status (header comment): the program's title, its bell and its OSC
-    // 7501 state go to the dashboard for the tab, display only, in a view
-    // too. Nothing goes back to the program: no title report (windowOptions)
-    // and no answer to an OSC 7501 query.
-    const sendTitle = latestSender((s) => frame.post({ v: 1, t: 'title', s }), SIGNALS.every);
+    // 7501 state go to the dashboard for the tab, display only; a view sends
+    // its state and bell, never a title (the dashboard shows none on a share,
+    // and takes none). Nothing goes back to the program: no title report
+    // (windowOptions) and no answer to an OSC 7501 query.
+    const sendTitle = latestSender((s) => {
+        if (!viewMode) frame.post({ v: 1, t: 'title', s });
+    }, SIGNALS.every);
     const sendStatus = latestSender((s) => frame.post({ v: 1, t: 'status', s }), SIGNALS.every);
     resetStatus = () => {
         sendTitle('');

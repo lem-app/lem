@@ -175,7 +175,14 @@ export class Notifier {
     try {
       const n = new this.api(title, { body, tag: `lem-${about.tabId}` });
       n.onclick = () => {
+        // The keys to the dashboard first, never back to a frame: the window
+        // coming back would return them to whichever terminal had them, and
+        // the user's next keys (a "y" and Enter for the one this names)
+        // would land there. The named tab's own button takes them; a click
+        // or Enter on it shows the tab and gives that terminal the keys.
+        keysToTab(about.tabId);
         window.focus();
+        keysToTab(about.tabId);
         n.close();
       };
     } catch {
@@ -185,6 +192,25 @@ export class Notifier {
     }
     return true;
   }
+}
+
+/**
+ * After a notification's click: the keys in the dashboard, on the named
+ * tab's own button (TabStrip's data-tab) if it is in the page, else off
+ * whatever had them (a frame included). Never in a frame.
+ */
+export function keysToTab(tabId: string): void {
+  if (typeof document === 'undefined') return;
+  for (const el of document.querySelectorAll<HTMLElement>('[data-tab]')) {
+    if (el.getAttribute('data-tab') !== tabId) continue;
+    const b = el.querySelector<HTMLElement>('button');
+    if (b === null) break;
+    b.focus();
+    if (document.activeElement === b) return;
+    break;
+  }
+  const a = document.activeElement;
+  if (a instanceof HTMLElement) a.blur();
 }
 
 const notifiers = new Map<string, Notifier>();

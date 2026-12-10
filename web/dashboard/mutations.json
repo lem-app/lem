@@ -1557,13 +1557,13 @@
     ]
   },
   "signal-title-clean": {
-    "control": "ADR-0015 §10: a title is cleaned again before it is shown (no control, bidi or invisible character, at most 120 bytes)",
+    "control": "ADR-0015 §10: a title is cleaned again for the chrome before it is shown (chromeTitle)",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
       {
-        "find": "const title = cleanTitle(m.s);",
-        "replace": "const title = m.s;"
+        "find": "this.title.offer(chromeTitle(m.s));",
+        "replace": "this.title.offer(m.s);"
       }
     ]
   },
@@ -1608,6 +1608,98 @@
       {
         "find": "    if (last !== undefined && now - last < NOTIFY_RATE.perTab) return false;\n",
         "replace": ""
+      }
+    ]
+  },
+  "signal-latest": {
+    "control": "Review of #303 S2-3: past the rate a title or state waits, and the newest one lands",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    this.pending = { v };\n",
+        "replace": "    return;\n"
+      }
+    ]
+  },
+  "signal-title-invisible": {
+    "control": "Review of #303 S2-1: the chrome's title drops invisible and format characters (fillers, joiners, selectors, tags, bidi)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    .replace(INVISIBLE, '')\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-title-symbols": {
+    "control": "Review of #303 S2-1: the chrome's title keeps letters, marks, digits, punctuation and printable ASCII only (no emoji or pictograph like the dashboard's marks)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    .replace(NOT_ALLOWED, '')\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-title-marks": {
+    "control": "Review of #303 S2-1: at most MARKS_MAX combining marks on a character",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    .replace(STRAY_MARKS, '')\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-reset-reload": {
+    "control": "Review of #303 S2-4: a frame's reload clears its title and state",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    resetSignals(this);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-reset-live": {
+    "control": "Review of #303 S2-4: nothing shows while the connection is not open, and what was said is gone after",
+    "file": "src/components/workspace/TabSignals.tsx",
+    "tests": ["src/components/workspace/TabSignals.test.tsx"],
+    "edits": [
+      {
+        "find": "  if (!isLive) return NO_SIGNALS;\n",
+        "replace": ""
+      },
+      {
+        "find": "    if (store !== null && !isLive) store.reset();\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-guest-title": {
+    "control": "Review of #303 S1-3: no title on a terminal shared with the user (own machines only)",
+    "file": "src/components/workspace/TabSignals.tsx",
+    "tests": ["src/components/workspace/TabSignals.test.tsx"],
+    "edits": [
+      {
+        "find": "  return guest && snap.title !== '' ? { ...snap, title: '' } : snap;",
+        "replace": "  return snap;"
+      }
+    ]
+  },
+  "notify-click-keys": {
+    "control": "Review of #303 S2-2: a notification's click leaves the keys in the dashboard, never in a terminal",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "replace": "        window.focus();\n"
       }
     ]
   }

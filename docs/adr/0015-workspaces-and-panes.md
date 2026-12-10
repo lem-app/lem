@@ -8,9 +8,10 @@
   records the rulings. Appendix A has the disposition of every finding. **Built (amended
   2026-12-10):** step 0's measurements; the focus guard, built ahead of this design (§13) and
   shipped in 0.1.10 (2026-12-10); §8.4's second relay bucket (PR #250, migration 18). Steps 1 to 8
-  are not built. *Amended 2026-12-10 (terminal status, stage 1; awaiting the owner's sign-off):*
-  `title`, `status` and `bell` are built on today's tabs, ahead of panes; a program's title shows
-  on its tab and notifications exist behind the user's own switch (§6.7, §10, §14, §15).
+  are not built. *Proposed 2026-12-10, waiting for the owner's decision (terminal status, stage
+  1, PR #303):* `title`, `status` and `bell` built on today's tabs, ahead of panes; a program's
+  title on the tabs of the user's own machines only, and notifications behind the user's own
+  switch (§6.7, §10, §14, §15). Until decided, the accepted text stands.
 - **Date:** 2026-12-07, accepted 2026-12-08 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0014 resources in their own tab;
   0015 is the next free number.
@@ -693,14 +694,14 @@ so `D` drops them from app frames whatever their content.
 |---|---|---|---|---|
 | F→D | `focus_out` | none | From a terminal frame whose iframe is `D`'s `activeElement` while `document.hasFocus()`; at most 4 a second per frame | `D` enters pane mode with that pane selected. A terminal frame can give away only its own keys |
 | D→F | `focus` | none | Terminal frames, before `D`'s own `iframe.focus()` (§6.6) | Arms typed input for 1 s |
-| F→D | `title` | `s`: text, at most 120 bytes; empty is no title | From terminal frames; at most 4 a second per frame | §10. Display only, as text after `D`'s own label (amended 2026-12-10) |
+| F→D | `title` | `s`: text, at most 120 bytes; empty is no title | From terminal frames; at most 4 a second per frame | §10. Display only, on the user's own machines only, last on the tab (proposed 2026-12-10, waiting for the owner's decision) |
 | F→D | `status` | `s`: `none`, `idle`, `working`, `blocked`, `done`, `error` | From terminal frames; at most 4 a second per frame | §10. Display only |
 | F→D | `bell` | none | The same; the frame sends at most 1 a second | §10. Display only |
 | D→F | `ping` | none | Every live frame, every 5 s (§7.6) | The frame answers `pong` |
 | F→D | `pong` | none | From **any** frame, terminal or app, as that frame's own; at most 1 per `ping` | Marks that pane alive (§7.6). The one exception to "terminal frames only": its only effect is on its own pane, so an app that withholds or forges it can only get itself reloaded, under N-30's cap |
 
 `title`, `status` and `bell` come with the terminal work that emits them (§13 step 8; built ahead
-of it on 2026-12-10, `docs/protocol/terminal-status.md`). Nothing else is added: no other text, no
+of it, proposed 2026-12-10, `docs/protocol/terminal-status.md`). Nothing else is added: no other text, no
 size, no layout, nothing naming another pane. **Re-examined against a hostile
 app:** none of them is taken from an app frame; `focus` is `D`'s to send. **Against a
 compromised terminal frame** (an xterm bug fed hostile output): it can send `focus_out` at a time it
@@ -968,14 +969,19 @@ and the bell.
   **Idle**; none for `none`. A bell is a dot on the header until the pane has the keys.
 - **Workspace strip:** each workspace's most pressing state (`blocked`, then `done`, then a bell, then
   `working`), as a dot and in the entry's accessible name.
-- **Never:** moving the keys or switching the workspace, reordering, sound, or any text from a
-  frame other than a terminal's title.
-- **Amended 2026-12-10 (stage 1, on today's tabs):** a terminal's title (OSC 0/2, as tmux passes
-  it) shows after the tab's own label and machine, as text, cleaned and cut by the frame and again by
-  `D`; the page's own title stays `D`'s. **Failed** (`error`) joins the words. System notifications
-  exist behind the user's own **Notifications** switch (the browser's permission asked only in that
-  click): only while the page is hidden, in `D`'s fixed words with the tab's label and machine,
-  never a frame's text, never for a share's terminal, rate-limited.
+- **Never:** moving the keys or switching the workspace, reordering, sound, system notifications (LATER, with their
+  own permission prompt), program-set titles or any text from a frame (ADR-0003 §5 stands).
+- **Proposed 2026-12-10, waiting for the owner's decision (stage 1, on today's tabs):** a
+  terminal's title (OSC 0/2, as tmux passes it) on the tabs of the **user's own machines only**,
+  never on a terminal shared with them; last on the tab, after the label, the machine name and
+  every mark; italic, quieter, in `D`'s quotation marks, in `<bdi>`; it gives way before the label
+  or machine name loses a character; out of the button's name; cleaned and cut by the frame and
+  again by `D` for the chrome (letters, marks, digits, punctuation, spaces only); cleared when its
+  connection is not open. The page's own title stays `D`'s. **Failed** (`error`) joins the words.
+  System notifications behind the user's own **Notifications** switch (the browser's permission
+  asked only in that click): only while the page is hidden, in `D`'s fixed words with the tab's
+  label and machine, never a frame's text, never for a share's terminal, rate-limited; a click
+  leaves the keys in `D`. `docs/protocol/terminal-status.md` has the detail.
 - From terminal frames only (§6.7). A share's pane shows its status under the whose mark.
 
 ## 11. Security (Q8)
@@ -1003,7 +1009,7 @@ and the bell.
 - **The wire contract:** `workspace_state` version 2, 32 KiB for the workspace messages; **the
   4-level depth cap is unchanged** for every channel.
 - **Unchanged:** labels, origins, the sandbox and every frame's `allow`; every listener rule; "`D` shows no frame-supplied title,
-  icon or location" (amended 2026-12-10: a terminal's title, as text beside `D`'s own, §10); the reconnect cap; program copy; sign-out. **Nothing else is loosened.**
+  icon or location" (proposed 2026-12-10, waiting for the owner's decision: a terminal's title on the user's own machines, §10); the reconnect cap; program copy; sign-out. **Nothing is loosened** (until that decision).
 
 ### 11.2 Threats
 
@@ -1125,7 +1131,7 @@ an engine release.
 Layouts shared with other people and any shared canvas; floating panes; tabbed stacks; in the first
 build, pane kinds beyond terminal, app and empty (status, notes and files come next, §3.6); one
 terminal mirrored in two panes (LATER, if wanted); duplicates of shared apps; one connection serving several panes;
-program titles in place of `D`'s own labels; sounds; a command palette (LATER); files
+program titles in `D`'s chrome; system notifications and sounds (both proposed 2026-12-10 for the user's own machines, §10, waiting for the owner's decision); a command palette (LATER); files
 dropped onto a terminal (the terminal work); dragging panes between browser windows; synced keys,
 zoom or current workspace; a key path from app frames; any engine change.
 
@@ -1144,7 +1150,7 @@ zoom or current workspace; a key path from app frames; any engine change.
 | Live resize while a divider is dragged | Resize storms on the engine and every viewer of a shared window |
 | Syncing the current workspace, keys and zoom | Devices would move each other's view |
 | An operation log or CRDT for the layout | One user's document, rarely written twice at once; the per-workspace merge and `normalise` suffice |
-| A frame message carrying the program's title | ADR-0003 §5. Reversed 2026-12-10: `title`, text only, beside `D`'s own label (§10) |
+| A frame message carrying the program's title | ADR-0003 §5. Proposed 2026-12-10, waiting for the owner's decision: `title`, on the user's own machines only, last and in its own style (§10) |
 | A relay handle per share (revision 2's O-11) | A guest of *k* shares would hold 16 × (*k* + 1) allocations, *k* set by others: one person could take the whole `total-quota` (§8.4) |
 | Capping relay mints to 2 distinct share handles per user per credential lifetime | Sound, but a CP-side rule with state per user and lifetime, for the same bound the second handle gives by construction |
 

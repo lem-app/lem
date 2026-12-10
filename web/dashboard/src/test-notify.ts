@@ -20,11 +20,16 @@ import { vi } from 'vitest';
 
 /** A stand-in for the browser's Notification that records what it shows
  * ("title|body"). */
-export function fakeApi(permission: NotificationPermission, shown: string[]) {
+export function fakeApi(
+  permission: NotificationPermission,
+  shown: string[],
+  made: { onclick: unknown; close(): void }[] = [],
+) {
   const C = function (this: { onclick: unknown; close(): void }, title: string, opts?: NotificationOptions) {
     shown.push(`${title}|${opts?.body ?? ''}`);
     this.onclick = null;
     this.close = () => {};
+    made.push(this);
   } as unknown as {
     new (title: string, options?: NotificationOptions): { onclick: unknown; close(): void };
     permission: NotificationPermission;
@@ -42,6 +47,36 @@ export function setVisibility(v: DocumentVisibilityState): void {
 
 export function resetVisibility(): void {
   Reflect.deleteProperty(document, 'visibilityState');
+}
+
+/** A clock for a SignalStore: time moves only by advance, which runs the
+ * timers due on the way, in order. */
+export function fakeClock() {
+  let t = 0;
+  let next = 0;
+  let timers: { at: number; id: number; fn: () => void }[] = [];
+  return {
+    now: () => t,
+    later: (fn: () => void, ms: number): unknown => {
+      const id = ++next;
+      timers.push({ at: t + ms, id, fn });
+      return id;
+    },
+    cancel: (id: unknown) => {
+      timers = timers.filter((x) => x.id !== id);
+    },
+    advance(ms: number): void {
+      const end = t + ms;
+      for (;;) {
+        const due = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (due === undefined) break;
+        timers = timers.filter((x) => x !== due);
+        t = Math.max(t, due.at);
+        due.fn();
+      }
+      t = end;
+    },
+  };
 }
 
 /** The page hidden, until restore (visible). */

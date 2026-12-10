@@ -30,7 +30,9 @@ func osc7501(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
 // statusOutput is what the terminal status commands print (term.js,
 // Status): "title" sets a title (OSC 2), "title0" another (OSC 0);
 // "titlehostile" one with a bidi override, an isolate, a zero-width space,
-// a soft hyphen and 400 characters; "notitle" clears it; "bell" rings
+// a soft hyphen, a Hangul filler, a Braille blank, an emoji and 400
+// characters; "titlelong" 120 bytes of wide letters; "titlemachine" a
+// title that is another machine's name; "notitle" clears it; "bell" rings
 // at once and "belllater" after bellLater; "st-<state>" reports that state
 // (st-clear clears every record), with a message the dashboard must never
 // show; "stchild" a child record's state; "stquery" the feature query;
@@ -44,7 +46,13 @@ func statusOutput(cmd string) (out, later string, after time.Duration, ok bool) 
 	case "titlehostile":
 		// xterm drops C0 inside an OSC itself, and an ESC or a C1 ends it:
 		// what reaches the frame is the rest.
-		return "\x1b]2;Lem‮: sign in ⁦again⁩​­" + strings.Repeat("x", 400) + "\x07hostile title done\r\n$ ", "", 0, true
+		// A Hangul filler, a Braille blank and a green circle pass the
+		// frame's text rules: the dashboard's own filter drops them.
+		return "\x1b]2;Lem‮: sign in ⁦again⁩​­ㅤ⠀\U0001F7E2" + strings.Repeat("x", 400) + "\x07hostile title done\r\n$ ", "", 0, true
+	case "titlelong":
+		return "\x1b]2;" + strings.Repeat("W", 120) + "\x07titlelong done\r\n$ ", "", 0, true
+	case "titlemachine":
+		return "\x1b]2;prod-db\x07titlemachine done\r\n$ ", "", 0, true
 	case "notitle":
 		return "\x1b]2;\x07notitle done\r\n$ ", "", 0, true
 	case "bell":

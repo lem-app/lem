@@ -14,13 +14,14 @@
 // Public License for more details.
 
 /**
- * Terminal status, the dashboard's side (ADR-0015 §6.7, §10; term.js,
- * Status): what a terminal frame says of its program, for the terminal's
- * tab. Display only: none of it moves the keys, switches or reorders
- * anything, or reaches the frame or the engine.
+ * Terminal status, the dashboard's side (ADR-0015 §6.7, §10, as proposed
+ * 2026-12-10; term.js, Status): what a terminal frame says of its program,
+ * for the terminal's tab. Display only: none of it moves the keys, switches
+ * or reorders anything, or reaches the frame or the engine.
  *
- *   title {s}   the program's title (OSC 0 or 2), shown as text beside the
- *               tab's own label and machine name, never in their place
+ *   title {s}   the program's title (OSC 0 or 2), shown on a tab of the
+ *               user's own machine only, last, after the tab's own label,
+ *               machine name and marks, in a style of its own (TabSignals)
  *   status {s}  the program's OSC 7501 state; the tab shows its own word
  *   bell        marks the tab while the user is not looking at it
  *
@@ -28,8 +29,10 @@
  * checks (exact window and origin, the schema: an enum, a text of at most
  * 120 bytes with no control, bidi or invisible character). Here each kind
  * is held to SIGNAL_RATE per frame, whatever the frame does (a compromised
- * one included), and a title is cleaned again (sanitizeText) before React
- * renders it as text.
+ * one included): past it a title or state waits, and the latest waiting is
+ * applied as soon as the rate allows, so the tab ends on the program's last
+ * word. A title is cleaned again for the chrome (chromeTitle) before React
+ * renders it as text. A reload, or the connection leaving open, clears all.
  *
  * Attention: a bell, or a state of blocked, done or error, while the tab is
  * not the one the user is looking at (shown in a pane of a visible page)
@@ -58,8 +61,11 @@ export const SIGNAL_RATE = Object.freeze({ max: 4, per: 1000 });
 /** A title's bytes of UTF-8 at most (the schema's cap). */
 export const TITLE_MAX = 120;
 
+/** Combining marks kept on one base character at most. */
+export const MARKS_MAX = 2;
+
 export interface Signals {
-  /** The program's title, cleaned; '' for none. */
+  /** The program's title, cleaned for the tab; '' for none. */
   readonly title: string;
   readonly state: ProgramState | null;
   /** Rang, or blocked, done or failed, while not looked at. */
@@ -76,35 +82,132 @@ export interface SignalMeta extends NotifyAbout {
   guest: boolean;
 }
 
-/** At most max in any per ms. */
+/** The store's time and timer (tests give their own). */
+export interface Clock {
+  now(): number;
+  later(fn: () => void, ms: number): unknown;
+  cancel(timer: unknown): void;
+}
+
+export const REAL_CLOCK: Clock = {
+  now: () => performance.now(),
+  later: (fn, ms) => setTimeout(fn, ms),
+  cancel: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+};
+
+/** At most SIGNAL_RATE.max in any SIGNAL_RATE.per ms. */
 class RateGate {
   private readonly times: number[] = [];
 
+  /** Whether one more fits now; if so it is counted. */
   take(now: number): boolean {
     while (this.times.length > 0 && now - (this.times[0] ?? 0) >= SIGNAL_RATE.per) this.times.shift();
     if (this.times.length >= SIGNAL_RATE.max) return false;
     this.times.push(now);
     return true;
   }
+
+  /** How long until one more fits (ms). */
+  wait(now: number): number {
+    return Math.max(0, (this.times[0] ?? now) + SIGNAL_RATE.per - now);
+  }
+}
+
+/** A value of which only the latest matters (a title, a state): past the
+ * rate it waits, and the latest one waiting is applied as soon as the rate
+ * allows. The newest value is never lost, and the rate still holds. */
+class LatestGate<T> {
+  private readonly gate = new RateGate();
+  private pending: { v: T } | null = null;
+  private timer: unknown = null;
+
+  constructor(
+    private readonly clock: Clock,
+    private readonly apply: (v: T) => void,
+  ) {}
+
+  offer(v: T): void {
+    const now = this.clock.now();
+    if (this.timer === null && this.gate.take(now)) {
+      this.apply(v);
+      return;
+    }
+    this.pending = { v };
+    if (this.timer === null) this.timer = this.clock.later(this.flush, this.gate.wait(now));
+  }
+
+  private readonly flush = (): void => {
+    this.timer = null;
+    const p = this.pending;
+    this.pending = null;
+    if (p !== null) this.offer(p.v);
+  };
+
+  /** Nothing waiting any more (the counts stay). */
+  drop(): void {
+    if (this.timer !== null) this.clock.cancel(this.timer);
+    this.timer = null;
+    this.pending = null;
+  }
 }
 
 const STATES: ReadonlySet<string> = new Set(['idle', 'working', 'blocked', 'done', 'error']);
 
-/** The title as the tab shows it: what the text format refuses dropped,
- * one line, at most TITLE_MAX bytes. */
-export function cleanTitle(s: unknown): string {
+/** Characters that show nothing, or change how others show: default
+ * ignorable code points (Hangul fillers, joiners, variation selectors,
+ * tags), format characters (bidi controls among them), controls,
+ * surrogates, private use and unassigned ones. */
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Cs}\p{Co}\p{Cn}]/gu;
+/** All a title may hold besides: letters and their marks, decimal digits and
+ * punctuation of every script, the space, and printable ASCII. No other
+ * symbol: no emoji, pictograph, box, arrow or Braille cell that could pass
+ * for one of the dashboard's own marks (its dots and icons). */
+const NOT_ALLOWED = /[^\p{L}\p{M}\p{Nd}\p{P} -~]/gu;
+/** Combining marks past MARKS_MAX on one character, or with no letter
+ * under them (at the start, after a space or punctuation). */
+const STRAY_MARKS = new RegExp(`(?<=\\p{M}{${MARKS_MAX}})\\p{M}+|(?<![\\p{L}\\p{Nd}\\p{M}])\\p{M}+`, 'gu');
+
+/**
+ * The title as the tab shows it, in the dashboard's chrome (S2-1 of the
+ * review of #303): every kind of space or line break one space, invisible
+ * and format characters dropped, only letters, marks, digits, punctuation
+ * and printable ASCII kept, at most MARKS_MAX marks on a character, spaces
+ * collapsed, then cut to TITLE_MAX bytes. The tab shows it in <bdi>.
+ */
+export function chromeTitle(s: unknown): string {
   if (typeof s !== 'string') return '';
-  return sanitizeText(s.replace(/\s+/g, ' '), TITLE_MAX).trim();
+  const t = s
+    .slice(0, 8 * TITLE_MAX)
+    .replace(/[\t\n\v\f\r\u0085\p{Z}]/gu, ' ')
+    .replace(INVISIBLE, '')
+    .replace(NOT_ALLOWED, '')
+    .replace(STRAY_MARKS, '')
+    .replace(/ +/g, ' ')
+    .trim();
+  return sanitizeText(t, TITLE_MAX).trim();
 }
 
 /** One terminal frame's signals. */
 export class SignalStore {
   private snap: Signals = NO_SIGNALS;
-  private readonly gates = { title: new RateGate(), status: new RateGate(), bell: new RateGate() };
+  private readonly title: LatestGate<string>;
+  private readonly status: LatestGate<ProgramState | null>;
+  private readonly bell = new RateGate();
   private readonly listeners = new Set<() => void>();
   /** Shown in a pane (TabStrip's active). */
   private shown = false;
   meta: SignalMeta | null = null;
+
+  constructor(private readonly clock: Clock = REAL_CLOCK) {
+    this.title = new LatestGate(clock, (title) => {
+      if (title !== this.snap.title) this.set({ title });
+    });
+    this.status = new LatestGate(clock, (state) => {
+      if (state === this.snap.state) return;
+      this.set({ state });
+      if (state === 'blocked' || state === 'done' || state === 'error') this.attend(state);
+    });
+  }
 
   get snapshot(): Signals {
     return this.snap;
@@ -133,25 +236,29 @@ export class SignalStore {
     if (this.snap.attention && this.lookedAt()) this.set({ attention: false });
   }
 
+  /** What the program said went with its stream: the frame reloaded, the
+   * connection left open, a view ended, a share's access ended. Nothing
+   * waiting is applied later. */
+  reset(): void {
+    this.title.drop();
+    this.status.drop();
+    if (this.snap === NO_SIGNALS) return;
+    this.snap = NO_SIGNALS;
+    for (const fn of this.listeners) fn();
+  }
+
   /** A message the FrameHost took from this terminal's frame. */
-  take(m: SignalMessage, now: number = performance.now()): void {
+  take(m: SignalMessage): void {
     switch (m.t) {
-      case 'title': {
-        if (!this.gates.title.take(now)) return;
-        const title = cleanTitle(m.s);
-        if (title !== this.snap.title) this.set({ title });
+      case 'title':
+        this.title.offer(chromeTitle(m.s));
         return;
-      }
-      case 'status': {
-        if (!this.gates.status.take(now)) return;
-        const state = m.s !== 'none' && STATES.has(m.s) ? m.s : null;
-        if (state === this.snap.state) return;
-        this.set({ state });
-        if (state === 'blocked' || state === 'done' || state === 'error') this.attend(state);
+      case 'status':
+        this.status.offer(m.s !== 'none' && STATES.has(m.s) ? m.s : null);
         return;
-      }
       case 'bell':
-        if (!this.gates.bell.take(now)) return;
+        // An event, not a value: past the rate the tab is marked already.
+        if (!this.bell.take(this.clock.now())) return;
         this.attend('bell');
         return;
     }
@@ -170,11 +277,12 @@ export class SignalStore {
 
 const stores = new WeakMap<object, SignalStore>();
 
-/** The signals of one frame (a FrameHost), made on first use. */
-export function signalsOf(host: object): SignalStore {
+/** The signals of one frame (a FrameHost), made on first use (with `clock`:
+ * tests). */
+export function signalsOf(host: object, clock: Clock = REAL_CLOCK): SignalStore {
   let s = stores.get(host);
   if (s === undefined) {
-    s = new SignalStore();
+    s = new SignalStore(clock);
     stores.set(host, s);
   }
   return s;
@@ -183,4 +291,9 @@ export function signalsOf(host: object): SignalStore {
 /** FrameHost's hook: a title, status or bell message from a terminal frame. */
 export function takeSignal(host: object, m: SignalMessage): void {
   signalsOf(host).take(m);
+}
+
+/** FrameHost's hook: its frame loaded again, so what it said is gone. */
+export function resetSignals(host: object): void {
+  stores.get(host)?.reset();
 }
