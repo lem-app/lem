@@ -17,6 +17,7 @@ package loopback
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -202,17 +204,162 @@ func TestSECUREPcblistListenerOwner(t *testing.T) {
 			}
 		}
 
-		// V1: the same item made v6-only (inp_vflag 0x2), which anyone may
-		// bind beside an IPv4 listener and which XNU never hands an IPv4
-		// connection: the owner of 0.0.0.0:47013 (uid 502) stays allowed.
+		// S2-pre (review of PR #308): the same dual-stack item read as 0x2,
+		// as XNU shows it while its owner's bind([::1]:0) waits for the
+		// table lock. It is still a socket without IPV6_V6ONLY, which takes
+		// IPv4 again once the bind fails, so the dial is still refused.
 		m[ds+offVflag] = vflagIPv6
 		if mt, err = ParsePcblist(m); err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
 		l = FindListener(mt, netip.MustParseAddrPort("127.0.0.1:47013"))
 		pg := Guard{Pin: resource.ListenerPin{UID: fixtureForeignUID}}
+		if r := reason(pg.checkListener(l, "127.0.0.1:47013")); r != ReasonForeign {
+			t.Errorf("SECURE: %s: 0.0.0.0:47013 (uid %d) beside a dual-stack [::]:47013 (uid %d) read as vflag 0x2, pin uid %d: %+v, %s", f.name, fixtureForeignUID, fixtureRunnerUID, fixtureForeignUID, l, r)
+		}
+
+		// V1: the item made truly v6-only (IN6P_IPV6_V6ONLY set, vflag 0x2),
+		// which anyone may bind beside an IPv4 listener and which XNU never
+		// hands an IPv4 connection: the owner of 0.0.0.0:47013 (uid 502)
+		// stays allowed.
+		le.PutUint32(m[ds+offInpFlags:], le.Uint32(m[ds+offInpFlags:])|in6pV6Only)
+		if mt, err = ParsePcblist(m); err != nil {
+			t.Fatalf("%s: %v", f.name, err)
+		}
+		l = FindListener(mt, netip.MustParseAddrPort("127.0.0.1:47013"))
 		if err := pg.checkListener(l, "127.0.0.1:47013"); err != nil || l.Ambiguous {
 			t.Errorf("%s: 0.0.0.0:47013 (uid %d) beside a v6-only [::]:47013 (uid %d), pin uid %d: %+v, %v", f.name, fixtureForeignUID, fixtureRunnerUID, fixtureForeignUID, l, err)
+		}
+	}
+}
+
+// The recorded sockets' xso_family and IN6P_IPV6_V6ONLY decide which rows
+// are VflagFixed: the AF_INET listeners and the two v6-only ones
+// ([::1]:47016, sshd's [::]:22), not the dual-stack [::]:47012, nor an
+// AF_INET6 socket connected to an IPv4 peer (vflag 0x1, family 30), nor a
+// user-space item (family 0).
+func TestPcblistVflagFixed(t *testing.T) {
+	for _, f := range pcblistFixtures {
+		tb, err := ParsePcblist(fixture(t, f.name, f.sha256))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixed := map[string]bool{}
+		untrusted := 0
+		for _, s := range append(append([]Socket{}, tb.TCP...), tb.TCP6...) {
+			if s.State == stListen {
+				fixed[netip.AddrPortFrom(s.Addr, s.Port).String()] = s.VflagFixed
+			} else if !s.VflagFixed {
+				untrusted++
+			}
+		}
+		want := map[string]bool{
+			"127.0.0.1:47011": true, "[::]:47012": false, "0.0.0.0:47013": true, "127.0.0.1:47014": true,
+			"127.0.0.1:47015": true, "[::1]:47016": true, "127.0.0.1:8765": true, "0.0.0.0:22": true, "[::]:22": true,
+		}
+		if fmt.Sprint(fixed) != fmt.Sprint(want) {
+			t.Errorf("%s: listeners' VflagFixed %v, want %v", f.name, fixed, want)
+		}
+		// 15.8.2: 6 AF_INET6 sockets connected to IPv4 peers; 26.7.2: 7 of
+		// them and 13 user-space items.
+		if want := map[string]int{"pcblist_n-macos-15.8.2.bin": 6, "pcblist_n-macos-26.7.2.bin": 20}[f.name]; untrusted != want {
+			t.Errorf("%s: %d non-listeners not VflagFixed, want %d", f.name, untrusted, want)
+		}
+	}
+}
+
+// SECURE (review of PR #308, S2-pre), over the recorded table: the
+// pinned user (uid 501) listens on a dual-stack [::]:47012 with
+// SO_REUSEPORT, joined by uid 502's dual-stack [::]:47012 (the fixture's
+// item), which its owner holds flipped for the read with a failing bind:
+// vflag 0x2 (bind([::1]:0)) or 0x1 (bind([::ffff:127.0.0.1]:0)). Every
+// dial is refused, and app.discover lists the port as foreign and sends
+// it no title request. Also flipped: uid 502's 127.0.0.1:47011 made the
+// AF_INET6 socket bound to ::ffff:127.0.0.1 that it could be, read as 0x2,
+// beside the pinned user's 0.0.0.0:47011.
+func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
+	g := Guard{Pin: resource.ListenerPin{UID: fixtureRunnerUID}}
+	none := Guard{Pin: resource.ListenerPin{None: true}}
+	for _, f := range pcblistFixtures {
+		good := fixture(t, f.name, f.sha256)
+		// The pinned user's [::]:47012: a copy of uid 502's item, inserted
+		// first (the buffer is items between the header and the trailer).
+		ds := itemAt(t, good, 47012)
+		own := bytes.Clone(good[ds : ds+itemLen])
+		le.PutUint32(own[104+offSoUID:], fixtureRunnerUID)
+		base := append(append(bytes.Clone(good[:firstItem]), own...), good[firstItem:]...)
+		foreign := ds + itemLen // every original item moved by one
+		if le.Uint32(base[foreign+104+offSoUID:]) != fixtureForeignUID || binary.BigEndian.Uint16(base[foreign+offLport:]) != 47012 {
+			t.Fatalf("%s: uid 502's [::]:47012 not found", f.name)
+		}
+		for _, x := range []struct {
+			name  string
+			vflag byte
+		}{{"0x3 (not flipped)", vflagIPv4 | vflagIPv6}, {"0x2 (bind([::1]:0))", vflagIPv6}, {"0x1 (bind([::ffff:127.0.0.1]:0))", vflagIPv4}} {
+			m := bytes.Clone(base)
+			m[foreign+offVflag] = x.vflag
+			tb, err := ParsePcblist(m)
+			if err != nil {
+				t.Fatalf("%s: %v", f.name, err)
+			}
+			for _, a := range []string{"127.0.0.1:47012", "[::1]:47012"} {
+				l := FindListener(tb, netip.MustParseAddrPort(a))
+				if r := reason(g.checkListener(l, a)); r != ReasonForeign {
+					t.Errorf("SECURE: %s: uid 502's [::]:47012 read as vflag %s beside uid 501's [::]: dial %s for pin uid 501: %+v, %s", f.name, x.name, a, l, r)
+				}
+			}
+			listed, rows, _ := discover(tb, DiscoverRequest{EngineUID: fixtureRunnerUID}, "")
+			if d, ok := byPort(listed)[47012]; !ok || !d.Foreign || d.UID != nil {
+				t.Errorf("SECURE: %s: vflag %s: app.discover lists 47012 as %+v (ok %v), want foreign with no single owner", f.name, x.name, d, ok)
+			}
+			tf := newTitleFetch(fixtureRunnerUID, "/proc")
+			var dialled func() []uint16
+			tf.dial, dialled = recordDials()
+			tf.titles(context.Background(), listed, rows)
+			if slices.Contains(dialled(), 47012) {
+				t.Errorf("SECURE: %s: vflag %s: app.discover sent 47012 a title request (dialled %v)", f.name, x.name, dialled())
+			}
+			if !slices.Contains(dialled(), 47015) {
+				t.Errorf("%s: vflag %s: the control, uid 501's own 127.0.0.1:47015, was not asked for a title (dialled %v)", f.name, x.name, dialled())
+			}
+		}
+
+		// The foreign [::] alone, read as 0x2 (for 127.0.0.1) or as 0x1
+		// (for ::1): a none pin, which allows a dial only where nothing
+		// listens, is refused.
+		for _, x := range []struct {
+			vflag byte
+			dial  string
+		}{{vflagIPv6, "127.0.0.1:47012"}, {vflagIPv4, "[::1]:47012"}} {
+			m := bytes.Clone(good)
+			m[ds+offVflag] = x.vflag
+			tb, err := ParsePcblist(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := FindListener(tb, netip.MustParseAddrPort(x.dial))
+			if r := reason(none.checkListener(l, x.dial)); r != ReasonForeign {
+				t.Errorf("SECURE: %s: none pin, uid 502's [::]:47012 alone read as vflag %#x, dial %s: %+v, %s", f.name, x.vflag, x.dial, l, r)
+			}
+		}
+
+		// uid 502's 127.0.0.1:47011 as an AF_INET6 socket bound to
+		// ::ffff:127.0.0.1, read as 0x2 (a tcp6 ::127.0.0.1 row), beside
+		// uid 501's 0.0.0.0:47011 (the item of 0.0.0.0:47013 moved and
+		// given uid 501). XNU hands 127.0.0.1 to the exact address first.
+		m := bytes.Clone(good)
+		ex, wc := itemAt(t, m, 47011), itemAt(t, m, 47013)
+		le.PutUint32(m[ex+104+offFamily:], afInet6)
+		m[ex+offVflag] = vflagIPv6
+		binary.BigEndian.PutUint16(m[wc+offLport:], 47011)
+		le.PutUint32(m[wc+104+offSoUID:], fixtureRunnerUID)
+		tb, err := ParsePcblist(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := FindListener(tb, netip.MustParseAddrPort("127.0.0.1:47011"))
+		if r := reason(g.checkListener(l, "127.0.0.1:47011")); r != ReasonForeign {
+			t.Errorf("SECURE: %s: uid 502's ::ffff:127.0.0.1:47011 read as vflag 0x2 beside uid 501's 0.0.0.0: %+v, %s", f.name, l, r)
 		}
 	}
 }

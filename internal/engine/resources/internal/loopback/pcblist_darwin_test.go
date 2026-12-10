@@ -91,7 +91,8 @@ func TestDarwinLiveOwnListeners(t *testing.T) {
 // on LEM_HELPER_LISTEN, port LEM_HELPER_PORT (0: any), with SO_REUSEPORT
 // when LEM_HELPER_REUSEPORT is 1, prints "ready <port>" (or "bindfail
 // <error>"), then "accept" for each connection, and exits when its stdin
-// closes.
+// closes. With LEM_HELPER_BINDLOOP set it also loops bind() on its
+// listener (bindLoop).
 func TestDarwinForeignListenerHelper(t *testing.T) {
 	host := os.Getenv("LEM_HELPER_LISTEN")
 	if host == "" {
@@ -107,6 +108,11 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 		os.Exit(1)
 	}
 	fmt.Println("ready", l.Addr().(*net.TCPAddr).Port)
+	if mode := os.Getenv("LEM_HELPER_BINDLOOP"); mode != "" {
+		for range 2 {
+			go bindLoop(l, mode)
+		}
+	}
 	go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
 	for {
 		c, err := l.Accept()
@@ -116,6 +122,28 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 		fmt.Println("accept")
 		_ = c.Close()
 	}
+}
+
+// bindLoop calls bind() on the bound listener l until the process exits.
+// Each call fails (EINVAL), but XNU's tcp6_usr_bind first sets l's
+// inp_vflag to 0x2 (mode "v6": [::1]:0) or 0x1 (mode "v4":
+// [::ffff:127.0.0.1]:0), then waits for the PCB table lock, which the
+// pcblist_n sysctl holds for its whole read, and only then restores it
+// (review of PR #308, S2-pre).
+func bindLoop(l net.Listener, mode string) {
+	sa := &unix.SockaddrInet6{Addr: netip.MustParseAddr("::1").As16()}
+	if mode == "v4" {
+		sa.Addr = netip.MustParseAddr("::ffff:127.0.0.1").As16()
+	}
+	rc, err := l.(*net.TCPListener).SyscallConn()
+	if err != nil {
+		return
+	}
+	_ = rc.Control(func(fd uintptr) {
+		for {
+			_ = unix.Bind(int(fd), sa)
+		}
+	})
 }
 
 // listenShape listens on host ("127.0.0.1", "0.0.0.0", "::" dual-stack,
@@ -171,17 +199,18 @@ type foreignListener struct {
 	accepts chan struct{}
 }
 
-// startForeign starts the helper as user. A bind the kernel refused is
-// returned as bindErr, with a nil listener.
-func startForeign(t *testing.T, bin, user, host string, port uint16, reuse bool) (f *foreignListener, bindErr string) {
+// startForeign starts the helper as user, with env (NAME=value) added to
+// its environment. A bind the kernel refused is returned as bindErr, with
+// a nil listener.
+func startForeign(t *testing.T, bin, user, host string, port uint16, reuse bool, env ...string) (f *foreignListener, bindErr string) {
 	t.Helper()
 	r := "0"
 	if reuse {
 		r = "1"
 	}
-	cmd := exec.Command("sudo", "-n", "-u", user, "/usr/bin/env", "LEM_HELPER_LISTEN="+host,
-		"LEM_HELPER_PORT="+strconv.Itoa(int(port)), "LEM_HELPER_REUSEPORT="+r,
-		bin, "-test.run=^TestDarwinForeignListenerHelper$", "-test.count=1")
+	args := append([]string{"-n", "-u", user, "/usr/bin/env", "LEM_HELPER_LISTEN=" + host,
+		"LEM_HELPER_PORT=" + strconv.Itoa(int(port)), "LEM_HELPER_REUSEPORT=" + r}, env...)
+	cmd := exec.Command("sudo", append(args, bin, "-test.run=^TestDarwinForeignListenerHelper$", "-test.count=1")...)
 	cmd.Dir = "/"
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -483,4 +512,110 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	}
 	t.Logf("V1: uid %d's v6-only [::]:%d (V6Only %v) beside uid %d's 0.0.0.0:%d: lookup %+v; guarded dial to %v connected, own accepts %d, foreign 0",
 		uid, p, row.V6Only, me, p, l, ap, own.n.Load())
+}
+
+// SECURE (review of PR #308, S2-pre), live: lemforeign joins this user's
+// SO_REUSEPORT dual-stack [::]:P with its own dual-stack [::]:P and loops
+// bind() on it (bindLoop), so that its row may read as v6-only (0x2, out
+// of a 127.0.0.1 dial's levels) or as a tcp 0.0.0.0 (0x1, out of a ::1
+// dial's). Each table read must still leave the dial ambiguous, every
+// guarded dial must be refused, and neither listener may see a
+// connection. How many reads caught the flip is logged: the kernel's
+// side is a race, so a run that caught none shows only that the guard
+// held, not the flip itself.
+func TestSECUREDarwinForeignVflagFlip(t *testing.T) {
+	user := os.Getenv("LEM_TEST_FOREIGN_USER")
+	if user == "" {
+		requireLive(t, "LEM_TEST_FOREIGN_USER is not set")
+	}
+	uid := lookupUID(t, user)
+	bin := helperBinary(t)
+	for _, x := range []struct{ mode, dial string }{{"v6", "127.0.0.1"}, {"v4", "::1"}} {
+		// A subtest each, so that its helper (two threads in a bind loop)
+		// is stopped before the next starts.
+		t.Run(x.mode, func(t *testing.T) { flipOnce(t, bin, user, uid, x.mode, x.dial) })
+	}
+}
+
+// flipOnce is one shape of TestSECUREDarwinForeignVflagFlip: mode is
+// the helper's bind loop, addr the address dialled.
+func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
+	const reads, dials = 2000, 200
+	own, err := listenShape("::", "0", true)
+	if err != nil {
+		t.Fatalf("own SO_REUSEPORT listener on [::]: %v", err)
+	}
+	var ownAccepts atomic.Int32
+	go func() {
+		for {
+			c, err := own.Accept()
+			if err != nil {
+				return
+			}
+			ownAccepts.Add(1)
+			_ = c.Close()
+		}
+	}()
+	port := uint16(own.Addr().(*net.TCPAddr).Port)
+	f, bindErr := startForeign(t, bin, user, "::", port, true, "LEM_HELPER_BINDLOOP="+mode)
+	if f == nil {
+		_ = own.Close()
+		if strings.Contains(bindErr, "address already in use") {
+			t.Logf("SECURE: the kernel refused uid %d joining uid %d's SO_REUSEPORT [::]:%d: %s", uid, me, port, bindErr)
+			return
+		}
+		t.Fatalf("foreign SO_REUSEPORT join of [::]:%d: %s", port, bindErr)
+	}
+	// XNU copies the newest PCBs first: listeners opened now put the
+	// foreign item later in each read, after its bind has blocked.
+	for range 64 {
+		listen(t, "tcp4", "127.0.0.1:0")
+	}
+	ap := netip.AddrPortFrom(netip.MustParseAddr(addr), port)
+	flipped, allowed := 0, 0
+	var allowedAs Listener
+	for range reads {
+		tb, err := ReadTables("/proc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range tb.TCP6 {
+			if s.Port == port && s.UID == uid && s.State == stListen && s.V6Only {
+				flipped++
+			}
+		}
+		for _, s := range tb.TCP {
+			if s.Port == port && s.UID == uid && s.State == stListen {
+				flipped++
+			}
+		}
+		if l := FindListener(tb, ap); !l.Found || !l.Ambiguous {
+			allowed++
+			allowedAs = l
+		}
+	}
+	g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
+	refused := 0
+	for range dials {
+		if reason(dial(g, ap.String())) == ReasonForeign {
+			refused++
+		}
+	}
+	foreignAccepts := 0
+drain:
+	for {
+		select {
+		case <-f.accepts:
+			foreignAccepts++
+		case <-time.After(200 * time.Millisecond):
+			break drain
+		}
+	}
+	_ = own.Close()
+	t.Logf("SECURE: uid %d's [::]:%d joined by uid %d's, bind loop %q: %d of %d reads caught its row flipped; %d reads left %v unambiguous (last %+v); %d of %d guarded dials refused %s; accepts: own %d, foreign %d",
+		me, port, uid, mode, flipped, reads, allowed, ap, allowedAs, refused, dials, ReasonForeign, ownAccepts.Load(), foreignAccepts)
+	if allowed != 0 || refused != dials || foreignAccepts != 0 || ownAccepts.Load() != 0 {
+		t.Fatalf("SECURE: a flipped foreign row let a dial to %v through: %d reads unambiguous, %d of %d dials refused, foreign accepts %d, own accepts %d",
+			ap, allowed, refused, dials, foreignAccepts, ownAccepts.Load())
+	}
 }

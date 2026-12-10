@@ -45,13 +45,15 @@ const (
 	kindTcpcb  = 0x20 // XSO_TCPCB
 
 	// xinpcb_n
-	offLport = 18 // u_short inp_lport, network byte order
-	offGen   = 28 // inp_gen_t inp_gencnt, after u_int64_t inp_ppcb at 20
-	offVflag = 44 // u_char inp_vflag (the next byte is inp_ip_ttl)
-	offLaddr = 64 // 16 bytes; an IPv4 address is the last 4
+	offLport    = 18 // u_short inp_lport, network byte order
+	offGen      = 28 // inp_gen_t inp_gencnt, after u_int64_t inp_ppcb at 20
+	offInpFlags = 36 // int inp_flags (IN6P_IPV6_V6ONLY)
+	offVflag    = 44 // u_char inp_vflag (the next byte is inp_ip_ttl)
+	offLaddr    = 64 // 16 bytes; an IPv4 address is the last 4
 	// xsocket_n
 	offXsoSo    = 8  // u_int64_t xso_so, after xso_len and xso_kind
 	offProtocol = 36 // int xso_protocol
+	offFamily   = 40 // int xso_family
 	offSoUID    = 64 // uid_t so_uid
 	offLastPID  = 68 // pid_t so_last_pid, after so_uid (app.discover only)
 	offEPID     = 72 // pid_t so_e_pid (app.discover only)
@@ -60,6 +62,10 @@ const (
 
 	vflagIPv4 = 0x1 // INP_IPV4
 	vflagIPv6 = 0x2 // INP_IPV6
+
+	in6pV6Only = 0x8000 // IN6P_IPV6_V6ONLY in inp_flags
+	afInet     = 2      // AF_INET
+	afInet6    = 30     // AF_INET6 on darwin
 
 	ipprotoTCP   = 6
 	tcpsListen   = 1  // TCPS_LISTEN
@@ -105,6 +111,13 @@ func knownKind(k uint32) bool {
 // rows, where Linux puts a dual-stack socket too, and a 0x2 row is
 // V6Only. The UID is so_uid; a row is LISTEN when t_state is TCPS_LISTEN.
 // The result is marked Darwin, for FindListener's cross-level rule.
+//
+// A row's vflag is VflagFixed only for an AF_INET socket read as 0x1 and
+// an AF_INET6 socket with IN6P_IPV6_V6ONLY read as 0x2 (xso_family and
+// inp_flags, which cannot change once the socket is bound). Any other
+// socket's owner can flip its vflag for the length of the read with a
+// failing bind() (ADR-0008 §15, "a foreign socket's inp_vflag"), so
+// FindListener reads such a row in both families.
 //
 // It fails, and the whole table with it, on: a header whose xig_len is not
 // 24; a record whose kind is unknown, out of the item's order or whose
@@ -181,7 +194,8 @@ func parsePcb(b []byte, off int) (s Socket, v6 bool, next int, err error) {
 	if st == tcpsListen {
 		s.State = stListen
 	}
-	switch vflag := inp[offVflag]; vflag {
+	vflag := inp[offVflag]
+	switch vflag {
 	case vflagIPv4:
 		s.Addr = netip.AddrFrom4([4]byte(inp[offLaddr+12 : offLaddr+16]))
 	case vflagIPv6, vflagIPv4 | vflagIPv6:
@@ -190,5 +204,9 @@ func parsePcb(b []byte, off int) (s Socket, v6 bool, next int, err error) {
 	default:
 		return Socket{}, false, 0, fmt.Errorf("pcblist: inp_vflag %#x", vflag)
 	}
+	// Not a check: an unexpected family (0 on user-space items) only leaves
+	// the row's vflag untrusted.
+	fam, v6only := int32(le.Uint32(so[offFamily:])), le.Uint32(inp[offInpFlags:])&in6pV6Only != 0
+	s.VflagFixed = (vflag == vflagIPv4 && fam == afInet) || (vflag == vflagIPv6 && fam == afInet6 && v6only)
 	return s, v6, off, nil
 }
