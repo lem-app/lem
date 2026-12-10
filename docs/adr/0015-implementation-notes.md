@@ -577,6 +577,127 @@ Readings of the ADR where another reading was possible:
 9. **Every write is checked first** (the CP's rules, rule 7 by resource, the schema with its 32 KiB
    cap). One that fails is a bug of this build: never sent, and the refused-write banner shows.
 10. **Share panes found in a stored document are kept**, hidden, in the model: today's view never
-    shows or closes them, and they are written back as they were.
+    shows or closes them, and they are written back as they were. (Superseded in step 2b, §4: they
+    are panes of the view.)
 11. **A workspace closed here and changed on another device** is kept (the stored one), with the
     panes closed here as its empty pane (§4.6).
+
+## 4. Step 2b: placed from the tree, shared panes, the keys (§13 row 2)
+
+Branch `feat/panes-step2b`, on step 2. Still no new control: no workspace strip, no split button, no
+dividers. With `LEM_PANES` off, and on with no new control, the screen is today's: one pane, side by
+side, one above the other, full screen.
+
+| What | Code | Tests |
+|---|---|---|
+| `Workspace` is `Workspaces` | `runtime/workspace.ts` and its users | the suites, renamed |
+| Every frame slot a child of one flat grid, placed from the tree; never moved in the DOM | `runtime/layout/place.ts`; `Workspaces.shownTree`; `components/WorkspaceView.tsx`, `workspace/Panes.tsx` (`area`) | `place.test.ts` (today's three grids exactly; any tree tiles the grid); `workspace.test.tsx` (the layouts, a switch and another device's document: no frame leaves the DOM, every frame element the same) |
+| Shared panes in the document: kept with their `share_id`, connected only through Shared with me | `Workspaces.reconcileShares`, `take`, `refold`; `layout/today.ts` (the view holds every pane); `Panes.tsx` ("Access ended") | `workspace-panes.test.ts`; mutations `share-pane-fits`, `share-pane-new-share`, `share-pane-one-terminal`, `share-pane-ended-replaced` |
+| The keys line, the mark on the pane that tried, the take-back (the guard's, as it was) | `WorkspaceView.tsx` (`KeysLineView`), `workspace/keys.ts` | `workspace.test.tsx` |
+| §6.3: the keys to the Workspace when their pane stops being shown; by no act of the user's (another device, an inventory read, a share's end, a pane taken to its own tab from another page) Enter and Space press nothing for 800 ms | `runtime/focus-guard.ts` (`HUSH_MS`, `setFrames(…, { auto })`, `moved`); `Workspaces.autoMark`; `accessEnded` | `focus-guard.test.ts`, `workspace.test.tsx`; mutations `keys-hush`, `keys-hush-hidden`, `keys-hush-gone`, `keys-share-end`, `keys-share-end-auto`, `keys-hush-held`, `keys-hush-release`; `web/tests-runtime/tests/specs/workspace-keys.spec.ts` (WB-19), runtime mutation `keys-hush` |
+| Switching the current workspace; `hold` for presses and drags, wired to the deferred take | `Workspaces.switchTo`, `hold`, `setHold`; `lib/viewport.ts` (`watchPress`); `session/page.ts` | `workspace-panes.test.ts` |
+| Review of #298: normalise's fall-through is loud (S3-1); share panes count against the tab cap (S3-3); a generator of deep and wide trees (S3-7); turning `LEM_PANES` on and machine IDs (S3-5) | `layout/normalise.ts` (`NotSettled`); `Workspaces.full`; `test-layout.ts` (`randomState(r, true)`); `docs/operations/upgrade.md` | `normalise-loud.test.ts`; `normalise.test.ts` (1,500 deep states: 1,303 four levels deep, 642 past 8 leaves) |
+
+Readings of the ADR where another reading was possible (the implementer's, not the owner's):
+
+12. **The file stays `runtime/workspace.ts`, and `useLem().workspace` keeps its name.** The class is
+    `Workspaces`; the mutation lists and the specs name the file, and the view's own rename to
+    "Workspaces" at `/workspaces` is step 3's.
+13. **The tree drawn is today's view as a tree** (`shownTree`): one leaf, or a split of two in the
+    layout's direction, its weights the current workspace's when its root is that same split. A tree
+    of more than two leaves (only another build makes one) is still shown as today's view projects
+    it (S3-4, step 3). Full screen draws the tab alone. A pane's head is drawn only for a placed
+    leaf; before, the second head stayed mounted, hidden. Heads are not frames.
+14. **The grid's tracks are `minmax(0, <weight>fr)`, the weights summing to 10000**, not fractions of
+    one: fr values summing under 1 leave part of the grid empty.
+15. **A share's pane is a pane of the view, as an own tab is** (§8: shared panes are synced). The
+    view holding them fixes S3-2 (a reorder in the view no longer moves them) and S3-3 (they count
+    against the tab cap) without a second count. Adopted from another device, it waits, unconnected,
+    for Shared with me: the share by its ID, for the very machine, resource and kind; active, it
+    connects as the guest; an active app share with no port is "offline"; listed but not active yet
+    (invited, or waiting for the owner) it is "Waiting for access" (`pending`); listed but over, for
+    another resource, or not listed, it is "Access ended" and does not connect, and only the user
+    closes it (§8.2). Only that very share, listed active for that very resource, ever connects it
+    again: a share ended stays ended (its states are final), so in practice that is a pane checked
+    before the list had its share. (Corrected after review of #302, S3-4: this said "never
+    connects".) Until the list is read, a terminal share's role is taken as `terminal.viewer`, the
+    least. A document naming another share for the pane makes a new pane; the old connection ends.
+    A share's pane in its own tab is skipped, and checked again at once on Use here (S3-5). Version
+    1 still keeps a guest's tab this page's own.
+    **One pane per shared resource, in version 2** (review of #302, S2-1, S2-2): Open on a share
+    shows the pane of that machine and resource there is, terminal or app, whichever share it is
+    through, as the document keeps one (rule 7 by resource); a pane whose access ended is never the
+    answer: it is closed and the new share's opens in the focused pane. Version 1 is main's: by the
+    share only.
+16. **The keys' home is the Workspace region** (the focus guard's, as before), standing in for
+    §6.3's "the strip's entry" until step 3 draws the strip. The reviewer's note (review of #302):
+    from the region, the first Tab lands on the tab strip, and Enter on a tab shows it *and gives
+    its frame the keys* (WB-19 relies on this). So past 800 ms, Tab, Enter hands the keys to a frame;
+    from step 3's strip entry the same keys only switch workspaces, which gives none. Step 3 lands
+    the strip entry as home, and amends §6.3 only if it keeps the region.
+17. **The take-back puts the keys in the dashboard, not "back in the chosen pane"**: now ADR-0015
+    §6.2 itself, amended (review of #302). The guard's rule (§1.3), measured: a give back into a
+    frame right after a strike lands late on Chromium and undoes the take-back. The keys line says
+    where they are.
+18. **"No act of the user's" is a change made by another device's document (also the banner's "Use
+    the saved layout", which adopts it whole), an inventory read that changes or closes tabs, Shared
+    with me, a share's view ending, or a pane put in its own tab by another page.** Every update made
+    inside such a change moves `autoMark`; the next render passes it to the guard. The user's own
+    acts (a tab picked, a layout, a switch, another page) put the keys on the Workspace with no line
+    and nothing held back: the user moved them.
+19. **The 800 ms guard holds back Enter and Space only** (keydown, keypress, keyup, at the window, in
+    capture), and not in a field; Tab still moves. It starts only when the frame with the keys by
+    the dashboard's give stops being shown or leaves the page, in a layout effect, before the
+    browser paints the change (review of #302, S3-2). A key held across the change (pressed for the
+    frame, or in the 800 ms) stays held back past them, its repeats pressing nothing, until it is
+    released, at most `SWALLOW_MAX_MS` more; a fresh press past the 800 ms is the user's (S3-3). A
+    release in the 800 ms still reaches the strike's swallow's record of held keys, so a swallow
+    ends with it (S3-1).
+20. **The keys line** is one line over the top of the panes, under the tab strip, for 5 s, taking
+    no pointer: in the flow it would resize every frame as it came and went, and a terminal's resize
+    reaches its engine and every viewer. Its words: `Keys: Workspace. "shell" on "nas" is no longer
+    shown.`, and for a strike `"app" on "nas" tried to take the keys. Keys: Workspace.` (a terminal:
+    `The keys were moved to …`), beside the strike's note as before. The pane that tried is ringed
+    while the line shows.
+21. **`hold` is counted per holder** (`'press'`, step 3's `'drag'`): the document waits until the
+    last lets go. A press is any pointer press in the dashboard, bounded as the press watch already
+    is (3 s, its pointerup, cancel, blur, hidden). Version 1 ignores it.
+22. **`switchTo` is the user's act and changes no document**: the current workspace is per device.
+    No frame moves and none is given the keys.
+23. **normalise's fall-through**: a second pass that changes the layout throws `NotSettled` in a
+    development build and is logged in production (one line, `NotSettled: …`), which then runs up
+    to four passes as before. The runtime harness serves the release build, so every runtime spec
+    fails on that line (`web/tests-runtime/tests/lib/fixtures.ts`; its own test plants one: review
+    of #302, S3-7).
+
+Found while building, for the ADR's owner:
+
+- §6.2 said a taken-back key goes "back to the chosen pane"; the guard cannot do that safely.
+  §6.2 is amended (reading 17).
+- §6.3 names "the strip's entry" as the keys' home; there is no strip before step 3 (reading 16).
+- Version 2 keeps only panes on a machine ID of the minted form (step 2); a pane on any other ID is
+  closed by the next document taken. The upgrade note's query lists such machines.
+
+### 4.1 Changes with `LEM_PANES` off
+
+Step 2b changes these with the switch off too (as the review of #302 listed them, S3-6). The first
+two are security improvements; none changes what is saved.
+
+| Change | Before (main) | Now | Where |
+|---|---|---|---|
+| The pane with the keys hidden by another device's version-1 document, an inventory read that closes or changes tabs, or another page putting the pane in its own tab | the keys taken back to the Workspace, silently | the same, and the keys line says so, and Enter and Space press nothing for 800 ms | `adopt`, `reconcile`, the `elsewhere` storage event count as automatic (`autoMark`); `focus-guard.ts` (`HUSH_MS`) |
+| A guest's view ending (the share's end, a revoke) with the keys in its frame | the ended frame kept the keys | the guard takes them back to the Workspace, with the line and the 800 ms; the frame, losing them, posts `keys` `{has: false}` (below) | `watchEnds`; `accessEnded` in `WorkspaceView`'s guarded frames |
+| A strike (a frame found with the keys) | the note that stays | the same note, and the keys line for 5 s with a ring on the pane that tried | `WorkspaceView.tsx` (`onStrike`) |
+| Panes drawn | the `GRID` and `PLACE` class tables | `place()` from the tree, through `style`: the same tracks (`minmax(0, 10000fr)` for `1fr`); the unplaced second head no longer mounted hidden; the tab strip in a `relative` wrapper (the keys line's anchor) | `WorkspaceView.tsx`, `Panes.tsx`, `layout/place.ts` |
+| `openShared` | by the share only | unchanged: the one-pane-per-resource rule (and replacing an ended pane) is version 2's only (review of #302, S2-2) | `runtime/workspace.ts` |
+
+**A view frame's `keys` message** (found by `view.spec.ts` "view_size and stream_end carry numbers
+and an enum only…", which lists what a view frame may post). The message is main's (the terminal's
+KeyGate, §6.6), sent by every terminal frame, a view's included; a view's ended one now posts it
+because the take-back above blurs it. Kept, and allowed in that list, for a reason of the design: a
+view frame takes and holds the keys like any frame (its find field, its scroll keys; it sends no
+input, but the keys are in it), and the guard needs its word both ways: `has: false` to read at once
+where the keys went (the take-back, the ring, the line), `has: true` to give them back on a return to
+the browser window only if it gave them. The spec now checks every `keys` message is exactly
+`{v: 1, t: 'keys', has: <boolean>}`, nothing of the engine's, the pane's or the user's; runtime
+mutation `term-keys-fields` (a title added) fails it.

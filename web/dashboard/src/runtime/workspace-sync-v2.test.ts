@@ -49,7 +49,7 @@ import {
 import { checkRule, decode, distinctPanes, encode, leaf, panesOf, split, type Layout } from './layout/model';
 import { migrate } from './layout/migrate';
 import { normalise } from './layout/normalise';
-import { Workspace } from './workspace';
+import { Workspaces } from './workspace';
 import { EMPTY_DOC } from './workspace-doc';
 import { V2 } from './workspace-format';
 import { DEBOUNCE_MS, REFOCUS_MS, WorkspaceSync, type SyncedDoc } from './workspace-sync';
@@ -135,14 +135,14 @@ class FakeLayout implements SyncedDoc<Layout> {
 
 /** A device: today's Workspace on the version-2 model, and its sync. */
 function device(api: ReturnType<typeof cp>['api']) {
-  const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null, {
+  const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null, {
     panes: true,
   });
   const sync = new WorkspaceSync(ws.asLayout(), api, U, { format: V2 });
   return { ws, sync };
 }
 
-const view = (ws: Workspace) => {
+const view = (ws: Workspaces) => {
   const v = ws.snapshot;
   return { tabs: v.tabs.map((t) => t.id), layout: v.layout, panes: v.panes };
 };
@@ -241,7 +241,7 @@ describe('LEM_PANES on: a stored version 1', () => {
     a.sync.start();
     await tick();
     const v2 = s.state;
-    const off = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    const off = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
     const sync = new WorkspaceSync(off, api, U);
     sync.start();
     await tick(10 * DEBOUNCE_MS);

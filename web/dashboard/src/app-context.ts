@@ -19,7 +19,7 @@ import type { Signaling } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { NoticesStore } from '@/lib/notices';
-import type { Workspace } from '@/runtime/workspace';
+import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 
 export interface Lem {
@@ -27,7 +27,7 @@ export interface Lem {
   api: Api;
   signaling: Signaling;
   session: MeResponse;
-  workspace: Workspace;
+  workspace: Workspaces;
   /** Reads and writes the workspace on the control plane; absent in tests
    * that need none (then the workspace counts as saved). */
   workspaceSync?: SyncHandle;
