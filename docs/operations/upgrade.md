@@ -141,6 +141,11 @@ The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except acro
   `/var/lib/lem/control/control.db`:
   `DELETE FROM workspaces WHERE state LIKE '{"v":2,%';`. Those users start again with an empty
   workspace; their own tabs and shares are untouched.
+- **`LEM_PANES` turned off again** (ADR-0015 step 2). With it on, the dashboard moves each user's
+  workspace document to version 2 when they open it and saves version 2. Turned off, the
+  dashboard keeps version 1 and refuses a stored version 2: those users' Workspace keeps working in
+  the page but shows "Not saved" and saves nothing, until the switch is on again or the operator
+  deletes their rows as above (only layouts are lost).
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.
@@ -289,6 +294,17 @@ restoring that snapshot, and the shares and holds made since are lost with it. S
 until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS` `free` or
 `unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command, `lem-admin hold-report`, is
 there too.
+
+## The relay's peer list (2026-12-09)
+
+A TURN host set up before 2026-12-09 refuses every IPv4 peer (the template's
+`denied-peer-ip=::-::ffff:ffff` line; [`coturn.md`](coturn.md), "Checking it"), so a connection
+relays only when both ends relay. **Update the template and restart coturn:** bring the TURN
+host's bundle to a release with the fix (as in "Upgrading lem-control" step 5), then `sudo docker
+restart lem-turn-coturn-1`, unless the byte stop holds. `lem-up` alone does not restart coturn for
+a template change: the template is a bind-mounted file, which compose does not compare. A coturn
+of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it. Check as
+[`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
 
 ## The plans block (LEM_PLANS)
 

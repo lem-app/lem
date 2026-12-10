@@ -121,9 +121,34 @@ export function pruneElsewhere(storage: Storage | null, userId: string, tabIds: 
   }
 }
 
+export const CURRENT_KEY = 'lem.workspace.current.v1.';
+
+/** This device's current workspace, per user (ADR-0015 §4.6: per device,
+ * never synced): the workspace's ID. */
+export const currentKey = (userId: string): string => CURRENT_KEY + userId;
+
+/** The current workspace's ID kept in this browser, or ''. */
+export function readCurrent(storage: Storage | null, userId: string): string {
+  try {
+    return storage?.getItem(currentKey(userId)) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** Keeps the current workspace's ID, where storage allows. */
+export function writeCurrent(storage: Storage | null, userId: string, id: string): void {
+  try {
+    storage?.setItem(currentKey(userId), id);
+  } catch {
+    // Not kept; this page still follows it.
+  }
+}
+
 /** Removes everything of the workspace this browser holds (any lem.workspace
- * key): every user's but `keep`'s rail preference, open folds,
- * program-copy decisions (program-copy.ts), Notifications (notify.ts) and own-tab lines dismissed
+ * key): every user's but `keep`'s rail preference, current workspace, open
+ * folds, program-copy decisions (program-copy.ts), Notifications (notify.ts)
+ * and own-tab lines dismissed
  * (lib/own-tab.ts), all of it without; and without `keep` (a sign-out),
  * every own-tab intent too. */
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
@@ -134,6 +159,7 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
       const kept =
         keep !== undefined &&
         (k === railKey(keep) ||
+          k === currentKey(keep) ||
           k === notifyKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
           k?.startsWith(openKey(keep, '')) === true ||

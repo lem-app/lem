@@ -116,6 +116,10 @@ export interface MeResponse {
    * has own tabs on and its frames are cross-site with the dashboard;
    * absent otherwise, and then nothing about own tabs shows. */
   own_tab?: boolean;
+  /** The dashboard keeps the workspace document as version 2 (ADR-0015
+   * step 2): the deployment's LEM_PANES; absent otherwise, and then it keeps
+   * version 1 and refuses a stored version 2. */
+  panes?: boolean;
 }
 
 /** The limits a sharing route's limit_reached names (sharing-api.md §8). */
@@ -503,8 +507,8 @@ export type WorkspaceTabDoc =
   | { id: string; machine_id: string; kind: 'terminal'; ref: string }
   | { id: string; machine_id: string; kind: 'app'; ref: string };
 
-/** The workspace document of version 1 (workspace_state), the one this
- * build reads and writes: the same on every device. */
+/** The workspace document of version 1 (workspace_state): the same on every
+ * device. This build keeps it unless the deployment turns version 2 on. */
 export interface WorkspaceStateV1 {
   v: 1;
   tabs: WorkspaceTabDoc[];
@@ -528,8 +532,9 @@ export interface WorkspaceCellDoc {
   pane?: string;
 }
 
-/** The workspace document of version 2 (ADR-0015 §4.2), which the contract
- * accepts and this build never adopts or writes over (runtime/workspace-sync.ts). */
+/** The workspace document of version 2 (ADR-0015 §4.2): what this build
+ * keeps where the deployment turns it on (me.response panes); otherwise it
+ * never adopts or writes over one (runtime/workspace-format.ts). */
 export interface WorkspaceStateV2 {
   v: 2;
   workspaces: { id: string; name?: string }[];

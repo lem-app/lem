@@ -1,12 +1,34 @@
 {
   "workspace-later-version": {
     "control": "ADR-0015 §4.5: a stored document of a later version is never adopted, merged into or written over",
-    "file": "src/runtime/workspace-sync.ts",
+    "file": "src/runtime/workspace-format.ts",
     "tests": ["src/runtime/workspace-sync.test.ts"],
     "edits": [
       {
-        "find": "    if (state.v === 1) {",
-        "replace": "    if (state.v === 1 || state.v === 2) {"
+        "find": "read: (state) => (state.v === 1 ?",
+        "replace": "read: (state) => (state.v >= 1 ?"
+      }
+    ]
+  },
+  "workspace-v2-own-check": {
+    "control": "ADR-0015 §4.4, §4.6: a version-2 document the control plane would refuse is never sent",
+    "file": "src/runtime/workspace-format.ts",
+    "tests": ["src/runtime/workspace-sync-v2.test.ts"],
+    "edits": [
+      {
+        "find": "if (checkRule(state) !== 0 || !distinctPanes(state.panes)) return false;",
+        "replace": "if (state.v !== 2) return false;"
+      }
+    ]
+  },
+  "workspace-v2-normalise-read": {
+    "control": "ADR-0015 §4.4: a stored version-2 document is untrusted, normalised before it is shown, merged or written",
+    "file": "src/runtime/workspace-format.ts",
+    "tests": ["src/runtime/workspace-sync-v2.test.ts"],
+    "edits": [
+      {
+        "find": "const doc = normalise(decoded, decoded).layout;",
+        "replace": "const doc = decoded;"
       }
     ]
   },

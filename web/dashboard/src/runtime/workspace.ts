@@ -34,6 +34,12 @@
  * is for wider screens. Only the rail's state stays in this browser
  * (runtime/persist.ts).
  *
+ * Version 2 (opts.panes, the deployment's LEM_PANES): what is kept is the
+ * workspaces model of ADR-0015 §4 (toLayout, adoptLayout; layout/). The
+ * view above is its current workspace on this device (kept in this
+ * browser, persist.ts), and every change made in the view is folded into
+ * the model (layout/today.ts). A guest's tab stays this page's, as before.
+ *
  * A tab adopted from the document is closed by reconcile (its resource or
  * machine gone) only on an inventory read made after it was adopted: one
  * read earlier may predate the resource (opened on another device a moment
@@ -64,17 +70,23 @@ import { stamp } from '@/lib/stamp';
 import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
 import { FrameHost } from './frame-host';
+import { MINTED_MACHINE, type Layout as Model, type PaneDoc } from './layout/model';
+import { currentOf, fold, project } from './layout/today';
 import {
   elsewhereKey,
   pageStorage,
   pruneElsewhere,
+  readCurrent,
   readElsewhere,
   readRail,
+  writeCurrent,
   writeElsewhere,
   writeRail,
 } from './persist';
 import { ProgramCopy } from './program-copy';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
+import { V2 } from './workspace-format';
+import type { SyncedDoc } from './workspace-sync';
 import { ReconnectLimiter } from './reconnect';
 import { ResourceConnection } from './connection';
 
@@ -258,6 +270,18 @@ export class Workspace {
   readonly signal: AbortSignal = this.ended.signal;
   /** Program copy: this browser's decision per machine (program-copy.ts). */
   readonly copy: ProgramCopy;
+  /** The document is version 2 (ADR-0015 step 2, me.response panes): the
+   * model below is what is stored, and the view is today's view of it
+   * (layout/today.ts). Off, the view is the version-1 document itself. */
+  private readonly v2: boolean;
+  /** Version 2: the workspaces and panes, as stored and merged. */
+  private model: Model = V2.empty;
+  /** Version 2: this device's current workspace (never synced), by ID, and
+   * its position, for when another device closes it. */
+  private current = '';
+  private currentAt = 0;
+  /** Adopting a stored document: the view follows the model, not the reverse. */
+  private adopting = false;
 
   constructor(
     cfg: DashboardConfig,
@@ -265,12 +289,18 @@ export class Workspace {
     signaling: Signaling,
     userId: string,
     store: Storage | null = pageStorage(),
+    opts: { panes?: boolean } = {},
   ) {
     this.cfg = cfg;
     this.api = api;
     this.signaling = signaling;
     this.userId = userId;
     this.store = store;
+    this.v2 = opts.panes === true;
+    if (this.v2) {
+      const c = currentOf(this.model, readCurrent(store, userId), 0);
+      this.current = c.item.id;
+    }
     this.view = { ...this.view, rail: readRail(store, userId) };
     this.copy = new ProgramCopy(store, userId);
     // Another Workspace page of this user, in this browser, put a pane in
@@ -302,8 +332,39 @@ export class Workspace {
 
   private update(v: Partial<WorkspaceView>): void {
     this.view = { ...this.view, ...v };
+    if (
+      this.v2 &&
+      !this.adopting &&
+      (v.tabs !== undefined || v.panes !== undefined || v.layout !== undefined)
+    )
+      this.refold();
     for (const fn of this.listeners) fn();
     this.wake();
+  }
+
+  /** Version 2: a change made in the view, made in the model (layout/today.ts). */
+  private refold(): void {
+    const v = this.view;
+    const panes: PaneDoc[] = v.tabs
+      // A guest's tab stays this page's (as in version 1); a machine ID the
+      // control plane never mints could open nothing, and the wire refuses it.
+      .filter((t) => t.guest === undefined && MINTED_MACHINE.test(t.machineId))
+      .map((t) =>
+        t.ref.kind === 'app'
+          ? { id: t.id, machine_id: t.machineId, kind: 'app', ref: t.ref.id }
+          : { id: t.id, machine_id: t.machineId, kind: 'terminal', ref: t.ref.id },
+      );
+    this.model = fold(this.model, this.current, panes, { layout: v.layout, slots: v.panes }, newTabId);
+    const c = currentOf(this.model, this.current, this.currentAt);
+    this.setCurrent(c.item.id, c.index);
+  }
+
+  /** Version 2: this device's current workspace, kept in this browser. */
+  private setCurrent(id: string, at: number): void {
+    this.currentAt = at;
+    if (id === this.current) return;
+    this.current = id;
+    if (!this.signal.aborted) writeCurrent(this.store, this.userId, id);
   }
 
   /** Opens a resource in a new tab (or shows its tab) in the focused pane.
@@ -881,6 +942,57 @@ export class Workspace {
    */
   adopt(doc: WorkspaceDoc): void {
     if (this.signal.aborted) return;
+    this.take(doc);
+    if (this.lastInv !== null) this.reconcile(this.lastInv);
+  }
+
+  /**
+   * Version 2: the model as stored (ADR-0015 §4), what to keep and merge;
+   * the view is today's view of it on this device (layout/today.ts).
+   */
+  toLayout(): Model {
+    return this.model;
+  }
+
+  /**
+   * Version 2: takes the stored model, and shows this device's current
+   * workspace of it as adopt shows a version-1 document. The focus is this
+   * device's own (never synced), but for `selected`, the pane a migration
+   * selected here (§4.5).
+   */
+  adoptLayout(l: Model, selected?: string | null): void {
+    if (this.signal.aborted) return;
+    this.model = l;
+    let focus = this.view.focus;
+    if (selected !== undefined && selected !== null) {
+      const i = project(l, this.current, this.currentAt, 0).doc.panes.indexOf(selected);
+      if (i === 0 || i === 1) focus = i;
+    }
+    const p = project(l, this.current, this.currentAt, focus);
+    this.setCurrent(p.current, p.index);
+    this.adopting = true;
+    try {
+      this.take(p.doc);
+    } finally {
+      this.adopting = false;
+    }
+    if (this.lastInv !== null) this.reconcile(this.lastInv);
+  }
+
+  /** The workspace as runtime/workspace-sync.ts keeps version 2 (V2). */
+  asLayout(): SyncedDoc<Model> {
+    return {
+      toDoc: () => this.toLayout(),
+      adopt: (l, selected) => this.adoptLayout(l, selected),
+      subscribe: this.subscribe,
+      signal: this.signal,
+      tell: (notice) => this.tell(notice),
+    };
+  }
+
+  /** Takes a version-1 document as the view (adopt's work, but for the
+   * inventory's check that follows it). */
+  private take(doc: WorkspaceDoc): void {
     const d = sanitize(doc);
     const since = stamp();
     const have = new Map(this.view.tabs.map((t) => [t.id, t]));
@@ -922,7 +1034,6 @@ export class Workspace {
     this.update({ tabs, panes, layout: d.layout, focus: d.focus, full });
     for (const t of gone) t.conn?.close('user');
     if (gone.length > 0 && !this.hasFrames()) this.dropLock();
-    if (this.lastInv !== null) this.reconcile(this.lastInv);
   }
 
   /** Resolves once the shared lock is held (at once if it already is). */

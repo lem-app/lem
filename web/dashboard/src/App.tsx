@@ -37,7 +37,7 @@ import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
 import type { Workspace } from '@/runtime/workspace';
-import type { WorkspaceSync } from '@/runtime/workspace-sync';
+import type { SyncHandle } from '@/runtime/workspace-sync';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
 import { readOrigins } from '@/session/origins';
@@ -293,7 +293,7 @@ export function App({
   const api = useMemo(() => new HttpApi(), []);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
   const workspace = useRef<Workspace | null>(null);
-  const workspaceSync = useRef<WorkspaceSync | null>(null);
+  const workspaceSync = useRef<SyncHandle | null>(null);
   const signingOut = useRef(false);
   const signOutRef = useRef<(then?: string) => void>(() => {});
   const sessionId = useRef<string | null>(null);
@@ -402,11 +402,18 @@ export function App({
       // other user's workspace is never shown or written here, nor any of
       // their resources framed. Whichever request finds it out first
       // (user_mismatch, or the socket's 4003) ends it (PageSignIn).
-      const p = new PageSignIn(cfg, api, session.user.id, () => {
-        forgetSharing();
-        if (workspace.current === p.workspace) workspace.current = null;
-        if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
-      });
+      const p = new PageSignIn(
+        cfg,
+        api,
+        session.user.id,
+        () => {
+          forgetSharing();
+          if (workspace.current === p.workspace) workspace.current = null;
+          if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
+        },
+        undefined,
+        { panes: session.panes === true },
+      );
       page.current = p;
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;
