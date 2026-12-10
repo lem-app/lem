@@ -80,6 +80,8 @@ describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json
   });
 });
 
+// 1500 states a test: seconds on a loaded runner, so each has its own limit
+// (the default 5 s was passed on CI).
 describe('normalise: any state the schema takes (property)', () => {
   it('[secure] passes the checks, is idempotent, and a second pass changes nothing; never throws', () => {
     let n = 0;
@@ -100,7 +102,7 @@ describe('normalise: any state the schema takes (property)', () => {
       expect(sameLayout(normalise(d, d).layout, normalise(d, d).layout)).toBe(true);
     }
     expect(n).toBeGreaterThan(1200);
-  });
+  }, 60_000);
 
   it('[secure] the same over deep and wide trees built from late cells (review of #298, S3-7)', () => {
     let n = 0;
@@ -124,7 +126,7 @@ describe('normalise: any state the schema takes (property)', () => {
     expect(n).toBe(1500);
     expect(deep).toBeGreaterThan(1000);
     expect(wide).toBeGreaterThan(400);
-  });
+  }, 60_000);
 });
 
 describe('normalise: the steps', () => {
