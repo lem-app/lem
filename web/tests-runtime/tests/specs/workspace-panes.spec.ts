@@ -15,14 +15,14 @@
 
 // The panes switch on (ADR-0015 step 2, LEM_PANES; the fake CP's `panes`
 // global hook): an account's version-1 workspace is migrated to version 2
-// by the first page that reads it, which looks as it did; a second browser
-// of the same user sees the same layout, and each picks up the other's
-// change. Turned off again, a page leaves the version-2 document alone and
-// says "Not saved".
+// by the first page that reads it, which shows its panes as they were (now
+// tiled, step 3); a second browser of the same user sees the same
+// workspaces, and each picks up the other's change. Turned off again, a page
+// leaves the version-2 document alone and says "Not saved".
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, setGlobalHooks, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, U1, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
 
 test.afterEach(async () => {
   await setGlobalHooks([]);
@@ -44,11 +44,19 @@ async function stored(page: Page): Promise<StoredV2 | null> {
   return all.u1 ?? null;
 }
 
-/** The tab strip's order, by resource. */
-const strip = (page: Page) =>
+/** The panes shown, left to right, by resource. */
+const shown = (page: Page) =>
   workspace(page)
-    .getByTestId(/^tab-/)
-    .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')?.slice(4)));
+    .getByTestId('pane-head')
+    .evaluateAll((els) =>
+      els
+        .map((e) => ({ x: e.getBoundingClientRect().x, id: e.querySelector('[data-status]')?.getAttribute('data-testid')?.slice(4) }))
+        .sort((a, b) => a.x - b.x)
+        .map((e) => e.id),
+    );
+
+/** The workspaces in the sidebar's list. */
+const entries = (page: Page) => page.locator('[data-ws-entry]');
 
 /** The page is hidden and shown again: the dashboard reads the workspace again. */
 const shownAgain = (page: Page) =>
@@ -92,8 +100,9 @@ test('a version-1 workspace is migrated by the first page that reads it, and a s
   await one.reload();
   const wb = workspace(one);
   await expect(wb).toHaveAttribute('data-layout', 'split');
-  await expect(wb.getByRole('button', { name: 'Right pane (tabs open here)' })).toBeVisible();
-  expect(await strip(one)).toEqual([RES.termA.id, RES.a1.id, RES.a2.id]);
+  await expect(wb.getByTestId('pane-head')).toHaveCount(2);
+  expect(await shown(one)).toEqual([RES.a2.id, RES.termA.id]);
+  await expect(entries(one)).toHaveCount(2);
   await expect.poll(async () => (await stored(one))?.state.v).toBe(2);
   const v2 = await stored(one);
   expect(v2?.revision).toBe(2);
@@ -112,26 +121,28 @@ test('a version-1 workspace is migrated by the first page that reads it, and a s
   await two.setViewportSize({ width: 1440, height: 900 });
   await signIn(two, 'u1', '/workspace');
   await expect(workspace(two)).toHaveAttribute('data-layout', 'split');
-  expect(await strip(two)).toEqual([RES.termA.id, RES.a1.id, RES.a2.id]);
   await expect(workspace(two).getByTestId(`slot-${RES.a2.id}`)).toBeVisible();
   await expect(workspace(two).getByTestId(`slot-${RES.termA.id}`)).toBeVisible();
-  await expect(tab(two, RES.a1)).toHaveAttribute('data-status', 'idle');
+  expect(await shown(two)).toEqual([RES.a2.id, RES.termA.id]);
+  // a1, in the second workspace, is not started until it is shown.
+  await entries(two).nth(1).click();
+  await expect(workspace(two).getByTestId(`tab-${RES.a1.id}`)).toHaveAttribute('data-status', /^(idle|connecting|open)$/);
   await two.waitForTimeout(2000);
   expect((await stored(two))?.revision).toBe(2);
 
   // A change in the second reaches the first when it is shown again.
-  await setLayout(two, 'stack');
-  await expect.poll(async () => (await stored(two))?.state.cells[0]?.split).toBe('column');
+  await two.getByRole('button', { name: 'New workspace' }).first().click();
+  await expect.poll(async () => (await stored(two))?.state.workspaces.length).toBe(3);
   await expect
     .poll(
       async () => {
         await shownAgain(one);
         await one.waitForTimeout(300);
-        return workspace(one).getAttribute('data-layout');
+        return entries(one).count();
       },
       { timeout: 20_000, intervals: [2100] },
     )
-    .toBe('stack');
+    .toBe(3);
 
   // Turned off again: a page leaves the version-2 document as it is, "Not saved".
   await setGlobalHooks([]);

@@ -29,7 +29,13 @@
  * too. Only the dashboard starts or ends it: no frame message can.
  */
 
-import { AppWindowIcon, CircleNotchIcon, PlusIcon, TerminalWindowIcon } from '@phosphor-icons/react';
+import {
+  AppWindowIcon,
+  CircleNotchIcon,
+  CloudSlashIcon,
+  PlusIcon,
+  TerminalWindowIcon,
+} from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
@@ -49,6 +55,10 @@ import {
 import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
+import { Tiling } from '@/components/workspace/Tiling';
+import { WorkspaceList } from '@/components/workspace/WorkspaceList';
+import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
+import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import {
   closedText,
   keysMovedLine,
@@ -401,7 +411,11 @@ export function WorkspaceView({
         ? (fullPlaced.leaves[0] ?? null)
         : null
       : (placed.leaves.find((p) => p.leaf.pane === id) ?? null);
-  const paneOf = (id: string): number | null => bodyOf(id)?.index ?? null;
+  // Version 2 (LEM_PANES): the panes the tiling shows (runtime/workspace.ts shownPanes).
+  const v2 = view.tiles !== null;
+  const shownV2 = new Set(v2 ? workspace.shownPanes() : []);
+  const paneOf = (id: string): number | null =>
+    v2 ? (shownV2.has(id) ? 0 : null) : (bodyOf(id)?.index ?? null);
   const tabIn = (i: number): Tab | undefined => {
     const id = shownPanes[i] ?? null;
     return id === null ? undefined : view.tabs.find((t) => t.id === id);
@@ -552,6 +566,77 @@ export function WorkspaceView({
   // The ring: where the keys really are, not the pane tabs open in.
   const keys = useSyncExternalStore(guard.subscribe, () => guard.holder);
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
+  const [prefs] = useViewPrefs();
+  if (view.tiles !== null)
+    return (
+      <section
+        ref={section}
+        // Where the focus guard puts the keys when no frame is to have them.
+        tabIndex={-1}
+        className={cn(
+          'flex min-h-0 flex-1 flex-col outline-none',
+          full
+            ? cn(
+                'fixed inset-0 z-40 gap-0',
+                'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
+                kb === null && 'pb-[env(safe-area-inset-bottom)]',
+                fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
+              )
+            : 'gap-1.5',
+          visible ? '' : 'hidden',
+        )}
+        style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
+        aria-label="Workspace"
+        data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
+        data-panes="tiling"
+        data-layout={view.layout}
+        data-typing={typing && !full ? 'true' : undefined}
+      >
+        {full && <ExitFull tab={fullTab} onExit={exit} />}
+        <p role="status" className="sr-only">
+          {said}
+        </p>
+        {LIST_MOUNT === 'toolbar' && !full && !prefs.focus && !narrow && <WorkspaceList mount="toolbar" />}
+        {view.notice !== null && !full && (
+          <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
+            <div className="flex items-center gap-3">
+              <span className="min-w-0 flex-1">{view.notice}</span>
+              <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
+                Dismiss
+              </Button>
+            </div>
+          </Alert>
+        )}
+        {!full && <RefusedWrite />}
+        {status === 'unsaved' && !full && (
+          <p
+            className="flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground"
+            data-testid="workspace-unsaved"
+          >
+            <CloudSlashIcon className="size-3.5" aria-hidden="true" />
+            Not saved
+          </p>
+        )}
+        {/* The keys line, over the top of the panes. */}
+        <div className="relative">
+          <KeysLineView line={full ? null : line} />
+        </div>
+        <Tiling
+          view={view}
+          tiles={view.tiles}
+          slots={slots}
+          visible={visible}
+          narrow={narrow}
+          keys={keys}
+          granted={granted}
+          tried={line?.tried ?? null}
+          onGive={() => workspace.gaveKeys()}
+          onFull={enter}
+          beside={beside}
+          said={setSaid}
+        />
+      </section>
+    );
   return (
     <section
       ref={section}

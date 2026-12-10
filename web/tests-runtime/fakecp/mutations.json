@@ -2183,6 +2183,129 @@
       }
     ]
   },
+  "tiling-capture": {
+    "control": "ADR-0015 §5.2 cover rule, part 1: the handle of a drag (a pane header, a divider, a workspace entry) holds the pointer (setPointerCapture): removed, the pointer's events go wherever it is",
+    "spec": "all three parts are there",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "el.setPointerCapture(pointerId);",
+        "replace": "void pointerId;"
+      }
+    ]
+  },
+  "tiling-cover": {
+    "control": "ADR-0015 §5.2 cover rule, part 2: a transparent cover over the whole page while a drag moves: removed, the point under the pointer is a frame's",
+    "spec": "all three parts are there",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const coverUp = dragNow === \"move\";",
+        "replace": "const coverUp = false;"
+      }
+    ]
+  },
+  "tiling-slots-drag": {
+    "control": "ADR-0015 §5.2 cover rule, part 3: every slot pointer-events:none from the press on a handle to the end of the drag: removed, a frame takes the pointer mid-drag",
+    "spec": "all three parts are there|a press on a header, before it moves",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const slotsOff = dragNow !== null || settling;",
+        "replace": "const slotsOff = settling;"
+      }
+    ]
+  },
+  "tiling-slots-press": {
+    "control": "ADR-0015 §5.2 cover rule, part 3 at the press: the slots take no pointer from the press on a handle, before it moves: removed (only once it moves), a frame takes the pointer under a press",
+    "spec": "a press on a header, before it moves",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const slotsOff = dragNow !== null || settling;",
+        "replace": "const slotsOff = dragNow === \"move\" || settling;"
+      }
+    ]
+  },
+  "tiling-settle": {
+    "control": "ADR-0015 §5.2 the settle: the slots take no pointer for 300 ms after any change of a shown slot's rectangle: removed, a click right after a drop or a resize lands in the frame moved under it",
+    "spec": "the settle",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const slotsOff = dragNow !== null || settling;",
+        "replace": "const slotsOff = dragNow !== null;"
+      }
+    ]
+  },
+  "tiling-hit-pad": {
+    "control": "ADR-0015 §5.2: a divider's hit area is 8 px (24 coarse) whatever its gap, and the slots beside it are padded so it overlaps no frame: removed, the hit area lies over the frames' edges",
+    "spec": "a divider takes the pointer over its whole hit area",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return Math.max(0, Math.ceil((hit - gap) / 2));",
+        "replace": "return 0;"
+      }
+    ]
+  },
+  "tiling-held": {
+    "control": "ADR-0015 §5.2 as amended (live resize): a terminal's frame keeps its size while a divider moves and takes the new one once the pointer rests: removed, the terminal's engine is told its size at every step",
+    "spec": "a divider dragged live",
+    "target": "dashboard",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "const h = held?.get(tab.id) ?? null;",
+        "replace": "const h = null;"
+      }
+    ]
+  },
+  "tiling-head-settle": {
+    "control": "Review of #305, S2-1: through the settle the pane headers take no pointer: removed, a click on a header a change just moved under the pointer gives that pane's frame the keys",
+    "spec": "a header a change moved under the pointer",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const headOff = settling;",
+        "replace": "const headOff = false;"
+      }
+    ]
+  },
+  "tiling-primary": {
+    "control": "Review of #305, S3-3: only the primary pointer starts a gesture: removed, a second finger on another handle takes over the drag and its release ends the first finger's press (the hold and the slots' cover lapse)",
+    "spec": "a second finger on another handle",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return handlePress.button === 0 && handlePress.isPrimary;",
+        "replace": "return handlePress.button === 0;"
+      }
+    ]
+  },
+  "tiling-hit-coarse": {
+    "control": "ADR-0015 §5.2: a divider's hit area is 24 px on a coarse pointer: removed, 8 px",
+    "spec": "a coarse pointer: the divider takes 24 px",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const hit = coarse ? 24 : 8;",
+        "replace": "const hit = 8;"
+      }
+    ]
+  },
+  "tiling-key-held": {
+    "control": "Review of #305, S3-4: the terminals keep their size while a divider is stepped from the keyboard and take the new one at the commit: removed, the terminal's engine is told its size at every press",
+    "spec": "a divider stepped from the keyboard: the terminal",
+    "target": "dashboard",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "if (!stepping) setHeld(sizesNow());",
+        "replace": "if (!stepping) void 0;"
+      }
+    ]
+  },
   "term-keys-fields": {
     "control": "ADR-0015 §6.6: a frame's keys message is a boolean only (has): removed, a view frame's keys message carries text of the pane's (its title) to the dashboard",
     "spec": "view_size and stream_end carry numbers",

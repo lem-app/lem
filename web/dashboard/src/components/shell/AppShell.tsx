@@ -44,7 +44,10 @@ import { ToastContext, ToastStore } from '@/lib/toasts';
 import { GuestOriginTidy, SharedPage } from '@/components/sharing/SharedPage';
 import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
-import { navigate, useRoute, type Route } from '@/lib/router';
+import { EdgeBar } from '@/components/workspace/PaneHeader';
+import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
+import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
+import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
 import { Sidebar } from './Sidebar';
@@ -105,10 +108,23 @@ export function TabRoute({ label }: { label: string }) {
 }
 
 function Layout() {
-  const { workspace } = useLem();
+  const { workspace, session } = useLem();
+  // LEM_PANES (ADR-0015): the view is Workspaces at /workspaces, where
+  // /workspace redirects; with it off, the other way.
+  const panes = session.panes === true;
   const route = useRoute();
+  const onRoute = route.name;
+  useEffect(() => {
+    if (onRoute === 'workspace') canonicalWorkspace(panes);
+  }, [onRoute, panes]);
+  const [prefs] = useViewPrefs();
   const open = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs.length);
   const onWorkspace = route.name === 'workspace';
+  // The tiling's own chrome: no top bar (the list is in the sidebar, the
+  // phone has its own bar), the sidebar hidden to a strip, or none (Focus).
+  const tiling = panes && onWorkspace;
+  const focusView = tiling && prefs.focus;
+  const edge = tiling && !focusView && LIST_MOUNT === 'sidebar' && !prefs.sidebar;
   // A tab full screen: the sidebar, the header and the notices leave the
   // page (and the tab order), and the workspace covers the viewport.
   const full =
@@ -166,7 +182,7 @@ function Layout() {
     <div
       className={cn(
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-        away && 'pt-[env(safe-area-inset-top)]',
+        (away || tiling) && 'pt-[env(safe-area-inset-top)]',
       )}
       style={
         onWorkspace && kb !== null
@@ -182,17 +198,22 @@ function Layout() {
       <Sidebar
         route={route}
         open={open}
-        className={cn('min-h-0 max-md:hidden', inset && 'pb-[env(safe-area-inset-bottom)]', full && 'hidden')}
+        className={cn(
+          'min-h-0 max-md:hidden',
+          inset && 'pb-[env(safe-area-inset-bottom)]',
+          (full || focusView || edge) && 'hidden',
+        )}
       />
+      {edge && !full && <EdgeBar className="max-md:hidden" />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar route={route} open={open} className={cn((full || away) && 'hidden')} />
+        <TopBar route={route} open={open} className={cn((full || away || tiling) && 'hidden')} />
         <main
           ref={scroller}
           className={cn(
             'flex min-h-0 flex-1 flex-col',
             onWorkspace
               ? cn(
-                  'p-2 md:p-3',
+                  tiling ? (focusView ? 'p-0' : prefs.style === 'compact' ? 'p-1' : 'p-2') : 'p-2 md:p-3',
                   inset &&
                     'pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
                 )

@@ -25,14 +25,28 @@ import { resolve } from 'node:path';
 import { validate } from '@lem/runtime/lem-wire.js';
 import type { WorkspaceCellDoc, WorkspaceStateV2 } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
-import { leaf, split, type Item, type Layout, type PaneDoc, type TreeNode } from '@/runtime/layout/model';
+import {
+  leaf,
+  leaves as leavesOf,
+  split,
+  type Item,
+  type Layout,
+  type PaneDoc,
+  type TreeNode,
+} from '@/runtime/layout/model';
 import { normalise } from '@/runtime/layout/normalise';
 import {
   closeEmpty,
   closePane,
   closeWorkspace,
   createWorkspace,
+  evenSizes,
+  fillEmpty,
+  insertPane,
+  keyOf,
+  moveBeside,
   movePane,
+  moveToEdge,
   moveWorkspace,
   openPane,
   renameWorkspace,
@@ -251,7 +265,7 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
   const anyPane = () => r.pick(panes);
   const sides: Side[] = ['left', 'right', 'top', 'bottom'];
   let e: Edit;
-  switch (r.int(10)) {
+  switch (r.int(15)) {
     case 0:
       e = createWorkspace(l, wid(n.next++), ws.id);
       break;
@@ -306,8 +320,38 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
     case 8:
       e = renameWorkspace(l, ws.id, r.chance(0.5) ? '' : `w${r.int(100)}`);
       break;
-    default:
+    case 9:
       e = moveWorkspace(l, ws.id, r.int(l.workspaces.length));
+      break;
+    case 10:
+      e = panes.length > 0 ? moveToEdge(l, anyPane(), ws.id, r.pick(sides)) : { ok: false, why: 'missing' };
+      break;
+    case 11: {
+      const keys = leavesOf(ws.root).map(keyOf);
+      e =
+        panes.length > 0
+          ? moveBeside(l, anyPane(), ws.id, r.pick(keys), r.pick(sides))
+          : { ok: false, why: 'missing' };
+      break;
+    }
+    case 12:
+      e = evenSizes(l, ws.id, r.pick(leavesOf(ws.root).map(keyOf)));
+      break;
+    case 13:
+      e = panes.length > 0 ? fillEmpty(l, anyPane(), ws.id) : { ok: false, why: 'missing' };
+      break;
+    default: {
+      const id = n.next++;
+      const p = r.chance(0.5) ? tpane(id, 1 + r.int(2)) : apane(id, r.int(5));
+      const keys = leavesOf(ws.root).map(keyOf);
+      e = insertPane(
+        l,
+        p,
+        r.chance(0.5)
+          ? { beside: r.pick(keys), side: r.pick(sides) }
+          : { edge: r.pick(sides), workspace: ws.id },
+      );
+    }
   }
   return e.ok ? e.layout : l;
 }

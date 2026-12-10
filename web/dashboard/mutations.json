@@ -1676,5 +1676,49 @@
         "replace": "\n"
       }
     ]
+  },
+  "drag-give-back-checks": {
+    "control": "Review of #305, S3-1: at a drag's end the keys go back to the frame that had them only if its pane is still shown, its access has not ended and no change of no act of the user's came meanwhile: removed, a frame hidden or ended during the drag is given the keys",
+    "file": "src/components/workspace/tiling/drag.ts",
+    "tests": ["src/components/workspace/tiling/drag.test.ts"],
+    "edits": [
+      {
+        "find": "return o.had !== null && o.shown.includes(o.had) && !o.ended && o.markThen === o.markNow;",
+        "replace": "return o.had !== null;"
+      }
+    ]
+  },
+  "drag-lost-capture": {
+    "control": "Review of #305, S3-2: a gesture whose handle loses the pointer (unmounted mid-press) is given up: removed, it stays open with the drag hold and the slots off, and the next release anywhere applies it",
+    "file": "src/components/workspace/tiling/drag.ts",
+    "tests": ["src/components/workspace/tiling/drag.test.ts"],
+    "edits": [
+      {
+        "find": "  window.addEventListener('lostpointercapture', cancel, true);\n",
+        "replace": "\n"
+      }
+    ]
+  },
+  "drag-own-pointer": {
+    "control": "Review of #305, S3-3: a gesture follows its own pointer only: removed, a second finger's release ends the first finger's drag (the hold and the slots' cover lapse while it goes on)",
+    "file": "src/components/workspace/tiling/drag.ts",
+    "tests": ["src/components/workspace/tiling/drag.test.ts"],
+    "edits": [
+      {
+        "find": "const mine = (e: PointerEvent) => e.pointerId === pointerId;",
+        "replace": "const mine = (e: PointerEvent) => e.pointerId === e.pointerId;"
+      }
+    ]
+  },
+  "drag-handoff": {
+    "control": "Review of #305, V-S3-2: a new gesture gives up the one under way before it sets its own drag phase and hold: removed, the old gesture's end clears the new one's, and its slots take the pointer and other devices' documents are not held",
+    "file": "src/components/workspace/tiling/drag.ts",
+    "tests": ["src/components/workspace/tiling/drag.test.ts"],
+    "edits": [
+      {
+        "find": "  live?.();\n  setDragPhase('press');\n  g.hold?.(true);\n",
+        "replace": "  setDragPhase('press');\n  g.hold?.(true);\n  live?.();\n"
+      }
+    ]
   }
 }

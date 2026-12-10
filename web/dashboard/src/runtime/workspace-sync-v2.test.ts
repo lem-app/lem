@@ -46,7 +46,17 @@ import {
   vectors,
   wid,
 } from '@/test-layout';
-import { checkRule, decode, distinctPanes, encode, leaf, panesOf, split, type Layout } from './layout/model';
+import {
+  checkRule,
+  decode,
+  distinctPanes,
+  encode,
+  leaf,
+  leaves,
+  panesOf,
+  split,
+  type Layout,
+} from './layout/model';
 import { migrate } from './layout/migrate';
 import { normalise } from './layout/normalise';
 import { Workspaces } from './workspace';
@@ -177,8 +187,8 @@ describe('LEM_PANES on: a stored version 1', () => {
     expect(s.state).toEqual(encode(migrate(V1DOC).layout));
     expect(takes(s.state)).toBe(true);
     expect(sync.status).toBe('saved');
-    // Today's controls, on the model: a stack is a column.
-    ws.setLayout('stack');
+    // The tiling's edits, on the model: a pane moved below the other.
+    expect(ws.movePane('tab_bbbb', { beside: 'tab_aaaa', side: 'bottom' })).toBeNull();
     await tick(DEBOUNCE_MS);
     expect(puts.map((p) => p.revision)).toEqual([3, 4]);
     expect(decode(s.state as never).workspaces[0]?.root).toEqual(
@@ -215,12 +225,12 @@ describe('LEM_PANES on: a stored version 1', () => {
     const a = device(api);
     a.sync.start();
     await tick();
-    a.ws.show('tab_cccc');
-    a.ws.setLayout('stack');
+    // tab_cccc, in a workspace of its own, moved below tab_aaaa.
+    expect(a.ws.movePane('tab_cccc', { beside: 'tab_aaaa', side: 'bottom' })).toBeNull();
     await tick(DEBOUNCE_MS);
     expect(view(a.ws)).toEqual({
       tabs: ['tab_aaaa', 'tab_bbbb', 'tab_cccc'],
-      layout: 'stack',
+      layout: 'split',
       panes: ['tab_aaaa', 'tab_cccc'],
     });
     const b = device(api);
@@ -228,10 +238,10 @@ describe('LEM_PANES on: a stored version 1', () => {
     await tick();
     expect(view(b.ws)).toEqual(view(a.ws));
     expect(takes(s.state)).toBe(true);
-    // The tab shown displaced tab_bbbb: it has tab_cccc's old workspace.
-    expect(decode(s.state as never).workspaces.map((w) => panesOf(w.root))).toEqual([
-      ['tab_aaaa', 'tab_cccc'],
-      ['tab_bbbb'],
+    expect(decode(s.state as never).workspaces.map((w) => panesOf(w.root))[0]).toEqual([
+      'tab_aaaa',
+      'tab_cccc',
+      'tab_bbbb',
     ]);
   });
 
@@ -502,7 +512,7 @@ describe('LEM_PANES on: a stored document is untrusted (§4.4)', () => {
   });
 });
 
-describe('LEM_PANES on: today’s view on the model', () => {
+describe('LEM_PANES on: the tiling’s edits on the model (step 3)', () => {
   const app = (id: string): AppItem => ({
     ref: { kind: 'app', id },
     label: id,
@@ -513,36 +523,44 @@ describe('LEM_PANES on: today’s view on the model', () => {
     reachability: 'reachable',
   });
 
-  it('opening, showing, splitting and closing tabs change the view as with version 1; every write is taken', async () => {
+  it('open, split and close edit the model and the view follows it; every write is taken', async () => {
     const { api, puts, s } = cp({ revision: 1, state: V1DOC });
     const { ws, sync } = device(api);
     sync.start();
     await tick();
+    const first = ws.currentWorkspace;
+    // No empty pane here: a new workspace after this one, made current (§4.7).
     const opened = await ws.open(M, 'alpha', app('app_01JDX5Q0Z8K3M4N5P6R7S8T9VW'));
     await tick(DEBOUNCE_MS);
-    // Into the focused pane, as before; the tab it replaced keeps its place.
+    expect(ws.currentWorkspace).not.toBe(first);
+    expect(ws.workspaceIds.indexOf(ws.currentWorkspace)).toBe(1);
     expect(view(ws)).toEqual({
       tabs: ['tab_aaaa', 'tab_bbbb', 'tab_cccc', opened],
-      layout: 'split',
-      panes: ['tab_aaaa', opened],
+      layout: 'single',
+      panes: [opened, null],
     });
-    ws.setLayout('single');
-    ws.show('tab_bbbb');
+    expect(ws.splitPane(opened, 'right')).toBeNull();
+    expect(ws.snapshot.tiles?.selected).toBe('');
     ws.close('tab_aaaa');
     await tick(DEBOUNCE_MS);
     expect(view(ws)).toEqual({
       tabs: ['tab_bbbb', 'tab_cccc', opened],
-      layout: 'single',
-      panes: ['tab_bbbb', null],
+      layout: 'split',
+      panes: [opened, null],
     });
+    expect(decode(s.state as never).workspaces.map((w) => leaves(w.root).map((x) => x.pane))).toEqual([
+      ['tab_bbbb'],
+      [opened, null],
+      ['tab_cccc'],
+    ]);
     for (const p of puts) expect(takes(p.state)).toBe(true);
     // A reload (another page of this device) shows the same.
     const again = device(api);
     again.sync.start();
     await tick();
+    // The current workspace is this page's (none kept here): the model is the same.
     expect(view(again.ws).tabs).toEqual(view(ws).tabs);
-    expect(view(again.ws).layout).toBe('single');
-    expect(view(again.ws).panes[0]).toBe('tab_bbbb');
+    expect(again.ws.toLayout()).toEqual(ws.toLayout());
     expect(s.state.v).toBe(2);
   });
 });

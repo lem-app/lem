@@ -1206,8 +1206,16 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     const shell = await open(ws, SHELL, m);
     const build = await open(ws, BUILD, m);
     act(() => ws.show(shell.id));
-    act(() => ws.setLayout('split'));
-    act(() => ws.setFocus(1));
+    if (panes) {
+      // Version 2: build opened in a workspace of its own (no empty pane
+      // where shell is); an empty pane beside shell takes web.
+      act(() => {
+        ws.splitPane(shell.id, 'right');
+      });
+    } else {
+      act(() => ws.setLayout('split'));
+      act(() => ws.setFocus(1));
+    }
     const web = await open(ws, WEB, m);
     await wait(POLL_MS * 3);
     press(cover(shell));
@@ -1736,8 +1744,18 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
           ),
         }),
       );
-      expect(screen.getByTestId('panes').style.gridTemplateColumns).toBe(
-        'minmax(0, 3000fr) minmax(0, 7000fr)',
+      // The divider between them says where it is, in percent (§5.4).
+      expect(screen.getByRole('separator', { name: 'Resize panes' }).getAttribute('aria-valuenow')).toBe(
+        '30',
+      );
+      // Each keyboard step is said at once, before it is committed (review of
+      // #305, S3-5): the value follows the live weights.
+      const sep = screen.getByRole('separator', { name: 'Resize panes' });
+      fireEvent.keyDown(sep, { key: 'ArrowRight' });
+      expect(sep.getAttribute('aria-valuenow')).toBe('35');
+      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize panes' }), { key: 'ArrowRight' });
+      expect(screen.getByRole('separator', { name: 'Resize panes' }).getAttribute('aria-valuenow')).toBe(
+        '40',
       );
     });
   });

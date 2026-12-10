@@ -50,7 +50,7 @@ import {
   type PaneDoc,
   type TreeNode,
 } from './model';
-import { normalise, pruneLeaves } from './normalise';
+import { normalise, pruneLeaves, share } from './normalise';
 
 /**
  *   workspaces  20 workspaces already (New workspace is disabled)
@@ -337,10 +337,171 @@ function mapLeaves(n: TreeNode, f: (x: TreeNode & { kind: 'leaf' }) => TreeNode)
   return n.kind === 'leaf' ? f(n) : { ...n, children: n.children.map((c) => mapLeaves(c, f)) };
 }
 
-/** `pane` (null: the empty pane) beside the leaf of `target` on `side`:
- * within its parent when that runs the same way, else in a new split of the
- * two in its place; the target's share halved between them. */
-function besideLeaf(root: TreeNode, target: string, pane: string | null, side: Side): TreeNode {
+/**
+ * A leaf's key in a workspace: its pane's ID, or '' for the empty pane (at
+ * most one per workspace, §4.4), as the tiling view names its leaves.
+ */
+export const keyOf = (x: { pane: string | null }): string => x.pane ?? '';
+
+/** The share of the whole edge a pane dropped on a workspace's outer edge
+ * gets (step 3's edge drop: the implementer's reading, 30 %). */
+export const EDGE_WEIGHT = 3000;
+
+/**
+ * Along a workspace's outer edge: `paneId` (from any workspace) spans its
+ * full height (left, right) or width (top, bottom), EDGE_WEIGHT of it, and
+ * the rest of the tree the remainder. Not in ADR-0015 §5.2 as first
+ * written; added with step 3 (§5.2, amended). Refused when the workspace has
+ * 8 leaves and the pane is not one of them, or when it is the pane's only
+ * leaf (nothing to span beside).
+ */
+export function moveToEdge(l: Layout, paneId: string, workspace: string, side: Side): Edit {
+  const from = workspaceOf(l, paneId);
+  const target = indexOf(l, workspace);
+  const t = l.workspaces[target];
+  if (from < 0 || t === undefined) return no('missing');
+  if (target !== from && leaves(t.root).length >= MAX_LEAVES) return no('leaves');
+  const lifted = l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) }));
+  const rest = lifted[target]?.root;
+  if (rest === undefined || leaves(rest).length === 0) return no('missing');
+  const mine = leaf(paneId, EDGE_WEIGHT);
+  const other: TreeNode = { ...rest, weight: TOTAL_WEIGHT - EDGE_WEIGHT };
+  const root = split(dirOf(side), before(side) ? [mine, other] : [other, mine]);
+  return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
+}
+
+/**
+ * Beside a leaf of `workspace` by key ('' its empty pane) on `side`: the drop
+ * on a pane's edge. `paneId` may come from any workspace; refused when the
+ * workspace has 8 leaves and it is not one of them, or onto itself.
+ */
+export function moveBeside(l: Layout, paneId: string, workspace: string, key: string, side: Side): Edit {
+  const from = workspaceOf(l, paneId);
+  const target = indexOf(l, workspace);
+  const t = l.workspaces[target];
+  if (from < 0 || t === undefined || key === paneId) return no('missing');
+  if (!leaves(t.root).some((x) => keyOf(x) === key)) return no('missing');
+  if (target !== from && leaves(t.root).length >= MAX_LEAVES) return no('leaves');
+  const lifted = l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) }));
+  const tw = lifted[target];
+  if (tw === undefined) return no('missing');
+  const root = besideLeaf(tw.root, key === '' ? null : key, paneId, side);
+  return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
+}
+
+/**
+ * `p` in the place of the pane `oldId`: its leaf, its position among the
+ * panes; the old pane gone. A share's pane that gives way to another share of
+ * the same resource (review of #302, V-S3-1): one pane per shared resource,
+ * where the user had it.
+ */
+export function replacePane(l: Layout, oldId: string, p: PaneDoc): Edit {
+  const at = l.panes.findIndex((x) => x.id === oldId);
+  if (at < 0 || workspaceOf(l, oldId) < 0) return no('missing');
+  if (l.panes.some((x) => x.id === p.id) || l.workspaces.some((w) => w.id === p.id)) return no('missing');
+  return done(l, {
+    panes: l.panes.map((x, i) => (i === at ? p : x)),
+    workspaces: l.workspaces.map((w) => ({
+      ...w,
+      root: mapLeaves(w.root, (x) => (x.pane === oldId ? { ...x, pane: p.id } : x)),
+    })),
+  });
+}
+
+/** The path of the split holding the leaf `key` ('' the empty pane) in
+ * `root`, and how many children it has; null for a root leaf. */
+export function parentOf(root: TreeNode, key: string): { path: number[]; n: number } | null {
+  const walk = (n: TreeNode, path: number[]): { path: number[]; n: number } | null => {
+    if (n.kind === 'leaf') return null;
+    for (const [i, c] of n.children.entries()) {
+      if (c.kind === 'leaf' && keyOf(c) === key) return { path, n: n.children.length };
+      const r = walk(c, [...path, i]);
+      if (r !== null) return r;
+    }
+    return null;
+  };
+  return walk(root, []);
+}
+
+/** Even sizes: the split holding `key` in `workspace` gets equal weights
+ * (the pane menu's Even sizes; no double click anywhere, §5.2). */
+export function evenSizes(l: Layout, workspace: string, key: string): Edit {
+  const w = l.workspaces[indexOf(l, workspace)];
+  const p = w === undefined ? null : parentOf(w.root, key);
+  if (p === null) return no('missing');
+  return resizeSplit(l, workspace, p.path, share(Array.from({ length: p.n }, () => 1)));
+}
+
+/** Swap two leaves of one workspace by key ('' the empty pane): the drop on
+ * a pane's centre, and Move left, right, up, down onto a neighbour. */
+export function swapLeaves(l: Layout, workspace: string, a: string, b: string): Edit {
+  const i = indexOf(l, workspace);
+  const w = l.workspaces[i];
+  if (w === undefined || a === b) return no('missing');
+  const keys = leaves(w.root).map(keyOf);
+  if (!keys.includes(a) || !keys.includes(b)) return no('missing');
+  const as = (k: string): string | null => (k === '' ? null : k);
+  const root = mapLeaves(w.root, (x) => {
+    const k = keyOf(x);
+    return k === a ? { ...x, pane: as(b) } : k === b ? { ...x, pane: as(a) } : x;
+  });
+  return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
+}
+
+/** `paneId` (from any workspace) into `workspace`'s empty pane: the drop on
+ * the empty pane, and a move to a workspace that has one. */
+export function fillEmpty(l: Layout, paneId: string, workspace: string): Edit {
+  const target = indexOf(l, workspace);
+  const t = l.workspaces[target];
+  if (workspaceOf(l, paneId) < 0 || t === undefined) return no('missing');
+  if (!leaves(t.root).some((x) => x.pane === null)) return no('missing');
+  const lifted = l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) }));
+  const tw = lifted[target];
+  if (tw === undefined) return no('missing');
+  const root = mapLeaves(tw.root, (x) => (x.pane === null ? { ...x, pane: paneId } : x));
+  return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
+}
+
+/**
+ * A new pane placed where a drop put it (a resource dragged in, §4.7): beside
+ * the leaf `beside` ('' the empty pane) on `side`, or along `workspace`'s
+ * outer `edge`. Refused at 50 panes or when the workspace has 8 leaves; the
+ * caller then opens it as an open does.
+ */
+export function insertPane(
+  l: Layout,
+  p: PaneDoc,
+  to: { beside: string; side: Side } | { edge: Side; workspace: string },
+): Edit {
+  if (l.panes.length >= MAX_PANES) return no('panes');
+  if (l.panes.some((x) => x.id === p.id) || l.workspaces.some((w) => w.id === p.id)) return no('missing');
+  const i =
+    'edge' in to
+      ? indexOf(l, to.workspace)
+      : l.workspaces.findIndex((w) => leaves(w.root).some((x) => keyOf(x) === to.beside));
+  const w = l.workspaces[i];
+  if (w === undefined) return no('missing');
+  if (leaves(w.root).length >= MAX_LEAVES) return no('leaves');
+  const root =
+    'edge' in to
+      ? split(
+          dirOf(to.edge),
+          before(to.edge)
+            ? [leaf(p.id, EDGE_WEIGHT), { ...w.root, weight: TOTAL_WEIGHT - EDGE_WEIGHT }]
+            : [{ ...w.root, weight: TOTAL_WEIGHT - EDGE_WEIGHT }, leaf(p.id, EDGE_WEIGHT)],
+        )
+      : besideLeaf(w.root, to.beside === '' ? null : to.beside, p.id, to.side);
+  return done(l, {
+    panes: [...l.panes, p],
+    workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)),
+  });
+}
+
+/** `pane` (null: the empty pane) beside the leaf of `target` (null: the
+ * empty pane) on `side`: within its parent when that runs the same way, else
+ * in a new split of the two in its place; the target's share halved between
+ * them. */
+function besideLeaf(root: TreeNode, target: string | null, pane: string | null, side: Side): TreeNode {
   const dir = dirOf(side);
   const walk = (n: TreeNode): TreeNode => {
     if (n.kind === 'leaf') {
