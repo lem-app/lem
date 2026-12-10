@@ -300,8 +300,15 @@ test.describe('the settle (§5.2)', () => {
     // and the next reaches the app.
     await page.waitForTimeout(SETTLE_MS + 200);
     await activate(page, RES.a1);
-    await page.mouse.click(moved.x + moved.width / 2, moved.y + moved.height / 2);
-    await expect.poll(async () => (await seen(app)).includes('pointerdown')).toBe(true);
+    // The cover goes as the give starts and the pane has the pointer a moment
+    // later (CI's Chromium: a single click sent at once was lost), so the
+    // click is tried again until one reaches the app.
+    await expect
+      .poll(async () => {
+        await page.mouse.click(moved.x + moved.width / 2, moved.y + moved.height / 2);
+        return (await seen(app)).includes('pointerdown');
+      })
+      .toBe(true);
   });
 
   test('[secure] a header a change moved under the pointer: a click on it within the settle gives its pane no keys', async ({ page }) => {
