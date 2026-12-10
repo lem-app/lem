@@ -135,6 +135,7 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
       (WebKit, Firefox, go -race, bundle, installers, macOS) is CI's: the gate calls it when the
       plan says so, and every push to main runs it. Run a full piece locally only when working on
       that piece.
+- [ ] Write the PR's description and labels when opening it: a later edit or label re-runs the gate.
 - [ ] Nothing left running; no images outside the per-checkout tags
 
 ---

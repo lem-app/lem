@@ -898,9 +898,9 @@ cr_pulls() { # [head repo] [merge commit]
 }
 cr_siblings() { fx "repos/$CR_REPO/pulls?head=lem-app:fix/x&state=all&per_page=100" "[$(for n in "$@"; do printf '{"number":%s},' "$n"; done | sed 's/,$//')]"; }
 cr_files() { fx "repos/$CR_REPO/compare/$CR_P...$CR_SHA" "{\"files\":[$(for f in "$@"; do printf '{"filename":"%s"},' "$f"; done | sed 's/,$//')]}"; }
-cr_run() { # id conclusion [head sha] [path] [head branch] [head repo]
-  printf '{"id":%s,"path":"%s","event":"pull_request","head_sha":"%s","head_branch":"%s","head_repository":{"full_name":"%s"},"status":"completed","conclusion":"%s","created_at":"2026-12-09T00:0%s:00Z"}' \
-    "$1" "${4:-.github/workflows/gate.yml}" "${3:-$CR_HEAD}" "${5:-fix/x}" "${6:-$CR_REPO}" "$2" "$(($1 % 10))"
+cr_run() { # id conclusion [head sha] [path] [head branch] [head repo] [status]
+  printf '{"id":%s,"path":"%s","event":"pull_request","head_sha":"%s","head_branch":"%s","head_repository":{"full_name":"%s"},"status":"%s","conclusion":"%s","created_at":"2026-12-09T00:0%s:00Z"}' \
+    "$1" "${4:-.github/workflows/gate.yml}" "${3:-$CR_HEAD}" "${5:-fix/x}" "${6:-$CR_REPO}" "${7:-completed}" "$2" "$(($1 % 10))"
 }
 cr_runs() { fx "repos/$CR_REPO/actions/workflows/gate.yml/runs?head_sha=$CR_HEAD&event=pull_request&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "$*")]}"; }
 cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its referenced_workflows
@@ -942,7 +942,7 @@ cr_base() {
 }
 CR_SCRIPT=scripts/ci-reuse.sh
 reuse() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash "$CR_SCRIPT" "$1" "${2:-$CR_SHA}" 2>/dev/null; }
-proven() { reuse "$@" | grep -qx 'proven=true'; }
+proven() { reuse "$@" | grep -x 'proven=true' >/dev/null; }  # no -q: an early exit would cut the script's output (SIGPIPE, a flake)
 unproven() { local o; o="$(reuse "$@")" && grep -qx 'proven=false' <<<"$o" && ! grep -q '^run=' <<<"$o"; }
 # without CHECK: the script with that check's line taken out proves the
 # scenario set up now (each forged case passes once its check is gone).
@@ -1031,8 +1031,14 @@ check "ci-reuse: a later run on the same tree failed, an earlier one passed: run
 cr_base
 cr_runs "$(cr_run 102 success)" "$(cr_run 101 success)"
 cr_refs 102 success "refs/pull/7/merge $CR_M"
-cr_jobs 102 '' 'plan;gate (nothing to test, a label or an edit)'
-check "ci-reuse: a later label run that ran nothing (no gate job) is passed over" proven go
+cr_jobs 102 '' 'plan;license-headers'
+check "SECURE: ci-reuse: a later bound run with no gate job is not passed over: runs" unproven go
+# A later run still going (review pr-289 V3.4): its record may not be
+# written yet, so it is not passed over as unbound.
+running() { cr_runs "$(cr_run 102 '' "$CR_HEAD" .github/workflows/gate.yml fix/x "$CR_REPO" in_progress)" "$(cr_run 101 success)"; cr_refs 102 ''; }
+secure "a later run on the head still going" running running
+queued() { cr_runs "$(cr_run 102 '' "$CR_HEAD" .github/workflows/gate.yml fix/x "$CR_REPO" queued)" "$(cr_run 101 success)"; cr_refs 102 ''; }
+secure "a later run on the head queued" running queued
 cr_base
 cr_runs "$(cr_run 102 success)" "$(cr_run 101 success)"
 cr_refs 102 success "refs/pull/7/merge $CR_M2"
@@ -1067,7 +1073,7 @@ check "ci-reuse: no pull request at all: runs" unproven go
 cr_base
 rm "$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
 check "ci-reuse: an API error (no job list): runs" unproven go
-apierr_kept() { reuse go | grep -q '^reason=no job list for run 101: gh: Not Found (HTTP 404)'; }
+apierr_kept() { reuse go | grep '^reason=no job list for run 101: gh: Not Found (HTTP 404)' >/dev/null; }
 check "ci-reuse: ... and the reason keeps the API's error" apierr_kept
 cr_base
 rm "$CRF/$(fxp "repos/$CR_REPO/git/commits/$CR_SHA")"
@@ -1172,7 +1178,45 @@ check "SECURE: reused suites: an event-dependent env in gate.yml's runtime job f
 plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
 check "SECURE: reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
 
-# ---- 17. scripts/gate.sh --quick: the runtime specs a change reaches -----------
+# ---- 17. gate.yml: every pull_request event runs the whole gate (review pr-293)
+# An edit or a label once ran a short path whose verdict was named apart,
+# and the newest run on the head then held no `gate` (#290). Now no event
+# has a path of its own: the guard fails on a job condition that is not the
+# plan's, the event's action read anywhere, an `if:` on plan, a verdict
+# under another name or skippable, a short exit in it, an event type
+# dropped, or a concurrency group that is not one per pull request.
+GY=.github/workflows/gate.yml
+gate_yml_ok() {
+  local y="$1" g
+  grep -qx '    types: \[opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review\]' "$y" || return 1
+  [ "$(grep -c '^    types:' "$y")" = 1 ] || return 1
+  grep -qxF '  group: gate-${{ github.event.pull_request.number || github.ref }}' "$y" || return 1
+  [ "$(grep -c '^  group:' "$y")" = 1 ] && grep -qx '  cancel-in-progress: true' "$y" || return 1
+  ! grep -qE 'github\.event\.(action|label|changes|sender)|event\.action' "$y" || return 1
+  # Every job's condition: the plan's word, or the verdict's always().
+  ! grep -E '^    if:' "$y" | grep -vxE "    if: needs\.plan\.outputs\.[a-z0-9_]+ == 'true'|    if: always\(\)" | grep -q . || return 1
+  [ "$(grep -cx '    if: always()' "$y")" = 1 ] || return 1
+  sed -n '/^  plan:$/,/^    steps:$/p' "$y" | grep -q '^    if:' && return 1
+  g="$(sed -n '/^  gate:$/,$p' "$y")"
+  [ "$(sed -n 2,3p <<<"$g")" = "$(printf '    name: gate\n    if: always()')" ] || return 1
+  ! grep -qE '^ {6,}if:|exit 0' <<<"$g"
+}
+check "gate.yml: every event runs the whole gate, one verdict named gate, one group per pull request" gate_yml_ok "$GY"
+GP=/tmp/gy
+mkdir -p "$GP"
+plant() { sed "$2" "$GY" >"$GP/$1.yml"; cmp -s "$GY" "$GP/$1.yml" && return 1; ! gate_yml_ok "$GP/$1.yml"; }
+check "SECURE: gate.yml guard: a label's short path on plan fails" plant plan_if "/^  plan:\$/a\\    if: github.event.action != 'labeled'"
+check "SECURE: gate.yml guard: a job condition read from the event fails" plant job_if "s/^    if: needs.plan.outputs.go == 'true'/    if: needs.plan.outputs.go == 'true' \&\& github.event_name != 'x'/"
+check "SECURE: gate.yml guard: the verdict named apart on an edit fails" plant name "s/^    name: gate\$/    name: \${{ github.event.action == 'edited' \&\& 'gate (edit)' || 'gate' }}/"
+check "SECURE: gate.yml guard: the verdict renamed fails" plant rename 's/^    name: gate$/    name: verdict/'
+check "SECURE: gate.yml guard: a skippable verdict (!cancelled(), a skipped check passes) fails" plant skip 's/^    if: always()$/    if: ${{ !cancelled() }}/'
+check "SECURE: gate.yml guard: a verdict step with a condition fails" plant step_if '/^      - name: Every job the plan asked for passed/a\        if: github.event_name == '"'"'push'"'"''
+check "SECURE: gate.yml guard: a short exit in the verdict fails" plant exit0 '/^          fail=0$/a\          [ -z "$SKIP" ] || exit 0'
+check "SECURE: gate.yml guard: an event type dropped fails" plant types 's/edited, labeled, unlabeled, /labeled, /'
+check "SECURE: gate.yml guard: a concurrency group per run fails" plant group 's/^  group: gate-\(.*\)}}$/  group: gate-\1}}-${{ github.run_id }}/'
+check "SECURE: gate.yml guard: runs that do not cancel each other fail" plant cancel 's/^  cancel-in-progress: true$/  cancel-in-progress: false/'
+
+# ---- 18. scripts/gate.sh --quick: the runtime specs a change reaches -----------
 # A planted tree: specs, the libs they import (one through another), and
 # dashboard files, in the repository gate.sh runs in.
 QS=web/tests-runtime/tests/specs QL=web/tests-runtime/tests/lib
@@ -1245,7 +1289,7 @@ check "gate --quick: the box check gets the specs" test "$(paste -sd' ' "$GQ/spe
 check "gate --quick: the dev check gets the files" grep -qx web/dashboard/src/tab/TabApp.tsx "$GQ/dev-dev"
 rm -rf web/tests-runtime web/dashboard
 
-# ---- 18. scripts/rt-box.sh: which spec files a filter names, and refusals ------
+# ---- 19. scripts/rt-box.sh: which spec files a filter names, and refusals ------
 # spec_files and refused_why, from the script itself, over a planted tree.
 eval "$(sed -n '/^spec_files() {/,/^}/p; /^refused_why() {/,/^}/p' scripts/rt-box.sh)"
 SPEC_DIR=/tmp/rb/specs
