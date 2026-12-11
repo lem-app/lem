@@ -113,10 +113,12 @@ let given: { el: HTMLIFrameElement; at: number } | null = null;
 /** When D last gave each frame the keys, used or not. */
 const gaveAt = new WeakMap<HTMLIFrameElement, number>();
 
-/** D's own code gives `el` the keys (frame-host.ts focus). */
+/** D's own code gives `el` the keys (frame-host.ts focus). The guard reads
+ * on while the give is under way (FocusGuard.gave). */
 export function markGiven(el: HTMLIFrameElement, at: number = performance.now()): void {
   given = { el, at };
   gaveAt.set(el, at);
+  active?.gave();
 }
 
 /**
@@ -376,6 +378,13 @@ export class FocusGuard {
     if (this.stopped) return;
     this.check();
     if (has && this.grantedId === id) this.hooks.rearm(id);
+  }
+
+  /** D gave a frame the keys (markGiven): the reads start again if they had
+   * stopped (schedule: a give under way is read even with D's window
+   * blurred). Nothing is judged here; the next read does that. */
+  gave(): void {
+    if (!this.stopped) this.schedule();
   }
 
   /** Listens; returns the stop. */
@@ -722,17 +731,28 @@ export class FocusGuard {
    * them from there blurs D's window, and that is read right after; Firefox's
    * blur comes before the frame is the active element: the body is no such
    * element). With the window unfocused: AWAY_POLL_MS while a frame has the
-   * keys, else nothing (D's own window gets the focus event). */
+   * keys, else nothing (D's own window gets the focus event), except while
+   * a give of D's is under way (GIVE_MS): POLL_MS until a frame is named.
+   * A give can find D's window blurred already, its document naming its
+   * body, and the frame's window then takes the keys with no event D gets
+   * (Chromium, measured: a tab just opened, its give held for the frame's
+   * init, whose own word that it has the keys comes before its init is
+   * accepted, and is dropped). Unread, the frame stayed covered while it
+   * had the keys, and the user's press on the cover was lost: D's window
+   * focus at that press read the grant and took the cover away before the
+   * press reached it, and the press put the keys on D's body. */
   private schedule(): void {
     if (this.stopped) return;
     const a = this.doc.activeElement;
     const frame = a instanceof HTMLIFrameElement;
     const inD = !frame && a instanceof HTMLElement && a !== this.doc.body;
     const focused = this.doc.hasFocus();
+    const giving = given !== null && this.now() - given.at < GIVE_MS;
     let ms = 0;
     if (this.doc.visibilityState === 'visible') {
       if (focused && !inD) ms = POLL_MS;
       else if (!focused && frame) ms = AWAY_POLL_MS;
+      else if (!focused && giving) ms = POLL_MS;
     }
     if (ms === this.timerMs && (ms === 0) === (this.timer === null)) return;
     this.stopTimer();
