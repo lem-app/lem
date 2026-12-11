@@ -2306,6 +2306,17 @@
       }
     ]
   },
+  "tiling-menu-slots": {
+    "control": "ADR-0015 §5.2: while a menu is open in the Workspaces view (it may lie over a frame) no slot takes the pointer: removed, the press outside that only closes a menu is the pane's under it (its focus-guard cover gives the hostile frame the keys)",
+    "spec": "choosing an item, or pressing outside to close the menu",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "off: slotsOff || menuOpen,",
+        "replace": "off: slotsOff,"
+      }
+    ]
+  },
   "term-keys-fields": {
     "control": "ADR-0015 §6.6: a frame's keys message is a boolean only (has): removed, a view frame's keys message carries text of the pane's (its title) to the dashboard",
     "spec": "view_size and stream_end carry numbers",

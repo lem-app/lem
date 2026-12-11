@@ -50,6 +50,7 @@ import {
 } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
+import { closeMenus, useMenuOpen } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
 import { canSplit, keyOf, parentOf, type Side } from '@/runtime/layout/ops';
 import { leaves } from '@/runtime/layout/model';
@@ -316,6 +317,31 @@ export function Tiling({
     timer = window.setTimeout(check, SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [settling, sig, presses]);
+
+  // A menu (ui/menu.tsx) may lie over a frame: while one is open no slot
+  // takes the pointer, so neither a click on an item nor the press outside
+  // that closes it reaches a frame; and its closing is a change like any
+  // other, the settle follows (§5.2).
+  const menuOpen = useMenuOpen();
+  const hadMenu = useRef(false);
+  useLayoutEffect(() => {
+    if (menuOpen) {
+      hadMenu.current = true;
+      return;
+    }
+    if (!hadMenu.current) return;
+    hadMenu.current = false;
+    changed.current = performance.now();
+    setSettling(true);
+  }, [menuOpen]);
+  // It closes at a drag's press, the settle, any change of the shown slots
+  // and a workspace switch: it was placed from where its button was.
+  useEffect(() => {
+    if (dragNow !== null || settling) closeMenus();
+  }, [dragNow, settling]);
+  useEffect(() => {
+    closeMenus();
+  }, [sig, tiles.current.id]);
 
   // The cover's parts that are the view's (§5.2): the cover, from a drag's
   // first move; no slot taking the pointer, from its press and through the settle.
@@ -665,7 +691,7 @@ export function Tiling({
                 },
                 edge: compact || full !== null || narrow,
                 share: tab.guest !== undefined,
-                off: slotsOff,
+                off: slotsOff || menuOpen,
                 held: h,
               }}
             />

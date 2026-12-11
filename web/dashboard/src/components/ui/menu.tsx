@@ -15,19 +15,37 @@
 
 // A menu button (the WAI-ARIA menu button pattern), in the spirit of
 // shadcn/ui's DropdownMenu but without Radix: the dashboard is served with
-// style-src 'self', and Radix's popper writes inline styles. The menu opens
-// below its button, at the right; the first item has the focus, the arrow
-// keys, Home and End move it, Escape and Tab close it, and so does a press
-// outside or the page losing the focus (a click into a frame). Choosing an
-// item closes the menu and puts the focus back on the button first, so a
-// dialog the item opens hands the focus back there when it closes.
+// style-src 'self', and Radix's popper writes inline styles. The first item
+// has the focus, the arrow keys, Home and End move it, Escape and Tab close
+// it, and so does a press outside or the page losing the focus (a click
+// into a frame). Choosing an item closes the menu and puts the focus back on
+// the button first, so a dialog the item opens hands the focus back there
+// when it closes.
+//
+// The open menu is in the top layer (a manual popover, as the dialogs'
+// showModal is), so no ancestor's overflow clips it and nothing of the page
+// paints over it: a pane's header clipped it and the frame slots painted
+// over it (the field report: the More menu could not be seen). It stays
+// right after its button in the document, so the Tab order and the events'
+// path are what they were. It is placed from the button's rectangle: below
+// it at its right edge, above it when there is more room there, moved left
+// or right to stay in the window, its height capped to the room there is
+// (it scrolls then). Where the top layer is missing (jsdom) it is placed
+// the same way, in the page.
+//
+// useMenuOpen says whether any menu is open, and closeMenus closes them: the
+// Workspaces view takes the pointer from every frame while one is open, and
+// closes them at a drag's press, the settle, a layout change and a switch.
 
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -37,6 +55,72 @@ import { cn } from '@/lib/utils';
 /** The menu's items, in order. */
 function itemsOf(menu: HTMLElement | null): HTMLElement[] {
   return Array.from(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+}
+
+// The open menus: each one's close.
+const openMenus = new Set<() => void>();
+const watchers = new Set<() => void>();
+const tell = () => {
+  for (const w of watchers) w();
+};
+const watch = (w: () => void) => {
+  watchers.add(w);
+  return () => {
+    watchers.delete(w);
+  };
+};
+const anyOpen = () => openMenus.size > 0;
+
+/** Whether any menu is open. */
+export function useMenuOpen(): boolean {
+  return useSyncExternalStore(watch, anyOpen, () => false);
+}
+
+/** Closes every open menu (the focus stays where it is). */
+export function closeMenus(): void {
+  for (const close of [...openMenus]) close();
+}
+
+/** The gap between the button and the menu, and the menu and the window's edge (px). */
+const GAP = 4;
+const EDGE = 8;
+
+export interface MenuPlace {
+  left: number;
+  top: number;
+  /** The room there is: the menu scrolls beyond it. */
+  maxHeight: number;
+}
+
+/**
+ * Where a menu w × h goes for a button at `at`, in a window vw × vh: below
+ * the button at its right edge; above it when it does not fit below and
+ * there is more room above; moved to stay EDGE inside the window.
+ */
+export function placeMenu(
+  at: { left: number; top: number; right: number; bottom: number },
+  w: number,
+  h: number,
+  vw: number,
+  vh: number,
+): MenuPlace {
+  const below = vh - EDGE - (at.bottom + GAP);
+  const above = at.top - GAP - EDGE;
+  const down = h <= below || below >= above;
+  const room = Math.max(0, down ? below : above);
+  const top = down ? at.bottom + GAP : at.top - GAP - Math.min(h, room);
+  const left = Math.max(EDGE, Math.min(at.right - w, vw - EDGE - w));
+  return { left, top, maxHeight: room };
+}
+
+/** Into the top layer, where the browser has one. */
+function raise(el: HTMLElement): void {
+  if (typeof el.showPopover !== 'function') return;
+  try {
+    if (!el.matches(':popover-open')) el.showPopover();
+  } catch {
+    // Not connected, or already shown: placed in the page as it is.
+  }
 }
 
 export interface MenuItem {
@@ -62,6 +146,7 @@ export function MenuButton({
   menuLabel: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<MenuPlace | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -71,19 +156,56 @@ export function MenuButton({
     if (focus) trigger.current?.focus();
   };
 
+  // Counted open before it is drawn, so the view takes the frames' pointer
+  // before the menu can lie over one.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const shut = () => setOpen(false);
+    openMenus.add(shut);
+    tell();
+    return () => {
+      openMenus.delete(shut);
+      setPlace(null);
+      tell();
+    };
+  }, [open]);
+
+  // Into the top layer and placed, before it is painted; again when the
+  // window is resized or anything scrolls.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const m = menu.current;
+    const t = trigger.current;
+    if (m === null || t === null) return;
+    raise(m);
+    const fit = () => {
+      // Its whole height, whatever cap it has now.
+      const h = m.scrollHeight + (m.offsetHeight - m.clientHeight);
+      setPlace(placeMenu(t.getBoundingClientRect(), m.offsetWidth, h, window.innerWidth, window.innerHeight));
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    document.addEventListener('scroll', fit, true);
+    return () => {
+      window.removeEventListener('resize', fit);
+      document.removeEventListener('scroll', fit, true);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    itemsOf(menu.current)[0]?.focus();
+    itemsOf(menu.current)[0]?.focus({ preventScroll: true });
+    // In the capture phase: a press that something under it stops still closes the menu.
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (t !== null && (menu.current?.contains(t) || trigger.current?.contains(t))) return;
       setOpen(false);
     };
     const onBlur = () => setOpen(false);
-    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('pointerdown', onDown, true);
     window.addEventListener('blur', onBlur);
     return () => {
-      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('blur', onBlur);
     };
   }, [open]);
@@ -113,6 +235,8 @@ export function MenuButton({
     }
   };
 
+  const at: CSSProperties | undefined =
+    place === null ? undefined : { left: place.left, top: place.top, maxHeight: place.maxHeight };
   return (
     <span className="relative inline-flex">
       <Button
@@ -136,7 +260,9 @@ export function MenuButton({
           id={id}
           role="menu"
           aria-label={menuLabel}
-          className="absolute top-full right-0 z-30 mt-1 flex min-w-36 flex-col rounded-lg border border-border bg-surface p-1 shadow-[0_8px_24px_rgba(12,12,12,0.14)]"
+          popover="manual"
+          className="fixed inset-auto m-0 flex min-w-36 max-w-[calc(100vw-1rem)] flex-col overflow-y-auto rounded-lg border border-border bg-surface p-1 text-foreground shadow-[0_8px_24px_rgba(12,12,12,0.14)]"
+          style={at}
           onKeyDown={onKeyDown}
         >
           {items.map((item) => (
@@ -147,7 +273,7 @@ export function MenuButton({
               tabIndex={-1}
               aria-disabled={item.disabled === true ? true : undefined}
               className={cn(
-                'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
+                'flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
                 'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
                 'max-md:min-h-11',
                 item.disabled === true && 'cursor-default text-muted-foreground',

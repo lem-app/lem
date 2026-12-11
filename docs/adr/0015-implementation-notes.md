@@ -824,3 +824,21 @@ Verification of 93adcf59 (review of #305):
   user sees which took them before typing; the same class as step 2b's tab strip.
 - **V-S3-3, a note:** stepping a second divider from the keyboard within 300 ms of the first drops
   the first's uncommitted steps (one timer, one slide). Not a security matter; it predates the review.
+
+### 5.2 The menus could not be seen (field report)
+
+Reported on staging (Brave, `LEM_PANES` on): a pane header's More menu opened out of sight. The
+menu was drawn inside the header, which is `overflow: hidden` and a stacking context of its own
+(`z-10`), so it was clipped to the header's height and the frame slots after it (also `z-10`)
+painted over what was left; the first item's `focus()` also scrolled the clipped header, so its own
+row slid out of view. The runtime spec still passed: Playwright scrolls an item into view before a
+click, and scrolling the header brought "Move right" into the header's strip, where the click hit it.
+
+| What | Code | Tests |
+|---|---|---|
+| Every menu (`MenuButton`) opens in the top layer (a manual popover), right after its button in the document, so no ancestor clips it, nothing paints over it, and the Tab order and ARIA are as before. Placed from the button's rectangle: below at its right edge, above when there is more room there, kept 8 px inside the window, its height capped to the room (it scrolls) | `ui/menu.tsx` (`placeMenu`, `raise`) | `menu.test.tsx`; `workspace-menus.spec.ts` (every item's centre and corners hit-test to the item, inside the window: each pane of a 2 × 2 grid in Comfortable and Compact, a short window, a narrow pane, the empty pane, a workspace entry, the View menus, the phone bar) |
+| While any menu is open no slot takes the pointer, and its closing is followed by the settle (§5.2); a menu closes at a drag's press, the settle, a change of the shown slots and a workspace switch | `Tiling.tsx` (`useMenuOpen`, `closeMenus`) | `workspace-menus.spec.ts` (`[secure]` a menu over a hostile app: choosing an item or the outside press that closes it reaches no frame and gives none the keys); runtime mutation `tiling-menu-slots`, killed |
+
+Measured for `tiling-menu-slots`: without the control the outside press does not reach the app's
+document itself (the focus guard's cover over the pane takes it), but the cover gives that pane's
+frame the keys, so a press meant only to close a menu hands a hostile frame the keys.
