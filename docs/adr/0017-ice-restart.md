@@ -72,9 +72,21 @@ as for the relay fallback (step 11).
 
 **Deadlines.** The engine's pion goes ICE `failed` about 30 s after the path died (30.2-31.7 s
 measured) and the engine closes the connection then, as today; Firefox closes its DTLS when its
-ICE fails (25.7 s). So a restart has to **start within about 15 s of the cut**: D asks for none
-when more than 15 s have passed since the first sign of it (its signaling socket's close,
-`offline`, the frame's `disconnected` or the engine's), and goes straight to the full reconnect.
+ICE fails (25.7 s). So a restart has a **hard deadline of 26 s from the first sign of the cut**
+(its signaling socket's close, `offline`, the frame's `disconnected` or the engine's) to
+`connection.established`, about 4 s inside pion's `failed`:
+
+- **Start bound, 12 s.** D asks for no restart when more than 12 s have passed since the first
+  sign, and goes straight to the full reconnect.
+- **Acceptance, 4 s.** No `connection.restarting` within 4 s of D's `connection.restart` counts
+  as a refusal (the probe below takes at most 3 s of it).
+- **Completion, 10 s.** `RESTART_TIMEOUT_MS` (10 s) counts from `connection.restarting`, not
+  from the request, so the probe never eats into it; that fits pion's relay acceptance (about
+  8 s) with 2 s to spare. 12 + 4 + 10 = 26 s.
+- **The old socket first.** D closes its old signaling socket before it asks on the new one: an
+  old socket still open in the browser answers the probe, and the restart is refused.
+- **No retry loop.** D never asks again for a restart the CP refused; it falls back.
+
 The engine does not wait longer for a restart than for anything else: `failed` still ends the
 connection.
 
@@ -89,28 +101,36 @@ carries data, which is what the round trip asks. A frame answers a ping only in 
 and only an engine that restarted sends one, so a browser from before this ADR never sees one.
 
 **Fallback.** A restart that the CP refuses (`connection.error`, uniform) or that is not
-`connection.established` again within `RESTART_TIMEOUT_MS` (10 s) falls back to today's full
-reconnect (`connect(true)`, within the cap), naming the cid it gives up in `replaces`. The CP
-honours that for the caller's own established connection only when a restart may have failed to
-bring it back: an orphan (its socket gone), or one with a restart accepted and neither completed
-nor refused, within `RestartInFlight + RestartEvery` (15 s) of the acceptance. The old one is then
-revoked on the engine at once instead of holding the guest's per-person count until its lease
-ends. A connection held by a live page and in no restart is never ended by `replaces`. 15 s to
-start and 10 s to finish leave the connection inside the engine's 30 s; the probe below adds at
-most 3 s to the start.
+`connection.established` again within `RESTART_TIMEOUT_MS` (10 s from `connection.restarting`)
+falls back to today's full reconnect (`connect(true)`, within the cap), naming the cid it gives
+up in `replaces`. The CP honours that for the caller's own established connection only when a
+restart may have failed to bring it back: an orphan (its socket gone), or one whose restart the
+CP accepted and that has not completed, within `RestartInFlight + RestartEvery` (15 s) of the
+acceptance. A refusal after the acceptance (an engine below v5, the restart budget, no relay to
+give) leaves that window open, so the fallback ends the old connection; `connection.established`
+closes it. The old one is then revoked on the engine at once instead of running until its ICE
+fails and holding the guest's per-person count. A connection held by a live page and in no
+restart is never ended by `replaces`.
 
 **A half-open old socket.** After a network change the CP often still holds the page's old
 signaling socket open: no FIN or RST reached it, and it learns of the loss only at its 90 s read
 deadline. So when a restart comes from another socket than the connection's, with every identity
 check passed (same user, sign-in session, tab session and key), and the holder still looks open,
 the CP pings the holder (a WebSocket ping, which a browser answers by itself) and waits
-`RestartProbe` (2 s; at most 1 s more for the ping's write). If the holder answers, it is a live
-page: the restart gets the uniform refusal and nothing changes. This is what keeps a duplicated
-tab, which copies the tab key, off its twin's connection. If it does not answer, the CP closes it
-(4000), its established connections become orphans, and the restart is decided again. One probe
-per socket at a time; a restart that comes during one shares its result. While a socket is under
-a probe, its connections are not extended, as for an orphan. Another principal's restart never
-reaches the probe: the identity checks come first.
+`RestartProbe` (2 s; at most 1 s more for the ping's write). The ping carries a fresh 16-byte
+nonce, and only a pong that echoes it counts. If the holder answers, it is a live page: the
+restart gets the uniform refusal and nothing changes. This is what keeps a duplicated tab, which
+copies the tab key, off its twin's connection. A socket that answered is not probed again for
+`RestartProbeCooldown` (10 s): restarts that would probe it are refused at once, so repeated asks
+can neither keep its connections' extension suspended nor fish for a late pong. If it does not
+answer, the CP closes it (4000), all its established connections become orphans, and the restart
+is decided again, once: after one probe a holder that still looks live refuses it, and no second
+probe is started. One probe per socket at a time; a restart that comes during one shares its
+result. While a socket is under a probe, its connections are not extended, as for an orphan. The
+probe runs off the asking socket's read loop (one restart at a time per socket, in order), so the
+asker keeps answering pings itself: two sockets asking for each other's connections both answer,
+and neither is closed. Another principal's restart never reaches the probe: the identity checks
+come first.
 
 **Re-homing.** The CP keeps a connection whose signaling socket closed (an *orphan*): it no longer
 extends it, relays nothing to it, and forgets it when its lease lapses (the sweep), exactly the
@@ -162,7 +182,7 @@ remote fingerprint in a later offer as a DTLS restart, so both ends refuse one o
 | R6 | The engine restarts only a connection whose lease grants now (`lease.Grant()`: live, not revoked, epoch, share live) and is established; a restart extends nothing on the engine | engine | Go unit (revoked permit, raised epoch, share removed, share expired) |
 | R7 | Fresh ICE servers come from `relayFor`/`iceFor` for the connection's own pool (own or shared) and transport: a relay-only restart is refused when the relay is unavailable or the pool exhausted; `auto` gets STUN only then; the engine gets `hostICE` | CP | Go `live` (allowance lane for the probe) |
 | R8 | Relay only on restart as on connect: the engine keeps `ICETransportPolicyRelay`, drops non-relay candidates, and checks the selected pair is relayed after each round; the frame keeps `iceTransportPolicy: 'relay'` and its candidate filter; direct only (ADR-0016, when built) the same way round | engine, frame | Go unit; runtime fakes `[secure]`; e2e relay spec |
-| R9 | Caps: one restart in flight and one per 5 s per cid at the CP (10 s in flight without its round trip), the engine's bounds a second shorter (4 s, 9 s) so that a restart the CP accepted is never refused there; at most 6 restarts per cid per 5 minutes at the CP, each with its own relay credentials; ≤ 100 candidates each way per round, one offer and one answer per round, one `connection.disconnected` relayed per cid per 5 s | frame, D, CP, engine | Go `live`, Go unit, runtime fakes |
+| R9 | Caps: one restart in flight and one per 5 s per cid at the CP (10 s in flight without its round trip), the engine's bounds a second shorter (4 s, 9 s) so that a restart the CP accepted is never refused there; at most 6 restarts per cid per 5 minutes at the CP, each with its own relay credentials, and the budget dropped when the connection ends; no probe of a socket within 10 s of its answer; ≤ 100 candidates each way per round, one offer and one answer per round, one `connection.disconnected` relayed per cid per 5 s | frame, D, CP, engine | Go `live`, Go unit, runtime fakes |
 | R10 | Orphans: never extended, nothing relayed to them, forgotten at lease lapse, and found by every revocation. An orphan holds no place in the guest limit (a restart that takes it back is checked against the limit again); the admin's connection counts include it until it is forgotten | CP | Go `live` (sign-out, machine removal, share revocation while orphaned; nothing relayed); probe `SECURE:` |
 | R11 | After a restart, `connection.established` only after a stream-0 `session.ping`/`session.pong` round trip with the same fresh n; a wrong n, or none, and the engine reports nothing | engine | Go unit; probe `SECURE:` (a peer that does not answer gets no `established`) |
 
@@ -245,8 +265,9 @@ Known limits:
   restart round trip never completes, and D falls back to today's full reconnect after
   `RESTART_TIMEOUT_MS`. Firefox on a relay outage, NAT rebinding or an added interface keeps its
   session.
-- **Firefox closes DTLS when its ICE fails** (25.7 s), Chromium and WebKit do not; the 15 s start
-  bound covers it.
+- **Firefox closes DTLS when its ICE fails** (25.7 s), Chromium and WebKit do not. §2's hard
+  deadline (26 s) is set by pion's `failed`; a Firefox restart that uses all of it can lose to the
+  DTLS close, and then falls back.
 - **Not measured: Safari on macOS and iOS, and mobile browsers on real radios** (Wi-Fi to
   cellular, sleep). Playwright's WebKit is the Linux port. A real-device check of those is owed
   before the browser PR is called done; where they behave as Firefox does, they fall back to
@@ -284,6 +305,6 @@ credentials. Full numbers are kept beside the harness, not in the tree.
   back while the browser's DTLS was gone. `connection.established` after a restart should follow a
   stream-0 round trip on the association, not the ICE state.
 - **Timing:** 10 s for `RESTART_TIMEOUT_MS` is enough for what was measured. The real deadline is
-  pion's `failed` (about 30 s) and Firefox's DTLS close (about 25 s), so a restart has to start
-  within about 15 s of the cut.
+  pion's `failed` (about 30 s) and Firefox's DTLS close (about 25 s), so §2 bounds a restart at 26 s
+  from the cut, starting within 12 s.
 - Not measured: Safari on macOS or iOS (Playwright's WebKit is the Linux port), and real radios.

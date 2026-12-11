@@ -188,6 +188,30 @@ func (h *Hub) ReplaceWindowPassed(cid string) {
 	}
 }
 
+// RestartProbed runs f in restart after each probe of a holder is
+// decided, with whether that restart ran it.
+func (h *Hub) RestartProbed(f func(start bool)) { h.restartProbed.Store(&f) }
+
+// Sweep runs the hub's sweep now.
+func (h *Hub) Sweep() { h.sweep() }
+
+// RestartBudgets is how many connections the restart budget holds.
+func (h *Hub) RestartBudgets() int {
+	n := 0
+	h.restartsConn.Retain(func(string) bool { n++; return true })
+	return n
+}
+
+// ClearRestart ends connection cid's restart and its pacing, as if
+// RestartInFlight had passed since a restart that never completed.
+func (h *Hub) ClearRestart(cid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		c.restarting, c.restartAt = false, time.Time{}
+	}
+}
+
 // Probing reports whether a restart's probe of the socket holding cid is
 // under way.
 func (h *Hub) Probing(cid string) bool {

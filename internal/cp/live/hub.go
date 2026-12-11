@@ -121,6 +121,11 @@ const (
 	// restart asks for has to answer a ping (ADR-0017 §2, R4); Timing's
 	// RestartProbe overrides it.
 	RestartProbe = 2 * time.Second
+	// RestartProbeCooldown: a socket that answered a restart's probe is
+	// not probed again for this long; restarts that would probe it are
+	// refused at once (ADR-0017 §2). Repeated probes would keep its
+	// connections' extension suspended, and fish for a late pong.
+	RestartProbeCooldown = 10 * time.Second
 	// DisconnectedEvery: at most one connection.disconnected relayed per
 	// connection in this long (R9).
 	DisconnectedEvery = 5 * time.Second
@@ -272,8 +277,11 @@ type Hub struct {
 	// leaseChecked, if set (tests), runs in extendLeases between a
 	// connection's lease check and its extension's send.
 	leaseChecked atomic.Pointer[func()]
-	frameQueried atomic.Pointer[func()]
-	serving      sync.WaitGroup // the handlers of live, and what they started
+	// restartProbed, if set (tests), runs in restart after a probe of a
+	// holder was decided, with whether this restart ran it.
+	restartProbed atomic.Pointer[func(start bool)]
+	frameQueried  atomic.Pointer[func()]
+	serving       sync.WaitGroup // the handlers of live, and what they started
 	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).
 	tabs   *tabs
@@ -563,6 +571,8 @@ func (h *Hub) sweep() {
 			h.pending[m] = kept
 		}
 	}
+	// A restart budget outlives no connection (ADR-0017 R9).
+	h.restartsConn.Retain(func(cid string) bool { return h.conns[cid] != nil })
 	h.mu.Unlock()
 	h.tabs.prune(h.now())
 	for _, c := range lapsed {

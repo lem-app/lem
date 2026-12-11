@@ -16,6 +16,7 @@
 package live
 
 import (
+	"crypto/rand"
 	"errors"
 	"io"
 	"sync"
@@ -52,6 +53,9 @@ type peer struct {
 	once    sync.Once
 	wmu     sync.Mutex
 	pong    chan struct{}
+	// nonce is the payload of the ping in flight (ping): only a pong that
+	// echoes it counts.
+	nonce atomic.Pointer[string]
 	// keepalive lets the other end's pings push the read deadline back.
 	// It is off for the engine until hello_ack (review control-live 1, S2:
 	// pings must not hold an unauthenticated socket open). Only the
@@ -85,7 +89,10 @@ func pendingPeer(channel string, max int, keepalive bool) *peer {
 // attach starts serving ws, and carries out a close that came before it.
 // It runs once, on the goroutine that then reads p.
 func (p *peer) attach(ws *websocket.Conn) {
-	ws.SetPongHandler(func(string) error {
+	ws.SetPongHandler(func(data string) error {
+		if n := p.nonce.Load(); n == nil || data != *n {
+			return nil // not the answer to the ping in flight
+		}
 		select {
 		case p.pong <- struct{}{}:
 		default:
@@ -201,17 +208,22 @@ func (p *peer) closed() bool {
 	}
 }
 
-// ping sends a WebSocket ping and reports whether a pong came back in
-// time: at most a second for the write, then wait. It runs only on an
+// ping sends a WebSocket ping carrying a fresh 16-byte nonce and reports
+// whether a pong echoing it came back in time: at most a second for the
+// write, then wait. It runs only on an
 // attached peer. WriteControl may run alongside the write loop, so wmu
 // is not taken: a write stuck on a dead path (up to writeTimeout) would
 // otherwise stretch the bound.
 func (p *peer) ping(wait time.Duration) bool {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	n := string(b)
+	p.nonce.Store(&n)
 	select {
 	case <-p.pong:
 	default:
 	}
-	if err := p.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)); err != nil {
+	if err := p.ws.WriteControl(websocket.PingMessage, b, time.Now().Add(time.Second)); err != nil {
 		return false
 	}
 	t := time.NewTimer(wait)

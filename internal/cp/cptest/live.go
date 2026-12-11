@@ -63,6 +63,8 @@ type Socket struct {
 	closed  chan struct{}
 	frozen  atomic.Bool
 	pings   atomic.Int32 // pings received from the control plane
+	// otherPongs: pongs carry another payload than the ping's.
+	otherPongs atomic.Bool
 	// version is the envelope v Send writes: 1 until a hello_ack chose
 	// another (Machine.Connect sets it).
 	version atomic.Int32
@@ -94,6 +96,9 @@ func (h *Harness) dialHost(host, path string, hdr http.Header, channel string, r
 		s.pings.Add(1)
 		if s.frozen.Load() {
 			return nil // a half-open socket: pings go unanswered
+		}
+		if s.otherPongs.Load() {
+			data = "not " + data
 		}
 		return ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
 	})
@@ -134,6 +139,10 @@ func (s *Socket) readLoop() {
 
 // Freeze stops answering pings, as a half-open socket would.
 func (s *Socket) Freeze() { s.frozen.Store(true) }
+
+// OtherPongs makes the socket answer every ping with a pong that does not
+// echo it.
+func (s *Socket) OtherPongs() { s.otherPongs.Store(true) }
 
 // Pings is how many pings the control plane sent the socket so far.
 func (s *Socket) Pings() int { return int(s.pings.Load()) }

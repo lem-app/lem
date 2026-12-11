@@ -55,7 +55,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		var holder *browserSession
 		var pr *holderProbe
 		var start bool
-		c, holder, pr, start = h.restartGate(b, cid)
+		c, holder, pr, start = h.restartGate(b, cid, probed)
 		if c == nil {
 			refuse()
 			return
@@ -64,9 +64,12 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 			break // taken: restarting is set
 		}
 		// One probe of a holder at a time: an asker that finds one under
-		// way shares its result; after one probe a holder that still looks
-		// live is a live page.
-		if probed || !h.probeHolder(holder, pr, start) {
+		// way shares its result.
+		silent := h.probeHolder(holder, pr, start)
+		if f := h.restartProbed.Load(); f != nil {
+			(*f)(start)
+		}
+		if !silent {
 			refuse()
 			return
 		}
@@ -130,8 +133,11 @@ type holderProbe struct {
 // with its holder and the holder's probe when only the holder's silence
 // can give it to b: start says the caller is to run that probe. The
 // identity checks come first, so that no other principal can make the
-// control plane ping anyone's socket.
-func (h *Hub) restartGate(b *browserSession, cid string) (*conn, *browserSession, *holderProbe, bool) {
+// control plane ping anyone's socket. After one probe (probed), a holder
+// that still looks live is a live page: refused, and no probe is
+// registered that would never run. A holder that answered a probe in the
+// last RestartProbeCooldown is not probed again: refused at once.
+func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *browserSession, *holderProbe, bool) {
 	tabID, jkt := b.tabOf()
 	now := time.Now()
 	h.mu.Lock()
@@ -149,6 +155,9 @@ func (h *Hub) restartGate(b *browserSession, cid string) (*conn, *browserSession
 		return nil, nil, nil, false
 	}
 	if holder := c.browser; holder != b && !c.orphan && !holder.p.closed() {
+		if probed || now.Sub(holder.answered) < RestartProbeCooldown {
+			return nil, nil, nil, false
+		}
 		if holder.probe != nil {
 			return c, holder, holder.probe, false
 		}
@@ -181,7 +190,9 @@ func (h *Hub) probeHolder(holder *browserSession, pr *holderProbe, start bool) b
 	h.mu.Lock()
 	pr.answered = answered
 	holder.probe = nil
-	if !answered {
+	if answered {
+		holder.answered = time.Now()
+	} else {
 		for _, c := range h.conns {
 			if c.browser == holder && c.established {
 				c.orphan = true
@@ -205,14 +216,45 @@ func (h *Hub) restartProbe() time.Duration {
 }
 
 // restartRefused ends a restart held while it was decided: restartAt
-// stays, so the next is still RestartEvery away, and the replaces window
-// closes.
+// stays, so the next is still RestartEvery away. The replaces window
+// stays open (until connection.established or its 15 s): the asker's
+// fallback is a full reconnect naming this connection in replaces, which
+// must end it (a v4 engine, the budget, the relay). A connection taken
+// from another socket is an orphan by then, which replaces ends anyway.
 func (h *Hub) restartRefused(c *conn) {
 	h.mu.Lock()
 	c.restarting = false
-	c.replaceUntil = time.Time{}
 	h.mu.Unlock()
 }
+
+// queueRestart hands connection.restart to b's restart worker, so that
+// the socket's read loop goes on reading (its pongs included) while a
+// probe waits: two sockets asking for each other's connections each still
+// answer the other's ping. One restart at a time per socket, in order; a
+// socket with restartQueue waiting gets the uniform refusal.
+func (h *Hub) queueRestart(ctx context.Context, b *browserSession, cid string) {
+	b.restartOnce.Do(func() {
+		b.restarts = make(chan string, restartQueue)
+		go func() {
+			for {
+				select {
+				case <-b.p.done:
+					return
+				case cid := <-b.restarts:
+					h.restart(ctx, b, cid)
+				}
+			}
+		}()
+	})
+	select {
+	case b.restarts <- cid:
+	default:
+		b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})
+	}
+}
+
+// restartQueue bounds the restarts one socket has waiting.
+const restartQueue = 32
 
 // forgetIf forgets c if it is still the record of its cid, and says so.
 func (h *Hub) forgetIf(c *conn) bool {

@@ -388,10 +388,10 @@ func TestRestartBudgetPerConnection(t *testing.T) {
 	}
 	askRestart(sig, cid)
 	w.refusedRestart(sig, cid, "a restart past the connection's budget")
-	// SECURE: refused after the gate accepted it, the restart leaves no
-	// replaces window open: the live connection is not ended by a replaces.
+	// Refused on its own socket after the gate took it: the fallback's
+	// replaces ends it at once.
 	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
-	w.kept(cid, jti)
+	w.revokedFirst(jti)
 	w.opened(sig, r, true)
 }
 
@@ -746,4 +746,198 @@ func TestRestartKeepsTheGuestLimits(t *testing.T) {
 	w.guest(sig2, s)
 	askRestart(sig2, first.CID)
 	w.refusedRestart(sig2, first.CID, "a guest's orphan taken back past the per-person limit")
+}
+
+// SECURE (R4): a socket that answered a restart's probe is not probed
+// again for RestartProbeCooldown: a twin asking again is refused at once,
+// with no ping, so repeated asks can neither keep the holder's extension
+// suspended nor fish for a late pong.
+func TestRestartProbeCooldown(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	twin := w.alice.Signal()
+	for i := 0; i < 3; i++ {
+		askRestart(twin, cid)
+		w.refusedRestart(twin, cid, "a twin's restart while the holder answers")
+	}
+	if n := sig.Pings(); n != 1 {
+		t.Fatalf("SECURE: the live holder was pinged %d times within the cooldown, want 1", n)
+	}
+	if w.h.Core.Hub.Probing(cid) || !w.h.Core.Hub.HoldsConn(cid) || w.h.Core.Hub.Orphan(cid) {
+		t.Fatal("SECURE: refused restarts changed the live holder's connection")
+	}
+}
+
+// A restart's probe runs off the asking socket's read loop: two sockets of
+// one session, each asking for the connection the other holds, each still
+// answer the other's ping. Both are refused, and neither is closed.
+func TestRestartProbeKeepsTheAskerReading(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	one, two := w.alice.Signal(), w.alice.Signal()
+	cid1, _ := w.own(one, "auto")
+	cid2, _ := w.own(two, "auto")
+	askRestart(one, cid2)
+	askRestart(two, cid1)
+	w.refusedRestart(one, cid2, "a restart of a live twin's connection")
+	w.refusedRestart(two, cid1, "a restart of a live twin's connection")
+	for _, s := range []*cptest.Socket{one, two} {
+		if code := s.CloseCode(200 * time.Millisecond); code != 0 {
+			t.Fatalf("a socket asking for its twin's connection was closed (%d)", code)
+		}
+	}
+	for _, cid := range []string{cid1, cid2} {
+		if !w.h.Core.Hub.HoldsConn(cid) || w.h.Core.Hub.Orphan(cid) {
+			t.Fatalf("%s was taken from its live socket", cid)
+		}
+	}
+}
+
+// After one probe a restart never registers another: a restart that shared
+// a probe and finds the connection taken by another socket meanwhile is
+// refused without a probe of that socket (none left behind, none run).
+func TestRestartProbesOnce(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	sig.Freeze()
+	one, two := w.alice.Signal(), w.alice.Signal()
+	// The restart that shared the probe goes on only once the one that
+	// ran it took the connection, and with its pacing cleared, so that it
+	// meets a live holder on its second pass.
+	w.h.Core.Hub.RestartProbed(func(start bool) {
+		if start {
+			return
+		}
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if !w.h.Core.Hub.Orphan(cid) {
+				break
+			}
+		}
+		w.h.Core.Hub.ClearRestart(cid)
+	})
+	askRestart(one, cid)
+	eventually(t, "the probe", func() bool { return w.h.Core.Hub.Probing(cid) })
+	askRestart(two, cid)
+	if rs := cptest.Expect[wire.ConnectionRestarting](t, one, wait); rs.CID != cid {
+		t.Fatalf("connection.restarting %+v", rs)
+	}
+	if rq := cptest.Expect[wire.ConnectionRestart](t, w.ctl, wait); rq.CID != cid {
+		t.Fatalf("connection.restart %+v", rq)
+	}
+	w.refusedRestart(two, cid, "a second pass that meets a live holder")
+	time.Sleep(100 * time.Millisecond)
+	if w.h.Core.Hub.Probing(cid) {
+		t.Fatal("a probe was left registered and never run")
+	}
+	if n := one.Pings(); n != 0 {
+		t.Fatalf("the new holder was probed %d times by a restart that had probed already", n)
+	}
+}
+
+// A connection's restart budget is dropped when the connection ends.
+func TestRestartBudgetEndsWithTheConnection(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	askRestart(sig, cid)
+	w.restarted(sig, cid)
+	if n := w.h.Core.Hub.RestartBudgets(); n != 1 {
+		t.Fatalf("%d restart budgets", n)
+	}
+	w.ctl.Send(&wire.ConnectionClosed{Envelope: cptest.Env(), CID: cid, Reason: "peer"})
+	cptest.Expect[wire.ConnectionClosed](t, sig, wait)
+	w.h.Core.Hub.Sweep()
+	if n := w.h.Core.Hub.RestartBudgets(); n != 0 {
+		t.Fatalf("%d restart budgets outlive their connections", n)
+	}
+}
+
+// A restart refused on the connection's own live socket after the gate
+// took it (here: an engine at version 4, today's whole population) leaves
+// the fallback able to end it: its replaces revokes the old connection at
+// once instead of leaving it to the engine's ICE failure.
+func TestRestartRefusedOnItsOwnSocketCanBeReplaced(t *testing.T) {
+	w := appSetup(t, wire.VersionAppSharing, false, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, jti := w.own(sig, "auto")
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "an engine at version 4")
+	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
+	if r.Status != http.StatusCreated {
+		t.Fatalf("the fallback: %d %s", r.Status, r.Body)
+	}
+	w.revokedFirst(jti)
+	if w.h.Core.Hub.HoldsConn(cid) {
+		t.Fatal("the connection given up is still held")
+	}
+}
+
+// SECURE (R4): only a pong that echoes the probe's own ping counts: a
+// holder whose pongs carry anything else is silent, and is taken over.
+func TestRestartProbeNeedsItsOwnPong(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	sig.OtherPongs()
+	twin := w.alice.Signal()
+	askRestart(twin, cid)
+	if rs := cptest.Expect[wire.ConnectionRestarting](t, twin, wait); rs.CID != cid {
+		t.Fatalf("SECURE: a pong with another payload counted as the holder's answer: %+v", rs)
+	}
+}
+
+// SECURE (R10): a silent holder's other established connections, which no
+// restart asked for, become orphans with it: never extended, and found by
+// every revocation.
+func TestSilentHolderOrphansItsOtherConnections(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	other, otherJTI := w.own(sig, "auto")
+	sig.Freeze()
+	twin := w.alice.Signal()
+	askRestart(twin, cid)
+	w.restarted(twin, cid)
+	if !w.h.Core.Hub.Orphan(other) {
+		t.Fatal("SECURE: the silent holder's other connection is not an orphan")
+	}
+	if r := w.alice.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", r.Status, r.Body)
+	}
+	_, permits := revocations(w.ctl, 500*time.Millisecond)
+	if !slices.Contains(permits, otherJTI) || w.h.Core.Hub.HoldsConn(other) {
+		t.Fatalf("SECURE: sign-out did not revoke the silent holder's other connection: %v", permits)
+	}
+}
+
+// SECURE (R5): a revocation during the probe's wait refuses the restart:
+// the machine is removed while the control plane waits on the holder.
+func TestRestartRevokedDuringTheProbe(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	sig.Freeze()
+	twin := w.alice.Signal()
+	askRestart(twin, cid)
+	eventually(t, "the probe", func() bool { return w.h.Core.Hub.Probing(cid) })
+	if r := w.alice.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", r.Status, r.Body)
+	}
+	for {
+		switch m := twin.Recv(wait).(type) {
+		case *wire.BrowserConnectionError:
+			if m.CID != cid || m.Code != "rejected" {
+				t.Fatalf("SECURE: %+v", m)
+			}
+			if w.h.Core.Hub.HoldsConn(cid) {
+				t.Fatal("SECURE: the removed machine's connection is still held")
+			}
+			return
+		case *wire.ConnectionRestarting:
+			t.Fatalf("SECURE: a restart taken during the probe after the machine was removed: %+v", m)
+		case nil:
+			t.Fatal("no answer to the restart")
+		}
+	}
 }

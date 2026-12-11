@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -42,6 +43,13 @@ type browserSession struct {
 	// probe is the restart's probe of this socket under way (restart.go,
 	// ADR-0017 §2), nil when none; under the hub's lock.
 	probe *holderProbe
+	// answered is when this socket last answered a restart's probe: it is
+	// not probed again for RestartProbeCooldown (under the hub's lock).
+	answered time.Time
+	// restarts feeds the socket's restart worker (queueRestart), started
+	// once.
+	restartOnce sync.Once
+	restarts    chan string
 }
 
 // tabOf is the tab session and key a socket belongs to, "" for the
@@ -216,7 +224,7 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 				SessionSID: c.sid, Reason: m.Code})
 		}
 	case *wire.BrowserConnectionRestart:
-		h.restart(ctx, b, m.CID)
+		h.queueRestart(ctx, b, m.CID)
 	default:
 		return false
 	}
