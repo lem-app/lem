@@ -15,28 +15,215 @@
 
 // A menu button (the WAI-ARIA menu button pattern), in the spirit of
 // shadcn/ui's DropdownMenu but without Radix: the dashboard is served with
-// style-src 'self', and Radix's popper writes inline styles. The menu opens
-// below its button, at the right; the first item has the focus, the arrow
-// keys, Home and End move it, Escape and Tab close it, and so does a press
-// outside or the page losing the focus (a click into a frame). Choosing an
-// item closes the menu and puts the focus back on the button first, so a
-// dialog the item opens hands the focus back there when it closes.
+// style-src 'self', and Radix's popper writes inline styles. The first item
+// has the focus, the arrow keys, Home and End move it, Escape and Tab close
+// it, and so does a press outside or the page losing the focus (a click
+// into a frame). Choosing an item closes the menu and puts the focus back on
+// the button first, so a dialog the item opens hands the focus back there
+// when it closes.
+//
+// The open menu is in the top layer (a manual popover, as the dialogs'
+// showModal is), so no ancestor's overflow clips it and nothing of the page
+// paints over it: a pane's header clipped it and the frame slots painted
+// over it (the field report: the More menu could not be seen). It stays
+// right after its button in the document, so the Tab order and the events'
+// path are what they were. It is placed from the button's rectangle: below
+// it at its right edge, above it when there is more room there, moved left
+// or right to stay in the window, its height capped to the room there is
+// (it scrolls then).
+//
+// Where the browser has no popover (Safari before 17, Chrome before 114,
+// Firefox before 125; jsdom) the open menu is drawn in a portal instead:
+// into the top layer its button is in (an open modal dialog, the fullscreen
+// element: anywhere else it would be under it, and inert beside a modal
+// dialog), else at the end of the body; placed the same way, fixed, at
+// z-40: above the Workspaces view's panes, headers and dividers (a drag,
+// whose cover is higher, closes it first), and out of every clipping
+// ancestor. Its events still pass through the button's React tree, so it is
+// marked data-no-drag as its button is; Tab from it goes on from the
+// button, as from the menu in the page.
+//
+// The menu takes the pointer whatever its ancestors say (pointer-events is
+// inherited, the top layer too): a pane header takes none through the
+// settle, and a menu opened from the keys then must not let a press through.
+//
+// useMenuShield says whether any menu is open or one closed less than
+// MENU_SETTLE_MS ago (and no press is down since): every frame slot takes no
+// pointer then (Panes.tsx FrameSlot, both views), so neither a click on an
+// item, the press outside that closes a menu, nor a double click's second
+// after either reaches a frame the menu lay over (ADR-0015 §5.2, the settle).
+// menusSettled says the same outside React; closeMenus closes them all.
 
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 /** The menu's items, in order. */
 function itemsOf(menu: HTMLElement | null): HTMLElement[] {
   return Array.from(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+}
+
+/** How long after the last menu closes, and the last press ends, the frames stay off (§5.2). */
+export const MENU_SETTLE_MS = 300;
+
+// The open menus (each one's close), and the settle after the last closes.
+const openMenus = new Set<() => void>();
+let menusSettling = false;
+let menusClosedAt = 0;
+let pressDown = false;
+let pressEndedAt = 0;
+let settleTimer = 0;
+let listening = false;
+const watchers = new Set<() => void>();
+const tell = () => {
+  for (const w of watchers) w();
+};
+
+/** Whether a press is down in this document, and when the last ended. */
+function listen(): void {
+  if (listening || typeof window === 'undefined') return;
+  listening = true;
+  const up = () => {
+    if (pressDown) pressEndedAt = performance.now();
+    pressDown = false;
+  };
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      pressDown = true;
+    },
+    true,
+  );
+  window.addEventListener('pointerup', up, true);
+  window.addEventListener('pointercancel', up, true);
+  window.addEventListener('blur', up);
+}
+
+function checkSettle(): void {
+  window.clearTimeout(settleTimer);
+  if (!menusSettling) return;
+  const quiet = performance.now() - Math.max(menusClosedAt, pressEndedAt);
+  if (!pressDown && quiet >= MENU_SETTLE_MS) {
+    menusSettling = false;
+    tell();
+    return;
+  }
+  settleTimer = window.setTimeout(checkSettle, pressDown ? 50 : MENU_SETTLE_MS - quiet);
+}
+
+function menuOpened(close: () => void): void {
+  listen();
+  openMenus.add(close);
+  tell();
+}
+
+function menuClosed(close: () => void): void {
+  if (!openMenus.delete(close)) return;
+  if (openMenus.size === 0) {
+    // Its closing uncovers what was under it: the settle.
+    menusClosedAt = performance.now();
+    menusSettling = true;
+    checkSettle();
+  }
+  tell();
+}
+
+const watch = (w: () => void) => {
+  listen();
+  watchers.add(w);
+  return () => {
+    watchers.delete(w);
+  };
+};
+const anyOpen = () => openMenus.size > 0;
+
+/** Whether a menu is open, or one closed and the settle after it runs. */
+export function menusSettled(): boolean {
+  return openMenus.size === 0 && !menusSettling;
+}
+const shielded = () => !menusSettled();
+
+/** Whether any menu is open. */
+export function useMenuOpen(): boolean {
+  return useSyncExternalStore(watch, anyOpen, () => false);
+}
+
+/** Whether the frames take no pointer for the menus: one open, or the settle after one. */
+export function useMenuShield(): boolean {
+  return useSyncExternalStore(watch, shielded, () => false);
+}
+
+/** Closes every open menu (the focus stays where it is). */
+export function closeMenus(): void {
+  for (const close of [...openMenus]) close();
+}
+
+/** The gap between the button and the menu, and the menu and the window's edge (px). */
+const GAP = 4;
+const EDGE = 8;
+
+export interface MenuPlace {
+  left: number;
+  top: number;
+  /** The room there is: the menu scrolls beyond it. */
+  maxHeight: number;
+}
+
+/**
+ * Where a menu w × h goes for a button at `at`, in a window vw × vh: below
+ * the button at its right edge; above it when it does not fit below and
+ * there is more room above; moved to stay EDGE inside the window.
+ */
+export function placeMenu(
+  at: { left: number; top: number; right: number; bottom: number },
+  w: number,
+  h: number,
+  vw: number,
+  vh: number,
+): MenuPlace {
+  const below = vh - EDGE - (at.bottom + GAP);
+  const above = at.top - GAP - EDGE;
+  const down = h <= below || below >= above;
+  const room = Math.max(0, down ? below : above);
+  const top = down ? at.bottom + GAP : at.top - GAP - Math.min(h, room);
+  const left = Math.max(EDGE, Math.min(at.right - w, vw - EDGE - w));
+  return { left, top, maxHeight: room };
+}
+
+/** Where the portal goes without the top layer: into the top layer the
+ * button is in (an open modal dialog, the fullscreen element), else the body. */
+function portalHost(button: HTMLElement | null): HTMLElement {
+  const dialog = button?.closest('dialog[open]');
+  if (dialog instanceof HTMLElement) return dialog;
+  const d = document as Document & { webkitFullscreenElement?: Element | null };
+  const fs = document.fullscreenElement ?? d.webkitFullscreenElement ?? null;
+  if (fs instanceof HTMLElement && button !== null && fs.contains(button)) return fs;
+  return document.body;
+}
+
+/** Whether the browser has the top layer for a popover. */
+function hasTopLayer(): boolean {
+  return typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
+}
+
+/** Into the top layer (the element is new at each open: not shown yet). */
+function raise(el: HTMLElement): void {
+  try {
+    el.showPopover();
+  } catch {
+    // Not connected: placed as it is.
+  }
 }
 
 export interface MenuItem {
@@ -65,25 +252,66 @@ export function MenuButton({
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
+  const top = hasTopLayer();
 
   const close = (focus: boolean) => {
     setOpen(false);
     if (focus) trigger.current?.focus();
   };
 
+  // Counted open before it is drawn, so the view takes the frames' pointer
+  // before the menu can lie over one.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const shut = () => setOpen(false);
+    menuOpened(shut);
+    return () => menuClosed(shut);
+  }, [open]);
+
+  // Into the top layer and placed, before it is painted; again when the
+  // window is resized or anything scrolls.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const m = menu.current;
+    const t = trigger.current;
+    if (m === null || t === null) return;
+    if (typeof m.showPopover === 'function') raise(m);
+    const fit = () => {
+      // Measured at 0, 0 (its width is the window's room from its left), its
+      // whole height whatever cap it has: where 0, 0 lands is its origin,
+      // the window's corner unless an ancestor makes another.
+      m.style.left = '0px';
+      m.style.top = '0px';
+      const o = m.getBoundingClientRect();
+      const h = m.scrollHeight + (m.offsetHeight - m.clientHeight);
+      const p = placeMenu(t.getBoundingClientRect(), m.offsetWidth, h, window.innerWidth, window.innerHeight);
+      m.style.left = `${p.left - o.left}px`;
+      m.style.top = `${p.top - o.top}px`;
+      m.style.maxHeight = `${p.maxHeight}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    document.addEventListener('scroll', fit, true);
+    return () => {
+      window.removeEventListener('resize', fit);
+      document.removeEventListener('scroll', fit, true);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    itemsOf(menu.current)[0]?.focus();
+    itemsOf(menu.current)[0]?.focus({ preventScroll: true });
+    // In the capture phase: a press that something under it stops still closes the menu.
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (t !== null && (menu.current?.contains(t) || trigger.current?.contains(t))) return;
       setOpen(false);
     };
     const onBlur = () => setOpen(false);
-    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('pointerdown', onDown, true);
     window.addEventListener('blur', onBlur);
     return () => {
-      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('blur', onBlur);
     };
   }, [open]);
@@ -109,10 +337,64 @@ export function MenuButton({
         e.stopPropagation();
         return close(true);
       case 'Tab':
+        // From the portal, the focus first back to the button, so the Tab
+        // goes on from there.
+        if (!top) trigger.current?.focus({ preventScroll: true });
         return close(false);
     }
   };
 
+  const panel = open && (
+    <div
+      ref={menu}
+      id={id}
+      role="menu"
+      aria-label={menuLabel}
+      popover={top ? 'manual' : undefined}
+      className={cn(
+        'pointer-events-auto fixed inset-auto m-0 flex min-w-36 max-w-[calc(100vw-1rem)] flex-col overflow-y-auto rounded-lg border border-border bg-surface p-1 text-foreground shadow-[0_8px_24px_rgba(12,12,12,0.14)]',
+        !top && 'z-40',
+      )}
+      onKeyDown={onKeyDown}
+      data-layer={top ? 'top' : 'portal'}
+      // Not a drag's handle: its events still bubble through the button's
+      // React tree (a pane header's, a workspace entry's), and from the
+      // portal its DOM is outside the button's [data-no-drag], so a press on
+      // an item would be a press on the header: its pane given the keys.
+      data-no-drag="menu"
+    >
+      {items.map((item) => (
+        <button
+          key={item.label}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          aria-disabled={item.disabled === true ? true : undefined}
+          className={cn(
+            'flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
+            'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
+            'max-md:min-h-11',
+            item.disabled === true && 'cursor-default text-muted-foreground',
+          )}
+          onClick={() => {
+            if (item.disabled === true) return;
+            close(true);
+            item.onSelect();
+          }}
+        >
+          {item.icon}
+          {item.description === undefined ? (
+            item.label
+          ) : (
+            <span className="flex max-w-64 flex-col">
+              {item.label}
+              <span className="font-normal text-muted-foreground">{item.description}</span>
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <span className="relative inline-flex">
       <Button
@@ -130,47 +412,7 @@ export function MenuButton({
       >
         {children}
       </Button>
-      {open && (
-        <div
-          ref={menu}
-          id={id}
-          role="menu"
-          aria-label={menuLabel}
-          className="absolute top-full right-0 z-30 mt-1 flex min-w-36 flex-col rounded-lg border border-border bg-surface p-1 shadow-[0_8px_24px_rgba(12,12,12,0.14)]"
-          onKeyDown={onKeyDown}
-        >
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              aria-disabled={item.disabled === true ? true : undefined}
-              className={cn(
-                'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
-                'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
-                'max-md:min-h-11',
-                item.disabled === true && 'cursor-default text-muted-foreground',
-              )}
-              onClick={() => {
-                if (item.disabled === true) return;
-                close(true);
-                item.onSelect();
-              }}
-            >
-              {item.icon}
-              {item.description === undefined ? (
-                item.label
-              ) : (
-                <span className="flex max-w-64 flex-col">
-                  {item.label}
-                  <span className="font-normal text-muted-foreground">{item.description}</span>
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
+      {panel !== false && (top ? panel : createPortal(panel, portalHost(trigger.current)))}
     </span>
   );
 }
