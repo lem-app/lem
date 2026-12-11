@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# This file is part of Lem.
+#
+# Lem is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Lem is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+# Public License for more details.
+#
+# ---------------------------------------------------------------------------
+# The staging instance deploys main by itself (docs/operations/staging.md):
+# run every 5 minutes by lem-staging-pull.timer, as root. It holds no
+# credential and nothing reaches in: it asks GitHub's public API which of
+# main's newest commits has the full tier green (deploy/bin/lem-green), and
+# when that is a later commit than the one it runs (main's history, by
+# git), deploys that commit's signed image and tree
+# (deploy/bin/lem-deploy.sh: verify, back up when the image may migrate the
+# database, switch, check, revert only when no migration can have run).
+#
+#   lem-staging-pull          one run (the timer's)
+#   lem-staging-pull status   the commit running, since when, the last error
+#
+# It refuses to run unless BOTH lem.env's own line says LEM_STAGING=on and
+# the marker /etc/lem/staging-instance (made by hand on the staging host
+# only, root's, naming LEM_APP_HOST) is there: production has neither, and
+# one mistaken line is not enough. One run at a time (a lock); a run cut
+# short is finished or reverted by the next. A commit that was unhealthy is
+# not tried again; a later green one is. A failure before the switch (a
+# fetch, the signature, an unhealthy instance, a full disk) changes nothing
+# and is tried again at the next run. Two to four requests to GitHub's API a
+# run (60 an hour are allowed without a token), most of them answered 304.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+LEM_DEPLOY_DIR="${LEM_STAGING_STATE:-/var/lib/lem/staging}"
+# shellcheck source=lem-deploy.sh
+. "$LEM_BUNDLE/deploy/bin/lem-deploy.sh"
+
+cmd="${1:-run}"
+STATE="$LEM_DEPLOY_DIR/state"
+SAVE="$LEM_DEPLOY_DIR/previous"
+# At most this many commits' jobs read a run (one request each).
+MAX_JUDGED=2
+
+state_get() { [ -f "$STATE" ] && sed -n "s/^$1=//p" "$STATE" | tail -1 || true; }
+state_set() { # KEY=VALUE ...: replaced in the state file, whole; fails on any error
+  local kv tmp
+  tmp="$(mktemp)" || return 1
+  { [ ! -f "$STATE" ] || cat "$STATE"; } >"$tmp" || { rm -f "$tmp"; return 1; }
+  for kv in "$@"; do
+    { grep -v "^${kv%%=*}=" "$tmp" || true; printf '%s\n' "$kv"; } >"$tmp.x" && mv "$tmp.x" "$tmp" || { rm -f "$tmp" "$tmp.x"; return 1; }
+  done
+  lem_write "$STATE" <"$tmp" || { rm -f "$tmp"; return 1; }
+  rm -f "$tmp"
+}
+record() { state_set "$@" || lem_die "staging: could not write $STATE (a full disk?)"; }
+# failed_add SHA prints the commits never tried again (an unhealthy deploy),
+# SHA added, the newest 20.
+failed_add() { { state_get failed | tr ' ' '\n'; echo "$1"; } | grep . | tail -20 | tr '\n' ' ' | sed 's/ $//'; }
+fail() { # the run's error: logged, kept for status, exit 1
+  lem_say "staging: $*"
+  state_set "last_error=$*" "last_error_at=$(lem_now)" || lem_say "staging: could not write $STATE (a full disk?)"
+  exit 1
+}
+
+if [ "$cmd" = status ]; then
+  when() { if [ -n "$1" ]; then lem_iso "$1"; else echo never; fi; }
+  echo "staging:     $(lem_env_get LEM_STAGING) ($LEM_ENV); marker: $(lem_staging_marked >/dev/null && echo ok || lem_staging_marked)"
+  echo "commit:      $(state_get commit || true)"
+  echo "image:       $(state_get image || true)"
+  echo "deployed:    $(when "$(state_get deployed_at)")"
+  echo "state:       $(state_get status || true)"
+  echo "last check:  $(when "$(state_get checked_at)")"
+  echo "last error:  $(state_get last_error || true)"
+  echo "error at:    $(when "$(state_get last_error_at)")"
+  f="$(state_get failed || true)"
+  [ -z "$f" ] || echo "not retried: $f"
+  [ ! -f "$SAVE/switching" ] || echo "a switch was cut short: the next run finishes or reverts it"
+  [ ! -f "$SAVE/switching.left" ] || echo "left DOWN: $SAVE/switching.left (the switch it records was not reverted)"
+  [ ! -e "$LEM_DEPLOY_DIR/paused" ] || echo "paused:      yes (rm $LEM_DEPLOY_DIR/paused to resume)"
+  exit 0
+fi
+[ "$cmd" = run ] || lem_die "usage: lem-staging-pull [run | status]"
+
+# SECURE: only a host marked as staging twice over deploys main by itself:
+# lem.env's own line (never the environment), and the marker file.
+[ "$(lem_env_get LEM_STAGING)" = on ] ||
+  lem_die "REFUSED: $LEM_ENV does not say LEM_STAGING=on: this is not the staging instance, and lem-staging-pull changes nothing here"
+why="$(lem_staging_marked)" ||
+  lem_die "REFUSED: $why: this is not the staging instance (docs/operations/staging.md, \"Setting up the staging host\"), and lem-staging-pull changes nothing here"
+[ "$LEM_ROLE" = cp ] || lem_die "REFUSED: lem-staging-pull runs on the staging CP instance (LEM_ROLE=cp)"
+[ -n "${LEM_TEST:-}" ] || [ "$(id -u)" = 0 ] || lem_die "run as root"
+lem_deploy_tools
+install -d -m 0700 "$LEM_DEPLOY_DIR"
+
+# One run at a time: a second waits for nothing and changes nothing.
+exec 9>"$LEM_DEPLOY_DIR/lock"
+if ! flock -n 9; then
+  lem_say "staging: another run holds $LEM_DEPLOY_DIR/lock; nothing done"
+  exit 0
+fi
+if [ -e "$LEM_DEPLOY_DIR/paused" ]; then
+  lem_say "staging: paused ($LEM_DEPLOY_DIR/paused); nothing done"
+  exit 0
+fi
+lem_api_expire
+
+# A switch cut short (an interrupted run, a reboot): finish or revert it.
+if [ -f "$SAVE/switching" ]; then
+  rc=0
+  sha="$(lem_deploy_resume "$SAVE")" || rc=$?
+  case "$rc" in
+    0) record "commit=$sha" "image=$(lem_env_get LEM_CONTROL_IMAGE)" "deployed_at=$(lem_now)" "status=ok" ;;
+    3) lem_say "staging: the switch to $sha was cut short before its image was set; put back, tried again" ;;
+    4)
+      record "failed=$(failed_add "$sha")" "status=reverted"
+      fail "the switch to $sha was cut short and was not healthy: reverted"
+      ;;
+    5)
+      if [ "$sha" = unknown ]; then
+        record "status=DOWN (the record of a switch was damaged)"
+        fail "a switch was cut short and its record is damaged: left as it is, DOWN; see $SAVE"
+      fi
+      record "failed=$(failed_add "$sha")" "commit=$sha" "image=$(lem_env_get LEM_CONTROL_IMAGE)" "deployed_at=$(lem_now)" "status=DOWN after a migration"
+      fail "the switch to $sha was cut short and is UNHEALTHY, and its image may have migrated the database: left as it is, DOWN (a later green commit is tried)"
+      ;;
+    *)
+      record "status=DOWN"
+      fail "the switch to $sha was cut short, and putting it back failed or is unhealthy (lem-deploy $rc): DOWN"
+      ;;
+  esac
+fi
+# A staging instance left DOWN is deployed over (fix forward).
+case "$(state_get status)" in DOWN*) LEM_DEPLOY_OVER_DOWN=1 ;; esac
+
+now="$(lem_now)"
+# What runs, from the running image's own label (not this command's notes).
+current="$(lem_image_commit "$(lem_env_get LEM_CONTROL_IMAGE)")" || fail "cannot tell which commit runs: $current"
+failed="$(state_get failed)"
+runs="$(mktemp)"
+trap 'rm -f "$runs"' EXIT
+# 1. main's newest runs (one request; 304 when nothing changed).
+lem_api "repos/$LEM_REPO/actions/runs?branch=main&per_page=100" | jq -r "$LEM_JQ_RUNS" >"$runs" ||
+  fail "could not read main's runs from GitHub's API"
+record "checked_at=$now"
+# 2. The commits pushed to main, newest first; the first with the full tier
+# green and its image published is the one.
+candidate="" judged=0
+while IFS= read -r sha; do
+  [ "$sha" != "$current" ] || break # nothing newer than what runs
+  case " $failed " in *" $sha "*) continue ;; esac
+  # Cheap first, from the runs alone: every workflow has a green run, and
+  # the image was published (publish-main.yml green).
+  ok=1
+  while IFS='|' read -r wf _; do
+    [ -n "$(lem_green_pick "$sha" "$runs" "$wf")" ] || { ok=0; break; }
+  done < <(lem_green_want)
+  [ "$ok" = 1 ] && [ -n "$(lem_green_pick "$sha" "$runs" publish-main.yml)" ] || continue
+  # Then every job (one request a page).
+  [ "$judged" -lt "$MAX_JUDGED" ] || break
+  judged=$((judged + 1))
+  if why="$(lem_commit_green "$sha" "$runs")"; then
+    candidate="$sha"
+    break
+  fi
+  lem_say "staging: $sha is not green: $(tr '\n' ' ' <<<"$why")"
+done < <(awk -F'\t' '$6 == "push" {print $5 "\t" $7}' "$runs" | sort -r | awk -F'\t' '!seen[$2]++ {print $2}')
+
+if [ -z "$candidate" ]; then
+  lem_say "staging: nothing newer and green than $current"
+  exit 0
+fi
+# Never backwards: the candidate descends from the commit running, in
+# main's history as git fetched it.
+rc=0
+lem_descends "$current" "$candidate" || rc=$?
+case "$rc" in
+  0) ;;
+  1) lem_say "staging: $candidate is not a later commit than $current; nothing done"; exit 0 ;;
+  *) fail "could not tell from main's history ($LEM_GIT_URL) whether $candidate is later than $current" ;;
+esac
+# 3. Its image, by digest, verified.
+rc=0
+digest="$(lem_image_digest "$candidate")" || rc=$?
+if [ "$rc" = 3 ]; then
+  lem_say "staging: no image for $candidate yet ($LEM_DEV_IMAGE:main-$candidate)"
+  exit 0
+fi
+[ "$rc" = 0 ] || fail "$digest"
+ref="$LEM_DEV_IMAGE@$digest"
+# SECURE: nothing changes unless the signature is publish-main.yml's, on
+# main, for this commit.
+why="$(lem_verify_image "$ref" "$candidate")" || fail "$why"
+lem_say "staging: deploying $candidate ($ref)"
+# 4. The switch (lem-deploy.sh). The backup, when the image may migrate the
+# database, the newest three kept.
+install -d -m 0700 "$LEM_DEPLOY_DIR/backups"
+backup="$LEM_DEPLOY_DIR/backups/lem-control-pre-${candidate:0:7}.tar"
+rm -f "$backup"
+prev="$(lem_env_get LEM_CONTROL_IMAGE)"
+rc=0
+why="$(lem_deploy "$candidate" "$ref" "$SAVE" "migration:$backup")" || rc=$?
+# shellcheck disable=SC2012 # names we made: no newline in them
+ls -1t "$LEM_DEPLOY_DIR/backups" | tail -n +4 | while IFS= read -r old; do rm -f "$LEM_DEPLOY_DIR/backups/$old"; done
+case "$rc" in
+  0)
+    record "commit=$candidate" "image=$ref" "deployed_at=$(lem_now)" "status=ok" "last_error=" "last_error_at="
+    lem_say "staging: $candidate is deployed and healthy"
+    # The running image and the one before it stay; older ones go.
+    lem_prune_images "$ref" "$prev"
+    ;;
+  1) fail "$candidate not deployed, nothing changed (tried again next run): $why" ;;
+  3) fail "$candidate not deployed: the switch failed before its image was set, and the bundle was put back (tried again next run)" ;;
+  4) record "failed=$(failed_add "$candidate")" "status=reverted"; fail "$candidate was unhealthy and was reverted to $current" ;;
+  5)
+    record "failed=$(failed_add "$candidate")" "commit=$candidate" "image=$ref" "deployed_at=$(lem_now)" "status=DOWN after a migration"
+    fail "$candidate is UNHEALTHY and its image may have migrated the database: left on $candidate, DOWN, not reverted (a later green commit is tried; docs/operations/staging.md)"
+    ;;
+  *) record "failed=$(failed_add "$candidate")" "status=DOWN"; fail "$candidate was unhealthy, and putting the previous one back failed or is unhealthy too ($rc): DOWN" ;;
+esac

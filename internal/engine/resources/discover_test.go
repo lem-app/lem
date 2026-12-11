@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
+	"github.com/lem-app/lem/internal/engine/resources/internal/loopback/loopbacktest"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -86,6 +87,21 @@ func listenTitled(t *testing.T, title string) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
+// ownScan is app.discover's scan, loopback.Discover, over the live rows of
+// this process's own sockets only (loopbacktest.OwnProc): the namespace's
+// whole table lists every test binary's listeners in the container, and a
+// scan sends each of them a GET /. The engine's own request must name the
+// live tables.
+func ownScan(t *testing.T) func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error) {
+	return func(ctx context.Context, req loopback.DiscoverRequest) ([]loopback.Discovered, bool, error) {
+		if req.ProcRoot != "/proc" || req.GuardProcRoot != "" {
+			t.Errorf("app.discover scanned %q (guard %q), want the live /proc", req.ProcRoot, req.GuardProcRoot)
+		}
+		req.ProcRoot = loopbacktest.OwnProc(t)
+		return loopback.Discover(ctx, req)
+	}
+}
+
 // The owner's app.discover: a sealed answer only the request's key opens,
 // listing the test's own listener with its title, leaving out a port that
 // is already an app; nothing is recorded as an operation.
@@ -95,6 +111,7 @@ func TestAppDiscoverOwner(t *testing.T) {
 	}
 	e := newEnv(t)
 	e.selfPID = -1 // the test's listeners are not the engine's own here
+	e.discover = ownScan(t)
 	e.restart()
 	free := listenTitled(t, "Vite App")
 	taken := listenTitled(t, "taken")
@@ -151,9 +168,10 @@ func TestAppDiscoverOwner(t *testing.T) {
 func TestSECUREAppDiscoverRefused(t *testing.T) {
 	e := newEnv(t)
 	var scans atomic.Int32
+	scan := ownScan(t)
 	e.discover = func(ctx context.Context, req loopback.DiscoverRequest) ([]loopback.Discovered, bool, error) {
 		scans.Add(1)
-		return loopback.Discover(ctx, req)
+		return scan(ctx, req)
 	}
 	e.restart()
 	_, args := discoverArgs(t)

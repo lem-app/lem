@@ -25,7 +25,14 @@
  */
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { ResourceConnection } from '@/runtime/connection';
@@ -54,10 +61,13 @@ export function StillLoading({
   conn,
   label,
   className,
+  style,
 }: {
   conn: ResourceConnection;
   label: string;
   className?: string;
+  /** Its place in the panes' grid (runtime/layout/place.ts). */
+  style?: CSSProperties;
 }) {
   const s = useSyncExternalStore(
     (fn) => conn.subscribe(fn),
@@ -77,6 +87,7 @@ export function StillLoading({
   return (
     <div
       className={cn('pointer-events-none flex flex-col items-center gap-2 p-4', className)}
+      style={style}
       data-testid="still-loading"
     >
       <p

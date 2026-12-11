@@ -47,6 +47,22 @@ describe('the sign-in page', () => {
 
   // Self-hosted (no hosted links, no terms): e2e/tests/specs/signin.spec.ts,
   // on the real control plane.
+
+  it('says Staging on a staging deployment, and nothing of the kind elsewhere', () => {
+    renderWith(null);
+    expect(screen.queryByText('Staging')).toBeNull();
+    cleanup();
+    render(
+      <SignedOut
+        retryLogout={() => Promise.resolve({ kind: 'none' })}
+        retryClears={() => ({ stop: () => {}, kick: () => {} })}
+        providers={[{ slug: 'google', name: 'Google' }]}
+        site={null}
+        staging
+      />,
+    );
+    expect(screen.getByText('Staging')).toBeTruthy();
+  });
 });
 
 describe('the sign-in page and own tabs (ADR-0014)', () => {

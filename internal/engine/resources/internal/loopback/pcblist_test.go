@@ -364,6 +364,81 @@ func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
 	}
 }
 
+// SECURE (ADR-0004 §4.2 on darwin): an item with inp_vflag 0 is a dead
+// PCB, one in_pcbdetach cleared and left for the garbage collector (a
+// macOS CI runner had one, and the whole table failed). XNU's lookups skip
+// it, so no connection reaches it. Between two good items it gives no
+// row, the rest of the table is read as before, and it is never taken for
+// a listener: not the pinned user's own, not listed by app.discover, never
+// sent a title request.
+func TestSECUREPcblistDeadPCB(t *testing.T) {
+	for _, f := range pcblistFixtures {
+		good := fixture(t, f.name, f.sha256)
+		want, err := ParsePcblist(good)
+		if err != nil {
+			t.Fatalf("%s: %v", f.name, err)
+		}
+		// The runner's own LISTEN socket on 127.0.0.1:47015, made dead.
+		b := bytes.Clone(good)
+		it := itemAt(t, b, 47015)
+		if it == firstItem || it+itemLen == len(b)-xinpgenLen {
+			t.Fatalf("%s: the item of 47015 is not between two others", f.name)
+		}
+		b[it+offVflag] = 0
+		tb, err := ParsePcblist(b)
+		if err != nil {
+			t.Fatalf("%s: a dead PCB failed the table: %v", f.name, err)
+		}
+		drop := func(rows []Socket) []Socket {
+			return slices.DeleteFunc(slices.Clone(rows), func(s Socket) bool { return s.Port == 47015 })
+		}
+		if fmt.Sprint(tb.TCP) != fmt.Sprint(drop(want.TCP)) || fmt.Sprint(tb.TCP6) != fmt.Sprint(drop(want.TCP6)) || !tb.Darwin {
+			t.Errorf("%s: the other rows changed around the dead PCB:\n got %v %v\nwant %v %v", f.name, tb.TCP, tb.TCP6, drop(want.TCP), drop(want.TCP6))
+		}
+		if n := len(tb.TCP) + len(tb.TCP6); n != f.items-1 {
+			t.Errorf("%s: %d rows, want %d", f.name, n, f.items-1)
+		}
+
+		g := Guard{Pin: resource.ListenerPin{UID: fixtureRunnerUID}}
+		l := FindListener(tb, netip.MustParseAddrPort("127.0.0.1:47015"))
+		if r := reason(g.checkListener(l, "127.0.0.1:47015")); l != (Listener{}) || r != ReasonNoListen {
+			t.Errorf("SECURE: %s: the dead PCB on 127.0.0.1:47015 (uid %d) reads as %+v, guard %s, want no listener and %s", f.name, fixtureRunnerUID, l, r, ReasonNoListen)
+		}
+
+		// Moved to the port of uid 502's 0.0.0.0:47013, the dead PCB of the
+		// runner on the exact address must not win the first precedence
+		// level: the dial stays another user's.
+		binary.BigEndian.PutUint16(b[it+offLport:], 47013)
+		if tb, err = ParsePcblist(b); err != nil {
+			t.Fatalf("%s: %v", f.name, err)
+		}
+		l = FindListener(tb, netip.MustParseAddrPort("127.0.0.1:47013"))
+		if r := reason(g.checkListener(l, "127.0.0.1:47013")); r != ReasonForeign || l.UID != fixtureForeignUID {
+			t.Errorf("SECURE: %s: a dead PCB of uid %d hid the listener of uid %d on 47013: %+v, %s", f.name, fixtureRunnerUID, fixtureForeignUID, l, r)
+		}
+
+		// app.discover lists no row for it, so no title fetch dials it.
+		binary.BigEndian.PutUint16(b[it+offLport:], 47015)
+		if tb, err = ParsePcblist(b); err != nil {
+			t.Fatalf("%s: %v", f.name, err)
+		}
+		ds, rows, _ := discover(tb, DiscoverRequest{EngineUID: fixtureRunnerUID}, "")
+		if d, ok := byPort(ds)[47015]; ok {
+			t.Errorf("SECURE: %s: the dead PCB is listed: %+v", f.name, d)
+		}
+		for i := range ds {
+			ds[i].Process = "" // the recorded PIDs name nothing on this host
+		}
+		tf := newTitleFetch(fixtureRunnerUID, "/proc")
+		var dialled func() []uint16
+		tf.dial, dialled = recordDials()
+		tf.titles(context.Background(), ds, rows)
+		if got := dialled(); slices.Contains(got, 47015) || !slices.Contains(got, 8765) {
+			t.Errorf("SECURE: %s: dialled %v, want the runner's 8765 and never the dead 47015", f.name, got)
+		}
+	}
+}
+
 // Anything but the measured shape fails the whole table: nothing partial
 // is returned, so the guard refuses ("listener check failed").
 func TestPcblistFailsClosed(t *testing.T) {
@@ -433,9 +508,20 @@ func TestPcblistFailsClosed(t *testing.T) {
 		dup := bytes.Clone(b[so : so+104])
 		return append(b[:so+104:so+104], append(dup, b[so+104:]...)...)
 	})
-	for _, v := range []byte{0, 0x4, 0x5, 0x80} {
+	// 0 is a dead PCB, skipped (TestSECUREPcblistDeadPCB); any other value
+	// outside 0x1-0x3 is not a layout the parser knows.
+	for _, v := range []byte{0x4, 0x5, 0x6, 0x7, 0x80} {
 		mutate(fmt.Sprintf("inp_vflag %#x", v), func(b []byte) []byte { b[item+offVflag] = v; return b })
 	}
+	// A dead PCB's records are checked as any item's.
+	mutate("inp_vflag 0 with xso_protocol 17", func(b []byte) []byte {
+		b[item+offVflag] = 0
+		return put32(b, item+recOff[1]+offProtocol, 17)
+	})
+	mutate("inp_vflag 0 with a record of the wrong length", func(b []byte) []byte {
+		b[item+offVflag] = 0
+		return put32(b, item+recOff[2], 40)
+	})
 	mutate("xso_protocol 17 (UDP)", func(b []byte) []byte { return put32(b, item+recOff[1]+offProtocol, 17) })
 	for _, st := range []int32{-1, 11, 0x7fffffff} {
 		mutate(fmt.Sprintf("t_state %d", st), func(b []byte) []byte { return put32(b, item+recOff[5]+offTState, uint32(st)) })
@@ -470,7 +556,9 @@ func FuzzParsePcblist(f *testing.F) {
 			}
 			return
 		}
-		if n := len(tb.TCP) + len(tb.TCP6); len(b) != firstItem+n*itemLen+xinpgenLen {
+		// Every item gives a row except a dead PCB (inp_vflag 0).
+		items := (len(b) - firstItem - xinpgenLen) / itemLen
+		if n := len(tb.TCP) + len(tb.TCP6); (len(b)-firstItem-xinpgenLen)%itemLen != 0 || n > items {
 			t.Fatalf("%d rows from %d bytes", n, len(b))
 		}
 		for _, s := range tb.TCP {

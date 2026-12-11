@@ -123,7 +123,9 @@ func knownKind(k uint32) bool {
 // 24; a record whose kind is unknown, out of the item's order or whose
 // length differs from its kind's; a record past the end of the buffer; an
 // incomplete item; a missing trailing xinpgen, or bytes after it; and an
-// inp_vflag, xso_protocol or t_state outside what a TCP PCB can have.
+// inp_vflag, xso_protocol or t_state outside what a TCP PCB can have. An
+// item whose inp_vflag is 0, a dead PCB that no lookup matches, gives no
+// row (parsePcb).
 // xig_count is not read: the kernel counts PCBs it may then skip.
 func ParsePcblist(b []byte) (Tables, error) {
 	if len(b) < xinpgenLen {
@@ -144,13 +146,16 @@ func ParsePcblist(b []byte) (Tables, error) {
 			}
 			return t, nil
 		}
-		s, v6, next, err := parsePcb(b, off)
+		s, v6, dead, next, err := parsePcb(b, off)
 		if err != nil {
 			return Tables{}, err
 		}
-		if v6 {
+		switch {
+		case dead:
+			// No row: no connection can reach it (parsePcb).
+		case v6:
 			t.TCP6 = append(t.TCP6, s)
-		} else {
+		default:
 			t.TCP = append(t.TCP, s)
 		}
 		off = next
@@ -158,35 +163,44 @@ func ParsePcblist(b []byte) (Tables, error) {
 }
 
 // parsePcb parses the item at off: the six records of pcbRecords, in order.
-func parsePcb(b []byte, off int) (s Socket, v6 bool, next int, err error) {
+// dead reports an item whose inp_vflag is 0, neither INP_IPV4 nor
+// INP_IPV6: a PCB that in_pcbdetach or in6_pcbdetach has cleared and left
+// on the list for the garbage collector, or one allocated before
+// tcp_attach set its family. XNU's IPv4 and IPv6 lookups
+// (in_pcblookup_hash_locked, in6_pcblookup_hash_locked) skip a PCB without
+// their family's bit, so no connection can reach it: it is no listener,
+// the user's or anyone's, and gives no row. Its records are checked as
+// any item's. A macOS runner showed one (the whole table failed, and
+// discovery with it); any other inp_vflag outside 0x1-0x3 still fails.
+func parsePcb(b []byte, off int) (s Socket, v6, dead bool, next int, err error) {
 	var rec [len(pcbRecords)][]byte
 	for i, want := range pcbRecords {
 		if off+8 > len(b) {
-			return Socket{}, false, 0, fmt.Errorf("pcblist: item cut short at %d", off)
+			return Socket{}, false, false, 0, fmt.Errorf("pcblist: item cut short at %d", off)
 		}
 		l, k := le.Uint32(b[off:]), le.Uint32(b[off+4:])
 		switch {
 		case k != want.kind && !knownKind(k):
-			return Socket{}, false, 0, fmt.Errorf("pcblist: unknown record kind %#x at %d", k, off)
+			return Socket{}, false, false, 0, fmt.Errorf("pcblist: unknown record kind %#x at %d", k, off)
 		case k != want.kind:
-			return Socket{}, false, 0, fmt.Errorf("pcblist: record kind %#x at %d, want %#x", k, off, want.kind)
+			return Socket{}, false, false, 0, fmt.Errorf("pcblist: record kind %#x at %d, want %#x", k, off, want.kind)
 		case l != want.len:
-			return Socket{}, false, 0, fmt.Errorf("pcblist: record kind %#x at %d has length %d, want %d (layout changed?)", k, off, l, want.len)
+			return Socket{}, false, false, 0, fmt.Errorf("pcblist: record kind %#x at %d has length %d, want %d (layout changed?)", k, off, l, want.len)
 		}
 		end := off + roundup8(int(l))
 		if end > len(b) {
-			return Socket{}, false, 0, fmt.Errorf("pcblist: record kind %#x at %d runs past the buffer", k, off)
+			return Socket{}, false, false, 0, fmt.Errorf("pcblist: record kind %#x at %d runs past the buffer", k, off)
 		}
 		rec[i] = b[off : off+int(l)]
 		off = end
 	}
 	inp, so, tcp := rec[0], rec[1], rec[5]
 	if p := int32(le.Uint32(so[offProtocol:])); p != ipprotoTCP {
-		return Socket{}, false, 0, fmt.Errorf("pcblist: xso_protocol %d, want %d", p, ipprotoTCP)
+		return Socket{}, false, false, 0, fmt.Errorf("pcblist: xso_protocol %d, want %d", p, ipprotoTCP)
 	}
 	st := int32(le.Uint32(tcp[offTState:]))
 	if st < 0 || st > tcpsTimeWait {
-		return Socket{}, false, 0, fmt.Errorf("pcblist: t_state %d", st)
+		return Socket{}, false, false, 0, fmt.Errorf("pcblist: t_state %d", st)
 	}
 	s = Socket{Port: binary.BigEndian.Uint16(inp[offLport:]), UID: le.Uint32(so[offSoUID:]), State: stNotListen,
 		PID: int32(le.Uint32(so[offLastPID:])), EPID: int32(le.Uint32(so[offEPID:])),
@@ -196,17 +210,19 @@ func parsePcb(b []byte, off int) (s Socket, v6 bool, next int, err error) {
 	}
 	vflag := inp[offVflag]
 	switch vflag {
+	case 0:
+		return Socket{}, false, true, off, nil
 	case vflagIPv4:
 		s.Addr = netip.AddrFrom4([4]byte(inp[offLaddr+12 : offLaddr+16]))
 	case vflagIPv6, vflagIPv4 | vflagIPv6:
 		s.Addr, v6 = netip.AddrFrom16([16]byte(inp[offLaddr:offLaddr+16])), true
 		s.V6Only = vflag&vflagIPv4 == 0 // 0x2: IPV6_V6ONLY, never an IPv4 connection
 	default:
-		return Socket{}, false, 0, fmt.Errorf("pcblist: inp_vflag %#x", vflag)
+		return Socket{}, false, false, 0, fmt.Errorf("pcblist: inp_vflag %#x", vflag)
 	}
 	// Not a check: an unexpected family (0 on user-space items) only leaves
 	// the row's vflag untrusted.
 	fam, v6only := int32(le.Uint32(so[offFamily:])), le.Uint32(inp[offInpFlags:])&in6pV6Only != 0
 	s.VflagFixed = (vflag == vflagIPv4 && fam == afInet) || (vflag == vflagIPv6 && fam == afInet6 && v6only)
-	return s, v6, off, nil
+	return s, v6, false, off, nil
 }

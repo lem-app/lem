@@ -17,6 +17,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
+import type { DashboardConfig } from '@/lib/config';
 import { MachineNotices } from '@/components/MachineNotices';
 import { NoticesStore } from '@/lib/notices';
 import { renderSignedIn } from '@/test-utils';
@@ -123,5 +124,29 @@ describe('the navigation strip (below md)', () => {
       if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollLeft', before);
       else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;
     }
+  });
+});
+
+describe('the staging mark', () => {
+  const cfg = (staging: boolean): DashboardConfig => ({
+    cpOrigin: 'https://staging.lem.test',
+    originSuffix: 'staging.lemhosted.test',
+    originPort: '',
+    build: '0123456789ab',
+    providers: [{ slug: 'google', name: 'Google' }],
+    installCommand: null,
+    site: null,
+    staging,
+  });
+  const api: Partial<Api> = { machines: async () => ({ machines: [] }), me: async () => null };
+
+  it('says Staging on a staging deployment', () => {
+    renderSignedIn(<TopBar route={{ name: 'home' }} open={0} />, { api, lem: { cfg: cfg(true) } });
+    expect(within(screen.getByRole('banner')).getByText('Staging')).toBeTruthy();
+  });
+
+  it('says nothing of the kind in production', () => {
+    renderSignedIn(<TopBar route={{ name: 'home' }} open={0} />, { api, lem: { cfg: cfg(false) } });
+    expect(screen.queryByText('Staging')).toBeNull();
   });
 });

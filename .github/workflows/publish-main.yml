@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The development image of main (ADR-0005 §16, docs/operations/staging.md):
+# each push to main builds the control-plane image from that commit, as
+# `LEM_ALLOW_UNTAGGED=1 deploy/bin/lem-build-image` does (the script itself,
+# from source, deploy/control/Dockerfile), pushes it to
+# ghcr.io/lem-app/lem-control as main-<full commit> and nothing else (no
+# latest, no main, no version), and signs its digest with cosign keyless:
+# GitHub's OIDC token for this workflow gets a short-lived certificate from
+# Sigstore naming this file, refs/heads/main and the commit. No key is
+# stored anywhere. The staging instance (lem-staging-pull) and production
+# (lem-promote) verify that certificate with the pinned cosign, without a
+# token, before they pull by digest.
+#
+# Not a release: unsupported, unsigned by the release key, labelled so.
+# Releases stay ADR-0005's (release-check.yml, the maintainer's ceremony).
+#
+# Never on a pull request or a tag. A commit whose image already exists is
+# not built again (a re-run changes nothing). This job alone gets the
+# package write and the OIDC token; no repository secret is used (the
+# registry login is the job's own token).
+
+name: Publish main
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: publish-main-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  publish:
+    name: publish the development image of main
+    if: github.repository == 'lem-app/lem' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/lem-app/lem-control
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The cosign staging and production verify with: deploy/pins.env's
+      # version and SHA-256, the release's binary (no third-party action).
+      - name: cosign, pinned (deploy/pins.env)
+        run: |
+          set -euo pipefail
+          v="$(sed -n 's/^COSIGN_VERSION=\(v[0-9][0-9.]*\)$/\1/p' deploy/pins.env)"
+          sum="$(sed -n 's/^COSIGN_LINUX_AMD64_SHA256=\([0-9a-f]\{64\}\)$/\1/p' deploy/pins.env)"
+          [ -n "$v" ] && [ -n "$sum" ]
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cosign" "https://github.com/sigstore/cosign/releases/download/$v/cosign-linux-amd64"
+          echo "$sum  $RUNNER_TEMP/cosign" | sha256sum -c -
+          chmod 0755 "$RUNNER_TEMP/cosign"
+          echo "COSIGN=$RUNNER_TEMP/cosign" >>"$GITHUB_ENV"
+
+      - name: Log in to ghcr.io (this job's token)
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Already published?
+        id: exists
+        run: |
+          set -euo pipefail
+          if out="$(docker buildx imagetools inspect "$IMAGE:main-$SHA" 2>&1)"; then
+            echo "$IMAGE:main-$SHA exists: nothing to build, push or sign"
+            echo "skip=true" >>"$GITHUB_OUTPUT"
+          elif grep -qi 'not found' <<<"$out"; then
+            echo "skip=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "$out" >&2
+            exit 1
+          fi
+
+      - name: Build (deploy/bin/lem-build-image)
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          LEM_ALLOW_UNTAGGED: "1"
+          LEM_BUILDX_FLAGS: --tag ghcr.io/lem-app/lem-control:main-${{ github.sha }}
+          LEM_IMAGE_LABELS: |
+            org.opencontainers.image.title=lem-control (development build of main, not a release)
+            org.opencontainers.image.description=Unsupported development build of main. Not a release. Releases: github.com/lem-app/lem/releases
+            org.opencontainers.image.version=main-${{ github.sha }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/lem-app/lem
+            org.lem.build=development build of main, unsupported, not a release
+        run: deploy/bin/lem-build-image "$RUNNER_TEMP/lem-control.tar.gz"
+
+      - name: Push
+        id: push
+        if: steps.exists.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          out="$(docker push "$IMAGE:main-$SHA")"
+          printf '%s\n' "$out"
+          digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' <<<"$out" | tail -1)"
+          # The registry names the same digest for the tag.
+          [ "$(docker buildx imagetools inspect "$IMAGE:main-$SHA" --format '{{json .Manifest}}' | jq -r .digest)" = "$digest" ]
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+
+      - name: Sign (cosign keyless, this workflow's identity)
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: '"$COSIGN" sign --yes "$IMAGE@$DIGEST"'
+
+      # What staging and lem-promote check (deploy/bin/lem-deploy.sh).
+      - name: Verify, as staging and production do
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          "$COSIGN" verify \
+            --certificate-identity "https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-repository lem-app/lem \
+            --certificate-github-workflow-ref refs/heads/main \
+            --certificate-github-workflow-sha "$SHA" \
+            --certificate-github-workflow-trigger push \
+            "$IMAGE@$DIGEST" >/dev/null
+          {
+            echo "### Development image of main (not a release)"
+            echo
+            echo "\`$IMAGE@$DIGEST\` (tag \`main-$SHA\`), signed by this workflow on refs/heads/main."
+          } >>"$GITHUB_STEP_SUMMARY"

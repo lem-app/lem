@@ -615,6 +615,12 @@ func checksum(m migration) []byte {
 	return h[:]
 }
 
+// Latest is the newest migration this binary holds: the schema version a
+// database has once this binary has opened it. `lem-control schema` prints
+// it, so that a deploy script can tell, before it starts an image, whether
+// that image would migrate the database (deploy/bin/lem-deploy.sh).
+func Latest() int { return migrations[len(migrations)-1].version }
+
 // ErrNewerSchema is returned for a database written by a newer binary.
 var ErrNewerSchema = errors.New("store: database schema is newer than this binary")
 

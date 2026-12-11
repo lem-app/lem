@@ -623,7 +623,10 @@ Three details the implementation (P1.3) found in the fixtures, which the parser 
   listener on the same port: a bypass. The parser maps 1 to LISTEN, 0-10 to "not LISTEN", and
   refuses anything else.
 - **`inp_vflag` is one byte** (offset 44). The next byte is `inp_ip_ttl`, 64 (`0x40`) for kernel
-  PCBs, so a 32-bit read gives `0x4001`. Only `0x1`, `0x2` and `0x3` are accepted.
+  PCBs, so a 32-bit read gives `0x4001`. Only `0x1`, `0x2` and `0x3` are accepted, and `0`
+  is skipped: a dead PCB, cleared by `in_pcbdetach` and left on the list for the garbage
+  collector, which XNU's lookups never match. It gives no row. (A macOS CI runner listed one,
+  which failed the whole table.) Any other value fails the table.
 - **`xso_family` is not a check.** In the 15.8.2 fixture, 6 `AF_INET6` sockets connected to IPv4
   peers carry `inp_vflag` `0x1` (family 30), and the user-space items carry family 0. `inp_vflag`
   decides the table, and no family value fails it. The family and `IN6P_IPV6_V6ONLY` decide only

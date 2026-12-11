@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AppItem, TerminalItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import { FullscreenLayer, keyboardLockOf, type FullscreenDoc, type KeyboardLock } from './fullscreen';
-import { Workspace } from './workspace';
+import { Workspaces } from './workspace';
 
 // The connection itself is not under test: a frame is made, nothing dials.
 vi.mock('./connection', () => ({
@@ -168,7 +168,7 @@ const APP: AppItem = {
 };
 
 async function twoTabs() {
-  const ws = new Workspace(CFG, {} as never, {} as never, 'u_1', null);
+  const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', null);
   const t = await ws.open('m_1', 'alpha', TERM);
   const a = await ws.open('m_1', 'alpha', APP);
   return { ws, t, a };

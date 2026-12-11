@@ -41,12 +41,20 @@ import {
   closeWorkspace,
   createWorkspace,
   duplicatePane,
+  evenSizes,
+  fillEmpty,
+  insertPane,
+  moveBeside,
   movePane,
+  moveToEdge,
   moveWorkspace,
   openPane,
+  parentOf,
   renameWorkspace,
+  replacePane,
   resizeSplit,
   splitPane,
+  swapLeaves,
   swapPanes,
   type Edit,
 } from './ops';
@@ -225,5 +233,80 @@ describe('random edit sequences (WB-09)', () => {
         for (const w of l.workspaces) expect(leaves(w.root).length).toBeLessThanOrEqual(8);
       }
     }
+  });
+});
+
+describe('step 3: edge drops, swaps by key, even sizes, inserts', () => {
+  it('a pane dropped on an outer edge spans it, 30 % of it, from any workspace', () => {
+    const l = normal(row(L(1), L(2)), L(3));
+    const left = ok(moveToEdge(l, pid(3), wid(0), 'left'));
+    expect(left.workspaces.map((w) => w.id)).toEqual([wid(0)]);
+    expect(left.workspaces[0]?.root).toEqual(
+      split('row', [leaf(pid(3), 3000), leaf(pid(1), 3500), leaf(pid(2), 3500)]),
+    );
+    const bottom = ok(moveToEdge(l, pid(1), wid(0), 'bottom'));
+    expect(bottom.workspaces[0]?.root).toEqual(split('column', [leaf(pid(2), 7000), leaf(pid(1), 3000)]));
+    expect(moveToEdge(l, pid(3), wid(1), 'top')).toEqual({ ok: false, why: 'missing' });
+  });
+
+  it('moves beside a leaf by key, the empty pane too; never onto itself', () => {
+    const l = normal(row(L(1), L(null)), L(3));
+    const m = ok(moveBeside(l, pid(3), wid(0), '', 'bottom'));
+    expect(m.workspaces[0]?.root).toEqual(
+      split('row', [leaf(pid(1), 5000), split('column', [leaf(null, 5000), leaf(pid(3), 5000)], 5000)]),
+    );
+    expect(moveBeside(l, pid(1), wid(0), pid(1), 'left')).toEqual({ ok: false, why: 'missing' });
+  });
+
+  it('swaps two leaves by key, the empty pane among them', () => {
+    const l = normal(row(L(1), L(null), L(2)));
+    const s = ok(swapLeaves(l, wid(0), pid(1), ''));
+    expect(leaves(s.workspaces[0]?.root ?? leaf(null)).map((x) => x.pane)).toEqual([null, pid(1), pid(2)]);
+  });
+
+  it('fills the empty pane with a pane from anywhere', () => {
+    const l = normal(row(L(1), L(null)), L(3));
+    const f = ok(fillEmpty(l, pid(3), wid(0)));
+    expect(shape(f)).toEqual([[pid(1), pid(3)]]);
+    expect(fillEmpty(f, pid(1), wid(0))).toEqual({ ok: false, why: 'missing' });
+  });
+
+  it('evens the split holding a pane', () => {
+    const l = normal(row(L(1, 7000), L(2, 2000), L(3, 1000)));
+    const e = ok(evenSizes(l, wid(0), pid(2)));
+    expect(e.workspaces[0]?.root).toEqual(
+      split('row', [leaf(pid(1), 3334), leaf(pid(2), 3333), leaf(pid(3), 3333)]),
+    );
+    expect(parentOf(e.workspaces[0]?.root ?? leaf(null), pid(3))).toEqual({ path: [], n: 3 });
+    expect(evenSizes(normal(L(1)), wid(0), pid(1))).toEqual({ ok: false, why: 'missing' });
+  });
+
+  it('replaces a pane in its place: its leaf and its position among the panes', () => {
+    const l = normal(row(L(1), L(2)), L(3));
+    const r = ok(replacePane(l, pid(2), tpane(9)));
+    expect(shape(r)).toEqual([[pid(1), pid(9)], [pid(3)]]);
+    expect(r.panes.map((p) => p.id)).toEqual([pid(1), pid(9), pid(3)]);
+    expect(replacePane(l, pid(7), tpane(9))).toEqual({ ok: false, why: 'missing' });
+    expect(replacePane(l, pid(2), tpane(3))).toEqual({ ok: false, why: 'missing' });
+  });
+
+  it('inserts a new pane beside a leaf or along an edge; refused at 8 leaves', () => {
+    const l = normal(row(L(1), L(2)));
+    const p = tpane(9);
+    const b = ok(insertPane(l, p, { beside: pid(2), side: 'top' }));
+    expect(b.workspaces[0]?.root).toEqual(
+      split('row', [leaf(pid(1), 5000), split('column', [leaf(pid(9), 5000), leaf(pid(2), 5000)], 5000)]),
+    );
+    const e = ok(insertPane(l, p, { edge: 'right', workspace: wid(0) }));
+    expect(e.workspaces[0]?.root).toEqual(
+      split('row', [leaf(pid(1), 3500), leaf(pid(2), 3500), leaf(pid(9), 3000)]),
+    );
+    const eight = normal(
+      split(
+        'row',
+        Array.from({ length: 8 }, (_, i) => L(i, 1250)),
+      ),
+    );
+    expect(insertPane(eight, p, { edge: 'left', workspace: wid(0) })).toEqual({ ok: false, why: 'leaves' });
   });
 });
