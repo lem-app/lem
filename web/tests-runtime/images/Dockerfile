@@ -46,18 +46,18 @@ COPY web/tests-runtime/fakecp /srv/fakecp
 USER 10001:10001
 CMD ["node", "/srv/fakecp/server.mjs"]
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS dns
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS dns
 RUN apk add --no-cache dnsmasq >/dev/null
 COPY web/tests-runtime/config/dnsmasq.conf /etc/dnsmasq.conf
 CMD ["dnsmasq", "--keep-in-foreground", "--user=root", "--conf-file=/etc/dnsmasq.conf"]
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS certs
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS certs
 RUN apk add --no-cache openssl >/dev/null
 COPY web/tests-runtime/config/gen-certs.sh /usr/local/bin/gen-certs.sh
 CMD ["gen-certs.sh"]
 
 # --- Playwright: the runner and its browsers --------------------------------
-FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright
+FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS playwright
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
