@@ -622,11 +622,17 @@ export function WorkspaceView({
         <div className="relative">
           <KeysLineView line={full ? null : line} />
         </div>
-        {/* Every terminal's signals kept told whether it is shown, as the tab
-            strip's tabs do with LEM_PANES off: a pane's header is drawn only
-            while its pane is (TabSignals.tsx). */}
+        {/* Every terminal's signals kept told whether it is looked at, as the
+            tab strip's tabs do with LEM_PANES off: a pane's header is drawn
+            only while its pane is (TabSignals.tsx). Looked at: this view on
+            the page, the pane shown, and its frame with the keys (ADR-0015
+            §10: a bell is a dot on the header until the pane has the keys). */}
         {slots.map((t) => (
-          <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={paneOf(t.id) !== null} />
+          <TabSignalKeeper
+            key={`signals-${t.id}`}
+            tab={t}
+            active={visible && paneOf(t.id) !== null && keys === t.id}
+          />
         ))}
         <Tiling
           view={view}

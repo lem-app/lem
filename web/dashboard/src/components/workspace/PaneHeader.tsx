@@ -85,7 +85,15 @@ import { usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
 import { NotifyToggle } from './NotifyToggle';
 import { kindIcon } from './TabStrip';
-import { TabMarks, TabTitle, titleDescription, useShownSignals } from './TabSignals';
+import {
+  AttentionDot,
+  NEEDS_YOU,
+  TabMarks,
+  TabTitle,
+  titleDescription,
+  useAttention,
+  useShownSignals,
+} from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
 import { useViewPrefs } from './tiling/view-prefs';
 import { WorkspaceList, workspaceLabel } from './WorkspaceList';
@@ -647,7 +655,8 @@ const NAV: { label: string; path: string; icon: typeof XIcon }[] = [
 /**
  * A phone (§4.7, §7.4): the navigation and the workspace as menus ("Workspace:
  * label"), and under them a chip per pane of the current workspace, the one
- * shown marked. One pane shows at a time; nothing here edits the tree.
+ * shown marked, one not shown whose terminal needs the user with the
+ * attention dot. One pane shows at a time; nothing here edits the tree.
  */
 export function PhoneBar({ tiles, menus = true }: { tiles: Tiles; menus?: boolean }) {
   const lem = useLem();
@@ -655,6 +664,8 @@ export function PhoneBar({ tiles, menus = true }: { tiles: Tiles; menus?: boolea
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
   const label = workspaceLabel(tiles.current, tabs);
   const keys = leaves(tiles.current.root).map(keyOf);
+  // A pane not shown whose terminal needs the user: the dot on its chip.
+  const attention = useAttention(keys.map((k) => tabs.filter((x) => x.id === k)));
   return (
     <div className="flex min-w-0 flex-col gap-1.5 pb-1.5" data-testid="phone-bar">
       {menus && (
@@ -705,9 +716,10 @@ export function PhoneBar({ tiles, menus = true }: { tiles: Tiles; menus?: boolea
       )}
       {keys.length > 1 && (
         <div className="flex min-w-0 gap-1 overflow-x-auto" role="group" aria-label="Panes">
-          {keys.map((k) => {
+          {keys.map((k, i) => {
             const t = tabs.find((x) => x.id === k);
             const on = k === tiles.selected;
+            const needs = !on && attention[i] === true;
             return (
               <button
                 key={k || 'empty'}
@@ -723,6 +735,12 @@ export function PhoneBar({ tiles, menus = true }: { tiles: Tiles; menus?: boolea
                 data-testid="pane-chip"
               >
                 <span className="truncate">{t?.label ?? 'Empty pane'}</span>
+                {needs && (
+                  <>
+                    <AttentionDot />
+                    <span className="sr-only">{NEEDS_YOU}</span>
+                  </>
+                )}
               </button>
             );
           })}

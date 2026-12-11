@@ -201,7 +201,9 @@ export class Notifier {
  * data-tab too, and its buttons type into the terminal) if it is in the
  * page, else off whatever had them (a frame included). Never in a frame.
  * Enter on that button is the user's own act, and the focus guard's hush
- * and the tiling's settle apply to it as to any other.
+ * applies to it as to any other. The tiling's settle is about the pointer
+ * and does not need to: that Enter is bound to the button's own tab, not to
+ * a place on the screen.
  */
 export function keysToTab(tabId: string): void {
   if (typeof document === 'undefined') return;

@@ -49,7 +49,9 @@ With `LEM_PANES` off, on the terminal's tab in the tab strip. With it on there i
 the same signals, by the same rules, are in the pane's header, and a pane that is not shown (in
 another workspace, or hidden by Zoom or the fit rule) keeps its signals for when it is. A
 workspace that holds a terminal needing the user (the attention dot below) has the dot on its
-entry in the workspace list, so a pane not shown is not missed. Below, "tab" is either.
+entry in the workspace list and "needs you" in the entry's accessible name; on a phone or under
+the fit rule, a pane not shown has the dot on its chip and "needs you" in the chip's name. So a
+pane not shown is not missed. Below, "tab" is either.
 
 The dashboard takes all three from terminal frames only, at most 4 a second per frame for each
 kind. Past that a title or state waits, and the latest waiting one is applied as soon as the rate
@@ -59,7 +61,13 @@ marked already).
 - **State:** the dashboard's own word and icon (Idle, Working, Needs you, Done, Failed), never the
   program's text. Shown on shared terminals too, under the guest mark.
 - **Bell:** a dot on a tab that is not being looked at (not shown, or the page hidden), cleared
-  when it is. Shared terminals too.
+  when it is. With `LEM_PANES` on, a pane is looked at only while the Workspaces view is on the
+  page, the pane is shown and it has the keys (ADR-0015 §10): a shown pane the user is not working
+  in keeps the dot until it gets the keys, and a bell while the user is on another page of the
+  dashboard marks its workspace. A `blocked`, `done` or `error` state marks it the same way. Shared
+  terminals too.
+- A bell or a state that comes while the tab's connection is not open is dropped: no mark, no dot
+  in the workspace list, no notification.
 - **Title: on the user's own machines only.** Never on a terminal shared with the user: there it
   would be text a stranger's program sets, in the guest's chrome. On the user's own machines:
   - last on the tab, after the label, the machine name and every mark of the dashboard's (in a
@@ -105,8 +113,9 @@ A click on one brings the window back with the keys in the dashboard, on the nam
 never in a terminal: a click or Enter there shows that tab and gives it the keys. With `LEM_PANES`
 on, the button is the named pane's name in its header when that pane is shown (Enter gives it the
 keys); when it is not (another workspace, Zoom, full screen), the keys are taken off whatever had
-them and stay in the dashboard. The focus guard's hush and the tiling's settle apply to that Enter
-as to any other. Keys typed before that reach no terminal.
+them and stay in the dashboard. The focus guard's hush applies to that Enter as to any other. The
+tiling's settle is about the pointer and does not need to: the Enter is bound to the button's own
+tab, not to a place on the screen. Keys typed before that reach no terminal.
 
 ## tmux
 

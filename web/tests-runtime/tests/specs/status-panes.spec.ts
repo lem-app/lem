@@ -177,7 +177,7 @@ test('[secure] LEM_PANES on: a 120-byte title gives way first: the pane’s name
   }
 });
 
-test('LEM_PANES on: a terminal in another workspace that rings marks that workspace in the list; showing it clears the mark', async ({ page }) => {
+test('LEM_PANES on: a terminal in another workspace that rings marks that workspace in the list, in its name too; shown, the header keeps the dot until the pane has the keys', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const fa = await keysTo(page, RES.termA);
@@ -190,18 +190,76 @@ test('LEM_PANES on: a terminal in another workspace that rings marks that worksp
   await expect(list.getByTestId('ws-attention')).toHaveCount(0);
   await fa.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
   await expect(entries.nth(0).getByTestId('ws-attention')).toBeVisible();
+  await expect(entries.nth(0).getByRole('button').first()).toHaveAccessibleName(/, needs you$/);
   await expect(entries.nth(1).getByTestId('ws-attention')).toHaveCount(0);
-  // Its workspace shown: termA's pane is looked at, and the mark goes.
+  // Its workspace shown, the pane without the keys: the dot stays on its
+  // header (ADR-0015 §10) and on the entry, until the pane has the keys.
   await entries.nth(0).getByRole('button').first().click();
   await expect(head(page, RES.termA)).toHaveCount(1);
-  await expect(list.getByTestId('ws-attention')).toHaveCount(0);
-  await expect(head(page, RES.termA).getByTestId('term-attention')).toHaveCount(0);
-  // The state shows in the header, the dashboard's word.
+  await expect(head(page, RES.termA).getByTestId('term-attention')).toBeVisible();
+  await expect(entries.nth(0).getByTestId('ws-attention')).toBeVisible();
   await keysTo(page, RES.termA);
+  await expect(head(page, RES.termA).getByTestId('term-attention')).toHaveCount(0);
+  await expect(list.getByTestId('ws-attention')).toHaveCount(0);
+  await expect(entries.nth(0).getByRole('button').first()).not.toHaveAccessibleName(/needs you/);
+  // The state shows in the header, the dashboard's word.
   await run(page, fa, 'st-blocked', 'st-blocked done');
   await expect(head(page, RES.termA).getByTestId('term-state')).toHaveAttribute('data-state', 'blocked');
   await expect(head(page, RES.termA).getByTestId('term-state')).toHaveAttribute('title', 'Needs you');
   expect(await head(page, RES.termA).innerText(), `${SECURE} the program's message was shown`).not.toContain('sign in again');
+});
+
+test('LEM_PANES on: a shown pane without the keys rings: a dot on its header until it has them', async ({ page }) => {
+  await panes(page);
+  await open(page, RES.termA);
+  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
+  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await open(page, RES.termB);
+  await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
+  const fa = await resourceFrame(page, RES.termA);
+  await keysTo(page, RES.termB);
+  await fa.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
+  await expect(head(page, RES.termA).getByTestId('term-attention')).toBeVisible();
+  await expect(head(page, RES.termB).getByTestId('term-attention')).toHaveCount(0);
+  await keysTo(page, RES.termA);
+  await expect(head(page, RES.termA).getByTestId('term-attention')).toHaveCount(0);
+});
+
+test('LEM_PANES on: a bell while the user is on another page of the dashboard is not lost: the workspace is marked', async ({ page }) => {
+  await panes(page);
+  await open(page, RES.termA);
+  const fa = await keysTo(page, RES.termA);
+  const list = page.getByTestId('workspace-list-sidebar');
+  await page.getByRole('link', { name: 'Settings & security' }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await fa.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
+  await expect(list.getByTestId('ws-attention')).toBeVisible();
+  // Back on the Workspaces view, the pane with the keys again: the mark goes.
+  await list.locator('[data-ws-entry]').nth(0).getByRole('button').first().click();
+  await expect(page).toHaveURL(/\/workspaces$/);
+  await keysTo(page, RES.termA);
+  await expect(list.getByTestId('ws-attention')).toHaveCount(0);
+});
+
+test("LEM_PANES on: on a phone, a pane not shown whose terminal rings has the dot on its chip, and its name says so", async ({ page }) => {
+  await panes(page);
+  await open(page, RES.termA);
+  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
+  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await open(page, RES.termB);
+  await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const chips = workspace(page).getByTestId('pane-chip');
+  await expect(chips).toHaveCount(2);
+  await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
+  // The pane not shown: termA or termB, whichever the phone hid.
+  const hidden = (await head(page, RES.termA).count()) === 0 ? RES.termA : RES.termB;
+  const f = await resourceFrame(page, hidden);
+  await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
+  const off = chips.and(page.locator('[aria-pressed="false"]'));
+  await expect(off.getByTestId('ws-attention')).toBeVisible();
+  await expect(off).toHaveAccessibleName(/, needs you$/);
+  await expect(chips.and(page.locator('[aria-pressed="true"]')).getByTestId('ws-attention')).toHaveCount(0);
 });
 
 test("[secure] LEM_PANES on: a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {

@@ -233,7 +233,24 @@ function PaneProbe({ t, conn = OPEN }: { t: Tab; conn?: TabSnapshot }) {
 }
 
 function Dot({ tabs }: { tabs: Tab[] }) {
-  return useAttention(tabs) ? <span data-testid="ws-attention" /> : null;
+  return useAttention([tabs])[0] === true ? <span data-testid="ws-attention" /> : null;
+}
+
+/** A connection whose state the test changes, as Connection tells its listeners. */
+function liveConn(status: TabSnapshot['status']) {
+  const listeners = new Set<() => void>();
+  const c = {
+    snapshot: { ...OPEN, status } as TabSnapshot,
+    subscribe: (fn: () => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    set(next: TabSnapshot['status']) {
+      c.snapshot = { ...c.snapshot, status: next };
+      for (const fn of listeners) fn();
+    },
+  };
+  return c;
 }
 
 describe('LEM_PANES on: the keeper, the pane header and the workspace dot', () => {
@@ -257,13 +274,13 @@ describe('LEM_PANES on: the keeper, the pane header and the workspace dot', () =
     expect(screen.getByTestId('term-attention')).toBeTruthy();
   });
 
-  it("[secure] a pane's header: the title last, out of the name, and nothing while the connection is not open", () => {
+  it("[secure] a pane header's signals: the title out of the name (a description), and nothing while the connection is not open", () => {
     const t = connected({ id: 'tab-po', host: {} });
     const s = signalsOf(t.host as object, fakeClock());
     const r = render(<PaneProbe t={t} />);
     act(() => s.take({ v: 1, t: 'title', s: 'prod-db' }));
-    const head = screen.getByTestId('head');
-    expect(head.lastElementChild?.getAttribute('data-testid')).toBe('term-title-box');
+    // Where the title sits in the real header: status-panes.spec.ts, and its
+    // mutation status-panes-title-last.
     expect(screen.getByTestId('pane-name').getAttribute('aria-description')).toBe('Program title: prod-db');
     expect(screen.getByTestId('pane-name').textContent).not.toContain('prod-db');
     r.rerender(<PaneProbe t={t} conn={{ ...OPEN, status: 'connecting' } as TabSnapshot} />);
@@ -296,6 +313,34 @@ describe('LEM_PANES on: the keeper, the pane header and the workspace dot', () =
     );
     expect(s.snapshot.attention).toBe(false);
     expect(screen.queryByTestId('ws-attention')).toBe(null);
+  });
+
+  it('a bell or a state that comes while the connection is not open is dropped: no mark, no dot, no notification', () => {
+    const c = liveConn('open');
+    const t = connected({ id: 'tab-k4', host: {}, conn: c });
+    const s = signalsOf(t.host as object, fakeClock());
+    render(
+      <>
+        <TabSignalKeeper tab={t} active={false} />
+        <Dot tabs={[t]} />
+      </>,
+    );
+    // The connection closes; a bell and a state come before any render.
+    act(() => {
+      c.set('closed');
+      s.take({ v: 1, t: 'bell' });
+      s.take({ v: 1, t: 'status', s: 'blocked' });
+    });
+    expect(s.snapshot.attention).toBe(false);
+    expect(s.snapshot.state).toBe(null);
+    expect(screen.queryByTestId('ws-attention')).toBe(null);
+    // Open again: taken as before, at once.
+    act(() => {
+      c.set('open');
+      s.take({ v: 1, t: 'bell' });
+    });
+    expect(s.snapshot.attention).toBe(true);
+    expect(screen.getByTestId('ws-attention')).toBeTruthy();
   });
 
   it("the keeper clears a terminal's signals while its connection is not open", () => {

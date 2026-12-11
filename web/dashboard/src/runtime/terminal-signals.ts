@@ -35,10 +35,11 @@
  * renders it as text. A reload, or the connection leaving open, clears all.
  *
  * Attention: a bell, or a state of blocked, done or error, while the tab is
- * not the one the user is looking at (shown in a pane of a visible page)
- * marks it until it is. With the user's own Notifications on (notify.ts)
- * and the page hidden it may also raise a notification in fixed words,
- * never for a shared terminal.
+ * not the one the user is looking at (shown in a pane of a visible page;
+ * with LEM_PANES on, also given the keys) marks it until it is. With the
+ * user's own Notifications on (notify.ts) and the page hidden it may also
+ * raise a notification in fixed words, never for a shared terminal. A bell or
+ * a state that comes while the tab's connection is not open is dropped.
  */
 
 import { sanitizeText } from '@lem/runtime/lem-wire.js';
@@ -225,8 +226,13 @@ export class SignalStore {
   private readonly status: LatestGate<ProgramState | null>;
   private readonly bell = new RateGate();
   private readonly listeners = new Set<() => void>();
-  /** Shown in a pane (TabStrip's active). */
+  /** Looked at, the page aside: shown in a pane (TabStrip's active), or with
+   * LEM_PANES on, the Workspaces view on the page, its pane shown and its
+   * frame given the keys (WorkspaceView's keeper). */
   private shown = false;
+  /** Its connection open (the tab's keeper says, as it changes): a bell or a
+   * state that comes while it is not is dropped (review of 7d42b7e0, P-1). */
+  private live = true;
   meta: SignalMeta | null = null;
 
   constructor(private readonly clock: Clock = REAL_CLOCK) {
@@ -268,6 +274,11 @@ export class SignalStore {
     if (this.snap.attention && this.lookedAt()) this.set({ attention: false });
   }
 
+  /** Its connection is open, or not: while not, bells and states are dropped. */
+  setLive(live: boolean): void {
+    this.live = live;
+  }
+
   /** What the program said went with its stream: the frame reloaded, the
    * connection left open, a view ended, a share's access ended. Nothing
    * waiting is applied later. */
@@ -287,9 +298,13 @@ export class SignalStore {
         this.title.offer(chromeTitle(m.s));
         return;
       case 'status':
+        // Not open: what it says is gone with the stream (reset), and no
+        // mark or notification comes of it.
+        if (!this.live) return;
         this.status.offer(m.s !== 'none' && STATES.has(m.s) ? m.s : null);
         return;
       case 'bell':
+        if (!this.live) return;
         // An event, not a value: past the rate the tab is marked already.
         if (!this.bell.take(this.clock.now())) return;
         this.attend('bell');

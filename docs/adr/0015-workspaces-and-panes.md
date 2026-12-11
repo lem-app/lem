@@ -987,23 +987,31 @@ and the bell.
 - **Never:** moving the keys or switching the workspace, reordering, sound, a program-set title on
   a terminal shared with the user, or any other text from a frame (ADR-0003 §5 stands, with the one
   exception below).
-- **Accepted 2026-12-10 (stage 1, built ahead of step 8):** a terminal's title (OSC 0/2, as tmux
-  passes it) on the **user's own machines only**, never on a terminal shared with them; last on
-  the tab, after the label, the machine name and every mark, or with `LEM_PANES` on last in the
-  pane's header, after the name, the machine, the connection and the marks; italic, quieter, in
-  `D`'s quotation marks, in `<bdi>`; it gives way before the label (the pane's name) or the machine
-  name loses a character; out of the button's name (its description); cleaned and cut by the frame
-  and again by `D` for the chrome (letters, marks, digits, punctuation, spaces only); cleared when
-  its connection is not open. The page's own title stays `D`'s. **Failed** (`error`) joins the
-  words. As built, the state is the word's icon (the word as its tooltip and for screen readers)
-  and the attention dot, on the tab or the header; with `LEM_PANES` on, a workspace holding a
-  terminal that needs the user has the dot on its entry in the workspace list. System
-  notifications behind the user's own **Notifications** switch (the tab strip's, or with
-  `LEM_PANES` on the sidebar's foot; the browser's permission asked only in that click): only while
-  the page is hidden, in `D`'s fixed words with the tab's label and machine, never a frame's text,
-  never for a share's terminal, rate-limited; a click leaves the keys in `D`, on the named tab's
-  button or the named pane's name in its header when it is shown, never in a frame.
-  `docs/protocol/terminal-status.md` has the detail.
+- **Accepted 2026-12-10 (the owner's ruling):** a terminal's title (OSC 0/2, as tmux passes it) is
+  shown on the **user's own machines only**, never on a terminal shared with them; and system
+  notifications now, behind the user's own **Notifications** switch.
+- **As built (stage 1, ahead of step 8):**
+  - *Title:* last on the tab, after the label, the machine name and every mark, or with
+    `LEM_PANES` on last in the pane's header, after the name, the machine, the connection and the
+    marks; italic, quieter, in `D`'s quotation marks, in `<bdi>`; it gives way before the label
+    (the pane's name) or the machine name loses a character; out of the button's name (its
+    description); cleaned and cut by the frame and again by `D` for the chrome (letters, marks,
+    digits, punctuation, spaces only); cleared when its connection is not open. The page's own
+    title stays `D`'s.
+  - *State and bell:* **Failed** (`error`) joins the words. The state is the word's icon (the word
+    as its tooltip and for screen readers) and the attention dot, on the tab or the header; a bell
+    or a state that comes while the connection is not open is dropped. With `LEM_PANES` on, a pane
+    counts as looked at only while the Workspaces view is on the page, the pane is shown and it has
+    the keys, so the header keeps the dot until then; a workspace holding a terminal that needs the
+    user has the dot on its entry in the workspace list and "needs you" in the entry's accessible
+    name (attention only, not the most pressing state above); on a phone or under the fit rule, a
+    pane not shown has the dot on its chip and "needs you" in the chip's name.
+  - *Notifications:* the switch is in the tab strip, or with `LEM_PANES` on at the sidebar's foot;
+    the browser's permission is asked only in that click. Only while the page is hidden, in `D`'s
+    fixed words with the tab's label and machine, never a frame's text, never for a share's
+    terminal, rate-limited. A click leaves the keys in `D`, on the named tab's button or the named
+    pane's name in its header when it is shown, never in a frame.
+  - `docs/protocol/terminal-status.md` has the detail.
 - From terminal frames only (§6.7). A share's pane shows its status under the whose mark.
 
 ## 11. Security (Q8)

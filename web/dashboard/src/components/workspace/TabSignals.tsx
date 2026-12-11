@@ -79,7 +79,7 @@ const none = () => () => {};
 
 /** Whether what the tab's frame says stands: its connection open, its view
  * not ended, its access not revoked. */
-function live(conn: TabSnapshot): boolean {
+function live(conn: { status: string; viewEnd?: string; revoked?: boolean }): boolean {
   return conn.status === 'open' && conn.viewEnd === undefined && conn.revoked !== true;
 }
 
@@ -125,6 +125,16 @@ export function useTabSignals(tab: Tab, active: boolean, conn: TabSnapshot): Sig
   useEffect(() => {
     if (store !== null && !isLive) store.reset();
   }, [store, isLive]);
+  // Whether a bell or a state is taken: told at once by the connection
+  // itself, so one that comes as it closes, or just after it opens, is never
+  // judged by a render that has not run yet.
+  const c = tab.conn;
+  useEffect(() => {
+    if (store === null) return;
+    store.setLive(isLive);
+    if (c === null || c === undefined) return;
+    return c.subscribe(() => store.setLive(live(c.snapshot)));
+  }, [store, isLive, c]);
   return useShownSignals(tab, conn);
 }
 
@@ -135,15 +145,33 @@ export function TabSignalKeeper({ tab, active }: { tab: Tab; active: boolean }) 
   return null;
 }
 
-/** Whether any of these tabs' terminals needs the user (its attention dot),
- * for the workspace list's entry of a workspace holding them. */
-export function useAttention(tabs: readonly Tab[]): boolean {
-  return useSyncExternalStore(subscribeAny, () =>
-    tabs.some(
-      (t) => t.host !== null && t.ref.kind === 'terminal' && peekSignals(t.host)?.snapshot.attention === true,
-    ),
+const needsYou = (t: Tab): boolean =>
+  t.host !== null && t.ref.kind === 'terminal' && peekSignals(t.host)?.snapshot.attention === true;
+
+/** For each group of tabs (a workspace's, a pane chip's), whether any of its
+ * terminals needs the user (its attention dot): the workspace list's entries
+ * and the phone's pane chips. */
+export function useAttention(groups: readonly (readonly Tab[])[]): boolean[] {
+  const marks = useSyncExternalStore(subscribeAny, () =>
+    groups.map((g) => (g.some(needsYou) ? '1' : '0')).join(''),
+  );
+  return groups.map((_, i) => marks[i] === '1');
+}
+
+/** The attention dot beside a workspace's entry or a pane's chip: the
+ * dashboard's own mark; the words are in the entry's or chip's name. */
+export function AttentionDot({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('size-2 shrink-0 rounded-full bg-amber-500 ring-2 ring-amber-200', className)}
+      data-testid="ws-attention"
+    />
   );
 }
+
+/** The words a workspace's entry or a pane's chip adds to its name. */
+export const NEEDS_YOU = ', needs you';
 
 /** The program's state and the attention dot: the dashboard's own marks. */
 export function TabMarks({ signals: s }: { signals: Signals }) {

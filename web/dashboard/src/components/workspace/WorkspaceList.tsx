@@ -23,7 +23,8 @@
  * drag, tiling/drag.ts), is dragged to reorder, and has Rename… and Close in
  * its menu. An entry whose workspace holds a terminal that needs the user
  * (its bell, or blocked, done or failed while not looked at) has the
- * attention dot (TabSignals.tsx), so a pane not shown is not missed.
+ * attention dot (TabSignals.tsx), and "needs you" in its name, so a pane not
+ * shown is not missed.
  *
  * Reordering is a drag like every other (§5.2): pointer capture on the
  * entry, every slot without the pointer from the press, the cover from the
@@ -56,7 +57,7 @@ import { cn } from '@/lib/utils';
 import { MAX_WORKSPACES, panesOf, type Item } from '@/runtime/layout/model';
 import { tile } from '@/runtime/layout/tile';
 import type { Tab } from '@/runtime/workspace';
-import { useAttention } from './TabSignals';
+import { AttentionDot, NEEDS_YOU, useAttention } from './TabSignals';
 import {
   DRAG_START,
   capture,
@@ -241,21 +242,6 @@ interface Reorder {
   to: number;
 }
 
-/** The attention dot of an entry whose workspace holds a terminal that needs the user. */
-function EntryAttention({ tabs, strip }: { tabs: readonly Tab[]; strip: boolean }) {
-  if (!useAttention(tabs)) return null;
-  return (
-    <span
-      className={cn('inline-flex shrink-0', strip && 'pointer-events-none absolute top-0.5 right-0.5')}
-      data-testid="ws-attention"
-      title="Needs attention"
-    >
-      <span aria-hidden="true" className="size-2 rounded-full bg-amber-500 ring-2 ring-amber-200" />
-      <span className="sr-only">, needs attention</span>
-    </span>
-  );
-}
-
 export function WorkspaceList({ mount, className }: { mount: ListMount; className?: string }) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
@@ -267,6 +253,13 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
   // The reorder under way from this list: given up if the list goes.
   const gesture = useRef<(() => void) | null>(null);
   useEffect(() => () => gesture.current?.(), []);
+  // Which workspaces hold a terminal that needs the user: its entry's dot.
+  const attention = useAttention(
+    (t?.workspaces ?? []).map((w) => {
+      const ids = panesOf(w.root);
+      return view.tabs.filter((x) => ids.includes(x.id));
+    }),
+  );
   if (t === null) return null;
   const n = t.workspaces.length;
   const row = mount === 'toolbar';
@@ -328,7 +321,8 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
           const label = workspaceLabel(w, tabs);
           const current = w.id === t.current.id;
           const count = panesOf(w.root).length;
-          const name = `${label}, workspace ${i + 1} of ${n}, ${count === 1 ? '1 pane' : `${count} panes`}`;
+          const needs = attention[i] === true;
+          const name = `${label}, workspace ${i + 1} of ${n}, ${count === 1 ? '1 pane' : `${count} panes`}${needs ? NEEDS_YOU : ''}`;
           const target = drop === w.id;
           const dragged = reorder?.id === w.id;
           const line = reorder !== null && !dragged && reorder.to === i;
@@ -380,10 +374,11 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
                   </>
                 )}
               </button>
-              <EntryAttention
-                tabs={tabs.filter((x) => panesOf(w.root).includes(x.id))}
-                strip={mount === 'strip'}
-              />
+              {needs && (
+                <AttentionDot
+                  className={cn(mount === 'strip' && 'pointer-events-none absolute top-1 right-1')}
+                />
+              )}
               {mount !== 'strip' && (
                 <span data-no-drag="" className="shrink-0">
                   <MenuButton
