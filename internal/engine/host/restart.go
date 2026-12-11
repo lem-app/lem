@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -155,6 +156,9 @@ func pongOf(data []byte) (string, bool) {
 	dec := json.NewDecoder(bytes.NewReader(f.Payload))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&m) != nil || m.Type != "session.pong" || m.N == "" {
+		return "", false
+	}
+	if _, err := dec.Token(); err != io.EOF { // nothing after the object
 		return "", false
 	}
 	return m.N, true

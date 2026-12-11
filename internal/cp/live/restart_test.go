@@ -462,8 +462,9 @@ func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
 	dash := tw.alice.Signal()
 	askRestart(dash, tc.CID)
 	tw.refusedRestart(dash, tc.CID, "a tab's connection on the dashboard's socket")
-	// Another tab of the same user and session: its own tab session and key.
-	other := land(t, tw.h, mint(t, tw.alice, tw.aliceID, tw.m.ID, trm3, "", "")).socket()
+	// Another tab of the same user and session (another resource's, whose
+	// tab host is its own): its own tab session and key.
+	other := land(t, tw.h, mint(t, tw.alice, tw.aliceID, tw.m.ID, trm2, "", "")).socket()
 	askRestart(other, tc.CID)
 	tw.refusedRestart(other, tc.CID, "a tab's connection on another tab's socket")
 	// SECURE: neither made the control plane ping the tab's live socket:

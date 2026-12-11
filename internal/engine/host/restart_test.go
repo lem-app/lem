@@ -396,6 +396,8 @@ func TestPongOf(t *testing.T) {
 		swsp.BuildFrame(0, swsp.FlagDAT, []byte(`{"type":"session.pong","n":"abc"}`)),
 		swsp.BuildFrame(0, swsp.FlagSYN, []byte(`{"type":"session.pong","n":"abc","x":1}`)),
 		swsp.BuildFrame(0, swsp.FlagSYN, []byte(`{"type":"session.pong","n":""}`)),
+		swsp.BuildFrame(0, swsp.FlagSYN, []byte(`{"type":"session.pong","n":"abc"}{}`)),
+		swsp.BuildFrame(0, swsp.FlagSYN, []byte(`{"type":"session.pong","n":"abc"}}`)),
 		swsp.BuildFrame(0, swsp.FlagSYN, []byte(`{"type":"window_update","stream_id":1,"max_bytes":1}`)),
 	} {
 		if _, is := pongOf(bad); is {
