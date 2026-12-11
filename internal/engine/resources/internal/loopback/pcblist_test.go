@@ -85,6 +85,93 @@ func itemAt(t *testing.T, b []byte, port uint16) int {
 	return 0
 }
 
+// XNU's inp_flags and its IN6P_IPV6_V6ONLY bit. The parser does not read
+// them: an AF_INET6 row is never trusted, bit or no bit (review of PR
+// #309, S1-1). The tests plant the bit to show it buys no trust, and the
+// live test reads it back from its own socket.
+const (
+	offInpFlags = 36
+	in6pV6Only  = 0x8000
+)
+
+// rawItem is one item of a pcblist_n buffer, read straight from its
+// bytes, for the tests' old rules and the live test's checks.
+type rawItem struct {
+	port         uint16
+	uid          uint32
+	family       int32
+	vflag        byte
+	inpFlags     uint32
+	handle, gen  uint64
+	listen, dead bool
+}
+
+// rawItems reads every item of a buffer ParsePcblist accepted.
+func rawItems(b []byte) []rawItem {
+	var out []rawItem
+	for off := firstItem; off+itemLen <= len(b)-xinpgenLen; off += itemLen {
+		so, tcp := off+104, off+408
+		out = append(out, rawItem{
+			port: binary.BigEndian.Uint16(b[off+offLport:]), uid: le.Uint32(b[so+offSoUID:]),
+			family: int32(le.Uint32(b[so+offFamily:])), vflag: b[off+offVflag], inpFlags: le.Uint32(b[off+offInpFlags:]),
+			handle: le.Uint64(b[so+offXsoSo:]), gen: le.Uint64(b[off+offGen:]),
+			listen: le.Uint32(b[tcp+offTState:]) == tcpsListen, dead: b[off+offVflag] == 0,
+		})
+	}
+	return out
+}
+
+// singleReading is the decision before review S2-pre's fix: one reading
+// of the table, every inp_vflag believed. Test-only, so that a test can
+// show the old rule allows a table the rule refuses.
+func singleReading(tb Tables, a netip.AddrPort) Listener {
+	l, _ := findLevels(tb, a)
+	return l
+}
+
+// v6OnlyTrusted is the rule PR #309 first proposed: as FindListener, but a
+// row of an AF_INET6 socket whose inp_flags have IN6P_IPV6_V6ONLY and
+// whose vflag reads 0x2 is trusted as v6-only and not widened. Review
+// S1-1 shows a foreign socket can carry the bit and still take IPv4.
+// Test-only; b is the buffer tb was parsed from.
+func v6OnlyTrusted(b []byte, tb Tables, a netip.AddrPort) Listener {
+	type key struct {
+		handle, gen uint64
+		uid         uint32
+		port        uint16
+	}
+	trusted := map[key]bool{}
+	for _, r := range rawItems(b) {
+		if r.family == afInet6 && r.vflag == vflagIPv6 && r.inpFlags&in6pV6Only != 0 {
+			trusted[key{r.handle, r.gen, r.uid, r.port}] = true
+		}
+	}
+	w := Tables{TCP: slices.Clone(tb.TCP), Darwin: true}
+	for _, s := range tb.TCP6 {
+		if !trusted[key{s.Handle, s.Gen, s.UID, s.Port}] {
+			a16 := s.Addr.As16()
+			v4 := s
+			v4.Addr, v4.V6Only = netip.AddrFrom4([4]byte(a16[12:])), false
+			w.TCP = append(w.TCP, v4)
+			s.V6Only = false
+		}
+		w.TCP6 = append(w.TCP6, s)
+	}
+	for _, s := range tb.TCP {
+		if !s.VflagFixed {
+			var a16 [16]byte
+			v4 := s.Addr.As4()
+			copy(a16[12:], v4[:])
+			s.Addr = netip.AddrFrom16(a16)
+			w.TCP6 = append(w.TCP6, s)
+		}
+	}
+	l, rows := findLevels(tb, a)
+	wl, wrows := findLevels(w, a)
+	l, _ = agree(l, rows, wl, wrows)
+	return l
+}
+
 // The recorded buffers parse into every listener with its owner, and
 // FindListener's precedence rules apply to them as to /proc.
 func TestPcblistFixtures(t *testing.T) {
@@ -218,53 +305,75 @@ func TestSECUREPcblistListenerOwner(t *testing.T) {
 			t.Errorf("SECURE: %s: 0.0.0.0:47013 (uid %d) beside a dual-stack [::]:47013 (uid %d) read as vflag 0x2, pin uid %d: %+v, %s", f.name, fixtureForeignUID, fixtureRunnerUID, fixtureForeignUID, l, r)
 		}
 
-		// V1: the item made truly v6-only (IN6P_IPV6_V6ONLY set, vflag 0x2),
-		// which anyone may bind beside an IPv4 listener and which XNU never
-		// hands an IPv4 connection: the owner of 0.0.0.0:47013 (uid 502)
-		// stays allowed.
+		// The item with IN6P_IPV6_V6ONLY set and read as 0x2: a true v6-only
+		// socket (review V1), or one a failed bind left holding vflag 0x3,
+		// which takes IPv4 (review of PR #309, S1-1). The table cannot tell
+		// the two apart, so the dial is refused: the cost ADR-0008 §15
+		// records.
 		le.PutUint32(m[ds+offInpFlags:], le.Uint32(m[ds+offInpFlags:])|in6pV6Only)
 		if mt, err = ParsePcblist(m); err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
 		l = FindListener(mt, netip.MustParseAddrPort("127.0.0.1:47013"))
-		if err := pg.checkListener(l, "127.0.0.1:47013"); err != nil || l.Ambiguous {
-			t.Errorf("%s: 0.0.0.0:47013 (uid %d) beside a v6-only [::]:47013 (uid %d), pin uid %d: %+v, %v", f.name, fixtureForeignUID, fixtureRunnerUID, fixtureForeignUID, l, err)
+		if r := reason(pg.checkListener(l, "127.0.0.1:47013")); r != ReasonForeign {
+			t.Errorf("SECURE: %s: 0.0.0.0:47013 (uid %d) beside an IPV6_V6ONLY [::]:47013 (uid %d) read as 0x2, pin uid %d: %+v, %s", f.name, fixtureForeignUID, fixtureRunnerUID, fixtureForeignUID, l, r)
 		}
 	}
 }
 
-// The recorded sockets' xso_family and IN6P_IPV6_V6ONLY decide which rows
-// are VflagFixed: the AF_INET listeners and the two v6-only ones
-// ([::1]:47016, sshd's [::]:22), not the dual-stack [::]:47012, nor an
-// AF_INET6 socket connected to an IPv4 peer (vflag 0x1, family 30), nor a
-// user-space item (family 0).
+// Only an AF_INET socket read as 0x1 is VflagFixed: in the recorded
+// tables, every AF_INET listener, and none of the AF_INET6 ones, not the
+// dual-stack [::]:47012 and not the two with IPV6_V6ONLY ([::1]:47016,
+// sshd's [::]:22). No tcp6 row is, nor an AF_INET6 socket connected to an
+// IPv4 peer (vflag 0x1, family 30), nor a user-space item (family 0).
 func TestPcblistVflagFixed(t *testing.T) {
 	for _, f := range pcblistFixtures {
-		tb, err := ParsePcblist(fixture(t, f.name, f.sha256))
+		b := fixture(t, f.name, f.sha256)
+		tb, err := ParsePcblist(b)
 		if err != nil {
 			t.Fatal(err)
 		}
 		fixed := map[string]bool{}
-		untrusted := 0
 		for _, s := range append(append([]Socket{}, tb.TCP...), tb.TCP6...) {
 			if s.State == stListen {
 				fixed[netip.AddrPortFrom(s.Addr, s.Port).String()] = s.VflagFixed
-			} else if !s.VflagFixed {
-				untrusted++
 			}
 		}
 		want := map[string]bool{
 			"127.0.0.1:47011": true, "[::]:47012": false, "0.0.0.0:47013": true, "127.0.0.1:47014": true,
-			"127.0.0.1:47015": true, "[::1]:47016": true, "127.0.0.1:8765": true, "0.0.0.0:22": true, "[::]:22": true,
+			"127.0.0.1:47015": true, "[::1]:47016": false, "127.0.0.1:8765": true, "0.0.0.0:22": true, "[::]:22": false,
 		}
 		if fmt.Sprint(fixed) != fmt.Sprint(want) {
 			t.Errorf("%s: listeners' VflagFixed %v, want %v", f.name, fixed, want)
 		}
-		// 15.8.2: 6 AF_INET6 sockets connected to IPv4 peers; 26.7.2: 7 of
-		// them and 13 user-space items.
-		if want := map[string]int{"pcblist_n-macos-15.8.2.bin": 6, "pcblist_n-macos-26.7.2.bin": 20}[f.name]; untrusted != want {
-			t.Errorf("%s: %d non-listeners not VflagFixed, want %d", f.name, untrusted, want)
+		for _, s := range tb.TCP6 {
+			if s.VflagFixed {
+				t.Errorf("%s: tcp6 row %+v is VflagFixed", f.name, s)
+			}
 		}
+		// Every row against its own bytes, and the two V6ONLY listeners
+		// really carry the bit the rule no longer trusts.
+		raw, v6only := rawItems(b), 0
+		fams := map[int32]int{}
+		for _, r := range raw {
+			fams[r.family]++
+			if r.listen && r.family == afInet6 && r.inpFlags&in6pV6Only != 0 {
+				v6only++
+			}
+		}
+		for _, s := range append(append([]Socket{}, tb.TCP...), tb.TCP6...) {
+			i := slices.IndexFunc(raw, func(r rawItem) bool { return r.handle == s.Handle && r.gen == s.Gen })
+			if i < 0 {
+				t.Fatalf("%s: no item for row %+v", f.name, s)
+			}
+			if w := raw[i].family == afInet && raw[i].vflag == vflagIPv4; s.VflagFixed != w {
+				t.Errorf("%s: row %+v (family %d, vflag %#x): VflagFixed %v, want %v", f.name, s, raw[i].family, raw[i].vflag, s.VflagFixed, w)
+			}
+		}
+		if v6only != 2 {
+			t.Errorf("%s: %d AF_INET6 listeners with IN6P_IPV6_V6ONLY, want 2 ([::1]:47016, [::]:22)", f.name, v6only)
+		}
+		t.Logf("%s: items per xso_family %v", f.name, fams)
 	}
 }
 
@@ -274,9 +383,12 @@ func TestPcblistVflagFixed(t *testing.T) {
 // item), which its owner holds flipped for the read with a failing bind:
 // vflag 0x2 (bind([::1]:0)) or 0x1 (bind([::ffff:127.0.0.1]:0)). Every
 // dial is refused, and app.discover lists the port as foreign and sends
-// it no title request. Also flipped: uid 502's 127.0.0.1:47011 made the
-// AF_INET6 socket bound to ::ffff:127.0.0.1 that it could be, read as 0x2,
-// beside the pinned user's 0.0.0.0:47011.
+// it no title request. The same holds for review of PR #309 S1-1's
+// poisoned socket: IN6P_IPV6_V6ONLY set, really vflag 0x3, read as 0x2,
+// which the single reading and the trust of IPV6_V6ONLY both allow. Also
+// flipped: uid 502's 127.0.0.1:47011 made the AF_INET6 socket bound to
+// ::ffff:127.0.0.1 that it could be, read as 0x2, beside the pinned
+// user's 0.0.0.0:47011.
 func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
 	g := Guard{Pin: resource.ListenerPin{UID: fixtureRunnerUID}}
 	none := Guard{Pin: resource.ListenerPin{None: true}}
@@ -293,14 +405,36 @@ func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
 			t.Fatalf("%s: uid 502's [::]:47012 not found", f.name)
 		}
 		for _, x := range []struct {
-			name  string
-			vflag byte
-		}{{"0x3 (not flipped)", vflagIPv4 | vflagIPv6}, {"0x2 (bind([::1]:0))", vflagIPv6}, {"0x1 (bind([::ffff:127.0.0.1]:0))", vflagIPv4}} {
+			name   string
+			vflag  byte
+			v6only bool // IN6P_IPV6_V6ONLY set in inp_flags
+		}{
+			{"0x3 (not flipped)", vflagIPv4 | vflagIPv6, false},
+			{"0x2 (bind([::1]:0))", vflagIPv6, false},
+			{"0x1 (bind([::ffff:127.0.0.1]:0))", vflagIPv4, false},
+			// Review of PR #309, S1-1: a socket with IPV6_V6ONLY that a
+			// failed concurrent bind left holding vflag 0x3, so it takes
+			// IPv4, read as 0x2 during its owner's bind([::1]:0) loop.
+			{"0x2 with IPV6_V6ONLY (poisoned, really 0x3)", vflagIPv6, true},
+		} {
 			m := bytes.Clone(base)
 			m[foreign+offVflag] = x.vflag
+			if x.v6only {
+				le.PutUint32(m[foreign+offInpFlags:], le.Uint32(m[foreign+offInpFlags:])|in6pV6Only)
+			}
 			tb, err := ParsePcblist(m)
 			if err != nil {
 				t.Fatalf("%s: %v", f.name, err)
+			}
+			if x.v6only {
+				// The shape bites: both earlier rules allow this table.
+				a := netip.MustParseAddrPort("127.0.0.1:47012")
+				if l := singleReading(tb, a); g.checkListener(l, a.String()) != nil {
+					t.Fatalf("%s: %s: the single reading refuses already (%+v): the plant shows nothing", f.name, x.name, l)
+				}
+				if l := v6OnlyTrusted(m, tb, a); g.checkListener(l, a.String()) != nil {
+					t.Fatalf("%s: %s: trusting IPV6_V6ONLY refuses already (%+v): the plant shows nothing", f.name, x.name, l)
+				}
 			}
 			for _, a := range []string{"127.0.0.1:47012", "[::1]:47012"} {
 				l := FindListener(tb, netip.MustParseAddrPort(a))
@@ -328,33 +462,62 @@ func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
 		// (for ::1): a none pin, which allows a dial only where nothing
 		// listens, is refused.
 		for _, x := range []struct {
-			vflag byte
-			dial  string
-		}{{vflagIPv6, "127.0.0.1:47012"}, {vflagIPv4, "[::1]:47012"}} {
+			vflag  byte
+			v6only bool
+			dial   string
+		}{{vflagIPv6, false, "127.0.0.1:47012"}, {vflagIPv4, false, "[::1]:47012"}, {vflagIPv6, true, "127.0.0.1:47012"}} {
 			m := bytes.Clone(good)
 			m[ds+offVflag] = x.vflag
+			if x.v6only {
+				le.PutUint32(m[ds+offInpFlags:], le.Uint32(m[ds+offInpFlags:])|in6pV6Only)
+			}
 			tb, err := ParsePcblist(m)
 			if err != nil {
 				t.Fatal(err)
 			}
 			l := FindListener(tb, netip.MustParseAddrPort(x.dial))
 			if r := reason(none.checkListener(l, x.dial)); r != ReasonForeign {
-				t.Errorf("SECURE: %s: none pin, uid 502's [::]:47012 alone read as vflag %#x, dial %s: %+v, %s", f.name, x.vflag, x.dial, l, r)
+				t.Errorf("SECURE: %s: none pin, uid 502's [::]:47012 alone read as vflag %#x (IPV6_V6ONLY %v), dial %s: %+v, %s", f.name, x.vflag, x.v6only, x.dial, l, r)
 			}
+		}
+
+		// S1-1's wider shape: the poisoned [::]:47012 of uid 502 (IPV6_V6ONLY
+		// set, read as 0x2) beside uid 501's AF_INET6 socket on
+		// ::ffff:0.0.0.0:47012 (a tcp 0.0.0.0 row, vflag 0x1): if the
+		// owner's setsockopt won before the bind's IPv4 conflict check, XNU
+		// let the two coexist with no SO_REUSEPORT, and both are mapped
+		// wildcards for 127.0.0.1. The item of 0.0.0.0:47013 is made that
+		// socket of uid 501.
+		m := bytes.Clone(good)
+		m[ds+offVflag] = vflagIPv6
+		le.PutUint32(m[ds+offInpFlags:], le.Uint32(m[ds+offInpFlags:])|in6pV6Only)
+		mw := itemAt(t, m, 47013)
+		le.PutUint32(m[mw+104+offFamily:], afInet6)
+		le.PutUint32(m[mw+104+offSoUID:], fixtureRunnerUID)
+		binary.BigEndian.PutUint16(m[mw+offLport:], 47012)
+		tb, err := ParsePcblist(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := netip.MustParseAddrPort("127.0.0.1:47012")
+		if l := v6OnlyTrusted(m, tb, a); g.checkListener(l, a.String()) != nil {
+			t.Fatalf("%s: the mapped-wildcard shape: trusting IPV6_V6ONLY refuses already (%+v): the plant shows nothing", f.name, l)
+		}
+		if l := FindListener(tb, a); reason(g.checkListener(l, a.String())) != ReasonForeign {
+			t.Errorf("SECURE: %s: uid 502's poisoned [::]:47012 beside uid 501's ::ffff:0.0.0.0:47012: %+v, %s", f.name, l, reason(g.checkListener(l, a.String())))
 		}
 
 		// uid 502's 127.0.0.1:47011 as an AF_INET6 socket bound to
 		// ::ffff:127.0.0.1, read as 0x2 (a tcp6 ::127.0.0.1 row), beside
 		// uid 501's 0.0.0.0:47011 (the item of 0.0.0.0:47013 moved and
 		// given uid 501). XNU hands 127.0.0.1 to the exact address first.
-		m := bytes.Clone(good)
+		m = bytes.Clone(good)
 		ex, wc := itemAt(t, m, 47011), itemAt(t, m, 47013)
 		le.PutUint32(m[ex+104+offFamily:], afInet6)
 		m[ex+offVflag] = vflagIPv6
 		binary.BigEndian.PutUint16(m[wc+offLport:], 47011)
 		le.PutUint32(m[wc+104+offSoUID:], fixtureRunnerUID)
-		tb, err := ParsePcblist(m)
-		if err != nil {
+		if tb, err = ParsePcblist(m); err != nil {
 			t.Fatal(err)
 		}
 		l := FindListener(tb, netip.MustParseAddrPort("127.0.0.1:47011"))
@@ -523,6 +686,15 @@ func TestPcblistFailsClosed(t *testing.T) {
 		return put32(b, item+recOff[2], 40)
 	})
 	mutate("xso_protocol 17 (UDP)", func(b []byte) []byte { return put32(b, item+recOff[1]+offProtocol, 17) })
+	// xso_family: 0 (a user-space item), AF_INET and AF_INET6 only; also on
+	// a dead PCB, whose records are checked as any item's.
+	for _, fam := range []uint32{1, 3, 18, 28, 31, 0x80000002, 0xffffffff} {
+		mutate(fmt.Sprintf("xso_family %d", int32(fam)), func(b []byte) []byte { return put32(b, item+recOff[1]+offFamily, fam) })
+		mutate(fmt.Sprintf("inp_vflag 0 with xso_family %d", int32(fam)), func(b []byte) []byte {
+			b[item+offVflag] = 0
+			return put32(b, item+recOff[1]+offFamily, fam)
+		})
+	}
 	for _, st := range []int32{-1, 11, 0x7fffffff} {
 		mutate(fmt.Sprintf("t_state %d", st), func(b []byte) []byte { return put32(b, item+recOff[5]+offTState, uint32(st)) })
 	}
@@ -556,10 +728,19 @@ func FuzzParsePcblist(f *testing.F) {
 			}
 			return
 		}
-		// Every item gives a row except a dead PCB (inp_vflag 0).
-		items := (len(b) - firstItem - xinpgenLen) / itemLen
-		if n := len(tb.TCP) + len(tb.TCP6); (len(b)-firstItem-xinpgenLen)%itemLen != 0 || n > items {
-			t.Fatalf("%d rows from %d bytes", n, len(b))
+		// Every item gives a row except a dead PCB (inp_vflag 0): exactly.
+		if (len(b)-firstItem-xinpgenLen)%itemLen != 0 {
+			t.Fatalf("accepted %d bytes, not header + items + trailer", len(b))
+		}
+		items, dead := 0, 0
+		for off := firstItem; off+itemLen <= len(b)-xinpgenLen; off += itemLen {
+			items++
+			if b[off+offVflag] == 0 {
+				dead++
+			}
+		}
+		if n := len(tb.TCP) + len(tb.TCP6); n != items-dead {
+			t.Fatalf("%d rows from %d items, %d dead", n, items, dead)
 		}
 		for _, s := range tb.TCP {
 			if !s.Addr.Is4() || (s.State != stListen && s.State != stNotListen) {

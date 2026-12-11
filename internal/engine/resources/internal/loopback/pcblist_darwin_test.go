@@ -23,13 +23,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -92,7 +96,10 @@ func TestDarwinLiveOwnListeners(t *testing.T) {
 // when LEM_HELPER_REUSEPORT is 1, prints "ready <port>" (or "bindfail
 // <error>"), then "accept" for each connection, and exits when its stdin
 // closes. With LEM_HELPER_BINDLOOP set it also loops bind() on its
-// listener (bindLoop).
+// listener (bindLoop), and prints "bindfail" if a loop cannot start. With
+// LEM_HELPER_POISON=1 its listener on [::]:port is review S1-1's poisoned
+// socket (poisonedListener), "info" lines say how it was built, and
+// "nopoison <why>" means it could not be.
 func TestDarwinForeignListenerHelper(t *testing.T) {
 	host := os.Getenv("LEM_HELPER_LISTEN")
 	if host == "" {
@@ -102,17 +109,36 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 	if port == "" {
 		port = "0"
 	}
-	l, err := listenShape(host, port, os.Getenv("LEM_HELPER_REUSEPORT") == "1")
-	if err != nil {
-		fmt.Println("bindfail", err)
-		os.Exit(1)
-	}
-	fmt.Println("ready", l.Addr().(*net.TCPAddr).Port)
-	if mode := os.Getenv("LEM_HELPER_BINDLOOP"); mode != "" {
-		for range 2 {
-			go bindLoop(l, mode)
+	var l net.Listener
+	if os.Getenv("LEM_HELPER_POISON") == "1" {
+		p, err := strconv.Atoi(port)
+		if err != nil || p == 0 {
+			fmt.Println("bindfail poison: LEM_HELPER_PORT", port)
+			os.Exit(1)
+		}
+		pl, info, err := poisonedListener(p)
+		if err != nil {
+			fmt.Println("nopoison", err)
+			os.Exit(1)
+		}
+		fmt.Println("info", info)
+		l = pl
+	} else {
+		var err error
+		if l, err = listenShape(host, port, os.Getenv("LEM_HELPER_REUSEPORT") == "1"); err != nil {
+			fmt.Println("bindfail", err)
+			os.Exit(1)
 		}
 	}
+	if mode := os.Getenv("LEM_HELPER_BINDLOOP"); mode != "" {
+		for range 2 {
+			if err := bindLoop(l, mode); err != nil {
+				fmt.Println("bindfail bind loop:", err)
+				os.Exit(1)
+			}
+		}
+	}
+	fmt.Println("ready", l.Addr().(*net.TCPAddr).Port)
 	go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
 	for {
 		c, err := l.Accept()
@@ -124,26 +150,210 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 	}
 }
 
-// bindLoop calls bind() on the bound listener l until the process exits.
-// Each call fails (EINVAL), but XNU's tcp6_usr_bind first sets l's
-// inp_vflag to 0x2 (mode "v6": [::1]:0) or 0x1 (mode "v4":
-// [::ffff:127.0.0.1]:0), then waits for the PCB table lock, which the
-// pcblist_n sysctl holds for its whole read, and only then restores it
-// (review of PR #308, S2-pre).
-func bindLoop(l net.Listener, mode string) {
+// bindLoop starts a goroutine that calls bind() on the bound listener l
+// until the process exits, and returns once the first call failed as it
+// must (EINVAL), or with the reason the loop could not start. Each call
+// fails, but XNU's tcp6_usr_bind first sets l's inp_vflag to 0x2 (mode
+// "v6": [::1]:0) or 0x1 (mode "v4": [::ffff:127.0.0.1]:0), then waits for
+// the PCB table lock, which the pcblist_n sysctl holds for its whole read,
+// and only then restores it (review of PR #308, S2-pre).
+func bindLoop(l net.Listener, mode string) error {
 	sa := &unix.SockaddrInet6{Addr: netip.MustParseAddr("::1").As16()}
 	if mode == "v4" {
 		sa.Addr = netip.MustParseAddr("::ffff:127.0.0.1").As16()
 	}
-	rc, err := l.(*net.TCPListener).SyscallConn()
-	if err != nil {
-		return
+	tl, ok := l.(*net.TCPListener)
+	if !ok {
+		return fmt.Errorf("listener %T is not TCP", l)
 	}
-	_ = rc.Control(func(fd uintptr) {
-		for {
-			_ = unix.Bind(int(fd), sa)
+	rc, err := tl.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("SyscallConn: %w", err)
+	}
+	started := make(chan error, 2)
+	go func() {
+		err := rc.Control(func(fd uintptr) {
+			if err := unix.Bind(int(fd), sa); !errors.Is(err, unix.EINVAL) {
+				started <- fmt.Errorf("bind on the bound listener: %v, want EINVAL", err)
+				return
+			}
+			started <- nil
+			for {
+				_ = unix.Bind(int(fd), sa)
+			}
+		})
+		started <- fmt.Errorf("RawConn.Control: %v", err)
+	}()
+	return <-started
+}
+
+// poisonAttempts and poisonTime bound poisonedListener.
+const (
+	poisonAttempts = 20000
+	poisonTime     = 90 * time.Second
+)
+
+// poisonedListener builds review of PR #309 S1-1's socket, as the user
+// running it: an AF_INET6 socket listening on [::]:port with SO_REUSEPORT
+// and IPV6_V6ONLY set, whose inp_vflag is 0x3, so XNU hands it IPv4. Per
+// attempt, on a fresh socket, while two threads loop the pcblist_n sysctl
+// (holding the PCB table lock): A calls bind([::]:port), which writes vflag
+// 0x3, drops the socket lock and waits for the table lock; C calls
+// bind([::1]:0), which saves 0x3 and sleeps behind A's bind in progress;
+// B sets IPV6_V6ONLY, which passes while the port is still 0 and clears
+// vflag's 0x1; A binds; C fails EINVAL and writes back its stale 0x3. The
+// race is retried, with random delays for C and B, until the socket's own
+// table row reads IPV6_V6ONLY with vflag 0x3, for at most poisonAttempts
+// attempts or poisonTime; then it listens and the row is checked again.
+func poisonedListener(port int) (net.Listener, string, error) {
+	runtime.GOMAXPROCS(max(8, 2*runtime.NumCPU()))
+	uid := uint32(os.Getuid())
+	// More PCBs make each sysctl read, and so A's wait, longer.
+	var fill []net.Listener
+	defer func() {
+		for _, l := range fill {
+			_ = l.Close()
 		}
-	})
+	}()
+	for range 256 {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			break
+		}
+		fill = append(fill, l)
+	}
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 2 {
+		readers.Go(func() {
+			runtime.LockOSThread()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_, _ = readPcblist(0)
+			}
+		})
+	}
+	defer func() { close(stop); readers.Wait() }()
+
+	// own reads the socket's row back: vflag, inp_flags and LISTEN.
+	own := func() (rawItem, error) {
+		b, err := readPcblist(0)
+		if err != nil {
+			return rawItem{}, err
+		}
+		if _, err := ParsePcblist(b); err != nil {
+			return rawItem{}, err
+		}
+		var rows []rawItem
+		for _, r := range rawItems(b) {
+			if !r.dead && r.port == uint16(port) && r.uid == uid && r.family == afInet6 {
+				rows = append(rows, r)
+			}
+		}
+		if len(rows) != 1 {
+			return rawItem{}, fmt.Errorf("%d rows of uid %d on [::]:%d", len(rows), uid, port)
+		}
+		return rows[0], nil
+	}
+	short := func(err error) string {
+		var e syscall.Errno
+		if err == nil {
+			return "ok"
+		} else if errors.As(err, &e) {
+			return unix.ErrnoName(e)
+		}
+		return err.Error()
+	}
+	spin := func(d time.Duration) {
+		for start := time.Now(); time.Since(start) < d; {
+		}
+	}
+	outcomes := map[string]int{}
+	begin := time.Now()
+	attempt := 0
+	for attempt < poisonAttempts && time.Since(begin) < poisonTime {
+		attempt++
+		fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_STREAM, 0)
+		if err != nil {
+			return nil, "", fmt.Errorf("socket: %w", err)
+		}
+		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
+			return nil, "", fmt.Errorf("SO_REUSEPORT: %w", err)
+		}
+		if err := unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 0); err != nil {
+			return nil, "", fmt.Errorf("IPV6_V6ONLY 0: %w", err)
+		}
+		dC := time.Duration(rand.IntN(100)) * time.Microsecond
+		dB := dC + time.Duration(rand.IntN(100))*time.Microsecond
+		var errA, errB, errC error
+		var gate atomic.Bool
+		var ready, done sync.WaitGroup
+		run := func(d time.Duration, f func()) {
+			ready.Add(1)
+			done.Go(func() {
+				runtime.LockOSThread()
+				defer runtime.UnlockOSThread()
+				ready.Done()
+				for !gate.Load() {
+				}
+				spin(d)
+				f()
+			})
+		}
+		run(0, func() { errA = unix.Bind(fd, &unix.SockaddrInet6{Port: port}) })
+		run(dC, func() { errC = unix.Bind(fd, &unix.SockaddrInet6{Addr: netip.MustParseAddr("::1").As16()}) })
+		run(dB, func() { errB = unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1) })
+		ready.Wait()
+		gate.Store(true)
+		done.Wait()
+		v6only, _ := unix.GetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY)
+		key := fmt.Sprintf("bind([::]:P) %s, bind([::1]:0) %s, IPV6_V6ONLY %s -> %d", short(errA), short(errC), short(errB), v6only)
+		if errA == nil && v6only == 1 {
+			r, err := own()
+			if err != nil {
+				key += " (row: " + err.Error() + ")"
+			} else {
+				key += fmt.Sprintf(", vflag %#x", r.vflag)
+			}
+			if err == nil && r.vflag == vflagIPv4|vflagIPv6 && r.inpFlags&in6pV6Only != 0 {
+				if err := unix.Listen(fd, 128); err != nil {
+					return nil, "", fmt.Errorf("listen on the poisoned socket: %w", err)
+				}
+				r, err := own()
+				if err != nil || !r.listen || r.vflag != vflagIPv4|vflagIPv6 || r.inpFlags&in6pV6Only == 0 {
+					return nil, "", fmt.Errorf("after listen, the poisoned socket's row is %+v (%v)", r, err)
+				}
+				f := os.NewFile(uintptr(fd), "poisoned")
+				l, err := net.FileListener(f)
+				_ = f.Close()
+				if err != nil {
+					return nil, "", fmt.Errorf("FileListener: %w", err)
+				}
+				outcomes[key+" (poisoned)"]++
+				return l, fmt.Sprintf("poisoned [::]:%d built in %d attempts (%s): its row reads IPV6_V6ONLY (inp_flags %#x) with vflag %#x, LISTEN; outcomes %v",
+					port, attempt, time.Since(begin).Round(time.Millisecond), r.inpFlags, r.vflag, outcomes), nil
+			}
+		}
+		outcomes[key]++
+		_ = unix.Close(fd)
+	}
+	return nil, "", fmt.Errorf("not built in %d attempts (%s, %d filler listeners): outcomes %v", attempt, time.Since(begin).Round(time.Millisecond), len(fill), outcomes)
+}
+
+// kernelVersion is the running macOS and XNU version, for the live tests'
+// logs.
+func kernelVersion() string {
+	var v []string
+	for _, n := range []string{"kern.osproductversion", "kern.osversion", "kern.version"} {
+		if s, err := unix.Sysctl(n); err == nil {
+			v = append(v, s)
+		}
+	}
+	return strings.Join(v, "; ")
 }
 
 // listenShape listens on host ("127.0.0.1", "0.0.0.0", "::" dual-stack,
@@ -197,11 +407,14 @@ func helperBinary(t *testing.T) string {
 type foreignListener struct {
 	port    uint16
 	accepts chan struct{}
+	info    []string // the helper's "info" lines before it was ready
 }
 
 // startForeign starts the helper as user, with env (NAME=value) added to
-// its environment. A bind the kernel refused is returned as bindErr, with
-// a nil listener.
+// its environment. A helper that did not get ready (a bind the kernel
+// refused, a bind loop that did not start, a poisoned socket not built)
+// is returned as its status line ("bindfail ...", "nopoison ..."), with a
+// nil listener.
 func startForeign(t *testing.T, bin, user, host string, port uint16, reuse bool, env ...string) (f *foreignListener, bindErr string) {
 	t.Helper()
 	r := "0"
@@ -237,11 +450,19 @@ func startForeign(t *testing.T, bin, user, host string, port uint16, reuse bool,
 	sc := bufio.NewScanner(stdout)
 	ready := make(chan string, 1)
 	f = &foreignListener{accepts: make(chan struct{}, 16)}
+	var info []string
+	var infoMu sync.Mutex
 	go func() {
 		for sc.Scan() {
-			if line := sc.Text(); strings.HasPrefix(line, "ready ") || strings.HasPrefix(line, "bindfail ") {
+			line := sc.Text()
+			switch {
+			case strings.HasPrefix(line, "ready "), strings.HasPrefix(line, "bindfail "), strings.HasPrefix(line, "nopoison "):
 				ready <- line
-			} else if line == "accept" {
+			case strings.HasPrefix(line, "info "):
+				infoMu.Lock()
+				info = append(info, strings.TrimPrefix(line, "info "))
+				infoMu.Unlock()
+			case line == "accept":
 				f.accepts <- struct{}{}
 			}
 		}
@@ -252,12 +473,18 @@ func startForeign(t *testing.T, bin, user, host string, port uint16, reuse bool,
 		if e, bad := strings.CutPrefix(line, "bindfail "); bad {
 			return nil, e
 		}
+		if strings.HasPrefix(line, "nopoison ") {
+			return nil, line
+		}
+		infoMu.Lock()
+		f.info = slices.Clone(info)
+		infoMu.Unlock()
 		n, err := strconv.ParseUint(strings.TrimPrefix(line, "ready "), 10, 16)
 		if !ok || err != nil {
 			t.Fatalf("foreign listener on %s did not start (%q)", host, line)
 		}
 		f.port = uint16(n)
-	case <-time.After(20 * time.Second):
+	case <-time.After(150 * time.Second):
 		t.Fatalf("foreign listener on %s: no ready line", host)
 	}
 	return f, ""
@@ -359,6 +586,15 @@ func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 		owners[s.UID]++
 	}
 	t.Logf("pcblist_n read as uid %d: %d tcp and %d tcp6 rows, rows per owner uid %v", me, len(tb.TCP), len(tb.TCP6), owners)
+	// Other users' tcp6 listeners: the ports on which an IPv4 dial to this
+	// user's app is now refused (review of PR #309 S1-1's cost).
+	var others []string
+	for _, s := range tb.TCP6 {
+		if s.State == stListen && s.UID != me {
+			others = append(others, fmt.Sprintf("[%s]:%d uid %d (read v6-only %v)", s.Addr, s.Port, s.UID, s.V6Only))
+		}
+	}
+	t.Logf("other users' tcp6 listeners: %v", others)
 	if len(owners) < 2 {
 		requireLive(t, "only one owner in the table (%v): cannot show other users' rows are visible", owners)
 	}
@@ -461,11 +697,14 @@ func TestDarwinPcblistBufferGrows(t *testing.T) {
 		len(small), len(st.TCP), len(st.TCP6), len(full))
 }
 
-// V1 (review macos-runtime-1), live: another user binds a v6-only [::]:P
-// beside this user's 0.0.0.0:P (XNU allows it: in6_pcbbind skips the
-// v4-mapped conflict for IPV6_V6ONLY). The table marks the row v6-only,
-// the lookup is not ambiguous, and the guarded dial reaches this user's
-// listener, never the other's.
+// The cost of review of PR #309 S1-1's fix, live: another user binds a
+// true v6-only [::]:P (Go's tcp6, IPV6_V6ONLY set before bind) beside this
+// user's 0.0.0.0:P (XNU allows it: in6_pcbbind skips the v4-mapped
+// conflict for IPV6_V6ONLY). The table reads the row as v6-only, and only
+// the first reading believes it: the guard refuses the dial
+// foreign_listener, because the row looks the same as S1-1's poisoned
+// socket, which does take IPv4. A plain IPv4 connect shows what the
+// refusal costs: the kernel gives it to this user's listener.
 func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
@@ -477,13 +716,13 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	p := port(own)
 	f, bindErr := startForeign(t, bin, user, "v6only::", p, false)
 	if f == nil {
-		if strings.Contains(bindErr, "address already in use") {
-			t.Logf("V1: the kernel refused uid %d a v6-only [::]:%d beside uid %d's 0.0.0.0:%d: %s", uid, p, me, p, bindErr)
-			return
-		}
-		t.Fatalf("foreign v6-only [::]:%d: %s", p, bindErr)
+		t.Fatalf("foreign v6-only [::]:%d beside uid %d's 0.0.0.0:%d: %s (XNU allows it, review V1: the harness is broken)", p, me, p, bindErr)
 	}
-	tb, err := ReadTables("/proc")
+	b, err := readPcblist(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, err := ParsePcblist(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,44 +732,65 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 			row = &tb.TCP6[i]
 		}
 	}
-	if row == nil || !row.V6Only {
-		t.Fatalf("V1: uid %d's v6-only [::]:%d in the table: %+v", uid, p, row)
+	if row == nil || !row.V6Only || row.VflagFixed {
+		t.Fatalf("uid %d's v6-only [::]:%d in the table: %+v", uid, p, row)
 	}
 	ap := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), p)
 	l := FindListener(tb, ap)
-	if !l.Found || l.Ambiguous || l.UID != me {
-		t.Fatalf("V1: %v with uid %d's v6-only [::] beside: %+v", ap, uid, l)
-	}
 	g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
-	if r := reason(dial(g, ap.String())); r != "connected" {
-		t.Fatalf("V1: guarded dial to %v: %s", ap, r)
+	if r := reason(g.checkListener(l, ap.String())); r != ReasonForeign {
+		t.Fatalf("SECURE: %v with uid %d's [::] read as v6-only beside: %+v, %s, want %s", ap, uid, l, r, ReasonForeign)
 	}
+	if r := reason(dial(g, ap.String())); r != ReasonForeign {
+		t.Fatalf("SECURE: guarded dial to %v: %s, want %s", ap, r, ReasonForeign)
+	}
+	old := singleReading(tb, ap)
+	c, err := net.DialTimeout("tcp4", ap.String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("plain dial to %v: %v", ap, err)
+	}
+	_ = c.Close()
+	ownAccepts := own.settledFrom(netip.MustParseAddrPort(c.LocalAddr().String()), 1)
 	select {
 	case <-f.accepts:
-		t.Fatal("V1: the IPv4 dial reached the v6-only listener")
+		t.Fatal("the plain IPv4 dial reached the true v6-only listener")
 	case <-time.After(200 * time.Millisecond):
 	}
-	t.Logf("V1: uid %d's v6-only [::]:%d (V6Only %v) beside uid %d's 0.0.0.0:%d: lookup %+v; guarded dial to %v connected, own accepts %d, foreign 0",
-		uid, p, row.V6Only, me, p, l, ap, own.n.Load())
+	t.Logf("cost (review of PR #309 S1-1): uid %d's v6-only [::]:%d (V6Only %v, VflagFixed %v) beside uid %d's 0.0.0.0:%d: lookup %+v, guarded dial to %v refused %s (the single reading said %+v); a plain IPv4 dial reached the own listener (%d accepts), the foreign one none",
+		uid, p, row.V6Only, row.VflagFixed, me, p, l, ap, ReasonForeign, old, ownAccepts)
+	if ownAccepts != 1 {
+		t.Fatalf("the plain IPv4 dial to %v: %d accepts at the own listener, want 1", ap, ownAccepts)
+	}
 }
 
-// SECURE (review of PR #308, S2-pre), live: lemforeign joins this user's
-// SO_REUSEPORT dual-stack [::]:P with its own dual-stack [::]:P and loops
-// bind() on it (bindLoop), so that its row may read as v6-only (0x2, out
-// of a 127.0.0.1 dial's levels) or as a tcp 0.0.0.0 (0x1, out of a ::1
-// dial's). Each table read must still leave the dial ambiguous, every
-// guarded dial must be refused, and neither listener may see a
-// connection. How many reads caught the flip is logged: the kernel's
-// side is a race, so a run that caught none shows only that the guard
-// held, not the flip itself.
+// SECURE (review of PR #308, S2-pre, and review of PR #309, S1-1), live:
+// lemforeign joins this user's SO_REUSEPORT dual-stack [::]:P with its own
+// [::]:P and loops bind() on it (bindLoop), so that its row reads as
+// v6-only (0x2, out of a 127.0.0.1 dial's first reading) or as a tcp
+// 0.0.0.0 (0x1, out of a ::1 dial's). In mode "poisoned" its socket is
+// S1-1's (poisonedListener): IPV6_V6ONLY set, vflag 0x3 at rest, read as
+// 0x2 under the loop. Every captured table must leave the dial refused,
+// every guarded dial must be refused, and neither listener may see a
+// connection. The test proves itself in the same run: the flip must be
+// seen, and the single reading (singleReading, the rule before S2-pre's
+// fix) must allow the dial on at least one captured table; in mode
+// "poisoned" the trust of IPV6_V6ONLY (v6OnlyTrusted, PR #309's first
+// rule) must too.
 func TestSECUREDarwinForeignVflagFlip(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
-		requireLive(t, "LEM_TEST_FOREIGN_USER is not set")
+		requireLive(t, "LEM_TEST_FOREIGN_USER is not set: no second user, so nothing to prove")
+	}
+	if err := exec.Command("sudo", "-n", "-u", user, "/usr/bin/true").Run(); err != nil {
+		requireLive(t, "sudo -n -u %s: %v: cannot run the second user's socket, so nothing to prove", user, err)
 	}
 	uid := lookupUID(t, user)
+	if uid == me {
+		t.Fatalf("LEM_TEST_FOREIGN_USER %s is this test's own uid %d", user, me)
+	}
 	bin := helperBinary(t)
-	for _, x := range []struct{ mode, dial string }{{"v6", "127.0.0.1"}, {"v4", "::1"}} {
+	t.Logf("kernel: %s", kernelVersion())
+	for _, x := range []struct{ mode, dial string }{{"v6", "127.0.0.1"}, {"v4", "::1"}, {"poisoned", "127.0.0.1"}} {
 		// A subtest each, so that its helper (two threads in a bind loop)
 		// is stopped before the next starts.
 		t.Run(x.mode, func(t *testing.T) { flipOnce(t, bin, user, uid, x.mode, x.dial) })
@@ -538,9 +798,11 @@ func TestSECUREDarwinForeignVflagFlip(t *testing.T) {
 }
 
 // flipOnce is one shape of TestSECUREDarwinForeignVflagFlip: mode is
-// the helper's bind loop, addr the address dialled.
+// the helper's ("v6", "v4" or "poisoned", which loops as "v6"), addr the
+// address dialled.
 func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
-	const reads, dials = 2000, 200
+	const reads, dials, plain = 2000, 200, 20
+	poisoned := mode == "poisoned"
 	own, err := listenShape("::", "0", true)
 	if err != nil {
 		t.Fatalf("own SO_REUSEPORT listener on [::]: %v", err)
@@ -556,15 +818,22 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 			_ = c.Close()
 		}
 	}()
+	defer func() { _ = own.Close() }()
 	port := uint16(own.Addr().(*net.TCPAddr).Port)
-	f, bindErr := startForeign(t, bin, user, "::", port, true, "LEM_HELPER_BINDLOOP="+mode)
+	env := []string{"LEM_HELPER_BINDLOOP=" + mode}
+	if poisoned {
+		env = []string{"LEM_HELPER_BINDLOOP=v6", "LEM_HELPER_POISON=1"}
+	}
+	f, status := startForeign(t, bin, user, "::", port, true, env...)
 	if f == nil {
-		_ = own.Close()
-		if strings.Contains(bindErr, "address already in use") {
-			t.Logf("SECURE: the kernel refused uid %d joining uid %d's SO_REUSEPORT [::]:%d: %s", uid, me, port, bindErr)
-			return
+		if poisoned && strings.HasPrefix(status, "nopoison ") {
+			t.Skipf("NOT PROVEN LIVE: review of PR #309 S1-1's poisoned socket was not built on this Mac (%s): %s. The planted tables of TestSECUREPcblistForeignVflagFlip stand alone for it.",
+				kernelVersion(), strings.TrimPrefix(status, "nopoison "))
 		}
-		t.Fatalf("foreign SO_REUSEPORT join of [::]:%d: %s", port, bindErr)
+		t.Fatalf("uid %d joining uid %d's SO_REUSEPORT [::]:%d with a bind loop: %s (ADR-0008 N2: XNU allows the join, so the harness is broken)", uid, me, port, status)
+	}
+	for _, line := range f.info {
+		t.Logf("helper (uid %d): %s", uid, line)
 	}
 	// XNU copies the newest PCBs first: listeners opened now put the
 	// foreign item later in each read, after its bind has blocked.
@@ -572,50 +841,92 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 		listen(t, "tcp4", "127.0.0.1:0")
 	}
 	ap := netip.AddrPortFrom(netip.MustParseAddr(addr), port)
-	flipped, allowed := 0, 0
-	var allowedAs Listener
+	g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
+	allows := func(l Listener) bool { return g.checkListener(l, ap.String()) == nil }
+	var flipped, atRest, v6onlyBit, ruleAllowed, oldAllowed, trustAllowed int
 	for range reads {
-		tb, err := ReadTables("/proc")
+		b, err := readPcblist(0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range tb.TCP6 {
-			if s.Port == port && s.UID == uid && s.State == stListen && s.V6Only {
+		tb, err := ParsePcblist(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rawItems(b) {
+			if r.dead || r.port != port || r.uid != uid || !r.listen {
+				continue
+			}
+			switch {
+			case mode == "v4" && r.vflag == vflagIPv4, mode != "v4" && r.vflag == vflagIPv6:
 				flipped++
+			case r.vflag == vflagIPv4|vflagIPv6:
+				atRest++
+			}
+			if r.inpFlags&in6pV6Only != 0 {
+				v6onlyBit++
 			}
 		}
-		for _, s := range tb.TCP {
-			if s.Port == port && s.UID == uid && s.State == stListen {
-				flipped++
-			}
+		if allows(FindListener(tb, ap)) {
+			ruleAllowed++
 		}
-		if l := FindListener(tb, ap); !l.Found || !l.Ambiguous {
-			allowed++
-			allowedAs = l
+		if allows(singleReading(tb, ap)) {
+			oldAllowed++
+		}
+		if allows(v6OnlyTrusted(b, tb, ap)) {
+			trustAllowed++
 		}
 	}
-	g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
 	refused := 0
 	for range dials {
 		if reason(dial(g, ap.String())) == ReasonForeign {
 			refused++
 		}
 	}
-	foreignAccepts := 0
-drain:
-	for {
-		select {
-		case <-f.accepts:
-			foreignAccepts++
-		case <-time.After(200 * time.Millisecond):
-			break drain
+	drain := func() int {
+		n := 0
+		for {
+			select {
+			case <-f.accepts:
+				n++
+			case <-time.After(300 * time.Millisecond):
+				return n
+			}
 		}
 	}
-	_ = own.Close()
-	t.Logf("SECURE: uid %d's [::]:%d joined by uid %d's, bind loop %q: %d of %d reads caught its row flipped; %d reads left %v unambiguous (last %+v); %d of %d guarded dials refused %s; accepts: own %d, foreign %d",
-		me, port, uid, mode, flipped, reads, allowed, ap, allowedAs, refused, dials, ReasonForeign, ownAccepts.Load(), foreignAccepts)
-	if allowed != 0 || refused != dials || foreignAccepts != 0 || ownAccepts.Load() != 0 {
-		t.Fatalf("SECURE: a flipped foreign row let a dial to %v through: %d reads unambiguous, %d of %d dials refused, foreign accepts %d, own accepts %d",
-			ap, allowed, refused, dials, foreignAccepts, ownAccepts.Load())
+	foreignAccepts := drain()
+	ownGuarded := ownAccepts.Load()
+	// With the own listener closed, plain (unguarded) IPv4 connects show
+	// whether the kernel hands IPv4 to the foreign socket at all: for the
+	// poisoned socket, which has IPV6_V6ONLY, that is S1-1's premise.
+	plainReached := -1
+	if poisoned {
+		_ = own.Close()
+		for range plain {
+			if c, err := net.DialTimeout("tcp4", ap.String(), time.Second); err == nil {
+				_ = c.Close()
+			}
+		}
+		plainReached = drain()
+	}
+	t.Logf("SECURE: uid %d's [::]:%d joined by uid %d's, mode %q, %s: of %d table reads, %d caught the foreign row flipped, %d at rest (0x3), %d showed IPV6_V6ONLY on it; dial to %v allowed by the rule on %d reads, by the single reading on %d, by the trust of IPV6_V6ONLY on %d; %d of %d guarded dials refused %s; accepts: own %d, foreign %d; plain IPv4 connects reaching the foreign socket after the own listener closed: %d of %d (-1: not tried)",
+		me, port, uid, mode, kernelVersion(), reads, flipped, atRest, v6onlyBit, ap, ruleAllowed, oldAllowed, trustAllowed, refused, dials, ReasonForeign, ownGuarded, foreignAccepts, plainReached, plain)
+	if ruleAllowed != 0 || refused != dials || foreignAccepts != 0 || ownGuarded != 0 {
+		t.Fatalf("SECURE: a flipped foreign row let a dial to %v through: %d reads allowed, %d of %d dials refused, foreign accepts %d, own accepts %d",
+			ap, ruleAllowed, refused, dials, foreignAccepts, ownGuarded)
+	}
+	if flipped == 0 {
+		t.Fatalf("the flip was never seen in %d reads: the test proved nothing", reads)
+	}
+	if oldAllowed == 0 {
+		t.Fatalf("the single reading refused all %d captured tables too: no evidence that the rule is what refuses", reads)
+	}
+	if poisoned {
+		if v6onlyBit == 0 {
+			t.Fatalf("the poisoned socket's row never showed IPV6_V6ONLY in %d reads", reads)
+		}
+		if trustAllowed == 0 {
+			t.Fatalf("the trust of IPV6_V6ONLY refused all %d captured tables too: no evidence of S1-1", reads)
+		}
 	}
 }

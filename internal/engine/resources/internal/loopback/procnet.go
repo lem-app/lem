@@ -35,15 +35,15 @@ type Socket struct {
 	Port  uint16
 	State uint8
 	UID   uint32
-	// V6Only marks a tcp6 row that cannot serve IPv4. Only darwin's table
-	// says so (inp_vflag 0x2 without 0x1); /proc/net/tcp6 does not show
-	// IPV6_V6ONLY, so a Linux row is always false.
+	// V6Only marks a tcp6 row read as v6-only. Only darwin's table says so
+	// (inp_vflag 0x2 without 0x1), and only FindListener's first reading
+	// believes it; /proc/net/tcp6 does not show IPV6_V6ONLY, so a Linux row
+	// is always false.
 	V6Only bool
-	// VflagFixed (darwin only) marks a row whose family reading, the table
-	// it is in and V6Only, cannot change while the table is read: an
-	// AF_INET socket, or an AF_INET6 socket with IPV6_V6ONLY (ParsePcblist).
-	// Any other darwin row, a test's included, is read in both families by
-	// FindListener. Linux rows do not use it.
+	// VflagFixed (darwin only) marks a tcp row whose family reading cannot
+	// be wrong: an AF_INET socket read as 0x1 (ParsePcblist). Every other
+	// darwin row, every tcp6 row included whatever this field says, is
+	// read in both families by FindListener. Linux rows do not use it.
 	VflagFixed bool
 	// Inode is the socket's inode, /proc/net/tcp*'s tenth field (0 when the
 	// row has none): app.discover matches it in /proc/<pid>/fd for a
@@ -196,7 +196,7 @@ var (
 // dualStack matches the tcp6 rows that can serve an IPv4 dial: a
 // dual-stack [::], or an AF_INET6 socket bound to ::ffff:127.0.0.1 or
 // ::ffff:0.0.0.0 (Linux lists both in tcp6; it delivers IPv4 to both), but
-// never a row known to be v6-only (darwin's inp_vflag 0x2).
+// not a row read as v6-only (darwin's inp_vflag 0x2).
 func dualStack(s Socket) bool {
 	return !s.V6Only && (s.Addr == any6 || s.Addr == mapped127 || s.Addr == mapped0)
 }
@@ -220,56 +220,75 @@ func dualStack(s Socket) bool {
 // another UID, whichever level won. XNU's order among wildcard sockets is
 // not the table's (an AF_INET6 socket on ::ffff:0.0.0.0 is a tcp row at
 // level 2 but competes with [::]), and another user may join a wildcard
-// port with SO_REUSEPORT (review macos-runtime-1 N1). A v6-only [::] is
-// ignored there: it never gets an IPv4 connection, and anyone may bind
-// one beside an IPv4 listener (review V1). On Linux the same check would
-// be only that lever: /proc/net/tcp6 cannot tell a v6-only [::] apart.
+// port with SO_REUSEPORT (review macos-runtime-1 N1). The first reading
+// ignores a [::] read as v6-only there (review V1); the second counts it,
+// because no darwin row shows that a socket truly is v6-only. On Linux
+// the check would be only a lever against the app: XNU's order is not
+// Linux's, and /proc/net/tcp6 cannot tell a v6-only [::] apart.
 //
-// A darwin table is also read a second time, widened (bothFamilies): a
-// row that is not VflagFixed may be another user's socket whose vflag its
-// owner holds flipped for the whole read with a failing bind() (XNU's
-// tcp6_usr_bind writes vflag, then waits for the lock the sysctl holds).
-// The result is the first reading's only when the widened reading finds
-// the same single UID; otherwise it is ambiguous, and a dial is refused.
-// So the second reading can refuse a dial, never allow one.
+// A darwin table is also read a second time, widened (bothFamilies):
+// every row but an AF_INET socket's may be another user's socket whose
+// vflag is not what the kernel delivers by. Its owner can hold it flipped
+// for the whole read with a failing bind() (XNU's tcp6_usr_bind writes
+// vflag, then waits for the lock the sysctl holds), and can leave a
+// socket with IPV6_V6ONLY holding vflag 0x3, which takes IPv4, for good
+// (ADR-0008 §15). The result is the first reading's only when the widened
+// reading finds the same single UID; otherwise it is ambiguous, and a dial
+// is refused. So the second reading can refuse a dial, never allow one.
+// Its cost: another user's AF_INET6 listener on [::]:P, a true v6-only one
+// included, refuses an IPv4 dial to this user's app on P.
 func FindListener(t Tables, a netip.AddrPort) Listener {
 	l, _ := findListener(t, a)
 	return l
 }
 
 // findListener is FindListener, also returning the rows of the winning
-// level (app.discover reads their inode or PID; the guard does not).
+// level (app.discover reads their inode or PID; the guard's program check
+// resolves each). On darwin those are the rows of both readings, so the
+// program check sees every socket either reading says could take the dial.
 func findListener(t Tables, a netip.AddrPort) (Listener, []Socket) {
 	l, rows := findLevels(t, a)
 	if !t.Darwin {
 		return l, rows
 	}
 	w, wrows := findLevels(bothFamilies(t), a)
+	return agree(l, rows, w, wrows)
+}
+
+// agree is the result of two readings of one darwin table, the second a
+// superset of the first: the first reading's when both find one and the
+// same UID, with the rows of both; otherwise ambiguous.
+func agree(l Listener, rows []Socket, w Listener, wrows []Socket) (Listener, []Socket) {
 	switch {
 	case !w.Found: // the widened table holds every row of t
 	case !l.Found:
 		l, rows = Listener{Found: true, UID: w.UID, Ambiguous: true}, wrows
 	case w.UID != l.UID || w.Ambiguous:
 		l.Ambiguous = true
+	default:
+		for _, s := range wrows {
+			if !slices.Contains(rows, s) {
+				rows = append(rows, s)
+			}
+		}
 	}
 	return l, rows
 }
 
-// bothFamilies is a darwin table in which every row that is not
-// VflagFixed is also read in the other family, with V6Only false: a tcp
-// row a.b.c.d also as the tcp6 row ::a.b.c.d (the 16-byte field with the
-// v4 address in its last 4 bytes, the rest zero), a tcp6 row also as the
-// tcp row of its last 4 bytes. A dual-stack [::] read as v6-only (0x2) or
-// as a tcp 0.0.0.0 (0x1) is then also the [::] that serves both.
+// bothFamilies is a darwin table in which every tcp6 row, and every tcp
+// row that is not VflagFixed, is also read in the other family, with
+// V6Only false: a tcp row a.b.c.d also as the tcp6 row ::a.b.c.d (the
+// 16-byte field with the v4 address in its last 4 bytes, the rest zero),
+// a tcp6 row also as the tcp row of its last 4 bytes. A [::] read as
+// v6-only (0x2) or as a tcp 0.0.0.0 (0x1) is then also the [::] that
+// serves both.
 func bothFamilies(t Tables) Tables {
 	w := Tables{TCP: slices.Clone(t.TCP), TCP6: slices.Clone(t.TCP6), Darwin: t.Darwin}
 	for i, s := range t.TCP6 {
-		if !s.VflagFixed {
-			w.TCP6[i].V6Only = false
-			a := s.Addr.As16()
-			s.Addr, s.V6Only = netip.AddrFrom4([4]byte(a[12:])), false
-			w.TCP = append(w.TCP, s)
-		}
+		w.TCP6[i].V6Only = false
+		a := s.Addr.As16()
+		s.Addr, s.V6Only = netip.AddrFrom4([4]byte(a[12:])), false
+		w.TCP = append(w.TCP, s)
 	}
 	for _, s := range t.TCP {
 		if !s.VflagFixed && s.Addr.Is4() {
