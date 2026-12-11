@@ -851,6 +851,21 @@ itself (the focus guard's cover over the pane takes it), but the cover gives tha
 keys, so a press meant only to close a menu hands a hostile frame the keys. `menu-settle` is the
 same for a double click's second press and for a press right after the one that closed the menu.
 
+Verification of #312, follow-up: two dashboard controls that give a frame the keys lay where
+menus open and took a double click's second press: the phone bar's pane chips (`workspace.show`),
+under its menus, and the empty pane's list (it opens the resource), under the empty pane's More.
+Both now take no press while a menu is open, through its settle, or through the layout's settle
+(`chipLive`, `listLive`; `[secure]` cases in `workspace-menus.spec.ts`: the press that closes the
+menu and one right after it show nothing, open nothing and give no frame the keys; runtime
+mutations `menu-chips-settle` and `menu-list-settle`, killed). A header's Split and Zoom ignore a
+press within the menus' settle too (no layout action is bound to a double click), and the portal's
+host is taken once, at the open.
+
+Notes, not changed: a press whose `pointerup` never comes (a right click's native context menu on
+Linux or macOS) holds the menus' settle until the next press ends, as the layout's settle does; it
+fails closed. The full-screen case of the dialog spec accepts no fullscreen element (a lane whose
+browser grants none); the unit test covers the fullscreen host.
+
 Not covered (a note, out of this change's scope): closing a modal dialog, or dismissing a toast,
 that lies over a pane also uncovers a frame, and no settle follows; a second click on a centred
 dialog's Cancel can land in a pane. The settle here is for menus only.

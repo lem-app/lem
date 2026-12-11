@@ -71,7 +71,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { SharedLine } from '@/components/sharing/Presence';
 import { SafariLine } from '@/components/own-tab/OwnTab';
 import { Button } from '@/components/ui/button';
-import { MenuButton, type MenuItem } from '@/components/ui/menu';
+import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
@@ -594,7 +594,16 @@ const NAV: { label: string; path: string; icon: typeof XIcon }[] = [
  * label"), and under them a chip per pane of the current workspace, the one
  * shown marked. One pane shows at a time; nothing here edits the tree.
  */
-export function PhoneBar({ tiles, menus = true }: { tiles: Tiles; menus?: boolean }) {
+export function PhoneBar({
+  tiles,
+  menus = true,
+  settling = false,
+}: {
+  tiles: Tiles;
+  menus?: boolean;
+  /** The layout's settle (§5.2): the chips take no tap. */
+  settling?: boolean;
+}) {
   const lem = useLem();
   const { workspace } = lem;
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
@@ -664,7 +673,15 @@ export function PhoneBar({ tiles, menus = true }: { tiles: Tiles; menus?: boolea
                     ? 'border-brand bg-brand/10 font-medium text-foreground'
                     : 'border-border text-secondary-foreground',
                 )}
-                onClick={() => (t === undefined ? workspace.select('') : workspace.show(t.id))}
+                onClick={() => {
+                  // A tap within a menu's settle or the layout's (§5.2): a
+                  // double tap's second on a menu item over the chips, or a
+                  // chip a change just moved here. It would give a frame the keys.
+                  const chipLive = !settling && menusSettled();
+                  if (!chipLive) return;
+                  if (t === undefined) workspace.select('');
+                  else workspace.show(t.id);
+                }}
                 data-testid="pane-chip"
               >
                 <span className="truncate">{t?.label ?? 'Empty pane'}</span>
