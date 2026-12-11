@@ -216,7 +216,8 @@ test.describe('every menu is seen, on top and inside the window', () => {
       await check(page, more(page, RES.a1), `${style}, narrow rightmost`);
       await check(page, more(page, RES.termA), `${style}, leftmost`);
     }
-    // The empty pane's More.
+    // The empty pane's More. Split takes no press within the menus' settle.
+    await page.waitForTimeout(SETTLE_MS + 100);
     await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
     await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
     await check(page, workspace(page).getByRole('button', { name: 'More: Empty pane' }), 'the empty pane');
@@ -568,3 +569,113 @@ test.describe('menus in a modal dialog and in full screen', () => {
   }
 });
 
+// Dashboard controls that give a frame the keys, where menus open: the
+// phone bar's pane chips (under its menus) and the empty pane's list (under
+// its More). A press while a menu is open only closes it; one within the
+// menu's settle (a double click's second, a press right after) does nothing.
+test.describe('controls under a menu take no press within its settle (§5.2)', () => {
+  const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
+
+  test('[secure] the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
+    await setGlobalHooks(['panes']);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signIn(page, 'u1', '/workspaces');
+    await open(page, RES.termA);
+    await split(page, RES.termA, 'Split right', RES.a1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('phone-bar')).toBeVisible();
+    const chip = page.getByTestId('pane-chip').filter({ hasText: RES.termA.label });
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+    const cb = await boxOf(chip);
+    const tap = { x: cb.x + cb.width / 2, y: cb.y + cb.height / 2 };
+    const menu = page.getByRole('menu');
+    for (const trigger of [page.getByRole('button', { name: /^Workspace: / }), page.getByRole('button', { name: 'Navigation' })]) {
+      await page.waitForTimeout(SETTLE_MS + 100);
+      // While the menu is open, where it does not cover the chip (the
+      // Navigation menu does: its items go to other pages): the tap only
+      // closes it.
+      await trigger.click();
+      await expect(menu).toBeVisible();
+      if (await page.evaluate((p) => document.elementFromPoint(p.x, p.y)?.closest('[role="menu"]') === null, tap)) {
+        await page.mouse.click(tap.x, tap.y);
+        await expect(menu).toHaveCount(0);
+      } else await page.keyboard.press('Escape');
+      await page.waitForTimeout(SETTLE_MS + 100);
+      // Right after it closed (Escape): where a double tap's second lands.
+      await trigger.click();
+      await expect(menu).toBeVisible();
+      await page.keyboard.press('Escape');
+      await page.mouse.click(tap.x, tap.y);
+      await page.waitForTimeout(200);
+      await expect(chip, `${SECURE} a tap on a chip within a menu's settle showed its pane`).toHaveAttribute('aria-pressed', 'false');
+      expect(await keysInFrame(page), `${SECURE} a tap on a chip within a menu's settle gave a frame the keys`).toBe(false);
+    }
+    // After the settle the same tap is the user's: the pane is shown.
+    await page.waitForTimeout(SETTLE_MS + 100);
+    await page.mouse.click(tap.x, tap.y);
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('[secure] the empty pane’s list: a press that closes its More, or right after, opens nothing and gives no frame the keys', async ({ page }) => {
+    await setGlobalHooks(['panes']);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signIn(page, 'u1', '/workspaces');
+    await open(page, RES.termA);
+    await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
+    const empty = workspace(page).getByTestId('empty-pane');
+    await expect(empty).toBeVisible();
+    const entry = empty.locator(`[data-resource="${RES.a1.id}"]`);
+    await expect(entry).toBeVisible();
+    const eb = await boxOf(entry);
+    const at = { x: eb.x + 30, y: eb.y + eb.height / 2 };
+    const trigger = workspace(page).getByRole('button', { name: 'More: Empty pane' });
+    const menu = page.getByRole('menu');
+    await page.waitForTimeout(SETTLE_MS + 100);
+    const nothingOpened = async (what: string) => {
+      await page.waitForTimeout(400);
+      await expect(slot(page, RES.a1), `${SECURE} ${what} opened the resource`).toHaveCount(0);
+      expect(await keysInFrame(page), `${SECURE} ${what} gave a frame the keys`).toBe(false);
+    };
+    // While the menu is open: the press only closes it.
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    await page.mouse.click(at.x, at.y);
+    await expect(menu).toHaveCount(0);
+    await nothingOpened("the press on the empty pane's list that closed its More");
+    await page.waitForTimeout(SETTLE_MS);
+    // Right after it closed (Escape): where a double click's second lands.
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.mouse.click(at.x, at.y);
+    await nothingOpened("a press on the empty pane's list within a menu's settle");
+    await expect(empty).toBeVisible();
+    // After the settle the same press is the user's: a1 opens here.
+    await page.mouse.click(at.x, at.y);
+    await expect(slot(page, RES.a1)).toHaveCount(1);
+  });
+
+  test('a header’s Split and Zoom take no press within a menu’s settle', async ({ page }) => {
+    await setGlobalHooks(['panes']);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signIn(page, 'u1', '/workspaces');
+    await open(page, RES.termA);
+    await split(page, RES.termA, 'Split right', RES.a1);
+    await page.waitForTimeout(SETTLE_MS + 100);
+    const heads = workspace(page).getByTestId('pane-head');
+    for (const name of ['Split down', 'Zoom']) {
+      const b = await boxOf(head(page, RES.termA).getByRole('button', { name }));
+      await more(page, RES.a1).click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await page.waitForTimeout(400);
+      await expect(heads, `${name} within a menu's settle acted`).toHaveCount(2);
+      await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
+    }
+    // After the settle Split acts.
+    await page.waitForTimeout(SETTLE_MS + 100);
+    await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
+    await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  });
+});

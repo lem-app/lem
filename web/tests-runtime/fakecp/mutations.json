@@ -2351,6 +2351,28 @@
       }
     ]
   },
+  "menu-chips-settle": {
+    "control": "ADR-0015 §5.2: the phone bar's pane chips take no tap while a menu is open, through its settle, or through the layout's settle: removed, the tap that closes a menu over the chips, or a double tap's second on one of its items, shows a pane and gives its frame the keys",
+    "spec": "the phone bar’s pane chips",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (!chipLive) return;",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "menu-list-settle": {
+    "control": "ADR-0015 §5.2: the empty pane's list takes no press while a menu is open, through its settle, or through the layout's settle: removed, the press that closes the empty pane's More, or a double click's second on one of its items, opens the resource under it and gives it the keys",
+    "spec": "the empty pane’s list",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (!listLive) return;",
+        "replace": "void 0;"
+      }
+    ]
+  },
   "term-keys-fields": {
     "control": "ADR-0015 §6.6: a frame's keys message is a boolean only (has): removed, a view frame's keys message carries text of the pane's (its title) to the dashboard",
     "spec": "view_size and stream_end carry numbers",
