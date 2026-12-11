@@ -51,9 +51,15 @@ import (
 // (config.Config.AppSharing): the version is what an engine can do, the
 // deployment's gate decides the routes. Only a session at 4 is ever sent
 // an app's share.grant or a guest permit for an app.
+//
+// The ICE restart's version (wire.VersionRestart, ADR-0017) is offered
+// with sharing's too, and only then: versions are cumulative, and
+// offering it without sharing would admit sharing's messages with it
+// (ADR-0017 §8). With sharing off a restart is refused and the dashboard
+// reconnects as before.
 var (
 	SupportedProto = []int{wire.Version}
-	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
+	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
 )
 
 // supportedProto is the versions this hub offers.
@@ -484,15 +490,17 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 }
 
 // ownConn returns the connection cid if it was assigned to a's machine
-// (ADR-0002 §9, N-24); anything else is dropped by the caller.
-func (h *Hub) ownConn(a *engineSession, cid string) *conn {
+// (ADR-0002 §9, N-24), and the socket that holds it, read under the lock
+// a restart re-homes it under (ADR-0017); anything else is dropped by the
+// caller. An orphan's socket is gone: what is sent to it goes nowhere.
+func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
 	if c == nil || c.machineID != a.machineID || c.browser == nil {
-		return nil
+		return nil, nil
 	}
-	return c
+	return c, c.browser
 }
 
 // engineMessage handles one message; false closes the session (4002).
@@ -508,33 +516,38 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	case *wire.OperationResult:
 		h.operationResult(ctx, a, m)
 	case *wire.ConnectionOffer:
-		if c := h.ownConn(a, m.CID); c != nil && h.take(&c.offers, MaxSDPPerCID) {
-			c.browser.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
+		if c, b := h.ownConn(a, m.CID); c != nil && h.take(&c.offers, MaxSDPPerCID) {
+			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
 		}
 	case *wire.ConnectionICE:
-		if c := h.ownConn(a, m.CID); c != nil && h.take(&c.engineICE, MaxICEPerCID) {
-			c.browser.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
+		if c, b := h.ownConn(a, m.CID); c != nil && h.take(&c.engineICE, MaxICEPerCID) {
+			b.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 		}
 	case *wire.EngineConnectionError:
-		if c := h.ownConn(a, m.CID); c != nil {
+		if c, b := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
 			// The reason stays in the audit; the browser gets the uniform code.
 			h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, ActorID: c.userID,
 				SessionSID: c.sid, Reason: m.Reason})
-			c.browser.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected"})
+			b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected"})
 		}
 	case *wire.ConnectionEstablished:
-		if c := h.ownConn(a, m.CID); c != nil {
+		if c, b := h.ownConn(a, m.CID); c != nil {
 			h.mu.Lock()
 			c.established = true
+			// A restart's round trip is done (ADR-0017): replaces no longer
+			// ends it.
+			c.restarting, c.replaceUntil = false, time.Time{}
 			h.mu.Unlock()
-			c.browser.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
+			b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
 		}
 	case *wire.ConnectionClosed:
-		if c := h.ownConn(a, m.CID); c != nil {
+		if c, b := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
-			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason})
+			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason})
 		}
+	case *wire.ConnectionDisconnected:
+		h.disconnected(a, m.CID)
 	default:
 		return false // a CP→engine type, or auth/hello again
 	}

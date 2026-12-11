@@ -790,6 +790,7 @@ type ConnectionLease struct {
 	deadline    time.Duration
 	answered    bool
 	established bool
+	restarting  bool // a restart round awaits its answer (BeginRestart)
 	closed      bool
 	done        chan struct{}
 	stop        func() bool
@@ -890,6 +891,61 @@ func (l *ConnectionLease) CheckPeerCertificate(der []byte) error {
 	}
 	l.established = true
 	l.armLocked()
+	return nil
+}
+
+// BeginRestart starts an ICE restart round (ADR-0017 §4, R6): only a
+// lease that grants now (established, live, not revoked, its epoch and
+// share current) restarts, and it extends nothing. A round already
+// begun and not answered is replaced: the caller bounds how often.
+func (l *ConnectionLease) BeginRestart() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.liveLocked() || !l.established {
+		return reject(ReasonLease, "lease does not grant: no restart")
+	}
+	l.restarting = true
+	return nil
+}
+
+// AcceptRestartAnswer is AcceptAnswer for a restart round (ADR-0017 §4,
+// R3): one answer per round, the lease still live and established, and
+// the answer's fp_B by the strict grammar equal to cnf, the identity the
+// DTLS association was made with. Anything else closes the lease, which
+// ends the connection.
+func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.liveLocked() || !l.established {
+		return reject(ReasonLease, "lease is not live and established")
+	}
+	if !l.restarting {
+		l.closeLocked()
+		return reject(ReasonLease, "no restart awaits an answer")
+	}
+	fp, err := ParseSDPFingerprint(answerSDP)
+	if err != nil || !fp.Equal(l.cnf) {
+		l.closeLocked()
+		return reject(ReasonLease, "restart answer fingerprint is not the permit's cnf")
+	}
+	l.restarting = false
+	return nil
+}
+
+// CheckRestartCertificate is CheckPeerCertificate after a restart (R3):
+// the certificate the peer presents now still hashes to cnf. A restart
+// never renegotiates DTLS, so it is the one checked at establishment; this
+// holds that independently of the DTLS stack. A mismatch closes the lease.
+func (l *ConnectionLease) CheckRestartCertificate(der []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.liveLocked() || !l.established {
+		return reject(ReasonLease, "lease is not live and established")
+	}
+	if !CertificateFingerprint(der).Equal(l.cnf) {
+		l.closeLocked()
+		return reject(ReasonLease, "peer certificate is not the permit's cnf")
+	}
 	return nil
 }
 

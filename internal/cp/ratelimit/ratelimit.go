@@ -137,6 +137,19 @@ func (w *Window) AllowBounded(key string, now time.Time, maxKeys int) (ok, full 
 	return true, false
 }
 
+// Retain drops every key keep refuses, whatever its events: for keys that
+// name something that can end (a connection), so the table does not
+// outlive it.
+func (w *Window) Retain(keep func(key string) bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for k := range w.events {
+		if !keep(k) {
+			delete(w.events, k)
+		}
+	}
+}
+
 // Allow records an event and returns true unless key is at the limit, in
 // which case nothing is recorded.
 func (w *Window) Allow(key string, now time.Time) bool {

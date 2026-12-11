@@ -52,7 +52,10 @@ const (
 // 4 is sharing apps (ADR-0013): app grants, held and repin, presence on
 // apps; on a session below it no guest reaches an app and the snapshot
 // carries neither held nor an app's attached_by entries.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
+// 5 is the ICE restart (ADR-0017): connection.restart and
+// connection.disconnected; on a session below it neither is sent, and a
+// browser whose path dies reconnects as before.
+var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
 
 // healthySession is how long a session must stay up after hello_ack before
 // its end resets the reconnect backoff. Shorter sessions, and sessions
@@ -366,6 +369,8 @@ func (c *ctrl) dispatch(v any) error {
 		a.onAnswer(m)
 	case *wire.ConnectionICE:
 		a.onRemoteICE(m)
+	case *wire.ConnectionRestart:
+		a.onRestart(m)
 	case *wire.OperationRequestMsg:
 		// At most maxOperations run at once (ADR-0004 allows one active
 		// operation per resource; a resource side refuses a second with

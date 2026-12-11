@@ -78,6 +78,9 @@ type Timing struct {
 	// reconciliation, so that the owner's retry (a renewal of the same
 	// grant on the engine) can still activate it; 0 means 2 minutes.
 	ConfirmHold time.Duration
+	// RestartProbe is how long a socket probed by a restart has to answer
+	// (ADR-0017 §2); 0 means RestartProbe.
+	RestartProbe time.Duration
 }
 
 // DefaultTiming is the ADRs' timing.
@@ -101,10 +104,31 @@ var DefaultTiming = Timing{
 // Limits (this implementation's numbers; the ADRs name only the ICE cap
 // and the reconnect cap).
 const (
-	MaxICEPerCID = 100 // ADR-0003 §5, catalogue
+	MaxICEPerCID = 100 // ADR-0003 §5, catalogue; counted again from each restart
 	// MaxSDPPerCID: one offer (the host's) and one answer (the browser's)
-	// per connection; there is no ICE restart in the contract.
+	// per connection, and per ICE restart round (ADR-0017).
 	MaxSDPPerCID = 1
+	// RestartEvery is the least time between two restarts of a connection,
+	// and RestartInFlight how long one counts as in flight without its
+	// connection.established (ADR-0017 §4, R9): no second one meanwhile.
+	RestartEvery    = 5 * time.Second
+	RestartInFlight = 10 * time.Second
+	// RestartsPerConn bounds one connection's restarts per
+	// ReconnectWindow: each mints servers, and a restart passes none of
+	// the limits a new connection does (ADR-0017 §4, R9).
+	RestartsPerConn = 6
+	// RestartProbe is how long a socket that still holds a connection a
+	// restart asks for has to answer a ping (ADR-0017 §2, R4); Timing's
+	// RestartProbe overrides it.
+	RestartProbe = 2 * time.Second
+	// RestartProbeCooldown: a socket that answered a restart's probe is
+	// not probed again for this long; restarts that would probe it are
+	// refused at once (ADR-0017 §2). Repeated probes would keep its
+	// connections' extension suspended, and fish for a late pong.
+	RestartProbeCooldown = 10 * time.Second
+	// DisconnectedEvery: at most one connection.disconnected relayed per
+	// connection in this long (R9).
+	DisconnectedEvery = 5 * time.Second
 	// ConnectsPerResource is the control plane's ceiling on permits per
 	// user and resource per ReconnectWindow. The reconnect cap of N-30 (3
 	// automatic reconnects per resource per 5 min) is the dashboard's, which
@@ -180,6 +204,7 @@ type Hub struct {
 	connectsUser     *ratelimit.Window
 	connectsMachine  *ratelimit.Window
 	connectsResource *ratelimit.Window
+	restartsConn     *ratelimit.Window // per cid (ADR-0017 R9)
 	opsUser          *ratelimit.Window
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
@@ -252,8 +277,11 @@ type Hub struct {
 	// leaseChecked, if set (tests), runs in extendLeases between a
 	// connection's lease check and its extension's send.
 	leaseChecked atomic.Pointer[func()]
-	frameQueried atomic.Pointer[func()]
-	serving      sync.WaitGroup // the handlers of live, and what they started
+	// restartProbed, if set (tests), runs in restart after a probe of a
+	// holder was decided, with whether this restart ran it.
+	restartProbed atomic.Pointer[func(start bool)]
+	frameQueried  atomic.Pointer[func()]
+	serving       sync.WaitGroup // the handlers of live, and what they started
 	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).
 	tabs   *tabs
@@ -262,8 +290,13 @@ type Hub struct {
 
 // conn is one connection's routing record (ADR-0002 §9). It outlives the
 // engine's control session: the host keeps its connections across control
-// reconnects, so the record stays until the opening socket closes, the
-// connection ends, or its lease lapses (review control-live 1, S1).
+// reconnects, so the record stays until the connection ends or its lease
+// lapses (review control-live 1, S1). An established one also outlives its
+// socket, as an orphan, which a restart may take back (ADR-0017); one in
+// its handshake goes with its socket.
+//
+// browser, orphan, ice, the counts and the restart's fields change under
+// h.mu (a restart re-homes the record), so they are read under it too.
 type conn struct {
 	cid, jti, machineID, userID, sid string
 	permit                           string
@@ -289,6 +322,20 @@ type conn struct {
 	established           bool
 	engineICE, browserICE int
 	offers, answers       int
+	// orphan: its socket closed (browserGone). It is not extended and
+	// nothing is relayed to it; every revocation still finds it, and a
+	// restart may take it back (ADR-0017 §2, R10).
+	orphan bool
+	// restarting: a restart was accepted at restartAt and its
+	// connection.established has not come yet (R9). restartAt stays: it
+	// spaces restarts. replaceUntil is the end of the window in which
+	// replaces may end it although it is established (api.go, replace):
+	// opened by an accepted restart, closed when the restart completes or
+	// is refused, and never longer than RestartInFlight + RestartEvery.
+	restarting   bool
+	restartAt    time.Time
+	replaceUntil time.Time
+	disconnected time.Time // the last connection.disconnected relayed
 }
 
 // revoked is a permit ID the machine's engine must still be told about.
@@ -347,6 +394,7 @@ func New(o Options) *Hub {
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),
 		connectsMachine:  ratelimit.New(connectsPerMachine, time.Minute),
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
+		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
@@ -505,7 +553,9 @@ func (h *Hub) sweep() {
 			delete(h.conns, cid)
 		case c.browser != nil && now.Sub(c.extended) > h.t.Lease:
 			delete(h.conns, cid)
-			lapsed = append(lapsed, c)
+			if !c.orphan { // an orphan's socket is gone: nobody to tell
+				lapsed = append(lapsed, c)
+			}
 		}
 	}
 	for m, rs := range h.pending {
@@ -521,6 +571,8 @@ func (h *Hub) sweep() {
 			h.pending[m] = kept
 		}
 	}
+	// A restart budget outlives no connection (ADR-0017 R9).
+	h.restartsConn.Retain(func(cid string) bool { return h.conns[cid] != nil })
 	h.mu.Unlock()
 	h.tabs.prune(h.now())
 	for _, c := range lapsed {
@@ -539,27 +591,37 @@ func (h *Hub) sweep() {
 // without a routable session gets nothing now; its connections are
 // extended as soon as it has one again (attach).
 func (h *Hub) extendLeases(ctx context.Context, machineID string) {
+	type held struct {
+		c    *conn
+		gone bool // its socket closed or under a restart's probe: an orphan, or perhaps about to be one
+	}
 	h.mu.Lock()
-	var live []*conn
+	var live []held
 	for _, c := range h.conns {
 		if c.browser != nil && (machineID == "" || c.machineID == machineID) {
-			live = append(live, c)
+			live = append(live, held{c, c.orphan || c.browser.p.closed() || c.browser.probe != nil})
 		}
 	}
 	h.mu.Unlock()
-	for _, c := range live {
-		if c.browser.p.closed() {
-			// The opening socket is gone: no extension, so the host ends
-			// the connection at its lease end (N-28). Forget it.
-			h.forget(c.cid)
-			continue
-		}
+	for _, x := range live {
+		c := x.c
 		// One engine session, looked up once: the lease condition is checked
 		// against it and the extension is sent to it, so that a session
 		// that attaches meanwhile (one at a version the check would refuse)
 		// is never sent an extension it was not checked for. No session, no
 		// extension.
 		a := h.engine(c.machineID)
+		if x.gone {
+			// The socket that held it is gone: no extension, so the host
+			// ends the connection at its lease end (N-28) unless a restart
+			// takes it back first (ADR-0017), which checks it again. It is
+			// still checked here, and revoked as soon as it may no longer
+			// run, as every revocation finds it (R10).
+			if !h.stillAllowed(ctx, c, a) {
+				h.revokeConns(ctx, []*conn{c}, "revoked")
+			}
+			continue
+		}
 		if !h.stillAllowed(ctx, c, a) {
 			h.revokeConns(ctx, []*conn{c}, "revoked")
 			continue

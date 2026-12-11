@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -39,6 +40,16 @@ type browserSession struct {
 	// tab is a tab's socket's tab session and key (ADR-0014 §5.2); nil on
 	// the dashboard's.
 	tab *tabSocket
+	// probe is the restart's probe of this socket under way (restart.go,
+	// ADR-0017 §2), nil when none; under the hub's lock.
+	probe *holderProbe
+	// answered is when this socket last answered a restart's probe: it is
+	// not probed again for RestartProbeCooldown (under the hub's lock).
+	answered time.Time
+	// restarts feeds the socket's restart worker (queueRestart), started
+	// once.
+	restartOnce sync.Once
+	restarts    chan string
 }
 
 // tabOf is the tab session and key a socket belongs to, "" for the
@@ -158,6 +169,8 @@ func (h *Hub) dropBrowser(b *browserSession) {
 
 // browserGone forgets a closed socket. Its connections are not extended
 // again, so their hosts end them within the lease (ADR-0002 §10, N-28).
+// Those in their handshake are forgotten; established ones are kept as
+// orphans, which only a restart takes back (ADR-0017 §2, R10).
 func (h *Hub) browserGone(b *browserSession) {
 	b.p.close(wire.SignalingReconnect, "signaling closed")
 	b.p.drain()
@@ -165,13 +178,18 @@ func (h *Hub) browserGone(b *browserSession) {
 	delete(h.browsers, b)
 	for cid, c := range h.conns {
 		if c.browser == b {
-			delete(h.conns, cid)
+			if c.established {
+				c.orphan = true
+			} else {
+				delete(h.conns, cid)
+			}
 		}
 	}
 	h.mu.Unlock()
 }
 
-// mine returns the connection cid if this socket opened it.
+// mine returns the connection cid if this socket holds it: it opened it,
+// or a restart took it back on it.
 func (h *Hub) mine(b *browserSession, cid string) *conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -205,6 +223,8 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 			h.audit(ctx, audit.Event{Type: audit.ConnectionClientErr, MachineID: c.machineID, ActorID: c.userID,
 				SessionSID: c.sid, Reason: m.Code})
 		}
+	case *wire.BrowserConnectionRestart:
+		h.queueRestart(ctx, b, m.CID)
 	default:
 		return false
 	}

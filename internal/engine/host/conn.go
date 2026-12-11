@@ -95,6 +95,15 @@ type hostConn struct {
 	closed      bool
 	early       bool // the peer sent before session.hello: closing
 
+	// An ICE restart (ADR-0017; restart.go): restarting from restartAt
+	// until its round trip; pingN, once the restart's answer was taken,
+	// is the session.ping its session.pong must echo. disconnectedAt is
+	// when connection.disconnected was last sent.
+	restarting     bool
+	restartAt      time.Time
+	pingN          string
+	disconnectedAt time.Time
+
 	// What a connection that never established logs (logUnestablished):
 	// the ICE servers it was given, and the candidates of each type it
 	// gathered and was sent, and whether each side ended its candidates.
@@ -233,8 +242,24 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 			go hc.checkCertificate()
 		}
 	})
+	pc.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
+		if s == webrtc.ICEConnectionStateDisconnected {
+			go hc.onDisconnected()
+		}
+	})
+	return hc.offer(pc, fp, false)
+}
 
-	offer, err := pc.CreateOffer(nil)
+// offer creates the offer (an ICE restart's when restart), checks that it
+// carries fp, the certificate HP signs, sets it and sends it with HP, then
+// the candidates gathered meanwhile.
+func (hc *hostConn) offer(pc *webrtc.PeerConnection, fp protocol.Fingerprint, restart bool) error {
+	a := hc.a
+	var opts *webrtc.OfferOptions
+	if restart {
+		opts = &webrtc.OfferOptions{ICERestart: true}
+	}
+	offer, err := pc.CreateOffer(opts)
 	if err != nil {
 		return fmt.Errorf("offer: %w", err)
 	}
@@ -296,14 +321,19 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		a.logf("connection.answer for %s: no pending connection", m.CID)
 		return
 	}
-	if err := hc.lease.AcceptAnswer(m.SDP); err != nil {
+	hc.mu.Lock()
+	pc, restart := hc.pc, hc.restarting
+	hc.mu.Unlock()
+	accept := hc.lease.AcceptAnswer
+	if restart {
+		// The restart's answer (ADR-0017 R3): fp_B is still cnf.
+		accept = hc.lease.AcceptRestartAnswer
+	}
+	if err := accept(m.SDP); err != nil {
 		a.logf("connection %s: answer refused: %v", m.CID, err)
 		hc.close(closeLease)
 		return
 	}
-	hc.mu.Lock()
-	pc := hc.pc
-	hc.mu.Unlock()
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}); err != nil {
 		a.logf("connection %s: remote description: %v", m.CID, err)
 		hc.close(closeFailed)
@@ -319,6 +349,9 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 	hc.mu.Unlock()
 	for _, c := range queued {
 		hc.addRemote(c)
+	}
+	if restart {
+		hc.ping()
 	}
 }
 
@@ -516,6 +549,10 @@ func (hc *hostConn) onDCMessage(data []byte) {
 	}
 	hc.mu.Unlock()
 	if s != nil {
+		if n, ok := pongOf(data); ok {
+			hc.onPong(n) // the host's own, never the session's (ADR-0017)
+			return
+		}
 		s.HandleMessage(data)
 		return
 	}

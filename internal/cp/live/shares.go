@@ -775,12 +775,13 @@ func (h *Hub) heldLock(id string) *sync.Mutex {
 // cannot fill the terminal's limit with connections that do nothing; open
 // checks both limits again among the opened ones (guestOpenRefused), so
 // that connections created after the grace cannot all be opened past
-// them.
+// them. An orphan (its socket gone, ADR-0017) holds no place, as before
+// orphans were kept: its page reconnects in its stead, or takes it back.
 func (h *Hub) guestConnections(machineID, resource, user string, wall time.Time) (all, own int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, c := range h.conns {
-		if c.shareID != "" && c.machineID == machineID && c.resource == resource &&
+		if c.shareID != "" && c.machineID == machineID && c.resource == resource && !c.orphan &&
 			(c.browser != nil || wall.Sub(c.created) < h.t.GuestOpenGrace) {
 			all++
 			if c.userID == user {
@@ -800,7 +801,7 @@ func (h *Hub) guestOpenRefused(c *conn) bool {
 	}
 	var n, own int64
 	for _, o := range h.conns {
-		if o != c && o.shareID != "" && o.browser != nil && o.machineID == c.machineID && o.resource == c.resource {
+		if o != c && o.shareID != "" && o.browser != nil && !o.orphan && o.machineID == c.machineID && o.resource == c.resource {
 			n++
 			if o.userID == c.userID {
 				own++

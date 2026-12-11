@@ -1105,6 +1105,10 @@ func examples() map[string][]example {
 		"control/connection.established": {ex("ok", wire.ConnectionEstablished{Envelope: env(), CID: cid})},
 		"control/connection.closed":      {ex("ok", wire.ConnectionClosed{Envelope: env(), CID: cid, Reason: "lease"})},
 		"control/disconnect":             {ex("ok", wire.Disconnect{Envelope: env(), Code: 4009, Reason: "superseded"})},
+		"control/connection.restart": {exV(wire.VersionRestart, "ok", wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: ice}),
+			{id: "stun-only", version: wire.VersionRestart, note: "an auto connection's host gets the STUN entries alone, as on connection.request",
+				v: wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: ice[:1]}}},
+		"control/connection.disconnected": {exV(wire.VersionRestart, "ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
 
 		// signaling
 		"signaling/connection.open":         {ex("ok", wire.ConnectionOpen{Envelope: env(), CID: cid})},
@@ -1115,6 +1119,10 @@ func examples() map[string][]example {
 		"signaling/connection.established":  {ex("ok", wire.ConnectionEstablished{Envelope: env(), CID: cid})},
 		"signaling/connection.closed":       {ex("ok", wire.ConnectionClosed{Envelope: env(), CID: cid, Reason: "revoked"})},
 		"signaling/connection.client_error": {ex("ok", wire.ConnectionClientError{Envelope: env(), CID: cid, Code: "host_identity_check_failed"})},
+		"signaling/connection.restart":      {ex("ok", wire.BrowserConnectionRestart{Envelope: env(), CID: cid})},
+		"signaling/connection.restarting": {ex("ok", wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice}),
+			ex("stun-only", wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice[:1]})},
+		"signaling/connection.disconnected": {ex("ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
 		"signaling/operation.result": {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", OpID: opID, State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
 			{id: "sealed", note: "app.discover's answer, relayed as the engine sealed it (no op_id: nothing is recorded)",
 				v: wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
@@ -1476,11 +1484,15 @@ func handRejects(channel string) []Case {
 			rj("label-bom", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"\ufeffb","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "byte-order mark"),
 			rj("label-tag-char", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\udb40\udc41","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "tag character U+E0041"),
 			rj("notice-unknown-code", "engine.notice", `{"type":"engine.notice",`+e+`,"code":"other","value":1}`, ""),
+			rj("restart-at-v4", "connection.restart", `{"type":"connection.restart","v":4,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[]}`, "connection.restart is version 5 (ADR-0017)"),
+			rj("disconnected-at-v4", "connection.disconnected", `{"type":"connection.disconnected","v":4,"id":"`+msgID+`","cid":"`+cid+`"}`, "connection.disconnected is version 5 (ADR-0017)"),
+			rj("restart-nine-servers", "connection.restart", `{"type":"connection.restart","v":5,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:turn.lem.example:3478"]},`, 9), ",")+`]}`, "at most 8 ICE servers"),
 		}
 	case wire.ChanSignaling:
 		return []Case{
 			rj("unknown-type", "", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[]}`, "a control-channel message on the browser channel"),
 			rj("error-with-reason", "connection.error", `{"type":"connection.error",`+e+`,"cid":"`+cid+`","code":"rejected","reason":"signature"}`, "the browser never sees the audit reason"),
+			rj("restart-with-servers", "connection.restart", `{"type":"connection.restart",`+e+`,"cid":"`+cid+`","ice_servers":[]}`, "the browser names no servers: the CP mints them"),
 			rj("deep", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"x":{"a":{"b":{"c":{}}}}}`, "deeper than four levels"),
 			rj("result-with-reason", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"failed","reason":"signature"}`, "the audit reason is never relayed"),
 			rj("result-with-request-id", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"failed","request_id":"`+reqID+`"}`, "the browser correlates by key"),

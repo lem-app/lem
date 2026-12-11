@@ -453,6 +453,171 @@
       "note": "one version per channel"
     },
     {
+      "id": "connection.restart-ok",
+      "name": "connection.restart",
+      "json": "{\"v\":1,\"type\":\"connection.restart\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": true
+    },
+    {
+      "id": "connection.restart-unknown-member",
+      "name": "connection.restart",
+      "json": "{\"v\":1,\"type\":\"connection.restart\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "connection.restart-missing-v",
+      "name": "connection.restart",
+      "json": "{\"type\":\"connection.restart\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.restart-missing-type",
+      "name": "connection.restart",
+      "json": "{\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.restart-missing-id",
+      "name": "connection.restart",
+      "json": "{\"v\":1,\"type\":\"connection.restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.restart-missing-cid",
+      "name": "connection.restart",
+      "json": "{\"v\":1,\"type\":\"connection.restart\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.restart-case-folded-duplicate",
+      "name": "connection.restart",
+      "json": "{\"v\":1,\"type\":\"connection.restart\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"Cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "connection.restart-other-version",
+      "name": "connection.restart",
+      "json": "{\"v\":2,\"type\":\"connection.restart\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "connection.restarting-ok",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": true
+    },
+    {
+      "id": "connection.restarting-unknown-member",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}],\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "connection.restarting-missing-v",
+      "name": "connection.restarting",
+      "json": "{\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "connection.restarting-missing-type",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "connection.restarting-missing-id",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"type\":\"connection.restarting\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "connection.restarting-missing-cid",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "connection.restarting-missing-ice_servers",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.restarting-case-folded-duplicate",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}],\"Ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "connection.restarting-other-version",
+      "name": "connection.restarting",
+      "json": "{\"v\":2,\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "connection.restarting-stun-only",
+      "name": "connection.restarting",
+      "json": "{\"v\":1,\"type\":\"connection.restarting\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]}]}",
+      "ok": true
+    },
+    {
+      "id": "connection.disconnected-ok",
+      "name": "connection.disconnected",
+      "json": "{\"v\":1,\"type\":\"connection.disconnected\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": true
+    },
+    {
+      "id": "connection.disconnected-unknown-member",
+      "name": "connection.disconnected",
+      "json": "{\"v\":1,\"type\":\"connection.disconnected\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "connection.disconnected-missing-v",
+      "name": "connection.disconnected",
+      "json": "{\"type\":\"connection.disconnected\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.disconnected-missing-type",
+      "name": "connection.disconnected",
+      "json": "{\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.disconnected-missing-id",
+      "name": "connection.disconnected",
+      "json": "{\"v\":1,\"type\":\"connection.disconnected\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.disconnected-missing-cid",
+      "name": "connection.disconnected",
+      "json": "{\"v\":1,\"type\":\"connection.disconnected\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\"}",
+      "ok": false
+    },
+    {
+      "id": "connection.disconnected-case-folded-duplicate",
+      "name": "connection.disconnected",
+      "json": "{\"v\":1,\"type\":\"connection.disconnected\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"Cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "connection.disconnected-other-version",
+      "name": "connection.disconnected",
+      "json": "{\"v\":2,\"type\":\"connection.disconnected\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "operation.result-ok",
       "name": "operation.result",
       "json": "{\"v\":1,\"type\":\"operation.result\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"opkey-1\",\"op_id\":\"op_01JDX5Q0Z8K3M4N5P6R7S8T9QP\",\"state\":\"succeeded\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}}",
@@ -757,6 +922,13 @@
       "json": "{\"type\":\"connection.error\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"code\":\"rejected\",\"reason\":\"signature\"}",
       "ok": false,
       "note": "the browser never sees the audit reason"
+    },
+    {
+      "id": "restart-with-servers",
+      "name": "connection.restart",
+      "json": "{\"type\":\"connection.restart\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[]}",
+      "ok": false,
+      "note": "the browser names no servers: the CP mints them"
     },
     {
       "id": "deep",

@@ -777,6 +777,12 @@ or the contract are silent; **flagged** ones change or add to them.
   kill terminals at once" is the dashboard's half: it keeps the frame while signaling is lost and
   reconnects it, within the cap, once signaling and the machine are back. A connection is never
   re-adopted by a new socket.*
+  *Changed by ADR-0017 (accepted 2026-12-10, built in PR #307): a closed socket's established
+  connections are kept as orphans, still not extended and still ending within 300 s, and found by
+  every revocation. A new socket may take one back by an ICE restart, only for the same user,
+  sign-in session, tab session and tab key, with `stillAllowed` checked again at that moment, and
+  with both ends' certificates unchanged. A holder socket that still looks open is pinged first
+  and must not answer. The rest of this note holds.*
 - **L33. Revocation fan-out** (sign-out, the sweep's expiry and disablement, machine changes) never
   blocks: sends are queued per socket, and a socket whose queue is full is closed with 4000.
 - **L34. Operations.** The document is parsed with the operation schema before the permit is
