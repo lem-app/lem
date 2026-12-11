@@ -74,7 +74,7 @@ import {
 } from '@/runtime/layout/tile';
 import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
 import { FrameSlot, PaneState, type BesideAction } from './Panes';
-import { EmptyPane, PaneHeader, PhoneBar, type PaneActions } from './PaneHeader';
+import { EmptyPane, PaneHeader, PhoneBar, type PaneActions, type PaneTone } from './PaneHeader';
 import {
   DRAG_START,
   capture,
@@ -269,6 +269,10 @@ export function Tiling({
           ? { tiles: [soloTile(tiles.selected, all)], dividers: [] as Divider[] }
           : tile(root, all, gap, hit);
   const shownTiles = visible ? laid.tiles : [];
+  // The pane with the keys is told apart only among others shown; alone (a
+  // phone, one pane) it is drawn as any pane.
+  const marks = shownTiles.length > 1 && shownTiles.some((t) => t.key !== '' && t.key === keys);
+  const toneOf = (key: string): PaneTone => (!marks ? 'plain' : key === keys ? 'active' : 'dim');
   const padding = one || full !== null ? 0 : pad(gap, hit);
   const headOf = (key: string): number => (full !== null ? 0 : (heads.get(key) ?? headDefault));
   const bodyRect = (t: Tile): Rect => bodyOf(t.rect, headOf(t.key));
@@ -625,6 +629,7 @@ export function Tiling({
                 compact={compact}
                 narrow={narrow}
                 keyed={tab !== null && tab.id === keys}
+                tone={toneOf(t.key)}
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
                 width={t.rect.w}
@@ -685,31 +690,35 @@ export function Tiling({
                   paddingRight: b.x + b.w - (f.x + f.w),
                   paddingBottom: b.y + b.h - (f.y + f.h),
                 },
-                edge: compact || full !== null || narrow,
+                // A phone draws the same card as a desktop: its header's
+                // border goes on round the body.
+                edge: compact || full !== null,
                 share: tab.guest !== undefined,
+                active: toneOf(tab.id) === 'active',
                 off: slotsOff,
                 held: h,
               }}
             />
           );
         })}
-        {/* Compact: no borders, so the keys ring and a share's sky border
-            are drawn over the body's edge, taking no pointer. */}
-        {(compact || narrow) &&
+        {/* Compact: no borders, so the active pane's ink line and a share's
+            sky border are drawn over the body's edge, taking no pointer. */}
+        {compact &&
           full === null &&
           shownTiles.map((t) => {
             const tab = view.tabs.find((x) => x.id === t.key);
-            if (tab === undefined || (tab.id !== keys && tab.guest === undefined)) return null;
+            const active = toneOf(t.key) === 'active';
+            if (tab === undefined || (!active && tab.guest === undefined)) return null;
             return (
               <div
                 key={`ring-${t.key}`}
                 aria-hidden="true"
                 className={cn(
-                  'pointer-events-none absolute z-10 ring-2 ring-inset',
-                  tab.id === keys ? 'ring-brand' : 'ring-sky-500',
+                  'pointer-events-none absolute z-10 ring-inset',
+                  active ? 'ring-1 ring-secondary-foreground' : 'ring-2 ring-sky-500',
                 )}
                 style={px({ ...t.rect })}
-                data-testid={tab.id === keys ? 'keys-ring' : 'share-ring'}
+                data-testid={active ? 'keys-ring' : 'share-ring'}
               />
             );
           })}
@@ -720,7 +729,7 @@ export function Tiling({
               <EmptyPane
                 key="empty"
                 style={px(bodyRect(t))}
-                compact={compact || narrow}
+                compact={compact}
                 onDrag={(e, machine, item) => {
                   // A press within a menu's settle or the layout's (§5.2): a
                   // double click's second on a menu item over this list, or

@@ -98,6 +98,9 @@ import { captureMarks, startsGesture } from './tiling/drag';
 import { useViewPrefs } from './tiling/view-prefs';
 import { WorkspaceList, workspaceLabel } from './WorkspaceList';
 
+/** How a pane's header and frame are drawn among the panes shown. */
+export type PaneTone = 'active' | 'dim' | 'plain';
+
 /** What a header does to its pane (Tiling.tsx gives them). */
 export interface PaneActions {
   /** Split is allowed (8 leaves, one empty pane: §4.8). */
@@ -154,11 +157,14 @@ function PaneName({
   tab,
   small,
   compact,
+  dim,
   onEnter,
 }: {
   tab: Tab;
   small: boolean;
   compact: boolean;
+  /** Another pane has the keys: the name in the muted ink. */
+  dim: boolean;
   onEnter: () => void;
 }) {
   const sig = useShownSignals(tab, useConn(tab));
@@ -178,7 +184,7 @@ function PaneName({
       >
         <PaneIcon tab={tab} />
         <span className="truncate">
-          <span className="font-medium">{tab.label}</span>
+          <span className={cn(!dim && 'font-medium')}>{tab.label}</span>
           <span className="text-muted-foreground"> on {tab.machineAlias}</span>
         </span>
       </button>
@@ -317,6 +323,7 @@ export function PaneHeader({
   compact,
   narrow,
   keyed,
+  tone,
   tried,
   shown,
   width,
@@ -333,6 +340,9 @@ export function PaneHeader({
   compact: boolean;
   narrow: boolean;
   keyed: boolean;
+  /** How it is drawn among the panes shown: 'active' the one with the keys,
+   * 'dim' another while one has them, 'plain' alone or none has them. */
+  tone: PaneTone;
   tried: boolean;
   shown: boolean;
   /** The pane's width (px): what the buttons show. */
@@ -377,12 +387,15 @@ export function PaneHeader({
       className={cn(
         'absolute z-10 flex touch-none select-none flex-col overflow-hidden',
         compact ? 'text-[11px]' : 'rounded-t-lg border border-b-0 text-xs',
-        !compact && (keyed ? 'border-brand' : tab?.guest !== undefined ? 'border-sky-500' : 'border-border'),
-        keyed
-          ? 'bg-brand/15 text-foreground'
-          : compact
-            ? 'bg-subtle text-secondary-foreground'
-            : 'bg-surface',
+        !compact &&
+          (tone === 'active'
+            ? 'border-secondary-foreground'
+            : tab?.guest !== undefined
+              ? 'border-sky-500'
+              : 'border-border'),
+        // Among panes, the others' headers sit a tone down; compact's always do.
+        tone === 'dim' || (compact && tone !== 'active') ? 'bg-subtle' : 'bg-surface',
+        tone === 'dim' ? 'text-muted-foreground' : 'text-foreground',
         tried && 'ring-2 ring-amber-500 ring-inset',
         !narrow && 'cursor-grab active:cursor-grabbing',
         inert && 'pointer-events-none',
@@ -399,13 +412,13 @@ export function PaneHeader({
       data-testid="pane-head"
       data-pane={tab?.id ?? ''}
       data-keys={keyed ? 'true' : undefined}
+      data-tone={tone}
       data-tried={tried ? 'true' : undefined}
     >
       <div className={cn('flex min-w-0 items-center gap-1.5', compact ? 'h-6 px-1.5' : 'h-8 px-2')}>
-        {keyed && <span aria-hidden="true" className="h-3 w-0.5 shrink-0 rounded-full bg-brand" />}
         {keyed && <span className="sr-only">Has the keyboard.</span>}
         {tab !== null ? (
-          <PaneName tab={tab} small={small} compact={compact} onEnter={onEnter} />
+          <PaneName tab={tab} small={small} compact={compact} dim={tone === 'dim'} onEnter={onEnter} />
         ) : (
           <button
             type="button"
@@ -419,7 +432,7 @@ export function PaneHeader({
           >
             <PaneIcon tab={null} />
             <span className="truncate">
-              <span className="font-medium">{name}</span>
+              <span className={cn(tone !== 'dim' && 'font-medium')}>{name}</span>
             </span>
           </button>
         )}
@@ -511,7 +524,8 @@ export function EmptyPane({
     <div
       className={cn(
         'absolute flex flex-col items-center overflow-y-auto bg-surface p-4',
-        !compact && 'rounded-b-lg border border-t-0 border-dashed border-input',
+        // One card with its header: the same border, a hairline between.
+        !compact && 'rounded-b-lg border border-border',
       )}
       style={style}
       data-testid="empty-pane"
@@ -737,8 +751,8 @@ export function PhoneBar({
                 className={cn(
                   'flex h-8 max-w-[45%] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs',
                   on
-                    ? 'border-brand bg-brand/10 font-medium text-foreground'
-                    : 'border-border text-secondary-foreground',
+                    ? 'border-secondary-foreground bg-surface font-medium text-foreground'
+                    : 'border-border text-muted-foreground',
                 )}
                 onClick={() => {
                   // A tap within a menu's settle or the layout's (§5.2): a
