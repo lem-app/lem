@@ -135,9 +135,16 @@ export function AccountMenu({
       {!compact && (
         <>
           <span className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="truncate text-sm font-medium">{user.name}</span>
+            {/* One text, "Name (email)", shown on two lines. */}
+            <span className="truncate text-sm font-medium">
+              {user.name}
+              {user.email !== undefined && <span className="sr-only"> (</span>}
+            </span>
             {user.email !== undefined && (
-              <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {user.email}
+                <span className="sr-only">)</span>
+              </span>
             )}
           </span>
           <CaretUpDownIcon aria-hidden="true" className="text-muted-foreground" />
