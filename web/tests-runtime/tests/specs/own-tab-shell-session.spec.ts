@@ -23,7 +23,7 @@
 // an unknown key, own tabs off, and the refusals (another window's message,
 // no Web Locks, another resource's me).
 
-import { expect, test, type Frame, type Page, type Request, type Route } from '@playwright/test';
+import { expect, test, type Frame, type Page, type Request } from '@playwright/test';
 import { D, RES, SECURE, U1, cpState, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
 import { confirm, hostOf, live, shellAt, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
 
@@ -268,27 +268,30 @@ test('TS-17: own tabs switched off and on again: a 404 clears nothing, the tab s
 // between them switches browsing context groups, and WebKit sometimes
 // never commits such a navigation: the server answers, the old page stays
 // (WebKit bug 327297). Each bounce asks again while its page stays
-// (lib/replace.ts). Here the first request of each is never answered,
-// which is how the stall looks to the page that started it.
-test('TS-20: a bounce the browser never finishes is asked for again, to the dashboard and to the land page', async ({ page, context }) => {
-  const held: Route[] = [];
-  const holdFirst = async (pattern: string) => {
-    let first = true;
-    await context.route(pattern, (r) => {
-      if (first && r.request().isNavigationRequest()) {
-        first = false;
-        held.push(r);
-        return;
-      }
-      return r.fallback();
+// (lib/replace.ts). Here the first request of each reaches the fake CP,
+// which answers it, and the page is then given a 204: the old page stays,
+// as in the stall. Asking again must spend nothing: one exchange, no burn.
+test('TS-20: a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing', async ({ page, context }) => {
+  const asked: Record<string, number> = {};
+  const stallFirst = async (name: string, pattern: string) => {
+    asked[name] = 0;
+    await context.route(pattern, async (r) => {
+      if (!r.request().isNavigationRequest()) return r.fallback();
+      asked[name] = (asked[name] ?? 0) + 1;
+      if (asked[name] > 1) return r.fallback();
+      // The CP serves it, as in the stall; the browser does not show it.
+      await r.fetch();
+      return r.fulfill({ status: 204 });
     });
   };
   await signIn(page);
-  await holdFirst(`${D}/tab/**`);
-  await holdFirst('https://t*.u.lem.test/__lem/tab/land');
+  await stallFirst('dashboard', `${D}/tab/**`);
+  await stallFirst('land', 'https://t*.u.lem.test/__lem/tab/land');
   const p = await shellAt(context, RES.a1);
   await live(p);
-  const label = (await hostOf(RES.a1)).split('.')[0];
-  expect(held.map((r) => new URL(r.request().url()).pathname)).toEqual([`/tab/${label}`, '/__lem/tab/land']);
-  for (const r of held) await r.abort().catch(() => {});
+  expect(asked.dashboard, 'the bounce to /tab/<label> was not asked for again').toBeGreaterThanOrEqual(2);
+  expect(asked.land, 'the bounce to the land page was not asked for again').toBeGreaterThanOrEqual(2);
+  const st = await tabState();
+  expect(st.requests.filter((r) => r.route === '/session' && r.method === 'POST'), `${SECURE} asking again made a second exchange`).toHaveLength(1);
+  expect(st.exchanges.map((e) => ({ ok: e.ok, why: e.why })), `${SECURE} asking again burnt or spent the code`).toEqual([{ ok: true, why: '' }]);
 });

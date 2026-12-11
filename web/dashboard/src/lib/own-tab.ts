@@ -421,8 +421,9 @@ export function landUrlOk(
 /** Leaving the dashboard for a tab; tests replace these. */
 export const tabNav = {
   /** The bounce to the shell (no history entry), asked again while this
-   * page stays (lib/replace.ts). */
-  replace: (url: string): void => replaceUntilGone(url),
+   * page stays (lib/replace.ts); stuck, if it never left. */
+  replace: (url: string, stuck?: () => void): void =>
+    replaceUntilGone(url, stuck === undefined ? {} : { gaveUp: stuck }),
   /** A new top-level tab, with no opener and no referrer. */
   open: (url: string): void => {
     window.open(url, '_blank', 'noopener,noreferrer');

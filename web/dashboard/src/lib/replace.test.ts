@@ -15,47 +15,125 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tabNav } from './own-tab';
-import { pageReplace, REPLACE_AGAIN_MS, REPLACE_TRIES, replaceUntilGone } from './replace';
+import {
+  GIVE_UP_MS,
+  pageReplace,
+  REPLACE_AT_MS,
+  replaceUntilGone,
+  stopReplacing,
+  type ReplaceDeps,
+} from './replace';
 
-const URL_ = 'https://tqzk3m7yd2c4v5xn6bwa.u.lem.test/__lem/tab/land#i=I&c=C';
+const LAND = 'https://tqzk3m7yd2c4v5xn6bwa.u.lem.test/__lem/tab/land#i=I&c=C';
+const START = 'https://tqzk3m7yd2c4v5xn6bwa.u.lem.test/__lem/tab/start';
+const HERE = 'https://app.lem.test/tab/tqzk3m7yd2c4v5xn6bwa';
 
 describe('replaceUntilGone', () => {
   beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  const deps = () => {
-    const replace = vi.fn<(url: string) => void>();
-    return { replace, d: { replace, setTimeout: (run: () => void, ms: number) => setTimeout(run, ms) } };
-  };
-
-  it('replaces at once, and again while the document stays: after 4 s, then 8 s more, then 16 s more', () => {
-    const { replace, d } = deps();
-    replaceUntilGone(URL_, d);
-    expect(replace).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(REPLACE_AGAIN_MS - 1);
-    expect(replace).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(1);
-    expect(replace).toHaveBeenCalledTimes(2);
-    vi.advanceTimersByTime(2 * REPLACE_AGAIN_MS);
-    expect(replace).toHaveBeenCalledTimes(3);
-    vi.advanceTimersByTime(4 * REPLACE_AGAIN_MS);
-    expect(replace).toHaveBeenCalledTimes(REPLACE_TRIES);
-    for (const c of replace.mock.calls) expect(c).toEqual([URL_]);
+  afterEach(() => {
+    stopReplacing();
+    vi.useRealTimers();
   });
 
-  it('stops after REPLACE_TRIES', () => {
-    const { replace, d } = deps();
-    replaceUntilGone(URL_, d);
+  const fake = () => {
+    let href = HERE;
+    let hide: (() => void) | null = null;
+    const replace = vi.fn<(url: string) => void>();
+    const d: ReplaceDeps = {
+      replace,
+      href: () => href,
+      setTimeout: (run, ms) => setTimeout(run, ms),
+      clearTimeout: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      onPageHide: (run) => {
+        hide = run;
+        return () => {
+          if (hide === run) hide = null;
+        };
+      },
+    };
+    return {
+      d,
+      replace,
+      moveTo: (u: string) => {
+        href = u;
+      },
+      pagehide: () => hide?.(),
+      listening: () => hide !== null,
+    };
+  };
+
+  it('replaces at once, and again at 6, 18 and 42 s while the page stays where it was', () => {
+    const f = fake();
+    replaceUntilGone(LAND, {}, f.d);
+    expect(f.replace).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(REPLACE_AT_MS[0] - 1);
+    expect(f.replace).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(f.replace).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(REPLACE_AT_MS[1] - REPLACE_AT_MS[0]);
+    expect(f.replace).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(REPLACE_AT_MS[2] - REPLACE_AT_MS[1]);
+    expect(f.replace).toHaveBeenCalledTimes(4);
     vi.advanceTimersByTime(3_600_000);
-    expect(replace).toHaveBeenCalledTimes(REPLACE_TRIES);
+    expect(f.replace).toHaveBeenCalledTimes(4);
+    for (const c of f.replace.mock.calls) expect(c).toEqual([LAND]);
+  });
+
+  it('the last ask is inside the land code’s 60 s', () => {
+    expect(Math.max(...REPLACE_AT_MS)).toBeLessThan(GIVE_UP_MS);
+    expect(GIVE_UP_MS).toBeLessThanOrEqual(60_000);
+  });
+
+  it('gives up at 60 s while the page stays, and says so once', () => {
+    const f = fake();
+    const gaveUp = vi.fn();
+    replaceUntilGone(LAND, { gaveUp }, f.d);
+    vi.advanceTimersByTime(GIVE_UP_MS - 1);
+    expect(gaveUp).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(gaveUp).toHaveBeenCalledTimes(1);
+    expect(f.listening()).toBe(false);
+  });
+
+  it('a move in the same page (a click on the sidebar) stops it: no ask again, no giving up', () => {
+    const f = fake();
+    const gaveUp = vi.fn();
+    replaceUntilGone(LAND, { gaveUp }, f.d);
+    vi.advanceTimersByTime(1000);
+    f.moveTo('https://app.lem.test/workspace');
+    vi.advanceTimersByTime(GIVE_UP_MS);
+    expect(f.replace).toHaveBeenCalledTimes(1);
+    expect(gaveUp).not.toHaveBeenCalled();
+    expect(f.listening()).toBe(false);
+  });
+
+  it('pagehide stops it, so a page the bfcache gives back asks nothing', () => {
+    const f = fake();
+    const gaveUp = vi.fn();
+    replaceUntilGone(LAND, { gaveUp }, f.d);
+    f.pagehide();
+    vi.advanceTimersByTime(GIVE_UP_MS);
+    expect(f.replace).toHaveBeenCalledTimes(1);
+    expect(gaveUp).not.toHaveBeenCalled();
+  });
+
+  it('a second call replaces the first: one chain, never two', () => {
+    const f = fake();
+    const first = vi.fn();
+    replaceUntilGone(LAND, { gaveUp: first }, f.d);
+    vi.advanceTimersByTime(3000);
+    replaceUntilGone(START, {}, f.d);
+    vi.advanceTimersByTime(GIVE_UP_MS);
+    expect(f.replace.mock.calls).toEqual([[LAND], [START], [START], [START], [START]]);
+    expect(first).not.toHaveBeenCalled();
   });
 
   it("is the dashboard's bounce to a tab", () => {
     const replace = vi.spyOn(pageReplace, 'replace').mockImplementation(() => {});
     try {
-      tabNav.replace(URL_);
-      vi.advanceTimersByTime(REPLACE_AGAIN_MS);
-      expect(replace.mock.calls).toEqual([[URL_], [URL_]]);
+      tabNav.replace(LAND);
+      vi.advanceTimersByTime(REPLACE_AT_MS[0]);
+      expect(replace.mock.calls).toEqual([[LAND], [LAND]]);
     } finally {
       replace.mockRestore();
     }

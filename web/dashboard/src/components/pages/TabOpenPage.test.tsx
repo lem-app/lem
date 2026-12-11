@@ -73,7 +73,7 @@ const session = (ownTab = true): MeResponse => ({
   ...(ownTab ? { own_tab: true } : {}),
 });
 
-let replace: MockInstance<(url: string) => void>;
+let replace: MockInstance<(url: string, stuck?: () => void) => void>;
 
 beforeEach(() => {
   localStorage.clear();
@@ -148,7 +148,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     arrive(`#i=${I}&b=${B}&w=${w}`);
     const { createTab, workspace } = page({});
     workspace.copy.set(ALPHA.machine_id, 'allow');
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
     expect(createTab).toHaveBeenCalledTimes(1);
     expect(sent(createTab)).toEqual({
       user_id: 'u_1',
@@ -169,7 +169,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     const w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
     arrive(`#i=${I}&b=${B}&w=${w}`);
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
     expect(localStorage.getItem(`${MOVED_PREFIX}${w}`)).not.toBeNull();
   });
 
@@ -201,7 +201,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     await screen.findByTestId('own-tab-confirm');
     await armed();
     click(openButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
     expect(marks()).toEqual([]);
   });
 
@@ -283,11 +283,27 @@ describe('/tab/<label>: the label', () => {
   });
 });
 
+describe('/tab/<label>: a bounce that never leaves', () => {
+  it('gave up (lib/replace.ts): says it could not open the tab, and Try again is a fresh open from the start page', async () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&w=${w}`);
+    page({});
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    const stuck = replace.mock.calls[0]?.[1];
+    expect(stuck).toBeTypeOf('function');
+    act(() => stuck?.());
+    await screen.findByText('Lem could not open this in its own tab');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(replace).toHaveBeenLastCalledWith(START, expect.any(Function)));
+    expect(screen.getByRole('status').textContent).toBe('Opening in its own tab…');
+  });
+});
+
 describe('/tab/<label>: the fragment', () => {
   it('[secure] none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown, not sent', async () => {
     arrive('');
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(START));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(START, expect.any(Function)));
     cleanup();
     resetTabOpen();
     arrive('');
@@ -332,7 +348,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(card.querySelector('img')).toBeNull();
     await armed();
     click(openButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
     expect(sent(createTab)?.copy).toBe('off');
   });
 

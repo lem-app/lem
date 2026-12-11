@@ -296,6 +296,35 @@ describe("a 404 that is not the token route's unknown_key ends nothing (§8, S2-
     expect(shell.screen.s).toBe('busy');
   });
 
+  it('the bounce to the dashboard goes through bounce, not go; never left, it says so and offers Open again', async () => {
+    const w = await world();
+    const storage = new MemStorage();
+    const go = vi.fn();
+    const bounce = vi.fn<(url: string, stuck: () => void) => void>();
+    const shell = new TabShell({
+      cfg: w.cfg,
+      landing: { kind: 'front' },
+      store: w.store,
+      api: w.cp,
+      locks: w.locks,
+      storage: storage as unknown as Storage,
+      go,
+      bounce,
+      clear: vi.fn(async () => true),
+      frameHost: vi.fn(() => fakeHost()),
+    });
+    await shell.open();
+    expect(go).not.toHaveBeenCalled();
+    expect(bounce).toHaveBeenCalledTimes(1);
+    expect(bounce.mock.calls[0]?.[0]).toMatch(/\/tab\/t[a-z2-7]{20}#i=/);
+    bounce.mock.calls[0]?.[1]();
+    expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.stuck, openAgain: true });
+    // retry() reloads / on this origin: no group switch, plain go.
+    shell.retry();
+    expect(go).toHaveBeenCalledWith('/');
+    expect(bounce).toHaveBeenCalledTimes(1);
+  });
+
   it("[secure] the token route's unknown_key alone ends as unknown, and clears", async () => {
     const w = await world();
     await opened(w);
