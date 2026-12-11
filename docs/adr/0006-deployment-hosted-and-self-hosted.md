@@ -783,7 +783,8 @@ expiring within 14 days (Route 53 does not validate certificates [W16]), a disk 
 an unsynchronised clock (permit times are CP time, ADR-0002 §7.3).
 
 On the CP, a warning makes nginx answer 503 on `/healthz`. On TURN, a warning closes the warning
-listener. **Only the byte stop stops coturn.**
+listener. **Only the byte stop stops coturn** (*amended 2026-12-10:* and the firewall stop, while
+the host firewall's rules for coturn are not loaded, §4.4).
 
 **Cost alarms.** Lightsail `NetworkOut` alarms cover both instances, and AWS Budgets alerts at $30.
 nginx `limit_req` covers the static dashboard and runtime paths. The CP's own egress has no byte
