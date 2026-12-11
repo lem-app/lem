@@ -18,6 +18,7 @@
 import { landing } from './boot';
 import { createRoot } from 'react-dom/client';
 import { IconDefaults } from '@/lib/icons';
+import { replaceUntilGone } from '@/lib/replace';
 import { lockRoot } from '@/lib/root-lock';
 import '@/theme.css';
 import { TabApi } from './api';
@@ -76,7 +77,9 @@ if (cfg === null || !able) {
     api: new TabApi(),
     locks: navigator.locks,
     storage: storage(),
-    go: (url) => location.replace(url),
+    // Asked again while the page stays: the bounce to the dashboard
+    // crosses browsing context groups (lib/replace.ts).
+    go: (url) => replaceUntilGone(url),
   });
   // A page the bfcache gives back asks again before it shows anything (§8).
   watchShown(window, shell);

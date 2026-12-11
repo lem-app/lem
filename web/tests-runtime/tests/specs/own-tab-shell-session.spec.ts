@@ -23,7 +23,7 @@
 // an unknown key, own tabs off, and the refusals (another window's message,
 // no Web Locks, another resource's me).
 
-import { expect, test, type Frame, type Page, type Request } from '@playwright/test';
+import { expect, test, type Frame, type Page, type Request, type Route } from '@playwright/test';
 import { D, RES, SECURE, U1, cpState, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
 import { confirm, hostOf, live, shellAt, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
 
@@ -262,4 +262,33 @@ test('TS-17: own tabs switched off and on again: a 404 clears nothing, the tab s
   await live(p);
   expect(clearsOf(reqs), `${SECURE} a 404 from the tab API cleared the app`).toEqual([]);
   expect(await canaries(await appContent(p, RES.a1)), `${SECURE} switching own tabs off lost the app's data`).toContain('canary-ts17');
+});
+
+// The dashboard and a t host both send COOP same-origin, so each bounce
+// between them switches browsing context groups, and WebKit sometimes
+// never commits such a navigation: the server answers, the old page stays
+// (WebKit bug 327297). Each bounce asks again while its page stays
+// (lib/replace.ts). Here the first request of each is never answered,
+// which is how the stall looks to the page that started it.
+test('TS-20: a bounce the browser never finishes is asked for again, to the dashboard and to the land page', async ({ page, context }) => {
+  const held: Route[] = [];
+  const holdFirst = async (pattern: string) => {
+    let first = true;
+    await context.route(pattern, (r) => {
+      if (first && r.request().isNavigationRequest()) {
+        first = false;
+        held.push(r);
+        return;
+      }
+      return r.fallback();
+    });
+  };
+  await signIn(page);
+  await holdFirst(`${D}/tab/**`);
+  await holdFirst('https://t*.u.lem.test/__lem/tab/land');
+  const p = await shellAt(context, RES.a1);
+  await live(p);
+  const label = (await hostOf(RES.a1)).split('.')[0];
+  expect(held.map((r) => new URL(r.request().url()).pathname)).toEqual([`/tab/${label}`, '/__lem/tab/land']);
+  for (const r of held) await r.abort().catch(() => {});
 });
