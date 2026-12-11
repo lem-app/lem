@@ -35,7 +35,7 @@ function setup(notices: MachineNotice[], ackNotices: (seq: number) => Promise<vo
   const machineNotices = new NoticesStore(api as Api, { notices, more: false });
   return renderSignedIn(
     <>
-      <TopBar route={{ name: 'home' }} open={0} />
+      <TopBar route={{ name: 'home' }} workspaces={0} />
       <MachineNotices />
     </>,
     { api, lem: { machineNotices } },
@@ -119,7 +119,7 @@ describe('the navigation strip (below md)', () => {
       set: (v: number) => void writes.push(v),
     });
     try {
-      renderSignedIn(<TopBar route={{ name: 'settings' }} open={0} />, {
+      renderSignedIn(<TopBar route={{ name: 'settings' }} workspaces={0} />, {
         api: { machines: async () => ({ machines: [] }) },
       });
       expect(writes).toEqual([90]);
@@ -145,12 +145,12 @@ describe('the staging mark', () => {
   const api: Partial<Api> = { machines: async () => ({ machines: [] }), me: async () => null };
 
   it('says Staging on a staging deployment', () => {
-    renderSignedIn(<TopBar route={{ name: 'home' }} open={0} />, { api, lem: { cfg: cfg(true) } });
+    renderSignedIn(<TopBar route={{ name: 'home' }} workspaces={0} />, { api, lem: { cfg: cfg(true) } });
     expect(within(screen.getByRole('banner')).getByText('Staging')).toBeTruthy();
   });
 
   it('says nothing of the kind in production', () => {
-    renderSignedIn(<TopBar route={{ name: 'home' }} open={0} />, { api, lem: { cfg: cfg(false) } });
+    renderSignedIn(<TopBar route={{ name: 'home' }} workspaces={0} />, { api, lem: { cfg: cfg(false) } });
     expect(screen.queryByText('Staging')).toBeNull();
   });
 });

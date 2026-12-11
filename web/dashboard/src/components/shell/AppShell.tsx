@@ -50,6 +50,7 @@ import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
 import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
+import { workspaceCount } from './nav';
 
 function NotFound() {
   return <NotFoundPage onBack={() => navigate('/')} />;
@@ -116,7 +117,9 @@ function Layout() {
     if (onRoute === 'workspace') canonicalWorkspace(panes);
   }, [onRoute, panes]);
   const [prefs] = useViewPrefs();
-  const open = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs.length);
+  const workspaces = useSyncExternalStore(workspace.subscribe, () =>
+    workspaceCount(workspace.snapshot.tabs.length, workspace.snapshot.tiles?.workspaces.length ?? null),
+  );
   const onWorkspace = route.name === 'workspace';
   // The tiling's own chrome: no top bar (the list is in the sidebar, the
   // phone has its own bar), or no sidebar at all (Focus).
@@ -197,7 +200,7 @@ function Layout() {
     >
       <Sidebar
         route={route}
-        open={open}
+        workspaces={workspaces}
         className={cn(
           'min-h-0 max-md:hidden',
           inset && 'pb-[env(safe-area-inset-bottom)]',
@@ -207,7 +210,7 @@ function Layout() {
       {rail && (
         <SidebarRail
           route={route}
-          open={open}
+          workspaces={workspaces}
           className={cn(
             'min-h-0 max-md:hidden',
             inset && 'pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
@@ -216,7 +219,7 @@ function Layout() {
         />
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar route={route} open={open} className={cn((full || away || tiling) && 'hidden')} />
+        <TopBar route={route} workspaces={workspaces} className={cn((full || away || tiling) && 'hidden')} />
         <main
           ref={scroller}
           className={cn(

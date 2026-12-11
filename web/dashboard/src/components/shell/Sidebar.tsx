@@ -51,7 +51,7 @@ import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
-import { NavLink, NewCount, OpenCount, RailLink } from './nav';
+import { NavLink, NewCount, RailLink, WorkspaceCount } from './nav';
 
 /** The sidebar collapsed to its rail, or the rail expanded to the sidebar:
  * one preference of this device's (view-prefs.ts), on every page. */
@@ -93,7 +93,15 @@ function useNav(route: Route) {
  * reader, the current one marked, a count small at its corner; Show sidebar
  * at the top, the account menu as the avatar at the bottom.
  */
-export function SidebarRail({ route, open, className }: { route: Route; open: number; className?: string }) {
+export function SidebarRail({
+  route,
+  workspaces,
+  className,
+}: {
+  route: Route;
+  workspaces: number;
+  className?: string;
+}) {
   const n = useNav(route);
   return (
     <aside
@@ -124,7 +132,7 @@ export function SidebarRail({ route, open, className }: { route: Route; open: nu
           icon={LayoutIcon}
           label={n.workspacesLabel}
         >
-          {open > 0 ? <OpenCount n={open} /> : undefined}
+          {workspaces > 0 ? <WorkspaceCount n={workspaces} /> : undefined}
         </RailLink>
         {n.sharing && (
           <RailLink
@@ -185,7 +193,15 @@ function RelayMeter() {
   );
 }
 
-export function Sidebar({ route, open, className }: { route: Route; open: number; className?: string }) {
+export function Sidebar({
+  route,
+  workspaces,
+  className,
+}: {
+  route: Route;
+  workspaces: number;
+  className?: string;
+}) {
   const lem = useLem();
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
   const snap = useSharing();
@@ -239,7 +255,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
           icon={LayoutIcon}
         >
           {panes ? 'Workspaces' : 'Workspace'}
-          <OpenCount n={open} className="ml-auto" />
+          <WorkspaceCount n={workspaces} className="ml-auto" />
         </NavLink>
         {list && <WorkspaceList mount="sidebar" className="pl-4" />}
         {sharing && (
