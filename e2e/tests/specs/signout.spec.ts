@@ -20,6 +20,7 @@
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
+  accountMenu, signOut,
   D, asPage, contentFrame, createTerminal, log, machineId, me, onSuffix, open, originOf, plant, probe, connectApp, resourceFrame, signIn,
   expectProbeSees, holdSignaling, permitRequests, probeOrigin, storageOf, tab, typeIn,
 } from '../lib/lem.ts';
@@ -34,7 +35,7 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   await typeIn(page, await resourceFrame(page, t), 'echo before-signout\r', 'before-signout');
   const before = log('b-engine.log').length;
   const start = Date.now();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   // The terminal's attachment on the host ended (the probe suite shows the
   // host closing on policy.revoke with no browser teardown at all).
@@ -101,7 +102,7 @@ async function twoTabs(context: import('@playwright/test').BrowserContext, tag: 
 }
 
 async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
-  await t1.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(t1);
   await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
   expect(t2.frames().filter((f) => onSuffix(f.url())), `${SECURE} T2 kept its frames`).toEqual([]);
   await expect(t1.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
@@ -241,7 +242,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
     if (u.pathname === '/auth/logout') order.push('logout');
     else if (u.pathname === '/__bb/clear') order.push('clear');
   });
-  await t1.getByRole('button', { name: 'Sign out' }).click({ noWaitAfter: true });
+  await signOut(t1, { noWaitAfter: true });
   await t1.waitForTimeout(100);
   expect(order[0], `${SECURE} the first request after Sign out (${order.join(',')})`).toBe('logout');
   await t1.close();
@@ -273,7 +274,7 @@ test('O-16: another user on the same profile: the first user apps are cleared be
   const p2 = await context.newPage();
   await p2.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await p2.locator('button[data-sub="bob"]').click();
-  await expect(p2.getByRole('button', { name: 'Sign out' })).toBeVisible({ timeout: 20_000 });
+  await expect(accountMenu(p2)).toBeVisible({ timeout: 20_000 });
   // The machine list is bob's view: by now the rule has run, or never will.
   await expect(p2.getByRole('heading').first()).toBeVisible();
   const after = await storageOf(await probeSignedOut(context, app));
@@ -341,13 +342,13 @@ test('a logout held back while the same user signs in again ends the old session
       await route.fulfill({ response: r });
     },
   );
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect.poll(() => sent.length, { timeout: 10_000 }).toBeGreaterThan(0);
   expect(sent[0], `${SECURE} the logout names no session`).toBe(first);
   const fresh = await context.newPage();
   await fresh.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await fresh.locator('button[data-sub="alice"]').click();
-  await expect(fresh.getByRole('button', { name: 'Sign out' }), `${SECURE} the pending logout ended the new session`).toBeVisible({ timeout: 20_000 });
+  await expect(accountMenu(fresh), `${SECURE} the pending logout ended the new session`).toBeVisible({ timeout: 20_000 });
   const second = (await me(fresh)).session_id;
   expect(second, 'a new session').not.toBe(first);
   const newCookie = (await context.cookies(D)).find((c) => c.name === '__Host-lem_session');
@@ -370,7 +371,7 @@ test('a logout held back while the same user signs in again ends the old session
   await now.dispose();
   expect((await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value, `${SECURE} the late logout cleared the newer sign-in's cookie`).toBe(newCookie.value);
   await fresh.reload();
-  await expect(fresh.getByRole('button', { name: 'Sign out' }), `${SECURE} this browser was signed out of the newer session`).toBeVisible({ timeout: 20_000 });
+  await expect(accountMenu(fresh), `${SECURE} this browser was signed out of the newer session`).toBeVisible({ timeout: 20_000 });
   expect((await me(fresh)).session_id).toBe(second);
   await page.close();
 });

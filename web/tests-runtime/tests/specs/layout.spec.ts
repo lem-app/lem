@@ -15,7 +15,7 @@
 
 // The page is the viewport, never more (AppShell, App's Viewport): on every
 // page the document itself never scrolls, the sidebar runs top to bottom
-// with its account row (Sign out) on screen, and what does not fit scrolls
+// with its account row (the account menu) on screen, and what does not fit scrolls
 // inside the page's own scroller. Run on Chromium and (by default) WebKit,
 // at a tablet's size and at a short one where the page cannot fit.
 //
@@ -71,15 +71,15 @@ async function expectStill(page: Page, what: string): Promise<void> {
   await expect.poll(() => documentState(page), { message: what }).toEqual({ taller: false, wider: false, scrolled: 0, overscroll: 'none', root: ['hidden', 'hidden'] });
 }
 
-/** The sidebar spans the viewport's height, its Sign out wholly on screen. */
+/** The sidebar spans the viewport's height, its account menu wholly on screen. */
 async function expectSidebarFits(page: Page, what: string): Promise<void> {
-  const aside = page.locator('aside').filter({ has: page.getByRole('button', { name: 'Sign out' }) });
+  const aside = page.locator('aside').filter({ has: page.getByRole('button', { name: /^Account menu/ }) });
   await expect
     .poll(
       () =>
         aside.evaluate((el) => {
           const a = el.getBoundingClientRect();
-          const out = el.querySelector('button[aria-label="Sign out"]')?.getBoundingClientRect();
+          const out = el.querySelector('button[aria-label^="Account menu"]')?.getBoundingClientRect();
           return {
             top: Math.round(a.top),
             bottomAtViewport: Math.abs(a.bottom - innerHeight) < 1,
@@ -241,7 +241,7 @@ test("the home indicator's inset is inside the sidebar and the page, and the she
             probe.remove();
             const aside = document.querySelector('aside');
             const main = document.querySelector('main');
-            const out = aside?.querySelector('button[aria-label="Sign out"]')?.getBoundingClientRect();
+            const out = aside?.querySelector('button[aria-label^="Account menu"]')?.getBoundingClientRect();
             return {
               inset,
               sidebarToBottom: aside !== null && Math.abs(aside.getBoundingClientRect().bottom - innerHeight) < 1,

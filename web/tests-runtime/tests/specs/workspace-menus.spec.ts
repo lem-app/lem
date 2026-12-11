@@ -31,6 +31,7 @@
 import type { Frame, Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
+  accountItem, accountMenu,
   D,
   RES,
   SECURE,
@@ -136,9 +137,10 @@ async function check(page: Page, trigger: Locator, where: string) {
 }
 
 async function view(page: Page, item: string) {
-  const b = page.getByRole('button', { name: 'View' }).first();
-  await b.click();
-  await page.getByRole('menuitem', { name: item }).click();
+  await (await accountItem(page, item)).click();
+  // A choice or an on/off keeps the menu open: closed here (Focus, hiding
+  // the sidebar, closed it).
+  if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
 }
 
@@ -182,7 +184,7 @@ test.describe('every menu is seen, on top and inside the window', () => {
         await check(page, more(page, r), `no popover, ${style}, ${r.id}`);
     }
     await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'no popover, the workspace entry');
-    await check(page, page.getByRole('button', { name: 'View' }).first(), 'no popover, View');
+    await check(page, accountMenu(page), 'no popover, the account menu');
     // An item of the entry's menu is the menu's, not a press on the entry
     // (whose handle would hold the pointer, and the click with it).
     await page.getByRole('button', { name: /^Workspace menu: / }).first().click();
@@ -199,7 +201,7 @@ test.describe('every menu is seen, on top and inside the window', () => {
     }
   });
 
-  test('a narrow pane at the right, the leftmost pane, the empty pane, the workspace entry and the View menus', async ({ page }) => {
+  test('a narrow pane at the right, the leftmost pane, the empty pane, the workspace entry and the account menus', async ({ page }) => {
     await setGlobalHooks(['panes']);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
@@ -221,15 +223,15 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
     await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
     await check(page, workspace(page).getByRole('button', { name: 'More: Empty pane' }), 'the empty pane');
-    // The workspace entry's menu and the View menu at the sidebar's foot.
+    // The workspace entry's menu and the account menu at the sidebar's foot.
     await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'the workspace entry');
-    await check(page, page.getByRole('button', { name: 'View' }).first(), 'View, the sidebar');
-    // The sidebar hidden: the strip's View menu.
-    await view(page, 'Hide sidebar');
-    const strip = page.getByTestId('edge-bar');
+    await check(page, accountMenu(page), 'the account menu, the sidebar');
+    // The sidebar collapsed: the rail's account menu.
+    await page.getByRole('button', { name: 'Hide sidebar' }).click();
+    const strip = page.getByTestId('sidebar-rail');
     await expect(strip).toBeVisible();
-    await check(page, strip.getByRole('button', { name: 'View' }), 'View, the strip');
-    await view(page, 'Show sidebar');
+    await check(page, strip.getByRole('button', { name: /^Account menu/ }), 'the account menu, the rail');
+    await strip.getByRole('button', { name: 'Show sidebar' }).click();
   });
 
   test('a phone: the navigation and workspace menus, the pane’s More', async ({ page }) => {

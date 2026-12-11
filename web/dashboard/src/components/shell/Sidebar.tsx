@@ -14,19 +14,20 @@
 // Public License for more details.
 
 /**
- * The sidebar (md and up; spec §2 "Shell"): the logo, the main navigation,
- * and, pinned to the bottom, relay usage, Settings & security and the
- * signed-in user with Sign out. Below md it is not displayed at all, so its
- * Sign out is never a second visible one (the top bar has that one).
+ * The sidebar (md and up; spec §2 "Shell"): the logo and Hide sidebar, the
+ * main navigation, and, pinned to the bottom, relay usage and the account
+ * menu (Settings & security; with the Workspaces view on, the pane style,
+ * Focus and Notifications; Sign out). Hidden, the rail (SidebarRail) takes
+ * its place on every page. Below md neither is displayed, so their account
+ * menu is never a second visible one (the top bar has that one).
  */
 
 import {
   AppWindowIcon,
-  GearSixIcon,
   HardDrivesIcon,
   HouseIcon,
   LayoutIcon,
-  SignOutIcon,
+  SidebarSimpleIcon,
   TerminalWindowIcon,
   UsersThreeIcon,
   WarningIcon,
@@ -43,20 +44,103 @@ import {
   useRelayUsage,
 } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
-import { NotifyToggle } from '@/components/workspace/NotifyToggle';
-import { ViewMenu } from '@/components/workspace/PaneHeader';
+import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
 import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
 import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
-import { NavLink, NewCount, OpenCount } from './nav';
+import { AccountMenu } from './AccountMenu';
+import { NavLink, NewCount, OpenCount, RailLink } from './nav';
 
-export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0]?.[0] ?? '?';
-  const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '';
-  return (first + last).toUpperCase();
+/** The sidebar collapsed to its rail, or the rail expanded to the sidebar:
+ * one preference of this device's (view-prefs.ts), on every page. */
+function SidebarToggle({ show }: { show: boolean }) {
+  const [, set] = useViewPrefs();
+  const label = show ? 'Show sidebar' : 'Hide sidebar';
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      aria-label={label}
+      title={label}
+      aria-expanded={show ? false : true}
+      onClick={() => set({ sidebar: show })}
+    >
+      <SidebarSimpleIcon aria-hidden="true" />
+    </Button>
+  );
+}
+
+/** Where the main navigation's links go, and which is current. */
+function useNav(route: Route) {
+  const lem = useLem();
+  const snap = useSharing();
+  const panes = lem.session.panes === true;
+  return {
+    snap,
+    sharing: snap.state === 'on',
+    list: panes && LIST_MOUNT === 'sidebar',
+    machines: route.name === 'machines' || route.name === 'machine' || route.name === 'enroll',
+    workspacesPath: panes ? WORKSPACES_PATH : '/workspace',
+    workspacesLabel: panes ? 'Workspaces' : 'Workspace',
+  };
+}
+
+/**
+ * The sidebar collapsed (md and up, on every page): a rail of the main
+ * navigation's icons, each with its name as a tooltip and to a screen
+ * reader, the current one marked, a count small at its corner; Show sidebar
+ * at the top, the account menu as the avatar at the bottom.
+ */
+export function SidebarRail({ route, open, className }: { route: Route; open: number; className?: string }) {
+  const n = useNav(route);
+  return (
+    <aside
+      className={cn(
+        'flex w-12 shrink-0 flex-col items-center gap-2 border-r border-border bg-subtle/60 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3',
+        className,
+      )}
+      data-testid="sidebar-rail"
+    >
+      <SidebarToggle show />
+      <nav
+        className="flex min-h-0 flex-1 flex-col items-center gap-1 self-stretch overflow-y-auto pt-2"
+        aria-label="Main"
+      >
+        <RailLink path="/" current={route.name === 'home'} icon={HouseIcon} label="Home">
+          {n.sharing ? <NewCount n={waitingBadge(n.snap)} what="waiting for you" /> : undefined}
+        </RailLink>
+        <RailLink path="/apps" current={route.name === 'apps'} icon={AppWindowIcon} label="Apps" />
+        <RailLink
+          path="/terminals"
+          current={route.name === 'terminals'}
+          icon={TerminalWindowIcon}
+          label="Terminals"
+        />
+        <RailLink
+          path={n.workspacesPath}
+          current={route.name === 'workspace'}
+          icon={LayoutIcon}
+          label={n.workspacesLabel}
+        >
+          {open > 0 ? <OpenCount n={open} /> : undefined}
+        </RailLink>
+        {n.sharing && (
+          <RailLink
+            path="/shared"
+            current={route.name === 'shared'}
+            icon={UsersThreeIcon}
+            label="Shared with me"
+          >
+            <NewCount n={sharedBadge(n.snap)} what="new" />
+          </RailLink>
+        )}
+        <RailLink path="/machines" current={n.machines} icon={HardDrivesIcon} label="Machines" />
+      </nav>
+      <AccountMenu compact view={n.list} />
+    </aside>
+  );
 }
 
 /** Relay usage, a bar per pool (your machines, shared with you: ADR-0015
@@ -103,7 +187,6 @@ function RelayMeter() {
 
 export function Sidebar({ route, open, className }: { route: Route; open: number; className?: string }) {
   const lem = useLem();
-  const { user } = lem.session;
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
   const snap = useSharing();
   const sharing = snap.state === 'on';
@@ -117,7 +200,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
         className,
       )}
     >
-      <div className="flex h-14 shrink-0 items-center px-5">
+      <div className="flex h-14 shrink-0 items-center justify-between pr-3 pl-5">
         <a
           href="/"
           className="flex items-center rounded-md p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -128,6 +211,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
         >
           <LemLogo className="h-[18px]" />
         </a>
+        <SidebarToggle show={false} />
       </div>
       <nav
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-3 py-2"
@@ -171,39 +255,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
       </nav>
       <div className="flex shrink-0 flex-col gap-3 border-t border-border px-3 pt-4 pb-3">
         <RelayMeter />
-        {list && (
-          <div className="flex items-center justify-between gap-2">
-            <ViewMenu />
-            <NotifyToggle ghost />
-          </div>
-        )}
-        <NavLink variant="side" path="/settings" current={route.name === 'settings'} icon={GearSixIcon}>
-          Settings &amp; security
-        </NavLink>
-        <div className="flex items-center gap-2.5 rounded-lg px-1.5 py-1" title={user.email ?? user.name}>
-          <span
-            aria-hidden="true"
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-highlight text-[12px] font-semibold text-foreground"
-          >
-            {initials(user.name)}
-          </span>
-          {/* One text, "Name (email)", shown on two lines. */}
-          <span className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="truncate text-sm font-medium">
-              {user.name}
-              {user.email !== undefined && <span className="sr-only"> (</span>}
-            </span>
-            {user.email !== undefined && (
-              <span className="truncate text-xs text-muted-foreground">
-                {user.email}
-                <span className="sr-only">)</span>
-              </span>
-            )}
-          </span>
-          <Button size="icon-sm" variant="ghost" aria-label="Sign out" title="Sign out" onClick={lem.signOut}>
-            <SignOutIcon aria-hidden="true" />
-          </Button>
-        </div>
+        <AccountMenu view={list} className="min-w-0" />
       </div>
     </aside>
   );

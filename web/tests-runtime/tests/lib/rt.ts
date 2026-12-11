@@ -17,7 +17,7 @@
 // evaluating in the app's content frame; "a D hook" means evaluating in the
 // dashboard page, standing for a buggy or compromised dashboard.
 
-import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Frame, type Locator, type Page } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
 // The fake CP's label suffix (RT_LABEL_SUFFIX there too): another site
@@ -97,7 +97,25 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
     expect((await page.request.post(`${D}/__rt/names/reset`)).status()).toBe(204);
   }
   await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(accountMenu(page)).toBeVisible();
+}
+
+/** The account menu's button (the sidebar's foot, the hidden sidebar's
+ * strip, the top bar on a phone): there while signed in. */
+export const accountMenu = (page: Page) => page.getByRole('button', { name: /^Account menu/ });
+
+/** An item of the account menu, the menu opened (Sign out, Settings &
+ * security, Comfortable, Compact, Focus, Notifications). */
+export async function accountItem(page: Page, name: string): Promise<Locator> {
+  const menu = page.getByRole('menu', { name: 'Account' });
+  if ((await menu.count()) === 0) await accountMenu(page).click();
+  await expect(menu).toBeVisible();
+  return menu.locator('[role^="menuitem"]').filter({ hasText: new RegExp(`^${name}$`) });
+}
+
+/** Signs out from the account menu. */
+export async function signOut(page: Page, opts: { noWaitAfter?: boolean } = {}): Promise<void> {
+  await (await accountItem(page, 'Sign out')).click(opts);
 }
 
 /** The fake CP closes every signaling socket with 4000, as a restarting

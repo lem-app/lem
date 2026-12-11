@@ -27,6 +27,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
+  accountMenu, signOut,
   D,
   RES,
   SECURE,
@@ -174,7 +175,7 @@ test('a reload elsewhere than the workspace connects nothing until the workspace
   const before = await made(RES.termA);
   await go(page, '/machines');
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(accountMenu(page)).toBeVisible();
   await expect(page).toHaveURL(`${D}/machines`);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'idle');
   await page.waitForTimeout(1500);
@@ -267,7 +268,7 @@ test('[secure] sign-out leaves nothing of the workspace in the browser; signing 
   await workspace(page).getByRole('button', { name: 'Resources', exact: true }).click();
   expect(await localKeys(page), 'precondition: the rail state is kept here').toEqual([`lem.workspace.rail.v1.${U1}`]);
   await expect.poll(async () => (await stored(page))?.state.layout).toBe('split');
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
   expect(await localKeys(page), `${SECURE} sign-out left workspace state in this browser`).toEqual([]);
   await signIn(page, 'u1', '/workspace');

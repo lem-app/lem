@@ -24,7 +24,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, SECURE, activateFrame, hostLog, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, accountItem, SECURE, activateFrame, hostLog, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.afterEach(async () => {
@@ -230,7 +230,7 @@ test('LEM_PANES on: a bell while the user is on another page of the dashboard is
   await open(page, RES.termA);
   const fa = await keysTo(page, RES.termA);
   const list = page.getByTestId('workspace-list-sidebar');
-  await page.getByRole('link', { name: 'Settings & security' }).click();
+  await (await accountItem(page, 'Settings & security')).click();
   await expect(page).toHaveURL(/\/settings$/);
   await fa.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
   await expect(list.getByTestId('ws-attention')).toBeVisible();
@@ -271,9 +271,7 @@ test("[secure] LEM_PANES on: a shared pane shows no title from the owner's machi
   await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
   const h = head(page, RES.termA);
   await expect(h).toHaveAttribute('aria-label', /someone else's$/);
-  const toggle = page.getByRole('button', { name: 'Notifications' });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await notificationsOn(page);
   await setHidden(page, true);
   expect((await fetch(`${HOST_API}/view?do=status`)).status).toBe(200);
   await expect(f.locator('.lem-test-rows')).toContainText('status sent');
@@ -290,11 +288,13 @@ test("[secure] LEM_PANES on: a shared pane shows no title from the owner's machi
   await setHidden(page, false);
 });
 
-/** Turns Notifications on (the sidebar's foot with LEM_PANES on). */
+/** Turns Notifications on (the account menu with LEM_PANES on), and closes the menu. */
 async function notificationsOn(page: Page): Promise<void> {
-  const toggle = page.getByRole('button', { name: 'Notifications' });
+  const toggle = await accountItem(page, 'Notifications');
   await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
 }
 
 /** The last notification's click, as the browser would make it. */

@@ -20,7 +20,8 @@
 // it, and so does a press outside or the page losing the focus (a click
 // into a frame). Choosing an item closes the menu and puts the focus back on
 // the button first, so a dialog the item opens hands the focus back there
-// when it closes.
+// when it closes. Items may be radio or checkbox ones (the check where the
+// icon goes), in sections: a line between them, and a section's name over it.
 //
 // The open menu is in the top layer (a manual popover, as the dialogs'
 // showModal is), so no ancestor's overflow clips it and nothing of the page
@@ -54,6 +55,7 @@
 // after either reaches a frame the menu lay over (ADR-0015 §5.2, the settle).
 // menusSettled says the same outside React; closeMenus closes them all.
 
+import { CheckIcon } from '@phosphor-icons/react';
 import {
   useEffect,
   useId,
@@ -66,12 +68,17 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Eyebrow } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-/** The menu's items, in order. */
+/** The menu's items, in order (plain, radio and checkbox ones). */
 function itemsOf(menu: HTMLElement | null): HTMLElement[] {
-  return Array.from(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+  return Array.from(
+    menu?.querySelectorAll<HTMLElement>(
+      '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]',
+    ) ?? [],
+  );
 }
 
 /** How long after the last menu closes, and the last press ends, the frames stay off (§5.2). */
@@ -191,13 +198,14 @@ export function placeMenu(
   h: number,
   vw: number,
   vh: number,
+  align: 'start' | 'end' = 'end',
 ): MenuPlace {
   const below = vh - EDGE - (at.bottom + GAP);
   const above = at.top - GAP - EDGE;
   const down = h <= below || below >= above;
   const room = Math.max(0, down ? below : above);
   const top = down ? at.bottom + GAP : at.top - GAP - Math.min(h, room);
-  const left = Math.max(EDGE, Math.min(at.right - w, vw - EDGE - w));
+  const left = Math.max(EDGE, Math.min(align === 'start' ? at.left : at.right - w, vw - EDGE - w));
   return { left, top, maxHeight: room };
 }
 
@@ -234,12 +242,37 @@ export interface MenuItem {
   description?: string;
   /** Shown, focusable, but does nothing (aria-disabled). */
   disabled?: boolean;
+  /** One of a choice (a radio item) or an on/off (a checkbox item), with the
+   * check drawn where the icon goes when `checked`. */
+  kind?: 'radio' | 'checkbox';
+  checked?: boolean;
+  /** The item's tooltip. */
+  title?: string;
+  /** Starts a section: a line before it (but first), and the section's name,
+   * shown over it, when not empty. */
+  section?: string;
 }
+
+/** The items cut into sections (MenuItem.section). */
+function sectionsOf(items: readonly MenuItem[]): { label: string; items: MenuItem[] }[] {
+  const out: { label: string; items: MenuItem[] }[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    if (last === undefined || item.section !== undefined)
+      out.push({ label: item.section ?? '', items: [item] });
+    else last.items.push(item);
+  }
+  return out;
+}
+
+const ROLE = { radio: 'menuitemradio', checkbox: 'menuitemcheckbox' } as const;
 
 export function MenuButton({
   items,
   children,
   menuLabel,
+  align = 'end',
+  wrapClassName,
   ...button
 }: Omit<ComponentProps<typeof Button>, 'onClick' | 'children'> & {
   items: readonly MenuItem[];
@@ -247,6 +280,11 @@ export function MenuButton({
   children: ReactNode;
   /** The menu's accessible name. */
   menuLabel: string;
+  /** The menu's edge on the button's: its right (end) or its left (start,
+   * at least as wide as the button). */
+  align?: 'start' | 'end';
+  /** Classes of the button's wrapper (a button that fills a row: its width). */
+  wrapClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -289,9 +327,17 @@ export function MenuButton({
       // the window's corner unless an ancestor makes another.
       m.style.left = '0px';
       m.style.top = '0px';
+      if (align === 'start') m.style.minWidth = `${t.offsetWidth}px`;
       const o = m.getBoundingClientRect();
       const h = m.scrollHeight + (m.offsetHeight - m.clientHeight);
-      const p = placeMenu(t.getBoundingClientRect(), m.offsetWidth, h, window.innerWidth, window.innerHeight);
+      const p = placeMenu(
+        t.getBoundingClientRect(),
+        m.offsetWidth,
+        h,
+        window.innerWidth,
+        window.innerHeight,
+        align,
+      );
       m.style.left = `${p.left - o.left}px`;
       m.style.top = `${p.top - o.top}px`;
       m.style.maxHeight = `${p.maxHeight}px`;
@@ -303,7 +349,15 @@ export function MenuButton({
       window.removeEventListener('resize', fit);
       document.removeEventListener('scroll', fit, true);
     };
-  }, [open]);
+  }, [open, align]);
+
+  // Its button gone from the page (an item kept the menu open and hid it,
+  // Focus hiding the sidebar): the menu closes, not left where it was.
+  // (Where the browser can say: not jsdom.) At each change of the items.
+  useLayoutEffect(() => {
+    const t = trigger.current;
+    if (open && t !== null && typeof t.checkVisibility === 'function' && !t.checkVisibility()) setOpen(false);
+  }, [open, items]);
 
   useEffect(() => {
     if (!open) return;
@@ -351,6 +405,9 @@ export function MenuButton({
     }
   };
 
+  // With a choice or an on/off among the items: a column for the icons and
+  // one for the checks, at the right, so a check never moves a label.
+  const checks = items.some((i) => i.kind !== undefined);
   const panel = open && (
     <div
       ref={menu}
@@ -370,40 +427,66 @@ export function MenuButton({
       // an item would be a press on the header: its pane given the keys.
       data-no-drag="menu"
     >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          tabIndex={-1}
-          aria-disabled={item.disabled === true ? true : undefined}
-          className={cn(
-            'flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
-            'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
-            'max-md:min-h-11',
-            item.disabled === true && 'cursor-default text-muted-foreground',
-          )}
-          onClick={() => {
-            if (item.disabled === true) return;
-            close(true);
-            item.onSelect();
-          }}
-        >
-          {item.icon}
-          {item.description === undefined ? (
-            item.label
-          ) : (
-            <span className="flex max-w-64 flex-col">
-              {item.label}
-              <span className="font-normal text-muted-foreground">{item.description}</span>
-            </span>
-          )}
-        </button>
-      ))}
+      {sectionsOf(items).map((s, i) => {
+        const rows = s.items.map(row);
+        return (
+          <div key={`${i}:${s.label}`} className="flex shrink-0 flex-col">
+            {i > 0 && <div role="separator" className="-mx-1 my-1 h-px shrink-0 bg-border" />}
+            {s.label === '' ? (
+              rows
+            ) : (
+              <div role="group" aria-label={s.label} className="flex flex-col">
+                <Eyebrow aria-hidden="true" className="px-2.5 pt-1.5 pb-1">
+                  {s.label}
+                </Eyebrow>
+                {rows}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
+  function row(item: MenuItem) {
+    const blank = <span aria-hidden="true" className="size-3.5 shrink-0" />;
+    return (
+      <button
+        key={item.label}
+        type="button"
+        role={item.kind === undefined ? 'menuitem' : ROLE[item.kind]}
+        aria-checked={item.kind === undefined ? undefined : item.checked === true}
+        tabIndex={-1}
+        title={item.title}
+        aria-disabled={item.disabled === true ? true : undefined}
+        className={cn(
+          'flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
+          'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
+          'max-md:min-h-11',
+          item.disabled === true && 'cursor-default text-muted-foreground',
+        )}
+        onClick={() => {
+          if (item.disabled === true) return;
+          // A choice or an on/off keeps the menu open, its check moved.
+          if (item.kind === undefined) close(true);
+          item.onSelect();
+        }}
+      >
+        {checks ? (item.icon ?? blank) : item.icon}
+        {item.description === undefined ? (
+          <span className={cn(checks && 'flex-1')}>{item.label}</span>
+        ) : (
+          <span className="flex max-w-64 flex-col">
+            {item.label}
+            <span className="font-normal text-muted-foreground">{item.description}</span>
+          </span>
+        )}
+        {checks &&
+          (item.checked === true ? <CheckIcon aria-hidden="true" className="text-foreground!" /> : blank)}
+      </button>
+    );
+  }
   return (
-    <span className="relative inline-flex">
+    <span className={cn('relative inline-flex', wrapClassName)}>
       <Button
         ref={trigger}
         aria-haspopup="menu"

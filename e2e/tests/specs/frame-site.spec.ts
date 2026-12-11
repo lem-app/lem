@@ -44,6 +44,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Frame, type Page, type Request } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
+  accountMenu,
   CROSS_SITE, D, SUFFIX, connectApp, contentFrame, createTerminal, machineId, open, originOf, sessionCookie, signIn, siteOf, typeIn,
   onSuffix, resourceFrame,
 } from '../lib/lem.ts';
@@ -205,7 +206,7 @@ test(`B-6 (${LAYOUT}): the app's cookie jar and IndexedDB survive a browser rest
     page = await firstPage(ctx);
     // The dashboard's session survived too (a persistent cookie): no sign-in.
     await page.goto(D + '/');
-    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(accountMenu(page)).toBeVisible({ timeout: 20_000 });
     expect(await page.evaluate(() => localStorage.getItem('b6-d')), "precondition: the dashboard's localStorage survived").toBe(tag);
     await open(page, app);
     const f = await contentFrame(page, app);
@@ -313,7 +314,7 @@ test(`[secure] (${LAYOUT}): a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a c
   // The next dashboard request, and what the browser holds for the host.
   const mark = reqs.length;
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(accountMenu(page)).toBeVisible({ timeout: 20_000 });
   const after = reqs.slice(mark).filter(onD);
   expect(after.length, 'precondition: dashboard requests after the plant').toBeGreaterThan(0);
   const sent = (await Promise.all(after.map(cookieOf))).join('; ');

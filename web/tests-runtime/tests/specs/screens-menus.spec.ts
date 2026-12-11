@@ -23,7 +23,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountMenu, RES, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -65,7 +65,7 @@ test('the menus, open', async ({ page }) => {
   await shot(page, more(RES.a1), '1440-more-top-row');
   await shot(page, more(RES.termB), '1440-more-bottom-row');
   await shot(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), '1440-workspace-entry');
-  await shot(page, page.getByRole('button', { name: 'View' }).first(), '1440-view');
+  await shot(page, accountMenu(page), '1440-account');
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('phone-bar')).toBeVisible();

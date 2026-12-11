@@ -23,7 +23,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, RES, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -50,9 +50,10 @@ const shot = async (page: Page, name: string) => {
 };
 
 async function view(page: Page, item: string) {
-  await page.getByRole('button', { name: 'View' }).first().click();
-  await page.getByRole('menuitem', { name: item }).click();
-  await page.keyboard.press('Escape').catch(() => undefined);
+  await (await accountItem(page, item)).click();
+  // A choice or an on/off keeps the menu open: closed here (Focus, hiding
+  // the sidebar, closed it).
+  if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
   // Split and Zoom take no press within the menus' settle (300 ms).
   await page.waitForTimeout(400);
 }
@@ -157,7 +158,7 @@ test('the tiling, state by state', async ({ page }) => {
   await workspace(page).getByRole('button', { name: 'Exit focus' }).click();
 
   // The sidebar hidden: the strip.
-  await view(page, 'Hide sidebar');
+  await page.getByRole('button', { name: 'Hide sidebar' }).click();
   await shot(page, 'sidebar-hidden');
   await page.getByRole('button', { name: 'Show sidebar' }).click();
 

@@ -15,7 +15,7 @@
 
 /**
  * A pane's header in the tiling (ADR-0015 §8.1, §5.4), the empty pane, and
- * the chrome around the panes on a phone and with the sidebar hidden.
+ * the chrome around the panes on a phone.
  *
  * The header is one line above the pane: the kind's icon, the name and the
  * machine (always, in every style), the connection, then Split right, Split
@@ -49,7 +49,6 @@ import {
   ListIcon,
   MagnifyingGlassIcon,
   PlusIcon,
-  SidebarSimpleIcon,
   SignOutIcon,
   SquareSplitHorizontalIcon,
   SquareSplitVerticalIcon,
@@ -83,7 +82,6 @@ import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, useConnectionOpen } from './conn';
 import { usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
-import { NotifyToggle } from './NotifyToggle';
 import { kindIcon } from './TabStrip';
 import {
   AttentionDot,
@@ -95,8 +93,7 @@ import {
   useShownSignals,
 } from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
-import { useViewPrefs } from './tiling/view-prefs';
-import { WorkspaceList, workspaceLabel } from './WorkspaceList';
+import { workspaceLabel } from './WorkspaceList';
 
 /** How a pane's header and frame are drawn among the panes shown. */
 export type PaneTone = 'active' | 'dim' | 'plain';
@@ -591,72 +588,6 @@ export function EmptyPane({
         </ul>
       </div>
     </div>
-  );
-}
-
-/** The view's style and the sidebar: a menu (the sidebar's foot, the strip). */
-export function ViewMenu({ iconOnly = false }: { iconOnly?: boolean }) {
-  const [prefs, set] = useViewPrefs();
-  const mark = (on: boolean) => (on ? <CheckIcon aria-hidden="true" /> : <span className="size-4" />);
-  return (
-    <MenuButton
-      size={iconOnly ? 'icon-sm' : 'xs'}
-      variant="ghost"
-      className={cn(!iconOnly && 'justify-start px-2')}
-      aria-label="View"
-      title="View"
-      menuLabel="View"
-      items={[
-        {
-          label: 'Comfortable',
-          icon: mark(prefs.style === 'comfortable'),
-          onSelect: () => set({ style: 'comfortable' }),
-        },
-        {
-          label: 'Compact',
-          icon: mark(prefs.style === 'compact'),
-          onSelect: () => set({ style: 'compact' }),
-        },
-        { label: 'Focus', icon: mark(prefs.focus), onSelect: () => set({ focus: !prefs.focus }) },
-        {
-          label: prefs.sidebar ? 'Hide sidebar' : 'Show sidebar',
-          icon: <SidebarSimpleIcon aria-hidden="true" />,
-          onSelect: () => set({ sidebar: !prefs.sidebar }),
-        },
-      ]}
-    >
-      <SidebarSimpleIcon aria-hidden="true" />
-      {!iconOnly && 'View'}
-    </MenuButton>
-  );
-}
-
-/** The sidebar hidden: a narrow strip of numbered workspaces that still take
- * a dropped pane, Show sidebar and the view's menu. */
-export function EdgeBar({ className }: { className?: string }) {
-  const [, set] = useViewPrefs();
-  return (
-    <aside
-      className={cn(
-        'flex w-12 shrink-0 flex-col items-center gap-2 border-r border-border bg-subtle/60 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2',
-        className,
-      )}
-      aria-label="Workspaces"
-      data-testid="edge-bar"
-    >
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label="Show sidebar"
-        title="Show sidebar"
-        onClick={() => set({ sidebar: true })}
-      >
-        <SidebarSimpleIcon aria-hidden="true" />
-      </Button>
-      <WorkspaceList mount="strip" className="min-h-0 flex-1 overflow-y-auto" />
-      <NotifyToggle ghost />
-      <ViewMenu iconOnly />
-    </aside>
   );
 }
 

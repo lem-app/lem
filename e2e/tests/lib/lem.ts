@@ -241,6 +241,22 @@ export type ProviderName = keyof typeof PROVIDERS;
  * allowed in.) Three signed in at once: lib/people.ts. */
 export type Person = 'alice' | 'bob' | 'dave' | 'erin';
 
+/** The account menu's button (the sidebar's foot, the top bar on a phone):
+ * there while signed in. */
+export const accountMenu = (page: Page): Locator => page.getByRole('button', { name: /^Account menu/ });
+
+/** Signs out from the account menu. */
+export async function signOut(page: Page, opts: { noWaitAfter?: boolean } = {}): Promise<void> {
+  await accountMenu(page).click();
+  await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: 'Sign out' }).click(opts);
+}
+
+/** Opens Settings & security from the account menu. */
+export async function openSettings(page: Page): Promise<void> {
+  await accountMenu(page).click();
+  await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: 'Settings & security' }).click();
+}
+
 /** Signs in through the dashboard's sign-in button for a provider and that
  * fake's chooser (a Person at the OIDC issuer, alice-gh at GitHub). */
 export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
@@ -252,7 +268,7 @@ export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', ret
   // empties it there, and only then goes where it was asked to.
   const attempt = `${test.info().testId}:${test.info().retry}`;
   const first = emptied.get(who) !== attempt;
-  const signedIn = () => expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 20_000 });
+  const signedIn = () => expect(accountMenu(page)).toBeVisible({ timeout: 20_000 });
   await page.goto(D + (first ? '/' : returnTo));
   const link = page.getByRole('link', { name: PROVIDERS[provider] });
   await expect(link).toBeVisible();

@@ -32,7 +32,7 @@ import { useLem, useLoad } from '@/app-context';
 import { PageHeader } from '@/components/brand';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
 import { MachineChangeList, NOT_YOU, SessionList } from '@/components/SecurityLists';
-import { initials } from '@/components/shell/Sidebar';
+import { initials } from '@/components/shell/AccountMenu';
 import { SharingSection } from '@/components/sharing/OwnerSharing';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';

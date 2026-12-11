@@ -17,7 +17,7 @@
 // in their own frames, direct and relay-only, sign out.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
+import { signOut, D, RES, activateFrame, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 // Every frame's console, for diagnosing an engine.
 test.beforeEach(({ page }) => {
@@ -95,7 +95,7 @@ test('relay only: the path is the relay, and only relay candidates leave the bro
 test('sign out: the session is revoked and the frames are gone', async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
   expect(page.frames().filter((f) => f.url().includes('.u.lem.test')).length).toBe(0);
   const r = await page.request.get(`${D}/v1/machines`);

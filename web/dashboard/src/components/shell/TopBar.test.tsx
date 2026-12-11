@@ -79,10 +79,14 @@ describe('the Security activity button', () => {
     expect(await screen.findByRole('dialog', { name: 'Security activity' })).toBeTruthy();
   });
 
-  it('is the only button named exactly Sign out in the top bar', async () => {
+  it('has one account menu, its Sign out the only one in the top bar', async () => {
     const { store } = setup([]);
     await waitFor(() => expect(store.getSnapshot().machines.state).toBe('ok'));
-    expect(screen.getAllByRole('button', { name: 'Sign out' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    const account = screen.getAllByRole('button', { name: /^Account menu/ });
+    expect(account).toHaveLength(1);
+    fireEvent.click(account[0] as HTMLElement);
+    expect(screen.getAllByRole('menuitem', { name: 'Sign out' })).toHaveLength(1);
   });
 });
 
