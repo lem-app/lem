@@ -824,3 +824,33 @@ Verification of 93adcf59 (review of #305):
   user sees which took them before typing; the same class as step 2b's tab strip.
 - **V-S3-3, a note:** stepping a second divider from the keyboard within 300 ms of the first drops
   the first's uncommitted steps (one timer, one slide). Not a security matter; it predates the review.
+
+### 5.2 The menus could not be seen (field report)
+
+Reported on staging (Brave, `LEM_PANES` on): a pane header's More menu opened out of sight. The
+menu was drawn inside the header, which is `overflow: hidden` and a stacking context of its own
+(`z-10`), so it was clipped to the header's height and the frame slots after it (also `z-10`)
+painted over what was left; the first item's `focus()` also scrolled the clipped header, so its own
+row slid out of view. The runtime spec still passed: Playwright scrolls an item into view before a
+click, and scrolling the header brought "Move right" into the header's strip, where the click hit it.
+
+| What | Code | Tests |
+|---|---|---|
+| Every menu (`MenuButton`) opens in the top layer (a manual popover), right after its button in the document, so no ancestor clips it, nothing paints over it, and the Tab order and ARIA are as before. Placed from the button's rectangle: below at its right edge, above when there is more room there, kept 8 px inside the window, its height capped to the room (it scrolls). The menu takes the pointer whatever its ancestors say (`pointer-events-auto`): a header takes none through the settle, and a menu opened from the keys then would let presses through | `ui/menu.tsx` (`placeMenu`, `raise`) | `menu.test.tsx`; `workspace-menus.spec.ts` (every item's centre and corners hit-test to the item, inside the window: each pane of a 2 × 2 grid in Comfortable and Compact, a short window, a narrow pane, the empty pane, a workspace entry, the View menus, the phone bar, the Share dialog's row, the full-screen pill; a menu opened from the keys during the settle) |
+| Without the Popover API (Safari before 17, Chrome before 114, Firefox before 125) the menu is drawn in a portal: into the top layer its button is in (an open modal dialog, the fullscreen element), else the body; `fixed` at `z-40`, placed the same way. It carries `data-no-drag` as its button does, since its events still bubble through the button's React tree | `ui/menu.tsx` (`portalHost`) | `menu.test.tsx` (the portal path: placed, keyboard, closing, in a dialog, in the fullscreen element); `workspace-menus.spec.ts` (the grid's menus, the Share dialog's row and the full-screen pill, and the `[secure]` case, with the Popover API removed); runtime mutation `menu-portal-no-drag` (`[regression]`), killed |
+| While any menu is open, and until no press is down and 300 ms have passed after the last closes (the settle), no frame slot takes the pointer, in either view | `ui/menu.tsx` (`useMenuShield`), `Panes.tsx` (`FrameSlot`) | `workspace-menus.spec.ts` (`[secure]` a menu over a hostile app, both paths: a click or a double click on an item, the outside press that closes it and a press right after reach no frame and give none the keys; the same with `LEM_PANES` off); runtime mutations `menu-slots` and `menu-settle`, killed |
+| Through the same span a press on a pane header's handle does nothing (the headers' buttons work: one press on another More closes one menu and opens the other); a menu closes at a drag's press, the settle, a change of the shown slots and a workspace switch | `Tiling.tsx` (`menusSettled`, `closeMenus`) | `workspace-menus.spec.ts` (`[secure]` a press on a header's handle right after a menu closed gives its pane no keys); runtime mutation `menu-head-settle`, killed |
+
+Found by the `[secure]` spec run with the popover removed: without `data-no-drag` on the portal, a
+press on an item counted as a press on the pane header's handle and gave that pane's frame the keys
+(the header's guard above now also stops that; the workspace entry's handle held the pointer, so
+the item's click never came: `menu-portal-no-drag` is killed there).
+
+Measured for `menu-slots`: without the control the outside press does not reach the app's document
+itself (the focus guard's cover over the pane takes it), but the cover gives that pane's frame the
+keys, so a press meant only to close a menu hands a hostile frame the keys. `menu-settle` is the
+same for a double click's second press and for a press right after the one that closed the menu.
+
+Not covered (a note, out of this change's scope): closing a modal dialog, or dismissing a toast,
+that lies over a pane also uncovers a frame, and no settle follows; a second click on a centred
+dialog's Cancel can land in a pane. The settle here is for menus only.

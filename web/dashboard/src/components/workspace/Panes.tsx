@@ -53,7 +53,7 @@ import { FullPresence, GuestBar, SharedLine, useSharedByMe } from '@/components/
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
-import { MenuButton, type MenuItem } from '@/components/ui/menu';
+import { MenuButton, useMenuShield, type MenuItem } from '@/components/ui/menu';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
@@ -769,6 +769,10 @@ export function FrameSlot({
   const [held, press] = usePress();
   const cover = covered || held;
   const t = tiled;
+  // A menu open, or just closed (ui/menu.tsx): it may lie or have lain over
+  // this frame, so neither a click on an item, the press that closes it,
+  // nor a double click's second is the frame's (§5.2), in either view.
+  const menuShield = useMenuShield();
   return (
     <div
       className={cn(
@@ -784,6 +788,7 @@ export function FrameSlot({
         // While anything is dragged and until the settle, no frame takes the
         // pointer (§5.2, M-5): the third part of the cover.
         t?.off === true && 'pointer-events-none',
+        menuShield && 'pointer-events-none',
         place,
       )}
       style={t === undefined ? area : t.style}
@@ -791,6 +796,7 @@ export function FrameSlot({
       data-tab={tab.id}
       data-keys={keys ? 'true' : undefined}
       data-off={t?.off === true ? 'true' : undefined}
+      data-menu-off={menuShield ? 'true' : undefined}
     >
       {/* Before the frame: Tab from one frame to the next passes through
           the dashboard here (the user's own act), never straight across. */}
