@@ -249,18 +249,34 @@ func TestRestartPacedInsideTheControlPlanes(t *testing.T) {
 	waitFor(t, func() bool { return h.established(b.cid) == 3 }, "a restart 4.5 s after the last")
 }
 
-// A revoked connection is gone at once: a restart asked after finds no
-// connection and makes no offer. (Not a test of BeginRestart, which never
-// runs here: TestRestartOnlyWhenTheLeaseGrants is.)
+// A revoked connection ends at once (connection.closed revoked), and a
+// restart asked right after it makes no offer. The two reports may come
+// in either order: close forgets the connection before it reports it
+// closed, so the restart can find no connection (connection.error lease)
+// first, or a closing one whose lease no longer grants (nothing sent).
+// Either way the control plane forgets the connection on the first, and
+// a browser only ever gets its uniform code for an error. (Not a test of
+// BeginRestart, which never decides here: TestRestartOnlyWhenTheLeaseGrants
+// is.)
 func TestRestartAfterRevocationFindsNoConnection(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: restartCP})
 	b := h.establish(browserOpts{res: trmA})
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
 	h.askRestart(b, nil)
-	if got := h.waitClosed(b.cid); got != "closed:revoked" {
-		t.Fatalf("revoked: %s", got)
-	}
+	waitFor(t, func() bool {
+		for _, s := range h.sent(b.cid) {
+			if s == "closed:revoked" {
+				return true
+			}
+		}
+		return false
+	}, "the revocation's connection.closed")
 	time.Sleep(300 * time.Millisecond)
+	for _, s := range h.sent(b.cid) {
+		if (strings.HasPrefix(s, "closed:") || strings.HasPrefix(s, "error:")) && s != "closed:revoked" && s != "error:lease" {
+			t.Fatalf("a revoked connection reported %s: %v", s, h.sent(b.cid))
+		}
+	}
 	if n := len(h.offers(b.cid)); n != 1 {
 		t.Fatalf("SECURE: a revoked connection made %d offers", n)
 	}
