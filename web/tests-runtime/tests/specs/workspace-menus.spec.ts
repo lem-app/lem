@@ -28,13 +28,16 @@
 //     the menu gives no frame the keys.
 //   - Closing: Escape, an outside press, a change of the panes' rectangles.
 
-import type { Frame, Locator, Page } from '@playwright/test';
+import type { Frame, Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
+  D,
   RES,
   SECURE,
+  U1,
   activate,
   contentFrame,
+  go,
   open,
   resourceFrame,
   setGlobalHooks,
@@ -54,6 +57,13 @@ const head = (page: Page, r: Res) =>
   workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 const more = (page: Page, r: Res) => head(page, r).getByRole('button', { name: /^More:/ });
 const slot = (page: Page, r: Res) => page.getByTestId(`slot-${r.id}`);
+
+/** A browser without the Popover API (Safari before 17, Chrome before 114,
+ * Firefox before 125): the menus' portal path. */
+const noPopover = (page: Page) =>
+  page.addInitScript(() => {
+    delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
+  });
 
 async function boxOf(l: Locator) {
   const b = await l.boundingBox();
@@ -161,10 +171,7 @@ test.describe('every menu is seen, on top and inside the window', () => {
   });
 
   test('a browser without the Popover API: the menus come from a portal, still seen and on top', async ({ page }) => {
-    // Safari before 17, Chrome before 114, Firefox before 125.
-    await page.addInitScript(() => {
-      delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
-    });
+    await noPopover(page);
     await grid(page, { width: 1440, height: 900 });
     await more(page, RES.a1).click();
     await expect(page.getByRole('menu')).toHaveAttribute('data-layer', 'portal');
@@ -176,6 +183,12 @@ test.describe('every menu is seen, on top and inside the window', () => {
     }
     await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'no popover, the workspace entry');
     await check(page, page.getByRole('button', { name: 'View' }).first(), 'no popover, View');
+    // An item of the entry's menu is the menu's, not a press on the entry
+    // (whose handle would hold the pointer, and the click with it).
+    await page.getByRole('button', { name: /^Workspace menu: / }).first().click();
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    await expect(page.getByRole('dialog'), '[regression] Rename… in the workspace entry’s menu opened nothing').toBeVisible();
+    await page.keyboard.press('Escape');
   });
 
   test('a short window: the bottom row’s More stays inside it', async ({ page }) => {
@@ -276,12 +289,21 @@ test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
     return { app, conn };
   }
 
+  /** Nothing reached the app's frames, and no frame has the keys: read a
+   * moment after (the frames' events come from another process), within
+   * the settle that follows a menu's closing. */
+  async function untouched(page: Page, app: Frame, conn: Frame, what: string) {
+    await page.waitForTimeout(150);
+    expect(await seen(app), `${SECURE} ${what} reached the app`).toEqual([]);
+    expect(await seen(conn), `${SECURE} ${what} reached the app's frame`).toEqual([]);
+    expect(await page.evaluate(() => document.activeElement?.tagName), `${SECURE} ${what} gave a frame the keys`).not.toBe(
+      'IFRAME',
+    );
+  }
+
   for (const layer of ['top', 'portal'] as const) {
     test(`[secure] choosing an item, or pressing outside to close the menu, reaches no frame; the menu gives no frame the keys (${layer})`, async ({ page }) => {
-      if (layer === 'portal')
-        await page.addInitScript(() => {
-          delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
-        });
+      if (layer === 'portal') await noPopover(page);
       const { app, conn } = await setup(page);
       const trigger = more(page, RES.a1);
       const s = await boxOf(slot(page, RES.a1));
@@ -290,44 +312,47 @@ test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
         const y = b.y + b.height / 2;
         return x > s.x && x < s.x + s.width && y > s.y && y < s.y + s.height;
       };
-
-      // Choosing an item that lies over the app's frame (Even sizes: the panes
-      // are even already, so nothing moves and no settle follows the layout).
-      await trigger.click();
       const menu = page.getByRole('menu');
-      await expect(menu).toBeVisible();
-      await expect(menu).toHaveAttribute('data-layer', layer);
-      expect(await unseen(menu)).toEqual([]);
-      const item = menu.getByRole('menuitem', { name: 'Even sizes' });
-      const ib = await boxOf(item);
-      expect(over(ib), 'the item lies over the app').toBe(true);
-      expect(
-        await page.evaluate(() => document.activeElement?.tagName),
-        `${SECURE} the open menu gave a frame the keys`,
-      ).not.toBe('IFRAME');
-      await page.mouse.click(ib.x + ib.width / 2, ib.y + ib.height / 2);
-      await expect(menu).toHaveCount(0);
-      await expect(trigger).toBeFocused();
-      await page.waitForTimeout(150);
-      expect(await seen(app), `${SECURE} the app under the menu saw the item chosen`).toEqual([]);
-      expect(await seen(conn), `${SECURE} the app's frame under the menu saw the item chosen`).toEqual([]);
+      // Even sizes: the panes are even already, so nothing moves and no
+      // settle of the layout's follows; it lies over the app's frame.
+      const evenSizes = async () => {
+        await trigger.click();
+        await expect(menu).toBeVisible();
+        await expect(menu).toHaveAttribute('data-layer', layer);
+        expect(await unseen(menu)).toEqual([]);
+        const ib = await boxOf(menu.getByRole('menuitem', { name: 'Even sizes' }));
+        expect(over(ib), 'the item lies over the app').toBe(true);
+        expect(await page.evaluate(() => document.activeElement?.tagName), `${SECURE} the open menu gave a frame the keys`).not.toBe(
+          'IFRAME',
+        );
+        return { x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 };
+      };
 
-      // An outside press over the app closes the menu, and is not the app's.
+      // Chosen with a click.
+      let at = await evenSizes();
+      await page.mouse.click(at.x, at.y);
+      await expect(menu).toHaveCount(0);
+      await untouched(page, app, conn, 'choosing the item over it');
+      await expect(trigger).toBeFocused();
+
+      // Chosen with a double click: its second press lands where the menu was.
+      at = await evenSizes();
+      await page.mouse.dblclick(at.x, at.y);
+      await expect(menu).toHaveCount(0);
+      await untouched(page, app, conn, "a double click's second press on the item");
+
+      // An outside press over the app closes the menu, and a second press
+      // right after it lands where the menu's closing uncovered: neither is
+      // the app's.
+      await page.waitForTimeout(SETTLE_MS + 100);
       await trigger.click();
       await expect(menu).toBeVisible();
       const mb = await boxOf(menu);
       const p = { x: s.x + s.width / 2, y: Math.max(mb.y + mb.height + 40, s.y + s.height * 0.75) };
       await page.mouse.click(p.x, p.y);
       await expect(menu).toHaveCount(0);
-      // The frames' events come a moment after the press (another process);
-      // read within the settle that follows the menu's closing.
-      await page.waitForTimeout(150);
-      expect(await seen(app), `${SECURE} the press that closed the menu reached the app`).toEqual([]);
-      expect(await seen(conn), `${SECURE} the press that closed the menu reached the app's frame`).toEqual([]);
-      expect(
-        await page.evaluate(() => document.activeElement?.tagName),
-        `${SECURE} closing the menu gave a frame the keys`,
-      ).not.toBe('IFRAME');
+      await page.mouse.click(p.x, p.y);
+      await untouched(page, app, conn, 'the press that closed the menu, or the next');
 
       // Not vacuous: after the settle that same point is the app's.
       await page.waitForTimeout(SETTLE_MS + 200);
@@ -340,6 +365,49 @@ test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
         .toBe(true);
     });
   }
+
+  test('[secure] a press on a header’s handle right after a menu closed gives its pane no keys; its buttons still work', async ({ page }) => {
+    await setup(page);
+    const menu = page.getByRole('menu');
+    // Another pane's More: one press closes this menu and opens that one.
+    await more(page, RES.a1).click();
+    await expect(menu).toHaveAccessibleName(`More: ${RES.a1.label}`);
+    await more(page, RES.termA).click();
+    await expect(menu).toHaveAccessibleName(`More: ${RES.termA.label}`);
+    // A press on termA's handle within the settle: not a press on it.
+    const n = await boxOf(head(page, RES.termA).getByTestId('pane-name'));
+    await page.keyboard.press('Escape');
+    await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
+    await expect(menu).toHaveCount(0);
+    await page.waitForTimeout(SETTLE_MS + 100);
+    await expect(slot(page, RES.termA), `${SECURE} a press on a header within the menu's settle gave its pane the keys`).not.toHaveAttribute(
+      'data-keys',
+      'true',
+    );
+    // After it, the same press is the user's: termA gets the keys.
+    await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
+    await expect(slot(page, RES.termA)).toHaveAttribute('data-keys', 'true');
+  });
+
+  test('a menu opened from the keys during the settle takes the pointer, though its header does not', async ({ page }) => {
+    await setup(page);
+    // A change: the settle starts; a press held down in the dashboard (the
+    // sidebar's blank) keeps it going.
+    const sep = workspace(page).getByRole('separator', { name: 'Resize panes' });
+    await sep.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.mouse.move(120, 600);
+    await page.mouse.down();
+    await expect(head(page, RES.a1)).toHaveAttribute('data-inert', 'true');
+    await more(page, RES.a1).focus();
+    await page.keyboard.press('ArrowDown');
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await expect(head(page, RES.a1)).toHaveAttribute('data-inert', 'true');
+    expect(await unseen(menu), 'the menu, opened within the settle').toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
 
   test('a menu closes on an outside press and on a change of the panes’ rectangles', async ({ page }) => {
     await setup(page);
@@ -359,3 +427,144 @@ test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
     await expect(menu).toHaveCount(0);
   });
 });
+
+test.describe('LEM_PANES off: the old view’s menus', () => {
+  test('[secure] pressing outside to close the menu over a hostile app, and the press right after, reach no frame', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signIn(page, 'u1', '/workspace');
+    await open(page, RES.a1);
+    const app = await contentFrame(page, RES.a1);
+    const conn = await resourceFrame(page, RES.a1);
+    await activate(page, RES.a1);
+    await page.waitForTimeout(SETTLE_MS + 100);
+    await watchPointer(app);
+    await watchPointer(conn);
+    const s = await boxOf(slot(page, RES.a1));
+    const menu = page.getByRole('menu');
+    await workspace(page).getByRole('button', { name: `More: ${RES.a1.label}`, exact: true }).click();
+    await expect(menu).toBeVisible();
+    expect(await unseen(menu)).toEqual([]);
+    const mb = await boxOf(menu);
+    const p = { x: s.x + s.width / 2, y: Math.max(mb.y + mb.height + 40, s.y + s.height * 0.75) };
+    await page.mouse.click(p.x, p.y);
+    await expect(menu).toHaveCount(0);
+    await page.mouse.click(p.x, p.y);
+    await page.waitForTimeout(150);
+    expect(await seen(app), `${SECURE} the press that closed the menu, or the next, reached the app`).toEqual([]);
+    expect(await seen(conn), `${SECURE} the press that closed the menu, or the next, reached the app's frame`).toEqual([]);
+    expect(
+      await page.evaluate(() => document.activeElement?.tagName),
+      `${SECURE} the press that closed the menu, or the next, gave a frame the keys`,
+    ).not.toBe('IFRAME');
+    // Not vacuous: after the settle that same point is the app's.
+    await page.waitForTimeout(SETTLE_MS + 200);
+    await activate(page, RES.a1);
+    await expect
+      .poll(async () => {
+        await page.mouse.click(p.x, p.y);
+        return (await seen(app)).includes('pointerdown');
+      })
+      .toBe(true);
+  });
+});
+
+// A share of alpha's shell to Carol, active, and Carol connected: the Share
+// dialog lists it with a More, and full screen shows her in the pill, whose
+// menu stops it. The fake CP serves no shares: these answers are the page's.
+const json = (route: Route, status: number, body: unknown) =>
+  route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const CAROL_SHARE = {
+  id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9C4',
+  machine_id: RES.termA.machine,
+  machine_alias: 'alpha',
+  resource: RES.termA.id,
+  resource_label: RES.termA.label,
+  role: 'terminal.viewer',
+  state: 'active',
+  lifetime: 7 * 86400,
+  created_at: Date.now() - 7_200_000,
+  invite_expires_at: Date.now() + 5 * 86_400_000,
+  not_after: Date.now() + 6 * 86_400_000,
+  owner_id: U1,
+  owner_name: 'Ada',
+  owner_provider: 'Google',
+  grantee_id: 'u_carol',
+  grantee_name: 'Carol Nguyen',
+  grantee_email: 'carol@example.org',
+  grantee_provider: 'Google',
+};
+async function sharedToCarol(page: Page): Promise<void> {
+  await page.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    if (!res.ok()) return r.fulfill({ response: res });
+    return json(r, res.status(), { ...((await res.json()) as Record<string, unknown>), sharing: true });
+  });
+  await page.route(`${D}/v1/shares`, (r) => (r.request().method() === 'GET' ? json(r, 200, { shares: [CAROL_SHARE] }) : r.fallback()));
+  await page.route(`${D}/v1/shared`, (r) => json(r, 200, { shares: [], invitations_total: 0 }));
+  await page.route(`${D}/v1/machines/*/presence`, (r) =>
+    json(r, 200, {
+      online: true,
+      attached_by: [
+        { resource: RES.termA.id, user_id: U1, mode: 'control', name: 'Ada' },
+        { resource: RES.termA.id, user_id: 'u_carol', mode: 'view', name: 'Carol Nguyen' },
+      ],
+    }),
+  );
+}
+
+/** The open menu's place in the document: inside the open modal dialog or
+ * the fullscreen element, if either holds its button. */
+const hostOf = (menu: Locator) =>
+  menu.evaluate((m) => ({
+    inDialog: m.closest('dialog[open]') !== null,
+    inFullscreen: document.fullscreenElement === null ? null : document.fullscreenElement.contains(m),
+  }));
+
+test.describe('menus in a modal dialog and in full screen', () => {
+  for (const layer of ['top', 'portal'] as const) {
+    test(`the Share dialog's row More and the full-screen pill's menu are seen and work (${layer})`, async ({ page }) => {
+      if (layer === 'portal') await noPopover(page);
+      await setGlobalHooks(['panes']);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await sharedToCarol(page);
+      await signIn(page, 'u1', '/workspaces');
+
+      // The Share dialog (a modal <dialog>): its row's More.
+      await go(page, `/machines/${RES.termA.machine}`);
+      await page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: `More: ${RES.termA.label}` }).click();
+      await page.getByRole('dialog', { name: RES.termA.label }).getByRole('button', { name: 'Share…' }).click();
+      const d = page.getByRole('dialog', { name: `Share "${RES.termA.label}"` });
+      await expect(d).toBeVisible();
+      const rowMore = d.getByRole('button', { name: 'More: Carol Nguyen' });
+      await rowMore.click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toHaveAttribute('data-layer', layer);
+      expect((await hostOf(menu)).inDialog, 'the menu is in the dialog').toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(d, 'Escape closed the menu, not the dialog').toBeVisible();
+      await check(page, rowMore, `${layer}, the Share dialog's row`);
+      await page.keyboard.press('Escape');
+      await expect(d).toHaveCount(0);
+
+      // Full screen: the pill beside Exit, its menu.
+      await open(page, RES.termA);
+      await more(page, RES.termA).click();
+      await page.getByRole('menuitem', { name: 'Full screen' }).click();
+      const pill = page.getByTestId('presence-pill').getByRole('button');
+      await expect(pill).toBeVisible();
+      // Closed by its button, not Escape: Escape also leaves browser full
+      // screen (WebKit), and the panes' change then closes the next menu.
+      await page.waitForTimeout(SETTLE_MS + 200);
+      await pill.click();
+      await expect(menu).toHaveAttribute('data-layer', layer);
+      expect((await hostOf(menu)).inFullscreen, 'the menu is in the fullscreen element, if there is one').not.toBe(false);
+      await expect(menu.getByRole('menuitem').first()).toBeFocused();
+      expect(await unseen(menu), `${layer}, the full-screen pill: the open menu is not seen`).toEqual([]);
+      await expect(menu.getByRole('menuitem', { name: 'Stop sharing with Carol Nguyen' })).toBeVisible();
+      await pill.click();
+      await expect(menu).toHaveCount(0);
+      await page.getByTestId('exit-full').click();
+    });
+  }
+});
+

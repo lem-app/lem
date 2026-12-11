@@ -2306,14 +2306,48 @@
       }
     ]
   },
-  "tiling-menu-slots": {
-    "control": "ADR-0015 §5.2: while a menu is open in the Workspaces view (it may lie over a frame) no slot takes the pointer: removed, the press outside that only closes a menu is the pane's under it (its focus-guard cover gives the hostile frame the keys)",
-    "spec": "choosing an item, or pressing outside to close the menu",
+  "menu-slots": {
+    "control": "ADR-0015 §5.2: while a menu is open, in either view, no frame slot takes the pointer (FrameSlot, useMenuShield): removed, the press outside that only closes a menu is the pane's under it (its focus-guard cover gives the hostile frame the keys)",
+    "spec": "pressing outside to close the menu",
     "target": "dashboard",
     "edits": [
       {
-        "find": "off: slotsOff || menuOpen,",
-        "replace": "off: slotsOff,"
+        "find": "menuShield && \"pointer-events-none\"",
+        "replace": "false"
+      }
+    ]
+  },
+  "menu-settle": {
+    "control": "ADR-0015 §5.2 the settle: after the last menu closes, no frame slot takes the pointer until no press is down and 300 ms have passed: removed, a double click's second press on an item, or a press right after the one that closed a menu, lands in the frame the menu lay over",
+    "spec": "choosing an item, or pressing outside to close the menu|pressing outside to close the menu over a hostile app",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "menusSettling = true;",
+        "replace": "menusSettling = false;"
+      }
+    ]
+  },
+  "menu-head-settle": {
+    "control": "ADR-0015 §5.2: while a menu is open and through the settle after it, a press on a pane header's handle does nothing: removed, a press that closes a menu, or a double click's second where one lay, gives that header's pane the keys",
+    "spec": "a press on a header’s handle right after a menu closed",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (!menusSettled()) return;",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "menu-portal-no-drag": {
+    "control": "The menus without the Popover API: the portal's panel is marked data-no-drag as its button is (its events bubble through the button's React tree): removed, a press on an item is a press on the handle around the button (a workspace entry's holds the pointer, so the item's click never comes; a pane header's would give its pane the keys, which menu-head-settle also stops)",
+    "spec": "a browser without the Popover API",
+    "target": "dashboard",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "\"data-no-drag\": \"menu\"",
+        "replace": "\"data-no-drag-off\": \"menu\""
       }
     ]
   },

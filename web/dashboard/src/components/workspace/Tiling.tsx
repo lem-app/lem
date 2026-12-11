@@ -50,7 +50,7 @@ import {
 } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
-import { closeMenus, useMenuOpen } from '@/components/ui/menu';
+import { closeMenus, menusSettled } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
 import { canSplit, keyOf, parentOf, type Side } from '@/runtime/layout/ops';
 import { leaves } from '@/runtime/layout/model';
@@ -318,24 +318,12 @@ export function Tiling({
     return () => window.clearTimeout(timer);
   }, [settling, sig, presses]);
 
-  // A menu (ui/menu.tsx) may lie over a frame: while one is open no slot
-  // takes the pointer, so neither a click on an item nor the press outside
-  // that closes it reaches a frame; and its closing is a change like any
-  // other, the settle follows (§5.2).
-  const menuOpen = useMenuOpen();
-  const hadMenu = useRef(false);
-  useLayoutEffect(() => {
-    if (menuOpen) {
-      hadMenu.current = true;
-      return;
-    }
-    if (!hadMenu.current) return;
-    hadMenu.current = false;
-    changed.current = performance.now();
-    setSettling(true);
-  }, [menuOpen]);
-  // It closes at a drag's press, the settle, any change of the shown slots
-  // and a workspace switch: it was placed from where its button was.
+  // A menu (ui/menu.tsx) closes at a drag's press, the settle, any change of
+  // the shown slots and a workspace switch: it was placed from where its
+  // button was. While one is open, and through the settle after it, no frame
+  // slot takes the pointer (FrameSlot) and a press on a header's handle does
+  // nothing (onPress below); the headers' buttons still work, so a press on
+  // another More closes one menu and opens the other.
   useEffect(() => {
     if (dragNow !== null || settling) closeMenus();
   }, [dragNow, settling]);
@@ -642,6 +630,9 @@ export function Tiling({
                 onHeight={(h) => setHeads((m) => (m.get(t.key) === h ? m : new Map(m).set(t.key, h)))}
                 onEnter={() => giveKeys(t.key)}
                 onPress={(e) => {
+                  // A press that closes a menu, or a double click's second
+                  // landing where one was: not a press on this header.
+                  if (!menusSettled()) return;
                   if (narrow || tab === null) {
                     giveKeys(t.key);
                     return;
@@ -691,7 +682,7 @@ export function Tiling({
                 },
                 edge: compact || full !== null || narrow,
                 share: tab.guest !== undefined,
-                off: slotsOff || menuOpen,
+                off: slotsOff,
                 held: h,
               }}
             />

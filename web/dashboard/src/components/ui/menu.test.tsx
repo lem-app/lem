@@ -15,9 +15,21 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MenuButton, closeMenus, placeMenu, useMenuOpen } from './menu';
+import {
+  MENU_SETTLE_MS,
+  MenuButton,
+  closeMenus,
+  menusSettled,
+  placeMenu,
+  useMenuOpen,
+  useMenuShield,
+} from './menu';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // No press left down for the next test (the store is the module's).
+  fireEvent.pointerUp(window);
+});
 
 describe('placeMenu', () => {
   const at = (left: number, top: number, w = 24, h = 24) => ({ left, top, right: left + w, bottom: top + h });
@@ -47,8 +59,15 @@ describe('placeMenu', () => {
 });
 
 function Probe() {
-  return <span data-testid="open">{String(useMenuOpen())}</span>;
+  return (
+    <>
+      <span data-testid="open">{String(useMenuOpen())}</span>
+      <span data-testid="shield">{String(useMenuShield())}</span>
+    </>
+  );
 }
+
+const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
 
 function Harness({ onPick = () => undefined }: { onPick?: () => void }) {
   return (
@@ -216,5 +235,66 @@ describe('MenuButton', () => {
     act(() => closeMenus());
     expect(screen.queryByRole('menu')).toBeNull();
     expect(probe.textContent).toBe('false');
+  });
+
+  it('unmounted while open: no longer counted open, and the settle still ends', async () => {
+    const { rerender } = render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByTestId('open').textContent).toBe('true');
+    rerender(<Probe />);
+    expect(screen.getByTestId('open').textContent).toBe('false');
+    expect(screen.getByTestId('shield').textContent).toBe('true');
+    await wait(MENU_SETTLE_MS + 100);
+    expect(screen.getByTestId('shield').textContent).toBe('false');
+    expect(menusSettled()).toBe(true);
+  });
+
+  it('the shield: on while open, on through the settle after the last closes, held while a press is down', async () => {
+    render(<Harness />);
+    const shield = screen.getByTestId('shield');
+    await wait(MENU_SETTLE_MS + 50);
+    expect(shield.textContent).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(shield.textContent).toBe('true');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(screen.getByTestId('open').textContent).toBe('false');
+    expect(shield.textContent).toBe('true');
+    // A press down holds it past the settle; its end starts the wait again.
+    fireEvent.pointerDown(window);
+    await wait(MENU_SETTLE_MS + 100);
+    expect(shield.textContent).toBe('true');
+    fireEvent.pointerUp(window);
+    await wait(MENU_SETTLE_MS / 2);
+    expect(shield.textContent).toBe('true');
+    await wait(MENU_SETTLE_MS);
+    expect(shield.textContent).toBe('false');
+  });
+
+  it('without the top layer, in an open modal dialog: the portal is inside the dialog, not under it', () => {
+    render(
+      <dialog open data-testid="dlg">
+        <Harness />
+      </dialog>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const menu = screen.getByRole('menu');
+    expect(menu.parentElement).toBe(screen.getByTestId('dlg'));
+    expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]);
+  });
+
+  it('without the top layer, in the fullscreen element: the portal is inside it', () => {
+    render(
+      <section data-testid="fs">
+        <Harness />
+      </section>,
+    );
+    const fs = screen.getByTestId('fs');
+    Object.defineProperty(document, 'fullscreenElement', { value: fs, configurable: true });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      expect(screen.getByRole('menu').parentElement).toBe(fs);
+    } finally {
+      Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
+    }
   });
 });
