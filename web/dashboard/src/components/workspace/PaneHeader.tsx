@@ -393,7 +393,8 @@ export function PaneHeader({
             : tab?.guest !== undefined
               ? 'border-sky-500'
               : 'border-border'),
-        compact && tone !== 'active' ? 'bg-subtle' : 'bg-surface',
+        // Among panes, the others' headers sit a tone down; compact's always do.
+        tone === 'dim' || (compact && tone !== 'active') ? 'bg-subtle' : 'bg-surface',
         tone === 'dim' ? 'text-muted-foreground' : 'text-foreground',
         tried && 'ring-2 ring-amber-500 ring-inset',
         !narrow && 'cursor-grab active:cursor-grabbing',
