@@ -54,6 +54,7 @@ import {
 } from '@/components/workspace/Panes';
 import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
+import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { TabStrip } from '@/components/workspace/TabStrip';
 import { Tiling } from '@/components/workspace/Tiling';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
@@ -621,6 +622,12 @@ export function WorkspaceView({
         <div className="relative">
           <KeysLineView line={full ? null : line} />
         </div>
+        {/* Every terminal's signals kept told whether it is shown, as the tab
+            strip's tabs do with LEM_PANES off: a pane's header is drawn only
+            while its pane is (TabSignals.tsx). */}
+        {slots.map((t) => (
+          <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={paneOf(t.id) !== null} />
+        ))}
         <Tiling
           view={view}
           tiles={view.tiles}

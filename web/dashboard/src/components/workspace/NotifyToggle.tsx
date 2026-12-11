@@ -16,7 +16,9 @@
 /**
  * Notifications, on or off (runtime/notify.ts): the one place the browser's
  * permission is asked, in the user's click. Not shown where the browser
- * has no notifications.
+ * has no notifications. With LEM_PANES off it is in the tab strip; with it
+ * on, at the sidebar's foot beside View, or in the strip the hidden sidebar
+ * leaves (`ghost`: drawn as the buttons beside it).
  */
 
 import { BellSimpleIcon, BellSimpleSlashIcon } from '@phosphor-icons/react';
@@ -25,14 +27,14 @@ import { LemContext } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { notifierFor, type Notifier } from '@/runtime/notify';
 
-function Toggle({ notifier }: { notifier: Notifier }) {
+function Toggle({ notifier, ghost }: { notifier: Notifier; ghost: boolean }) {
   const state = useSyncExternalStore(notifier.subscribe, notifier.snapshot);
   if (state === 'unsupported') return null;
   const on = state === 'on';
   return (
     <Button
-      size="sm"
-      variant="outline"
+      size={ghost ? 'icon-sm' : 'sm'}
+      variant={ghost ? 'ghost' : 'outline'}
       className="max-md:hidden"
       aria-label="Notifications"
       aria-pressed={on}
@@ -56,8 +58,8 @@ function Toggle({ notifier }: { notifier: Notifier }) {
   );
 }
 
-export function NotifyToggle() {
+export function NotifyToggle({ ghost = false }: { ghost?: boolean }) {
   const lem = useContext(LemContext);
   if (lem === null) return null;
-  return <Toggle notifier={notifierFor(lem.session.user.id)} />;
+  return <Toggle notifier={notifierFor(lem.session.user.id)} ghost={ghost} />;
 }

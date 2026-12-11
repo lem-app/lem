@@ -43,6 +43,7 @@ import {
   useRelayUsage,
 } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
+import { NotifyToggle } from '@/components/workspace/NotifyToggle';
 import { ViewMenu } from '@/components/workspace/PaneHeader';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
 import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
@@ -170,7 +171,12 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
       </nav>
       <div className="flex shrink-0 flex-col gap-3 border-t border-border px-3 pt-4 pb-3">
         <RelayMeter />
-        {list && <ViewMenu />}
+        {list && (
+          <div className="flex items-center justify-between gap-2">
+            <ViewMenu />
+            <NotifyToggle ghost />
+          </div>
+        )}
         <NavLink variant="side" path="/settings" current={route.name === 'settings'} icon={GearSixIcon}>
           Settings &amp; security
         </NavLink>

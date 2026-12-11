@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Terminal status, the dashboard's side (ADR-0015 §6.7, §10, as proposed
+ * Terminal status, the dashboard's side (ADR-0015 §6.7, §10, accepted
  * 2026-12-10; term.js, Status): what a terminal frame says of its program,
  * for the terminal's tab. Display only: none of it moves the keys, switches
  * or reorders anything, or reaches the frame or the engine.
@@ -252,6 +252,7 @@ export class SignalStore {
   private set(v: Partial<Signals>): void {
     this.snap = { ...this.snap, ...v };
     for (const fn of this.listeners) fn();
+    for (const fn of anyListeners) fn();
   }
 
   /** Whether the user is looking at the terminal: shown in a pane of a
@@ -276,6 +277,7 @@ export class SignalStore {
     if (this.snap === NO_SIGNALS) return;
     this.snap = NO_SIGNALS;
     for (const fn of this.listeners) fn();
+    for (const fn of anyListeners) fn();
   }
 
   /** A message the FrameHost took from this terminal's frame. */
@@ -307,6 +309,18 @@ export class SignalStore {
 }
 
 const stores = new WeakMap<object, SignalStore>();
+const anyListeners = new Set<() => void>();
+
+/** Told of every change of any frame's signals (the workspace list's dots). */
+export function subscribeAny(fn: () => void): () => void {
+  anyListeners.add(fn);
+  return () => anyListeners.delete(fn);
+}
+
+/** The signals of one frame, if it has any yet (none made here). */
+export function peekSignals(host: object): SignalStore | undefined {
+  return stores.get(host);
+}
 
 /** The signals of one frame (a FrameHost), made on first use (with `clock`:
  * tests). */

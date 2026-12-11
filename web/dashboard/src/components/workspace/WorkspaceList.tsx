@@ -21,7 +21,9 @@
  * panes (a row), or, the sidebar hidden, as a strip of numbers. In every
  * mount an entry switches on a click, takes a pane dropped on it (the panes'
  * drag, tiling/drag.ts), is dragged to reorder, and has Rename… and Close in
- * its menu.
+ * its menu. An entry whose workspace holds a terminal that needs the user
+ * (its bell, or blocked, done or failed while not looked at) has the
+ * attention dot (TabSignals.tsx), so a pane not shown is not missed.
  *
  * Reordering is a drag like every other (§5.2): pointer capture on the
  * entry, every slot without the pointer from the press, the cover from the
@@ -54,6 +56,7 @@ import { cn } from '@/lib/utils';
 import { MAX_WORKSPACES, panesOf, type Item } from '@/runtime/layout/model';
 import { tile } from '@/runtime/layout/tile';
 import type { Tab } from '@/runtime/workspace';
+import { useAttention } from './TabSignals';
 import {
   DRAG_START,
   capture,
@@ -238,6 +241,21 @@ interface Reorder {
   to: number;
 }
 
+/** The attention dot of an entry whose workspace holds a terminal that needs the user. */
+function EntryAttention({ tabs, strip }: { tabs: readonly Tab[]; strip: boolean }) {
+  if (!useAttention(tabs)) return null;
+  return (
+    <span
+      className={cn('inline-flex shrink-0', strip && 'pointer-events-none absolute top-0.5 right-0.5')}
+      data-testid="ws-attention"
+      title="Needs attention"
+    >
+      <span aria-hidden="true" className="size-2 rounded-full bg-amber-500 ring-2 ring-amber-200" />
+      <span className="sr-only">, needs attention</span>
+    </span>
+  );
+}
+
 export function WorkspaceList({ mount, className }: { mount: ListMount; className?: string }) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
@@ -362,6 +380,10 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
                   </>
                 )}
               </button>
+              <EntryAttention
+                tabs={tabs.filter((x) => panesOf(w.root).includes(x.id))}
+                strip={mount === 'strip'}
+              />
               {mount !== 'strip' && (
                 <span data-no-drag="" className="shrink-0">
                   <MenuButton

@@ -1,10 +1,10 @@
 # Terminal status: title, bell, program state
 
-**Status:** proposed 2026-12-10, waiting for the owner's decision (ADR-0015 §6.7 and §10, and
-ADR-0003 §5, carry the same proposal). Built as stage 1. The escape format is not Lem's: it is
+**Status:** accepted 2026-12-10 (ADR-0015 §6.7 and §10, and ADR-0003 §5, record the same rules):
+a program's title on the user's own machines only, never on a terminal shared with them, and system
+notifications behind the user's own switch. Built as stage 1. The escape format is not Lem's: it is
 OSC 7501 as published (revision 0.4). What Lem takes from it, what it drops, the frame messages and
-how the dashboard shows them are Lem's proposal, open to change before anything else depends on
-them.
+how the dashboard shows them are Lem's.
 
 ## What a program can send
 
@@ -45,6 +45,12 @@ Defined in `internal/protocol/wire/schema.json`, documented in `messages.md`.
 
 ## What the dashboard shows
 
+With `LEM_PANES` off, on the terminal's tab in the tab strip. With it on there is no tab strip:
+the same signals, by the same rules, are in the pane's header, and a pane that is not shown (in
+another workspace, or hidden by Zoom or the fit rule) keeps its signals for when it is. A
+workspace that holds a terminal needing the user (the attention dot below) has the dot on its
+entry in the workspace list, so a pane not shown is not missed. Below, "tab" is either.
+
 The dashboard takes all three from terminal frames only, at most 4 a second per frame for each
 kind. Past that a title or state waits, and the latest waiting one is applied as soon as the rate
 allows, so the tab always ends on the program's last word. A bell past it is dropped (the tab is
@@ -56,13 +62,15 @@ marked already).
   when it is. Shared terminals too.
 - **Title: on the user's own machines only.** Never on a terminal shared with the user: there it
   would be text a stranger's program sets, in the guest's chrome. On the user's own machines:
-  - last on the tab, after the label, the machine name and every mark of the dashboard's;
+  - last on the tab, after the label, the machine name and every mark of the dashboard's (in a
+    pane's header: after the name, the machine, the connection and the marks, before the header's
+    buttons);
   - in a style none of those use: italic, quieter, inside the dashboard's own quotation marks,
     behind a thin rule; in `<bdi>`;
-  - it takes only the room left once the label and machine name have theirs, so it is cut to
-    nothing before either loses a character;
-  - not part of the tab button's accessible name: the button's description says "Program title:
-    …";
+  - it takes only the room left once the label (the pane's name) and machine name have theirs, so
+    it is cut to nothing before either loses a character;
+  - not part of the tab button's (the pane name's) accessible name: the button's description says
+    "Program title: …";
   - cleaned again for the chrome: invisible and format characters (Hangul fillers, joiners,
     variation selectors, tag characters, U+206A to U+206F, U+FFF9 to U+FFFB, bidi controls) are
     dropped; only letters, combining marks (at most 2 on a letter or digit, none on anything else),
@@ -86,15 +94,19 @@ shared screen.
 
 ## Notifications
 
-Off until the user turns on **Notifications** in the Workspace; the browser's permission is asked
-only in that click, and a permission granted before turns nothing on. When on, `blocked`, `done`,
+Off until the user turns on **Notifications** (in the tab strip, or with `LEM_PANES` on at the
+sidebar's foot beside View, or in the strip the hidden sidebar leaves); the browser's permission is
+asked only in that click, and a permission granted before turns nothing on. When on, `blocked`, `done`,
 `error` or a bell on a tab not looked at raises one, only while the page is hidden: title "Lem",
 body "*tab label* on *machine*: Needs you" (or Done, Failed, Bell). Never a program's text; never
 for a terminal shared with the user; at most one per tab every 30 s and 3 a minute.
 
 A click on one brings the window back with the keys in the dashboard, on the named tab's button,
-never in a terminal: a click or Enter there shows that tab and gives it the keys. Keys typed before
-that reach no terminal.
+never in a terminal: a click or Enter there shows that tab and gives it the keys. With `LEM_PANES`
+on, the button is the named pane's name in its header when that pane is shown (Enter gives it the
+keys); when it is not (another workspace, Zoom, full screen), the keys are taken off whatever had
+them and stay in the dashboard. The focus guard's hush and the tiling's settle apply to that Enter
+as to any other. Keys typed before that reach no terminal.
 
 ## tmux
 

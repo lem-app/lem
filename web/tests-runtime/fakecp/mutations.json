@@ -2502,5 +2502,54 @@
         "replace": "text-muted-foreground"
       }
     ]
+  },
+  "status-panes-title-last": {
+    "control": "Review of #303 S1-1, with LEM_PANES on: the title comes last in the pane's header, after the name, the machine, the connection and every mark",
+    "spec": "LEM_PANES on: a program's title in its pane's header",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "jsxRuntimeExports.jsx(TabMarks, { signals: sig }),\n    /* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title, className: cn(compact && \"text-[11px]\") })\n",
+        "replace": "jsxRuntimeExports.jsx(TabMarks, { signals: sig })\n"
+      },
+      {
+        "find": "jsxRuntimeExports.jsx(ConnChip, { tab, small }),",
+        "replace": "jsxRuntimeExports.jsx(TabTitle, { title: sig.title }), /* @__PURE__ */ jsxRuntimeExports.jsx(ConnChip, { tab, small }),"
+      }
+    ]
+  },
+  "status-panes-title-gives-way": {
+    "control": "Review of #303 S1-2, with LEM_PANES on: the title takes only the room left; the pane's name and machine never shrink for it",
+    "spec": "LEM_PANES on: a 120-byte title gives way first",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "className: \"min-w-0 grow basis-0 overflow-hidden\"",
+        "replace": "className: \"min-w-0 overflow-hidden\""
+      }
+    ]
+  },
+  "status-panes-guest-title": {
+    "control": "Review of #303 S1-3, with LEM_PANES on: no title in the header of a pane shared with the user (own machines only)",
+    "spec": "LEM_PANES on: a shared pane shows no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return guest && snap.title !== \"\" ? { ...snap, title: \"\" } : snap;",
+        "replace": "return snap;"
+      }
+    ]
+  },
+  "status-panes-click-keys": {
+    "control": "Review of #303 S2-2, with LEM_PANES on: a notification's click leaves the keys in the dashboard (the named pane's name, or off any frame), never in a terminal",
+    "spec": "LEM_PANES on: a notification's click",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "replace": "        window.focus();\n",
+        "count": 2
+      }
+    ]
   }
 }

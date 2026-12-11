@@ -147,8 +147,8 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await typeIn(owner, mine, `echo ${live}\r`, live);
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(live, { timeout: 20_000 });
 
-  // A program's title, through the engine's real tmux (ADR-0015 §10, as
-  // proposed): a hostile one (a bidi override, a Hangul filler, an emoji,
+  // A program's title, through the engine's real tmux (ADR-0015 §10,
+  // accepted 2026-12-10): a hostile one (a bidi override, a Hangul filler, an emoji,
   // 400 more characters) shows on the owner's tab cleaned and cut; never on
   // the guest's, whose machine it is not.
   const mark = uniq('ttl');

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A terminal tab's signals (ADR-0015 §10, as proposed): the program's title
+// A terminal tab's signals (ADR-0015 §10, accepted 2026-12-10): the program's title
 // last, in its own style, on the user's own machines only and only while
 // the connection is open; the dashboard's word for its state; the attention
 // dot; and the Notifications control, which alone asks the browser.
@@ -28,7 +28,15 @@ import { signalsOf } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
 import type { TabSnapshot } from './conn';
 import { NotifyToggle } from './NotifyToggle';
-import { TabMarks, TabTitle, titleDescription, useTabSignals } from './TabSignals';
+import {
+  TabMarks,
+  TabSignalKeeper,
+  TabTitle,
+  titleDescription,
+  useAttention,
+  useShownSignals,
+  useTabSignals,
+} from './TabSignals';
 
 function tab(over: Partial<Record<string, unknown>> = {}): Tab {
   return {
@@ -202,6 +210,101 @@ describe('TabSignals', () => {
       </div>,
     );
     expect(screen.getByTestId('x').textContent).toBe('shellalphashellalpha');
+  });
+});
+
+/** A tab whose connection says `conn` (useConn reads it). */
+function connected(over: Partial<Record<string, unknown>>, conn: TabSnapshot = OPEN): Tab {
+  return tab({ conn: { subscribe: () => () => {}, snapshot: conn }, ...over });
+}
+
+/** A pane's header as PaneHeader lays out its name and signals (reads only). */
+function PaneProbe({ t, conn = OPEN }: { t: Tab; conn?: TabSnapshot }) {
+  const sig = useShownSignals(t, conn);
+  return (
+    <div data-testid="head">
+      <button type="button" data-testid="pane-name" aria-description={titleDescription(sig.title)}>
+        {t.label} on {t.machineAlias}
+      </button>
+      <TabMarks signals={sig} />
+      <TabTitle title={sig.title} />
+    </div>
+  );
+}
+
+function Dot({ tabs }: { tabs: Tab[] }) {
+  return useAttention(tabs) ? <span data-testid="ws-attention" /> : null;
+}
+
+describe('LEM_PANES on: the keeper, the pane header and the workspace dot', () => {
+  it("[secure] a pane's header shows no title on a terminal shared with the user, its state and bell still", () => {
+    const t = connected({ id: 'tab-pg', host: {}, guest: { role: 'terminal.viewer', owner: 'Ada' } });
+    const s = signalsOf(t.host as object, fakeClock());
+    render(
+      <>
+        <TabSignalKeeper tab={t} active={false} />
+        <PaneProbe t={t} />
+      </>,
+    );
+    act(() => {
+      s.take({ v: 1, t: 'title', s: 'owner build' });
+      s.take({ v: 1, t: 'status', s: 'blocked' });
+      s.take({ v: 1, t: 'bell' });
+    });
+    expect(screen.queryByTestId('term-title')).toBe(null);
+    expect(screen.getByTestId('pane-name').getAttribute('aria-description')).toBe(null);
+    expect(screen.getByTestId('term-state').dataset.state).toBe('blocked');
+    expect(screen.getByTestId('term-attention')).toBeTruthy();
+  });
+
+  it("[secure] a pane's header: the title last, out of the name, and nothing while the connection is not open", () => {
+    const t = connected({ id: 'tab-po', host: {} });
+    const s = signalsOf(t.host as object, fakeClock());
+    const r = render(<PaneProbe t={t} />);
+    act(() => s.take({ v: 1, t: 'title', s: 'prod-db' }));
+    const head = screen.getByTestId('head');
+    expect(head.lastElementChild?.getAttribute('data-testid')).toBe('term-title-box');
+    expect(screen.getByTestId('pane-name').getAttribute('aria-description')).toBe('Program title: prod-db');
+    expect(screen.getByTestId('pane-name').textContent).not.toContain('prod-db');
+    r.rerender(<PaneProbe t={t} conn={{ ...OPEN, status: 'connecting' } as TabSnapshot} />);
+    expect(screen.queryByTestId('term-title')).toBe(null);
+  });
+
+  it("the keeper marks a terminal not shown, its workspace's dot follows, and showing it clears both", () => {
+    const shown = connected({ id: 'tab-k1', host: {} });
+    const away = connected({ id: 'tab-k2', host: {} });
+    const c = fakeClock();
+    signalsOf(shown.host as object, c);
+    const s = signalsOf(away.host as object, c);
+    const r = render(
+      <>
+        <TabSignalKeeper tab={shown} active />
+        <TabSignalKeeper tab={away} active={false} />
+        <Dot tabs={[shown, away]} />
+      </>,
+    );
+    expect(screen.queryByTestId('ws-attention')).toBe(null);
+    act(() => s.take({ v: 1, t: 'bell' }));
+    expect(s.snapshot.attention).toBe(true);
+    expect(screen.getByTestId('ws-attention')).toBeTruthy();
+    r.rerender(
+      <>
+        <TabSignalKeeper tab={shown} active />
+        <TabSignalKeeper tab={away} active />
+        <Dot tabs={[shown, away]} />
+      </>,
+    );
+    expect(s.snapshot.attention).toBe(false);
+    expect(screen.queryByTestId('ws-attention')).toBe(null);
+  });
+
+  it("the keeper clears a terminal's signals while its connection is not open", () => {
+    const t = connected({ id: 'tab-k3', host: {} }, { ...OPEN, status: 'failed' } as TabSnapshot);
+    const s = signalsOf(t.host as object, fakeClock());
+    act(() => s.take({ v: 1, t: 'title', s: 'vim' }));
+    expect(s.snapshot.title).toBe('vim');
+    render(<TabSignalKeeper tab={t} active={false} />);
+    expect(s.snapshot.title).toBe('');
   });
 });
 
