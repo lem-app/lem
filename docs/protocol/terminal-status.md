@@ -102,8 +102,8 @@ shared screen.
 
 ## Notifications
 
-Off until the user turns on **Notifications** (in the tab strip, or with `LEM_PANES` on at the
-sidebar's foot beside View, or in the strip the hidden sidebar leaves); the browser's permission is
+Off until the user turns on **Notifications** (in the tab strip, or with `LEM_PANES` on in the
+account menu); the browser's permission is
 asked only in that click, and a permission granted before turns nothing on. When on, `blocked`, `done`,
 `error` or a bell on a tab not looked at raises one, only while the page is hidden: title "Lem",
 body "*tab label* on *machine*: Needs you" (or Done, Failed, Bell). Never a program's text; never

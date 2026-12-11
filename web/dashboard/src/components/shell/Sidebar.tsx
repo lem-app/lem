@@ -14,12 +14,12 @@
 // Public License for more details.
 
 /**
- * The sidebar (md and up; spec §2 "Shell"): the logo, the main navigation,
- * and, pinned to the bottom, relay usage and one row: the account menu
- * (Settings & security, the pane style and Focus, Sign out), and with the
- * Workspaces view on Notifications, and Hide sidebar on its page. Below md
- * it is not displayed at all, so its account menu is never a second visible
- * one (the top bar has that one).
+ * The sidebar (md and up; spec §2 "Shell"): the logo and Hide sidebar, the
+ * main navigation, and, pinned to the bottom, relay usage and the account
+ * menu (Settings & security; with the Workspaces view on, the pane style,
+ * Focus and Notifications; Sign out). Hidden, the rail (SidebarRail) takes
+ * its place on every page. Below md neither is displayed, so their account
+ * menu is never a second visible one (the top bar has that one).
  */
 
 import {
@@ -51,22 +51,95 @@ import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
-import { NavLink, NewCount, OpenCount } from './nav';
+import { NavLink, NewCount, OpenCount, RailLink } from './nav';
 
-/** The Workspaces view's sidebar hidden to its strip (PaneHeader.tsx
- * EdgeBar, whose first button shows it again). */
-function HideSidebar() {
+/** The sidebar collapsed to its rail, or the rail expanded to the sidebar:
+ * one preference of this device's (view-prefs.ts), on every page. */
+function SidebarToggle({ show }: { show: boolean }) {
   const [, set] = useViewPrefs();
+  const label = show ? 'Show sidebar' : 'Hide sidebar';
   return (
     <Button
       size="icon-sm"
       variant="ghost"
-      aria-label="Hide sidebar"
-      title="Hide sidebar"
-      onClick={() => set({ sidebar: false })}
+      aria-label={label}
+      title={label}
+      aria-expanded={show ? false : true}
+      onClick={() => set({ sidebar: show })}
     >
       <SidebarSimpleIcon aria-hidden="true" />
     </Button>
+  );
+}
+
+/** Where the main navigation's links go, and which is current. */
+function useNav(route: Route) {
+  const lem = useLem();
+  const snap = useSharing();
+  const panes = lem.session.panes === true;
+  return {
+    snap,
+    sharing: snap.state === 'on',
+    list: panes && LIST_MOUNT === 'sidebar',
+    machines: route.name === 'machines' || route.name === 'machine' || route.name === 'enroll',
+    workspacesPath: panes ? WORKSPACES_PATH : '/workspace',
+    workspacesLabel: panes ? 'Workspaces' : 'Workspace',
+  };
+}
+
+/**
+ * The sidebar collapsed (md and up, on every page): a rail of the main
+ * navigation's icons, each with its name as a tooltip and to a screen
+ * reader, the current one marked, a count small at its corner; Show sidebar
+ * at the top, the account menu as the avatar at the bottom.
+ */
+export function SidebarRail({ route, open, className }: { route: Route; open: number; className?: string }) {
+  const n = useNav(route);
+  return (
+    <aside
+      className={cn(
+        'flex w-12 shrink-0 flex-col items-center gap-2 border-r border-border bg-subtle/60 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3',
+        className,
+      )}
+      data-testid="sidebar-rail"
+    >
+      <SidebarToggle show />
+      <nav
+        className="flex min-h-0 flex-1 flex-col items-center gap-1 self-stretch overflow-y-auto pt-2"
+        aria-label="Main"
+      >
+        <RailLink path="/" current={route.name === 'home'} icon={HouseIcon} label="Home">
+          {n.sharing ? <NewCount n={waitingBadge(n.snap)} what="waiting for you" /> : undefined}
+        </RailLink>
+        <RailLink path="/apps" current={route.name === 'apps'} icon={AppWindowIcon} label="Apps" />
+        <RailLink
+          path="/terminals"
+          current={route.name === 'terminals'}
+          icon={TerminalWindowIcon}
+          label="Terminals"
+        />
+        <RailLink
+          path={n.workspacesPath}
+          current={route.name === 'workspace'}
+          icon={LayoutIcon}
+          label={n.workspacesLabel}
+        >
+          {open > 0 ? <OpenCount n={open} /> : undefined}
+        </RailLink>
+        {n.sharing && (
+          <RailLink
+            path="/shared"
+            current={route.name === 'shared'}
+            icon={UsersThreeIcon}
+            label="Shared with me"
+          >
+            <NewCount n={sharedBadge(n.snap)} what="new" />
+          </RailLink>
+        )}
+        <RailLink path="/machines" current={n.machines} icon={HardDrivesIcon} label="Machines" />
+      </nav>
+      <AccountMenu compact view={n.list} />
+    </aside>
   );
 }
 
@@ -127,7 +200,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
         className,
       )}
     >
-      <div className="flex h-14 shrink-0 items-center px-5">
+      <div className="flex h-14 shrink-0 items-center justify-between pr-3 pl-5">
         <a
           href="/"
           className="flex items-center rounded-md p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -138,6 +211,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
         >
           <LemLogo className="h-[18px]" />
         </a>
+        <SidebarToggle show={false} />
       </div>
       <nav
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-3 py-2"
@@ -181,10 +255,7 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
       </nav>
       <div className="flex shrink-0 flex-col gap-3 border-t border-border px-3 pt-4 pb-3">
         <RelayMeter />
-        <div className="flex min-w-0 items-center gap-0.5">
-          <AccountMenu view={list} className="min-w-0 flex-1" />
-          {list && route.name === 'workspace' && <HideSidebar />}
-        </div>
+        <AccountMenu view={list} className="min-w-0" />
       </div>
     </aside>
   );

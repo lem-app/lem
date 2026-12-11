@@ -44,13 +44,11 @@ import { ToastContext, ToastStore } from '@/lib/toasts';
 import { GuestOriginTidy, SharedPage } from '@/components/sharing/SharedPage';
 import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
-import { EdgeBar } from '@/components/workspace/PaneHeader';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
-import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
-import { Sidebar } from './Sidebar';
+import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
 
 function NotFound() {
@@ -121,10 +119,12 @@ function Layout() {
   const open = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs.length);
   const onWorkspace = route.name === 'workspace';
   // The tiling's own chrome: no top bar (the list is in the sidebar, the
-  // phone has its own bar), the sidebar hidden to a strip, or none (Focus).
+  // phone has its own bar), or no sidebar at all (Focus).
   const tiling = panes && onWorkspace;
   const focusView = tiling && prefs.focus;
-  const edge = tiling && !focusView && LIST_MOUNT === 'sidebar' && !prefs.sidebar;
+  // The sidebar collapsed to its rail: on every page, one preference;
+  // Focus hides either, and leaving it brings back whichever was set.
+  const rail = !focusView && !prefs.sidebar;
   // A tab full screen: the sidebar, the header and the notices leave the
   // page (and the tab order), and the workspace covers the viewport.
   const full =
@@ -201,10 +201,20 @@ function Layout() {
         className={cn(
           'min-h-0 max-md:hidden',
           inset && 'pb-[env(safe-area-inset-bottom)]',
-          (full || focusView || edge) && 'hidden',
+          (full || focusView || rail) && 'hidden',
         )}
       />
-      {edge && !full && <EdgeBar className="max-md:hidden" />}
+      {rail && (
+        <SidebarRail
+          route={route}
+          open={open}
+          className={cn(
+            'min-h-0 max-md:hidden',
+            inset && 'pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
+            full && 'hidden',
+          )}
+        />
+      )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar route={route} open={open} className={cn((full || away || tiling) && 'hidden')} />
         <main

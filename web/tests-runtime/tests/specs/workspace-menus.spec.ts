@@ -226,11 +226,11 @@ test.describe('every menu is seen, on top and inside the window', () => {
     // The workspace entry's menu and the account menu at the sidebar's foot.
     await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'the workspace entry');
     await check(page, accountMenu(page), 'the account menu, the sidebar');
-    // The sidebar hidden: the strip's account menu.
+    // The sidebar collapsed: the rail's account menu.
     await page.getByRole('button', { name: 'Hide sidebar' }).click();
-    const strip = page.getByTestId('edge-bar');
+    const strip = page.getByTestId('sidebar-rail');
     await expect(strip).toBeVisible();
-    await check(page, strip.getByRole('button', { name: /^Account menu/ }), 'the account menu, the strip');
+    await check(page, strip.getByRole('button', { name: /^Account menu/ }), 'the account menu, the rail');
     await strip.getByRole('button', { name: 'Show sidebar' }).click();
   });
 

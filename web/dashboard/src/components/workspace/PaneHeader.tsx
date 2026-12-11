@@ -15,7 +15,7 @@
 
 /**
  * A pane's header in the tiling (ADR-0015 §8.1, §5.4), the empty pane, and
- * the chrome around the panes on a phone and with the sidebar hidden.
+ * the chrome around the panes on a phone.
  *
  * The header is one line above the pane: the kind's icon, the name and the
  * machine (always, in every style), the connection, then Split right, Split
@@ -49,7 +49,6 @@ import {
   ListIcon,
   MagnifyingGlassIcon,
   PlusIcon,
-  SidebarSimpleIcon,
   SignOutIcon,
   SquareSplitHorizontalIcon,
   SquareSplitVerticalIcon,
@@ -73,7 +72,6 @@ import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { SharedLine } from '@/components/sharing/Presence';
 import { SafariLine } from '@/components/own-tab/OwnTab';
-import { AccountMenu } from '@/components/shell/AccountMenu';
 import { Button } from '@/components/ui/button';
 import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
@@ -95,8 +93,7 @@ import {
   useShownSignals,
 } from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
-import { useViewPrefs } from './tiling/view-prefs';
-import { WorkspaceList, workspaceLabel } from './WorkspaceList';
+import { workspaceLabel } from './WorkspaceList';
 
 /** How a pane's header and frame are drawn among the panes shown. */
 export type PaneTone = 'active' | 'dim' | 'plain';
@@ -589,34 +586,6 @@ export function EmptyPane({
         </ul>
       </div>
     </div>
-  );
-}
-
-/** The sidebar hidden: a narrow strip of numbered workspaces that still take
- * a dropped pane, Show sidebar, Notifications and the account menu. */
-export function EdgeBar({ className }: { className?: string }) {
-  const [, set] = useViewPrefs();
-  return (
-    <aside
-      className={cn(
-        'flex w-12 shrink-0 flex-col items-center gap-2 border-r border-border bg-subtle/60 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2',
-        className,
-      )}
-      aria-label="Workspaces"
-      data-testid="edge-bar"
-    >
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label="Show sidebar"
-        title="Show sidebar"
-        onClick={() => set({ sidebar: true })}
-      >
-        <SidebarSimpleIcon aria-hidden="true" />
-      </Button>
-      <WorkspaceList mount="strip" className="min-h-0 flex-1 overflow-y-auto" />
-      <AccountMenu compact view />
-    </aside>
   );
 }
 

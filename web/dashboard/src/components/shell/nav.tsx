@@ -13,7 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** The main navigation's links: the sidebar's (md and up) and the strip's (below). */
+/** The main navigation's links: the sidebar's (md and up), its rail when
+ * collapsed, and the strip's (below). */
 
 import type { Icon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
@@ -92,5 +93,49 @@ export function NewCount({ n, what, className }: { n: number; what: string; clas
       {n}
       <span className="sr-only"> {what})</span>
     </span>
+  );
+}
+
+/** A link of the collapsed sidebar's rail: its icon, its words for the
+ * tooltip and the screen reader, a count (OpenCount, NewCount) at the
+ * icon's corner; the current page marked as in the sidebar. */
+export function RailLink({
+  path,
+  current,
+  icon: Icon,
+  label,
+  children,
+}: {
+  path: string;
+  current: boolean;
+  icon: Icon;
+  label: string;
+  /** A count, drawn small at the icon's corner. */
+  children?: ReactNode;
+}) {
+  return (
+    <a
+      href={path}
+      title={label}
+      aria-current={current ? 'page' : undefined}
+      className={cn(
+        'relative grid size-9 shrink-0 place-items-center rounded-lg text-secondary-foreground transition-colors hover:bg-muted hover:text-foreground',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        current &&
+          'bg-muted text-foreground before:absolute before:inset-y-2 before:-left-1.5 before:w-0.5 before:rounded-full before:bg-brand',
+      )}
+      onClick={(e) => {
+        e.preventDefault();
+        navigate(path);
+      }}
+    >
+      <Icon className="size-4 shrink-0" aria-hidden="true" />
+      <span className="sr-only">{label}</span>{' '}
+      {children !== undefined && (
+        <span className="pointer-events-none absolute -top-1 -right-1 [&>span]:px-1 [&>span]:text-[10px] [&>span]:leading-3.5">
+          {children}
+        </span>
+      )}
+    </a>
   );
 }
