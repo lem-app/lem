@@ -259,7 +259,10 @@ the PIN, routing and `open`, all of which ADR-0002 deletes. It is replaced by th
 3 per resource per 5 minutes (ADR-0002 N-30).
 
 **What `D` displays.** `D` draws the resource chrome outside the frame. It shows no frame-supplied
-title, icon or location.
+title, icon or location, with one exception, *accepted 2026-12-10:* a terminal frame's `title` on
+the user's own machines only, never on a terminal shared with them, last on its tab (or, with
+panes, in its pane's header) in a style of its own, cleaned and cut to 120 bytes (ADR-0015 §6.7,
+§10).
 
 **A frame does nothing at top level.**
 

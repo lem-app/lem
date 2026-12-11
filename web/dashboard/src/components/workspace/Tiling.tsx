@@ -556,14 +556,19 @@ export function Tiling({
       for (const s of sides) if (workspace.canNudge(key, s)) nudge[s] = () => void workspace.nudge(key, s);
     return {
       canSplit: splitOk,
+      // Split and Zoom take no press within a menu's settle: a double
+      // click's second on an item lying over this header (no layout action
+      // is bound to a double click, §5.2).
       split: (side) => {
-        if (tab !== null) workspace.splitPane(tab.id, side);
+        if (tab !== null && menusSettled()) workspace.splitPane(tab.id, side);
       },
       zoomed: tiles.zoom === key,
       zoom:
         tab === null || (!multi && tiles.zoom === null)
           ? null
-          : () => workspace.zoom(tiles.zoom === key ? null : key),
+          : () => {
+              if (menusSettled()) workspace.zoom(tiles.zoom === key ? null : key);
+            },
       close: () => void workspace.closeLeaf(key),
       even: !narrow && parentOf(model, key) !== null ? () => void workspace.evenSizes(key) : null,
       nudge,
@@ -596,7 +601,7 @@ export function Tiling({
       {/* A phone, or a workspace the fit rule shows one pane at a time: the
           panes as chips (and on a phone the menus). */}
       {(narrow || cramped) && full === null && tiles.zoom === null && (
-        <PhoneBar tiles={tiles} menus={narrow} />
+        <PhoneBar tiles={tiles} menus={narrow} settling={settling} />
       )}
       <div
         ref={box}
@@ -716,14 +721,20 @@ export function Tiling({
                 key="empty"
                 style={px(bodyRect(t))}
                 compact={compact || narrow}
-                onDrag={(e, machine, item) =>
+                onDrag={(e, machine, item) => {
+                  // A press within a menu's settle or the layout's (§5.2): a
+                  // double click's second on a menu item over this list, or
+                  // an entry a change just moved here. It would open the
+                  // resource and give it the keys.
+                  const listLive = !settling && menusSettled();
+                  if (!listLive) return;
                   startGrab(
                     e,
                     { res: { machine, item } },
                     item.label,
                     () => void workspace.open(machine.machine_id, machine.alias, item).catch(() => undefined),
-                  )
-                }
+                  );
+                }}
               />
             );
           const tab = view.tabs.find((x) => x.id === t.key);

@@ -53,6 +53,8 @@ async function view(page: Page, item: string) {
   await page.getByRole('button', { name: 'View' }).first().click();
   await page.getByRole('menuitem', { name: item }).click();
   await page.keyboard.press('Escape').catch(() => undefined);
+  // Split and Zoom take no press within the menus' settle (300 ms).
+  await page.waitForTimeout(400);
 }
 
 async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then: Res) {

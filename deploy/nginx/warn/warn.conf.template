@@ -5,7 +5,9 @@
 # check connects here. The host self-check stops this container while it
 # holds a warning (a certificate near expiry, a full disk, an unsynchronised
 # clock), so the check fails and its alarm mails the owner, without
-# touching coturn. Only the byte stop stops coturn.
+# touching coturn. Only the byte stop and the firewall stop (the loaded
+# rules for coturn neither the template's nor the installed ones) stop
+# coturn (lem-selfcheck).
 server {
     listen 9201 default_server;
     access_log off;

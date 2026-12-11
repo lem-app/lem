@@ -466,7 +466,26 @@ template in coturn's namespace and relays to its own private, public and IPv6 ad
 an arbitrary and the warning port: nothing arrives, relay to relay delivers, and with the rules
 removed all three arrive (`TestRelayOwnHost`). The relay range in the rules is checked against
 `min-port`/`max-port`. The entrypoint now refuses `0.0.0.0` as either own address and any range
-coturn would read as unbounded (an all-zero end, mixed families, first above last).*
+coturn would read as unbounded (an all-zero end, mixed families, first above last).
+Since that protection rests on the table being loaded, the TURN host compares three `inet
+lem_host output` chains: the loaded one, the one the last `provision.sh` installed
+(`/etc/lem/nftables.nft`) and the bundle's template, each file's loaded into a throwaway network
+namespace and listed by the host's own nft (a text comparison, said as such, where that cannot be
+done). Loaded neither the template's nor the installed one (a flush, a failed load, a hand edit):
+`lem-up` refuses to start coturn and stops a running one, and `lem-selfcheck` stops coturn whoever
+started it (the firewall stop, distinct from the byte stop, so neither lifts the other), warns (the
+relay's health check goes red), and starts it again once the template's chain is loaded. Loaded the
+installed one, older than the template (an upgrade before `provision.sh`): the self-check only
+warns, and `lem-up` refuses but leaves a running coturn alone, so an upgrade does not stop the relay
+part-way. Nothing starts coturn on rules other than the template's. coturn can still run without the
+rules until the next self-check (2 minutes after boot, then every 5 minutes): Docker's restart
+policy starts it at boot and after a crash. `lem-stack.service` requires `lem-nftables.service`, and
+`provision.sh` reloads the firewall rather than restarting it, so that it does not restart the stack.
+The bundle test plants a flushed ruleset, a pre-amendment one (installed and not), an accept before
+the drops, a chain without its hook, the same rules printed otherwise and a failed start, runs the
+real `unshare -n` path, and removes each check, stop and lift. `provision.sh` reserves the relay
+ports from the kernel's ephemeral ports (`net.ipv4.ip_local_reserved_ports`, merged with the
+host's own), and the entrypoint refuses IPv4-mapped and IPv4-compatible range ends.*
 
 *Amended 2026-12-03 (branch `feat/tls-pq-edge`): **`turns:` keeps TLS 1.2 and 1.3**; 1.0 and 1.1
 are refused (coturn's default and OpenSSL 3.5's security level; measured). Dropping 1.2 would buy
@@ -770,7 +789,8 @@ expiring within 14 days (Route 53 does not validate certificates [W16]), a disk 
 an unsynchronised clock (permit times are CP time, ADR-0002 §7.3).
 
 On the CP, a warning makes nginx answer 503 on `/healthz`. On TURN, a warning closes the warning
-listener. **Only the byte stop stops coturn.**
+listener. **Only the byte stop stops coturn** (*amended 2026-12-10:* and the firewall stop, while
+the loaded rules for coturn are neither the template's nor the installed ones, §4.4).
 
 **Cost alarms.** Lightsail `NetworkOut` alarms cover both instances, and AWS Budgets alerts at $30.
 nginx `limit_req` covers the static dashboard and runtime paths. The CP's own egress has no byte

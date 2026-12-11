@@ -8,7 +8,10 @@
   records the rulings. Appendix A has the disposition of every finding. **Built (amended
   2026-12-10):** step 0's measurements; the focus guard, built ahead of this design (§13) and
   shipped in 0.1.10 (2026-12-10); §8.4's second relay bucket (PR #250, migration 18). Steps 1 to 8
-  are not built.
+  are not built. *Accepted 2026-12-10 (terminal status, stage 1, PR #303):* `title`, `status` and
+  `bell`, built ahead of step 8, on the tabs and, with `LEM_PANES` on, on the panes' headers; a
+  program's title on the user's own machines only, never on a terminal shared with them; system
+  notifications behind the user's own switch (§6.7, §10, §11.1, §14, §15).
 - **Date:** 2026-12-07, accepted 2026-12-08 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0014 resources in their own tab;
   0015 is the next free number.
@@ -706,14 +709,16 @@ so `D` drops them from app frames whatever their content.
 |---|---|---|---|---|
 | F→D | `focus_out` | none | From a terminal frame whose iframe is `D`'s `activeElement` while `document.hasFocus()`; at most 4 a second per frame | `D` enters pane mode with that pane selected. A terminal frame can give away only its own keys |
 | D→F | `focus` | none | Terminal frames, before `D`'s own `iframe.focus()` (§6.6) | Arms typed input for 1 s |
-| F→D | `status` | `s`: `none`, `idle`, `working`, `blocked`, `done` | From terminal frames; at most 4 a second per frame | §10. Display only |
-| F→D | `bell` | none | The same | §10. Display only |
+| F→D | `title` | `s`: text, at most 120 bytes; empty is no title | From terminal frames; at most 4 a second per frame | §10. Display only, on the user's own machines only, never a shared terminal's; last on the tab or the pane's header (accepted 2026-12-10) |
+| F→D | `status` | `s`: `none`, `idle`, `working`, `blocked`, `done`, `error` | From terminal frames; at most 4 a second per frame | §10. Display only |
+| F→D | `bell` | none | The same; the frame sends at most 1 a second | §10. Display only |
 | D→F | `ping` | none | Every live frame, every 5 s (§7.6) | The frame answers `pong` |
 | F→D | `pong` | none | From **any** frame, terminal or app, as that frame's own; at most 1 per `ping` | Marks that pane alive (§7.6). The one exception to "terminal frames only": its only effect is on its own pane, so an app that withholds or forges it can only get itself reloaded, under N-30's cap |
 
-`status` and `bell` come with the terminal work that emits them (§13 step 8). Nothing else is added:
-no title, no text, no size, no layout, nothing naming another pane. **Re-examined against a hostile
-app:** none of the four is taken from an app frame; `focus` is `D`'s to send. **Against a
+`title`, `status` and `bell` come with the terminal work that emits them (§13 step 8; built ahead
+of it, accepted 2026-12-10, `docs/protocol/terminal-status.md`). Nothing else is added: no other text, no
+size, no layout, nothing naming another pane. **Re-examined against a hostile
+app:** none of them is taken from an app frame; `focus` is `D`'s to send. **Against a
 compromised terminal frame** (an xterm bug fed hostile output): it can send `focus_out` at a time it
 picks and draw a lure ("press → then Enter"); pane mode's hint names the pane Enter would type into,
 an unbound key returns the keys to it, and `h j k l` are unbound in that mode. Recorded in §11.2.
@@ -979,8 +984,37 @@ and the bell.
   **Idle**; none for `none`. A bell is a dot on the header until the pane has the keys.
 - **Workspace strip:** each workspace's most pressing state (`blocked`, then `done`, then a bell, then
   `working`), as a dot and in the entry's accessible name.
-- **Never:** moving the keys or switching the workspace, reordering, sound, system notifications (LATER, with their
-  own permission prompt), program-set titles or any text from a frame (ADR-0003 §5 stands).
+- **Never:** moving the keys or switching the workspace, reordering, sound, a program-set title on
+  a terminal shared with the user, or any other text from a frame (ADR-0003 §5 stands, with the one
+  exception below).
+- **Accepted 2026-12-10 (the owner's ruling):** a terminal's title (OSC 0/2, as tmux passes it) is
+  shown on the **user's own machines only**, never on a terminal shared with them; and system
+  notifications now, behind the user's own **Notifications** switch.
+- **As built (stage 1, ahead of step 8):**
+  - *Title:* last on the tab, after the label, the machine name and every mark, or with
+    `LEM_PANES` on last in the pane's header, after the name, the machine, the connection and the
+    marks; italic, quieter, in `D`'s quotation marks, in `<bdi>`; it gives way before the label
+    (the pane's name) or the machine name loses a character; out of the button's name (its
+    description); cleaned and cut by the frame and again by `D` for the chrome (letters, marks,
+    digits, punctuation, spaces only); cleared when its connection is not open. The page's own
+    title stays `D`'s.
+  - *State and bell:* **Failed** (`error`) joins the words. The state is the word's icon (the word
+    as its tooltip and for screen readers) and the attention dot, on the tab or the header; a bell
+    or a state that comes while the connection is not open is dropped. With `LEM_PANES` on, a pane
+    counts as looked at only while the Workspaces view is on the page, the pane is shown and it has
+    the keys, so the header keeps the dot until then; a workspace holding a terminal that needs the
+    user has the dot on its entry in the workspace list and "needs you" in the entry's accessible
+    name (attention only, not the most pressing state above); on a phone or under the fit rule, a
+    pane not shown has the dot on its chip and "needs you" in the chip's name.
+  - *Notifications:* the switch is in the tab strip, or with `LEM_PANES` on at the sidebar's foot;
+    the browser's permission is asked only in that click. Only while the page is hidden, in `D`'s
+    fixed words with the tab's label and machine, never a frame's text, never for a share's
+    terminal, rate-limited. A click leaves the keys in `D`, on the named tab's button or the named
+    pane's name in its header when it is shown, never in a frame.
+  - *tmux:* the engine sets the title and feature options on the running Lem tmux server before
+    every attachment; `units/tmux.conf` stays v0.1.3's, so an update asks for no terminal server
+    restart and ends no terminal (as ADR-0010 §16 item 7's rebinding).
+  - `docs/protocol/terminal-status.md` has the detail.
 - From terminal frames only (§6.7). A share's pane shows its status under the whose mark.
 
 ## 11. Security (Q8)
@@ -1008,7 +1042,7 @@ and the bell.
 - **The wire contract:** `workspace_state` version 2, 32 KiB for the workspace messages; **the
   4-level depth cap is unchanged** for every channel.
 - **Unchanged:** labels, origins, the sandbox and every frame's `allow`; every listener rule; "`D` shows no frame-supplied title,
-  icon or location"; the reconnect cap; program copy; sign-out. **Nothing is loosened.**
+  icon or location", except a terminal's title on the user's own machines (accepted 2026-12-10, §10); the reconnect cap; program copy; sign-out. **Nothing else is loosened.**
 
 ### 11.2 Threats
 
@@ -1123,14 +1157,14 @@ an engine release.
 | 5 | **Keyboard:** the chord in `term.js` (before view mode), `focus_out` from terminal frames only, pane mode, the focus gate (required, M-4), the frame schema and vectors | 2 | **Yes**: new messages, the kind check, input gating |
 | 6 | **Connections:** caps and hysteresis, suspend and resume, idle suspension, the pacing queue, first connects that wait, §7.6's liveness check, reload and crash-loop guard (required, M-11); **only after the relay fix of §7.7 has landed** | 2, the relay fix | **Yes**: connection lifecycle, sign-out |
 | 7 | **Pop out** | 3, ADR-0014 step 5 | With ADR-0014's |
-| 8 | **Status and bell** | 3, the terminal work emitting them | **Yes**: new messages |
+| 8 | **Status and bell**: built ahead with the title and notifications (PR #303, accepted 2026-12-10, §10) | 3, the terminal work emitting them | **Yes**: new messages |
 
 ## 14. Non-goals
 
 Layouts shared with other people and any shared canvas; floating panes; tabbed stacks; in the first
 build, pane kinds beyond terminal, app and empty (status, notes and files come next, §3.6); one
 terminal mirrored in two panes (LATER, if wanted); duplicates of shared apps; one connection serving several panes;
-program titles in `D`'s chrome; system notifications and sounds; a command palette (LATER); files
+program titles in `D`'s chrome for terminals shared with the user (on the user's own machines, accepted 2026-12-10, §10); sounds; a command palette (LATER); files
 dropped onto a terminal (the terminal work); dragging panes between browser windows; synced keys,
 zoom or current workspace; a key path from app frames; any engine change.
 
@@ -1148,7 +1182,7 @@ zoom or current workspace; a key path from app frames; any engine change.
 | A zoomable free canvas | Scaled terminal text, overlapping frames and pointer routing over many frames; a shared canvas is LATER, with its own design |
 | Syncing the current workspace, keys and zoom | Devices would move each other's view |
 | An operation log or CRDT for the layout | One user's document, rarely written twice at once; the per-workspace merge and `normalise` suffice |
-| A frame message carrying the program's title | ADR-0003 §5 |
+| A frame message carrying the program's title, everywhere | ADR-0003 §5. Accepted 2026-12-10 for the user's own machines only, never a shared terminal: `title`, last and in its own style (§10) |
 | A relay handle per share (revision 2's O-11) | A guest of *k* shares would hold 16 × (*k* + 1) allocations, *k* set by others: one person could take the whole `total-quota` (§8.4) |
 | Capping relay mints to 2 distinct share handles per user per credential lifetime | Sound, but a CP-side rule with state per user and lifetime, for the same bound the second handle gives by construction |
 
@@ -1173,13 +1207,17 @@ The owner ruled on every question on 2026-12-08. The IDs are kept, since the tex
 | O-13 | Status, notes and files panes | **Wanted, next after tiling**, each with its own short design (§3.6) |
 | O-14 | `allow-modals` for shared apps | **Kept**, revisited with M-12's result (§11.1) |
 
+*2026-12-10:* the owner accepted both questions of the terminal status work (PR #303): a program's
+title shown on the user's own machines only, never on a terminal shared with them, and system
+notifications now, behind the user's own switch (§10, ADR-0003 §5).
+
 ## 17. Changes to earlier decisions (on acceptance)
 
 Each gets a dated one-line pointer where it lives.
 
 | Where | Today | Becomes |
 |---|---|---|
-| ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus`, later `status` and `bell`, terminal frames only; `ping` and `pong`, every frame (§6.7) |
+| ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus`, later `title`, `status` and `bell`, terminal frames only; `ping` and `pong`, every frame (§6.7) |
 | ADR-0013 §7 (residuals) | — | Records the full-screen and dialog residuals of shared app frames, both kept by ruling (§11.1) |
 | `deploy/coturn/turnserver.conf` sizing comment; ADR-0006 §3.6 | One handle per user, 16 per person | Ruled (O-11): two handles, 32 per person, `total-quota` at least 96, in its own change |
 | ADR-0003 implementation notes §G.3 | A terminal-only chord as a follow-up | Built as §6.4 |

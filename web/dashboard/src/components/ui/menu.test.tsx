@@ -282,16 +282,22 @@ describe('MenuButton', () => {
     expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]);
   });
 
-  it('without the top layer, in the fullscreen element: the portal is inside it', () => {
-    render(
+  it('without the top layer, in the fullscreen element: the portal is inside it, taken once at the open', () => {
+    const tree = (
       <section data-testid="fs">
         <Harness />
-      </section>,
+      </section>
     );
+    const { rerender } = render(tree);
     const fs = screen.getByTestId('fs');
     Object.defineProperty(document, 'fullscreenElement', { value: fs, configurable: true });
     try {
       fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      expect(screen.getByRole('menu').parentElement).toBe(fs);
+      // Full screen ends while it is open: the menu stays where it was
+      // placed and focused, not moved to the body unplaced.
+      Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
+      rerender(tree);
       expect(screen.getByRole('menu').parentElement).toBe(fs);
     } finally {
       Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
