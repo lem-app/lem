@@ -126,7 +126,7 @@ export function AccountMenu({
         !compact &&
           'h-auto w-full min-w-0 justify-start gap-2.5 px-1.5 py-1 text-left font-normal text-foreground',
       )}
-      aria-label="Account menu"
+      aria-label={`Account menu, ${user.name}`}
       title={user.email ?? user.name}
       menuLabel="Account"
       items={items}

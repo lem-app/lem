@@ -102,7 +102,7 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
 
 /** The account menu's button (the sidebar's foot, the hidden sidebar's
  * strip, the top bar on a phone): there while signed in. */
-export const accountMenu = (page: Page) => page.getByRole('button', { name: 'Account menu' });
+export const accountMenu = (page: Page) => page.getByRole('button', { name: /^Account menu/ });
 
 /** An item of the account menu, the menu opened (Sign out, Settings &
  * security, Comfortable, Compact, Focus, Notifications). */

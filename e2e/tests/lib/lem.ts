@@ -243,7 +243,7 @@ export type Person = 'alice' | 'bob' | 'dave' | 'erin';
 
 /** The account menu's button (the sidebar's foot, the top bar on a phone):
  * there while signed in. */
-export const accountMenu = (page: Page): Locator => page.getByRole('button', { name: 'Account menu' });
+export const accountMenu = (page: Page): Locator => page.getByRole('button', { name: /^Account menu/ });
 
 /** Signs out from the account menu. */
 export async function signOut(page: Page, opts: { noWaitAfter?: boolean } = {}): Promise<void> {

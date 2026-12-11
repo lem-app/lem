@@ -230,7 +230,7 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await page.getByRole('button', { name: 'Hide sidebar' }).click();
     const strip = page.getByTestId('edge-bar');
     await expect(strip).toBeVisible();
-    await check(page, strip.getByRole('button', { name: 'Account menu' }), 'the account menu, the strip');
+    await check(page, strip.getByRole('button', { name: /^Account menu/ }), 'the account menu, the strip');
     await strip.getByRole('button', { name: 'Show sidebar' }).click();
   });
 

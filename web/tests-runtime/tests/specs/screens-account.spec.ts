@@ -51,16 +51,16 @@ test('the account menu, closed and open', async ({ page }) => {
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
   await snap(page, '1280-closed', false);
-  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('button', { name: /^Account menu/ }).click();
   await expect(page.getByRole('menu')).toBeVisible();
   await snap(page, '1280-open', false);
   await page.keyboard.press('Escape');
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${D}/apps`);
-  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Account menu/ })).toBeVisible();
   await snap(page, '390-closed', true);
-  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('button', { name: /^Account menu/ }).click();
   await expect(page.getByRole('menu')).toBeVisible();
   await snap(page, '390-open', true);
 });

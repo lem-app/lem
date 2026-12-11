@@ -73,13 +73,13 @@ async function expectStill(page: Page, what: string): Promise<void> {
 
 /** The sidebar spans the viewport's height, its account menu wholly on screen. */
 async function expectSidebarFits(page: Page, what: string): Promise<void> {
-  const aside = page.locator('aside').filter({ has: page.getByRole('button', { name: 'Account menu' }) });
+  const aside = page.locator('aside').filter({ has: page.getByRole('button', { name: /^Account menu/ }) });
   await expect
     .poll(
       () =>
         aside.evaluate((el) => {
           const a = el.getBoundingClientRect();
-          const out = el.querySelector('button[aria-label="Account menu"]')?.getBoundingClientRect();
+          const out = el.querySelector('button[aria-label^="Account menu"]')?.getBoundingClientRect();
           return {
             top: Math.round(a.top),
             bottomAtViewport: Math.abs(a.bottom - innerHeight) < 1,
@@ -241,7 +241,7 @@ test("the home indicator's inset is inside the sidebar and the page, and the she
             probe.remove();
             const aside = document.querySelector('aside');
             const main = document.querySelector('main');
-            const out = aside?.querySelector('button[aria-label="Account menu"]')?.getBoundingClientRect();
+            const out = aside?.querySelector('button[aria-label^="Account menu"]')?.getBoundingClientRect();
             return {
               inset,
               sidebarToBottom: aside !== null && Math.abs(aside.getBoundingClientRect().bottom - innerHeight) < 1,

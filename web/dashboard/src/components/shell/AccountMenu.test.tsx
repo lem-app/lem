@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 const open = () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Account menu/ }));
   return screen.getByRole('menu', { name: 'Account' });
 };
 const checked = (menu: HTMLElement, role: 'menuitemradio' | 'menuitemcheckbox', name: string) =>
@@ -41,6 +41,8 @@ const checked = (menu: HTMLElement, role: 'menuitemradio' | 'menuitemcheckbox', 
 describe('the account menu', () => {
   it('has Settings & security, the pane style, Focus, Notifications and Sign out, in that order', () => {
     renderSignedIn(<AccountMenu view />, { api: {} });
+    // The button's name says whose account: the name shown on it.
+    expect(screen.getByRole('button', { name: 'Account menu, Ada' })).toBeTruthy();
     const menu = open();
     const items = Array.from(menu.querySelectorAll<HTMLElement>('button[role^="menuitem"]'));
     expect(items.map((i) => [i.getAttribute('role'), i.textContent])).toEqual([

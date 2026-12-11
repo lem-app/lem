@@ -83,7 +83,7 @@ describe('the Security activity button', () => {
     const { store } = setup([]);
     await waitFor(() => expect(store.getSnapshot().machines.state).toBe('ok'));
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
-    const account = screen.getAllByRole('button', { name: 'Account menu' });
+    const account = screen.getAllByRole('button', { name: /^Account menu/ });
     expect(account).toHaveLength(1);
     fireEvent.click(account[0] as HTMLElement);
     expect(screen.getAllByRole('menuitem', { name: 'Sign out' })).toHaveLength(1);
