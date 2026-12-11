@@ -62,8 +62,10 @@ protocol/vectors/wire/http.json	\\"agent\\":\\"Firefox on Linux\\"	session.list 
 web/dashboard/src/api/types.ts	agent\?: string	session.list's member: the sign-in's browser
 web/dashboard/src/components/SecurityLists.tsx	s\.agent	session.list's member: the sign-in's browser
 web/dashboard/src/components/dialogs/ActivityDialog.test.tsx	agent: `Browser	session.list's member: the sign-in's browser
+web/dashboard/src/components/dialogs/ActivityDialog.tsx	s\.agent	session.list's member: the sign-in's browser, in Activity's Recent
 web/dashboard/src/components/pages/SettingsPage.test.tsx	agent: 'Firefox on Linux'	session.list's member: the sign-in's browser
 web/tests-runtime/tests/specs/screens.spec.ts	agent: '(Chrome on Linux|Safari on iOS)'	session.list's member: the sign-in's browser
+web/tests-runtime/tests/specs/screens-activity.spec.ts	agent: '(Chrome on Linux|Safari on iOS)'	session.list's member: the sign-in's browser
 web/dashboard/src/components/ui/kbd.tsx	userAgent	navigator.userAgent
 web/dashboard/src/lib/own-tab.ts	userAgent	navigator.userAgent: Safari's own-tab line is shown on WebKit only (ADR-0014 §13)
 web/dashboard/src/runtime/focus-guard.ts	userAgent	navigator.userAgent: only Chromium lands a frame's focus late (LAND_MS, ADR-0015 notes §1.1)
