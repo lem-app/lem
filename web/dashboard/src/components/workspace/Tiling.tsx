@@ -59,10 +59,12 @@ import {
   dragWeights,
   edgeAt,
   edgeLanding,
+  FIT,
   fits,
   keyWeights,
   landing,
   pad,
+  placed,
   spansEdge,
   tile,
   withWeights,
@@ -267,7 +269,7 @@ export function Tiling({
         ? { tiles: [soloTile(tiles.zoom, all)], dividers: [] as Divider[] }
         : one
           ? { tiles: [soloTile(tiles.selected, all)], dividers: [] as Divider[] }
-          : tile(root, all, gap, hit);
+          : tile(root, all, gap, hit, FIT);
   const shownTiles = visible ? laid.tiles : [];
   // The pane with the keys is told apart only among others shown; alone (a
   // phone, one pane) it is drawn as any pane.
@@ -286,8 +288,8 @@ export function Tiling({
     return { x: b.x + l, y: b.y + top, w: Math.max(0, b.w - l - r), h: Math.max(0, b.h - top - bot) };
   };
   const tileOf = new Map(shownTiles.map((t) => [t.key, t]));
-  const latest = useRef({ shownTiles, frameRect, all, model, slots, keys });
-  latest.current = { shownTiles, frameRect, all, model, slots, keys };
+  const latest = useRef({ shownTiles, frameRect, all, model, slots, keys, gap, one });
+  latest.current = { shownTiles, frameRect, all, model, slots, keys, gap, one };
 
   // The settle (§5.2): any change of a shown slot's rectangle, whatever its
   // cause, takes the pointer from every slot until no press is down and
@@ -439,7 +441,7 @@ export function Tiling({
     e.preventDefault();
     const stepping = slide !== null && slide.div.path.join('.') === d.path.join('.');
     const now = stepping ? slide.weights : d.weights;
-    const weights = keyWeights({ index: d.index, weights: now }, k);
+    const weights = keyWeights({ index: d.index, weights: now, sizes: d.sizes, mins: d.mins }, k);
     // The terminals keep their size while the keys step, and take the new
     // one when it is committed: one engine resize, not one a press (review
     // of #305, S3-4).
@@ -464,9 +466,13 @@ export function Tiling({
     const lx = x - b.left;
     const ly = y - b.top;
     const mine = 'pane' in src ? src.pane : null;
+    // A drop that would leave a pane below the fit rule's least is no drop
+    // here: a drag never turns tiled panes into one at a time.
+    const room = (to: { edge: Side } | { beside: string; side: Side }) =>
+      l.one || fits(placed(l.model, mine, to), l.all, l.gap);
     const edge = edgeAt(l.all, lx, ly);
     if (edge !== null && l.shownTiles.length > 1 && (mine === null || !spansEdge(l.model, mine, edge)))
-      return { edge };
+      return room({ edge }) ? { edge } : null;
     const t = l.shownTiles.find(
       (o) =>
         o.key !== mine &&
@@ -479,6 +485,7 @@ export function Tiling({
     const zone = zoneAt(t.rect, lx, ly);
     // A resource has no pane to swap: only the empty pane's centre takes it.
     if (zone === 'centre' && mine === null && t.key !== '') return null;
+    if (zone !== 'centre' && !room({ beside: t.key, side: zone })) return null;
     return { key: t.key, zone };
   };
   const startGrab = (
