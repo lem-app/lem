@@ -174,3 +174,28 @@ test('the tiling, state by state', async ({ page }) => {
   await page.screenshot({ path: `${OUT}/tiling-phone-workspace-menu.png` });
   await page.keyboard.press('Escape');
 });
+
+// The flip (desktop use, 2026-12-11): four panes, the root's divider dragged
+// far right so one column takes most of the room, at 1280 px and at 1152 px
+// (a 1440 px window at 125 % browser zoom). The workspace stays tiled.
+for (const width of [1280, 1152]) {
+  test(`a divider dragged towards one big pane, ${width} px`, async ({ page }) => {
+    await setGlobalHooks(['panes']);
+    await page.setViewportSize({ width, height: 800 });
+    await signIn(page, 'u1', '/workspaces');
+    await open(page, RES.termA);
+    await split(page, RES.termA, 'Split right', RES.a1);
+    await split(page, RES.termA, 'Split down', RES.termB);
+    await split(page, RES.a1, 'Split down', RES.a2);
+    await page.waitForTimeout(400);
+    const upright = workspace(page).locator('[data-testid="divider"][aria-orientation="vertical"]');
+    const boxes = await upright.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+    const d = await boxOf(page, upright.nth(boxes.indexOf(Math.max(...boxes))));
+    const ws = await boxOf(page, workspace(page).getByTestId('panes'));
+    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(ws.x + ws.width - 40, d.y + d.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await shot(page, `flip-${width}`);
+  });
+}

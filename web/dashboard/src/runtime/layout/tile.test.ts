@@ -24,6 +24,7 @@ import {
   bodyOf,
   dragWeights,
   edgeAt,
+  FIT,
   fits,
   keyWeights,
   neighbour,
@@ -170,6 +171,41 @@ describe('fit rule and neighbours', () => {
     expect(fits(two, { x: 0, y: 0, w: 600, h: 400 }, 4)).toBe(true);
     expect(fits(two, { x: 0, y: 0, w: 500, h: 400 }, 4)).toBe(false);
     expect(fits(leaf('a'), { x: 0, y: 0, w: 300, h: 150 }, 4)).toBe(false);
+  });
+
+  it('a drag towards one big pane stops at the least and keeps the panes tiled', () => {
+    // Four panes, two columns, on a desktop (1040 px: a 1280 px window less
+    // the sidebar; 912 px: a 1440 px one at 125 % zoom). The report: the
+    // root's divider dragged far right left a column at 10 %, below FIT,
+    // and the fit rule showed one pane at a time.
+    const four = split('row', [
+      split('column', [leaf('a'), leaf('b')], 5000),
+      split('column', [leaf('c'), leaf('d')], 5000),
+    ]);
+    for (const w of [1040, 912]) {
+      const all: Rect = { x: 0, y: 0, w, h: 700 };
+      for (const delta of [2000, -2000]) {
+        const div = tile(four, all, 8, 8, FIT).dividers.find((d) => d.path.length === 0);
+        if (div === undefined) throw new Error('no root divider');
+        const dragged = withWeights(four, div.path, dragWeights(div, delta));
+        expect(fits(dragged, all, 8)).toBe(true);
+        for (const t of tile(dragged, all, 8, 8, FIT).tiles) expect(t.rect.w).toBeGreaterThanOrEqual(FIT.w);
+      }
+    }
+    // Weights saved on a bigger screen: tiled here at FIT at least, the
+    // weights kept; a box too small for the shape shows one at a time.
+    const saved = withWeights(four, [], [1000, 9000]);
+    const small: Rect = { x: 0, y: 0, w: 912, h: 700 };
+    expect(fits(saved, small, 8)).toBe(true);
+    for (const t of tile(saved, small, 8, 8, FIT).tiles) expect(t.rect.w).toBeGreaterThanOrEqual(FIT.w);
+    expect(saved.kind === 'split' && saved.children.map((c) => c.weight)).toEqual([1000, 9000]);
+    expect(fits(saved, { x: 0, y: 0, w: 560, h: 700 }, 8)).toBe(false);
+    // A pane the least raised (10 % drawn at 280 of 1000 px): a drag and a
+    // key step move on from where it is drawn, no jump.
+    const raised = { index: 0, total: 1000, weights: [1000, 9000], sizes: [280, 720], mins: [280, 280] };
+    expect(dragWeights(raised, 20)).toEqual([3000, 7000]);
+    expect(keyWeights(raised, 'forward')).toEqual([3300, 6700]);
+    expect(keyWeights(raised, 'home')).toEqual([2800, 7200]);
   });
 
   it('finds the pane across each side, and whether one spans an edge', () => {

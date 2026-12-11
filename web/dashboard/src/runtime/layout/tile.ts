@@ -28,7 +28,8 @@
  * and a press anywhere in a hit area lands on D's elements, never on a frame.
  */
 
-import { MIN_WEIGHT, TOTAL_WEIGHT, type Dir, type LeafNode, type TreeNode } from './model';
+import { MIN_WEIGHT, TOTAL_WEIGHT, leaf, split, type Dir, type LeafNode, type TreeNode } from './model';
+import { pruneLeaves } from './normalise';
 import { keyOf, type Side } from './ops';
 
 export interface Rect {
@@ -66,6 +67,10 @@ export interface Divider {
   total: number;
   /** The split's weights as they are. */
   weights: number[];
+  /** Its children's lengths along it as drawn (px). */
+  sizes: number[];
+  /** Its children's least lengths along it (px): `least` at every pane. */
+  mins: number[];
 }
 
 export interface Tiling {
@@ -75,12 +80,57 @@ export interface Tiling {
 
 const NO_SIDES: Record<Side, boolean> = { left: false, right: false, top: false, bottom: false };
 
+export interface Size {
+  w: number;
+  h: number;
+}
+
+/** The least box in which every pane of `n` gets `least` (the fit rule's
+ * need: from the tree's shape alone, never its weights). */
+export function need(n: TreeNode, gap: number, least: Size = FIT): Size {
+  if (n.kind === 'leaf') return { w: least.w, h: least.h };
+  const cs = n.children.map((c) => need(c, gap, least));
+  const gaps = gap * Math.max(0, cs.length - 1);
+  const sum = (f: (s: Size) => number) => cs.reduce((s, c) => s + f(c), 0) + gaps;
+  const max = (f: (s: Size) => number) => cs.reduce((m, c) => Math.max(m, f(c)), 0);
+  return n.dir === 'row'
+    ? { w: sum((s) => s.w), h: max((s) => s.h) }
+    : { w: max((s) => s.w), h: sum((s) => s.h) };
+}
+
+/** Lengths for `weights` in `total` px, each at least its `mins` where the
+ * total holds them all: the ones below are raised to their least and the
+ * rest share what remains by weight. Null where none needs raising. */
+function share(total: number, weights: readonly number[], mins: readonly number[]): number[] | null {
+  if (mins.reduce((s, m) => s + m, 0) > total) return null;
+  const fixed = weights.map(() => false);
+  for (;;) {
+    const room = total - mins.reduce((s, m, i) => s + (fixed[i] ? m : 0), 0);
+    const W = weights.reduce((s, w, i) => s + (fixed[i] ? 0 : w), 0) || 1;
+    const sizes = weights.map((w, i) => (fixed[i] ? (mins[i] ?? 0) : (room * w) / W));
+    const low = sizes.map((s, i) => !fixed[i] && s < (mins[i] ?? 0));
+    if (!low.some(Boolean)) return fixed.some(Boolean) ? sizes : null;
+    low.forEach((l, i) => {
+      if (l) fixed[i] = true;
+    });
+  }
+}
+
 /**
  * Every leaf's rectangle in `box`, `gap` px between neighbours, and the
  * dividers, `hit` px wide where they take the pointer. Integer pixels: the
  * last child of each split ends at its parent's edge, whatever the rounding.
+ * Where the box holds the tree's need for `least` (see need), every pane gets
+ * `least` at least, whatever the weights: those stay as they are, so a
+ * bigger box shows them again.
  */
-export function tile(root: TreeNode, box: Rect, gap: number, hit: number = gap): Tiling {
+export function tile(
+  root: TreeNode,
+  box: Rect,
+  gap: number,
+  hit: number = gap,
+  least: Size = { w: 0, h: 0 },
+): Tiling {
   const tiles: Tile[] = [];
   const dividers: Divider[] = [];
   const walk = (n: TreeNode, r: Rect, path: number[], inner: Record<Side, boolean>): void => {
@@ -94,13 +144,23 @@ export function tile(root: TreeNode, box: Rect, gap: number, hit: number = gap):
     const sum = n.children.reduce((s, c) => s + c.weight, 0) || 1;
     const start = row ? r.x : r.y;
     const end = row ? r.x + r.w : r.y + r.h;
+    const mins = n.children.map((c) => {
+      const s = need(c, gap, least);
+      return row ? s.w : s.h;
+    });
+    const weights = n.children.map((c) => c.weight);
+    const raised = share(total, weights, mins);
+    const sizes: number[] = [];
     let at = start;
     let acc = 0;
+    let got = 0;
     n.children.forEach((c, i) => {
       acc += c.weight;
+      got += raised?.[i] ?? 0;
       const last = i === k - 1;
-      const stop = last ? end : start + Math.round((total * acc) / sum) + gap * i;
+      const stop = last ? end : start + Math.round(raised === null ? (total * acc) / sum : got) + gap * i;
       const size = Math.max(0, stop - at);
+      sizes.push(size);
       const cr = row ? { x: at, y: r.y, w: size, h: r.h } : { x: r.x, y: at, w: r.w, h: size };
       const ci = row
         ? { ...inner, left: inner.left || i > 0, right: inner.right || !last }
@@ -118,7 +178,10 @@ export function tile(root: TreeNode, box: Rect, gap: number, hit: number = gap):
             ? { ...g, x: g.x - widen, w: gap + 2 * widen }
             : { ...g, y: g.y - widen, h: gap + 2 * widen },
           total,
-          weights: n.children.map((x) => x.weight),
+          weights: [...weights],
+          // Filled in by the end of this loop, before anyone reads it.
+          sizes,
+          mins,
         });
       }
       at = stop + gap;
@@ -140,36 +203,55 @@ export function bodyOf(r: Rect, head: number): Rect {
   return { x: r.x, y: r.y + h, w: r.w, h: r.h - h };
 }
 
-/**
- * The weights a divider's drag of `delta` px gives its split: the two
- * neighbours trade, each kept at MIN_WEIGHT at least; integers summing to
- * TOTAL_WEIGHT. The others are unchanged.
- */
-export function dragWeights(d: Pick<Divider, 'index' | 'total' | 'weights'>, delta: number): number[] {
+type Pair = Pick<Divider, 'index' | 'weights'> & Partial<Pick<Divider, 'sizes' | 'mins'>>;
+
+/** Child `index`'s new weight against `index + 1`, from its length `px` of
+ * the two's `span`: kept off the two's least lengths (mins) and MIN_WEIGHT. */
+function trade(d: Pair, span: number, px: number, fallback: number): number[] {
   const w = [...d.weights];
   const a = w[d.index] ?? 0;
-  const b = w[d.index + 1] ?? 0;
-  const raw = d.total > 0 ? Math.round((delta / d.total) * TOTAL_WEIGHT) : 0;
-  const dw = Math.max(MIN_WEIGHT - a, Math.min(b - MIN_WEIGHT, raw));
-  w[d.index] = a + dw;
-  w[d.index + 1] = b - dw;
+  const pair = a + (w[d.index + 1] ?? 0);
+  const lo = d.mins?.[d.index] ?? 0;
+  const hi = span - (d.mins?.[d.index + 1] ?? 0);
+  const held = lo <= hi ? Math.max(lo, Math.min(hi, px)) : px;
+  const raw = span > 0 ? Math.round((held / span) * pair) : fallback;
+  const na = Math.max(MIN_WEIGHT, Math.min(pair - MIN_WEIGHT, raw));
+  w[d.index] = na;
+  w[d.index + 1] = pair - na;
   return w;
 }
 
-/** A keyboard step (§5.4: 5 % per press; Home and End to the ends). */
-export function keyWeights(
-  d: Pick<Divider, 'index' | 'weights'>,
-  key: 'back' | 'forward' | 'home' | 'end',
-): number[] {
-  const w = [...d.weights];
-  const a = w[d.index] ?? 0;
-  const b = w[d.index + 1] ?? 0;
+/**
+ * The weights a divider's drag of `delta` px gives its split: the two
+ * neighbours trade, each kept at its least length (`mins`: a drag never takes
+ * a pane below the fit rule's least, so never flips the view to one pane at a
+ * time) and at MIN_WEIGHT; integers summing to TOTAL_WEIGHT. The others are
+ * unchanged.
+ */
+export function dragWeights(d: Pair & Pick<Divider, 'total'>, delta: number): number[] {
+  const a = d.weights[d.index] ?? 0;
+  const b = d.weights[d.index + 1] ?? 0;
+  const sum = d.weights.reduce((s, x) => s + x, 0) || TOTAL_WEIGHT;
+  const sa = d.sizes?.[d.index] ?? (d.total * a) / sum;
+  const sb = d.sizes?.[d.index + 1] ?? (d.total * b) / sum;
+  return trade(d, sa + sb, sa + delta, a);
+}
+
+/** A keyboard step (§5.4: 5 % per press; Home and End to the ends), kept at
+ * the least lengths as a drag is. */
+export function keyWeights(d: Pair, key: 'back' | 'forward' | 'home' | 'end'): number[] {
+  const a = d.weights[d.index] ?? 0;
+  const b = d.weights[d.index + 1] ?? 0;
   const want =
     key === 'back' ? -500 : key === 'forward' ? 500 : key === 'home' ? -TOTAL_WEIGHT : TOTAL_WEIGHT;
-  const dw = Math.max(MIN_WEIGHT - a, Math.min(b - MIN_WEIGHT, want));
-  w[d.index] = a + dw;
-  w[d.index + 1] = b - dw;
-  return w;
+  const na = Math.max(MIN_WEIGHT, Math.min(a + b - MIN_WEIGHT, a + want));
+  const sa = d.sizes?.[d.index];
+  const sb = d.sizes?.[d.index + 1];
+  if (sa === undefined || sb === undefined || a + b <= 0) return trade(d, 0, 0, na);
+  // From the sizes as drawn (where the least raised a pane they are not the
+  // weights'), so a step never jumps.
+  const span = sa + sb;
+  return trade(d, span, sa + (want / (a + b)) * span, na);
 }
 
 /** The tree with the split at `path` given `weights` (a resize, live). */
@@ -251,10 +333,34 @@ export function edgeLanding(box: Rect, side: Side): Rect {
 /** The fit rule's least pane, header included (§4.7). */
 export const FIT = { w: 280, h: 160 } as const;
 
-/** Whether every pane of `root` gets FIT at least in `box`. */
+/** Whether `box` can give every pane of `root` FIT at least (tile, given FIT,
+ * then does): from the tree's shape and the box alone, never its weights, so
+ * no divider's drag changes the answer. */
 export function fits(root: TreeNode, box: Rect, gap: number): boolean {
   if (box.w <= 0 || box.h <= 0) return true;
-  return tile(root, box, gap).tiles.every((t) => t.rect.w >= FIT.w && t.rect.h >= FIT.h);
+  const n = need(root, gap);
+  return box.w >= n.w && box.h >= n.h;
+}
+
+/** The shape of `root` with `moved` (a pane's ID, or null for a resource
+ * opening in a new pane) dropped on the workspace's `edge` or beside the leaf
+ * `beside` on `side`: enough for need, which reads the shape alone. */
+export function placed(
+  root: TreeNode,
+  moved: string | null,
+  to: { edge: Side } | { beside: string; side: Side },
+): TreeNode {
+  const lone = leaf(moved);
+  const rest = moved === null ? root : pruneLeaves(root, (x) => x.pane !== moved);
+  const dirOf = (s: Side): Dir => (s === 'left' || s === 'right' ? 'row' : 'column');
+  if ('edge' in to) return split(dirOf(to.edge), [lone, rest]);
+  const walk = (n: TreeNode): TreeNode =>
+    n.kind === 'leaf'
+      ? keyOf(n) === to.beside
+        ? split(dirOf(to.side), [lone, n], n.weight)
+        : n
+      : { ...n, children: n.children.map(walk) };
+  return walk(rest);
 }
 
 /**

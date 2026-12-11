@@ -103,8 +103,9 @@ export type PaneTone = 'active' | 'dim' | 'plain';
 
 /** What a header does to its pane (Tiling.tsx gives them). */
 export interface PaneActions {
-  /** Split is allowed (8 leaves, one empty pane: §4.8). */
-  canSplit: boolean;
+  /** Split to `side` is allowed (8 leaves, one empty pane: §4.8; and the
+   * box still fits the tree, the fit rule). */
+  canSplit: (side: Side) => boolean;
   split: (side: Side) => void;
   zoomed: boolean;
   /** Null where there is nothing to zoom (one pane). */
@@ -228,6 +229,7 @@ function Tiny({
       aria-label={label}
       title={label}
       disabled={disabled}
+      aria-disabled={disabled || undefined}
       onClick={run}
     >
       <I aria-hidden="true" />
@@ -443,14 +445,14 @@ export function PaneHeader({
                 label="Split right"
                 icon={SquareSplitHorizontalIcon}
                 run={() => a.split('right')}
-                disabled={!a.canSplit}
+                disabled={!a.canSplit('right')}
                 words={words}
               />
               <Tiny
                 label="Split down"
                 icon={SquareSplitVerticalIcon}
                 run={() => a.split('bottom')}
-                disabled={!a.canSplit}
+                disabled={!a.canSplit('bottom')}
                 words={words}
               />
               {a.zoom !== null && (
