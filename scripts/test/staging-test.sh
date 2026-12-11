@@ -283,10 +283,10 @@ export LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="
 # green; red (go.yml failed); pending (e2e.yml running); jobred (every run
 # green, a job of go.yml failed); nopub (no image published).
 api() {
-  local n="$1" st="$2" sha="${C[$1]}" wf jobs status concl c j checks="$T/checks.tsv"
+  local n="$1" st="$2" sha="${C[$1]}" wf suite jobs status concl c j checks="$T/checks.tsv"
   local created="2026-12-09T0$n:00:00Z"
   : >"$checks"
-  while IFS='|' read -r wf _ jobs; do
+  while IFS='|' read -r wf suite jobs; do
     SUITE=$((SUITE + 1)) status=completed concl=success
     [ "$st" = red ] && [ "$wf" = go.yml ] && concl=failure
     [ "$st" = pending ] && [ "$wf" = e2e.yml ] && status=in_progress concl=""
@@ -298,6 +298,11 @@ api() {
       CHECK=$((CHECK + 1))
       printf '%s\t%s\t%s\t%s\n' "$SUITE" "$j" "$c" "$CHECK" >>"$checks"
     done
+    # A reusable workflow's run on a push starts with its reuse job.
+    if [ "$suite" != - ]; then
+      CHECK=$((CHECK + 1))
+      printf '%s\treuse / tested on its pull request? (%s)\tsuccess\t%s\n' "$SUITE" "$suite" "$CHECK" >>"$checks"
+    fi
   done < <(lem_green_want)
   if [ "$st" != nopub ]; then
     SUITE=$((SUITE + 1))
@@ -406,13 +411,52 @@ awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutr
 check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 # A matrix skipped whole is never expanded: GitHub lists one job under the
 # unexpanded name (main's 648a27ba, runtime-e2e.yml reused from #323).
-# mskip KEY NAME CONCLUSION: that run's jobs replaced by that one job.
+# mskip KEY NAME CONCLUSION: that run's jobs, but its reuse job, replaced by
+# that one job.
 RT="$(key_of runtime-e2e.yml)"
 RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
 mskip() {
-  awk -F'\t' -v k="$1" '$1 != k' "$T/jobs.tsv" >"$T/jobs.skip"
+  awk -F'\t' -v k="$1" '$1 != k || $2 ~ /^reuse \/ /' "$T/jobs.tsv" >"$T/jobs.skip"
   printf '%s\t%s\t%s\t5000\n' "$1" "$2" "$3" >>"$T/jobs.skip"
 }
+# Each unexpanded name lem-green knows is its workflow's own job `name:`.
+unexpanded_names_match() {
+  local wf name n=0
+  while IFS='|' read -r wf name; do
+    grep -qxF "    name: $name" "$REPO/.github/workflows/$wf" || return 1
+    n=$((n + 1))
+  done < <(lem_green_unexpanded)
+  [ "$n" -gt 0 ]
+}
+check "unexpanded names: lem-green's are its workflows' own matrix job names" unexpanded_names_match
+mskip "$RT" "$RT_TPL" success
+check "SECURE: reused suite: an unexpanded matrix job concluding success is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" "$RT_TPL" success
+awk -F'\t' -v OFS='\t' -v k="$RT" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/runs.rt2"
+check "SECURE: reused suite: an unexpanded matrix job concluding success in run attempt 2 is not green" \
+  fails_with lgx "$T/jobs.skip" "$T/runs.rt2"
+mskip "$E2E" 'e2e (${{ matrix.lanes }})' success
+check "SECURE: reused suite: e2e.yml's unexpanded matrix job concluding success (suite -) is not green" \
+  fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" "$RT_TPL" cancelled
+check "SECURE: reused suite: an unexpanded matrix job cancelled is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" "$RT_TPL" ""
+check "SECURE: reused suite: an unexpanded matrix job of no conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" '${{ matrix.name }}' skipped
+check "SECURE: reused suite: a bare \${{ matrix.name }} skipped stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" 'runtime-e2e (${{ matrix.x }})' skipped
+check "SECURE: reused suite: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none" \
+  fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+cp "$T/jobs.tsv" "$T/jobs.skip"
+printf '%s\t%s\tfailure\t5000\n' "$RT" "$RT_TPL" >>"$T/jobs.skip"
+check "SECURE: reused suite: every listed job green beside its unexpanded matrix job that failed is not green" \
+  fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" "$RT_TPL" skipped
+awk -F'\t' -v OFS='\t' -v k="$RT" '$1 == k && $2 ~ /^reuse \/ / {$3 = "failure"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
+check "SECURE: reused suite: a matrix skipped whole when its reuse job failed is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" "$RT_TPL" skipped
+awk -F'\t' -v k="$RT" '!($1 == k && $2 ~ /^reuse \/ /)' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
+check "SECURE: reused suite: a matrix skipped whole with no reuse job is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
 check "SECURE: reused suite: runtime-e2e.yml's matrix skipped whole (one unexpanded job) on main's first attempt is green" \
   lgx "$T/jobs.skip" "$T/runs.tsv"
