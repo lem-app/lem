@@ -200,6 +200,12 @@ describe('fit rule and neighbours', () => {
     for (const t of tile(saved, small, 8, 8, FIT).tiles) expect(t.rect.w).toBeGreaterThanOrEqual(FIT.w);
     expect(saved.kind === 'split' && saved.children.map((c) => c.weight)).toEqual([1000, 9000]);
     expect(fits(saved, { x: 0, y: 0, w: 560, h: 700 }, 8)).toBe(false);
+    // A pane the least raised (10 % drawn at 280 of 1000 px): a drag and a
+    // key step move on from where it is drawn, no jump.
+    const raised = { index: 0, total: 1000, weights: [1000, 9000], sizes: [280, 720], mins: [280, 280] };
+    expect(dragWeights(raised, 20)).toEqual([3000, 7000]);
+    expect(keyWeights(raised, 'forward')).toEqual([3300, 6700]);
+    expect(keyWeights(raised, 'home')).toEqual([2800, 7200]);
   });
 
   it('finds the pane across each side, and whether one spans an edge', () => {

@@ -565,13 +565,16 @@ export function Tiling({
     const nudge: Partial<Record<Side, () => void>> = {};
     if (tab !== null && !narrow && tiles.zoom === null)
       for (const s of sides) if (workspace.canNudge(key, s)) nudge[s] = () => void workspace.nudge(key, s);
+    // A split the box could not fit is off, as such a drop is (targetAt).
+    const canSplitTo = (side: Side) =>
+      splitOk && (one || fits(placed(model, null, { beside: key, side }), all, gap));
     return {
-      canSplit: splitOk,
+      canSplit: canSplitTo,
       // Split and Zoom take no press within a menu's settle: a double
       // click's second on an item lying over this header (no layout action
       // is bound to a double click, §5.2).
       split: (side) => {
-        if (tab !== null && menusSettled()) workspace.splitPane(tab.id, side);
+        if (tab !== null && menusSettled() && canSplitTo(side)) workspace.splitPane(tab.id, side);
       },
       zoomed: tiles.zoom === key,
       zoom:

@@ -487,6 +487,21 @@ test.describe('the fit rule, the drops, the keyboard (§4.7, §5.2, §5.4)', () 
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   });
 
+  test('a split the box cannot fit is disabled: no action flips tiled panes to one at a time', async ({ page }) => {
+    // About 750 px of panes: two side by side fit, a third beside them would not.
+    await setup(page, { width: 1000, height: 700 });
+    const right = head(page, RES.termA).getByRole('button', { name: 'Split right' });
+    const down = head(page, RES.termA).getByRole('button', { name: 'Split down' });
+    await expect(right).toBeDisabled();
+    await expect(right).toHaveAttribute('aria-disabled', 'true');
+    await expect(down).toBeEnabled();
+    await right.click({ force: true });
+    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
+    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-cramped', 'true');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(right).toBeEnabled();
+  });
+
   test('the five zones and the outer edges: each outline mid-drag, each drop where it said', async ({ page }) => {
     await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));

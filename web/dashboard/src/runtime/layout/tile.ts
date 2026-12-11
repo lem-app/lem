@@ -248,8 +248,10 @@ export function keyWeights(d: Pair, key: 'back' | 'forward' | 'home' | 'end'): n
   const sa = d.sizes?.[d.index];
   const sb = d.sizes?.[d.index + 1];
   if (sa === undefined || sb === undefined || a + b <= 0) return trade(d, 0, 0, na);
+  // From the sizes as drawn (where the least raised a pane they are not the
+  // weights'), so a step never jumps.
   const span = sa + sb;
-  return trade(d, span, (na / (a + b)) * span, na);
+  return trade(d, span, sa + (want / (a + b)) * span, na);
 }
 
 /** The tree with the split at `path` given `weights` (a resize, live). */
