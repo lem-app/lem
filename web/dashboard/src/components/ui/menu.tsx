@@ -30,8 +30,16 @@
 // path are what they were. It is placed from the button's rectangle: below
 // it at its right edge, above it when there is more room there, moved left
 // or right to stay in the window, its height capped to the room there is
-// (it scrolls then). Where the top layer is missing (jsdom) it is placed
-// the same way, in the page.
+// (it scrolls then).
+//
+// Where the browser has no popover (Safari before 17, Chrome before 114,
+// Firefox before 125; jsdom) the open menu is drawn in a portal at the end
+// of the body instead, placed the same way, fixed, at z-40: above the
+// Workspaces view's panes, headers and dividers (a drag, whose cover is
+// higher, closes it first), and out of every clipping ancestor. Its events
+// still pass through the button's React tree, so it is marked
+// data-no-drag as its button is; Tab from it goes on from the button, as
+// from the menu in the page.
 //
 // useMenuOpen says whether any menu is open, and closeMenus closes them: the
 // Workspaces view takes the pointer from every frame while one is open, and
@@ -49,6 +57,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -113,13 +122,17 @@ export function placeMenu(
   return { left, top, maxHeight: room };
 }
 
-/** Into the top layer, where the browser has one. */
+/** Whether the browser has the top layer for a popover. */
+function hasTopLayer(): boolean {
+  return typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
+}
+
+/** Into the top layer (the element is new at each open: not shown yet). */
 function raise(el: HTMLElement): void {
-  if (typeof el.showPopover !== 'function') return;
   try {
-    if (!el.matches(':popover-open')) el.showPopover();
+    el.showPopover();
   } catch {
-    // Not connected, or already shown: placed in the page as it is.
+    // Not connected: placed as it is.
   }
 }
 
@@ -150,6 +163,7 @@ export function MenuButton({
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
+  const top = hasTopLayer();
 
   const close = (focus: boolean) => {
     setOpen(false);
@@ -177,7 +191,7 @@ export function MenuButton({
     const m = menu.current;
     const t = trigger.current;
     if (m === null || t === null) return;
-    raise(m);
+    if (typeof m.showPopover === 'function') raise(m);
     const fit = () => {
       // Its whole height, whatever cap it has now.
       const h = m.scrollHeight + (m.offsetHeight - m.clientHeight);
@@ -231,12 +245,67 @@ export function MenuButton({
         e.stopPropagation();
         return close(true);
       case 'Tab':
+        // From the portal, the focus first back to the button, so the Tab
+        // goes on from there.
+        if (!top) trigger.current?.focus({ preventScroll: true });
         return close(false);
     }
   };
 
   const at: CSSProperties | undefined =
     place === null ? undefined : { left: place.left, top: place.top, maxHeight: place.maxHeight };
+  const panel = open && (
+    <div
+      ref={menu}
+      id={id}
+      role="menu"
+      aria-label={menuLabel}
+      popover={top ? 'manual' : undefined}
+      className={cn(
+        'fixed inset-auto m-0 flex min-w-36 max-w-[calc(100vw-1rem)] flex-col overflow-y-auto rounded-lg border border-border bg-surface p-1 text-foreground shadow-[0_8px_24px_rgba(12,12,12,0.14)]',
+        !top && 'z-40',
+      )}
+      style={at}
+      onKeyDown={onKeyDown}
+      data-layer={top ? 'top' : 'portal'}
+      // Not a drag's handle: its events still bubble through the button's
+      // React tree (a pane header's, a workspace entry's), and from the
+      // portal its DOM is outside the button's [data-no-drag], so a press on
+      // an item would be a press on the header: its pane given the keys.
+      data-no-drag=""
+    >
+      {items.map((item) => (
+        <button
+          key={item.label}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          aria-disabled={item.disabled === true ? true : undefined}
+          className={cn(
+            'flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
+            'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
+            'max-md:min-h-11',
+            item.disabled === true && 'cursor-default text-muted-foreground',
+          )}
+          onClick={() => {
+            if (item.disabled === true) return;
+            close(true);
+            item.onSelect();
+          }}
+        >
+          {item.icon}
+          {item.description === undefined ? (
+            item.label
+          ) : (
+            <span className="flex max-w-64 flex-col">
+              {item.label}
+              <span className="font-normal text-muted-foreground">{item.description}</span>
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <span className="relative inline-flex">
       <Button
@@ -254,49 +323,7 @@ export function MenuButton({
       >
         {children}
       </Button>
-      {open && (
-        <div
-          ref={menu}
-          id={id}
-          role="menu"
-          aria-label={menuLabel}
-          popover="manual"
-          className="fixed inset-auto m-0 flex min-w-36 max-w-[calc(100vw-1rem)] flex-col overflow-y-auto rounded-lg border border-border bg-surface p-1 text-foreground shadow-[0_8px_24px_rgba(12,12,12,0.14)]"
-          style={at}
-          onKeyDown={onKeyDown}
-        >
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              aria-disabled={item.disabled === true ? true : undefined}
-              className={cn(
-                'flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
-                'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
-                'max-md:min-h-11',
-                item.disabled === true && 'cursor-default text-muted-foreground',
-              )}
-              onClick={() => {
-                if (item.disabled === true) return;
-                close(true);
-                item.onSelect();
-              }}
-            >
-              {item.icon}
-              {item.description === undefined ? (
-                item.label
-              ) : (
-                <span className="flex max-w-64 flex-col">
-                  {item.label}
-                  <span className="font-normal text-muted-foreground">{item.description}</span>
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
+      {panel !== false && (top ? panel : createPortal(panel, document.body))}
     </span>
   );
 }

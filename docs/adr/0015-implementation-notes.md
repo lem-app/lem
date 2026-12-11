@@ -839,6 +839,14 @@ click, and scrolling the header brought "Move right" into the header's strip, wh
 | Every menu (`MenuButton`) opens in the top layer (a manual popover), right after its button in the document, so no ancestor clips it, nothing paints over it, and the Tab order and ARIA are as before. Placed from the button's rectangle: below at its right edge, above when there is more room there, kept 8 px inside the window, its height capped to the room (it scrolls) | `ui/menu.tsx` (`placeMenu`, `raise`) | `menu.test.tsx`; `workspace-menus.spec.ts` (every item's centre and corners hit-test to the item, inside the window: each pane of a 2 × 2 grid in Comfortable and Compact, a short window, a narrow pane, the empty pane, a workspace entry, the View menus, the phone bar) |
 | While any menu is open no slot takes the pointer, and its closing is followed by the settle (§5.2); a menu closes at a drag's press, the settle, a change of the shown slots and a workspace switch | `Tiling.tsx` (`useMenuOpen`, `closeMenus`) | `workspace-menus.spec.ts` (`[secure]` a menu over a hostile app: choosing an item or the outside press that closes it reaches no frame and gives none the keys); runtime mutation `tiling-menu-slots`, killed |
 
+Where the browser has no popover (Safari before 17, Chrome before 114, Firefox before 125), the
+open menu is drawn instead in a portal at the end of the body, placed the same way, `fixed` at
+`z-40` (above the panes, headers and dividers; a drag closes it before its cover goes up). Its
+events still bubble through the button's React tree, so it carries `data-no-drag` as its button
+does: found by the `[secure]` spec run with the popover removed, a press on an item in the portal
+counted as a press on the pane header's handle and gave that pane's frame the keys. The spec's
+`[secure]` case runs on both paths.
+
 Measured for `tiling-menu-slots`: without the control the outside press does not reach the app's
 document itself (the focus guard's cover over the pane takes it), but the cover gives that pane's
 frame the keys, so a press meant only to close a menu hands a hostile frame the keys.

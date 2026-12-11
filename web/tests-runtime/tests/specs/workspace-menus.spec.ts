@@ -160,6 +160,24 @@ test.describe('every menu is seen, on top and inside the window', () => {
     }
   });
 
+  test('a browser without the Popover API: the menus come from a portal, still seen and on top', async ({ page }) => {
+    // Safari before 17, Chrome before 114, Firefox before 125.
+    await page.addInitScript(() => {
+      delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
+    });
+    await grid(page, { width: 1440, height: 900 });
+    await more(page, RES.a1).click();
+    await expect(page.getByRole('menu')).toHaveAttribute('data-layer', 'portal');
+    await page.keyboard.press('Escape');
+    for (const style of ['Comfortable', 'Compact']) {
+      await view(page, style);
+      for (const r of [RES.termA, RES.a1, RES.termB, RES.a2])
+        await check(page, more(page, r), `no popover, ${style}, ${r.id}`);
+    }
+    await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'no popover, the workspace entry');
+    await check(page, page.getByRole('button', { name: 'View' }).first(), 'no popover, View');
+  });
+
   test('a short window: the bottom row’s More stays inside it', async ({ page }) => {
     await grid(page, { width: 1280, height: 560 });
     for (const style of ['Comfortable', 'Compact']) {
@@ -258,63 +276,70 @@ test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
     return { app, conn };
   }
 
-  test('[secure] choosing an item, or pressing outside to close the menu, reaches no frame; the menu gives no frame the keys', async ({ page }) => {
-    const { app, conn } = await setup(page);
-    const trigger = more(page, RES.a1);
-    const s = await boxOf(slot(page, RES.a1));
-    const over = (b: { x: number; y: number; width: number; height: number }) => {
-      const x = b.x + b.width / 2;
-      const y = b.y + b.height / 2;
-      return x > s.x && x < s.x + s.width && y > s.y && y < s.y + s.height;
-    };
+  for (const layer of ['top', 'portal'] as const) {
+    test(`[secure] choosing an item, or pressing outside to close the menu, reaches no frame; the menu gives no frame the keys (${layer})`, async ({ page }) => {
+      if (layer === 'portal')
+        await page.addInitScript(() => {
+          delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
+        });
+      const { app, conn } = await setup(page);
+      const trigger = more(page, RES.a1);
+      const s = await boxOf(slot(page, RES.a1));
+      const over = (b: { x: number; y: number; width: number; height: number }) => {
+        const x = b.x + b.width / 2;
+        const y = b.y + b.height / 2;
+        return x > s.x && x < s.x + s.width && y > s.y && y < s.y + s.height;
+      };
 
-    // Choosing an item that lies over the app's frame (Even sizes: the panes
-    // are even already, so nothing moves and no settle follows the layout).
-    await trigger.click();
-    const menu = page.getByRole('menu');
-    await expect(menu).toBeVisible();
-    expect(await unseen(menu)).toEqual([]);
-    const item = menu.getByRole('menuitem', { name: 'Even sizes' });
-    const ib = await boxOf(item);
-    expect(over(ib), 'the item lies over the app').toBe(true);
-    expect(
-      await page.evaluate(() => document.activeElement?.tagName),
-      `${SECURE} the open menu gave a frame the keys`,
-    ).not.toBe('IFRAME');
-    await page.mouse.click(ib.x + ib.width / 2, ib.y + ib.height / 2);
-    await expect(menu).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-    await page.waitForTimeout(150);
-    expect(await seen(app), `${SECURE} the app under the menu saw the item chosen`).toEqual([]);
-    expect(await seen(conn), `${SECURE} the app's frame under the menu saw the item chosen`).toEqual([]);
+      // Choosing an item that lies over the app's frame (Even sizes: the panes
+      // are even already, so nothing moves and no settle follows the layout).
+      await trigger.click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      await expect(menu).toHaveAttribute('data-layer', layer);
+      expect(await unseen(menu)).toEqual([]);
+      const item = menu.getByRole('menuitem', { name: 'Even sizes' });
+      const ib = await boxOf(item);
+      expect(over(ib), 'the item lies over the app').toBe(true);
+      expect(
+        await page.evaluate(() => document.activeElement?.tagName),
+        `${SECURE} the open menu gave a frame the keys`,
+      ).not.toBe('IFRAME');
+      await page.mouse.click(ib.x + ib.width / 2, ib.y + ib.height / 2);
+      await expect(menu).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await page.waitForTimeout(150);
+      expect(await seen(app), `${SECURE} the app under the menu saw the item chosen`).toEqual([]);
+      expect(await seen(conn), `${SECURE} the app's frame under the menu saw the item chosen`).toEqual([]);
 
-    // An outside press over the app closes the menu, and is not the app's.
-    await trigger.click();
-    await expect(menu).toBeVisible();
-    const mb = await boxOf(menu);
-    const p = { x: s.x + s.width / 2, y: Math.max(mb.y + mb.height + 40, s.y + s.height * 0.75) };
-    await page.mouse.click(p.x, p.y);
-    await expect(menu).toHaveCount(0);
-    // The frames' events come a moment after the press (another process);
-    // read within the settle that follows the menu's closing.
-    await page.waitForTimeout(150);
-    expect(await seen(app), `${SECURE} the press that closed the menu reached the app`).toEqual([]);
-    expect(await seen(conn), `${SECURE} the press that closed the menu reached the app's frame`).toEqual([]);
-    expect(
-      await page.evaluate(() => document.activeElement?.tagName),
-      `${SECURE} closing the menu gave a frame the keys`,
-    ).not.toBe('IFRAME');
+      // An outside press over the app closes the menu, and is not the app's.
+      await trigger.click();
+      await expect(menu).toBeVisible();
+      const mb = await boxOf(menu);
+      const p = { x: s.x + s.width / 2, y: Math.max(mb.y + mb.height + 40, s.y + s.height * 0.75) };
+      await page.mouse.click(p.x, p.y);
+      await expect(menu).toHaveCount(0);
+      // The frames' events come a moment after the press (another process);
+      // read within the settle that follows the menu's closing.
+      await page.waitForTimeout(150);
+      expect(await seen(app), `${SECURE} the press that closed the menu reached the app`).toEqual([]);
+      expect(await seen(conn), `${SECURE} the press that closed the menu reached the app's frame`).toEqual([]);
+      expect(
+        await page.evaluate(() => document.activeElement?.tagName),
+        `${SECURE} closing the menu gave a frame the keys`,
+      ).not.toBe('IFRAME');
 
-    // Not vacuous: after the settle that same point is the app's.
-    await page.waitForTimeout(SETTLE_MS + 200);
-    await activate(page, RES.a1);
-    await expect
-      .poll(async () => {
-        await page.mouse.click(p.x, p.y);
-        return (await seen(app)).includes('pointerdown');
-      })
-      .toBe(true);
-  });
+      // Not vacuous: after the settle that same point is the app's.
+      await page.waitForTimeout(SETTLE_MS + 200);
+      await activate(page, RES.a1);
+      await expect
+        .poll(async () => {
+          await page.mouse.click(p.x, p.y);
+          return (await seen(app)).includes('pointerdown');
+        })
+        .toBe(true);
+    });
+  }
 
   test('a menu closes on an outside press and on a change of the panes’ rectangles', async ({ page }) => {
     await setup(page);
