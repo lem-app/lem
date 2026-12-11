@@ -407,6 +407,68 @@ describe('the rule: a frame has the keys only by D’s call', () => {
   });
 });
 
+describe('a give with D’s window blurred (the reads while it is under way)', () => {
+  /** D's window blurred with its body named, and no give under way: the
+   * reads have stopped (D waits for its window's focus event). */
+  function blurred(): World {
+    const w = setup(true);
+    // D's last give (module state, whatever an earlier test left) is stale.
+    markGiven(document.createElement('iframe'), Date.now());
+    vi.advanceTimersByTime(GIVE_MS);
+    focused = false;
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(0);
+    expect(document.activeElement).toBe(document.body);
+    return w;
+  }
+
+  /** D's document names `el` from now on, with no event (Chromium: the
+   * frame's window took the keys while D's was blurred). */
+  function namedSilently(el: HTMLIFrameElement) {
+    return vi.spyOn(document, 'activeElement', 'get').mockReturnValue(el);
+  }
+
+  it('a give at a frame’s init, D’s window blurred already: read on, and the frame is granted once D’s document names it (it is uncovered)', () => {
+    const w = blurred();
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(100);
+    namedSilently(w.term);
+    vi.advanceTimersByTime(POLL_MS * 2);
+    expect(w.guard.granted, 'the frame given the keys stayed covered').toBe('term');
+    expect(w.strikes).toEqual([]);
+  });
+
+  it('[secure] no give under way: the reads stay stopped, and a frame named meanwhile is not granted', () => {
+    const w = blurred();
+    const read = namedSilently(w.app);
+    read.mockClear();
+    vi.advanceTimersByTime(AWAY_POLL_MS * 10);
+    expect(read, '[secure] D read with no give under way').not.toHaveBeenCalled();
+    expect(w.guard.granted).toBeNull();
+  });
+
+  it('[secure] a give older than GIVE_MS: the reads stop, and the frame named after is not granted', () => {
+    const w = blurred();
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(GIVE_MS + POLL_MS * 2);
+    const read = namedSilently(w.term);
+    read.mockClear();
+    vi.advanceTimersByTime(AWAY_POLL_MS * 10);
+    expect(read, '[secure] D read on past GIVE_MS').not.toHaveBeenCalled();
+    expect(w.guard.granted, '[secure] a stale give granted the keys').toBeNull();
+  });
+
+  it('[secure] the give under way is one frame’s: another frame named meanwhile is struck, not granted', () => {
+    const w = blurred();
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(100);
+    namedSilently(w.app);
+    vi.advanceTimersByTime(POLL_MS * 2);
+    expect(w.guard.granted, '[secure] the app was granted the terminal’s give').not.toBe('app');
+    expect(w.strikes.map((s) => s.frame)).toContain('app');
+  });
+});
+
 describe('where the keys go back', () => {
   it('[secure] taken from the field the user typed in: back to that field', () => {
     const w = setup();
