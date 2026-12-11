@@ -19,7 +19,7 @@
 // re-authentication rotates the session cookie and keeps the session.
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
-import { D, PROVIDERS, machines, me, sessionCookie, signIn } from '../lib/lem.ts';
+import { D, PROVIDERS, machines, me, openSettings, sessionCookie, signIn } from '../lib/lem.ts';
 
 // The harness's control plane is self-hosted (app.lem.test, not the hosted
 // service): the page names no lem.gg Terms and its logo links nowhere. The
@@ -72,7 +72,7 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
   const pa = await alice.newPage();
   await signIn(pa, 'alice');
 
-  await p1.getByRole('link', { name: 'Settings & security' }).click();
+  await openSettings(p1);
   const list = p1.getByRole('list', { name: 'Sessions' });
   // Both of this test's sessions are listed (another spec may have left
   // more of bob's: the count is not asserted, so the order does not matter).

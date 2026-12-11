@@ -14,11 +14,11 @@
 // Public License for more details.
 
 /**
- * Notifications, on or off (runtime/notify.ts): the one place the browser's
- * permission is asked, in the user's click. Not shown where the browser
- * has no notifications. With LEM_PANES off it is in the tab strip; with it
- * on, at the sidebar's foot beside View, or in the strip the hidden sidebar
- * leaves (`ghost`: drawn as the buttons beside it).
+ * Notifications, on or off (runtime/notify.ts), the browser's permission
+ * asked in the user's click. Not shown where the browser has no
+ * notifications. With LEM_PANES off it is in the tab strip; with it on, the
+ * account menu has it (shell/AccountMenu.tsx). `ghost`: drawn as the
+ * buttons beside it.
  */
 
 import { BellSimpleIcon, BellSimpleSlashIcon } from '@phosphor-icons/react';

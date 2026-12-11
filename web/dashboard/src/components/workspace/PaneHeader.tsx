@@ -73,6 +73,7 @@ import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { SharedLine } from '@/components/sharing/Presence';
 import { SafariLine } from '@/components/own-tab/OwnTab';
+import { AccountMenu } from '@/components/shell/AccountMenu';
 import { Button } from '@/components/ui/button';
 import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
@@ -83,7 +84,6 @@ import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, useConnectionOpen } from './conn';
 import { usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
-import { NotifyToggle } from './NotifyToggle';
 import { kindIcon } from './TabStrip';
 import {
   AttentionDot,
@@ -592,45 +592,8 @@ export function EmptyPane({
   );
 }
 
-/** The view's style and the sidebar: a menu (the sidebar's foot, the strip). */
-export function ViewMenu({ iconOnly = false }: { iconOnly?: boolean }) {
-  const [prefs, set] = useViewPrefs();
-  const mark = (on: boolean) => (on ? <CheckIcon aria-hidden="true" /> : <span className="size-4" />);
-  return (
-    <MenuButton
-      size={iconOnly ? 'icon-sm' : 'xs'}
-      variant="ghost"
-      className={cn(!iconOnly && 'justify-start px-2')}
-      aria-label="View"
-      title="View"
-      menuLabel="View"
-      items={[
-        {
-          label: 'Comfortable',
-          icon: mark(prefs.style === 'comfortable'),
-          onSelect: () => set({ style: 'comfortable' }),
-        },
-        {
-          label: 'Compact',
-          icon: mark(prefs.style === 'compact'),
-          onSelect: () => set({ style: 'compact' }),
-        },
-        { label: 'Focus', icon: mark(prefs.focus), onSelect: () => set({ focus: !prefs.focus }) },
-        {
-          label: prefs.sidebar ? 'Hide sidebar' : 'Show sidebar',
-          icon: <SidebarSimpleIcon aria-hidden="true" />,
-          onSelect: () => set({ sidebar: !prefs.sidebar }),
-        },
-      ]}
-    >
-      <SidebarSimpleIcon aria-hidden="true" />
-      {!iconOnly && 'View'}
-    </MenuButton>
-  );
-}
-
 /** The sidebar hidden: a narrow strip of numbered workspaces that still take
- * a dropped pane, Show sidebar and the view's menu. */
+ * a dropped pane, Show sidebar, Notifications and the account menu. */
 export function EdgeBar({ className }: { className?: string }) {
   const [, set] = useViewPrefs();
   return (
@@ -652,8 +615,7 @@ export function EdgeBar({ className }: { className?: string }) {
         <SidebarSimpleIcon aria-hidden="true" />
       </Button>
       <WorkspaceList mount="strip" className="min-h-0 flex-1 overflow-y-auto" />
-      <NotifyToggle ghost />
-      <ViewMenu iconOnly />
+      <AccountMenu compact view />
     </aside>
   );
 }

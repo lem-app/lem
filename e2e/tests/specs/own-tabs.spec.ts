@@ -27,6 +27,7 @@ import path from 'node:path';
 import type { BrowserContext, Frame, Locator, Page, Request } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/people.ts';
 import {
+  signOut,
   D,
   OWN_TABS,
   SUFFIX,
@@ -386,7 +387,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const app = await contentFrame(p, r);
     await plant(app, 'ote05');
     await expectProbeSees(await probeUnderTab(p, origin), 'ote05');
-    await owner.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(owner);
     const ended = p.getByTestId('tab-ended');
     await expect(ended).toHaveAttribute('data-end', 'signed_out', { timeout: 20_000 });
     await expect(ended).toHaveText('Signed out of Lem');

@@ -26,6 +26,7 @@
 import type { BrowserContext, Frame, Locator, Page } from '@playwright/test';
 import { test, expect, SECURE } from '../lib/people.ts';
 import {
+  signOut,
   CROSS_SITE,
   D,
   asPage,
@@ -285,7 +286,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   const seer = await probe(grantee.context(), grantee, r);
   await expectProbeSees(seer, signedOut);
   await seer.page().close();
-  await grantee.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signOut(grantee);
   await expect(grantee.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   // Signed out, /v1/me answers 401: the origin was computed before.
   const after = await probeOrigin(grantee.context(), theirOrigin);

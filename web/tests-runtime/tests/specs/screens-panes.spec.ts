@@ -23,7 +23,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activate, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, RES, activate, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -41,9 +41,10 @@ const shot = async (page: Page, name: string) => {
 };
 
 async function view(page: Page, item: string) {
-  await page.getByRole('button', { name: 'View' }).first().click();
-  await page.getByRole('menuitem', { name: item }).click();
-  await page.keyboard.press('Escape').catch(() => undefined);
+  await (await accountItem(page, item)).click();
+  // A choice or an on/off keeps the menu open: closed here (Focus, hiding
+  // the sidebar, closed it).
+  if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
 }
 

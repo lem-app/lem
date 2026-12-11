@@ -15,18 +15,19 @@
 
 /**
  * The sidebar (md and up; spec §2 "Shell"): the logo, the main navigation,
- * and, pinned to the bottom, relay usage, Settings & security and the
- * signed-in user with Sign out. Below md it is not displayed at all, so its
- * Sign out is never a second visible one (the top bar has that one).
+ * and, pinned to the bottom, relay usage and one row: the account menu
+ * (Settings & security, the pane style and Focus, Sign out), and with the
+ * Workspaces view on Notifications, and Hide sidebar on its page. Below md
+ * it is not displayed at all, so its account menu is never a second visible
+ * one (the top bar has that one).
  */
 
 import {
   AppWindowIcon,
-  GearSixIcon,
   HardDrivesIcon,
   HouseIcon,
   LayoutIcon,
-  SignOutIcon,
+  SidebarSimpleIcon,
   TerminalWindowIcon,
   UsersThreeIcon,
   WarningIcon,
@@ -43,20 +44,30 @@ import {
   useRelayUsage,
 } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
-import { NotifyToggle } from '@/components/workspace/NotifyToggle';
-import { ViewMenu } from '@/components/workspace/PaneHeader';
+import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
 import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
 import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
+import { AccountMenu } from './AccountMenu';
 import { NavLink, NewCount, OpenCount } from './nav';
 
-export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0]?.[0] ?? '?';
-  const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '';
-  return (first + last).toUpperCase();
+/** The Workspaces view's sidebar hidden to its strip (PaneHeader.tsx
+ * EdgeBar, whose first button shows it again). */
+function HideSidebar() {
+  const [, set] = useViewPrefs();
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      aria-label="Hide sidebar"
+      title="Hide sidebar"
+      onClick={() => set({ sidebar: false })}
+    >
+      <SidebarSimpleIcon aria-hidden="true" />
+    </Button>
+  );
 }
 
 /** Relay usage, a bar per pool (your machines, shared with you: ADR-0015
@@ -103,7 +114,6 @@ function RelayMeter() {
 
 export function Sidebar({ route, open, className }: { route: Route; open: number; className?: string }) {
   const lem = useLem();
-  const { user } = lem.session;
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
   const snap = useSharing();
   const sharing = snap.state === 'on';
@@ -171,38 +181,9 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
       </nav>
       <div className="flex shrink-0 flex-col gap-3 border-t border-border px-3 pt-4 pb-3">
         <RelayMeter />
-        {list && (
-          <div className="flex items-center justify-between gap-2">
-            <ViewMenu />
-            <NotifyToggle ghost />
-          </div>
-        )}
-        <NavLink variant="side" path="/settings" current={route.name === 'settings'} icon={GearSixIcon}>
-          Settings &amp; security
-        </NavLink>
-        <div className="flex items-center gap-2.5 rounded-lg px-1.5 py-1" title={user.email ?? user.name}>
-          <span
-            aria-hidden="true"
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-highlight text-[12px] font-semibold text-foreground"
-          >
-            {initials(user.name)}
-          </span>
-          {/* One text, "Name (email)", shown on two lines. */}
-          <span className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="truncate text-sm font-medium">
-              {user.name}
-              {user.email !== undefined && <span className="sr-only"> (</span>}
-            </span>
-            {user.email !== undefined && (
-              <span className="truncate text-xs text-muted-foreground">
-                {user.email}
-                <span className="sr-only">)</span>
-              </span>
-            )}
-          </span>
-          <Button size="icon-sm" variant="ghost" aria-label="Sign out" title="Sign out" onClick={lem.signOut}>
-            <SignOutIcon aria-hidden="true" />
-          </Button>
+        <div className="flex min-w-0 items-center gap-0.5">
+          <AccountMenu view={list} className="min-w-0 flex-1" />
+          {list && route.name === 'workspace' && <HideSidebar />}
         </div>
       </div>
     </aside>

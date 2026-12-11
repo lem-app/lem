@@ -17,9 +17,9 @@
  * The top bar, the page's only <header> (spec §2 "Shell"): the breadcrumb,
  * Search (⌘K / Ctrl+K), Create and Security activity (a dot, and "new" in
  * its name, while machine notices are undismissed). Below md it also
- * carries the logo and Sign out (the sidebar is not shown there), and the
+ * carries the logo and the account menu (the sidebar is not shown there), and the
  * main navigation as a strip that scrolls sideways; Security activity stays,
- * as an icon like Search and Sign out. A staging deployment says "Staging"
+ * as an icon like Search. A staging deployment says "Staging"
  * after the breadcrumb.
  */
 
@@ -33,7 +33,6 @@ import {
   MagnifyingGlassIcon,
   PlusIcon,
   ShieldWarningIcon,
-  SignOutIcon,
   TerminalWindowIcon,
   UsersThreeIcon,
   type Icon,
@@ -50,6 +49,7 @@ import { useNotices } from '@/lib/notices';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
+import { AccountMenu } from './AccountMenu';
 import { NavLink, NewCount, OpenCount } from './nav';
 
 const TITLES: Record<Route['name'], string> = {
@@ -260,10 +260,7 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
               />
             )}
           </Button>
-          <Button variant="ghost" size="icon-sm" className="md:hidden" title="Sign out" onClick={lem.signOut}>
-            <SignOutIcon aria-hidden="true" />
-            <span className="sr-only">Sign out</span>
-          </Button>
+          <AccountMenu compact className="md:hidden" />
         </div>
       </div>
       <MobileNav route={route} open={open} />

@@ -19,7 +19,7 @@
 // without signing the next session out.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, U1, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
+import { accountMenu, signOut, D, RES, SECURE, U1, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
 
@@ -49,7 +49,7 @@ test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({
       void fetch('/login');
     }, 50);
   });
-  await t1.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(t1);
   await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
   expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
   await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
@@ -71,7 +71,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
     if (u.pathname === '/auth/logout') order.push('logout');
     else if (u.pathname === '/__bb/clear') order.push('clear');
   });
-  await t1.getByRole('button', { name: 'Sign out' }).click({ noWaitAfter: true });
+  await signOut(t1, { noWaitAfter: true });
   await t1.waitForTimeout(100);
   expect(order[0], `${SECURE} the first request after Sign out (${order.join(',')})`).toBe('logout');
   await t1.close();
@@ -104,7 +104,7 @@ test('a failed logout POST keeps its marker, is retried, and the old session end
   await signIn(page);
   await open(page, RES.a1);
   await setHooks(page, ['logout-503']);
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), `${SECURE} a failed logout was forgotten`).not.toBeNull();
   await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible();
@@ -124,7 +124,7 @@ test('a failed clear stays pending; signing in again stays signed in, and the cl
   await plant(await contentFrame(page, RES.a1), 'b2');
   await setGlobalHooks(['clear-refuse']);
   try {
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 10_000 }).not.toBeNull();
   } finally {
@@ -134,10 +134,10 @@ test('a failed clear stays pending; signing in again stays signed in, and the cl
   // As if the first retry's 30 s wait had passed.
   await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
   await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
-  await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the new session was signed out`).toBeVisible();
+  await expect(accountMenu(page), `${SECURE} the new session was signed out`).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).toBeNull();
   await page.waitForTimeout(1000);
-  await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the new session was signed out`).toBeVisible();
+  await expect(accountMenu(page), `${SECURE} the new session was signed out`).toBeVisible();
   expect((await cpState()).logouts.length, `${SECURE} a pending clear sent a logout`).toBe(logouts);
   expect((await context.request.get(`${D}/v1/machines`, { headers: { 'Lem-User': U1 } })).status()).toBe(200);
   const p = await probe(context, RES.a1);
@@ -175,11 +175,11 @@ test('the clear frame obeys only D: another app cannot make it clear', async ({ 
 test('a bookmarked sign-in while a logout is pending keeps the new session', async ({ page, context }) => {
   await signIn(page);
   await setHooks(page, ['logout-503']);
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible({ timeout: 10_000 });
   // Not through the Sign in button: straight to /auth/login, a new session.
   await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
-  await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the pending logout ended the new session`).toBeVisible();
+  await expect(accountMenu(page), `${SECURE} the pending logout ended the new session`).toBeVisible();
   await page.waitForTimeout(500);
   expect((await context.request.get(`${D}/v1/machines`, { headers: { 'Lem-User': U1 } })).status(), `${SECURE} the new session was revoked`).toBe(200);
   expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1'))).toBeNull();
@@ -188,14 +188,14 @@ test('a bookmarked sign-in while a logout is pending keeps the new session', asy
 test('a logout refused with a final 4xx is given up with a message, not a permanent sign-out', async ({ page }) => {
   await signIn(page);
   await setHooks(page, ['logout-404']);
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), { message: `${SECURE} the marker stays for good` })
     .toBeNull();
   await expect(page.getByText('Lem did not confirm the sign-out (HTTP 404')).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the dashboard stays signed out`).toBeVisible();
+  await expect(accountMenu(page), `${SECURE} the dashboard stays signed out`).toBeVisible();
 });
 
 test('an origin that cannot clear does not hold up the dashboard', async ({ page }) => {
@@ -203,12 +203,12 @@ test('an origin that cannot clear does not hold up the dashboard', async ({ page
   await open(page, RES.a1);
   await setGlobalHooks(['clear-refuse']);
   try {
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).not.toBeNull();
     // Due again now, and still failing.
     await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
     await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
-    await expect(page.getByRole('button', { name: 'Sign out' }), `${SECURE} the dashboard waited on a clear`).toBeVisible({ timeout: 2500 });
+    await expect(accountMenu(page), `${SECURE} the dashboard waited on a clear`).toBeVisible({ timeout: 2500 });
   } finally {
     await setGlobalHooks([]);
   }
@@ -234,7 +234,7 @@ test('a clear that could not delete everything reports failure, and stays pendin
         };
       }),
   );
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(1000);
   expect((await storageOf(p)).idb, 'the deletion was blocked').toContain('canary-held');
@@ -262,7 +262,7 @@ test('a signed-out page does not clear while another tab has frames open', async
   await setGlobalHooks(['clear-refuse']);
   const t3 = await context.newPage();
   try {
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page.getByText('is still in this browser')).toBeVisible({ timeout: 15_000 });
     await signIn(t3);
     await open(t3, RES.a2);
@@ -304,7 +304,7 @@ test('a signed-out page picks up what another tab left pending, and clears it', 
   await plant(await contentFrame(t3, RES.a1), 'kick');
   await setGlobalHooks(['clear-refuse']);
   try {
-    await t3.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(t3);
     await expect.poll(() => t3.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).not.toBeNull();
     await expect(t3.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
     await t3.close();
@@ -335,7 +335,7 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
   await plant(await contentFrame(page, RES.a2), 'race');
   await setGlobalHooks(['clear-refuse']);
   try {
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
     await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
     // An empty workspace on the control plane, so that A2 is opened from its
@@ -343,12 +343,12 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
     // waits for lem-frames the same way, in Workspace.frame).
     expect((await page.request.post(`${D}/__rt/workspaces/reset`)).status()).toBe(204);
     await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
-    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    await expect(accountMenu(page)).toBeVisible();
     // The load-time pass holds lem-frames on A2 (its refused clear takes 5 s):
     // the open waits, and says so.
     await openFromMachine(page, RES.a2);
     await expect(page.getByRole('status').filter({ hasText: 'Waiting for sign-out clean-up' })).toBeVisible();
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 30_000 });
     const keys = () => page.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS_ALL);
     await expect.poll(async () => (await keys())[1], { message: 'the logout went through' }).toBeNull();
@@ -391,7 +391,7 @@ test('sign-out waits for a busy tab to tear down, then the app origin holds noth
     const end = Date.now() + 2000;
     while (Date.now() < end);
   });
-  await t1.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(t1);
   await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
   // Read as T1 first shows it is signed out, before any retry (1 s later):
   // the sign-out's own clear did it.

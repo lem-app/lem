@@ -23,6 +23,7 @@
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
+  accountMenu,
   D, ENROLL_SESSION, MACHINES, ask, createTerminal, holdSignaling, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
   signIn, tab, typeIn,
 } from '../lib/lem.ts';
@@ -96,7 +97,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await dismissed.getByRole('button', { name: 'Dismiss' }).click();
   await expect(dismissed).toHaveCount(0);
   await mpage.reload();
-  await expect(mpage.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await expect(accountMenu(mpage)).toBeVisible();
   await expect(dismissed, 'the dismissed banner came back on a reload').toHaveCount(0);
   expect((await me(mpage)).notices ?? []).toEqual([]);
   // The same host enrols again: its state directory moved aside, a new key,
