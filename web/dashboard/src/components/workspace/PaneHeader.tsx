@@ -389,7 +389,7 @@ export function PaneHeader({
         compact ? 'text-[11px]' : 'rounded-t-lg border border-b-0 text-xs',
         !compact &&
           (tone === 'active'
-            ? 'border-muted-foreground'
+            ? 'border-secondary-foreground'
             : tab?.guest !== undefined
               ? 'border-sky-500'
               : 'border-border'),
@@ -750,7 +750,7 @@ export function PhoneBar({
                 className={cn(
                   'flex h-8 max-w-[45%] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs',
                   on
-                    ? 'border-muted-foreground bg-surface font-medium text-foreground'
+                    ? 'border-secondary-foreground bg-surface font-medium text-foreground'
                     : 'border-border text-muted-foreground',
                 )}
                 onClick={() => {

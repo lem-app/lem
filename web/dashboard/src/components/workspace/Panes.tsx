@@ -788,7 +788,7 @@ export function FrameSlot({
         t !== undefined && !t.edge && 'rounded-b-lg border border-t-0',
         t !== undefined &&
           !t.edge &&
-          (t.active ? 'border-muted-foreground' : t.share ? 'border-sky-500' : 'border-border'),
+          (t.active ? 'border-secondary-foreground' : t.share ? 'border-sky-500' : 'border-border'),
         // While anything is dragged and until the settle, no frame takes the
         // pointer (§5.2, M-5): the third part of the cover.
         t?.off === true && 'pointer-events-none',

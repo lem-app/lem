@@ -715,7 +715,7 @@ export function Tiling({
                 aria-hidden="true"
                 className={cn(
                   'pointer-events-none absolute z-10 ring-inset',
-                  active ? 'ring-1 ring-muted-foreground' : 'ring-2 ring-sky-500',
+                  active ? 'ring-1 ring-secondary-foreground' : 'ring-2 ring-sky-500',
                 )}
                 style={px({ ...t.rect })}
                 data-testid={active ? 'keys-ring' : 'share-ring'}
