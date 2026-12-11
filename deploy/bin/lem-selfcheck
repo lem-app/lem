@@ -31,11 +31,19 @@
 #   TURN: the warning listener is stopped (the Route 53 TCP check's alarm).
 # It clears itself when the cause goes.
 #
+# A notice (CP only): the relay's STUN not answering from this host
+# (lem_stun_problem: nothing connects from outside a machine's own network
+# then). It goes to the journal (NOTICE:) and to `status`, never to
+# /healthz or the exit status: the byte stop stops coturn on purpose for
+# the rest of the month, and a warning would hold the CP's only liveness
+# alarm in ALARM all that time, hiding a real outage behind it.
+#
 # The byte stop (TURN only): the interface's bytes in and out are added up
 # per UTC month in $LEM_STATE_DIR (it survives reboots; a counter reset at
 # boot is a new start, not a negative delta). At LEM_BYTE_STOP_GB coturn is
-# stopped and stays stopped for the rest of the month; direct connections
-# keep working.
+# stopped and stays stopped for the rest of the month. coturn is also the
+# only STUN server: only connections whose two ends reach each other at
+# their own addresses keep working.
 #
 # The firewall stop (TURN only): while the host firewall's rules for coturn
 # are not loaded, coturn is stopped (whoever started it), and started again
@@ -45,7 +53,7 @@
 #   lem-selfcheck              one check (what the timer runs)
 #   lem-selfcheck seed GB      set this month's count, from the Lightsail
 #                              console's figure, on a rebuilt TURN instance
-#   lem-selfcheck status       print the count and any warning
+#   lem-selfcheck status       print the count, any warning and any notice
 #
 # Overrides, for the bundle test only: LEM_NET_STATS (the statistics
 # directory, default /sys/class/net/<default route's interface>/statistics),
@@ -205,6 +213,14 @@ warnings() {
   echo "${w[*]}"
 }
 
+# notices: what an operator should see but no health check should read.
+# The CP: the STUN server both ends get; without its answer every
+# connection from outside a machine's own network fails.
+notices() {
+  [ "$LEM_ROLE" = cp ] || return 0
+  lem_stun_problem
+}
+
 signal() {
   local reasons="$1"
   if [ "$LEM_ROLE" = cp ]; then
@@ -249,6 +265,8 @@ case "${1:-check}" in
     reasons="$(warnings)"
     if [ -n "$reasons" ]; then lem_say "WARNING: $reasons"; fi
     signal "$reasons"
+    notice="$(notices || true)"
+    if [ -n "$notice" ]; then lem_say "NOTICE: $notice"; fi
     ;;
   seed)
     [ "$LEM_ROLE" = turn ] || lem_die "seed: the byte count is the TURN instance's"
@@ -265,6 +283,8 @@ case "${1:-check}" in
     if [ "$LEM_ROLE" = turn ]; then FW_WHY="$(lem_turn_firewall_missing)"; fi
     lem_turn_addresses # as check does: the certificate check needs the names
     echo "warnings: $(warnings)"
+    notice="$(notices || true)"
+    if [ -n "$notice" ]; then echo "notice: $notice"; fi
     ;;
   *)
     echo "usage: lem-selfcheck [check | seed GB | status]" >&2

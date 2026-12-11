@@ -325,6 +325,9 @@ func TestRefused(t *testing.T) {
 		"issuer twice":   {file: edit(`"client_id": "lem"`, `"client_id": "lem", "Client_ID": "x"`), want: `issuers[0] holds "Client_ID" twice`},
 		"abuse contact":  {file: edit(`"signup"`, `"abuse_contact": "abuse at example.org", "signup"`), want: "abuse_contact"},
 		"abuse contact2": {file: edit(`"signup"`, `"abuse_contact": "Abuse <abuse@example.org>", "signup"`), want: "abuse_contact"},
+		"staging commit": {file: edit(`"signup"`, `"staging": {"commit": "abc123"}, "signup"`), want: "staging commit"},
+		"staging image":  {file: edit(`"signup"`, `"staging": {"image": "ghcr.io/x@sha256:00"}, "signup"`), want: "staging image"},
+		"staging other":  {file: edit(`"signup"`, `"staging": {"enabled": true}, "signup"`), want: "enabled"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -343,9 +346,47 @@ func TestRefused(t *testing.T) {
 		c.AbuseContact != "abuse@example.org" {
 		t.Fatalf("abuse_contact: %+v %v", c, err)
 	}
+	// Staging: absent in production; present, what it runs, or empty values.
+	if c, err := withFile(nil, goodFile); err != nil || c.Staging != nil {
+		t.Fatalf("staging without the block: %+v %v", c.Staging, err)
+	}
+	commit, image := strings.Repeat("a", 40), "sha256:"+strings.Repeat("b", 64)
+	st := `"staging": {"commit": "` + commit + `", "image": "` + image + `"}, "signup"`
+	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, st, 1)); err != nil ||
+		c.Staging == nil || c.Staging.Commit != commit || c.Staging.Image != image {
+		t.Fatalf("staging: %+v %v", c, err)
+	}
+	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, `"staging": {}, "signup"`, 1)); err != nil ||
+		c.Staging == nil || c.Staging.Commit != "" {
+		t.Fatalf("staging, nothing known: %+v %v", c, err)
+	}
 	// A missing config file is an error, not a fallback.
 	if _, err := load(map[string]string{config.EnvConfig: "/nope.json"}, nil); err == nil {
 		t.Fatal("missing config file accepted")
+	}
+}
+
+// A STUN-only list (docs/operations/self-host.md, "Relay and STUN"): a
+// stun: URL on any host and no secret is a valid deployment without a
+// relay; a turn: URL needs the secret, and a secret needs a turn: URL.
+func TestSTUNOnly(t *testing.T) {
+	stunOnly := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist",
+  "turn": {"urls": ["stun:stun.example.net:3478"]},`, 1)
+	c, err := withFile(nil, stunOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.TURN.URLs) != 1 || c.TURN.URLs[0] != "stun:stun.example.net:3478" || c.TURN.Secret != "" {
+		t.Fatalf("turn = %+v", c.TURN)
+	}
+	for name, section := range map[string]string{
+		"turn without a secret":  `{"urls": ["stun:stun.example.net:3478", "turn:turn.example.org:3478"]}`,
+		"a secret without turn:": `{"urls": ["stun:stun.example.net:3478"], "secret": "s"}`,
+	} {
+		f := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist", "turn": `+section+`,`, 1)
+		if _, err := withFile(nil, f); err == nil || !strings.Contains(err.Error(), "go together") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -462,6 +503,46 @@ func TestOwnTabsSwitch(t *testing.T) {
 				return
 			}
 			if err != nil || c.OwnTabsEnabled != tc.on {
+				t.Fatalf("%+v %v", c, err)
+			}
+		})
+	}
+}
+
+// Workspaces and panes (ADR-0015 step 2) are off unless panes.enabled or
+// LEM_PANES turns them on. LEM_PANES takes on and off (lem.env's words) as
+// well as a boolean, and agrees with the file by value.
+func TestPanesSwitch(t *testing.T) {
+	c, err := withFile(nil, goodFile)
+	if err != nil || c.PanesEnabled {
+		t.Fatalf("panes on by default: %+v %v", c, err)
+	}
+	on := strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": true}, "signup"`, 1)
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		file string
+		on   bool
+		want string
+	}{
+		"file on":              {file: on, on: true},
+		"file off":             {file: strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": false}, "signup"`, 1)},
+		"env on":               {env: map[string]string{config.EnvPanes: "on"}, file: goodFile, on: true},
+		"env off":              {env: map[string]string{config.EnvPanes: "off"}, file: goodFile},
+		"env a boolean":        {env: map[string]string{config.EnvPanes: "1"}, file: goodFile, on: true},
+		"env on, file on":      {env: map[string]string{config.EnvPanes: "on"}, file: on, on: true},
+		"env not on or off":    {env: map[string]string{config.EnvPanes: "maybe"}, file: goodFile, want: "LEM_PANES"},
+		"unknown key":          {file: strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": true, "x": 1}, "signup"`, 1), want: "unknown field"},
+		"env contradicts file": {env: map[string]string{config.EnvPanes: "off"}, file: on, want: "disagree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := withFile(tc.env, tc.file)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want an error containing %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || c.PanesEnabled != tc.on {
 				t.Fatalf("%+v %v", c, err)
 			}
 		})

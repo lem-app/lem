@@ -53,7 +53,7 @@
 # runs this same check itself.
 #
 # Each check is one line ending in `# check:<name>`: the harness tests
-# (scripts/test/harness-test.sh section 16) take each out in turn and show
+# (scripts/test/harness/16-ci-reuse.sh) take each out in turn and show
 # its forged case then passing.
 # ---------------------------------------------------------------------------
 

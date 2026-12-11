@@ -28,7 +28,9 @@
 // meta tags), so that D and the frames agree on the build,
 // __LEM_PROVIDERS__, the sign-in choices (ADR-0007 §3.1), and
 // __LEM_INSTALL__, the command that adds a machine (InstallCommand), and
-// __LEM_SITE__, the landing site on the hosted service only (Site).
+// __LEM_SITE__, the landing site on the hosted service only (Site), and
+// __LEM_STAGING__, what a staging deployment runs (StagingMeta), empty
+// everywhere else.
 package serve
 
 import (
@@ -47,6 +49,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -75,6 +78,9 @@ type Options struct {
 	// /__bb/start, /__bb/clear and /__bb/term name it. Unset, what is served
 	// is what it was before own tabs. The server sets it from config.OwnTabs().
 	OwnTab bool
+	// Staging is index.html's lem-staging value (StagingMeta): "" except on
+	// a staging deployment.
+	Staging string
 }
 
 // Provider is one sign-in choice: its issuer slug and display name.
@@ -183,7 +189,7 @@ func (s *Server) replacer() *strings.Replacer {
 		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port, "__LEM_OWN_TAB__", ownTab,
 		"__LEM_PROVIDERS__", providersAttr(s.o.Providers),
 		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)),
-		"__LEM_SITE__", Site(s.o.PublicOrigin))
+		"__LEM_SITE__", Site(s.o.PublicOrigin), "__LEM_STAGING__", html.EscapeString(s.o.Staging))
 }
 
 // InstallScriptURL is where Lem's signed bootstrap is published (install.sh's
@@ -208,6 +214,23 @@ func Site(publicOrigin string) string {
 		return HostedSite
 	}
 	return ""
+}
+
+// StagingMeta is index.html's lem-staging value on a staging deployment
+// (docs/operations/staging.md): the commit of main it runs, the image's
+// registry digest (each "unknown" when not known) and when this process
+// started, in UTC, space-separated. The dashboard shows "Staging" when it is
+// set, and lem-promote reads it to see what staging has run, and since when.
+// Nothing in it is secret: the commit is public source, the image a public
+// one built from it.
+func StagingMeta(commit, image string, started time.Time) string {
+	if commit == "" {
+		commit = "unknown"
+	}
+	if image == "" {
+		image = "unknown"
+	}
+	return commit + " " + image + " " + started.UTC().Format(time.RFC3339)
 }
 
 // InstallCommand is the command the dashboard shows for adding a machine to

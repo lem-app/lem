@@ -48,7 +48,6 @@ import type {
   TabResolveResponse,
   WorkspaceResponse,
   WorkspaceState,
-  WorkspaceStateV1,
 } from './types';
 
 /** A refusal from the CP, with its problem body. */
@@ -95,9 +94,11 @@ export interface Api {
    * body is at most 32 KiB (about 24 KB in practice, ADR-0015 M-10), and
    * the 64 KiB keepalive allowance is shared by every keepalive request the
    * page has in flight: runtime/workspace-sync.ts keeps one write in flight
-   * at most (busy), which keeps it within the allowance. This build writes
-   * version 1 only. */
-  putWorkspace(userId: string, revision: number, state: WorkspaceStateV1): Promise<WorkspacePut>;
+   * at most (busy), which keeps it within the allowance; with version 2 it
+   * checks the body against the 32 KiB cap before sending it
+   * (runtime/workspace-format.ts, V2's writable). Version 1, or version 2
+   * where the deployment turns it on (me.response panes). */
+  putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut>;
 
   // Sharing (docs/design/sharing-api.md). With sharing off every one of
   // these is the uniform not_found an unknown path gets.
@@ -369,7 +370,7 @@ export class HttpApi implements Api {
   }
 
   /** PUT /v1/workspace. A 409 is no error: its body says what is stored. */
-  async putWorkspace(userId: string, revision: number, state: WorkspaceStateV1): Promise<WorkspacePut> {
+  async putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut> {
     const res = await this.fetch('/v1/workspace', {
       method: 'PUT',
       credentials: 'same-origin',

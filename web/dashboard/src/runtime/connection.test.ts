@@ -29,8 +29,10 @@ import type { CidMessage, Signaling } from '@/api/signaling';
 import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
 import {
   AUTO_FALLBACK_MS,
+  candidateType,
   CHECK_TIMEOUT_MS,
   LOST_MAX_MS,
+  NO_PATH,
   OPEN_JITTER_MS,
   RECHECK_MS,
   RELAY_NOTE,
@@ -1337,6 +1339,86 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     void s.conn.reconnect();
     await flush();
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay', 'auto']);
+  });
+});
+
+describe('ResourceConnection: no network path (16)', () => {
+  const HOST = 'candidate:1 1 udp 2130706431 9b36eaac.local 50000 typ host';
+  const SRFLX = 'candidate:2 1 udp 1694498815 198.51.100.4 50000 typ srflx raddr 0.0.0.0 rport 0';
+  const RELAY = 'candidate:3 1 udp 16777215 203.0.113.9 50000 typ relay raddr 0.0.0.0 rport 0';
+  /** An attempt that got its offer and answered, then the candidates each
+   * side sent ('' ends a side's). */
+  const handshake = async (local: string[], remote: string[]) => {
+    const s = await connected(base);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    for (const c of local) s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: c });
+    for (const c of remote) s.signal(base.cid, { type: 'connection.ice', cid: base.cid, candidate: c });
+    await flush();
+    return s;
+  };
+  const refuse = (s: Awaited<ReturnType<typeof connected>>) =>
+    s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+
+  it('the staging case: host candidates only on both sides, both ended, then the host gives up', async () => {
+    const s = await handshake([HOST, ''], [HOST, '']);
+    refuse(s);
+    await flush();
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: NO_PATH });
+  });
+
+  it('the same seen by the frame first: its failure says it too', async () => {
+    const s = await handshake([''], ['']);
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'failed' });
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: NO_PATH });
+  });
+
+  it('a STUN or relay candidate on either side, or a side not yet ended: the words as before', async () => {
+    const cases: [string[], string[]][] = [
+      [
+        [HOST, SRFLX, ''],
+        [HOST, ''],
+      ],
+      [
+        [HOST, ''],
+        [RELAY, ''],
+      ],
+      [[HOST], [HOST, '']],
+      [[HOST, ''], [HOST]],
+    ];
+    for (const [local, remote] of cases) {
+      const s = await handshake(local, remote);
+      refuse(s);
+      await flush();
+      expect(s.conn.snapshot, JSON.stringify([local, remote])).toMatchObject({
+        status: 'failed',
+        detail: 'The machine refused the connection.',
+      });
+      const f = await handshake(local, remote);
+      f.frame({ v: 1, t: 'state', cid: base.cid, s: 'failed' });
+      expect(f.conn.snapshot.detail).toBe('The connection failed.');
+    }
+  });
+
+  it('[secure] a refusal before any offer reads as it always did: only what this page saw decides', async () => {
+    // A permit the host refuses is refused before it offers, so no candidate
+    // exists on either side; the words never depend on the CP or the host.
+    const s = await connected(base);
+    s.signal(base.cid, { type: 'connection.ice', cid: base.cid, candidate: '' });
+    refuse(s);
+    await flush();
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'failed',
+      detail: 'The machine refused the connection.',
+    });
+  });
+
+  it('candidateType reads the type of each kind of line', () => {
+    const prflx = 'candidate:4 1 tcp 1 192.0.2.1 9 typ prflx tcptype active';
+    const lines = [HOST, SRFLX, RELAY, prflx, 'nonsense', ''];
+    expect(lines.map(candidateType)).toEqual(['host', 'srflx', 'relay', 'prflx', '', '']);
   });
 });
 

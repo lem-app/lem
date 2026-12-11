@@ -50,6 +50,7 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_ADMIN_RELAY_BUDGET` | display only: your relay's `LEM_BYTE_STOP_GB` as `900GB`, the admin pages' relay budget line, or empty |
 | `LEM_SHARING` | `on` to let users share a terminal with another Lem user (ADR-0010); `off` (the default). On needs `LEM_PLANS` `free` or `unlimited` and `LEM_ABUSE_CONTACT` set |
 | `LEM_OWN_TABS` | `on` to let a terminal or app open in a browser tab of its own (ADR-0014); `off` (the default). It takes effect only with the frames on a domain of their own ([`frame-domain.md`](frame-domain.md)): under the dashboard's domain they stay off and `lem-render` warns. A guest's tab needs `LEM_SHARING=on` too |
+| `LEM_PANES` | `on` to have the dashboard save workspaces in their new form, version 2 (ADR-0015): each user's saved workspace moves to it when they next open it; `off` (the default) keeps version 1. Turning it off again leaves those users' layouts unsaved until it is on again ([`upgrade.md`](upgrade.md), "Rolling back") |
 | `LEM_PLANS` | no default: `free` for the hosted service's sharing limits, `unlimited` for none, or empty for no `plans` block (below) |
 | `LEM_ABUSE_CONTACT` | your abuse mailbox, an email address that every refused abuse report names, or empty |
 | `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
@@ -68,6 +69,38 @@ and abuse reports".
 Nothing else in the bundle names `lem.gg`: every name in nginx's template, `control.json`, coturn's
 configuration and lego's is filled in from these variables, and a value that does not check out
 stops the scripts before anything starts.
+
+## Relay and STUN: what each is for, and what happens without them
+
+A terminal or app is a peer-to-peer connection (WebRTC) between the browser and the machine. The
+control plane hands both ends the servers in `control.json`'s `turn.urls`; the bundle renders three,
+all at `LEM_TURN_HOST`, all coturn on the relay host:
+
+- **STUN** (`stun:` on UDP 3478): each end asks it which public address it is seen from, and offers
+  that address to the other end. A direct connection between two ends behind NAT needs it. One
+  small packet each way per connection.
+- **Relay** (`turn:` on UDP 3478, `turns:` on TCP 443): carries the encrypted bytes when no direct
+  path exists (UDP blocked, a NAT that maps each destination apart, or Relay only). It costs
+  transfer, bounded by `LEM_BYTE_STOP_GB`.
+
+Without STUN neither end learns a public address. A connection then works only where the two ends
+reach each other at their own addresses: on the same network (LAN, VPN), or a machine with a public
+address and its UDP open. Anything else fails. Without the relay as well, nothing falls back.
+
+**The bundle needs the relay host**, for STUN as much as for relay: `LEM_TURN_HOST` must resolve to
+it, coturn must run there, and UDP 3478 must be open to it. When it does not answer, `lem-up` on the
+control plane says so (`WARNING: STUN at …`), `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,
+`journalctl -t lem`) every 5 minutes until it answers, and the dashboard says "No network path to
+this machine." for a connection that got no STUN or relay candidate on either side. Neither changes
+`/healthz`, which stays the control plane's own health: the byte stop (`LEM_BYTE_STOP_GB`) stops
+coturn on purpose, and takes STUN with it until the month ends.
+
+**`lem-control` accepts a STUN-only list**, with no relay and no TURN secret, for example
+`"turn": {"urls": ["stun:stun.example.org:3478"]}`, on any STUN server, yours or a public one (it
+sees both ends' public addresses at every connection). Both ends get that URL; Relay only is
+refused, and nothing falls back to a relay. The bundle does not render this yet: `lem-up` writes
+`control.json` from `lem.env` at every start, so a hand edit does not last. A connection without a
+path costs no relay; it simply fails.
 
 ## Secrets
 

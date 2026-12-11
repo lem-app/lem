@@ -19,7 +19,8 @@
  * its name, while machine notices are undismissed). Below md it also
  * carries the logo and Sign out (the sidebar is not shown there), and the
  * main navigation as a strip that scrolls sideways; Security activity stays,
- * as an icon like Search and Sign out.
+ * as an icon like Search and Sign out. A staging deployment says "Staging"
+ * after the breadcrumb.
  */
 
 import {
@@ -42,6 +43,7 @@ import { useLem } from '@/app-context';
 import { LemLogo } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/card';
 import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
@@ -219,6 +221,11 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
           <LemLogo className="h-[18px]" />
         </a>
         <Breadcrumb route={route} />
+        {lem.cfg.staging && (
+          <Badge variant="warning" className="shrink-0">
+            Staging
+          </Badge>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Button
             variant="outline"

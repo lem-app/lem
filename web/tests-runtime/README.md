@@ -17,6 +17,7 @@ RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the softwar
 RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
 RT_SPLIT=2 scripts/runtime-e2e.sh                        # two runners here, each against fakes of its own
 RT_CPUS=1 RT_ALL_ENGINES=1 RT_PROJECT=webkit scripts/runtime-e2e.sh -g flick --repeat-each=10   # the browsers on one CPU: a loaded CI runner
+scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in sealed boxes at once, no lock (Boxes)
 ```
 
 Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never
@@ -44,6 +45,21 @@ serial against its own pair. The second runner's output lines start `[2] `; its 
 with no test fails: with one runner Playwright's own rule does it, and with two, where either half
 may be empty, the run sums the tests both ran and fails on zero. A mutation run is one runner: its
 `compose.log` is the one fake CP's.
+
+**Boxes** (`scripts/rt-box.sh`, the inner loop; CI and the gate keep `runtime-e2e.sh`). A box is
+this topology in one container (the Dockerfile's target `box`, `config/box-entry.sh`): resolver,
+fake CP, fake host and runner, each box talking only to its own fakes, on an `--internal` network
+of its run's (one a run: Docker's address pools hold about 30 networks a host), so it takes no
+lock and never waits for another checkout. `--shards N` (default 8) runs N boxes at once and splits
+the tests between them by test (`--fully-parallel --shard`), each box serial against its own
+fakes; it fails if a box fails, runs no test, or the boxes run fewer tests than Playwright lists.
+Containers and networks are named per checkout and per run and removed on exit. In a box the
+browser, the fakes and TURN share one address. On Chromium and WebKit every spec runs there (the
+full Chromium set passed, and the network-path mutations `relay-only` and `sw-external-location`
+are killed there too); a spec that asserts on the path's addresses would go in the script's
+`BOX_REFUSED`. Firefox makes no WebRTC connection that way, so `--project firefox` is refused:
+its specs run on `runtime-e2e.sh`. `scripts/gate.sh --quick` runs `scripts/dev.sh` and a box run on the specs
+a change reaches.
 
 The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits.
@@ -80,7 +96,9 @@ frame's own parent check alone; `lem-shell` (with `own-tab`) serves Lem's own ta
 hosts in place of the stand-in below; `sw-late-claim` serves the label worker with its
 `clients.claim()` only 5 s after the session opened (none on activation), as a first visit on a slow
 browser can meet it, and `sw-missing` serves no worker at all (`specs/first-load.spec.ts`, Chromium and
-WebKit). A spec that sets them sets `[]` after. The fake host's `GET :8091/app?never-image=1`
+WebKit); `panes` turns on the control plane's panes switch (ADR-0015 step 2, `LEM_PANES`: me.response
+says `panes`, and the dashboard keeps the workspace as version 2; `specs/workspace-panes.spec.ts`).
+A spec that sets them sets `[]` after. The fake host's `GET :8091/app?never-image=1`
 (`=0` after) puts an image whose response never ends (headers, no body) on the test app's root
 page, so its document never fires `load`.
 
@@ -100,7 +118,8 @@ does; `off` answers not_found to every tab API route, as own tabs switched off d
 left served). `me` carries `owner_id`, the owner's presence its active `shares`, the token route
 `unknown_key` for a key no row holds (a forgotten one), and the state the shares revoked. Mutations of the shell's
 code target `dashboard` (the fake CP serves `/__lem/tab/` files through the same rewrite).
-`specs/own-tab-shell.spec.ts`; CI runs it on all three engines.
+`specs/own-tab-shell-*.spec.ts` (one feature a file, on `tests/lib/tab-shell.ts`); CI runs them on all
+three engines.
 
 **Own tabs, the stand-in.** Without `lem-shell`, `fakecp/tab/shell.html` plays the shell (the frame
 contract's specs predate Lem's shell, and keep testing the runtime against any parent):

@@ -38,6 +38,18 @@
 #                                # the full tier: that is CI's)
 #   scripts/gate.sh --dry-run    # say what would run, run nothing
 #   GATE_ONLY="go runtime" scripts/gate.sh   # just those (of what is needed)
+#   scripts/gate.sh --quick      # the inner loop, not the gate (below)
+#
+# --quick, for the dashboard and runtime paths changed: scripts/dev.sh on the
+# dashboard files, and scripts/rt-box.sh (no lock) on the runtime specs they
+# reach, at once, after the always checks. The specs: a spec changed; the
+# specs that import a changed tests/lib file (through another lib too); for
+# a dashboard source path, QUICK_MAP below; any other dashboard or runtime
+# path (the frame runtime, the fakes, the harness's config, a dashboard path
+# QUICK_MAP does not name) every spec a box can run. Dashboard tests alone
+# need dev.sh alone. Other paths (Go, the e2e harness, docs) it says it
+# leaves to scripts/gate.sh. --files <file> takes the paths from <file>, one
+# a line (as scripts/ci-paths.sh's).
 #
 # The full tier (WebKit and Firefox, their e2e lanes, go -race, bundle,
 # installers, macOS) is CI's: gate.yml calls it on a pull request whose plan
@@ -84,8 +96,89 @@ run_check() {
     runtime) RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-2}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh ;;
     e2e) E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
     e2e_cp) E2E_LANES="$E2E_CP_LANES" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
+    # --quick's two (the files and specs from its plan, in the environment).
+    dev)
+      local -a f
+      mapfile -t f <<<"$GATE_QUICK_DEV"
+      scripts/dev.sh "${f[@]}"
+      ;;
+    box)
+      local -a s=()
+      [ "$GATE_QUICK_SPECS" = ALL ] || mapfile -t s <<<"$GATE_QUICK_SPECS"
+      RT_BOX_OUT="$LOGS/box-out" scripts/rt-box.sh "${s[@]}"
+      ;;
     *) echo "gate: unknown check $1" >&2; return 2 ;;
   esac
+}
+
+# --quick's map: a dashboard source path (a prefix) to the runtime specs that
+# reach it (globs under web/tests-runtime/tests/specs, without .spec.ts).
+# Built from the test IDs: the data-testid values each directory's code
+# renders, and the specs (and the tests/lib files they import) that name
+# them, a directory kept only where they point at a few specs. Everything
+# else under web/dashboard/src (lib/, runtime/, session/, the workspace's
+# and the dialogs' components, which most specs pass through) runs every
+# spec a box can run.
+QUICK_MAP=(
+  'web/dashboard/src/tab/=own-tab-shell-*'
+  'web/dashboard/src/components/own-tab/=own-tab'
+  'web/dashboard/src/components/pages/TabOpenPage.tsx=own-tab-shell-* own-tab'
+  'web/dashboard/src/components/sharing/=own-tab-shell-* guest-phone view'
+)
+SPECS=web/tests-runtime/tests/specs
+LIBS=web/tests-runtime/tests/lib
+
+# The specs that import lib file $1 (a name under tests/lib), directly or
+# through another lib file: one name a line, without .spec.ts.
+lib_users() {
+  local -a todo=("$1") seen=("$1")
+  local l f
+  while [ "${#todo[@]}" -gt 0 ]; do
+    l="${todo[0]}"
+    todo=("${todo[@]:1}")
+    for f in "$LIBS"/*.ts; do
+      f="${f##*/}"
+      [[ " ${seen[*]} " == *" $f "* ]] && continue
+      if grep -qF "from './$l'" "$LIBS/$f"; then seen+=("$f"); todo+=("$f"); fi
+    done
+  done
+  for l in "${seen[@]}"; do grep -lF "from '../lib/$l'" "$SPECS"/*.spec.ts || true; done |
+    sed 's#.*/##; s#\.spec\.ts$##'
+}
+
+# quick_plan: the changed paths on stdin; prints what --quick does for each,
+# a line each: "dev <path>" (scripts/dev.sh), "spec <name>" (rt-box), "all
+# <path>" (rt-box, every spec), "skip <path>" (nothing here: scripts/gate.sh's).
+quick_plan() {
+  local p m g s hit
+  local -a globs
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in
+      web/dashboard/*.test.ts | web/dashboard/*.test.tsx | web/dashboard/mutations.json)
+        [ -e "$p" ] && echo "dev $p" ;;
+      web/dashboard/src/*)
+        [ -e "$p" ] && echo "dev $p"
+        # A path no entry names, or whose entry names no spec that exists
+        # (the map gone stale): every spec.
+        hit=0
+        for m in "${QUICK_MAP[@]}"; do
+          [[ "$p" == "${m%%=*}"* ]] || continue
+          read -ra globs <<<"${m#*=}"
+          for g in "${globs[@]}"; do
+            for s in "$SPECS"/$g.spec.ts; do [ -e "$s" ] && hit=1 && s="${s##*/}" && echo "spec ${s%.spec.ts}"; done
+          done
+        done
+        [ "$hit" = 1 ] || echo "all $p"
+        ;;
+      web/dashboard/*) [ -e "$p" ] && echo "dev $p"; echo "all $p" ;;
+      "$SPECS"/*.spec.ts) [ -e "$p" ] && s="${p##*/}" && echo "spec ${s%.spec.ts}" ;;
+      "$LIBS"/*.ts) lib_users "${p##*/}" | sed 's/^/spec /' ;;
+      web/tests-runtime/*.md | web/tests-runtime/tests/meta/* | web/tests-runtime/tests/measure*) echo "skip $p" ;;
+      web/tests-runtime/* | internal/control/web/* | internal/protocol/wire/schema.json) echo "all $p" ;;
+      *) echo "skip $p" ;;
+    esac
+  done
 }
 
 # One check, as its own process group's leader (started below with setsid).
@@ -95,27 +188,64 @@ if [ "${1:-}" = --check ]; then
   exit
 fi
 
-all=0 dry=0
-for a in "$@"; do
-  case "$a" in
-    --all) all=1 ;;
-    --dry-run) dry=1 ;;
-    *) echo "gate: unknown argument $a (--all, --dry-run)" >&2; exit 2 ;;
+if [ "${1:-}" = --quick ]; then
+  shift
+  dry=0 files=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1; shift ;;
+      --files) [ "$#" -ge 2 ] || { echo "gate: --files <file>" >&2; exit 2; }; files="$(cat "$2")" || exit 2; shift 2 ;;
+      *) echo "gate: unknown argument $1 with --quick (--dry-run, --files <file>)" >&2; exit 2 ;;
+    esac
+  done
+  if [ -z "$files" ]; then
+    base="$(git merge-base origin/main HEAD)" || exit 1
+    files="$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard)" || exit 1
+  fi
+  qp="$(sort -u <<<"$files" | quick_plan)"
+  GATE_QUICK_DEV="$(sed -n 's/^dev //p' <<<"$qp")"
+  if grep -q '^all ' <<<"$qp"; then
+    GATE_QUICK_SPECS=ALL
+  else
+    GATE_QUICK_SPECS="$(sed -n 's#^spec \(.*\)#specs/\1.spec.ts#p' <<<"$qp" | sort -u)"
+  fi
+  export GATE_QUICK_DEV GATE_QUICK_SPECS
+  checks=()
+  [ -n "$GATE_QUICK_DEV" ] && checks+=(dev)
+  [ -n "$GATE_QUICK_SPECS" ] && checks+=(box)
+  [ -n "$GATE_QUICK_DEV" ] && echo "==> quick: dev.sh on $(wc -l <<<"$GATE_QUICK_DEV") file(s)"
+  case "$GATE_QUICK_SPECS" in
+    "") ;;
+    ALL) echo "==> quick: rt-box on every spec a box can run (for $(sed -n 's/^all //p' <<<"$qp" | head -3 | paste -sd' '))" ;;
+    *) echo "==> quick: rt-box on $(paste -sd' ' <<<"$GATE_QUICK_SPECS")" ;;
   esac
-done
+  grep '^skip ' <<<"$qp" | sed 's/^skip /==> quick leaves to scripts\/gate.sh: /'
+  [ "${#checks[@]}" -gt 0 ] || echo "==> quick: no dashboard or runtime path changed"
+  [ "$dry" = 1 ] && exit 0
+  RACE=0
+else
+  all=0 dry=0
+  for a in "$@"; do
+    case "$a" in
+      --all) all=1 ;;
+      --dry-run) dry=1 ;;
+      *) echo "gate: unknown argument $a (--all, --dry-run, --quick)" >&2; exit 2 ;;
+    esac
+  done
 
-if [ "$all" = 1 ]; then plan="$(CI_FULL=1 scripts/ci-paths.sh)"; else plan="$(scripts/ci-paths.sh)"; fi || exit 1
-grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
-need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
+  if [ "$all" = 1 ]; then plan="$(CI_FULL=1 scripts/ci-paths.sh)"; else plan="$(scripts/ci-paths.sh)"; fi || exit 1
+  grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
+  need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
-checks=()
-for c in dashboard go harness runtime e2e e2e_cp; do need "$c" && checks+=("$c"); done
-RACE=0
-grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
-echo "==> gate: always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
-grep -E '^(risky|runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
-  sed 's/=true$//; s/^/==> also on CI, in the gate: /'
-[ "$dry" = 1 ] && exit 0
+  checks=()
+  for c in dashboard go harness runtime e2e e2e_cp; do need "$c" && checks+=("$c"); done
+  RACE=0
+  grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
+  echo "==> gate: always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
+  grep -E '^(risky|runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
+    sed 's/=true$//; s/^/==> also on CI, in the gate: /'
+  [ "$dry" = 1 ] && exit 0
+fi
 
 LOGS="${GATE_LOGS:-$(mktemp -d /tmp/lem-gate.XXXXXX)}"
 mkdir -p "$LOGS"

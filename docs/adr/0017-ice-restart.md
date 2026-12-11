@@ -1,0 +1,257 @@
+# ADR-0017: A connection survives a network change (ICE restart)
+
+- **Status:** The change to ADR-0002 note N.12 is **accepted, 2026-12-10**, on these conditions: a
+  new signalling socket may take a connection back only for the same user, the same sign-in
+  session and the same tab key, with every permission re-checked at that moment, and the
+  encryption identity on both ends unchanged. The rest of this ADR is the implementer's design
+  (2026-12-09, revised after the spike of §9 on 2026-12-10), to be built with the known limits of
+  §8. Nothing is built yet.
+- **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0016 direct-only connections;
+  0017 is the next free number.
+- **Changes:** ADR-0002 notes L32 / N.12 ("a connection is never re-adopted by a new socket") and
+  the CP's `MaxSDPPerCID = 1` ("there is no ICE restart in the contract"); ADR-0003 §5 (frame
+  messages); the control channel gains version 5.
+- **Depends on:** ADR-0002 §8.1, §8.3, §9, §10; ADR-0003 §5; ADR-0006 §3.6, Appendix C.7;
+  ADR-0010 §6.4; ADR-0014 §5.2; ADR-0016 (direct only, when built).
+
+## 1. Context
+
+When the browser's network changes (Wi-Fi to mobile, a VPN, a laptop waking, NAT rebinding) the
+browser closes its sockets, so the signaling WebSocket dies, and the ICE path to the engine dies.
+Today the control plane forgets every connection whose signaling socket closed (`browserGone`),
+the engine keeps it until its lease ends (≤ 300 s), and the dashboard makes a **new connection**
+once signaling and the machine are back (`connection.ts` step 9): a new certificate, a new permit,
+one of the 3 reconnects per 5 minutes, and a new SCTP association. The terminal process survives
+(tmux), but keystrokes typed in the gap, output in flight, and every open app stream are lost.
+BitBang (upstream) does the same ("soft reconnect": a fresh request; it withdrew its
+`ice_restart`).
+
+An ICE restart replaces only the ICE path. The DTLS association, its keys and the SCTP association
+with its data channels and streams stay: bytes queued on either side are retransmitted on the new
+path, so nothing typed or printed is lost, and no permit is spent.
+
+## 2. Decision
+
+**The browser asks; the control plane authorises and re-homes; the engine offers.** The engine
+stays the only offerer (no role change, no glare), so an ICE restart is the original offer/answer
+flow again on the same cid, with new ICE credentials and fresh ICE servers.
+
+```
+D: signaling reopened / online / engine's connection.disconnected{cid}  (frame's state: a hint)
+                                    │
+D ── signaling connection.restart{cid} ──▶ CP   (on the socket D has now, possibly a new one)
+CP: checks (§4), re-homes the cid to this socket, lease.extend now, fresh ICE servers
+CP ── signaling connection.restarting{cid, ice_servers} ──▶ D
+CP ── control connection.restart{cid, ice_servers}  (v5) ──▶ engine
+engine: checks (§4), SetConfiguration(fresh servers, same policy), CreateOffer{ICERestart}
+engine ── connection.offer{cid, sdp, hp} ──▶ CP ──▶ D: verifyOffer + fp_H unchanged
+D ── frame restart{cid, sdp, ice_servers} ──▶ frame: fp_H unchanged, setConfiguration, answer
+frame ── answer ──▶ D: fp_B unchanged ──▶ CP ──▶ engine: AcceptRestartAnswer (fp == cnf)
+ICE both ways (a fresh ≤ 100 each way per round)
+engine: ICE connected, DTLS cert still cnf
+engine ── stream 0 session.ping{n} ──▶ frame ── session.pong{n} ──▶ engine   (a round trip)
+engine ── connection.established{cid} ──▶ CP ──▶ D
+```
+
+**Triggers (D only decides; nothing spends a reconnect).** D asks for a restart of an
+established connection on its own events and on the engine's word, never on the frame's:
+(a) its signaling socket reopens after a close (the common case: the browser closed it on the
+network change), (b) `online` fires, or (c) the engine says the connection's ICE went
+`disconnected` (control `connection.disconnected`, relayed by the CP to the socket that owns the
+cid as signaling `connection.disconnected`; pion reports it 5.7-6.9 s after a cut, §9). The
+frame's ICE state is a hint only: the frame reports `disconnected` in `state`, D shows
+"Reconnecting…" and sends a signaling heartbeat at once (so a dead socket is found, and trigger
+(a) comes, sooner), but it never asks for a restart on it. On a direct path change Chromium and
+WebKit report `connected` for about 35 s while the engine's direction is dead (§9), so the frame
+cannot be the trigger; and a forged state (app script shares the app frame's realm) then gains
+nothing. At most one restart in flight per connection and one per 5 s. Nothing in a restart
+spends a permit or a reconnect, and D's own timer and the CP's messages decide whether it worked,
+as for the relay fallback (step 11).
+
+**Deadlines.** The engine's pion goes ICE `failed` about 30 s after the path died (30.2-31.7 s
+measured) and the engine closes the connection then, as today; Firefox closes its DTLS when its
+ICE fails (25.7 s). So a restart has to **start within about 15 s of the cut**: D asks for none
+when more than 15 s have passed since the first sign of it (its signaling socket's close,
+`offline`, the frame's `disconnected` or the engine's), and goes straight to the full reconnect.
+The engine does not wait longer for a restart than for anything else: `failed` still ends the
+connection.
+
+**Done means a round trip.** ICE alone never says a restart worked: in Firefox's case (§9) pion's
+ICE came back while the browser's DTLS was gone. After a restart's ICE is connected and the DTLS
+certificate is still cnf, the engine sends `session.ping{n}` on stream 0 (n fresh, 16 random
+bytes, base64url) and sends `connection.established` only when `session.pong{n}` with the same n
+comes back on the same association. A frame answers a ping only in its `open` phase, and only an
+engine that restarted sends one, so a browser from before this ADR never sees one.
+
+**Fallback.** A restart that the CP refuses (`connection.error`, uniform) or that is not
+`connection.established` again within `RESTART_TIMEOUT_MS` (10 s) falls back to today's full
+reconnect (`connect(true)`, within the cap), naming the cid it gives up in `replaces`, which the CP
+now honours for the caller's own established connection too, so the old one is revoked on the
+engine at once instead of holding the guest's per-person count until its lease ends. 15 s to
+start and 10 s to finish leave the connection inside the engine's 30 s.
+
+**Re-homing.** The CP keeps a connection whose signaling socket closed (an *orphan*): it no longer
+extends it, relays nothing to it, and forgets it when its lease lapses (the sweep), exactly the
+bound of today. Every revocation that scans `h.conns` (sign-out, sign out everywhere, a removed
+machine, a revoked share, the tab session's end) now also finds orphans, which is stricter than
+today, where a forgotten record ran until its lease. A restart re-homes the cid to the asking
+socket only under §4's checks. This replaces N.12's "never re-adopted": the rule's purpose (a
+lease never outlives what authorised it) is kept by checking that authorisation again, at the
+moment of the re-home, with the same predicate as the periodic extension.
+
+**Wire (one new version, five new messages, one new frame message, two stream-0 frames).**
+
+| Channel | Message | Change |
+|---|---|---|
+| signaling | `connection.restart` browser→cp | new: `{cid}` |
+| signaling | `connection.restarting` cp→browser | new: `{cid, ice_servers}` (the browser's fresh servers) |
+| signaling | `connection.disconnected` cp→browser | new: `{cid}` (the engine's word, trigger c) |
+| control | `connection.restart` cp→engine, from v5 | new: `{cid, ice_servers}` (`hostICE` of the fresh servers) |
+| control | `connection.disconnected` engine→cp, from v5 | new: `{cid}`: an established connection's ICE went `disconnected` |
+| control, signaling | `connection.offer`, `.answer`, `.ice`, `.established` | same fields; may repeat once per restart round; ICE cap per round |
+| frame | `restart` D→frame | new: `{cid, sdp, ice_servers}` |
+| frame | `state` frame→D | `s` gains `disconnected` (display, and the hint) |
+| stream 0 | `session.ping` engine→browser, `session.pong` browser→engine | new: `{n}`, after a restart only |
+
+Control version 5 is offered only where versions 2-4 are (sharing on), as discovery (v3) is
+today; an engine session below 5, and a deployment with sharing off, never gets a restart: the CP
+refuses it uniformly and D falls back. The schema, `protocol/vectors/wire/`, the generated
+`docs/protocol/messages.md`, `lem-wire.js`, the Go types and the dashboard's types change
+together, as every wire change does. The stream-0 frames are data-plane frames beside
+`session.hello` (ADR-0002 implementation notes, item 4), not in the wire schema.
+
+## 3. What a restart can never do
+
+The DTLS association is the session's identity: its keys were agreed between the certificate the
+permit names (fp_B) and the one HP signed (fp_H), and an ICE restart does not touch it. So
+whoever obtains a restart can at most move *where* the encrypted packets go; they cannot read or
+inject anything unless a restart is allowed to change a fingerprint. Chrome treats a changed
+remote fingerprint in a later offer as a DTLS restart, so both ends refuse one outright.
+
+## 4. Controls (each with a test that fails without it)
+
+| # | Control | Where | Test |
+|---|---|---|---|
+| R1 | A restart offer whose fp_H differs from the verified original is refused (client_error `host_identity_check_failed`, connection ended), and HP is verified again | D `onSignal`; frame `restart` (again, strict grammar) | runtime fakes `[secure]`; mutation `restart-offer-fp` |
+| R2 | The frame's restart answer must carry fp_B; D refuses another | frame, D | runtime fakes `[secure]`; mutation `restart-answer-fp` |
+| R3 | The engine refuses a restart answer whose fingerprint is not cnf, and closes the connection (`AcceptRestartAnswer`); after a restart, the DTLS remote certificate is checked against cnf again | engine, `internal/protocol` lease | Go unit (pion pair) and probe `SECURE:` |
+| R4 | Re-home only to a socket of the same user, session (sid), and tab session and key (none for the dashboard's), of an established, unlapsed connection; anything else gets the uniform `connection.error{rejected}`, byte-identical for an unknown cid, another user's, another session's, a lapsed one | CP `restart` | Go `live` tests; probe `SECURE:` (a second sign-in of the same user, another user) |
+| R5 | Before re-homing, `stillAllowed(ctx, c, a)` against the engine session the restart goes to: live session, active user, machine active and owned, share active and unexpired, tab session live; refused → the uniform answer, and the permit is revoked on the engine | CP | Go `live`; probe `SECURE:` sign-out, share revoke, machine removed, each during an orphan's wait: restart refused and the connection ended |
+| R6 | The engine restarts only a connection whose lease grants now (`lease.Grant()`: live, not revoked, epoch, share live) and is established; a restart extends nothing on the engine | engine | Go unit (revoked permit, raised epoch, expired share) |
+| R7 | Fresh ICE servers come from `relayFor`/`iceFor` for the connection's own pool (own or shared) and transport: a relay-only restart is refused when the relay is unavailable or the pool exhausted; `auto` gets STUN only then; the engine gets `hostICE` | CP | Go `live` (allowance lane for the probe) |
+| R8 | Relay only on restart as on connect: the engine keeps `ICETransportPolicyRelay`, drops non-relay candidates, and checks the selected pair is relayed after each round; the frame keeps `iceTransportPolicy: 'relay'` and its candidate filter; direct only (ADR-0016, when built) the same way round | engine, frame | Go unit; runtime fakes `[secure]`; e2e relay spec |
+| R9 | Caps: one restart in flight and one per 5 s per cid (CP and engine), ≤ 100 candidates each way per round, one offer and one answer per round, one `connection.disconnected` relayed per cid per 5 s | frame, D, CP, engine | Go `live`, Go unit, runtime fakes |
+| R10 | Orphans: never extended, nothing relayed to them, forgotten at lease lapse, and found by every revocation | CP | Go `live` (sign-out while orphaned revokes on the engine) |
+| R11 | After a restart, `connection.established` only after a stream-0 `session.ping`/`session.pong` round trip with the same fresh n; a wrong n, or none, and the engine reports nothing | engine | Go unit; probe `SECURE:` (a peer that does not answer gets no `established`) |
+
+## 5. Tests that prove the feature
+
+- Go (`internal/cp/live`, `internal/engine/host`): R3-R11, and a real restart between two pion
+  peers keeping one SCTP stream's bytes in order across it.
+- Probe (`e2e/probe`, acts as a browser with pion): restart over a *new* signaling socket keeps the
+  same session (a stream opened before carries on), and every `SECURE:` refusal above.
+- Runtime suite against fakes (`web/tests-runtime`): the D/frame state machine (triggers, one in
+  flight, timeout fallback, refusal fallback, `replaces`), R1, R2, R8, with mutations.
+- End to end (Playwright): a relay-only terminal; a marker typed and `sleep 20; echo done`
+  started; coturn restarted (a new `/logs/ctl/` verb), which kills both ends' allocations; the
+  same tab recovers by a restart: no second `POST /v1/connections`, no `[disconnected]` line, the
+  marker still on screen, `done` printed, and keys typed during the cut arrive. A direct path cut
+  by dropping the browser's UDP to the engine's old port (a ctl verb running iptables in the
+  runner's network namespace) does the same over a new pair. Fallback: machine b on its v3
+  engine (`lem-proto3`) refuses the restart, and the tab makes one new connection to the same
+  shell.
+
+## 6. Proposed delivery (three PRs)
+
+The honest change touches the wire contract, the CP's lease rule, the engine's connection, the
+frame and the dashboard, with ten controls. One PR would be about 3,000 lines across five
+security-sensitive places, too much to review well. Split:
+
+1. **This ADR**, reviewed alone: it reverses N.12 and the one-offer rule, which deserves a ruling
+   before code.
+2. **Protocol, control plane and engine** (dormant: no browser sends `connection.restart` yet):
+   the wire (v5, the signaling and control messages, repeated rounds), orphans and re-homing (R4,
+   R5, R7, R9, R10), the engine's restart, its `disconnected` word and its round trip (R3, R6, R8,
+   R9, R11), Go tests and the probe's `SECURE:` tests, including a full restart over a new socket.
+   About 1,500 lines.
+3. **Browser**: the frame's `restart`, `session.pong` and `state: disconnected`, D's triggers,
+   deadlines, timeout and fallback, "Reconnecting…" in the existing Connection indicator (status
+   text only), the tab shell's socket, runtime fakes and mutations (R1, R2, R8), and the
+   Playwright specs with the two new ctl verbs. About 1,200 lines.
+
+## 7. Alternatives
+
+- **Keep today's full reconnect** (upstream's choice). Simple and already safe; loses input and
+  in-flight output, spends the reconnect cap, and closes every app stream.
+- **The engine restarts by itself on ICE `disconnected`.** Needs no browser trigger when the
+  socket survives (NAT rebinding), but its offer has nowhere to go while the browser's socket is
+  down (the common case), and relay-only needs fresh credentials from the CP anyway. Here the
+  engine's `disconnected` is only relayed to D as trigger (c); D still asks.
+- **The browser offers (`restartIce`).** Makes the browser the offerer on renegotiation, which
+  pion supports but which changes who signs what: HP is the engine's signature over its offer.
+- **Re-home without re-checking** (adopt on the same sid only). Rejected: a restart would then
+  be a way to keep a connection past a sign-out or a revoked share until the next extension.
+
+## 8. Open questions answered, and known limits
+
+The implementer's reading, the conservative one in each case:
+
+- **Version 5 only with sharing on**, as v3 and v4 are. Control versions are cumulative: a session
+  that negotiates 5 has negotiated 2-4 too, so offering `[1, 5]` on a deployment with sharing off
+  would admit the sharing messages (`share.grant`, guest permits, grant lists) to every engine
+  there. That widens exposure, so a deployment with sharing off gets no restart, and its
+  connections reconnect as today.
+- **A restart's relay credentials count against the relay allowance like a new connection's**
+  (`relay.Minted`, the same pool: the owner's, or the share's). A restart that would pass the
+  allowance is refused uniformly, and D falls back to the full reconnect, which the same check
+  then refuses or admits as today.
+
+Known limits:
+
+- **Firefox, an interface going away.** Firefox fails DTLS and closes the data channel 50-120 ms
+  after the interface the pair was on goes away (§9), so no restart can keep that session: the
+  restart round trip never completes, and D falls back to today's full reconnect after
+  `RESTART_TIMEOUT_MS`. Firefox on a relay outage, NAT rebinding or an added interface keeps its
+  session.
+- **Firefox closes DTLS when its ICE fails** (25.7 s), Chromium and WebKit do not; the 15 s start
+  bound covers it.
+- **Not measured: Safari on macOS and iOS, and mobile browsers on real radios** (Wi-Fi to
+  cellular, sleep). Playwright's WebKit is the Linux port. A real-device check of those is owed
+  before the browser PR is called done; where they behave as Firefox does, they fall back to
+  today's reconnect and lose nothing they would not lose today.
+
+## 9. Spike (2026-12-10)
+
+A throwaway harness: a Go peer on the repo's pinned pion (v4.2.29) as the offerer; Chromium,
+Firefox and WebKit from the pinned Playwright 1.65.0 image; coturn 4.19.2. Messages every 100 ms
+each way on one ordered, reliable data channel. Cuts: the browser's network replaced by another
+(the old address gone), or the relay stopped and the restart given another relay with other
+credentials. Full numbers are kept beside the harness, not in the tree.
+
+- **pion: holds.** `SetConfiguration` takes new ICE servers after the first negotiation. An
+  `ICERestart` offer has a new ufrag and the same fingerprint, and gathers with the new servers:
+  the new pair was on the second relay. DTLS is not renegotiated (one `connected`, the same remote
+  certificate), and the data channel stays open. pion goes ICE `disconnected` 5.7-6.9 s after a
+  cut and `failed` at 30.2-31.7 s. A restart after `failed` still recovered, but the engine closes
+  a connection at `failed`, so in Lem a restart must finish within about 30 s.
+- **Chromium and WebKit: hold.** Direct and relay-only, with gaps of 3 and 20 s, the same data
+  channel carried on. Every message sent during the gap was delivered after the restart, in order,
+  none lost. Data flowed again 0.5-1.5 s (browser to engine) and 1.2-3.8 s (engine to browser)
+  after the restart was sent. After a 40 s gap the engine's SCTP timer had backed off, and its
+  bytes took 22.7 s. Without a restart neither recovers.
+- **Firefox: holds on relay-only** (data again 2.6-3.5 s and 3.7-6.4 s after the restart, nothing
+  lost), and when an interface is only added. **It does not hold when an interface goes away:**
+  Firefox fails DTLS and closes the data channel 50-120 ms after the change, whichever interface
+  the pair was on, and ICE reconnecting afterwards brings nothing back. On relay-only without a
+  restart, Firefox also closes DTLS when ICE fails (25.7 s); Chromium and WebKit keep it.
+- **The frame's ICE state is a weak trigger** on a direct path change. Chromium and WebKit heal
+  their own direction from the new interface and report `connected` for about 35 s, while the
+  engine's direction stays dead. The dashboard's own events (signaling reopened, `online`) and the
+  engine's `disconnected` (about 6 s) are the reliable ones.
+- **The engine must not report a restart done on ICE alone.** In the Firefox case pion's ICE came
+  back while the browser's DTLS was gone. `connection.established` after a restart should follow a
+  stream-0 round trip on the association, not the ICE state.
+- **Timing:** 10 s for `RESTART_TIMEOUT_MS` is enough for what was measured. The real deadline is
+  pion's `failed` (about 30 s) and Firefox's DTLS close (about 25 s), so a restart has to start
+  within about 15 s of the cut.
+- Not measured: Safari on macOS or iOS (Playwright's WebKit is the Linux port), and real radios.

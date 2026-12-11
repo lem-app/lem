@@ -531,6 +531,29 @@ own_tabs_render off u.lem.test >/dev/null || out+=" same-site-off-refused"
 [ ! -s "$STAGE/own-tabs.err" ] || out+=" same-site-off-warns"
 if [ -z "$out" ]; then row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "pass"; else
   fail "LEM_OWN_TABS:$out"; row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "FAIL"; fi
+# Workspaces and panes (ADR-0015 step 2) are off unless LEM_PANES=on, which
+# renders its own line; any other value is refused, naming the variable.
+panes_render() { # VALUE: lem-render control-json under LEM_PANES=VALUE ("": unset)
+  cp "$STAGE/cp.env" "$STAGE/panes.env"
+  sed -i '/^LEM_PANES=/d' "$STAGE/panes.env"
+  [ -z "$1" ] || echo "LEM_PANES=$1" >>"$STAGE/panes.env"
+  cp_x env LEM_ENV="$STAGE/panes.env" deploy/bin/lem-render control-json 2>"$STAGE/panes.err"
+}
+out=""
+grep -q '"panes"' "$STAGE/cp-etc/control/control.json" && out+=" default-renders-panes"
+for v in "" off; do
+  r="$(panes_render "$v")" || out+=" ${v:-unset}-refused"
+  grep -q '"panes"' <<<"$r" && out+=" ${v:-unset}-renders-panes"
+done
+r="$(panes_render on)" || out+=" on-refused"
+docker run --rm -i --network none "$(image_of tools)" jq -e '.panes.enabled == true' <<<"$r" >/dev/null ||
+  out+=" on-not-json-or-not-enabled"
+for v in 1 true ON; do
+  if panes_render "$v" >/dev/null; then out+=" $v-rendered"
+  elif ! grep -q 'LEM_PANES must be on or off' "$STAGE/panes.err"; then out+=" $v-refusal-unnamed"; fi
+done
+if [ -z "$out" ]; then row "LEM_PANES renders panes" "lem-render: unset, off, on, bad values" "-" "pass"; else
+  fail "LEM_PANES:$out"; row "LEM_PANES renders panes" "lem-render: unset, off, on, bad values" "-" "FAIL"; fi
 seed_cp_config() { seed "$CP" control-etc "$STAGE/cp-etc/control" 0:0 0755 0644; }
 seed_cp_config
 seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644
@@ -602,6 +625,14 @@ wait_healthz() {
   return 1
 }
 wait_healthz
+# The CP's lem-up ran before the relay's: STUN did not answer, so it warned
+# (naming what breaks) and started all the same.
+if grep -q "WARNING: STUN at turn.lem.test:3478: no answer from $N.30: no terminal or app can connect from outside the machine's own network" "$OUT/up-cp.log"; then
+  row "lem-up: the relay's STUN silent" "a WARNING naming it; the stack started" "-" "pass"
+else
+  fail "lem-up said nothing of STUN not answering: $(grep -i stun "$OUT/up-cp.log" || echo nothing)"
+  row "lem-up: the relay's STUN silent" "a WARNING naming it; the stack started" "-" "FAIL"
+fi
 # coturn from the production entrypoint and template: running, the pinned
 # version, and nothing in its log coturn warns about (TestCoturn's rule).
 coturn_clean() {
@@ -681,7 +712,8 @@ hardening() {
 # test, nginx's, lem-control's and lego's outward networks are one): host
 # networking for coturn alone, ports only where the ADR has them,
 # lem-control on the edge and outbound networks only and alone on
-# outbound, the edge holding nginx and lem-control only, no Docker socket,
+# outbound (beside the STUN probe, which mounts and sets nothing), the
+# edge holding nginx and lem-control only, no Docker socket,
 # every image pinned by digest; lem-control's admin socket directory
 # (ADR-0012 §2.1) a bind mount of /var/lib/lem/admin at /run/lem-admin
 # that is never created for it, in lem-control alone; no service
@@ -703,7 +735,7 @@ static_checks() {
     docker run --rm -i --network none "$(image_of tools)" jq -c '[.services.p.volumes[] | .bind // {}]')"
   docker compose --project-name static --project-directory deploy/control --file "$STATIC_CP" \
     ${STATIC_CP_OVERRIDE:+--file "$STATIC_CP_OVERRIDE"} \
-    --env-file deploy/pins.env --env-file "$STAGE/cp.env" --profile acme --profile admin config --format json >"$f.cp"
+    --env-file deploy/pins.env --env-file "$STAGE/cp.env" --profile acme --profile admin --profile probe config --format json >"$f.cp"
   docker compose --project-name static --project-directory deploy/turn --file deploy/turn/compose.yaml \
     --env-file deploy/pins.env --env-file "$STAGE/turn.env" --profile acme config --format json >"$f.turn"
   cat "$f.cp" "$f.turn" | docker run --rm -i --network none "$(image_of tools)" \
@@ -714,7 +746,8 @@ static_checks() {
       ([svc | select(.value.ports != null) | "\(.key):\([.value.ports[].published] | sort | join(","))"] | sort |
         if . != ["lego:80", "nginx:443,80", "warn:9201"] then "published ports: \(.)" else empty end),
       ((.[0].services.control.networks // {} | keys | sort) | if . != ["edge", "outbound"] then "control networks: \(.)" else empty end),
-      (on("outbound") | if . != ["control"] then "on the outbound network: \(.)" else empty end),
+      (on("outbound") | if . != ["control", "probe"] then "on the outbound network: \(.)" else empty end),
+      (.[0].services.probe | if (.volumes // []) != [] or (.environment // {}) != {} then "probe: mounts or sets something" else empty end),
       (on("edge") | if . != ["control", "nginx"] then "on the edge network: \(.)" else empty end),
       (on("public") | if . != ["nginx"] then "on the public network: \(.)" else empty end),
       ([.[0].services.control.volumes[]? | select(.type == "bind" and .source == "/var/lib/lem/admin" and
@@ -733,18 +766,18 @@ static_checks() {
 }
 # Every host script the units and the runbook call is executable, in the
 # repository's index too (a checkout or `git archive` keeps the index's
-# mode); lem-common.sh is sourced, not run.
+# mode); lem-common.sh and lem-deploy.sh are sourced, not run.
 EXEC_DIR=deploy/bin
 c_exec() {
   local f bad=0
   for f in "$EXEC_DIR"/lem-*; do
-    [ "${f##*/}" = lem-common.sh ] && continue
+    case "${f##*/}" in lem-common.sh | lem-deploy.sh) continue ;; esac
     [ -x "$f" ] || { echo "not executable: $f"; bad=1; }
   done
   if [ "$EXEC_DIR" = deploy/bin ]; then
     while read -r mode path; do
       [ "$mode" = 100755 ] || { echo "not executable in git: $path"; bad=1; }
-    done < <(git ls-files -s deploy/bin | awk '$4 !~ /lem-common.sh$/ {print $1, $4}')
+    done < <(git ls-files -s deploy/bin | awk '$4 !~ /lem-(common|deploy).sh$/ {print $1, $4}')
   fi
   return "$bad"
 }
@@ -1980,6 +2013,56 @@ plant "/healthz 503 on a warning (nginx)" "TestBundleHealthz (expects 503)" "ngi
 plant "/healthz 503 on a warning (self-check)" "TestBundleHealthz (expects 503)" "lem-selfcheck never writes the flag" p_sc_nginx r_healthz c_healthz_warn
 clear_cp >/dev/null 2>&1
 probe healthz-clear BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBundleHealthz$' || fail "healthz back to 200 after the warning"
+
+# The relay's STUN, from the CP (the staging deployment whose LEM_TURN_HOST
+# did not resolve looked healthy everywhere): coturn answering, no warning;
+# a name that does not resolve, or an address where nothing answers STUN, a
+# notice naming it and what breaks. A notice, never a warning: the byte
+# stop stops coturn on purpose for the rest of the month, and a warning
+# would hold /healthz (the CP's only liveness alarm) at 503 all that time.
+c_stun_notice() {
+  local out rc=0
+  out="$(cp_x "$SELFCHECK" status 2>&1)"
+  if grep -q "STUN at" <<<"$out"; then echo "a STUN notice while coturn answers: $out"; return 1; fi
+  setenv "$STAGE/cp.env" LEM_TURN_HOST nostun.lem.test
+  out="$(cp_x "$SELFCHECK" status 2>&1)"
+  grep -q "^notice: STUN at nostun.lem.test:3478: the name does not resolve: no terminal or app can connect from outside the machine's own network" <<<"$out" ||
+    { echo "no notice for a name that does not resolve: $out"; rc=1; }
+  setenv "$STAGE/cp.env" LEM_TURN_HOST app.lem.test
+  out="$(cp_x "$SELFCHECK" status 2>&1)"
+  grep -q "^notice: STUN at app.lem.test:3478: no answer from $N.20: no terminal" <<<"$out" ||
+    { echo "no notice for an address that does not answer STUN: $out"; rc=1; }
+  setenv "$STAGE/cp.env" LEM_TURN_HOST turn.lem.test
+  return "$rc"
+}
+p_stun_notice() { bin_plant lem-selfcheck 'lem_stun_problem' && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+r_stun() { SELFCHECK=deploy/bin/lem-selfcheck; setenv "$STAGE/cp.env" LEM_TURN_HOST turn.lem.test; clear_cp; }
+# STUN dead: the self-check run (what the timer runs) exits 0, logs its
+# notice and no WARNING, "warnings:" stays empty, /healthz stays 200.
+c_stun_health() {
+  local out rc=0 st=0
+  clear_cp >/dev/null 2>&1
+  setenv "$STAGE/cp.env" LEM_TURN_HOST nostun.lem.test
+  out="$(cp_x "$SELFCHECK" 2>&1)" || st=$?
+  [ "$st" = 0 ] || { echo "the self-check exited $st with STUN dead: $out"; rc=1; }
+  grep -q "NOTICE: STUN at nostun.lem.test:3478" <<<"$out" || { echo "no NOTICE line: $out"; rc=1; }
+  if grep -q "WARNING" <<<"$out"; then echo "a WARNING with STUN dead: $out"; rc=1; fi
+  out="$(cp_x "$SELFCHECK" status 2>&1)"
+  grep -qx "warnings: " <<<"$out" || { echo "warnings not empty with STUN dead: $out"; rc=1; }
+  tb curl -fsS -o /dev/null --cacert /certs/ca.crt https://app.lem.test/healthz || { echo "/healthz not 200 with STUN dead"; rc=1; }
+  setenv "$STAGE/cp.env" LEM_TURN_HOST turn.lem.test
+  return "$rc"
+}
+# The plant: the STUN check put back among the warnings.
+p_stun_health() {
+  rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
+  sed -i 's/^  local IFS=.;.$/  [ "$LEM_ROLE" != cp ] || { local s; s="$(lem_stun_problem)"; [ -z "$s" ] || w+=("$s"); }\n&/' "$STAGE/plant/bin/lem-selfcheck"
+  if cmp -s deploy/bin/lem-selfcheck "$STAGE/plant/bin/lem-selfcheck"; then echo "plant: warnings() unchanged"; return 1; fi
+  SELFCHECK="$STAGE/plant/bin/lem-selfcheck"
+}
+say "the self-check: the relay's STUN from the CP"
+plant "STUN silent (self-check)" "unresolvable, then silent: a notice naming it" "lem-selfcheck without the STUN check" p_stun_notice r_stun c_stun_notice
+plant "STUN silent leaves /healthz alone" "self-check exits 0, no WARNING, warnings empty, /healthz 200" "the STUN check among the warnings" p_stun_health r_stun c_stun_health
 
 # A TCP connection was made (a stopped container's address times out rather
 # than refusing, so the exit status alone cannot tell).

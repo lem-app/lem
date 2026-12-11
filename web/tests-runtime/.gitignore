@@ -12,3 +12,5 @@ panes-out.old-*/
 # scripts/preview.sh output.
 preview-out/
 preview-out.old-*/
+# scripts/rt-box.sh output.
+box-out/
