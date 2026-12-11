@@ -1692,8 +1692,10 @@ c_fw_cmp() {
   fw_installed
   grep -q "a reboot would load that one" <<<"$w" || { echo "the installed file older than the loaded rules: no warning: $w"; rc=1; }
   cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
-  turn_x "$FWCHECK" status 2>&1 | grep -qx "host firewall: ok (compared in a throwaway network namespace)" ||
-    { echo "status does not say the namespace compared"; rc=1; }
+  # Captured first: grep -q quitting early would end status by SIGPIPE.
+  w="$(turn_x "$FWCHECK" status 2>&1 || true)"
+  grep -qx "host firewall: ok (compared in a throwaway network namespace)" <<<"$w" ||
+    { echo "status does not say the namespace compared: $(grep '^host firewall' <<<"$w")"; rc=1; }
   : >"$STAGE/nft-scratch-off"
   w="$(fw_why loaded)"
   [ -z "$w" ] || { echo "no namespace, loaded, refused: $w"; rc=1; }
@@ -2246,7 +2248,8 @@ c_fw_pending() {
   "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
   for i in $(seq 1 10); do coturn_up && break; sleep 1; done
   coturn_up || { echo "coturn did not start"; return 1; }
-  turn_x "$PENDSC" status 2>&1 | grep -q "the host firewall's rules for coturn: .*run sudo deploy/host/provision.sh" ||
+  out="$(turn_x "$PENDSC" status 2>&1 || true)"
+  grep -q "the host firewall's rules for coturn: .*run sudo deploy/host/provision.sh" <<<"$out" ||
     { echo "no warning naming provision.sh"; rc=1; }
   turn_x "$PENDSC" >/dev/null 2>&1
   sleep 1
