@@ -24,7 +24,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, accountItem, SECURE, activateFrame, hostLog, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, SECURE, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.afterEach(async () => {
@@ -287,15 +287,6 @@ test("[secure] LEM_PANES on: a shared pane shows no title from the owner's machi
   expect((await spy(page)).notes, `${SECURE} a shared terminal raised a notification`).toEqual([]);
   await setHidden(page, false);
 });
-
-/** Turns Notifications on (the account menu with LEM_PANES on), and closes the menu. */
-async function notificationsOn(page: Page): Promise<void> {
-  const toggle = await accountItem(page, 'Notifications');
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toHaveCount(0);
-}
 
 /** The last notification's click, as the browser would make it. */
 async function clickNote(page: Page): Promise<void> {

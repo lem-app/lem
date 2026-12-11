@@ -48,6 +48,7 @@ import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
+import { ActivitySources } from '@/components/dialogs/ActivityDialog';
 import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
 
@@ -291,6 +292,7 @@ export function AppShell({ lem }: { lem: Lem }) {
               <DialogsProvider>
                 <ShareResume />
                 <SharingSignals />
+                <ActivitySources />
                 <PresenceAnnouncer />
                 <GuestOriginTidy />
                 <OwnTabCopySync />

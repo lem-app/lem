@@ -16,18 +16,14 @@
 // A terminal tab's signals (ADR-0015 §10, accepted 2026-12-10): the program's title
 // last, in its own style, on the user's own machines only and only while
 // the connection is open; the dashboard's word for its state; the attention
-// dot; and the Notifications control, which alone asks the browser.
+// dot. (The Notifications switch: shell/ActivityPanel.test.tsx.)
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LemContext, type Lem } from '@/app-context';
-import { fakeApi, fakeClock, resetVisibility, setVisibility } from '@/test-notify';
-import { notifyKey } from '@/runtime/notify';
+import { fakeClock, resetVisibility, setVisibility } from '@/test-notify';
 import { signalsOf } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
 import type { TabSnapshot } from './conn';
-import { NotifyToggle } from './NotifyToggle';
 import {
   TabMarks,
   TabSignalKeeper,
@@ -70,13 +66,6 @@ function Probe({ t, active = false, conn = OPEN }: { t: Tab; active?: boolean; c
       <TabTitle title={sig.title} />
     </button>
   );
-}
-
-function signedIn(userId: string, ui: ReactNode) {
-  const lem = {
-    session: { user: { id: userId, issuer: 'https://id.example', name: 'Ada' } },
-  } as unknown as Lem;
-  return render(<LemContext.Provider value={lem}>{ui}</LemContext.Provider>);
 }
 
 beforeEach(() => {
@@ -350,35 +339,5 @@ describe('LEM_PANES on: the keeper, the pane header and the workspace dot', () =
     expect(s.snapshot.title).toBe('vim');
     render(<TabSignalKeeper tab={t} active={false} />);
     expect(s.snapshot.title).toBe('');
-  });
-});
-
-describe('NotifyToggle', () => {
-  it('[secure] asks the browser only when clicked, never on render; on, it is pressed and kept', async () => {
-    const shown: string[] = [];
-    const api = fakeApi('default', shown);
-    Object.assign(window, { Notification: api });
-    signedIn('u-toggle', <NotifyToggle />);
-    const b = screen.getByRole('button', { name: 'Notifications' });
-    expect(b.getAttribute('aria-pressed')).toBe('false');
-    expect(api.requestPermission).not.toHaveBeenCalled();
-    api.requestPermission = () => {
-      Object.assign(api, { permission: 'granted' });
-      return Promise.resolve('granted');
-    };
-    await act(async () => {
-      fireEvent.click(b);
-      await Promise.resolve();
-    });
-    expect(b.getAttribute('aria-pressed')).toBe('true');
-    expect(localStorage.getItem(notifyKey('u-toggle'))).toBe('on');
-    fireEvent.click(b);
-    expect(b.getAttribute('aria-pressed')).toBe('false');
-    expect(localStorage.getItem(notifyKey('u-toggle'))).toBe(null);
-  });
-
-  it('is not there where the browser has no notifications', () => {
-    signedIn('u-none', <NotifyToggle />);
-    expect(screen.queryByRole('button', { name: 'Notifications' })).toBe(null);
   });
 });

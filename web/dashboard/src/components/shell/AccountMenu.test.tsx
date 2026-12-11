@@ -13,18 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fakeApi } from '@/test-notify';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderSignedIn } from '@/test-utils';
 import { AccountMenu } from './AccountMenu';
-
-// The browser's notifications, asked for nothing yet (read when the user's
-// notifier is first made, in the first render).
-const notes = fakeApi('default', []);
-beforeAll(() => {
-  Object.assign(window, { Notification: notes });
-});
 
 afterEach(() => {
   cleanup();
@@ -39,18 +31,18 @@ const checked = (menu: HTMLElement, role: 'menuitemradio' | 'menuitemcheckbox', 
   within(menu).getByRole(role, { name }).getAttribute('aria-checked');
 
 describe('the account menu', () => {
-  it('has Settings & security, the pane style, Focus, Notifications and Sign out, in that order', () => {
+  it('has Activity, Settings & security, the pane style, Focus and Sign out, in that order', () => {
     renderSignedIn(<AccountMenu view />, { api: {} });
     // The button's name says whose account: the name shown on it.
     expect(screen.getByRole('button', { name: 'Account menu, Ada' })).toBeTruthy();
     const menu = open();
     const items = Array.from(menu.querySelectorAll<HTMLElement>('button[role^="menuitem"]'));
     expect(items.map((i) => [i.getAttribute('role'), i.textContent])).toEqual([
+      ['menuitem', 'Activity'],
       ['menuitem', 'Settings & security'],
       ['menuitemradio', 'Comfortable'],
       ['menuitemradio', 'Compact'],
       ['menuitemcheckbox', 'Focus'],
-      ['menuitemcheckbox', 'Notifications'],
       ['menuitem', 'Sign out'],
     ]);
     expect(within(menu).getByRole('group', { name: 'Pane style' })).toBeTruthy();
@@ -58,7 +50,7 @@ describe('the account menu', () => {
     expect(document.activeElement).toBe(items[0]);
   });
 
-  it('switches the pane style and toggles Focus and Notifications, the menu kept open', async () => {
+  it('switches the pane style and toggles Focus, the menu kept open', () => {
     renderSignedIn(<AccountMenu view />, { api: {} });
     const menu = open();
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Comfortable' }));
@@ -71,18 +63,6 @@ describe('the account menu', () => {
     expect(checked(menu, 'menuitemcheckbox', 'Focus')).toBe('false');
     fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Focus' }));
     expect(checked(menu, 'menuitemcheckbox', 'Focus')).toBe('true');
-    // Notifications: the browser asked in the click, as the bell did.
-    expect(notes.requestPermission).not.toHaveBeenCalled();
-    notes.requestPermission = vi.fn(() => {
-      Object.assign(notes, { permission: 'granted' });
-      return Promise.resolve('granted' as const);
-    });
-    await act(async () => {
-      fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Notifications' }));
-      await Promise.resolve();
-    });
-    expect(notes.requestPermission).toHaveBeenCalledTimes(1);
-    expect(checked(menu, 'menuitemcheckbox', 'Notifications')).toBe('true');
     expect(screen.getByRole('menu')).toBe(menu);
   });
 
@@ -90,7 +70,7 @@ describe('the account menu', () => {
     const signOut = vi.fn();
     renderSignedIn(<AccountMenu />, { api: {}, lem: { signOut } });
     const menu = open();
-    // Without the view: no pane style, Focus or Notifications.
+    // Without the view: no pane style or Focus.
     expect(within(menu).queryByRole('menuitemradio')).toBeNull();
     expect(within(menu).queryByRole('menuitemcheckbox')).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Sign out' }));

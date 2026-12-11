@@ -251,6 +251,9 @@ export interface MenuItem {
   /** Starts a section: a line before it (but first), and the section's name,
    * shown over it, when not empty. */
   section?: string;
+  /** Something unseen behind it: the brand dot at its right, and these
+   * words after its name ("2 new"). */
+  badge?: string;
 }
 
 /** The items cut into sections (MenuItem.section). */
@@ -458,6 +461,7 @@ export function MenuButton({
         tabIndex={-1}
         title={item.title}
         aria-disabled={item.disabled === true ? true : undefined}
+        aria-label={item.badge === undefined ? undefined : `${item.label}, ${item.badge}`}
         className={cn(
           'flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-foreground',
           'hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
@@ -473,15 +477,25 @@ export function MenuButton({
       >
         {checks ? (item.icon ?? blank) : item.icon}
         {item.description === undefined ? (
-          <span className={cn(checks && 'flex-1')}>{item.label}</span>
+          <span className={cn((checks || item.badge !== undefined) && 'flex-1')}>{item.label}</span>
         ) : (
           <span className="flex max-w-64 flex-col">
             {item.label}
             <span className="font-normal text-muted-foreground">{item.description}</span>
           </span>
         )}
-        {checks &&
-          (item.checked === true ? <CheckIcon aria-hidden="true" className="text-foreground!" /> : blank)}
+        {item.badge !== undefined ? (
+          <span
+            aria-hidden="true"
+            className="grid size-3.5 shrink-0 place-items-center"
+            data-testid="menu-badge"
+          >
+            <span className="size-2 rounded-full bg-brand" />
+          </span>
+        ) : (
+          checks &&
+          (item.checked === true ? <CheckIcon aria-hidden="true" className="text-foreground!" /> : blank)
+        )}
       </button>
     );
   }

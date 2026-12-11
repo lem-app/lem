@@ -41,7 +41,6 @@ import { TabPresence } from '@/components/sharing/Presence';
 import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
 import { connecting, ELSEWHERE_TEXT, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
-import { NotifyToggle } from './NotifyToggle';
 import { TabMarks, TabTitle, titleDescription, useTabSignals } from './TabSignals';
 
 export const kindIcon = (tab: Tab): Icon =>
@@ -229,7 +228,6 @@ export function TabStrip({
           <PlusIcon aria-hidden="true" />
         </Button>
       </div>
-      <NotifyToggle />
       <Button
         size="sm"
         variant="outline"

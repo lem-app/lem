@@ -100,17 +100,40 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
   await expect(accountMenu(page)).toBeVisible();
 }
 
-/** The account menu's button (the sidebar's foot, the hidden sidebar's
- * strip, the top bar on a phone): there while signed in. */
+/** The account menu's button (the sidebar's foot, the rail, the top bar
+ * and the Workspaces view's bar on a phone): there while signed in. Its name
+ * is "Account menu, <name>", ", N new" added while Activity has something. */
 export const accountMenu = (page: Page) => page.getByRole('button', { name: /^Account menu/ });
 
-/** An item of the account menu, the menu opened (Sign out, Settings &
- * security, Comfortable, Compact, Focus, Notifications). */
+/** An item of the account menu, the menu opened (Activity, Settings &
+ * security, Comfortable, Compact, Focus, Sign out). */
 export async function accountItem(page: Page, name: string): Promise<Locator> {
   const menu = page.getByRole('menu', { name: 'Account' });
   if ((await menu.count()) === 0) await accountMenu(page).click();
   await expect(menu).toBeVisible();
   return menu.locator('[role^="menuitem"]').filter({ hasText: new RegExp(`^${name}$`) });
+}
+
+/** The Activity dialog, opened from the account menu if it is not open. */
+export async function activityDialog(page: Page): Promise<Locator> {
+  const dialog = page.getByRole('dialog', { name: 'Activity' });
+  if ((await dialog.count()) === 0) await (await accountItem(page, 'Activity')).click();
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** The Activity dialog's Browser notifications switch, the dialog opened. */
+export async function notificationsSwitch(page: Page): Promise<Locator> {
+  return (await activityDialog(page)).getByRole('switch', { name: 'Browser notifications' });
+}
+
+/** Turns Browser notifications on from the Activity dialog, and closes it. */
+export async function notificationsOn(page: Page): Promise<void> {
+  const sw = await notificationsSwitch(page);
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Activity' })).toHaveCount(0);
 }
 
 /** Signs out from the account menu. */

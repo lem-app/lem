@@ -83,9 +83,18 @@ export class NoticesStore {
   dismiss = async (): Promise<void> => {
     const shown = this.snap.notices;
     if (shown.length === 0) return;
-    const newest = Math.max(...shown.map((n) => n.seq));
-    await this.api.ackNotices(newest);
-    this.set({ notices: this.snap.notices.filter((n) => n.seq > newest), more: false });
+    await this.ackThrough(Math.max(...shown.map((n) => n.seq)));
+  };
+
+  /**
+   * Acknowledges the notices through `seq` (the Activity dialog's Got it on
+   * one of them: it and every older one, as the cursor has it), by the same
+   * request as dismiss; resolves once the CP recorded it.
+   */
+  ackThrough = async (seq: number): Promise<void> => {
+    await this.api.ackNotices(seq);
+    const newest = Math.max(0, ...this.snap.notices.map((n) => n.seq));
+    this.set({ notices: this.snap.notices.filter((n) => n.seq > seq), more: this.snap.more && seq < newest });
   };
 
   private refresh = (): void => {
@@ -111,8 +120,11 @@ export class NoticesStore {
 }
 
 /** The undismissed machine notices; re-renders when they change. */
-export function useNotices(): NoticesSnapshot & { dismiss: () => Promise<void> } {
+export function useNotices(): NoticesSnapshot & {
+  dismiss: () => Promise<void>;
+  ackThrough: (seq: number) => Promise<void>;
+} {
   const store = useLem().machineNotices;
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  return { ...snap, dismiss: store.dismiss };
+  return { ...snap, dismiss: store.dismiss, ackThrough: store.ackThrough };
 }

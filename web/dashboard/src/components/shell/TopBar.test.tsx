@@ -23,8 +23,6 @@ import { NoticesStore } from '@/lib/notices';
 import { renderSignedIn } from '@/test-utils';
 import { TopBar } from './TopBar';
 
-const NOTICE: MachineNotice = { seq: 7, kind: 'added', machine_id: 'm_1', alias: 'laptop', at: Date.now() };
-
 function setup(notices: MachineNotice[], ackNotices: (seq: number) => Promise<void> = async () => {}) {
   const api: Partial<Api> = {
     machines: async () => ({ machines: [] }),
@@ -44,39 +42,10 @@ function setup(notices: MachineNotice[], ackNotices: (seq: number) => Promise<vo
 
 afterEach(cleanup);
 
-describe('the Security activity button', () => {
-  it('says there is something new, with a dot, until the banner is dismissed', async () => {
-    const acked: number[] = [];
-    setup([NOTICE], async (seq) => void acked.push(seq));
-    const button = screen.getByRole('button', { name: 'Security activity, new' });
-    expect(button.querySelector('span[aria-hidden="true"]')).not.toBeNull();
-    fireEvent.click(within(screen.getByTestId('machine-notices')).getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(screen.queryByTestId('machine-notices')).toBeNull());
-    expect(acked).toEqual([7]);
-    const plain = screen.getByRole('button', { name: 'Security activity' });
-    expect(plain).toBe(button);
-    expect(plain.querySelector('span[aria-hidden="true"]')).toBeNull();
-  });
-
-  it('keeps the dot when the dismissal was not recorded', async () => {
-    setup([NOTICE], async () => {
-      throw new Error('500');
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() =>
-      expect(screen.getByTestId('machine-notices').textContent).toContain('Could not dismiss'),
-    );
-    expect(screen.getByRole('button', { name: 'Security activity, new' })).toBeTruthy();
-  });
-
-  it('has no dot without notices, and opens the Security activity dialog', async () => {
+describe('the top bar', () => {
+  it('has no Security activity or Activity button of its own: Activity is in the account menu', () => {
     setup([]);
-    const button = screen.getByRole('button', { name: 'Security activity' });
-    expect(button.querySelector('span[aria-hidden="true"]')).toBeNull();
-    // Shown at every width: no class hides it below md.
-    expect(button.className).not.toMatch(/max-md:hidden/);
-    fireEvent.click(button);
-    expect(await screen.findByRole('dialog', { name: 'Security activity' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /activity/i })).toBeNull();
   });
 
   it('has one account menu, its Sign out the only one in the top bar', async () => {

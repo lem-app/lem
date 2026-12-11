@@ -18,13 +18,17 @@
  * unless the user turned them on with the Notifications control, in this
  * browser (per user, in localStorage under lem.workspace, so removed at
  * sign-out). The browser's permission is asked only in that click
- * (turnOn), never on load or on a terminal's word. A notification is shown
- * only while the page is hidden, for the user's own terminals (never a
- * shared one: terminal-signals.ts), at most one per tab every
- * NOTIFY_RATE.perTab and NOTIFY_RATE.max in any NOTIFY_RATE.per in all. Its
- * words are the dashboard's: "Lem", then the tab's label and machine name
- * (the dashboard's own, never the program's title) and a fixed word for
- * why. Nothing of the terminal's output is in it.
+ * (turnOn), never on load or on a terminal's word. A notification is raised
+ * for a new activity item (activity.ts onNew), only while the user is away
+ * (the page hidden, or its window without the focus): a terminal of the
+ * user's own (never a shared one: terminal-signals.ts), an invitation
+ * waiting, someone who accepted one of theirs, a machine approved or
+ * re-keyed. At most one per tab (or item)
+ * every NOTIFY_RATE.perTab and NOTIFY_RATE.max in any NOTIFY_RATE.per in
+ * all. Its words are the dashboard's: "Lem", then for a terminal the tab's
+ * label and machine name (the dashboard's own, never the program's title)
+ * and a fixed word for why; for the others fixed words only. Nothing of a
+ * terminal's output is in it.
  */
 
 function pageStorage(): Storage | null {
@@ -160,29 +164,61 @@ export class Notifier {
   }
 
   /** A terminal of the user's needs them: a notification if they turned
-   * them on, the page is hidden, and the rate allows. */
+   * them on, the user is away, and the rate allows. */
   show(about: NotifyAbout, why: Attention): boolean {
+    return this.raise(`term:${about.tabId}`, notificationText(about, why), `lem-${about.tabId}`, () =>
+      keysToTab(about.tabId),
+    );
+  }
+
+  /**
+   * A new activity item (activity.ts onNew): a terminal's as show; an
+   * invitation waiting, an acceptance, or a machine approved or re-keyed, in fixed words
+   * (accountText), its click bringing the dashboard forward with the keys
+   * off whatever had them, and the Activity dialog opened (`open`). Nothing
+   * for any other kind.
+   */
+  notify(item: NotifyItem, open: () => void): boolean {
+    if (item.about !== undefined && item.why !== undefined) return this.show(item.about, item.why);
+    const text = accountText(item.kind);
+    if (text === null) return false;
+    return this.raise(item.id, text, `lem-${item.id}`, () => {
+      keysToTab('');
+      open();
+    });
+  }
+
+  /** A notification, if they are on, the user is away (the page hidden, or
+   * its window without the focus), and the rate allows: at most one per
+   * `key` every NOTIFY_RATE.perTab, NOTIFY_RATE.max in any NOTIFY_RATE.per
+   * in all. */
+  private raise(
+    key: string,
+    text: { title: string; body: string },
+    tag: string,
+    onClick: () => void,
+  ): boolean {
     if (this.state !== 'on' || this.api === null) return false;
-    if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') return false;
+    if (!away()) return false;
     const now = this.now();
-    const last = this.lastFor.get(about.tabId);
+    const last = this.lastFor.get(key);
     if (last !== undefined && now - last < NOTIFY_RATE.perTab) return false;
     while (this.shownAt.length > 0 && now - (this.shownAt[0] ?? 0) >= NOTIFY_RATE.per) this.shownAt.shift();
     if (this.shownAt.length >= NOTIFY_RATE.max) return false;
-    this.lastFor.set(about.tabId, now);
+    this.lastFor.set(key, now);
     this.shownAt.push(now);
-    const { title, body } = notificationText(about, why);
     try {
-      const n = new this.api(title, { body, tag: `lem-${about.tabId}` });
+      const n = new this.api(text.title, { body: text.body, tag });
       n.onclick = () => {
         // The keys to the dashboard first, never back to a frame: the window
         // coming back would return them to whichever terminal had them, and
         // the user's next keys (a "y" and Enter for the one this names)
-        // would land there. The named tab's own button takes them; a click
-        // or Enter on it shows the tab and gives that terminal the keys.
-        keysToTab(about.tabId);
+        // would land there. For a terminal the named tab's own button takes
+        // them; a click or Enter on it shows the tab and gives that
+        // terminal the keys.
+        onClick();
         window.focus();
-        keysToTab(about.tabId);
+        onClick();
         n.close();
       };
     } catch {
@@ -191,6 +227,38 @@ export class Notifier {
       return false;
     }
     return true;
+  }
+}
+
+/** The user is away from the page: it is hidden, or its window does not
+ * have the focus. */
+function away(): boolean {
+  if (typeof document === 'undefined') return true;
+  return document.visibilityState === 'hidden' || !document.hasFocus();
+}
+
+/** What notify needs of an activity item (activity.ts ActivityItem). */
+export interface NotifyItem {
+  id: string;
+  kind: string;
+  about?: NotifyAbout;
+  why?: Attention;
+}
+
+/** The fixed words of an account notification; null: none for the kind.
+ * No name, label or other text of anyone's is in them. */
+export function accountText(kind: string): { title: string; body: string } | null {
+  switch (kind) {
+    case 'invited':
+      return { title: 'Lem', body: 'You have a new invitation' };
+    case 'accepted':
+      return { title: 'Lem', body: 'Someone accepted your invitation' };
+    case 'machine-added':
+      return { title: 'Lem', body: 'A machine was approved on your account' };
+    case 'machine-rekeyed':
+      return { title: 'Lem', body: "A machine's key was replaced on your account" };
+    default:
+      return null;
   }
 }
 

@@ -13,14 +13,24 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { useEffect } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+// The Activity dialog and its way in: the account menu's first item and
+// the avatar's dot, Needs you and Recent, Got it as the banner's Dismiss
+// (opening acknowledges nothing), and Browser notifications in each state.
+
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Api } from '@/api/client';
 import type { MachineNotice, SessionInfo, SessionListResponse } from '@/api/types';
-import { noticeText } from '@/components/MachineNotices';
+import { MachineNotices, noticeText } from '@/components/MachineNotices';
+import { AccountMenu } from '@/components/shell/AccountMenu';
+import { NoticesStore } from '@/lib/notices';
+import { SharingStore } from '@/lib/share-store';
+import { activityFor } from '@/runtime/activity';
+import { notifyKey } from '@/runtime/notify';
+import { fakeApi } from '@/test-notify';
+import { shareN } from '@/test-sharing';
 import { renderSignedIn } from '@/test-utils';
-import { ACTIVITY_ROWS } from './ActivityDialog';
-import { useDialogs } from './controller';
+import { ActivitySources, RECENT_MAX } from './ActivityDialog';
 
 const NOW = Date.now();
 
@@ -28,98 +38,267 @@ const session = (i: number, current = false): SessionInfo => ({
   session_id: `sd_${String(i).padStart(20, '0')}`,
   signed_in_at: NOW - i * 60_000,
   agent: `Browser ${i}`,
+  network: `198.51.100.${i}`,
   current,
 });
-const change = (seq: number): MachineNotice => ({
+const change = (seq: number, over: Partial<MachineNotice> = {}): MachineNotice => ({
   seq,
   kind: 'added',
   machine_id: `m_${seq}`,
   alias: `box ${seq}`,
-  at: NOW - seq,
+  at: NOW - 3_600_000 + seq,
+  ...over,
 });
 
-function OpenActivity() {
-  const { open } = useDialogs();
-  useEffect(() => open({ kind: 'activity' }), [open]);
-  return null;
+let users = 0;
+
+function setup({
+  notices = [],
+  sessions = async () => ({ provider: 'GitHub', sessions: [session(1, true)] }),
+  ackNotices = async () => {},
+  sharing,
+  extra = {},
+}: {
+  notices?: MachineNotice[];
+  sessions?: () => Promise<SessionListResponse>;
+  ackNotices?: (seq: number) => Promise<void>;
+  sharing?: SharingStore;
+  extra?: Partial<Api>;
+} = {}) {
+  const userId = `u_activity_${++users}`;
+  const api: Partial<Api> = {
+    machines: async () => ({ machines: [] }),
+    sessions: vi.fn(sessions),
+    ackNotices: vi.fn(ackNotices),
+    me: async () => null,
+    ...extra,
+  };
+  const machineNotices = new NoticesStore(api as Api, { notices, more: false });
+  const r = renderSignedIn(
+    <>
+      <ActivitySources />
+      <AccountMenu />
+      <MachineNotices />
+    </>,
+    {
+      api,
+      sharing,
+      lem: {
+        machineNotices,
+        session: { user: { id: userId, issuer: 'https://id.example', name: 'Ada' }, notices: [] },
+      } as never,
+    },
+  );
+  return { ...r, api, userId };
 }
 
-function setup(sessions: () => Promise<SessionListResponse>) {
-  return renderSignedIn(<OpenActivity />, { api: { machines: async () => ({ machines: [] }), sessions } });
-}
+const trigger = () => screen.getByRole('button', { name: /^Account menu/ });
+const openActivity = () => {
+  fireEvent.click(trigger());
+  fireEvent.click(
+    within(screen.getByRole('menu', { name: 'Account' })).getByRole('menuitem', { name: /^Activity/ }),
+  );
+  return screen.getByRole('dialog', { name: 'Activity' });
+};
+const sections = (d: HTMLElement) =>
+  within(d)
+    .queryAllByRole('region')
+    .map((r) => r.querySelector('p')?.textContent);
+const section = (d: HTMLElement, name: string) => within(d).getByRole('list', { name });
 
-beforeEach(() => history.replaceState(null, '', '/'));
-afterEach(cleanup);
+beforeEach(() => {
+  localStorage.clear();
+  history.replaceState(null, '', '/');
+  Object.assign(window, { Notification: fakeApi('default', []) });
+});
+afterEach(() => {
+  cleanup();
+  fireEvent.pointerUp(window);
+});
 
-describe('Security activity', () => {
-  it('shows it is loading, then the newest machine changes and sign-ins, with the advice', async () => {
-    let answer: (v: SessionListResponse) => void = () => {};
-    setup(() => new Promise((r) => (answer = r)));
-    const dialog = await screen.findByRole('dialog', { name: 'Security activity' });
-    expect(within(dialog).getByRole('status', { name: 'Loading security activity' })).toBeTruthy();
-    // Out of order on purpose: the newest sign-ins come first.
-    const sessions = [
-      session(7),
-      session(1, true),
-      session(3),
-      session(2),
-      session(6),
-      session(4),
-      session(5),
-    ];
-    const changes = [1, 2, 3, 4, 5, 6, 7].map((n) => change(100 - n));
-    answer({ provider: 'GitHub', sessions, machine_changes: changes });
-    const machines = await within(dialog).findByRole('list', { name: 'Recent machine changes' });
-    expect(
-      within(machines)
-        .getAllByRole('listitem')
-        .map((li) => li.textContent),
-    ).toEqual(changes.slice(0, ACTIVITY_ROWS).map((n) => noticeText(n)));
-    const signIns = within(dialog).getByRole('list', { name: 'Recent sign-ins' });
-    const rows = within(signIns).getAllByRole('listitem');
-    expect(rows).toHaveLength(ACTIVITY_ROWS);
-    expect(rows.map((li) => /Browser (\d)/.exec(li.textContent ?? '')?.[1])).toEqual([
-      '1',
-      '2',
-      '3',
-      '4',
-      '5',
-    ]);
+describe('the way in', () => {
+  it('Activity is the account menu’s first item; with nothing pending, no dot anywhere', () => {
+    setup();
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu');
+    expect(screen.queryByTestId('account-dot')).toBeNull();
+    fireEvent.click(trigger());
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(items[0]?.textContent).toBe('Activity');
+    expect(screen.queryByTestId('menu-badge')).toBeNull();
+  });
+
+  it('the dot means Needs you or something new: on the avatar, by Activity, and in the name; it goes when dealt with', async () => {
+    const { api } = setup({ notices: [change(7)] });
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, 1 new');
+    expect(screen.getByTestId('account-dot')).toBeTruthy();
+    fireEvent.click(trigger());
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Activity, 1 new' })).toBeTruthy();
+    expect(screen.getByTestId('menu-badge')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    // Dismissed on the banner: gone here too.
+    fireEvent.click(within(screen.getByTestId('machine-notices')).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(trigger().getAttribute('aria-label')).toBe('Account menu'));
+    expect(api.ackNotices).toHaveBeenCalledWith(7);
+    expect(screen.queryByTestId('account-dot')).toBeNull();
+  });
+
+  it('a notification’s click opens the dialog', () => {
+    const { userId } = setup();
+    act(() => activityFor(userId).requestOpen());
+    expect(screen.getByRole('dialog', { name: 'Activity' })).toBeTruthy();
+  });
+});
+
+describe('the Activity dialog', () => {
+  it('with nothing at all: one line, and the footer', async () => {
+    setup({ sessions: async () => ({ provider: 'GitHub', sessions: [] }) });
+    const d = openActivity();
+    expect(await within(d).findByText('Nothing new.')).toBeTruthy();
+    expect(sections(d)).toEqual([]);
+    expect(within(d).getByRole('link', { name: 'All security activity' }).getAttribute('href')).toBe(
+      '/settings',
+    );
+  });
+
+  it('Recent: newest first, capped, sign-ins as one sentence with This session, acknowledged changes; new ones marked', async () => {
+    const sessions = [session(3), session(1, true), session(2)];
+    const changes = Array.from({ length: 30 }, (_, i) => change(100 + i));
+    setup({ sessions: async () => ({ provider: 'GitHub', sessions, machine_changes: changes }) });
+    const d = openActivity();
+    const recent = await within(d).findByRole('list', { name: 'Recent' });
+    const rows = within(recent).getAllByRole('listitem');
+    expect(rows).toHaveLength(RECENT_MAX);
+    expect(rows[0]?.textContent).toContain('Signed in on Browser 1 · 198.51.100.1');
     expect(within(rows[0] as HTMLElement).getByText('This session')).toBeTruthy();
-    expect(within(dialog).getByText(/^Not you\? Remove the machine, sign out everywhere/)).toBeTruthy();
-    expect(within(dialog).queryByRole('status')).toBeNull();
+    expect(rows[1]?.textContent).toContain('Signed in on Browser 2');
+    expect(rows[3]?.textContent).toContain(noticeText(changes[29] as MachineNotice));
+    expect(sections(d)).toEqual(['Recent']);
+    // All of it before this page loaded: none new.
+    expect(recent.querySelectorAll('[data-fresh="true"]')).toHaveLength(0);
   });
 
-  it('says when nothing changed', async () => {
-    setup(async () => ({ provider: 'GitHub', sessions: [session(1, true)] }));
-    const dialog = await screen.findByRole('dialog', { name: 'Security activity' });
-    expect(await within(dialog).findByText('None in the last 90 days.')).toBeTruthy();
-    expect(within(dialog).queryByRole('list', { name: 'Recent machine changes' })).toBeNull();
-  });
-
-  it('says why it could not be read', async () => {
-    setup(async () => {
-      throw new Error('Sessions failed: 503');
+  it('Needs you comes first; a terminal row goes to its tab; opening sees what is recent', async () => {
+    const { userId, workspace } = setup();
+    const a = activityFor(userId);
+    act(() => {
+      a.terminal({ tabId: 'tab-9', label: 'build', machine: 'alpha' }, 'blocked');
+      a.terminal({ tabId: 'tab-8', label: 'tests', machine: 'alpha' }, 'done');
     });
-    const dialog = await screen.findByRole('dialog', { name: 'Security activity' });
-    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('Sessions failed: 503'));
-    expect(within(dialog).queryByRole('list')).toBeNull();
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, 2 new');
+    const d = openActivity();
+    await within(d).findByRole('list', { name: 'Recent' });
+    expect(sections(d)).toEqual(['Needs you', 'Recent']);
+    // The done terminal keeps its dot while the dialog is open, but is seen.
+    expect(section(d, 'Recent').querySelectorAll('[data-fresh="true"]')).toHaveLength(1);
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, 1 new');
+    const term = within(section(d, 'Needs you')).getByRole('button', { name: /build on alpha/ });
+    expect(term.textContent).toContain('Needs you');
+    fireEvent.click(term);
+    expect(workspace.show).toHaveBeenCalledWith('tab-9');
+    expect(workspace.dropKeys).toHaveBeenCalled();
+    expect(location.pathname).toBe('/workspace');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => a.attended('tab-9'));
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu');
   });
 
-  it('Open Settings & security goes there and closes; Done closes', async () => {
-    setup(async () => ({ provider: 'GitHub', sessions: [] }));
-    let dialog = await screen.findByRole('dialog', { name: 'Security activity' });
-    const link = within(dialog).getByRole('link', { name: 'Open Settings & security' });
-    expect(link.getAttribute('href')).toBe('/settings');
-    fireEvent.click(link);
-    expect(location.pathname).toBe('/settings');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    cleanup();
-    history.replaceState(null, '', '/');
-    setup(async () => ({ provider: 'GitHub', sessions: [] }));
-    dialog = await screen.findByRole('dialog', { name: 'Security activity' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(location.pathname).toBe('/');
+  it('[secure] opening it acknowledges no machine notice; Got it does, through the same endpoint, here and on the banner', async () => {
+    const { api } = setup({
+      notices: [change(9), change(8)],
+      sessions: async () => ({ provider: 'GitHub', sessions: [], machine_changes: [change(9), change(8)] }),
+    });
+    const d = openActivity();
+    const needs = section(d, 'Needs you');
+    const rows = within(needs).getAllByRole('listitem');
+    expect(rows.map((li) => li.textContent)).toEqual([
+      expect.stringContaining(noticeText(change(9))),
+      expect.stringContaining(noticeText(change(8))),
+    ]);
+    expect(
+      within(rows[0] as HTMLElement)
+        .getByRole('link', { name: 'Not you?' })
+        .getAttribute('href'),
+    ).toBe('/settings');
+    await within(d).findByRole('list', { name: 'Needs you' });
+    expect(api.ackNotices).not.toHaveBeenCalled();
+    // Got it on the older: that one (the cursor's), the newer still waits.
+    fireEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(api.ackNotices).toHaveBeenCalledWith(8));
+    await waitFor(() => expect(within(section(d, 'Needs you')).getAllByRole('listitem')).toHaveLength(1));
+    // Got it on the newer: none waits; the banner is gone too.
+    fireEvent.click(within(section(d, 'Needs you')).getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(api.ackNotices).toHaveBeenCalledWith(9));
+    await waitFor(() => expect(within(d).queryByRole('list', { name: 'Needs you' })).toBeNull());
+    expect(screen.queryByTestId('machine-notices')).toBeNull();
+    // Acknowledged: in Recent now.
+    expect(within(section(d, 'Recent')).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('an invitation waits with Accept and Decline, which answer it as the invitation does', async () => {
+    const invite = shareN(1, { state: 'invited', owner_name: 'Bob', created_at: NOW - 60_000 });
+    let listed = [invite];
+    const accept = vi.fn(async () => ({ ...invite, state: 'active' as const }));
+    const api = {
+      shares: async () => ({ shares: [] }),
+      shared: async () => ({ shares: listed, invitations_total: listed.length }),
+    } as unknown as Api;
+    const sharing = new SharingStore(api, { on: true, storage: localStorage, key: 'seen' });
+    await sharing.refresh('owned');
+    await sharing.refresh('shared');
+    setup({ sharing, extra: { acceptInvitation: accept } });
+    const d = openActivity();
+    const row = within(section(d, 'Needs you')).getByRole('listitem');
+    expect(row.textContent).toContain('Bob invited you to build');
+    expect(within(row).getByRole('button', { name: 'Decline' })).toBeTruthy();
+    listed = [];
+    await act(async () => {
+      fireEvent.click(within(row).getByRole('button', { name: 'Accept' }));
+      await Promise.resolve();
+    });
+    expect(accept).toHaveBeenCalledWith({ share_id: invite.id });
+    await waitFor(() => expect(within(d).queryByRole('list', { name: 'Needs you' })).toBeNull());
+  });
+});
+
+describe('Browser notifications', () => {
+  it('[secure] asks the browser only when switched on, never on render or open; on, it is checked and kept', async () => {
+    const api = fakeApi('default', []);
+    Object.assign(window, { Notification: api });
+    const { userId } = setup();
+    const sw = within(openActivity()).getByRole('switch', { name: 'Browser notifications' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(api.requestPermission).not.toHaveBeenCalled();
+    api.requestPermission = vi.fn(() => {
+      Object.assign(api, { permission: 'granted' });
+      return Promise.resolve('granted' as const);
+    });
+    await act(async () => {
+      fireEvent.click(sw);
+      await Promise.resolve();
+    });
+    expect(api.requestPermission).toHaveBeenCalledTimes(1);
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    expect(localStorage.getItem(notifyKey(userId))).toBe('on');
+    fireEvent.click(sw);
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(localStorage.getItem(notifyKey(userId))).toBe(null);
+  });
+
+  it('blocked by the browser: off, not switchable, and says why', () => {
+    const api = fakeApi('denied', []);
+    Object.assign(window, { Notification: api });
+    setup();
+    const sw = within(openActivity()).getByRole('switch', { name: 'Browser notifications' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect((sw as HTMLButtonElement).disabled).toBe(true);
+    expect(sw.getAttribute('title')).toBe('Notifications are blocked in this browser');
+    fireEvent.click(sw);
+    expect(api.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it('not there where the browser has no notifications', () => {
+    Reflect.deleteProperty(window, 'Notification');
+    setup();
+    expect(within(openActivity()).queryByRole('switch')).toBeNull();
   });
 });

@@ -38,12 +38,15 @@
  * not the one the user is looking at (shown in a pane of a visible page;
  * with LEM_PANES on, also given the keys) marks it until it is. With the
  * user's own Notifications on (notify.ts) and the page hidden it may also
- * raise a notification in fixed words, never for a shared terminal. A bell or
+ * raise a notification in fixed words, never for a shared terminal: both go
+ * through the user's activity (activity.ts), which lists it in the Activity
+ * panel, in this page's memory, until the mark goes. A bell or
  * a state that comes while the tab's connection is not open is dropped.
  */
 
 import { sanitizeText } from '@lem/runtime/lem-wire.js';
-import { notifierFor, type Attention, type NotifyAbout } from './notify';
+import { activityFor } from './activity';
+import type { Attention, NotifyAbout } from './notify';
 
 export type ProgramState = 'idle' | 'working' | 'blocked' | 'done' | 'error';
 
@@ -254,9 +257,17 @@ export class SignalStore {
   };
 
   private set(v: Partial<Signals>): void {
+    const was = this.snap.attention;
     this.snap = { ...this.snap, ...v };
+    if (was && !this.snap.attention) this.attended();
     for (const fn of this.listeners) fn();
     for (const fn of anyListeners) fn();
+  }
+
+  /** The attention mark went: so does the activity item. */
+  private attended(): void {
+    const meta = this.meta;
+    if (meta !== null && !meta.guest) activityFor(meta.userId).attended(meta.tabId);
   }
 
   /** Whether the user is looking at the terminal: shown in a pane of a
@@ -284,6 +295,7 @@ export class SignalStore {
     this.title.drop();
     this.status.drop();
     if (this.snap === NO_SIGNALS) return;
+    if (this.snap.attention) this.attended();
     this.snap = NO_SIGNALS;
     for (const fn of this.listeners) fn();
     for (const fn of anyListeners) fn();
@@ -317,7 +329,7 @@ export class SignalStore {
     // Never for someone else's terminal: its owner's program could raise
     // the guest's notifications.
     if (meta === null || meta.guest) return;
-    notifierFor(meta.userId).show(meta, why);
+    activityFor(meta.userId).terminal(meta, why);
   }
 }
 
