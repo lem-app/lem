@@ -562,7 +562,7 @@ records. Each record starts `{u32 len, u32 kind}`, and the reader advances by `l
 | Record | `kind` | `len` | Fields Lem reads (offset within the record) |
 |---|---|---|---|
 | `xinpgen` (header and trailer) | (none) | 24 | `xig_len` 0, `xig_count` 4, `xig_gen` 8 |
-| `xinpcb_n` | `0x10` | 104 | `inp_fport` 16, `inp_lport` 18 (both big-endian), `inp_vflag` 44, foreign address 48, local address 64 (16 bytes; IPv4 is the last 4, at 76) |
+| `xinpcb_n` | `0x10` | 104 | `inp_fport` 16, `inp_lport` 18 (both big-endian), `inp_vflag` 44, foreign address 48, local address 64 (16 bytes; IPv4 is the last 4, at 76). `inp_flags` 36 (`IN6P_IPV6_V6ONLY` 0x8000) is not read: §15, "after the review of PR #309" |
 | `xsocket_n` | `0x01` | 104 | `so_options` 20, `xso_protocol` 36, `xso_family` 40, **`so_uid` 64**, `so_last_pid` 68 |
 | `xsockbuf_n` ×2 | `0x02`, `0x04` | 32 | (none) |
 | `xsockstat_n` | `0x08` | 136 | (none) |
@@ -624,12 +624,15 @@ Three details the implementation (P1.3) found in the fixtures, which the parser 
   refuses anything else.
 - **`inp_vflag` is one byte** (offset 44). The next byte is `inp_ip_ttl`, 64 (`0x40`) for kernel
   PCBs, so a 32-bit read gives `0x4001`. Only `0x1`, `0x2` and `0x3` are accepted, and `0`
-  is skipped: a dead PCB, cleared by `in_pcbdetach` and left on the list for the garbage
-  collector, which XNU's lookups never match. It gives no row. (A macOS CI runner listed one,
-  which failed the whole table.) Any other value fails the table.
-- **`xso_family` is not a check.** In the 15.8.2 fixture, 6 `AF_INET6` sockets connected to IPv4
-  peers carry `inp_vflag` `0x1` (family 30), and the user-space items carry family 0. `inp_vflag`
-  decides the table, and the family is not read.
+  is skipped: a dead PCB. `get_pcblist_n` takes no socket lock, so it can copy a PCB whose state
+  check passed just before a concurrent `in_pcbdetach` cleared its vflag. XNU's lookups never
+  match it, and it gives no row; its records are checked as any item's. (A macOS CI runner listed
+  one, which failed the whole table.) Any other value fails the table. This is the one value N3's
+  rule (§15) lets through, because it is known, not tolerated.
+- **`xso_family` is 0, 2 or 30, or the table fails.** In the 15.8.2 fixture, 6 `AF_INET6`
+  sockets connected to IPv4 peers carry `inp_vflag` `0x1` (family 30), and the user-space items
+  carry family 0. `inp_vflag` decides the table. The family decides only whether a row's
+  `inp_vflag` can be trusted: an `AF_INET` socket's only (§15, "a foreign socket's `inp_vflag`").
 
 The parser also requires what both fixtures show: every item's six records in the kernel's order
 (`0x10, 0x01, 0x02, 0x04, 0x08, 0x20`), `xso_protocol` 6, and a trailing `xinpgen` that ends the
@@ -1354,9 +1357,11 @@ privacy: loopback connects. That was the job's shell, not a LaunchAgent.
     restored cases (`exact`, `wildcard v4`) and `TestLinuxV6OnlyBesideIPv4AppIsAllowed` pin it.
   - Tests:
     - A darwin fixture with a dual-stack (0x3) `[::]` of another uid beside 0.0.0.0 is refused.
-    - The same item made v6-only (0x2) is allowed.
+    - The same item made v6-only (0x2) is allowed. (Superseded on darwin: since the review of
+      PR #309, S1-1 below, no `AF_INET6` row is trusted, and this case is refused.)
     - The live job shows that XNU lets `lemforeign` bind a v6-only `[::]:P` beside this user's
-      `0.0.0.0:P`. The row reads `V6Only`, and the dial reaches this user's listener.
+      `0.0.0.0:P`. The row reads `V6Only`, and a plain dial reaches this user's listener. (The
+      guarded dial is now refused: the cost recorded below.)
 - **N2.** The live SECURE tests include the darwin-only shape: `lemforeign` joins this user's
   `SO_REUSEPORT` wildcard listener (`0.0.0.0`, and `[::]` dialled as v4 and as v6), which XNU
   permits between two wildcard binds. The kernel lists both PCBs, and the dial is refused.
@@ -1364,7 +1369,9 @@ privacy: loopback connects. That was the job's shell, not a LaunchAgent.
   `golang.org/x/net/route` links and the standard library keeps for it. On `ENOMEM` it doubles the
   buffer, up to 64 MiB, instead of probing the size again. Unknown `inp_vflag` values on unrelated
   rows still fail the whole table. Tolerating them would make the parser decide which rows
-  "could be the listener", and fail closed is the rule.
+  "could be the listener", and fail closed is the rule. One value is not unknown: `0`, a dead PCB
+  that no lookup matches, gives no row and its records are still checked (§6.6.1, after #308).
+  An unknown `xso_family` fails the table too.
 - **N4.** The log file's owner check has a test: on Linux with the required uid moved, and on the
   macOS job with a 0666 file `sudo chown`ed to `lemforeign`. Not changed: a start-up failure of
   the log goes to stderr, which is `/dev/null` under launchd, and rotation is checked hourly.
@@ -1377,6 +1384,178 @@ privacy: loopback connects. That was the job's shell, not a LaunchAgent.
   - **N-V2** (`lem update` and `lem uninstall` are non-interactive on darwin) is installer
     territory.
 - **N6** (the job triggers only on `refactor/platform`) stays as it is, until the trunk moves to `main`. Done 2026-12-01: the trunk is `main`.
+
+**After the review of PR #308: a foreign socket's `inp_vflag`** (S2-pre in that review, which
+predates the PR). The guard trusted `inp_vflag` to say which family a row serves, and the socket's
+owner can change it for the length of the table read:
+
+- **The kernel.** XNU's `tcp6_usr_bind` writes `inp_vflag` before it knows the socket is already
+  bound: `0x2` for any IPv6 address, `0x1` for a v4-mapped one, `0x3` for `::` (the last two only
+  without `IPV6_V6ONLY`). It then calls
+  `in6_pcbbind` (or `in_pcbbind`), which takes the PCB table's `ipi_lock` exclusive and only then
+  fails `EINVAL` on a bound socket, and the caller restores the old value. `get_pcblist_n` holds
+  the same lock for its whole read. So a `bind()` on a bound dual-stack `[::]` listener that
+  starts during a read holds that listener at `0x2` or `0x1` until the read ends, and every
+  later item is copied in that state. Read from `bsd/netinet/tcp_usrreq.c`, `in6_pcb.c`,
+  `in_pcb.c` and `in_pcblist.c` (apple-oss-distributions/xnu, `main`, 2026-12).
+- **The attack.** Another local user joins the user's `SO_REUSEPORT` dual-stack `[::]:P` with
+  their own (N2) and loops `bind([::1]:0)` on it. Their row reads `V6Only`, so an IPv4 dial
+  found the user's `[::]` alone and was allowed, and XNU may then hand `127.0.0.1:P` to either
+  socket. `bind([::ffff:127.0.0.1]:0)` does the same to an IPv6 dial: the row becomes a tcp
+  `0.0.0.0`. A `none` pin was bypassed the same way, and `app.discover` listed the port as the
+  user's own and sent it the title request. Without the race the dial is refused (N2).
+- **Which fields an owner can change.** Only `inp_vflag`, of the ones the guard reads. `so_uid`
+  comes from the socket's credential, set at `socket()`. The local address and port are written
+  only under the lock, after the bound check. `t_state` leaves LISTEN only at close, or for good
+  on a `connect()`. `connect()` refuses a socket with `SO_ACCEPTCONN`, but the owner can clear that
+  bit on a socket that stays LISTEN: set `SO_RESTRICTIONS` `SO_RESTRICT_DENY_IN`, which needs no
+  privilege, and call `listen()` again, which fails `EPERM` and clears it (`uipc_socket.c`). Such a
+  `connect()` writes `inp_vflag` before it can fail, with no restore, and if it fails the socket
+  may stay LISTEN; the address and `t_state` change only under the lock or for good. So it changes
+  only what the row's `inp_vflag` says, which the rule below already distrusts. `IPV6_V6ONLY` can
+  be set only before bind, and `xso_family` never changes. But
+  `inp_vflag` need not agree with `IPV6_V6ONLY`, for one read or for good (S1-1, below).
+- **The rule** (as first built; narrowed by S1-1 below). A darwin row was `VflagFixed` when its
+  socket could not be flipped: `AF_INET` (`xso_family` 2) read as `0x1`, or `AF_INET6` (30) with
+  `IN6P_IPV6_V6ONLY` read as `0x2`.
+  `FindListener` reads a darwin table twice: as read, and with every other row also in the other
+  family and not `V6Only` (a tcp `a.b.c.d` is also the tcp6 `::a.b.c.d`, the 16-byte field the
+  kernel holds; a tcp6 row is also the tcp row of its last 4 bytes). The first reading's answer
+  stands only when the second finds the same single uid. Otherwise the result is ambiguous and
+  the dial is refused. So the second reading can refuse a dial and never allow one, and Linux
+  tables are read once, as before.
+- **Not the review's narrower fix.** The review suggested counting a foreign `V6Only` `[::]`
+  only when it has `SO_REUSEPORT`. The owner can clear `so_options` while its bind waits (the
+  socket lock is dropped then), and XNU's lookup does not read it, so the bit proves nothing.
+- **Cost** (as first built; S1-1 below raises it). A foreign socket made with `IPV6_V6ONLY` was
+  `VflagFixed` and did not refuse the user's IPv4 app (V1).
+- **Linux has no such field.** `/proc/net/tcp*` shows the address, port, state and uid. Linux's
+  `inet6_bind` checks for a bound socket, under the socket lock, before it writes anything, and
+  `IPV6_V6ONLY` is refused once the socket has a port. Its `sk_uid` changes only on `fchown`,
+  which needs `CAP_CHOWN` to name another uid. No change there.
+- **Tests.** Platform-independent, each seen failing with the rule removed:
+  - `TestSECUREDarwinUntrustedVflag` is synthetic. It plants each flipped shape: the review's,
+    the `0x1` flip for `::1`, `none` pins, a flipped `[::1]` read as tcp `0.0.0.1`, and a flipped
+    v4-mapped `127.0.0.1` read as tcp6. It also keeps the allowed cases allowed.
+  - `TestSECUREPcblistForeignVflagFlip` plants it in both recorded buffers. Two dual-stack
+    `[::]:47012` of uids 501 and 502 are read with 502's at `0x3`, `0x2` and `0x1`. Every dial for
+    pin 501 is refused, and `app.discover` lists the port as foreign with no title request.
+  - `TestSECUREPcblistListenerOwner`'s V1 case sets `IN6P_IPV6_V6ONLY` for its v6-only item; S1-1
+    below makes it a refusal.
+  - `TestPcblistVflagFixed` pins which recorded rows are trusted.
+  - The plants were: no second reading (fails the three SECURE tests); every vflag trusted;
+    `IN6P_IPV6_V6ONLY` not read (fails the `0x2` cases); `xso_family` not read (fails the `0x1`
+    cases). The last three fail the recorded-buffer tests; the synthetic test does not parse.
+- **On a Mac.** `TestSECUREDarwinForeignVflagFlip` (the macOS job) has `lemforeign` join the
+  user's `[::]` and loop `bind()` on it, in both modes. On the PR's first run (macOS 15.8.2,
+  `xnu-11417.140.69`, arm64) 2000 of 2000 reads caught the flip in each mode: the foreign row read
+  as v6-only, or as a tcp `0.0.0.0`, on every read. So the kernel's side is confirmed, not only
+  read in source. S1-1 below made the test prove itself.
+
+**After the review of PR #309: an `AF_INET6` socket's `inp_vflag` is never trusted** (S1-1 in
+that review). The rule above trusted an `AF_INET6` row with `IN6P_IPV6_V6ONLY` read as `0x2`. That
+bit does not say what the kernel delivers by:
+
+- **The kernel.** IPv4 input finds a listener by `inp_vflag & INP_IPV4` alone:
+  `in_pcblookup_hash_locked` does not read `IN6P_IPV6_V6ONLY`, and the review found that
+  `tcp_input.c` never names it. And another user
+  can build a socket with the bit set and `inp_vflag` `0x3` at rest, on one `AF_INET6` socket with
+  `SO_REUSEPORT`, while a thread loops the `pcblist_n` sysctl (holding `ipi_lock`):
+  1. thread A calls `bind([::]:P)`: `tcp6_usr_bind` writes `0x3`, and `in6_pcbbind` drops the
+     socket lock and waits for `ipi_lock`, with the port still 0;
+  2. thread C calls `bind([::1]:0)`: it saves `old_flags` `0x3`, then sleeps in
+     `inp_enter_bind_in_progress` behind A's bind, with the socket lock dropped;
+  3. thread B sets `IPV6_V6ONLY`: `ip6_ctloutput` checks only that the port and address are
+     unset, sets the bit and clears `INP_IPV4`;
+  4. A binds; C wakes, fails `EINVAL` and writes back its stale `0x3`.
+
+  The socket then listens (`tcp6_usr_listen` writes nothing once the port is set). Its owner's
+  `bind([::1]:0)` loop makes its row read `IPV6_V6ONLY` with `0x2` for the whole read, which the
+  rule trusted, so the user's `[::]` was alone again in both readings, and S2-pre's dial,
+  `none` pin and `app.discover` bypass were back. The review read this order in
+  `xnu-11417.140.69` (later macOS 15, the CI runner's 15.8.2) and `xnu-12377.121.6` (macOS 26);
+  `xnu-11215.1.10` (macOS 15.0) refuses a second bind in progress before it writes anything, so
+  the construction does not work there. The steps were re-checked against XNU source for this
+  change (`tcp6_usr_bind`'s `old_flags` before `inp_enter_bind_in_progress`, which `msleep`s;
+  `in6_pcbbind`'s `socket_unlock` before it takes `ipi_lock`; `ip6_ctloutput`'s `IPV6_V6ONLY`
+  case). It was not run on a Mac before the macOS job below.
+- **The rule now.** A darwin row is `VflagFixed` only for an `AF_INET` socket read as `0x1`.
+  `bothFamilies` reads every tcp6 row in both families whatever its flag says, so no `AF_INET6`
+  row, v6-only or not, is trusted. `inp_flags` is no longer read.
+- **Why `AF_INET` rows stay trusted.** Checked in the same source: an `AF_INET` socket's
+  `inp_vflag` is set to `0x1` once in `tcp_attach` and cleared only at detach (dead, §6.6.1).
+  Its `pr_usrreqs` are `tcp_usrreqs`: `tcp_usr_bind`, `tcp_usr_listen` and `connect()`'s
+  `isipv6 == 0` branch write no vflag, `connectx` dispatches by the socket's family, and a
+  `IPPROTO_IPV6` option on it goes to `ip_ctloutput`, never to the `IPV6_V6ONLY` case. Its local
+  address and port are written under `ipi_lock`. No comparable way to make its row mislead was
+  found. That such a socket can start listening just after a read is the §4.2 window, the same as
+  on Linux, which option (b) below would close.
+- **Cost.** On a Mac with several accounts, another account's `AF_INET6` listener on `[::]:P`,
+  a true v6-only one included, now makes the guard refuse an IPv4 dial to the user's app on port
+  P, with `foreign_listener` ("the port is held by another user"), and `app.discover` lists the
+  port as foreign. The same holds for another account's `AF_INET6` listener on an address whose
+  last 4 bytes are `127.0.0.1` or `0.0.0.0`. An IPv6 dial to the user's `[::1]` beside it is
+  unaffected, and another account's `[::1]` listener costs nothing. It is an availability lever
+  for another local account, not delivery to the wrong user. A single-user Mac sees no change:
+  the user's own sockets, dev servers and per-user services (AirPlay on 5000 and 7000) share the
+  pinned uid, and the only system tcp6 listener in the recorded tables is root's `[::]:22` (sshd),
+  whose `0.0.0.0:22` already refused that port. `TestDarwinLiveTableIsUnprivileged` logs every
+  other user's tcp6 listener on the runner.
+- **Not built, recorded as a later strengthening: (b) check after connect.** After the guarded
+  `connect()` and before the first byte, read `pcblist_n` again, find the server-side PCB of the
+  new connection (local port P, foreign port the dial's local port, loopback on both ends, matched
+  in either family by the last 4 bytes so that no vflag flip hides it), and require its `so_uid`
+  to be the pin, refusing when it is not found. `sonewconn` copies the listener's credential, and
+  the accepted socket cannot be re-bound before the peer accepts it. It would close N2 and §4.2's
+  window too, at one more sysctl per dial, and could let the table rule trust less.
+- **Tests,** each seen failing with the old trust of `IPV6_V6ONLY` rows planted back (the parser
+  marking them `VflagFixed`, `bothFamilies` skipping them):
+  - `TestSECUREPcblistForeignVflagFlip` adds the poisoned shape to both recorded buffers: uid 502's
+    `[::]:47012` with `IN6P_IPV6_V6ONLY` set, read as `0x2`. The dials, a `none` pin,
+    `app.discover`'s listing and its title request are refused, and the test first checks that
+    the single reading and the trust of `IPV6_V6ONLY` both allow that table. It also plants the
+    wider shape: the poisoned `[::]` beside the user's `::ffff:0.0.0.0`.
+  - `TestSECUREPcblistListenerOwner`'s V1 case and `TestSECUREDarwinWildcardLevelsShareOneUID`'s
+    v6-only cases are refusals now; `TestSECUREDarwinUntrustedVflag` refuses a tcp6 row marked
+    `VflagFixed`.
+  - `TestPcblistVflagFixed` checks every recorded row against its own bytes: `VflagFixed` exactly
+    for `AF_INET` with `0x1`, while the two v6-only listeners do carry the bit.
+  - `TestPcblistFailsClosed` fails an unknown `xso_family`, on a live or a dead item.
+  - `TestDarwinListenerRowsBothReadings`: when both readings agree on one uid, the program check
+    gets the rows of both (review S3-4), not the first reading's alone.
+  - The fuzz target counts dead items and requires exactly one row per live item.
+- **On a Mac, self-proving.** `TestSECUREDarwinForeignVflagFlip` fails when the flip is never
+  seen, when a bind loop cannot start, and when the kernel refuses the join (N2 says it allows
+  it). Each captured table is also judged by the single reading (the rule before S2-pre's fix)
+  and by the trust of `IPV6_V6ONLY` (PR #309's first rule), both kept as test-only helpers: the
+  single reading must allow the dial on at least one captured table while the rule refuses all
+  of them, which is the with-and-without evidence from one run. A third mode, `poisoned`, has
+  `lemforeign` build S1-1's socket (bounded: 20 000 attempts or 90 s), check that its own row
+  reads `IPV6_V6ONLY` with `0x3`, listen, and loop `bind([::1]:0)`; there the trust of
+  `IPV6_V6ONLY` must also allow at least one captured table. With the user's listener closed,
+  plain IPv4 connects then show whether the kernel hands IPv4 to that socket. If the socket cannot
+  be built on the runner's kernel, the mode skips and says so with the kernel version and the
+  attempts. `TestDarwinForeignV6OnlyBesideOwnIPv4` now shows the cost live: a true v6-only
+  foreign `[::]` beside the user's `0.0.0.0` is refused, while a plain IPv4 dial reaches the user.
+- **What the macOS job showed** (macOS 15.8.3, `xnu-11417.140.69`, arm64, PR #309's runs at
+  `e124ac1b` and `a2e36c0d`):
+  - `lemforeign` built S1-1's socket in 6 and then 3 attempts (16-44 ms): its row read
+    `IPV6_V6ONLY` (`inp_flags` `0x808000`) with `inp_vflag` `0x3`, LISTEN. So the construction
+    works on the runner's kernel.
+  - With the user's listener closed, 18 of 20 plain IPv4 connects to `127.0.0.1:P` were accepted
+    by that `IPV6_V6ONLY` socket. So XNU does hand IPv4 to it, as S1-1 says.
+  - Beside the user's `SO_REUSEPORT` `[::]:P`, 20 of 20 plain IPv4 connects made right after the
+    socket was built went to the user's listener, none to it. That a connection reaches the other
+    user's socket while the user's is listening was therefore not seen; it rests on XNU's choice
+    among mapped wildcards (for example after the user's server restarts and binds again).
+  - In every mode, all 2000 captured tables (1995 in `poisoned` mode, the other 5 caught the row at
+    rest) showed the flip; the single reading allowed the dial on every flipped table, the trust
+    of `IPV6_V6ONLY` allowed it on every `poisoned` one and on none of the others, and the rule
+    refused all 2000. 200 of 200 guarded dials were refused, and no listener saw one.
+  - Two bind-loop threads can leave a socket at `0x2` for good: one saves the other's `0x2` as
+    its old value. The first run's poisoned socket took no IPv4 afterwards for that reason; the
+    `poisoned` mode loops in one thread. This only ever removes IPv4 from a socket.
+  - The other users' tcp6 listeners on the runner: root's `[::]:22` alone.
 
 **Left for the installer half** (P1.4-P1.6, P1.8, and P1.9's install step): the plists must set
 `LEM_TMUX_BIN`, `LEM_TMUX_SOCK` (absolute, at most 100 bytes) and `LEM_LOG_FILE` exactly as §6.2
