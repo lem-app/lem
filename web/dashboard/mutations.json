@@ -1720,5 +1720,211 @@
         "replace": "  setDragPhase('press');\n  g.hold?.(true);\n  live?.();\n"
       }
     ]
+  },
+  "signal-terminal-only": {
+    "control": "ADR-0015 §6.7: a title, status or bell is taken from a terminal frame only, never an app's",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "if (this.kind === 'terminal') takeSignal(this, e.data as SignalMessage);",
+        "replace": "takeSignal(this, e.data as SignalMessage);"
+      }
+    ]
+  },
+  "signal-rate": {
+    "control": "ADR-0015 §6.7: at most 4 titles, states and bells a second per frame",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    if (this.times.length >= SIGNAL_RATE.max) return false;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-title-clean": {
+    "control": "ADR-0015 §10: a title is cleaned again for the chrome before it is shown (chromeTitle)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "this.title.offer(chromeTitle(m.s));",
+        "replace": "this.title.offer(m.s);"
+      }
+    ]
+  },
+  "notify-guest": {
+    "control": "ADR-0015 §10: a shared terminal never raises a notification",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "if (meta === null || meta.guest) return;",
+        "replace": "if (meta === null) return;"
+      }
+    ]
+  },
+  "notify-opt-in": {
+    "control": "ADR-0015 §10: no notification without the user's own Notifications on, whatever the browser's permission",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "return this.chosen() && this.api.permission === 'granted' ? 'on' : 'off';",
+        "replace": "return this.api.permission === 'granted' ? 'on' : 'off';"
+      }
+    ]
+  },
+  "notify-hidden": {
+    "control": "ADR-0015 §10: a notification only while the page is hidden",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "    if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') return false;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "notify-rate": {
+    "control": "ADR-0015 §10: at most one notification per tab every 30 s",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts", "src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    if (last !== undefined && now - last < NOTIFY_RATE.perTab) return false;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-latest": {
+    "control": "Review of #303 S2-3: past the rate a title or state waits, and the newest one lands",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    this.pending = { v };\n",
+        "replace": "    return;\n"
+      }
+    ]
+  },
+  "signal-title-invisible": {
+    "control": "Review of #303 S2-1: the chrome's title drops invisible and format characters (fillers, joiners, selectors, tags, bidi)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "      .replace(INVISIBLE, '')\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-title-symbols": {
+    "control": "Review of #303 S2-1: the chrome's title keeps letters, marks, digits, punctuation and printable ASCII only (no emoji or pictograph like the dashboard's marks)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "      .replace(NOT_ALLOWED, '')\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-title-marks": {
+    "control": "Review of #303 S2-1: at most MARKS_MAX combining marks on a letter or digit, none on anything else",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "      if (!base || run >= MARKS_MAX) continue;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "notify-click-strip": {
+    "control": "Verification of d63838e8, 2: a notification's click gives the keys to the tab strip's button only, never to the pane slot's (which types into the terminal)",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "document.querySelectorAll<HTMLElement>('button[data-tab-select]')",
+        "replace": "document.querySelectorAll<HTMLElement>('[data-tab] button')"
+      },
+      {
+        "find": "b.getAttribute('data-tab-select') !== tabId",
+        "replace": "b.closest('[data-tab]')?.getAttribute('data-tab') !== tabId"
+      }
+    ]
+  },
+  "signal-title-frame": {
+    "control": "Verification of d63838e8, 6: a title holds nothing like the dashboard's own quotation marks or rule (quotes, vertical bars and look-alikes, enclosing marks)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "      .replace(FRAME_LOOKALIKES, ''),\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-no-lookbehind": {
+    "control": "Verification of d63838e8, 1: no regex lookbehind in the title filter (Safari before 16.4 cannot parse one, and the dashboard would not load)",
+    "file": "src/runtime/terminal-signals.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "const MARK = /\\p{M}/u;\n",
+        "replace": "const MARK = /\\p{M}(?<!\\s)/u;\n"
+      }
+    ]
+  },
+  "signal-reset-reload": {
+    "control": "Review of #303 S2-4: a frame's reload clears its title and state",
+    "file": "src/runtime/frame-host.ts",
+    "tests": ["src/runtime/terminal-signals.test.ts"],
+    "edits": [
+      {
+        "find": "    resetSignals(this);\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-reset-live": {
+    "control": "Review of #303 S2-4: nothing shows while the connection is not open, and what was said is gone after",
+    "file": "src/components/workspace/TabSignals.tsx",
+    "tests": ["src/components/workspace/TabSignals.test.tsx"],
+    "edits": [
+      {
+        "find": "  if (!isLive) return NO_SIGNALS;\n",
+        "replace": ""
+      },
+      {
+        "find": "    if (store !== null && !isLive) store.reset();\n",
+        "replace": ""
+      }
+    ]
+  },
+  "signal-guest-title": {
+    "control": "Review of #303 S1-3: no title on a terminal shared with the user (own machines only)",
+    "file": "src/components/workspace/TabSignals.tsx",
+    "tests": ["src/components/workspace/TabSignals.test.tsx"],
+    "edits": [
+      {
+        "find": "  return guest && snap.title !== '' ? { ...snap, title: '' } : snap;",
+        "replace": "  return snap;"
+      }
+    ]
+  },
+  "notify-click-keys": {
+    "control": "Review of #303 S2-2: a notification's click leaves the keys in the dashboard, never in a terminal",
+    "file": "src/runtime/notify.ts",
+    "tests": ["src/runtime/notify.test.ts"],
+    "edits": [
+      {
+        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "replace": "        window.focus();\n"
+      }
+    ]
   }
 }

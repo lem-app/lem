@@ -22,8 +22,11 @@
  * down and Zoom; everything else in More. It is a group named "Terminal:
  * shell on nas", its title a button that gives the pane the keys (Enter), and
  * the handle that moves the pane (a press and a drag on it: Tiling.tsx). A
- * share's pane has its second line (SharedLine) under it; the header's
- * height is measured, so the body starts below whatever it holds.
+ * terminal's pane has its signals after the connection (TabSignals.tsx): the
+ * program's state and the attention dot, then, on the user's own machines
+ * only, the program's title, last and giving way first. A share's pane has
+ * its second line (SharedLine) under it; the header's height is measured, so
+ * the body starts below whatever it holds.
  */
 
 import {
@@ -80,7 +83,17 @@ import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, useConnectionOpen } from './conn';
 import { usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
+import { NotifyToggle } from './NotifyToggle';
 import { kindIcon } from './TabStrip';
+import {
+  AttentionDot,
+  NEEDS_YOU,
+  TabMarks,
+  TabTitle,
+  titleDescription,
+  useAttention,
+  useShownSignals,
+} from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
 import { useViewPrefs } from './tiling/view-prefs';
 import { WorkspaceList, workspaceLabel } from './WorkspaceList';
@@ -131,6 +144,54 @@ function ConnChip({ tab, small }: { tab: Tab; small: boolean }) {
       <span className={cn('truncate', small && 'sr-only')}>{statusLabel(s)}</span>
     </button>
   );
+}
+
+/** A pane's name (the button that gives its frame the keys, on Enter; a
+ * notification's click puts the keys on it: data-tab-select, notify.ts),
+ * its connection, and its terminal's signals: the state and the dot, then
+ * the program's title, last, in the room left over (TabSignals.tsx). */
+function PaneName({
+  tab,
+  small,
+  compact,
+  onEnter,
+}: {
+  tab: Tab;
+  small: boolean;
+  compact: boolean;
+  onEnter: () => void;
+}) {
+  const sig = useShownSignals(tab, useConn(tab));
+  return (
+    <>
+      <button
+        type="button"
+        className="flex min-w-0 shrink items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`${tab.label} on ${tab.machineAlias}`}
+        aria-description={titleDescription(sig.title)}
+        // A press is the handle's (a click or a drag: Tiling.tsx); Enter clicks.
+        onClick={(e) => {
+          if (e.detail === 0) onEnter();
+        }}
+        data-testid="pane-name"
+        data-tab-select={tab.id}
+      >
+        <PaneIcon tab={tab} />
+        <span className="truncate">
+          <span className="font-medium">{tab.label}</span>
+          <span className="text-muted-foreground"> on {tab.machineAlias}</span>
+        </span>
+      </button>
+      <ConnChip tab={tab} small={small} />
+      <TabMarks signals={sig} />
+      <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />
+    </>
+  );
+}
+
+function PaneIcon({ tab }: { tab: Tab | null }) {
+  const Icon = tab === null ? PlusIcon : tab.guest !== undefined ? UsersThreeIcon : kindIcon(tab);
+  return <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
 /** The pane's connection state for the tests (as the tab strip's tab had it). */
@@ -298,7 +359,6 @@ export function PaneHeader({
     // onHeight is the parent's, new each render: the element is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const Icon = tab === null ? PlusIcon : tab.guest !== undefined ? UsersThreeIcon : kindIcon(tab);
   const name = tab === null ? 'Empty pane' : tab.label;
   const group =
     tab === null
@@ -344,23 +404,25 @@ export function PaneHeader({
       <div className={cn('flex min-w-0 items-center gap-1.5', compact ? 'h-6 px-1.5' : 'h-8 px-2')}>
         {keyed && <span aria-hidden="true" className="h-3 w-0.5 shrink-0 rounded-full bg-brand" />}
         {keyed && <span className="sr-only">Has the keyboard.</span>}
-        <button
-          type="button"
-          className="flex min-w-0 shrink items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={tab === null ? 'Empty pane' : `${tab.label} on ${tab.machineAlias}`}
-          // A press is the handle's (a click or a drag: Tiling.tsx); Enter clicks.
-          onClick={(e) => {
-            if (e.detail === 0) onEnter();
-          }}
-          data-testid="pane-name"
-        >
-          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="truncate">
-            <span className="font-medium">{name}</span>
-            {tab !== null && <span className="text-muted-foreground"> on {tab.machineAlias}</span>}
-          </span>
-        </button>
-        {tab !== null && <ConnChip tab={tab} small={small} />}
+        {tab !== null ? (
+          <PaneName tab={tab} small={small} compact={compact} onEnter={onEnter} />
+        ) : (
+          <button
+            type="button"
+            className="flex min-w-0 shrink items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Empty pane"
+            // A press is the handle's (a click or a drag: Tiling.tsx); Enter clicks.
+            onClick={(e) => {
+              if (e.detail === 0) onEnter();
+            }}
+            data-testid="pane-name"
+          >
+            <PaneIcon tab={null} />
+            <span className="truncate">
+              <span className="font-medium">{name}</span>
+            </span>
+          </button>
+        )}
         <span className="ml-auto flex shrink-0 items-center gap-0.5" data-no-drag="">
           {!narrow && !tight && (
             <>
@@ -576,6 +638,7 @@ export function EdgeBar({ className }: { className?: string }) {
         <SidebarSimpleIcon aria-hidden="true" />
       </Button>
       <WorkspaceList mount="strip" className="min-h-0 flex-1 overflow-y-auto" />
+      <NotifyToggle ghost />
       <ViewMenu iconOnly />
     </aside>
   );
@@ -592,7 +655,8 @@ const NAV: { label: string; path: string; icon: typeof XIcon }[] = [
 /**
  * A phone (§4.7, §7.4): the navigation and the workspace as menus ("Workspace:
  * label"), and under them a chip per pane of the current workspace, the one
- * shown marked. One pane shows at a time; nothing here edits the tree.
+ * shown marked, one not shown whose terminal needs the user with the
+ * attention dot. One pane shows at a time; nothing here edits the tree.
  */
 export function PhoneBar({
   tiles,
@@ -609,6 +673,8 @@ export function PhoneBar({
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
   const label = workspaceLabel(tiles.current, tabs);
   const keys = leaves(tiles.current.root).map(keyOf);
+  // A pane not shown whose terminal needs the user: the dot on its chip.
+  const attention = useAttention(keys.map((k) => tabs.filter((x) => x.id === k)));
   return (
     <div className="flex min-w-0 flex-col gap-1.5 pb-1.5" data-testid="phone-bar">
       {menus && (
@@ -659,9 +725,10 @@ export function PhoneBar({
       )}
       {keys.length > 1 && (
         <div className="flex min-w-0 gap-1 overflow-x-auto" role="group" aria-label="Panes">
-          {keys.map((k) => {
+          {keys.map((k, i) => {
             const t = tabs.find((x) => x.id === k);
             const on = k === tiles.selected;
+            const needs = !on && attention[i] === true;
             return (
               <button
                 key={k || 'empty'}
@@ -685,6 +752,12 @@ export function PhoneBar({
                 data-testid="pane-chip"
               >
                 <span className="truncate">{t?.label ?? 'Empty pane'}</span>
+                {needs && (
+                  <>
+                    <AttentionDot />
+                    <span className="sr-only">{NEEDS_YOU}</span>
+                  </>
+                )}
               </button>
             );
           })}

@@ -38,6 +38,9 @@
  *                    (the SYN reply said so); D shows the machine's setting
  *           view_size  a view (term.js): the size it draws at, display only
  *           stream_end a view: its stream was refused or ended, display only
+ *           title, status, bell  a terminal (term.js, Status): its
+ *                    program's title (cleaned text), OSC 7501 state (an
+ *                    enum) and bell, for its tab; display only
  *           content  an app (app-frame.js): whether its content frame has
  *                    shown a document yet (loading | loaded | failed),
  *                    display only; app script can forge it

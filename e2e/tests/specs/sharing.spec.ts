@@ -146,6 +146,22 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const live = uniq('live');
   await typeIn(owner, mine, `echo ${live}\r`, live);
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(live, { timeout: 20_000 });
+
+  // A program's title, through the engine's real tmux (ADR-0015 §10,
+  // accepted 2026-12-10): a hostile one (a bidi override, a Hangul filler, an emoji,
+  // 400 more characters) shows on the owner's tab cleaned and cut; never on
+  // the guest's, whose machine it is not.
+  const mark = uniq('ttl');
+  await typeIn(owner, mine, `printf '\\033]2;${mark}\\342\\200\\256 \\343\\205\\244\\360\\237\\237\\242%0400d\\007'; echo set-${mark}\r`, `set-${mark}`);
+  await expect(theirsFrame.locator('.lem-test-rows')).toContainText(`set-${mark}`, { timeout: 20_000 });
+  const title = tab(owner, r).getByTestId('term-title');
+  await expect(title).toHaveText(new RegExp(`^${mark} 0+$`), { timeout: 20_000 });
+  const shown = (await title.textContent()) ?? '';
+  expect(Buffer.byteLength(shown), `${SECURE} the title past 120 bytes`).toBeLessThanOrEqual(120);
+  expect(shown, SECURE).not.toMatch(/[‮ㅤ\u{1f7e2}]/u);
+  await sleep(2000);
+  await expect(tab(grantee, r).getByTestId('term-title'), `${SECURE} the owner's title in the guest's chrome`).toHaveCount(0);
+
   await expect.poll(() => viewSize(grantee), { message: 'the size line' }).toMatch(/^\d+x\d+$/);
   const first = await viewSize(grantee);
 

@@ -2383,5 +2383,240 @@
         "replace": "tellKeys = (has) => frame.post({ v: 1, t: 'keys', has, title: document.title });"
       }
     ]
+  },
+  "status-terminal-only": {
+    "control": "ADR-0015 §6.7: a title, status or bell is taken from a terminal frame only, never an app's (an app's script shares its connection frame); both layers removed: the listener's kind check and the tab's",
+    "spec": "an app frame's title, status and bell are dropped",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.kind === \"terminal\") takeSignal(this, e2.data);",
+        "replace": "takeSignal(this, e2.data);",
+        "count": 2
+      },
+      {
+        "find": "const store = tab.host !== null && tab.ref.kind === \"terminal\" ? signalsOf(tab.host) : null;",
+        "replace": "const store = tab.host !== null ? signalsOf(tab.host) : null;"
+      }
+    ]
+  },
+  "status-rate": {
+    "control": "ADR-0015 §6.7: at most 4 titles, states and bells a second per terminal frame",
+    "spec": "a compromised terminal frame",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.times.length >= SIGNAL_RATE.max) return false;",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-clean": {
+    "control": "ADR-0015 §10: the frame cleans a program's title (no bidi, control or invisible character) and cuts it to 120 bytes",
+    "spec": "a hostile title: no bidi",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return sanitizeText(clean, SIGNALS.titleMax).trimEnd();",
+        "replace": "return String(raw);"
+      }
+    ]
+  },
+  "status-notify-opt-in": {
+    "control": "ADR-0015 §10: no notification without the user's own Notifications on, whatever the browser's permission",
+    "spec": "the browser's permission alone turns nothing on",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return this.chosen() && this.api.permission === \"granted\" ? \"on\" : \"off\";",
+        "replace": "return this.api.permission === \"granted\" ? \"on\" : \"off\";",
+        "count": 2
+      }
+    ]
+  },
+  "status-notify-guest": {
+    "control": "ADR-0015 §10: a shared terminal, a view-only one included, never raises a notification",
+    "spec": "a view-only guest: no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (meta2 === null || meta2.guest) return;",
+        "replace": "if (meta2 === null) return;",
+        "count": 2
+      }
+    ]
+  },
+  "status-guest-title": {
+    "control": "Review of #303 S1-3: no title on a terminal shared with the user (own machines only), in the dashboard",
+    "spec": "a view-only guest: no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return guest && snap.title !== \"\" ? { ...snap, title: \"\" } : snap;",
+        "replace": "return snap;"
+      }
+    ]
+  },
+  "status-reset-live": {
+    "control": "Review of #303 S2-4: nothing of the program's while the connection is not open (a view's end, a revoke), and what it said is gone after",
+    "spec": "a view-only guest: no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    if (store !== null && !isLive) store.reset();\n",
+        "replace": ""
+      },
+      {
+        "find": "  if (!isLive) return NO_SIGNALS;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "status-click-keys": {
+    "control": "Review of #303 S2-2: a notification's click leaves the keys in the dashboard, never in a terminal",
+    "spec": "a notification's click leaves the keys",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "replace": "        window.focus();\n",
+        "count": 2
+      }
+    ]
+  },
+  "status-latest": {
+    "control": "Review of #303 S2-3: past the rate the newest title or state waits and lands",
+    "spec": "a compromised terminal frame",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    this.pending = { v };\n",
+        "replace": "    return;\n",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-invisible": {
+    "control": "Review of #303 S2-1: the chrome's title drops invisible and filler characters",
+    "spec": "a hostile title: no bidi",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".replace(INVISIBLE, \"\")",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-symbols": {
+    "control": "Review of #303 S2-1: the chrome's title keeps no emoji, pictograph or Braille blank",
+    "spec": "a hostile title: no bidi",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".replace(NOT_ALLOWED, \"\")",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-frame": {
+    "control": "Verification of d63838e8, 6: the chrome's title holds no quotation mark or bar like the dashboard's own around it",
+    "spec": "a hostile title: no bidi",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".replace(FRAME_LOOKALIKES, \"\")",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-gives-way": {
+    "control": "Review of #303 S1-2: the title takes only the room left; the label and machine name never shrink for it",
+    "spec": "a 120-byte title gives way first",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "className: \"min-w-0 grow basis-0 overflow-hidden\"",
+        "replace": "className: \"min-w-0 overflow-hidden\""
+      }
+    ]
+  },
+  "status-title-last": {
+    "control": "Review of #303 S1-1: the title comes last, after the label, the machine name and every mark",
+    "spec": "a program's title: last on its tab",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "              /* @__PURE__ */ jsxRuntimeExports.jsx(TabMarks, { signals: sig }),\n              /* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title })\n",
+        "replace": "              /* @__PURE__ */ jsxRuntimeExports.jsx(TabMarks, { signals: sig })\n"
+      },
+      {
+        "find": "/* @__PURE__ */ jsxRuntimeExports.jsx(\"span\", { className: \"truncate text-xs text-muted-foreground\", \"data-testid\": \"strip-machine\", children: tab.machineAlias }),",
+        "replace": "/* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title }), /* @__PURE__ */ jsxRuntimeExports.jsx(\"span\", { className: \"truncate text-xs text-muted-foreground\", \"data-testid\": \"strip-machine\", children: tab.machineAlias }),"
+      }
+    ]
+  },
+  "status-title-style": {
+    "control": "Review of #303 S1-1: the title is drawn in a style no trusted part of the tab uses",
+    "spec": "a program's title: last on its tab",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "italic text-muted-foreground/80",
+        "replace": "text-muted-foreground"
+      }
+    ]
+  },
+  "status-panes-title-last": {
+    "control": "Review of #303 S1-1, with LEM_PANES on: the title comes last in the pane's header, after the name, the machine, the connection and every mark",
+    "spec": "LEM_PANES on: a program's title in its pane's header",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "jsxRuntimeExports.jsx(TabMarks, { signals: sig }),\n    /* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title, className: cn(compact && \"text-[11px]\") })\n",
+        "replace": "jsxRuntimeExports.jsx(TabMarks, { signals: sig })\n"
+      },
+      {
+        "find": "jsxRuntimeExports.jsx(ConnChip, { tab, small }),",
+        "replace": "jsxRuntimeExports.jsx(TabTitle, { title: sig.title }), /* @__PURE__ */ jsxRuntimeExports.jsx(ConnChip, { tab, small }),"
+      }
+    ]
+  },
+  "status-panes-title-gives-way": {
+    "control": "Review of #303 S1-2, with LEM_PANES on: the title takes only the room left; the pane's name and machine never shrink for it",
+    "spec": "LEM_PANES on: a 120-byte title gives way first",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "className: \"min-w-0 grow basis-0 overflow-hidden\"",
+        "replace": "className: \"min-w-0 overflow-hidden\""
+      }
+    ]
+  },
+  "status-panes-guest-title": {
+    "control": "Review of #303 S1-3, with LEM_PANES on: no title in the header of a pane shared with the user (own machines only)",
+    "spec": "LEM_PANES on: a shared pane shows no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return guest && snap.title !== \"\" ? { ...snap, title: \"\" } : snap;",
+        "replace": "return snap;"
+      }
+    ]
+  },
+  "status-panes-click-keys": {
+    "control": "Review of #303 S2-2, with LEM_PANES on: a notification's click leaves the keys in the dashboard (the named pane's name, or off any frame), never in a terminal",
+    "spec": "LEM_PANES on: a notification's click",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "replace": "        window.focus();\n",
+        "count": 2
+      }
+    ]
   }
 }
