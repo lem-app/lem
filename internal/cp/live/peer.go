@@ -201,16 +201,17 @@ func (p *peer) closed() bool {
 	}
 }
 
-// ping sends a WebSocket ping and reports whether a pong came back in time.
+// ping sends a WebSocket ping and reports whether a pong came back in
+// time: at most a second for the write, then wait. It runs only on an
+// attached peer. WriteControl may run alongside the write loop, so wmu
+// is not taken: a write stuck on a dead path (up to writeTimeout) would
+// otherwise stretch the bound.
 func (p *peer) ping(wait time.Duration) bool {
 	select {
 	case <-p.pong:
 	default:
 	}
-	p.wmu.Lock()
-	err := p.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
-	p.wmu.Unlock()
-	if err != nil {
+	if err := p.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)); err != nil {
 		return false
 	}
 	t := time.NewTimer(wait)

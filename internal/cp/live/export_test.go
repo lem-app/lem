@@ -177,6 +177,26 @@ func (h *Hub) RestartedAgo(cid string, d time.Duration) {
 	}
 }
 
+// ReplaceWindowPassed ends connection cid's replaces window, as if
+// RestartInFlight + RestartEvery had passed since its restart was
+// accepted.
+func (h *Hub) ReplaceWindowPassed(cid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil && !c.replaceUntil.IsZero() {
+		c.replaceUntil = time.Now()
+	}
+}
+
+// Probing reports whether a restart's probe of the socket holding cid is
+// under way.
+func (h *Hub) Probing(cid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.conns[cid]
+	return c != nil && c.browser != nil && c.browser.probe != nil
+}
+
 // AsMadeUnderKey records connection cid as made under another key jkt of
 // its tab session: the moment before a re-key's teardown ends it, which no
 // request can otherwise hold still.

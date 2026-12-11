@@ -39,6 +39,9 @@ type browserSession struct {
 	// tab is a tab's socket's tab session and key (ADR-0014 §5.2); nil on
 	// the dashboard's.
 	tab *tabSocket
+	// probe is the restart's probe of this socket under way (restart.go,
+	// ADR-0017 §2), nil when none; under the hub's lock.
+	probe *holderProbe
 }
 
 // tabOf is the tab session and key a socket belongs to, "" for the

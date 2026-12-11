@@ -233,9 +233,26 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 	})
 }
 
-// SECURE (R6): a revoked connection is not restarted: the revocation ends
-// it, and a restart asked after makes no offer.
-func TestRestartOfARevokedConnection(t *testing.T) {
+// The control plane paces restarts 5 s apart from its acceptance; the
+// host counts from their arrival, which jitter can bring closer. A restart
+// 4.5 s after the last must still be taken, not end the connection.
+func TestRestartPacedInsideTheControlPlanes(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: restartCP})
+	b := h.establish(browserOpts{res: trmA})
+	start := time.Now()
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "the first restart")
+	time.Sleep(time.Until(start.Add(4500 * time.Millisecond)))
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	waitFor(t, func() bool { return h.established(b.cid) == 3 }, "a restart 4.5 s after the last")
+}
+
+// A revoked connection is gone at once: a restart asked after finds no
+// connection and makes no offer. (Not a test of BeginRestart, which never
+// runs here: TestRestartOnlyWhenTheLeaseGrants is.)
+func TestRestartAfterRevocationFindsNoConnection(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: restartCP})
 	b := h.establish(browserOpts{res: trmA})
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
@@ -246,6 +263,41 @@ func TestRestartOfARevokedConnection(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if n := len(h.offers(b.cid)); n != 1 {
 		t.Fatalf("SECURE: a revoked connection made %d offers", n)
+	}
+}
+
+// SECURE (R8, the re-check after the round trip): a connection that must
+// run relayed and whose restarted pair is not is ended, and the host never
+// reports it established again. The hook demands a relayed pair after a
+// restart only, so the connection is established direct first.
+func TestRestartedPairMustBeRelayedWhenRequired(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{restartRequireRelayPair: true}})
+	b := h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	if got := h.waitClosed(b.cid); got != "closed:failed" {
+		t.Fatalf("SECURE: a restarted direct pair where a relayed one is required: %s", got)
+	}
+	if n := h.established(b.cid); n != 1 {
+		t.Fatalf("SECURE: established %d times", n)
+	}
+}
+
+// SECURE (R3, the re-check after the round trip): a peer certificate that
+// is not cnf after a restart ends the connection before it is reported
+// established. DTLS is not renegotiated by a restart, so the hook stands
+// in for a stack that would.
+func TestRestartedCertificateMustBeCnf(t *testing.T) {
+	_, other := mustCert(t)
+	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{restartRemoteCert: func([]byte) []byte { return other }}})
+	b := h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	if got := h.waitClosed(b.cid); got != "closed:lease" {
+		t.Fatalf("SECURE: another certificate after a restart: %s", got)
+	}
+	if n := h.established(b.cid); n != 1 {
+		t.Fatalf("SECURE: established %d times", n)
 	}
 }
 

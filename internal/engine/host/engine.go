@@ -83,6 +83,8 @@ type hooks struct {
 	beforeOffer                 func()                     // stall between SetLocalDescription and the offer
 	bindOtherFingerprint        bool                       // bind the permit to a certificate the offer does not carry
 	requireRelayPair            bool                       // demand a relayed pair whatever the transport
+	restartRequireRelayPair     bool                       // demand a relayed pair after an ICE restart only (ADR-0017 R8)
+	restartRemoteCert           func([]byte) []byte        // the peer certificate an ICE restart's re-check reads (R3)
 	engineStreams               *session.Budget            // overrides the engine-wide app budget
 	resourceBudget              func() *session.Budget     // overrides each resource's budget
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read

@@ -162,10 +162,13 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 
 // replace ends the attempt req.Replaces names, when it is the caller's own
 // that never connected (connection.ts, 14), or the caller's own connection
-// a restart was asked for (ADR-0017 §2: the fallback after a restart that
-// did not work): the same user, session, tab session and key (none, for
-// the dashboard's), machine, resource and share, and not established
-// unless a restart was asked for it. It is forgotten, so nothing counts it any
+// that a restart may have failed to bring back (ADR-0017 §2, the
+// fallback): one whose socket is gone (an orphan), or one with a restart
+// accepted and neither completed nor refused, within RestartInFlight +
+// RestartEvery of its acceptance. The same user, session, tab session
+// and key (none, for the dashboard's), machine, resource and share. A
+// connection held by a live page and not in a restart is never ended
+// here. It is forgotten, so nothing counts it any
 // more, and its permit is revoked on its engine, which ends the handshake
 // at once (policy.revoke ends a pending lease: the engine's watch). A
 // machine with no routable session gets the revocation with its next
@@ -182,7 +185,8 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 	}
 	h.mu.Lock()
 	c := h.conns[req.Replaces]
-	ok := c != nil && (!c.established || !c.restartAt.IsZero()) && c.userID == p.User.ID && c.sid == p.Session.SID &&
+	ok := c != nil && (!c.established || c.orphan || time.Now().Before(c.replaceUntil)) &&
+		c.userID == p.User.ID && c.sid == p.Session.SID &&
 		c.tabID == tab.tabID() && c.jkt == tab.key() &&
 		c.machineID == req.MachineID && c.resource == req.Resource && c.shareID == req.ShareID
 	if ok {

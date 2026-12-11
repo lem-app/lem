@@ -18,10 +18,12 @@ package protocol
 import (
 	"crypto/sha256"
 	"testing"
+	"time"
 )
 
 // ADR-0017 R6: only a lease that grants now begins a restart: not one
-// still in its handshake, not a revoked one, not one under a raised epoch.
+// still in its handshake, not a revoked one, not one under a raised epoch,
+// not a guest's whose share ended.
 func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -50,6 +52,25 @@ func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 			}
 			if !isClosed(l.Done()) {
 				t.Fatal("lease still open")
+			}
+		})
+	}
+	// A guest's lease whose share ended (removed, or past its not_after)
+	// before any policy change was applied: the restart reads the share
+	// itself.
+	for _, tc := range []struct {
+		name string
+		end  func(g *guestFixture)
+	}{
+		{"share removed", func(g *guestFixture) { g.h.shares.remove(shareA) }},
+		{"share expired", func(g *guestFixture) { g.setShare(RoleTerminalViewer, -time.Second) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGuestFixture(t)
+			l := g.connectAs(t, g.claims())
+			tc.end(g)
+			if err := l.BeginRestart(); err == nil {
+				t.Fatal("SECURE: a guest lease whose share ended began a restart")
 			}
 		})
 	}

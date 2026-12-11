@@ -16,6 +16,7 @@
 package probe
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -25,10 +26,12 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -50,6 +53,42 @@ type Signal struct {
 	ops    map[string]chan *wire.BrowserOperationResult
 	closed chan struct{}
 	code   int // the close code, once closed
+	// raw is the socket's TCP connection, which Cut kills.
+	raw *cutConn
+}
+
+// cutConn is a TCP connection that Cut turns into a dead path, as a
+// network change leaves it: from then on no byte crosses either way, and
+// neither end hears a close frame or a FIN. Writes vanish, reads wait
+// until the connection is closed here.
+type cutConn struct {
+	net.Conn
+	cut  atomic.Bool
+	gone chan struct{}
+	once sync.Once
+}
+
+func (c *cutConn) Read(p []byte) (int, error) {
+	if !c.cut.Load() {
+		n, err := c.Conn.Read(p)
+		if !c.cut.Load() {
+			return n, err
+		}
+	}
+	<-c.gone
+	return 0, net.ErrClosed
+}
+
+func (c *cutConn) Write(p []byte) (int, error) {
+	if c.cut.Load() {
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *cutConn) Close() error {
+	c.once.Do(func() { close(c.gone) })
+	return c.Conn.Close()
 }
 
 // DialSignal opens the signaling socket with the page's Origin, the
@@ -65,12 +104,21 @@ func (b *Browser) DialSignalAs(user string, hdr http.Header) (*Signal, *http.Res
 	for k, v := range hdr {
 		h[k] = v
 	}
-	d := websocket.Dialer{TLSClientConfig: b.Top.TLSConfig(b.T), Jar: b.Jar, HandshakeTimeout: 10 * time.Second}
+	var raw *cutConn
+	d := websocket.Dialer{TLSClientConfig: b.Top.TLSConfig(b.T), Jar: b.Jar, HandshakeTimeout: 10 * time.Second,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			raw = &cutConn{Conn: c, gone: make(chan struct{})}
+			return raw, nil
+		}}
 	ws, resp, err := d.Dial("wss"+strings.TrimPrefix(b.Top.CP, "https")+"/v1/signaling?user="+url.QueryEscape(user), h)
 	if err != nil {
 		return nil, resp, err
 	}
-	s := &Signal{b: b, ws: ws, conns: map[string]*Conn{}, ops: map[string]chan *wire.BrowserOperationResult{}, closed: make(chan struct{})}
+	s := &Signal{b: b, ws: ws, conns: map[string]*Conn{}, ops: map[string]chan *wire.BrowserOperationResult{}, closed: make(chan struct{}), raw: raw}
 	go s.read()
 	go s.heartbeat()
 	return s, resp, nil
@@ -110,6 +158,12 @@ func (b *Browser) Signal() *Signal {
 
 // Close closes the socket.
 func (s *Signal) Close() { _ = s.ws.Close() }
+
+// Cut kills the socket's path without closing it, as a network change
+// does: no close frame, no FIN, and from now on nothing either way (no
+// pong, no heartbeat). The control plane still sees it open; Closed never
+// fires, as the page never hears the control plane again.
+func (s *Signal) Cut() { s.raw.cut.Store(true) }
 
 // Closed is closed when the CP closed the socket; CloseCode is its code.
 func (s *Signal) Closed() <-chan struct{} { return s.closed }
@@ -555,12 +609,27 @@ type RestartRefused struct{ Code string }
 
 func (e *RestartRefused) Error() string { return "restart refused: " + e.Code }
 
+// RestartOpts change how a restart is made, for attacks.
+type RestartOpts struct {
+	// MangleAnswer rewrites the restart's answer; Restart returns once it
+	// is sent.
+	MangleAnswer func(string) string
+	// NoPong never answers the host's session.ping: Restart returns once
+	// the ping came and Quiet passed with no connection.established (an
+	// error if one came).
+	NoPong bool
+	Quiet  time.Duration
+}
+
 // Restart takes c back on s2 (ADR-0017), as the dashboard does once its
 // signaling socket reopened: connection.restart, the fresh servers, the
 // host's new offer (its HP verified again, fp_H unchanged), the answer
 // under the same certificate, the stream-0 round trip, and
 // connection.established. A refusal is a *RestartRefused.
-func (c *Conn) Restart(s2 *Signal) error {
+func (c *Conn) Restart(s2 *Signal) error { return c.RestartWith(s2, RestartOpts{}) }
+
+// RestartWith is Restart with o.
+func (c *Conn) RestartWith(s2 *Signal, o RestartOpts) error {
 	s2.mu.Lock()
 	s2.conns[c.CID] = c
 	s2.mu.Unlock()
@@ -646,8 +715,15 @@ func (c *Conn) Restart(s2 *Signal) error {
 	for _, cand := range queued {
 		c.addRemote(cand)
 	}
-	if err := s2.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answer.SDP}); err != nil {
+	asdp := answer.SDP
+	if o.MangleAnswer != nil {
+		asdp = o.MangleAnswer(asdp)
+	}
+	if err := s2.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: asdp}); err != nil {
 		return err
+	}
+	if o.MangleAnswer != nil {
+		return nil
 	}
 	for {
 		f, err := c.control(30 * time.Second)
@@ -660,6 +736,17 @@ func (c *Conn) Restart(s2 *Signal) error {
 		}
 		if json.Unmarshal(f.Payload, &m) != nil || m.Type != "session.ping" {
 			continue
+		}
+		if o.NoPong {
+			select {
+			case v := <-c.events:
+				if _, ok := v.(*wire.ConnectionEstablished); ok {
+					return errors.New("connection.established with no session.pong")
+				}
+				return fmt.Errorf("unexpected %T while the ping went unanswered", v)
+			case <-time.After(o.Quiet):
+				return nil
+			}
 		}
 		pong, _ := json.Marshal(map[string]string{"type": "session.pong", "n": m.N})
 		if err := c.send(0, swsp.FlagSYN|swsp.FlagFIN, pong); err != nil {

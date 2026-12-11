@@ -78,6 +78,9 @@ type Timing struct {
 	// reconciliation, so that the owner's retry (a renewal of the same
 	// grant on the engine) can still activate it; 0 means 2 minutes.
 	ConfirmHold time.Duration
+	// RestartProbe is how long a socket probed by a restart has to answer
+	// (ADR-0017 §2); 0 means RestartProbe.
+	RestartProbe time.Duration
 }
 
 // DefaultTiming is the ADRs' timing.
@@ -110,6 +113,14 @@ const (
 	// connection.established (ADR-0017 §4, R9): no second one meanwhile.
 	RestartEvery    = 5 * time.Second
 	RestartInFlight = 10 * time.Second
+	// RestartsPerConn bounds one connection's restarts per
+	// ReconnectWindow: each mints servers, and a restart passes none of
+	// the limits a new connection does (ADR-0017 §4, R9).
+	RestartsPerConn = 6
+	// RestartProbe is how long a socket that still holds a connection a
+	// restart asks for has to answer a ping (ADR-0017 §2, R4); Timing's
+	// RestartProbe overrides it.
+	RestartProbe = 2 * time.Second
 	// DisconnectedEvery: at most one connection.disconnected relayed per
 	// connection in this long (R9).
 	DisconnectedEvery = 5 * time.Second
@@ -188,6 +199,7 @@ type Hub struct {
 	connectsUser     *ratelimit.Window
 	connectsMachine  *ratelimit.Window
 	connectsResource *ratelimit.Window
+	restartsConn     *ratelimit.Window // per cid (ADR-0017 R9)
 	opsUser          *ratelimit.Window
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
@@ -308,10 +320,13 @@ type conn struct {
 	orphan bool
 	// restarting: a restart was accepted at restartAt and its
 	// connection.established has not come yet (R9). restartAt stays: it
-	// spaces restarts, and marks a connection a restart was asked for,
-	// which replaces may then end (api.go, replace).
+	// spaces restarts. replaceUntil is the end of the window in which
+	// replaces may end it although it is established (api.go, replace):
+	// opened by an accepted restart, closed when the restart completes or
+	// is refused, and never longer than RestartInFlight + RestartEvery.
 	restarting   bool
 	restartAt    time.Time
+	replaceUntil time.Time
 	disconnected time.Time // the last connection.disconnected relayed
 }
 
@@ -371,6 +386,7 @@ func New(o Options) *Hub {
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),
 		connectsMachine:  ratelimit.New(connectsPerMachine, time.Minute),
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
+		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
@@ -567,13 +583,13 @@ func (h *Hub) sweep() {
 func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	type held struct {
 		c    *conn
-		gone bool // its socket closed: an orphan, or about to be one
+		gone bool // its socket closed or under a restart's probe: an orphan, or perhaps about to be one
 	}
 	h.mu.Lock()
 	var live []held
 	for _, c := range h.conns {
 		if c.browser != nil && (machineID == "" || c.machineID == machineID) {
-			live = append(live, held{c, c.orphan || c.browser.p.closed()})
+			live = append(live, held{c, c.orphan || c.browser.p.closed() || c.browser.probe != nil})
 		}
 	}
 	h.mu.Unlock()

@@ -35,9 +35,13 @@ import (
 const (
 	// restartEvery is the least time between two restarts of a connection,
 	// restartInFlight how long one counts as in flight without its round
-	// trip (R9).
-	restartEvery    = 5 * time.Second
-	restartInFlight = 10 * time.Second
+	// trip (R9). The control plane paces restarts (5 s and 10 s, from its
+	// acceptance); the host's bounds are a second shorter, so that a
+	// restart the control plane accepted is never refused here, which
+	// would end the connection, because the two arrived closer together
+	// than they were accepted.
+	restartEvery    = 4 * time.Second
+	restartInFlight = 9 * time.Second
 	// disconnectedEvery: at most one connection.disconnected per
 	// connection in this long (R9).
 	disconnectedEvery = 5 * time.Second
@@ -177,12 +181,15 @@ func (hc *hostConn) onPong(n string) {
 // hear connection.established.
 func (hc *hostConn) restarted() {
 	der := hc.pc.SCTP().Transport().GetRemoteCertificate()
+	if f := hc.a.cfg.hooks.restartRemoteCert; f != nil {
+		der = f(der)
+	}
 	if err := hc.lease.CheckRestartCertificate(der); err != nil {
 		hc.a.logf("connection %s: after a restart: %v", hc.cid, err)
 		hc.close(closeLease)
 		return
 	}
-	if (hc.relay || hc.a.cfg.hooks.requireRelayPair) && !selectedPairIsRelay(hc.pc) {
+	if (hc.relay || hc.a.cfg.hooks.requireRelayPair || hc.a.cfg.hooks.restartRequireRelayPair) && !selectedPairIsRelay(hc.pc) {
 		hc.a.logf("connection %s: trn=relay but the restarted pair is not relayed", hc.cid)
 		hc.close(closeFailed)
 		return

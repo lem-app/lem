@@ -4,8 +4,9 @@
   new signalling socket may take a connection back only for the same user, the same sign-in
   session and the same tab key, with every permission re-checked at that moment, and the
   encryption identity on both ends unchanged. The rest of this ADR is the implementer's design
-  (2026-12-09, revised after the spike of §9 on 2026-12-10), to be built with the known limits of
-  §8. Nothing is built yet.
+  (2026-12-09, revised after the spike of §9 on 2026-12-10), with the known limits of §8. The
+  protocol, control plane and engine are built (PR #307); the dashboard and frame are not, so
+  nothing asks for a restart yet.
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0016 direct-only connections;
   0017 is the next free number.
 - **Changes:** ADR-0002 notes L32 / N.12 ("a connection is never re-adopted by a new socket") and
@@ -48,8 +49,9 @@ engine ── connection.offer{cid, sdp, hp} ──▶ CP ──▶ D: verifyOff
 D ── frame restart{cid, sdp, ice_servers} ──▶ frame: fp_H unchanged, setConfiguration, answer
 frame ── answer ──▶ D: fp_B unchanged ──▶ CP ──▶ engine: AcceptRestartAnswer (fp == cnf)
 ICE both ways (a fresh ≤ 100 each way per round)
-engine: ICE connected, DTLS cert still cnf
-engine ── stream 0 session.ping{n} ──▶ frame ── session.pong{n} ──▶ engine   (a round trip)
+engine: answer applied ── stream 0 session.ping{n} ──▶ frame (SCTP carries it once ICE is back)
+frame ── session.pong{n} ──▶ engine   (a round trip)
+engine: DTLS cert still cnf, relay pair if relay only, lease grants
 engine ── connection.established{cid} ──▶ CP ──▶ D
 ```
 
@@ -77,18 +79,38 @@ The engine does not wait longer for a restart than for anything else: `failed` s
 connection.
 
 **Done means a round trip.** ICE alone never says a restart worked: in Firefox's case (§9) pion's
-ICE came back while the browser's DTLS was gone. After a restart's ICE is connected and the DTLS
-certificate is still cnf, the engine sends `session.ping{n}` on stream 0 (n fresh, 16 random
-bytes, base64url) and sends `connection.established` only when `session.pong{n}` with the same n
-comes back on the same association. A frame answers a ping only in its `open` phase, and only an
-engine that restarted sends one, so a browser from before this ADR never sees one.
+ICE came back while the browser's DTLS was gone. As soon as it has applied the restart's answer,
+the engine sends `session.ping{n}` on stream 0 (n fresh, 16 random bytes, base64url); SCTP
+retransmits it until a path carries it. The engine sends `connection.established` only when
+`session.pong{n}` with the same n comes back on the same association, and then only if the peer's
+DTLS certificate is still cnf, a relay-only connection's pair is still relayed and the lease
+still grants. A pong that comes back over a path that never died counts too: the association
+carries data, which is what the round trip asks. A frame answers a ping only in its `open` phase,
+and only an engine that restarted sends one, so a browser from before this ADR never sees one.
 
 **Fallback.** A restart that the CP refuses (`connection.error`, uniform) or that is not
 `connection.established` again within `RESTART_TIMEOUT_MS` (10 s) falls back to today's full
-reconnect (`connect(true)`, within the cap), naming the cid it gives up in `replaces`, which the CP
-now honours for the caller's own established connection too, so the old one is revoked on the
-engine at once instead of holding the guest's per-person count until its lease ends. 15 s to
-start and 10 s to finish leave the connection inside the engine's 30 s.
+reconnect (`connect(true)`, within the cap), naming the cid it gives up in `replaces`. The CP
+honours that for the caller's own established connection only when a restart may have failed to
+bring it back: an orphan (its socket gone), or one with a restart accepted and neither completed
+nor refused, within `RestartInFlight + RestartEvery` (15 s) of the acceptance. The old one is then
+revoked on the engine at once instead of holding the guest's per-person count until its lease
+ends. A connection held by a live page and in no restart is never ended by `replaces`. 15 s to
+start and 10 s to finish leave the connection inside the engine's 30 s; the probe below adds at
+most 3 s to the start.
+
+**A half-open old socket.** After a network change the CP often still holds the page's old
+signaling socket open: no FIN or RST reached it, and it learns of the loss only at its 90 s read
+deadline. So when a restart comes from another socket than the connection's, with every identity
+check passed (same user, sign-in session, tab session and key), and the holder still looks open,
+the CP pings the holder (a WebSocket ping, which a browser answers by itself) and waits
+`RestartProbe` (2 s; at most 1 s more for the ping's write). If the holder answers, it is a live
+page: the restart gets the uniform refusal and nothing changes. This is what keeps a duplicated
+tab, which copies the tab key, off its twin's connection. If it does not answer, the CP closes it
+(4000), its established connections become orphans, and the restart is decided again. One probe
+per socket at a time; a restart that comes during one shares its result. While a socket is under
+a probe, its connections are not extended, as for an orphan. Another principal's restart never
+reaches the probe: the identity checks come first.
 
 **Re-homing.** The CP keeps a connection whose signaling socket closed (an *orphan*): it no longer
 extends it, relays nothing to it, and forgets it when its lease lapses (the sweep), exactly the
@@ -134,15 +156,25 @@ remote fingerprint in a later offer as a DTLS restart, so both ends refuse one o
 |---|---|---|---|
 | R1 | A restart offer whose fp_H differs from the verified original is refused (client_error `host_identity_check_failed`, connection ended), and HP is verified again | D `onSignal`; frame `restart` (again, strict grammar) | runtime fakes `[secure]`; mutation `restart-offer-fp` |
 | R2 | The frame's restart answer must carry fp_B; D refuses another | frame, D | runtime fakes `[secure]`; mutation `restart-answer-fp` |
-| R3 | The engine refuses a restart answer whose fingerprint is not cnf, and closes the connection (`AcceptRestartAnswer`); after a restart, the DTLS remote certificate is checked against cnf again | engine, `internal/protocol` lease | Go unit (pion pair) and probe `SECURE:` |
-| R4 | Re-home only to a socket of the same user, session (sid), and tab session and key (none for the dashboard's), of an established, unlapsed connection; anything else gets the uniform `connection.error{rejected}`, byte-identical for an unknown cid, another user's, another session's, a lapsed one | CP `restart` | Go `live` tests; probe `SECURE:` (a second sign-in of the same user, another user) |
-| R5 | Before re-homing, `stillAllowed(ctx, c, a)` against the engine session the restart goes to: live session, active user, machine active and owned, share active and unexpired, tab session live; refused → the uniform answer, and the permit is revoked on the engine | CP | Go `live`; probe `SECURE:` sign-out, share revoke, machine removed, each during an orphan's wait: restart refused and the connection ended |
-| R6 | The engine restarts only a connection whose lease grants now (`lease.Grant()`: live, not revoked, epoch, share live) and is established; a restart extends nothing on the engine | engine | Go unit (revoked permit, raised epoch, expired share) |
+| R3 | The engine refuses a restart answer whose fingerprint is not cnf, and closes the connection (`AcceptRestartAnswer`); after a restart, the DTLS remote certificate is checked against cnf again | engine, `internal/protocol` lease | Go unit (pion pair; the after-restart check through a hook, as DTLS is not renegotiated) and probe `SECURE:` (another fingerprint in the answer) |
+| R4 | Re-home only to a socket of the same user, session (sid), and tab session and key (none for the dashboard's), of an established, unlapsed connection, from the connection's own socket, a gone one, or one that does not answer the probe (§2); anything else gets the uniform `connection.error{rejected}`, byte-identical for an unknown cid, another user's, another session's, a lapsed one, or one whose holder answers | CP `restart` | Go `live` tests; probe `SECURE:` (a second sign-in of the same user, another user, a live page's twin; a half-open holder taken over) |
+| R5 | Before re-homing, `stillAllowed(ctx, c, a)` against the engine session the restart goes to: live session, active user, machine active and owned, share active and unexpired, tab session live; refused → the uniform answer, and the permit is revoked on the engine. Stated limits: a guest's connection taken back from a gone socket is checked against the guest limits again, with the owner's plan value from when the connection was made, as `connection.open` does; the resource's existence is the engine's (it ends the stream, not the connection) | CP | Go `live` (user disabled, session expired, share ended; machine removed and share revoked while orphaned); probe `SECURE:` sign-out and share revoke during an orphan's wait |
+| R6 | The engine restarts only a connection whose lease grants now (`lease.Grant()`: live, not revoked, epoch, share live) and is established; a restart extends nothing on the engine | engine | Go unit (revoked permit, raised epoch, share removed, share expired) |
 | R7 | Fresh ICE servers come from `relayFor`/`iceFor` for the connection's own pool (own or shared) and transport: a relay-only restart is refused when the relay is unavailable or the pool exhausted; `auto` gets STUN only then; the engine gets `hostICE` | CP | Go `live` (allowance lane for the probe) |
 | R8 | Relay only on restart as on connect: the engine keeps `ICETransportPolicyRelay`, drops non-relay candidates, and checks the selected pair is relayed after each round; the frame keeps `iceTransportPolicy: 'relay'` and its candidate filter; direct only (ADR-0016, when built) the same way round | engine, frame | Go unit; runtime fakes `[secure]`; e2e relay spec |
-| R9 | Caps: one restart in flight and one per 5 s per cid (CP and engine), ≤ 100 candidates each way per round, one offer and one answer per round, one `connection.disconnected` relayed per cid per 5 s | frame, D, CP, engine | Go `live`, Go unit, runtime fakes |
-| R10 | Orphans: never extended, nothing relayed to them, forgotten at lease lapse, and found by every revocation | CP | Go `live` (sign-out while orphaned revokes on the engine) |
+| R9 | Caps: one restart in flight and one per 5 s per cid at the CP (10 s in flight without its round trip), the engine's bounds a second shorter (4 s, 9 s) so that a restart the CP accepted is never refused there; at most 6 restarts per cid per 5 minutes at the CP, each with its own relay credentials; ≤ 100 candidates each way per round, one offer and one answer per round, one `connection.disconnected` relayed per cid per 5 s | frame, D, CP, engine | Go `live`, Go unit, runtime fakes |
+| R10 | Orphans: never extended, nothing relayed to them, forgotten at lease lapse, and found by every revocation. An orphan holds no place in the guest limit (a restart that takes it back is checked against the limit again); the admin's connection counts include it until it is forgotten | CP | Go `live` (sign-out, machine removal, share revocation while orphaned; nothing relayed); probe `SECURE:` |
 | R11 | After a restart, `connection.established` only after a stream-0 `session.ping`/`session.pong` round trip with the same fresh n; a wrong n, or none, and the engine reports nothing | engine | Go unit; probe `SECURE:` (a peer that does not answer gets no `established`) |
+
+Defence in depth, with no test that fails without it, and why:
+
+- The engine's `lease.Grant()` re-check after the round trip (R3's row): a lease that stops
+  granting is already closed by the lease watcher (revocation, epoch, share end, expiry), so the
+  check never decides alone; it closes the window between the two.
+- The engine's `BeginRestart` refusal of a connection not yet established: the CP restarts only
+  established connections (R4), and the engine finds none in its handshake to restart.
+- The engine's refusal of a `connection.disconnected` below v5: the codec refuses the message on
+  a session below its `since`.
 
 ## 5. Tests that prove the feature
 
