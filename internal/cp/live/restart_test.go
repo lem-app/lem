@@ -16,6 +16,7 @@
 package live_test
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -86,6 +87,32 @@ func (w *sworld) restarted(sig *cptest.Socket, cid string) (*wire.ConnectionRest
 // refusedRestart expects the uniform answer on sig, and nothing else
 // there; the engine is sent no connection.restart. It returns the permits
 // the engine was told were revoked meanwhile.
+// revokedOnly waits (up to 5 s) until the engine is sent policy.revoke
+// naming jti, and fails on any connection.restart meanwhile and in the
+// 300 ms after.
+func (w *sworld) revokedOnly(jti, what string) {
+	w.t.Helper()
+	seen := false
+	deadline := time.Now().Add(5 * time.Second)
+	for !seen && time.Now().Before(deadline) {
+		switch m := w.ctl.Recv(time.Until(deadline)).(type) {
+		case *wire.ConnectionRestart:
+			w.t.Fatalf("SECURE: %s: the engine was sent %+v", what, m)
+		case *wire.PolicyRevoke:
+			seen = slices.Contains(m.PermitIDs, jti)
+		}
+	}
+	if !seen {
+		w.t.Fatalf("SECURE: %s was not revoked on its host", what)
+	}
+	quiet := time.Now().Add(300 * time.Millisecond)
+	for v := w.ctl.Recv(time.Until(quiet)); v != nil; v = w.ctl.Recv(time.Until(quiet)) {
+		if m, ok := v.(*wire.ConnectionRestart); ok {
+			w.t.Fatalf("SECURE: %s: the engine was sent %+v", what, m)
+		}
+	}
+}
+
 func (w *sworld) refusedRestart(sig *cptest.Socket, cid, what string) (revoked []string) {
 	w.t.Helper()
 	v := sig.Recv(wait)
@@ -483,10 +510,10 @@ func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
 // SECURE (R5): before it takes a connection back the control plane checks
 // again what the lease's extension checks, against the engine session the
 // restart goes to. Here no lease round runs, so only the restart's own
-// check can see the user disabled or the guest's share ended: those two
-// fail without it. The session's expiry has its own listener as well, so
-// that subtest shows the outcome, not that the check alone decides it. The
-// answer is the uniform one, and the connection is revoked on its host.
+// check can see the user disabled, the session expired or the guest's
+// share ended. The answer is the uniform one, and the connection is
+// revoked on its host. The session's expiry also reaches the hub by the
+// sweep's listener, which revokes an orphan too (its own subtest).
 func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 	t.Run("the user was disabled", func(t *testing.T) {
 		// Written to the store alone: no listener tells the hub, so only
@@ -506,46 +533,51 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 			t.Fatal("SECURE: the disabled user's connection is still held")
 		}
 	})
-	// The session's end reaches the hub by its own listener too; whichever
-	// comes first, the connection ends and is not restarted.
+	// The restart's own check sees the session's expiry: no sweep runs in
+	// this harness, so nothing else could. The asking socket first makes a
+	// round trip, so that its own check at registration (which closes a
+	// socket whose session has ended, and revokes nothing) is behind it
+	// before the clock moves.
 	t.Run("the session expired", func(t *testing.T) {
 		w := restartSetup(t, noLeaseRounds)
 		sig := w.alice.Signal()
 		cid, jti := w.own(sig, "auto")
 		w.orphaned(sig, cid)
 		sig2 := w.alice.Signal()
+		askRestart(sig2, token22("registered"))
+		cptest.Expect[wire.BrowserConnectionError](t, sig2, wait)
 		w.h.Clock.Advance(w.h.Core.Config.SessionIdle + time.Second)
 		askRestart(sig2, cid)
-		// The answer is the uniform refusal, or the socket's close if the
-		// session's end reached it first; either way the engine is sent no
-		// connection.restart, and the connection is revoked.
-		var permits []string
-		switch v := sig2.Recv(wait).(type) {
-		case *wire.BrowserConnectionError:
-			if v.CID != cid || v.Code != "rejected" {
-				t.Fatalf("SECURE: %+v", v)
-			}
-		case nil:
-			if code := sig2.CloseCode(time.Second); code != wire.SignalingSessionEnded {
-				t.Fatalf("SECURE: no answer, and the socket closed with %d", code)
-			}
-		default:
-			t.Fatalf("SECURE: a restart under an expired session: %T %+v", v, v)
+		if v := sig2.Recv(wait); func() bool {
+			e, ok := v.(*wire.BrowserConnectionError)
+			return !ok || e.CID != cid || e.Code != "rejected"
+		}() {
+			t.Fatalf("SECURE: a restart under an expired session: got %T %+v, want the uniform connection.error", v, v)
 		}
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for v := w.ctl.Recv(time.Until(deadline)); v != nil; v = w.ctl.Recv(time.Until(deadline)) {
-			switch m := v.(type) {
-			case *wire.ConnectionRestart:
-				t.Fatalf("SECURE: the engine was sent %+v", m)
-			case *wire.PolicyRevoke:
-				permits = append(permits, m.PermitIDs...)
-			}
-		}
-		if !slices.Contains(permits, jti) {
-			t.Fatalf("SECURE: the expired session's connection was not revoked: %v", permits)
-		}
+		w.revokedOnly(jti, "the expired session's connection")
 		if w.h.Core.Hub.HoldsConn(cid) {
 			t.Fatal("SECURE: the expired session's connection is still held")
+		}
+	})
+	// The other order: the session's end reaches the hub first (the
+	// sweep's listener), while the connection is an orphan. It is revoked
+	// on its host and forgotten then, and the session's sockets are closed.
+	t.Run("the session expired, its listener first", func(t *testing.T) {
+		w := restartSetup(t, noLeaseRounds)
+		sig := w.alice.Signal()
+		cid, jti := w.own(sig, "auto")
+		w.orphaned(sig, cid)
+		sig2 := w.alice.Signal()
+		w.h.Clock.Advance(w.h.Core.Config.SessionIdle + time.Second)
+		if _, err := w.h.Core.Auth.SweepSessions(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		w.revokedOnly(jti, "the expired session's orphan")
+		if w.h.Core.Hub.HoldsConn(cid) {
+			t.Fatal("SECURE: the expired session's orphan is still held")
+		}
+		if code := sig2.CloseCode(wait); code != wire.SignalingSessionEnded {
+			t.Fatalf("the expired session's socket closed with %d", code)
 		}
 	})
 	t.Run("the share ended", func(t *testing.T) {
