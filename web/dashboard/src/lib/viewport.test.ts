@@ -67,8 +67,23 @@ describe('keyboardState', () => {
     // Up again, then the focus goes: down at once.
     s = keyboardState(s, { width: w, height: 544, editing: true });
     expect(s.up).toBe(true);
+    // (The keyboard may stay up as the focus moves: the reference is kept.)
     s = keyboardState(s, { width: w, height: 544, editing: false });
-    expect(s).toEqual({ width: w, ref: 544, low: 544, up: false });
+    expect(s).toEqual({ width: w, ref: 844, low: 544, up: false });
+  });
+
+  it('a desktop window made shorter without the focus is no keyboard once a frame takes the focus (a fine pointer)', () => {
+    const w = 700;
+    let s = keyboardState(null, { width: w, height: 720, editing: false, touch: false });
+    s = keyboardState(s, { width: w, height: 520, editing: false, touch: false });
+    expect(s.ref).toBe(520);
+    s = keyboardState(s, { width: w, height: 520, editing: true, touch: false });
+    expect(s.up).toBe(false);
+    // A touch screen: the same is a keyboard kept up as the focus moved.
+    let t = keyboardState(null, { width: w, height: 720, editing: false });
+    t = keyboardState(t, { width: w, height: 520, editing: false });
+    t = keyboardState(t, { width: w, height: 520, editing: true });
+    expect(t.up).toBe(true);
   });
 
   it('a rotation with the keyboard up keeps it up until the page grows by a keyboard', () => {

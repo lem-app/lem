@@ -33,7 +33,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, activateFrame, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, go, hostLog, open, openButton, reconnect, resourceFrame, setGlobalHooks, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -225,6 +225,103 @@ test.describe('key bar, touch', () => {
     await keyboardUp(page, PHONE);
     await page.waitForTimeout(500);
     await expect(toolbar(f)).toBeHidden();
+  });
+
+  test('panes on a phone: typing, the phone bar steps aside (the pane header stays); a terminal chosen while the keyboard is up has the bar', async ({ page, browserName }) => {
+    await setGlobalHooks(['panes']);
+    try {
+      // Screenshots for review (RT_SCREENS=1, Chromium): CDP's capture, as
+      // in the screens test below (Playwright's took the frame's focus).
+      const screens = process.env.RT_SCREENS === '1' && browserName === 'chromium';
+      const shot = async (name: string) => {
+        if (!screens) return;
+        await page.waitForTimeout(600);
+        const cdp = await page.context().newCDPSession(page);
+        mkdirSync('./results/screens', { recursive: true });
+        const { data } = (await cdp.send('Page.captureScreenshot', { format: 'png' })) as { data: string };
+        writeFileSync(`./results/screens/keybar-panes-${name}.png`, Buffer.from(data, 'base64'));
+        await cdp.detach();
+      };
+      // termA | termB, made on a wide screen, then a phone: one pane, chips.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await signIn(page, 'u1', '/workspaces');
+      await open(page, RES.termA);
+      await workspace(page).getByRole('button', { name: 'Split right' }).click();
+      await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+      await open(page, RES.termB);
+      await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
+      await page.setViewportSize(PHONE.viewport);
+      const bar = page.getByTestId('phone-bar');
+      const chips = page.getByTestId('pane-chip');
+      await expect(chips).toHaveCount(2);
+      const panes = workspace(page).getByTestId('panes');
+      const choose = async (i: number) => {
+        // A chip takes no tap within the layout's settle (§5.2).
+        await expect(panes).not.toHaveAttribute('data-settling', 'true');
+        await chips.nth(i).click();
+        await expect(chips.nth(i)).toHaveAttribute('aria-pressed', 'true');
+      };
+      const fA = await resourceFrame(page, RES.termA);
+      const fB = await resourceFrame(page, RES.termB);
+      // Each shown once on the phone, keyboard down; termA last.
+      await choose(1);
+      await expect(fB.locator('.lem-test-rows')).toContainText('$');
+      await choose(0);
+      await activateFrame(page, fA, { tap: true });
+      await fA.locator('.xterm').tap();
+      expect(await focusIs(fA)).toBe('xterm');
+      await shot('1-keyboard-down');
+
+      // The keyboard up for termA: the bar; the phone bar (the Workspace
+      // menu and the chips) steps aside, the pane header stays, and every
+      // row, the prompt's among them, is above the bar.
+      await keyboardUp(page, PHONE);
+      await expect(toolbar(fA)).toBeVisible();
+      await expect(bar).toHaveCount(0);
+      await expect(workspace(page).getByTestId('pane-head')).toBeVisible();
+      await expect.poll(() => fA.evaluate(() => {
+        const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+        const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
+        return s !== undefined && b !== undefined && s.bottom <= b.top + 0.5 && b.bottom <= innerHeight + 0.5;
+      })).toBe(true);
+      await shot('2-typing');
+
+      // The keyboard stays up as the focus goes elsewhere (a field: the
+      // Workspace's own place for the keys stands in for it): the phone bar
+      // is back, and termB is chosen with the keyboard still up. Its frame,
+      // hidden while the keyboard came up, is shown already short, then
+      // given the keys: the keyboard is up for it, so is its bar. (Whether
+      // the frame sees its new size before or after the focus comes is a
+      // race; the next step fixes the order.)
+      await workspace(page).focus();
+      await expect(bar).toBeVisible();
+      await expect(toolbar(fA)).toBeHidden();
+      await choose(1);
+      await expect.poll(() => focusIs(fB)).toBe('xterm');
+      await shot('3-chosen-keyboard-up');
+      await expect(toolbar(fB)).toBeVisible();
+      await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
+      await expect(bar).toHaveCount(0);
+      // The size first, then the focus: termB loses the keys with the
+      // keyboard still up (the phone bar back, its frame looks at its
+      // height without the focus), then is tapped. The bar again.
+      await workspace(page).focus();
+      await expect(bar).toBeVisible();
+      await expect(toolbar(fB)).toBeHidden();
+      await activateFrame(page, fB, { tap: true });
+      await fB.locator('.xterm').tap();
+      expect(await focusIs(fB)).toBe('xterm');
+      await expect(toolbar(fB)).toBeVisible();
+      await expect(bar).toHaveCount(0);
+
+      // The keyboard down: the bar goes, the phone bar comes back.
+      await keyboardDown(page, PHONE);
+      await expect(toolbar(fB)).toBeHidden();
+      await expect(bar).toBeVisible();
+      await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
+    } finally {
+      await setGlobalHooks([]);
+    }
   });
 
   test('esc, tab, the arrows and the page keys send xterm\'s keys, in normal and in application cursor mode; the focus stays in the terminal', async ({ page }) => {

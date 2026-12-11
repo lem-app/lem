@@ -185,6 +185,24 @@ test('the keyboard stays up while the frame grows back by less than it took (the
     assert.equal(s.up, false);
 });
 
+test('a keyboard already up when the focus comes (raised for another pane, kept as a pane is chosen) is up', () => {
+    const w = 390;
+    let s = keyboardState(null, { width: w, height: 470, editing: false });
+    // Hidden (a pane not shown): no size, nothing changes.
+    s = keyboardState(s, { width: 0, height: 0, editing: false });
+    assert.equal(s.ref, 470);
+    // Shown again with the keyboard up for something else: ref kept.
+    s = keyboardState(s, { width: w, height: 134, editing: false });
+    assert.equal(s.up, false);
+    assert.equal(s.ref, 470);
+    s = keyboardState(s, { width: w, height: 134, editing: true });
+    assert.equal(s.up, true);
+    // A smaller change without the focus is the layout's: the new reference.
+    s = keyboardState(s, { width: w, height: 470, editing: false });
+    s = keyboardState(s, { width: w, height: 470 - (KEYBAR.keyboard - 1), editing: false });
+    assert.equal(s.ref, 470 - (KEYBAR.keyboard - 1));
+});
+
 test('a rotation with the keyboard up keeps it up until the frame grows by a keyboard', () => {
     let s = keyboardState(null, { width: 390, height: 700, editing: false });
     s = keyboardState(s, { width: 390, height: 380, editing: true });

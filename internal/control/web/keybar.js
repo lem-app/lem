@@ -74,7 +74,9 @@
  * When it shows (keyboardState): the primary pointer is coarse (a touch
  * screen; no browser sniffing), the terminal's input has the focus, and
  * the frame is at least KEYBAR.keyboard px shorter than it was when nothing
- * in it had the focus, at the same width. The dashboard ends the frame at
+ * in it had the focus, at the same width (a keyboard already up when the
+ * focus comes, raised for something else, counts: keyboardState). The
+ * dashboard ends the frame at
  * the keyboard's top (Android: the layout viewport shrinks; iOS: its
  * visualViewport handling), so a frame that shrank while its input has the
  * focus is the keyboard. It stays up until the frame is back to about its
@@ -220,7 +222,13 @@ export function typedWithMods(data, mods) {
  * s: { width, ref, low, up } (ref: the frame's height with no keyboard at
  * this width, null when unknown; low: the least height seen since it was
  * unknown). editing: the frame's input has the focus. Without the focus no
- * keyboard is up, so ref is the height now. With it, the keyboard is up
+ * keyboard is up for this frame, so ref is the height now, unless the frame
+ * is a whole keyboard (min) shorter than ref: a keyboard that came up for
+ * something else (another pane's frame, a field of the dashboard's) and
+ * stays up as the focus moves here (a pane chosen, a tap on this one), so
+ * ref is kept. A frame with no size (hidden: a pane not shown) changes
+ * nothing, so a pane shown again with that keyboard up still has its ref
+ * from before. With the focus, the keyboard is up
  * once the frame is min px shorter than ref, and stays up while the frame
  * is more than KEYBAR.settle shorter (the dashboard's chrome stepping aside
  * on a phone gives the frame back part of what the keyboard took: its
@@ -229,7 +237,11 @@ export function typedWithMods(data, mods) {
  * keyboard went down: Android's back key leaves the focus where it was).
  */
 export function keyboardState(s, { width, height, editing }, min = KEYBAR.keyboard) {
-    if (!editing) return { width, ref: height, low: height, up: false };
+    if (s !== null && (width <= 0 || height <= 0)) return s;
+    if (!editing) {
+        const kept = s !== null && width === s.width && s.ref !== null && s.ref - height >= min;
+        return { width, ref: kept ? s.ref : height, low: height, up: false };
+    }
     if (s === null || width !== s.width) {
         return s !== null && s.up ? { width, ref: null, low: height, up: true } : { width, ref: height, low: height, up: false };
     }

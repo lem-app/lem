@@ -137,7 +137,11 @@ export interface KeyboardState {
  * Whether an on-screen keyboard is up, from the visible height and the
  * focus, as keybar.js's keyboardState decides it in the frame. Without the
  * focus in something that takes text no keyboard is up, so ref is the
- * height now. With it, the keyboard is up once the page is min px shorter
+ * height now, unless the page is a whole keyboard (min) shorter than ref:
+ * a keyboard that stays up as the focus moves (a pane chosen while one is
+ * up), so ref is kept; only on a touch screen (touch: a coarse primary
+ * pointer), where a keyboard comes and goes: a desktop window made shorter
+ * is not one. With it, the keyboard is up once the page is min px shorter
  * than ref at the same width: Chrome on Android shrinks the layout viewport
  * (index.html), Safari on iOS the visual viewport; either way the visible
  * height drops. A rotation with the keyboard up keeps it up, its ref
@@ -146,10 +150,19 @@ export interface KeyboardState {
  */
 export function keyboardState(
   s: KeyboardState | null,
-  { width, height, editing }: { width: number; height: number; editing: boolean },
+  {
+    width,
+    height,
+    editing,
+    touch = true,
+  }: { width: number; height: number; editing: boolean; touch?: boolean },
   min = KEYBOARD_MIN,
 ): KeyboardState {
-  if (!editing) return { width, ref: height, low: height, up: false };
+  if (!editing) {
+    const kept =
+      touch && s !== null && width === s.width && s.ref !== null && s.ref - height >= min ? s.ref : null;
+    return { width, ref: kept ?? height, low: height, up: false };
+  }
   if (s === null || width !== s.width) {
     return s !== null && s.up
       ? { width, ref: null, low: height, up: true }
@@ -228,6 +241,7 @@ export function keyboardUpNow(): boolean {
     width: window.innerWidth,
     height,
     editing: takesText(document.activeElement),
+    touch: typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
   });
   // Safari on iOS: its keyboard leaves the layout viewport as it is, so the
   // visual viewport alone says so, with no reference needed.

@@ -211,6 +211,7 @@ export function Tiling({
   onFull,
   beside,
   said,
+  typing = false,
 }: {
   view: WorkspaceView;
   tiles: Tiles;
@@ -227,6 +228,10 @@ export function Tiling({
   onFull: (tab: Tab) => void;
   beside: (tab: Tab) => BesideAction;
   said: (s: string) => void;
+  /** Typing in a terminal on a phone, the keyboard up (AppShell,
+   * chromeAway): the phone bar steps aside so the terminal and its key bar
+   * keep the room; the pane header stays. */
+  typing?: boolean;
 }) {
   const { workspace } = useLem();
   const [prefs, setPrefs] = useViewPrefs();
@@ -603,8 +608,8 @@ export function Tiling({
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', full !== null && 'p-0')}>
       {/* A phone, or a workspace the fit rule shows one pane at a time: the
-          panes as chips (and on a phone the menus). */}
-      {(narrow || cramped) && full === null && tiles.zoom === null && (
+          panes as chips (and on a phone the menus); not while typing. */}
+      {(narrow || cramped) && full === null && tiles.zoom === null && !typing && (
         <PhoneBar tiles={tiles} menus={narrow} settling={settling} />
       )}
       <div

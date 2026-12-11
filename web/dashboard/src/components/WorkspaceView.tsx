@@ -647,6 +647,7 @@ export function WorkspaceView({
           onFull={enter}
           beside={beside}
           said={setSaid}
+          typing={typing && !full}
         />
       </section>
     );
