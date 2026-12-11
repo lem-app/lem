@@ -21,8 +21,9 @@
  *
  *   Needs you  what is unresolved, newest first, each with its action: a
  *              terminal that needs input or failed (the row opens it); an
- *              invitation (Accept, Decline; its name opens the whole
- *              invitation); someone who accepted the user's invitation
+ *              invitation (Review: its own dialog, where who invites is
+ *              shown and Accept, Decline and Report are; never answered
+ *              here); someone who accepted the user's invitation
  *              (Review); a machine approved or re-keyed (its page; Got it,
  *              the banner's acknowledgement through that one; Not you?).
  *   Recent     what happened, newest first, RECENT_MAX at most: terminals
@@ -64,7 +65,6 @@ import { useLem, useLoad } from '@/app-context';
 import { Eyebrow } from '@/components/brand';
 import { noticeText, useCurrentNames } from '@/components/MachineNotices';
 import { NOT_YOU } from '@/components/SecurityLists';
-import { invitationRefusal } from '@/components/sharing/Invitation';
 import { canOpenShared, openShared } from '@/components/sharing/SharedPage';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
@@ -273,42 +273,6 @@ function useGo(close: () => void): (i: ActivityItem) => void {
   };
 }
 
-/** An invitation's Accept and Decline, as the invitation's own (Invitation.tsx). */
-function InvitationAnswers({ item }: { item: ActivityItem }) {
-  const { api } = useLem();
-  const store = useSharingStore();
-  const [busy, setBusy] = useState<'accept' | 'decline' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const share = item.share;
-  if (share === undefined) return null;
-  const answer = async (o: 'accept' | 'decline') => {
-    setBusy(o);
-    setError(null);
-    try {
-      if (o === 'accept') await api.acceptInvitation({ share_id: share.id });
-      else await api.declineInvitation({ share_id: share.id });
-      await store?.refresh('shared');
-    } catch (e) {
-      setError(invitationRefusal(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <>
-      {error !== null && <span className="text-xs text-destructive">{error}</span>}
-      <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => void answer('decline')}>
-        {busy === 'decline' && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-        Decline
-      </Button>
-      <Button size="xs" variant="outline" disabled={busy !== null} onClick={() => void answer('accept')}>
-        {busy === 'accept' && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-        Accept
-      </Button>
-    </>
-  );
-}
-
 /** A machine notice's Got it (the acknowledgement through it) and Not you?. */
 function NoticeAnswers({ notice, close }: { notice: MachineNotice; close: () => void }) {
   const { ackThrough } = useNotices();
@@ -391,10 +355,11 @@ function NeedsYou({ items, close }: { items: readonly ActivityItem[]; close: () 
             detail={i.detail}
             at={i.at}
             onOpen={() => go(i)}
+            // An invitation is answered only in its own dialog, which shows
+            // who invites (name, address, provider) and has Report: never
+            // here.
             actions={
-              i.kind === 'invited' ? (
-                <InvitationAnswers item={i} />
-              ) : i.kind === 'accepted' ? (
+              i.kind === 'invited' || i.kind === 'accepted' ? (
                 <Button size="xs" variant="outline" onClick={() => go(i)}>
                   Review
                 </Button>

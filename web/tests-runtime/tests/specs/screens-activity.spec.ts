@@ -136,7 +136,7 @@ for (const [width, height] of [
     await blockedNotifications(page);
     await answers(page, 'recent');
     await signIn(page);
-    await expect(accountMenu(page)).toHaveAccessibleName('Account menu');
+    await expect(accountMenu(page)).toHaveAccessibleName(/^Account menu, [^,]+$/);
     await snap(page, `${width}-avatar`, false);
     await activityDialog(page);
     await expect(page.getByRole('list', { name: 'Recent' })).toBeVisible();
@@ -163,7 +163,7 @@ for (const [width, height] of [
     const fb = await resourceFrame(page, RES.termB);
     await fb.evaluate((d) => window.parent.postMessage({ v: 1, t: 'status', s: 'blocked' }, d), D);
     await go(page, '/');
-    await expect(accountMenu(page)).toHaveAccessibleName(/^Account menu, \d+ new$/);
+    await expect(accountMenu(page)).toHaveAccessibleName(/^Account menu, [^,]+, \d+ new$/);
     await snap(page, `${width}-avatar-dot`, false);
     await accountMenu(page).click();
     await expect(page.getByRole('menu', { name: 'Account' })).toBeVisible();
@@ -172,5 +172,19 @@ for (const [width, height] of [
     await activityDialog(page);
     await expect(page.getByRole('list', { name: 'Recent' })).toBeVisible();
     await snap(page, `${width}-dialog-both`, true);
+    if (width < 768) return;
+    // The sidebar collapsed to its rail: the avatar, with its dot, at its foot.
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Hide sidebar' }).click();
+    await expect(page.getByRole('button', { name: 'Show sidebar' })).toBeVisible();
+    await page.waitForTimeout(400);
+    const vp = page.viewportSize() ?? { width: 1280, height: 800 };
+    await page.screenshot({ path: `${OUT}/activity-${width}-rail-dot.png`, clip: { x: 0, y: vp.height - 260, width: 360, height: 260 } });
+    await accountMenu(page).click();
+    await expect(page.getByRole('menu', { name: 'Account' })).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/activity-${width}-rail-menu.png`, clip: { x: 0, y: vp.height - 260, width: 360, height: 260 } });
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Show sidebar' }).click();
   });
 }

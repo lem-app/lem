@@ -52,6 +52,8 @@ const change = (seq: number, over: Partial<MachineNotice> = {}): MachineNotice =
 
 let users = 0;
 
+const SECURE_NOTE = '[secure] an invitation answered without its own dialog';
+
 function setup({
   notices = [],
   sessions = async () => ({ provider: 'GitHub', sessions: [session(1, true)] }),
@@ -119,7 +121,7 @@ afterEach(() => {
 describe('the way in', () => {
   it('Activity is the account menu’s first item; with nothing pending, no dot anywhere', () => {
     setup();
-    expect(trigger().getAttribute('aria-label')).toBe('Account menu');
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada');
     expect(screen.queryByTestId('account-dot')).toBeNull();
     fireEvent.click(trigger());
     const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
@@ -129,7 +131,7 @@ describe('the way in', () => {
 
   it('the dot means Needs you or something new: on the avatar, by Activity, and in the name; it goes when dealt with', async () => {
     const { api } = setup({ notices: [change(7)] });
-    expect(trigger().getAttribute('aria-label')).toBe('Account menu, 1 new');
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada, 1 new');
     expect(screen.getByTestId('account-dot')).toBeTruthy();
     fireEvent.click(trigger());
     expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Activity, 1 new' })).toBeTruthy();
@@ -137,7 +139,7 @@ describe('the way in', () => {
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     // Dismissed on the banner: gone here too.
     fireEvent.click(within(screen.getByTestId('machine-notices')).getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(trigger().getAttribute('aria-label')).toBe('Account menu'));
+    await waitFor(() => expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada'));
     expect(api.ackNotices).toHaveBeenCalledWith(7);
     expect(screen.queryByTestId('account-dot')).toBeNull();
   });
@@ -184,13 +186,13 @@ describe('the Activity dialog', () => {
       a.terminal({ tabId: 'tab-9', label: 'build', machine: 'alpha' }, 'blocked');
       a.terminal({ tabId: 'tab-8', label: 'tests', machine: 'alpha' }, 'done');
     });
-    expect(trigger().getAttribute('aria-label')).toBe('Account menu, 2 new');
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada, 2 new');
     const d = openActivity();
     await within(d).findByRole('list', { name: 'Recent' });
     expect(sections(d)).toEqual(['Needs you', 'Recent']);
     // The done terminal keeps its dot while the dialog is open, but is seen.
     expect(section(d, 'Recent').querySelectorAll('[data-fresh="true"]')).toHaveLength(1);
-    expect(trigger().getAttribute('aria-label')).toBe('Account menu, 1 new');
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada, 1 new');
     const term = within(section(d, 'Needs you')).getByRole('button', { name: /build on alpha/ });
     expect(term.textContent).toContain('Needs you');
     fireEvent.click(term);
@@ -199,7 +201,7 @@ describe('the Activity dialog', () => {
     expect(location.pathname).toBe('/workspace');
     expect(screen.queryByRole('dialog')).toBeNull();
     act(() => a.attended('tab-9'));
-    expect(trigger().getAttribute('aria-label')).toBe('Account menu');
+    expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada');
   });
 
   it('[secure] opening it acknowledges no machine notice; Got it does, through the same endpoint, here and on the banner', async () => {
@@ -234,29 +236,52 @@ describe('the Activity dialog', () => {
     expect(within(section(d, 'Recent')).getAllByRole('listitem')).toHaveLength(2);
   });
 
-  it('an invitation waits with Accept and Decline, which answer it as the invitation does', async () => {
+  it('[secure] an invitation is never answered here: every control of it opens the invitation itself', async () => {
     const invite = shareN(1, { state: 'invited', owner_name: 'Bob', created_at: NOW - 60_000 });
-    let listed = [invite];
     const accept = vi.fn(async () => ({ ...invite, state: 'active' as const }));
+    const decline = vi.fn(async () => {});
     const api = {
       shares: async () => ({ shares: [] }),
-      shared: async () => ({ shares: listed, invitations_total: listed.length }),
+      shared: async () => ({ shares: [invite], invitations_total: 1 }),
     } as unknown as Api;
     const sharing = new SharingStore(api, { on: true, storage: localStorage, key: 'seen' });
     await sharing.refresh('owned');
     await sharing.refresh('shared');
-    setup({ sharing, extra: { acceptInvitation: accept } });
-    const d = openActivity();
-    const row = within(section(d, 'Needs you')).getByRole('listitem');
-    expect(row.textContent).toContain('Bob invited you to build');
-    expect(within(row).getByRole('button', { name: 'Decline' })).toBeTruthy();
-    listed = [];
-    await act(async () => {
-      fireEvent.click(within(row).getByRole('button', { name: 'Accept' }));
-      await Promise.resolve();
-    });
-    expect(accept).toHaveBeenCalledWith({ share_id: invite.id });
-    await waitFor(() => expect(within(d).queryByRole('list', { name: 'Needs you' })).toBeNull());
+    const row = () => {
+      setup({ sharing, extra: { acceptInvitation: accept, declineInvitation: decline } });
+      const d = openActivity();
+      return { d, row: within(section(d, 'Needs you')).getByRole('listitem') };
+    };
+    const first = row();
+    expect(first.row.textContent).toContain('Bob invited you to build');
+    // No control in the dialog says it answers an invitation.
+    const named = within(first.d)
+      .queryAllByRole('button')
+      .map((b) => b.textContent ?? '');
+    expect(
+      named.filter((t) => /accept|decline|join/i.test(t)),
+      SECURE_NOTE,
+    ).toEqual([]);
+    const count = within(first.row).getAllByRole('button').length;
+    expect(within(first.row).getByRole('button', { name: 'Review' })).toBeTruthy();
+    // Each of the row's controls, pressed on its own: none answers it, and
+    // each opens the invitation's own dialog (who invites; Accept, Decline
+    // and Report there).
+    for (let i = 0; i < count; i++) {
+      cleanup();
+      const { row: r } = row();
+      fireEvent.click(within(r).getAllByRole('button')[i] as HTMLElement);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(accept, SECURE_NOTE).not.toHaveBeenCalled();
+      expect(decline, SECURE_NOTE).not.toHaveBeenCalled();
+      const invitation = await screen.findByRole('dialog', {
+        name: /Bob wants to share a terminal with you/,
+      });
+      expect(within(invitation).getByRole('button', { name: 'Accept' })).toBeTruthy();
+      expect(screen.queryByRole('dialog', { name: 'Activity' })).toBeNull();
+    }
   });
 });
 
