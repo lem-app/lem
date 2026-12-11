@@ -2479,7 +2479,7 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "find": "        onClick();\n        window.focus();\n        onClick();\n",
         "replace": "        window.focus();\n",
         "count": 2
       }
@@ -2613,7 +2613,7 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "find": "        onClick();\n        window.focus();\n        onClick();\n",
         "replace": "        window.focus();\n",
         "count": 2
       }

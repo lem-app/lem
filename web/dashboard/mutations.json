@@ -1777,12 +1777,12 @@
     ]
   },
   "notify-hidden": {
-    "control": "ADR-0015 §10: a notification only while the page is hidden",
+    "control": "ADR-0015 §10: a notification only while the user is away (the page hidden, or its window without the focus)",
     "file": "src/runtime/notify.ts",
     "tests": ["src/runtime/notify.test.ts"],
     "edits": [
       {
-        "find": "    if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') return false;\n",
+        "find": "    if (!away()) return false;\n",
         "replace": ""
       }
     ]
@@ -1922,7 +1922,7 @@
     "tests": ["src/runtime/notify.test.ts"],
     "edits": [
       {
-        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "find": "        onClick();\n        window.focus();\n        onClick();\n",
         "replace": "        window.focus();\n"
       }
     ]

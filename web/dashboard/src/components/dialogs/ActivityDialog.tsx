@@ -180,7 +180,7 @@ function Row({
         </button>
       )}
       {actions !== undefined && (
-        <div className="flex shrink-0 items-center gap-1.5 py-1 max-md:basis-full max-md:pl-9 [&>*]:max-md:min-h-11">
+        <div className="flex shrink-0 items-center gap-1.5 py-1 max-md:basis-full max-md:pl-9 [&>*]:max-md:h-9 [&>*]:max-md:px-3.5">
           {actions}
         </div>
       )}
@@ -524,9 +524,11 @@ export function ActivityDialog({ close }: DialogProps<'activity'>) {
       className="max-md:m-0 max-md:h-dvh max-md:max-h-dvh max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top)]"
     >
       <DialogHeader>
-        <DialogTitle>Activity</DialogTitle>
+        <DialogTitle tabIndex={-1} data-autofocus className="focus:outline-none">
+          Activity
+        </DialogTitle>
       </DialogHeader>
-      <DialogBody className="gap-5 pb-3">
+      <DialogBody className="gap-5 pb-3 max-md:flex-1">
         {empty && <p className="text-sm text-muted-foreground">Nothing new.</p>}
         <NeedsYou items={a.needsYou} close={close} />
         {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
