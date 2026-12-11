@@ -68,11 +68,7 @@ export const LOCK_HOLD_MS = 15_000;
 
 export type Ended = Exclude<TabEnd, 'rekeyed'>;
 export type Outcome =
-  | { state: 'live' }
-  | { state: Ended }
-  | { state: 'rekeyed' }
-  | { state: 'unknown' }
-  | { state: 'none' };
+  { state: 'live' } | { state: Ended } | { state: 'rekeyed' } | { state: 'unknown' } | { state: 'none' };
 export type End = Exclude<Outcome, { state: 'live' }>;
 
 /** What the shell asks of navigator.locks (tests: a fake). */

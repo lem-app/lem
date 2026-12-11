@@ -153,14 +153,7 @@ const SHARE_MS = 1_000;
 const SESSION_ENDED = 4001;
 
 export type ConnStatus =
-  | 'loading'
-  | 'connecting'
-  | 'open'
-  | 'closed'
-  | 'failed'
-  | 'identity_failed'
-  | 'limited'
-  | 'stale';
+  'loading' | 'connecting' | 'open' | 'closed' | 'failed' | 'identity_failed' | 'limited' | 'stale';
 
 export interface ConnSnapshot {
   status: ConnStatus;

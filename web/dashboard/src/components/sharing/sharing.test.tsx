@@ -45,20 +45,22 @@ const LAPTOP = machine('m_1', 'laptop');
 
 type Fn<K extends keyof Api> = Api[K];
 type Fake = {
-  [K in
-    | 'shares'
-    | 'shared'
-    | 'createShare'
-    | 'confirmShare'
-    | 'revokeShare'
-    | 'dismissShareNotice'
-    | 'leaveShare'
-    | 'lookupInvitation'
-    | 'acceptInvitation'
-    | 'declineInvitation'
-    | 'machinePresence'
-    | 'sharedPresence'
-    | 'report']: Mock<Fn<K>>;
+  [
+    K in
+      | 'shares'
+      | 'shared'
+      | 'createShare'
+      | 'confirmShare'
+      | 'revokeShare'
+      | 'dismissShareNotice'
+      | 'leaveShare'
+      | 'lookupInvitation'
+      | 'acceptInvitation'
+      | 'declineInvitation'
+      | 'machinePresence'
+      | 'sharedPresence'
+      | 'report'
+  ]: Mock<Fn<K>>;
 } & Pick<Api, 'machines' | 'resources'>;
 
 /** An API with the inventory (laptop, its terminal build) and the share lists; `over` replaces calls. */
@@ -1850,12 +1852,10 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     asPhone();
     try {
       const api = fakeApi({
-        sharedPresence: vi.fn(
-          async (): Promise<PresenceResponse> => ({
-            online: true,
-            attached_by: [{ resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' }],
-          }),
-        ),
+        sharedPresence: vi.fn(async (): Promise<PresenceResponse> => ({
+          online: true,
+          attached_by: [{ resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' }],
+        })),
       });
       await render(<SharedLine tab={guestTab} shown />, api);
       const line = await screen.findByTestId('shared-line');
@@ -1923,15 +1923,13 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     asPhone();
     try {
       const api = fakeApi({
-        sharedPresence: vi.fn(
-          async (): Promise<PresenceResponse> => ({
-            online: true,
-            attached_by: [
-              { resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' },
-              { resource: TRM, user_id: 'u_bob', mode: 'view', name: 'Bob' },
-            ],
-          }),
-        ),
+        sharedPresence: vi.fn(async (): Promise<PresenceResponse> => ({
+          online: true,
+          attached_by: [
+            { resource: TRM, user_id: 'u_owner', mode: 'control', name: 'Lem' },
+            { resource: TRM, user_id: 'u_bob', mode: 'view', name: 'Bob' },
+          ],
+        })),
       });
       await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
       const pill = await screen.findByTestId('presence-pill');

@@ -50,9 +50,7 @@ export type ProgramState = 'idle' | 'working' | 'blocked' | 'done' | 'error';
 /** The frame messages this module takes (the schema's frame→D title,
  * status and bell). */
 export type SignalMessage =
-  | { v: 1; t: 'title'; s: string }
-  | { v: 1; t: 'status'; s: 'none' | ProgramState }
-  | { v: 1; t: 'bell' };
+  { v: 1; t: 'title'; s: string } | { v: 1; t: 'status'; s: 'none' | ProgramState } | { v: 1; t: 'bell' };
 
 export const SIGNAL_TYPES: ReadonlySet<string> = new Set(['title', 'status', 'bell']);
 

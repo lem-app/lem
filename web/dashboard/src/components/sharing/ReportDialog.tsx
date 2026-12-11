@@ -63,9 +63,7 @@ const MAX_TEXT = 4000;
  * invitation (not_found: the invitee is not a party until the API takes
  * the link as proof), or another failure. */
 type Refused =
-  | { busy: true; contact: string | null }
-  | { unfiled: true; contact: string | null }
-  | { text: string };
+  { busy: true; contact: string | null } | { unfiled: true; contact: string | null } | { text: string };
 
 /** An invitation by link the user has not accepted: the API does not take
  * a report for it yet (the user is no party to it). */

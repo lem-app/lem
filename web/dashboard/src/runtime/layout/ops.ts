@@ -63,14 +63,7 @@ import { normalise, pruneLeaves, share } from './normalise';
  *   missing     no such workspace, pane or split
  */
 export type Refusal =
-  | 'workspaces'
-  | 'panes'
-  | 'leaves'
-  | 'empty'
-  | 'duplicate'
-  | 'name'
-  | 'weights'
-  | 'missing';
+  'workspaces' | 'panes' | 'leaves' | 'empty' | 'duplicate' | 'name' | 'weights' | 'missing';
 
 export type Edit = { ok: true; layout: Layout } | { ok: false; why: Refusal };
 
@@ -147,8 +140,7 @@ export function paneFor(l: Layout, p: Omit<PaneDoc, 'id'>): PaneDoc | undefined 
 }
 
 export type Opened =
-  | { ok: true; layout: Layout; pane: string; workspace: string }
-  | { ok: false; why: Refusal };
+  { ok: true; layout: Layout; pane: string; workspace: string } | { ok: false; why: Refusal };
 
 /**
  * Opens a resource (§4.7, O-7): its pane if it has one; else a new pane that
