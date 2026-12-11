@@ -77,8 +77,7 @@ export const LEM_UPDATE_SINCE = 'v0.1.4';
  * installer, whose `command` is the dashboard's install line (null when
  * none is configured). */
 export type EngineUpdateWay =
-  | { by: 'lem-update'; command: 'lem update' }
-  | { by: 'installer'; command: string | null };
+  { by: 'lem-update'; command: 'lem update' } | { by: 'installer'; command: string | null };
 
 /** `lem update` for an engine from v0.1.4 on (a release candidate of it
  * included); the installer for an older one and for one whose version

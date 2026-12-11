@@ -100,9 +100,11 @@ function cp(start: { revision: number; state: WorkspaceState }) {
   const s = { revision: start.revision, state: start.state };
   const puts: { revision: number; state: WorkspaceState }[] = [];
   const api = {
-    workspace: vi.fn(
-      async (): Promise<WorkspaceResponse> => ({ user_id: U, revision: s.revision, state: s.state }),
-    ),
+    workspace: vi.fn(async (): Promise<WorkspaceResponse> => ({
+      user_id: U,
+      revision: s.revision,
+      state: s.state,
+    })),
     putWorkspace: vi.fn(
       async (_u: string, revision: number, state: WorkspaceState): Promise<WorkspacePut> => {
         puts.push({ revision, state });
