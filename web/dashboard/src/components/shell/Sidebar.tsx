@@ -16,8 +16,8 @@
 /**
  * The sidebar (md and up; spec §2 "Shell"): the logo and Hide sidebar, the
  * main navigation, and, pinned to the bottom, relay usage and the account
- * menu (Settings & security; with the Workspaces view on, the pane style,
- * Focus and Notifications; Sign out). Hidden, the rail (SidebarRail) takes
+ * menu (Activity, Settings & security; with the Workspaces view on, the
+ * pane style and Focus; Sign out). Hidden, the rail (SidebarRail) takes
  * its place on every page. Below md neither is displayed, so their account
  * menu is never a second visible one (the top bar has that one).
  */

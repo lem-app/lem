@@ -26,7 +26,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, notificationsOn, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 180_000 });
@@ -113,8 +113,7 @@ test('terminal status on the tabs', async ({ page }) => {
   }
 
   await shoot(page, 'notify-off');
-  await page.getByRole('button', { name: 'Notifications' }).click();
-  await expect(page.getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-pressed', 'true');
+  await notificationsOn(page);
   await page.mouse.move(640, 600);
   await shoot(page, 'notify-on');
 });
@@ -149,7 +148,7 @@ test('terminal status in the panes’ headers (LEM_PANES on)', async ({ page }) 
     await run(page, a, 'st-working', 'st-working done');
     await run(page, b, 'titlelong', 'titlelong done');
     await run(page, b, 'st-blocked', 'st-blocked done');
-    await page.getByRole('button', { name: 'Notifications' }).click();
+    await notificationsOn(page);
     await page.mouse.move(640, 600);
     await shootPage(page, 'panes-headers');
     // termA alone in another workspace, ringing while not shown.

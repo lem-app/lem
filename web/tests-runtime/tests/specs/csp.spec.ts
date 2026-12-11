@@ -18,7 +18,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
+import { RES, SECURE, accountItem, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
 
 test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
   const violations = await watchCsp(context);
@@ -121,7 +121,7 @@ test('O-14: every dialog opens with no CSP violation and no style element in the
   await expect(search.getByRole('option').first()).toBeVisible();
   expect(await styleElements(page), `${SECURE} a style element with search results shown`).toEqual([]);
   await escape(search);
-  await escape(await check('Security activity', () => header.getByRole('button', { name: /^Security activity/ }).click()));
+  await escape(await check('Activity', async () => (await accountItem(page, 'Activity')).click()));
   await go(page, `/machines/${RES.termA.machine}`);
   await escape(await check('Remove alpha', () => page.getByRole('button', { name: 'Remove machine' }).click(), 'alertdialog'));
   await escape(await check('Rename machine', () => page.getByRole('button', { name: 'Rename', exact: true }).click()));

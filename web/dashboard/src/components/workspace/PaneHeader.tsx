@@ -72,6 +72,7 @@ import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { SharedLine } from '@/components/sharing/Presence';
 import { SafariLine } from '@/components/own-tab/OwnTab';
+import { AccountMenu } from '@/components/shell/AccountMenu';
 import { Button } from '@/components/ui/button';
 import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
@@ -668,6 +669,7 @@ export function PhoneBar({
             <SquaresFourIcon aria-hidden="true" />
             <span className="truncate">Workspace: {label}</span>
           </MenuButton>
+          <AccountMenu compact view />
         </div>
       )}
       {keys.length > 1 && (

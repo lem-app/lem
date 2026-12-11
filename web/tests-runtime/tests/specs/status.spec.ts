@@ -24,7 +24,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, SECURE, activateFrame, closeConnections, hostLog, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, SECURE, activateFrame, closeConnections, hostLog, notificationsOn, notificationsSwitch, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 interface Spy {
@@ -238,11 +238,12 @@ test('[secure] notifications: none without the user\'s click, the permission ask
   expect(s.notes, `${SECURE} a notification without the opt-in`).toEqual([]);
   expect(s.asks, `${SECURE} the permission was asked without the click`).toBe(0);
   // The user's click.
-  const toggle = workspace(page).getByRole('button', { name: 'Notifications' });
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  const toggle = await notificationsSwitch(page);
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
   expect((await spy(page)).asks).toBe(1);
+  await page.keyboard.press('Escape');
   // Hidden, a program needs the user: one notification, the dashboard's words.
   await activateFrame(page, f);
   await f.locator('.xterm').click();
@@ -261,7 +262,11 @@ test("[secure] the browser's permission alone turns nothing on: no notification 
   await statusPage(page, 'granted');
   await signIn(page);
   const f = await shell(page, RES.termA);
-  await expect(workspace(page).getByRole('button', { name: 'Notifications' }), `${SECURE} on without the user's click`).toHaveAttribute('aria-pressed', 'false');
+  await expect(await notificationsSwitch(page), `${SECURE} on without the user's click`).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
+  // The dialog gave the focus back to the account menu: the terminal again.
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
   await run(page, f, 'st-working', 'st-working done');
   await page.keyboard.type('belllater\r');
   await setHidden(page, true);
@@ -278,8 +283,7 @@ test("[secure] a notification's click leaves the keys in the dashboard, on the n
   await signIn(page);
   await shell(page, RES.termB);
   const fa = await shell(page, RES.termA);
-  await workspace(page).getByRole('button', { name: 'Notifications' }).click();
-  await expect(workspace(page).getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-pressed', 'true');
+  await notificationsOn(page);
   await activateFrame(page, fa);
   await fa.locator('.xterm').click();
   // termB, not shown, rings while the page is hidden; termA has the keys.
@@ -313,8 +317,7 @@ test('[secure] a compromised terminal frame: at most 4 titles a second, the last
   await statusPage(page, 'granted');
   await signIn(page);
   const f = await shell(page, RES.termA);
-  await workspace(page).getByRole('button', { name: 'Notifications' }).click();
-  await expect(workspace(page).getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-pressed', 'true');
+  await notificationsOn(page);
   // Every text the tab's title takes, recorded in the dashboard's window.
   await page.evaluate(() => {
     const w = window as unknown as { __titles: string[] };
@@ -344,7 +347,7 @@ test("[secure] an app frame's title, status and bell are dropped: an app's scrip
   await statusPage(page, 'granted');
   await signIn(page);
   await open(page, RES.a1);
-  await workspace(page).getByRole('button', { name: 'Notifications' }).click();
+  await notificationsOn(page);
   const f = await resourceFrame(page, RES.a1);
   await setHidden(page, true);
   await f.evaluate((d) => {
@@ -392,8 +395,7 @@ test("[secure] a view-only guest: no title from the owner's machine; its state a
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
-  await workspace(page).getByRole('button', { name: 'Notifications' }).click();
-  await expect(workspace(page).getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-pressed', 'true');
+  await notificationsOn(page);
   await setHidden(page, true);
   const r = await fetch(`${HOST_API}/view?do=status`);
   expect(r.status).toBe(200);

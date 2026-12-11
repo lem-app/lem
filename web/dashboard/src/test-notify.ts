@@ -47,6 +47,13 @@ export function setVisibility(v: DocumentVisibilityState): void {
 
 export function resetVisibility(): void {
   Reflect.deleteProperty(document, 'visibilityState');
+  Reflect.deleteProperty(document, 'hasFocus');
+}
+
+/** Whether the window has the focus, as tests set it (removed by
+ * resetVisibility). */
+export function setFocus(has: boolean): void {
+  Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => has });
 }
 
 /** A clock for a SignalStore: time moves only by advance, which runs the

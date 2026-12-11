@@ -15,12 +15,9 @@
 
 /**
  * The top bar, the page's only <header> (spec §2 "Shell"): the breadcrumb,
- * Search (⌘K / Ctrl+K), Create and Security activity (a dot, and "new" in
- * its name, while machine notices are undismissed). Below md it also
- * carries the logo and the account menu (the sidebar is not shown there), and the
- * main navigation as a strip that scrolls sideways; Security activity stays,
- * as an icon like Search. A staging deployment says "Staging"
- * after the breadcrumb.
+ * Search (⌘K / Ctrl+K) and Create. Below md it also carries the logo and
+ * the account menu (the sidebar is not shown there; Activity is in it), and the main navigation as a strip that scrolls sideways. A staging
+ * deployment says "Staging" after the breadcrumb.
  */
 
 import {
@@ -32,7 +29,6 @@ import {
   LayoutIcon,
   MagnifyingGlassIcon,
   PlusIcon,
-  ShieldWarningIcon,
   TerminalWindowIcon,
   UsersThreeIcon,
   type Icon,
@@ -45,7 +41,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/card';
 import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
-import { useNotices } from '@/lib/notices';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -198,10 +193,6 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
 export function TopBar({ route, open, className }: { route: Route; open: number; className?: string }) {
   const lem = useLem();
   const dialogs = useDialogs();
-  // Undismissed machine notices: the dot, shared with the banner, so
-  // dismissing the banner clears it.
-  const fresh = useNotices().notices.length > 0;
-  const activity = fresh ? 'Security activity, new' : 'Security activity';
   return (
     <header
       className={cn(
@@ -243,22 +234,6 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
           <Button size="sm" onClick={() => dialogs.open({ kind: 'create' })}>
             <PlusIcon aria-hidden="true" />
             Create
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="relative"
-            aria-label={activity}
-            title={activity}
-            onClick={() => dialogs.open({ kind: 'activity' })}
-          >
-            <ShieldWarningIcon aria-hidden="true" />
-            {fresh && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 right-1.5 size-2 rounded-full bg-brand ring-2 ring-background"
-              />
-            )}
           </Button>
           <AccountMenu compact className="md:hidden" />
         </div>

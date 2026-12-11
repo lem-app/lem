@@ -28,7 +28,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, go, open, openConnection, screenshotPage, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, activityDialog, go, open, openConnection, screenshotPage, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
@@ -274,10 +274,9 @@ test('screens: dialogs', async ({ page }) => {
   await dialogShot(page, '26-dialog-search');
   await escape();
 
-  await header.getByRole('button', { name: /^Security activity/ }).click();
-  await expect(page.getByRole('dialog', { name: 'Security activity' })).toBeVisible();
+  await activityDialog(page);
   await page.waitForTimeout(500);
-  await dialogShot(page, '27-dialog-security-activity');
+  await dialogShot(page, '27-dialog-activity');
   await escape();
 
   await page.getByRole('button', { name: 'Remove machine' }).click();

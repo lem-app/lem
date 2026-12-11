@@ -15,19 +15,23 @@
 
 /**
  * The account menu: the signed-in user as one button (the sidebar's foot:
- * avatar, name and email; the phone's top bar and the sidebar's strip: the
- * avatar alone), opening Settings & security, the Workspaces view's pane
- * style, Focus and Notifications (with `view`), and Sign out, last.
+ * avatar, name and email; the phone's bars and the sidebar's rail: the
+ * avatar alone), opening Activity (first: the Activity dialog,
+ * dialogs/ActivityDialog.tsx), Settings & security, the Workspaces view's
+ * pane style and Focus (with `view`), and Sign out, last. While anything
+ * waits on the user or is new (the activity's unseenCount), the brand dot
+ * is on the avatar, wherever it is, and by Activity, and the button's name
+ * says how many.
  */
 
-import { CaretUpDownIcon, GearSixIcon, SignOutIcon } from '@phosphor-icons/react';
-import { useSyncExternalStore } from 'react';
+import { BellSimpleIcon, CaretUpDownIcon, GearSixIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
+import { useUnseen } from '@/components/dialogs/ActivityDialog';
+import { useDialogs } from '@/components/dialogs/controller';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
-import { notifierFor } from '@/runtime/notify';
 
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -36,16 +40,22 @@ export function initials(name: string): string {
   return (first + last).toUpperCase();
 }
 
-function Avatar({ name, className }: { name: string; className?: string }) {
+function Avatar({ name, dot, className }: { name: string; dot: boolean; className?: string }) {
   return (
     <span
       aria-hidden="true"
       className={cn(
-        'grid size-8 shrink-0 place-items-center rounded-full bg-highlight text-[12px] font-semibold text-foreground',
+        'relative grid size-8 shrink-0 place-items-center rounded-full bg-highlight text-[12px] font-semibold text-foreground',
         className,
       )}
     >
       {initials(name)}
+      {dot && (
+        <span
+          className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-brand ring-2 ring-surface"
+          data-testid="account-dot"
+        />
+      )}
     </span>
   );
 }
@@ -57,7 +67,7 @@ export function AccountMenu({
 }: {
   /** The avatar alone. */
   compact?: boolean;
-  /** The Workspaces view's pane style, Focus and Notifications too. */
+  /** The Workspaces view's pane style and Focus too. */
   view?: boolean;
   /** The wrapper's classes (its width in a row; hidden at a width). */
   className?: string;
@@ -65,9 +75,15 @@ export function AccountMenu({
   const lem = useLem();
   const { user } = lem.session;
   const [prefs, set] = useViewPrefs();
-  const notifier = notifierFor(user.id);
-  const notify = useSyncExternalStore(notifier.subscribe, notifier.snapshot);
+  const dialogs = useDialogs();
+  const unseen = useUnseen();
   const items: MenuItem[] = [
+    {
+      label: 'Activity',
+      icon: <BellSimpleIcon aria-hidden="true" />,
+      badge: unseen > 0 ? `${unseen} new` : undefined,
+      onSelect: () => dialogs.open({ kind: 'activity' }),
+    },
     {
       label: 'Settings & security',
       icon: <GearSixIcon aria-hidden="true" />,
@@ -97,23 +113,6 @@ export function AccountMenu({
           },
         ] satisfies MenuItem[])
       : []),
-    // Notifications as the tab strip's bell has them (NotifyToggle.tsx): the
-    // browser's permission asked in this click; none where the browser has none.
-    ...(view && notify !== 'unsupported'
-      ? ([
-          {
-            kind: 'checkbox',
-            label: 'Notifications',
-            checked: notify === 'on',
-            disabled: notify === 'blocked',
-            title: notify === 'blocked' ? 'Notifications are blocked in this browser' : undefined,
-            onSelect: () => {
-              if (notify === 'on') notifier.turnOff();
-              else void notifier.turnOn();
-            },
-          },
-        ] satisfies MenuItem[])
-      : []),
     { section: '', label: 'Sign out', icon: <SignOutIcon aria-hidden="true" />, onSelect: lem.signOut },
   ];
   return (
@@ -126,12 +125,12 @@ export function AccountMenu({
         !compact &&
           'h-auto w-full min-w-0 justify-start gap-2.5 px-1.5 py-1 text-left font-normal text-foreground',
       )}
-      aria-label={`Account menu, ${user.name}`}
+      aria-label={`Account menu, ${user.name}${unseen > 0 ? `, ${unseen} new` : ''}`}
       title={user.email ?? user.name}
       menuLabel="Account"
       items={items}
     >
-      <Avatar name={user.name} className={cn(compact && 'size-7 text-[11px]')} />
+      <Avatar name={user.name} dot={unseen > 0} className={cn(compact && 'size-7 text-[11px]')} />
       {!compact && (
         <>
           <span className="flex min-w-0 flex-1 flex-col leading-tight">

@@ -67,7 +67,8 @@ export const STATE_WORD: Record<ProgramState, string> = {
   error: 'Failed',
 };
 
-const STATE_ICON: Record<ProgramState, { icon: Icon; className: string }> = {
+/** The dashboard's mark for each state (here, and the Activity dialog's rows). */
+export const STATE_ICON: Record<ProgramState, { icon: Icon; className: string }> = {
   idle: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
   working: { icon: CircleNotchIcon, className: 'text-sky-600 motion-safe:animate-spin' },
   blocked: { icon: HandIcon, className: 'text-amber-600' },

@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+//
+// This file is part of Lem.
+//
+// Lem is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Lem is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
+// Public License for more details.
+
+// The user's activity: what needs them and what happened, from each
+// source; the dot's count (Needs you, and Recent's new items); seen on the
+// dialog's open; a terminal's item resolved when it is looked at; the
+// new-item stream the notifications come from; never a shared terminal.
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MachineNotice } from '@/api/types';
+import type { SharingSnapshot } from '@/lib/share-store';
+import { fakeApi, fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
+import { share, shareN } from '@/test-sharing';
+import { ActivityStore, activityFor, SHARING_WINDOW_MS, type ActivityItem } from './activity';
+import { notifierFor, notifyKey } from './notify';
+import { SignalStore } from './terminal-signals';
+
+const T0 = 1_800_000_000_000;
+const ABOUT = { tabId: 't1', label: 'build', machine: 'alpha' };
+
+const notice = (seq: number, over: Partial<MachineNotice> = {}): MachineNotice => ({
+  seq,
+  kind: 'added',
+  machine_id: `m_${seq}`,
+  alias: `box ${seq}`,
+  at: T0 - seq * 1000,
+  ...over,
+});
+
+function sharing(over: Partial<SharingSnapshot> = {}): SharingSnapshot {
+  return {
+    state: 'on',
+    apps: false,
+    owned: { state: 'ok', value: [] },
+    shared: { state: 'ok', value: [] },
+    sharedMore: 0,
+    seenAt: 0,
+    ...over,
+  };
+}
+
+const ids = (items: readonly ActivityItem[]) => items.map((i) => i.id);
+
+/** A store whose clock the test moves. */
+function store() {
+  const clock = { t: T0 };
+  const a = new ActivityStore(() => clock.t);
+  return { a, clock };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  setVisibility('visible');
+});
+afterEach(resetVisibility);
+
+describe('ActivityStore', () => {
+  it('terminals: needs input or failed wait on the user; done and bell are recent; looking resolves and sees', () => {
+    const { a, clock } = store();
+    clock.t += 1000;
+    a.terminal(ABOUT, 'blocked');
+    clock.t += 1000;
+    a.terminal({ ...ABOUT, tabId: 't2', label: 'tests' }, 'error');
+    clock.t += 1000;
+    a.terminal({ ...ABOUT, tabId: 't3', label: 'docs' }, 'bell');
+    let s = a.snapshot();
+    expect(s.needsYou.map((i) => [i.id, i.kind, i.title, i.detail])).toEqual([
+      ['term-need:t2', 'failed', 'tests on alpha', 'Failed'],
+      ['term-need:t1', 'needs-you', 'build on alpha', 'Needs you'],
+    ]);
+    expect(s.recent.map((i) => [i.id, i.kind, i.unseen])).toEqual([['term-bell:t3', 'bell', true]]);
+    expect(s.unseenCount).toBe(3);
+    // Looked at: what waited is resolved, the recent item seen (still listed).
+    a.attended('t1');
+    a.attended('t3');
+    s = a.snapshot();
+    expect(ids(s.needsYou)).toEqual(['term-need:t2']);
+    expect(s.recent.map((i) => i.unseen)).toEqual([false]);
+    expect(s.unseenCount).toBe(1);
+    // Done: recent, and the program moved on: nothing waits any more.
+    clock.t += 1000;
+    a.terminal({ ...ABOUT, tabId: 't2', label: 'tests' }, 'done');
+    s = a.snapshot();
+    expect(s.needsYou).toEqual([]);
+    expect(ids(s.recent)).toEqual(['term-done:t2', 'term-bell:t3']);
+  });
+
+  it('opening the dialog sees every recent item, never what needs the user', () => {
+    const { a, clock } = store();
+    clock.t += 1000;
+    a.terminal(ABOUT, 'blocked');
+    a.terminal({ ...ABOUT, tabId: 't2' }, 'done');
+    a.setNotices([notice(5, { at: clock.t })]);
+    expect(a.snapshot().unseenCount).toBe(3);
+    clock.t += 1000;
+    a.opened();
+    const s = a.snapshot();
+    expect(s.recent.every((i) => !i.unseen)).toBe(true);
+    expect(s.needsYou).toHaveLength(2);
+    expect(s.unseenCount).toBe(2);
+  });
+
+  it('sharing: invitations and acceptances wait on the user; access given, joined and ended are recent', () => {
+    const { a } = store();
+    const recent = T0 - 60_000;
+    a.setSharing(
+      sharing({
+        shared: {
+          state: 'ok',
+          value: [
+            shareN(1, { state: 'invited', owner_name: 'Bob', created_at: recent }),
+            shareN(2, { state: 'active', not_after: recent + 7 * 86400_000 }),
+            shareN(3, { state: 'revoked', ended_at: recent }),
+            shareN(4, { state: 'ended', ended_at: T0 - SHARING_WINDOW_MS - 1 }),
+            shareN(5, { state: 'left', ended_at: recent }),
+          ],
+        },
+        sharedMore: 2,
+        owned: {
+          state: 'ok',
+          value: [
+            shareN(6, { state: 'accepted', grantee_name: 'Cy', grantee_id: 'u_c', created_at: recent - 1 }),
+            shareN(7, {
+              state: 'active',
+              joined_notice: true,
+              grantee_name: 'Di',
+              grantee_id: 'u_d',
+              not_after: recent + 7 * 86400_000,
+            }),
+          ],
+        },
+      }),
+    );
+    const s = a.snapshot();
+    expect(s.needsYou.map((i) => i.kind)).toEqual(['invited', 'accepted', 'invited-more']);
+    expect(s.needsYou[0]?.title).toBe(`Bob invited you to build`);
+    expect(s.recent.map((i) => i.kind).sort()).toEqual(['ended', 'given', 'joined']);
+    // Too old, or the user's own act: not listed.
+    for (const n of [4, 5]) expect(JSON.stringify(s)).not.toContain(shareN(n).id);
+    // The page loaded after them: seen.
+    expect(s.recent.every((i) => !i.unseen)).toBe(true);
+    expect(s.unseenCount).toBe(3);
+  });
+
+  it("access given after the Shared with me count's seenAt (and this page's load) is new", () => {
+    const { a, clock } = store();
+    clock.t += 60_000;
+    const given = T0 + 1000;
+    a.setSharing(
+      sharing({
+        seenAt: T0 - 1,
+        shared: { state: 'ok', value: [shareN(2, { state: 'active', not_after: given + 7 * 86400_000 })] },
+      }),
+    );
+    expect(a.snapshot().recent.map((i) => i.unseen)).toEqual([true]);
+    a.setSharing(
+      sharing({
+        seenAt: given + 1,
+        shared: { state: 'ok', value: [shareN(2, { state: 'active', not_after: given + 7 * 86400_000 })] },
+      }),
+    );
+    expect(a.snapshot().recent.map((i) => i.unseen)).toEqual([false]);
+  });
+
+  it('sharing off: nothing', () => {
+    const { a } = store();
+    a.setSharing(sharing({ state: 'off', shared: { state: 'ok', value: [share()] } }));
+    expect(a.snapshot()).toMatchObject({ needsYou: [], recent: [], unseenCount: 0 });
+  });
+
+  it('security: each undismissed notice waits on the user until acknowledged; the first answer only primes', () => {
+    const { a } = store();
+    const got: ActivityItem[] = [];
+    a.onNew((i) => got.push(i));
+    a.setNotices([notice(2), notice(1, { kind: 'rekeyed' })]);
+    expect(a.snapshot().needsYou.map((i) => [i.id, i.kind])).toEqual([
+      ['machine:1', 'machine-rekeyed'],
+      ['machine:2', 'machine-added'],
+    ]);
+    expect(got).toEqual([]);
+    a.setNotices([notice(3), notice(2), notice(1, { kind: 'rekeyed' })]);
+    expect(ids(got)).toEqual(['machine:3']);
+    a.setNotices([]);
+    expect(a.snapshot()).toMatchObject({ needsYou: [], unseenCount: 0 });
+  });
+
+  it('a new invitation after the first answer is new; one there at the load is not', () => {
+    const { a } = store();
+    const got: string[] = [];
+    a.onNew((i) => got.push(i.id));
+    a.setSharing(sharing({ shared: { state: 'ok', value: [shareN(1)] } }));
+    a.setSharing(sharing({ shared: { state: 'ok', value: [shareN(1), shareN(2)] } }));
+    expect(got).toEqual([`share-invited:${shareN(2).id}`]);
+  });
+
+  it('[secure] a shared terminal never makes an item; its own does, resolved when looked at or reset', () => {
+    const a = activityFor('u-act');
+    const h = hide();
+    const guest = new SignalStore(fakeClock());
+    guest.meta = { userId: 'u-act', tabId: 'g1', label: 'their shell', machine: 'their box', guest: true };
+    guest.take({ v: 1, t: 'bell' });
+    guest.take({ v: 1, t: 'status', s: 'blocked' });
+    expect(guest.snapshot.attention).toBe(true);
+    expect(a.snapshot()).toMatchObject({ needsYou: [], recent: [] });
+    const own = new SignalStore(fakeClock());
+    own.meta = { userId: 'u-act', tabId: 'o1', label: 'shell', machine: 'laptop', guest: false };
+    own.take({ v: 1, t: 'status', s: 'blocked' });
+    expect(ids(a.snapshot().needsYou)).toEqual(['term-need:o1']);
+    h.restore();
+    own.setShown(true);
+    expect(a.snapshot().needsYou).toEqual([]);
+    own.setShown(false);
+    const h2 = hide();
+    own.take({ v: 1, t: 'status', s: 'error' });
+    expect(ids(a.snapshot().needsYou)).toEqual(['term-need:o1']);
+    own.reset();
+    expect(a.snapshot().needsYou).toEqual([]);
+    h2.restore();
+  });
+
+  it("[secure] the notifications come from the activity: a terminal's in its fixed words, never for a shared one", () => {
+    const shown: string[] = [];
+    const n = notifierFor('u-act-n');
+    Object.assign(n, { api: fakeApi('granted', shown) });
+    localStorage.setItem(notifyKey('u-act-n'), 'on');
+    const h = hide();
+    const a = activityFor('u-act-n');
+    a.terminal(ABOUT, 'done');
+    a.setNotices([notice(1)]);
+    a.setNotices([notice(2), notice(1)]);
+    const guest = new SignalStore(fakeClock());
+    guest.meta = { userId: 'u-act-n', tabId: 'g', label: 'their shell', machine: 'box', guest: true };
+    guest.take({ v: 1, t: 'bell' });
+    h.restore();
+    expect(shown).toEqual(['Lem|build on alpha: Done', 'Lem|A machine was approved on your account']);
+  });
+});
