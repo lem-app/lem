@@ -93,6 +93,9 @@ lem_load() {
     esac
   fi
   lem_env_format "$LEM_ENV" || exit 1
+  # Whether this is staging is lem.env's to say, never the caller's
+  # environment's (lem-staging-pull, lem-promote, lem-render).
+  unset LEM_STAGING LEM_STAGING_URL
   set -a
   # shellcheck disable=SC1090 # checked above: assignments only
   . "$LEM_ENV"
@@ -188,6 +191,14 @@ lem_load() {
     # control.json only, as LEM_OWN_TABS.
     LEM_PANES="${LEM_PANES:-off}"
     lem_need LEM_PANES '^(on|off)$' "on or off"
+    # A staging instance (docs/operations/staging.md): off unless on. On,
+    # the dashboard says "Staging", and deploy/bin/lem-staging-pull may run
+    # here; lem-promote, production's, refuses to. Production never sets it.
+    LEM_STAGING="${LEM_STAGING:-off}"
+    lem_need LEM_STAGING '^(on|off)$' "on or off"
+    # Where lem-promote, on production, reads what staging runs.
+    LEM_STAGING_URL="${LEM_STAGING_URL:-https://staging.lem.gg}"
+    lem_need LEM_STAGING_URL "$LEM_RE_URL" "an https URL (staging's dashboard)"
     LEM_ADMIN_RELAY_BUDGET="${LEM_ADMIN_RELAY_BUDGET:-}"
     [[ "$LEM_ADMIN_RELAY_BUDGET" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
       lem_die "$LEM_ENV: LEM_ADMIN_RELAY_BUDGET must be empty or a whole number of MB or GB (900GB)"
@@ -464,6 +475,24 @@ lem_nginx_env() {
   local id
   id="$(lem_compose ps --all --quiet nginx 2>/dev/null)" && [ -n "$id" ] || return 1
   docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" | sed -n "s/^$1=//p"
+}
+
+# lem_stun_problem, on the CP: prints what is wrong with the STUN server
+# control.json hands both ends of every connection (stun:LEM_TURN_HOST:3478,
+# the relay's coturn), as seen from this host, and nothing when it answers.
+# Without STUN neither end learns its public address, so no terminal or app
+# connects from outside the machine's own network, while /healthz, sign-in
+# and the engines' control channel all look fine. One binding request from
+# the probe service (the control image, lem-control's way out, nothing
+# mounted). Its exit status 3 is a STUN failure; any other (Docker, an
+# image from before the probe) prints nothing: only a missing answer warns.
+lem_stun_problem() {
+  [ "$LEM_ROLE" = cp ] || return 0
+  local out rc=0
+  out="$(timeout 60 "${LEM_COMPOSE[@]}" --profile probe run --rm --no-deps -T probe "$LEM_TURN_HOST:3478" 2>/dev/null)" || rc=$?
+  [ "$rc" = 3 ] || return 0
+  out="$(head -n 1 <<<"$out" | tr -cd '[:alnum:] .,:-')"
+  echo "STUN at $LEM_TURN_HOST:3478: ${out:-no answer}: no terminal or app can connect from outside the machine's own network. Run the relay at that name, or fix LEM_TURN_HOST (docs/operations/self-host.md, \"Relay and STUN\")"
 }
 
 # lem_cert_cat prints the certificate lego holds (nothing if none yet),

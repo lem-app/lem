@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The staging instance deploys main's newest green build by itself
+# (deploy/bin/lem-staging-pull, docs/operations/staging.md). Installed and
+# enabled by provision.sh only where lem.env says LEM_STAGING=on; the
+# script refuses to run anywhere else.
+[Unit]
+Description=Lem staging: deploy main's newest green build
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# git, docker and cosign read their settings under HOME, which systemd
+# leaves unset for a root service.
+Environment=HOME=/root
+ExecStart=/opt/lem/deploy/bin/lem-staging-pull
+# A pull of the image, the tree, a backup and a health check: well under.
+TimeoutStartSec=15min
+# Stopping it mid-switch is safe: the next run finishes or reverts it.
+KillMode=mixed

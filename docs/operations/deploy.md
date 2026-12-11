@@ -65,7 +65,7 @@ value that does not check out):
 | `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, sets `/var/lib/lem/admin` (and makes the `lem-admin` group, with the admin dashboard on), starts the stack; TURN: reads the addresses from the instance metadata |
 | `lem-renew` | twice a day (`lem-renew.timer`), and by hand | lego; reloads nginx (SIGHUP) or coturn (SIGUSR2) only if the certificate changed |
 | `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id; by hand, `--same-instance` reopens a gate closed on its own instance (the metadata service must name the recorded id: [`backup-restore.md`](backup-restore.md)) |
-| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
+| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; CP: a notice in the journal, never a warning, when the relay's STUN does not answer from this host (`lem-control stun-probe`); TURN: the byte stop, counted and enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
 | `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
 | `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it; TURN with a relay allowance: rotates coturn's log first |
 | `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, limits, abuse reports, restore steps) |
@@ -706,8 +706,12 @@ sudo docker logs lem-turn-coturn-1 2>&1 | grep 'allocation new' | sed -n 's/.*us
 ```
 
 The last line counts allocations per relay handle: one handle far above the rest is one user's app.
-Direct connections keep working; only relay is off, for everyone, until the month ends (UTC) or you
-act:
+coturn is also the only STUN server, so relay and STUN are both off, for everyone, until the month
+ends (UTC) or you act: a connection works only where the browser reaches the machine at its own
+address (one network, or a machine with a public address), and the CP's self-check logs a notice
+that STUN does not answer (`journalctl -t lem | grep NOTICE`; [`self-host.md`](self-host.md), "Relay
+and STUN"). The notice leaves the CP's `/healthz` alone, so `lem-app-https` still means the control
+plane itself. Act:
 
 - A hostile or broken app: find its user (`lem-admin list` shows users; the handle is
   HMAC(secret, user id), so compare with a handle the CP mints for each suspect, or ask), then

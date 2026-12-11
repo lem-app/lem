@@ -99,6 +99,13 @@ export const SWALLOW_MS = 800;
 /** A key whose release D never sees (let go in another window) holds the
  * swallow no longer than this past SWALLOW_MS. */
 export const SWALLOW_MAX_MS = 5000;
+/** After the frame with the keys stops being shown by no act of the user's
+ * on this device (another device's document, an inventory read, a share's
+ * end), Enter and Space do nothing in D's chrome this long (ADR-0015 §6.3
+ * rule 3, as CopyAsk arms its buttons): `rm -rf bu`, Tab, Enter typed into a
+ * terminal whose share ends after `bu` cannot press the next button, a
+ * pane's Type in, and so hand the keys to another frame. */
+export const HUSH_MS = 800;
 
 /** D's last give, until used: one at a time, so a give the frame never
  * answered ends at the next. */
@@ -187,6 +194,19 @@ export interface GuardHooks {
    * that frame (review of f30f65a9, R3-S2-2). Not a menu handing the keys
    * back to its button: a button is no field. */
   userField(): void;
+  /** The frame that had the keys by D's give stopped being shown (closed,
+   * moved away, hidden, its share ended), and D took the keys back to its
+   * own home (ADR-0015 §6.3 rule 3). auto: by no act of the user's on this
+   * device, so Enter and Space are held back (HUSH_MS). For the keys line. */
+  moved?(id: string, auto: boolean): void;
+}
+
+/** setFrames' options. */
+export interface FramesChange {
+  /** The change came by no act of the user's on this device (another
+   * device's document, an inventory read, a share's end): a frame it stops
+   * showing that has the keys is hushed (HUSH_MS). */
+  auto?: boolean;
 }
 
 /** Where the keys were at the last read. */
@@ -231,6 +251,14 @@ export class FocusGuard {
   private readonly hidden = new Set<HTMLIFrameElement>();
   private holderId: string | null = null;
   private swallow: { until: number; held: Set<string> } | null = null;
+  /** Frames an automatic change stopped showing (FramesChange.auto), until
+   * shown again: their grant's end is hushed. */
+  private readonly autoHidden = new Set<string>();
+  /** Until when Enter and Space do nothing outside a field (HUSH_MS). */
+  private hushUntil = -Infinity;
+  /** Since the last hush began, the Enter and Space keys seen released:
+   * until then, a key's repeats are held back (onKey). */
+  private hushReleased: Set<string> | null = null;
   private readonly listeners = new Set<() => void>();
 
   /** Whether this browser lands a frame's focus late (LAND_MS): Chromium. */
@@ -268,20 +296,49 @@ export class FocusGuard {
     return () => this.listeners.delete(fn);
   };
 
-  /** The frames D holds, and whether each is shown. */
-  setFrames(frames: readonly GuardFrame[]): void {
+  /** The frames D holds, and whether each is shown; `change.auto`: the
+   * change was made by no act of the user's on this device. */
+  setFrames(frames: readonly GuardFrame[], change: FramesChange = {}): void {
     const t = this.now();
     const was = new Map(this.frames.map((f) => [f.el, f.shown]));
     for (const f of frames) {
-      if (f.shown) this.hiddenAt.delete(f.el);
-      else if (was.get(f.el) === true) this.hiddenAt.set(f.el, t);
+      if (f.shown) {
+        this.hiddenAt.delete(f.el);
+        this.autoHidden.delete(f.id);
+      } else if (was.get(f.el) === true) {
+        this.hiddenAt.set(f.el, t);
+        if (change.auto === true) this.autoHidden.add(f.id);
+      }
     }
     for (const el of [...this.hiddenAt.keys()])
       if (!frames.some((f) => f.el === el)) this.hiddenAt.delete(el);
+    for (const id of [...this.autoHidden]) if (!frames.some((f) => f.id === id)) this.autoHidden.delete(id);
     this.frames = frames;
     for (const id of [...this.strikes.keys()]) if (!frames.some((f) => f.id === id)) this.strikes.delete(id);
-    if (this.grantedId !== null && !frames.some((f) => f.id === this.grantedId)) this.setGranted(null);
+    const gone = this.grantedId;
+    if (gone !== null && !frames.some((f) => f.id === gone)) {
+      this.setGranted(null);
+      // Its frame left the page with the keys (closed, taken to its own tab,
+      // its tab adopted away): they are nowhere, so to D's home, and, by no
+      // act of the user's, hushed (§6.3 rule 3).
+      const a = this.doc.activeElement;
+      if (change.auto === true && (a === null || a === this.doc.body)) this.moved(gone, true);
+    }
     this.check();
+  }
+
+  /** The keys taken back to D's home from the frame `id` had them by D's
+   * give, as it stopped being shown (§6.3 rule 3): said, and hushed if auto. */
+  private moved(id: string, auto: boolean): void {
+    if (auto) {
+      this.hushUntil = this.now() + HUSH_MS;
+      this.hushReleased = new Set();
+      const home = this.hooks.home();
+      const a = this.doc.activeElement;
+      if (home !== null && (a === null || a === this.doc.body)) home.focus({ preventScroll: true });
+    }
+    this.autoHidden.delete(id);
+    this.hooks.moved?.(id, auto);
   }
 
   /**
@@ -383,10 +440,38 @@ export class FocusGuard {
   private readonly onKey = (e: KeyboardEvent): void => {
     // Typing in a field that had the keys before any give was held.
     if (e.type === 'keydown' && e.target instanceof HTMLElement && typable(e.target)) this.hooks.userField();
-    const s = this.swallow;
-    if (s === null) return;
     const t = this.now();
     const key = e.code !== '' ? e.code : e.key;
+    // HUSH_MS: Enter and Space press nothing in D's chrome (a field takes
+    // them: typing there is the user's own). Tab still moves.
+    if (
+      (e.key === 'Enter' ||
+        e.key === ' ' ||
+        e.code === 'Space' ||
+        e.code === 'Enter' ||
+        e.code === 'NumpadEnter') &&
+      !(e.target instanceof HTMLElement && typable(e.target))
+    ) {
+      if (this.hushReleased !== null && t >= this.hushUntil + SWALLOW_MAX_MS) this.hushReleased = null;
+      // Released, or pressed afresh past the hush: the user's own from then.
+      if (e.type === 'keyup' || (e.type === 'keydown' && !e.repeat && t >= this.hushUntil))
+        this.hushReleased?.add(key);
+      // A key held across the change (pressed for the frame, or in the
+      // hush): its repeats stay held back until it is released, at most
+      // SWALLOW_MAX_MS past the hush (review of #302, S3-3).
+      const heldOver =
+        e.type !== 'keyup' && e.repeat && this.hushReleased !== null && !this.hushReleased.has(key);
+      if (this.now() < this.hushUntil || heldOver) {
+        // The take-back's record of held keys still sees the release: a
+        // strike's swallow ends with it (review of #302, S3-1).
+        if (e.type === 'keyup') this.swallow?.held.delete(key);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    }
+    const s = this.swallow;
+    if (s === null) return;
     if (e.type === 'keydown') {
       const fresh = !e.repeat && !heldModifier(e);
       if (t >= s.until + SWALLOW_MAX_MS || (fresh && t >= s.until && s.held.size === 0)) {
@@ -434,10 +519,12 @@ export class FocusGuard {
     if (this.grantedId === f.id) {
       if (f.shown && !this.givenElsewhere(f.el)) return;
       if (!f.shown) {
-        // The pane it was given in stopped being shown by no act here (the
-        // user went to another page, another device's layout): the keys
-        // come back to D, and nothing is struck.
+        // The pane it was given in stopped being shown (the user went to
+        // another page; another device's layout, a share's end): the keys
+        // come back to D, and nothing is struck. Said in the keys line, and,
+        // by no act of the user's here, Enter and Space held back (§6.3).
         this.reclaim(f.el, null);
+        this.moved(f.id, this.autoHidden.has(f.id));
         return;
       }
       // D gave another frame the keys since (the user pressed its cover):

@@ -25,7 +25,8 @@
 #
 # It:
 #   1. installs Docker Engine and the compose plugin from Docker's apt
-#      repository (key fingerprint checked), plus nftables, curl, openssl;
+#      repository (key fingerprint checked), plus nftables, curl, openssl,
+#      jq and git (lem-staging-pull, lem-promote);
 #   2. writes /etc/docker/daemon.json: live-restore (a docker-ce upgrade
 #      keeps the containers), json-file log rotation, no-new-privileges;
 #   3. configures unattended security upgrades (Ubuntu's and Docker's),
@@ -101,7 +102,7 @@ done
 step "packages"
 export DEBIAN_FRONTEND=noninteractive
 need_pkgs=()
-for p in ca-certificates curl gnupg openssl nftables unattended-upgrades; do
+for p in ca-certificates curl gnupg openssl nftables unattended-upgrades jq git; do
   dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || need_pkgs+=("$p")
 done
 if [ "${#need_pkgs[@]}" -gt 0 ]; then
@@ -269,6 +270,32 @@ systemctl enable --now lem-nftables.service >/dev/null
 [ "$fw_changed" = 0 ] || systemctl restart lem-nftables.service
 systemctl enable lem-gate.service lem-stack.service >/dev/null
 systemctl enable --now lem-renew.timer lem-selfcheck.timer lem-maintenance.timer >/dev/null
+# The staging instance deploys main by itself (docs/operations/staging.md):
+# its timer only where lem.env says LEM_STAGING=on AND the staging marker,
+# made by hand on that host only, is root's and names LEM_APP_HOST; taken
+# away anywhere else (lem-staging-pull refuses to run there anyway).
+staging_marker=/etc/lem/staging-instance
+staging_marked=0
+if [ -f "$staging_marker" ] && [ ! -L "$staging_marker" ] && [ "$(stat -c %u "$staging_marker")" = 0 ] &&
+  [ "$(cat "$staging_marker")" = "$LEM_APP_HOST" ]; then
+  staging_marked=1
+fi
+if [ "$role" = cp ] && [ "${LEM_STAGING:-off}" = on ] && [ "$staging_marked" = 0 ]; then
+  echo "    lem.env says LEM_STAGING=on, but $staging_marker is not root's file naming $LEM_APP_HOST: lem-staging-pull is NOT enabled (docs/operations/staging.md)" >&2
+fi
+if [ "$role" = cp ] && [ "${LEM_STAGING:-off}" = on ] && [ "$staging_marked" = 1 ]; then
+  reload=0
+  for u in lem-staging-pull.service lem-staging-pull.timer; do
+    install_file "$BUNDLE/deploy/host/systemd/$u" "/etc/systemd/system/$u" 0644 && reload=1
+  done
+  [ "$reload" = 0 ] || systemctl daemon-reload
+  systemctl enable --now lem-staging-pull.timer >/dev/null
+elif [ -e /etc/systemd/system/lem-staging-pull.timer ]; then
+  systemctl disable --now lem-staging-pull.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/lem-staging-pull.service /etc/systemd/system/lem-staging-pull.timer
+  systemctl daemon-reload
+  changed "removed lem-staging-pull (not the staging instance: LEM_STAGING=on and the marker are both needed)"
+fi
 
 step "what is still missing"
 missing=0

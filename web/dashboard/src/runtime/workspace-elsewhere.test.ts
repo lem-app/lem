@@ -24,7 +24,7 @@ import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { stamp } from '@/lib/stamp';
 import { elsewhereKey, forgetWorkspaces } from './persist';
-import { Workspace, type InventoryState } from './workspace';
+import { Workspaces, type InventoryState } from './workspace';
 
 // Every connection made, by the resource it is for, and each one closed.
 const { made, closed } = vi.hoisted(() => ({ made: [] as string[], closed: [] as string[] }));
@@ -79,7 +79,7 @@ const inv = (items: TerminalItem[]): InventoryState => ({
   machinesRead: stamp(),
   read: { m_1: stamp() },
 });
-const page = () => new Workspace(CFG, {} as never, {} as never, 'u_1', localStorage);
+const page = () => new Workspaces(CFG, {} as never, {} as never, 'u_1', localStorage);
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /** a and b, split: a left, b right; shown. */

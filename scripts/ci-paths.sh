@@ -102,7 +102,7 @@ fi
 # scripts/ is a harness's or CI's, but those SCRIPTS_CLAIMED names.
 CI_SELF='^(\.github/|scripts/|docker/harness-test\.Dockerfile)'
 SCRIPTS_CLAIMED='^scripts/((fork-upstream|release-build|release-publish|installer-plant)\.sh$|release/)'
-# The checks and hooks the harness tests cover (scripts/test/harness-test.sh
+# The checks and hooks the harness tests cover (scripts/test/harness-test.sh and its sections
 # runs each against planted trees): those tests and the licence headers.
 HARNESS_ONLY='^(scripts/check-[^/]+\.sh$|scripts/hooks/|\.claude/)'
 # Inert: read by no check. Markdown is inert but where the loop names it.

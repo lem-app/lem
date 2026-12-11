@@ -33,6 +33,9 @@ export interface DashboardConfig {
    * Policy): an https origin on the hosted service, null on a self-hosted
    * control plane. */
   site: string | null;
+  /** A staging deployment (docs/operations/staging.md): the sign-in page
+   * and the top bar say "Staging". */
+  staging: boolean;
 }
 
 /** A sign-in choice: the issuer's slug (its /auth/login?issuer=) and name. */
@@ -79,6 +82,16 @@ export function parseSite(raw: string): string | null {
   return raw.length <= 256 && SITE_RE.test(raw) ? raw : null;
 }
 
+// What a staging deployment runs: its commit, its image and when it started
+// (serve.StagingMeta). Empty everywhere else.
+const STAGING_RE =
+  /^(?:[0-9a-f]{40}|unknown) (?:sha256:[0-9a-f]{64}|unknown) \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+
+/** Whether the spliced lem-staging value marks a staging deployment. */
+export function parseStaging(raw: string): boolean {
+  return STAGING_RE.test(raw);
+}
+
 const SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 function meta(doc: Document, name: string): string {
@@ -97,5 +110,6 @@ export function readConfig(doc: Document = document, origin: string = location.o
   const providers = parseProviders(meta(doc, 'lem-providers'));
   const installCommand = parseInstallCommand(meta(doc, 'lem-install'));
   const site = parseSite(meta(doc, 'lem-site'));
-  return { cpOrigin: origin, originSuffix, originPort, build, providers, installCommand, site };
+  const staging = parseStaging(meta(doc, 'lem-staging'));
+  return { cpOrigin: origin, originSuffix, originPort, build, providers, installCommand, site, staging };
 }

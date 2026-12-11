@@ -49,6 +49,13 @@ printf '%s\n' "$out" | grep -q '1 flaky' || no "the secure plant did not pass on
 printf '%s\n' "$out" | grep -q '^SECURE FLAKE: .*plant: secure flake' || no "no SECURE FLAKE line for the secure flake"
 
 # Nothing of this run may reach a real run's results (the job summary).
+run 'plant: not settled'
+[ "$rc" != 0 ] || no "a page that logged NotSettled passed (lib/fixtures.ts does not watch the console)"
+printf '%s\n' "$out" | grep -q 'normalise did not settle' || no "the NotSettled plant failed for another reason"
+
+run 'plant: another console error'
+[ "$rc" = 0 ] || no "a console error other than NotSettled failed the test (exit $rc)"
+
 rm -rf results
-[ "$bad" = 0 ] && echo "retry-guard: ok (non-secure flake passes and is listed; [secure] flake fails the run)"
+[ "$bad" = 0 ] && echo "retry-guard: ok (non-secure flake passes and is listed; [secure] flake fails the run; NotSettled in a page fails its test)"
 exit "$bad"

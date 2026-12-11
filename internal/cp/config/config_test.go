@@ -325,6 +325,9 @@ func TestRefused(t *testing.T) {
 		"issuer twice":   {file: edit(`"client_id": "lem"`, `"client_id": "lem", "Client_ID": "x"`), want: `issuers[0] holds "Client_ID" twice`},
 		"abuse contact":  {file: edit(`"signup"`, `"abuse_contact": "abuse at example.org", "signup"`), want: "abuse_contact"},
 		"abuse contact2": {file: edit(`"signup"`, `"abuse_contact": "Abuse <abuse@example.org>", "signup"`), want: "abuse_contact"},
+		"staging commit": {file: edit(`"signup"`, `"staging": {"commit": "abc123"}, "signup"`), want: "staging commit"},
+		"staging image":  {file: edit(`"signup"`, `"staging": {"image": "ghcr.io/x@sha256:00"}, "signup"`), want: "staging image"},
+		"staging other":  {file: edit(`"signup"`, `"staging": {"enabled": true}, "signup"`), want: "enabled"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -343,9 +346,47 @@ func TestRefused(t *testing.T) {
 		c.AbuseContact != "abuse@example.org" {
 		t.Fatalf("abuse_contact: %+v %v", c, err)
 	}
+	// Staging: absent in production; present, what it runs, or empty values.
+	if c, err := withFile(nil, goodFile); err != nil || c.Staging != nil {
+		t.Fatalf("staging without the block: %+v %v", c.Staging, err)
+	}
+	commit, image := strings.Repeat("a", 40), "sha256:"+strings.Repeat("b", 64)
+	st := `"staging": {"commit": "` + commit + `", "image": "` + image + `"}, "signup"`
+	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, st, 1)); err != nil ||
+		c.Staging == nil || c.Staging.Commit != commit || c.Staging.Image != image {
+		t.Fatalf("staging: %+v %v", c, err)
+	}
+	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, `"staging": {}, "signup"`, 1)); err != nil ||
+		c.Staging == nil || c.Staging.Commit != "" {
+		t.Fatalf("staging, nothing known: %+v %v", c, err)
+	}
 	// A missing config file is an error, not a fallback.
 	if _, err := load(map[string]string{config.EnvConfig: "/nope.json"}, nil); err == nil {
 		t.Fatal("missing config file accepted")
+	}
+}
+
+// A STUN-only list (docs/operations/self-host.md, "Relay and STUN"): a
+// stun: URL on any host and no secret is a valid deployment without a
+// relay; a turn: URL needs the secret, and a secret needs a turn: URL.
+func TestSTUNOnly(t *testing.T) {
+	stunOnly := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist",
+  "turn": {"urls": ["stun:stun.example.net:3478"]},`, 1)
+	c, err := withFile(nil, stunOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.TURN.URLs) != 1 || c.TURN.URLs[0] != "stun:stun.example.net:3478" || c.TURN.Secret != "" {
+		t.Fatalf("turn = %+v", c.TURN)
+	}
+	for name, section := range map[string]string{
+		"turn without a secret":  `{"urls": ["stun:stun.example.net:3478", "turn:turn.example.org:3478"]}`,
+		"a secret without turn:": `{"urls": ["stun:stun.example.net:3478"], "secret": "s"}`,
+	} {
+		f := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist", "turn": `+section+`,`, 1)
+		if _, err := withFile(nil, f); err == nil || !strings.Contains(err.Error(), "go together") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

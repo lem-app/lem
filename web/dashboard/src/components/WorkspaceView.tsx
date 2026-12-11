@@ -29,8 +29,14 @@
  * too. Only the dashboard starts or ends it: no frame message can.
  */
 
-import { AppWindowIcon, CircleNotchIcon, PlusIcon, TerminalWindowIcon } from '@phosphor-icons/react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  AppWindowIcon,
+  CircleNotchIcon,
+  CloudSlashIcon,
+  PlusIcon,
+  TerminalWindowIcon,
+} from '@phosphor-icons/react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -40,24 +46,36 @@ import { Alert } from '@/components/ui/card';
 import {
   ExitFull,
   FrameSlot,
-  GRID,
   PaneFocus,
   PaneHead,
   PANE_NAME,
   PaneState,
-  PLACE,
   type BesideAction,
 } from '@/components/workspace/Panes';
 import { Rail } from '@/components/workspace/Rail';
 import { StatusBar } from '@/components/workspace/StatusBar';
 import { TabStrip } from '@/components/workspace/TabStrip';
-import { closedText, movedText, strikeText } from '@/components/workspace/keys';
+import { Tiling } from '@/components/workspace/Tiling';
+import { WorkspaceList } from '@/components/workspace/WorkspaceList';
+import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
+import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
+import {
+  closedText,
+  keysMovedLine,
+  keysTriedLine,
+  movedText,
+  strikeText,
+  type KeysAt,
+} from '@/components/workspace/keys';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
+import { useSharing } from '@/lib/share-store';
 import { useToast } from '@/lib/toasts';
-import { FocusGuard, type GuardFrame } from '@/runtime/focus-guard';
+import { FocusGuard, typable, type GuardFrame } from '@/runtime/focus-guard';
 import { dropWaitingGive } from '@/runtime/frame-host';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
+import { leaf } from '@/runtime/layout/model';
+import { place, type Placed } from '@/runtime/layout/place';
 import {
   CHROME_AWAY_AFTER,
   chromeAway,
@@ -68,8 +86,9 @@ import {
   useKeyboardViewport,
   useNarrow,
   useStillWhilePressed,
+  watchPress,
 } from '@/lib/viewport';
-import { WorkspaceFull, narrowTab, type Layout, type Tab } from '@/runtime/workspace';
+import { WorkspaceFull, accessEnded, type Layout, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
@@ -186,6 +205,37 @@ function RefusedWrite() {
         </Button>
       </div>
     </Alert>
+  );
+}
+
+/** How long the keys line stays (ADR-0015 §6.2). */
+export const KEYS_LINE_MS = 5000;
+
+/** What the keys line says, and the pane that tried to take the keys (its
+ * one-time mark), until it goes. */
+interface KeysLine {
+  text: string;
+  tried: string | null;
+}
+
+/** The keys line: where the keys are, after they moved without the user's
+ * own act. A live region, so a screen reader is told the same. Drawn over
+ * the top of the panes, under the tab strip, taking no pointer: in the flow
+ * it would resize every frame as it came and went, and a terminal's resize
+ * reaches its engine and every viewer (ADR-0015 §5.2). */
+function KeysLineView({ line }: { line: KeysLine | null }) {
+  return (
+    <p
+      role="status"
+      className={cn(
+        line === null
+          ? 'sr-only'
+          : 'pointer-events-none absolute top-full left-1/2 z-30 mt-1 max-w-[calc(100%-1rem)] -translate-x-1/2 truncate rounded-full border border-border bg-surface px-3 py-1 text-xs shadow-sm',
+      )}
+      data-testid="keys-line"
+    >
+      {line?.text ?? ''}
+    </p>
   );
 }
 
@@ -334,22 +384,40 @@ export function WorkspaceView({
     void layer.exit();
   };
 
-  // What is shown: on a narrow screen one pane, whatever the layout.
+  // A share's pane synced from another device connects once Shared with me
+  // says its share is active (runtime/workspace.ts, reconcileShares).
+  const { shared } = useSharing();
+  useEffect(() => {
+    workspace.reconcileShares(shared);
+  }, [shared, workspace]);
+  // A press in the dashboard holds another device's document back until its
+  // release, base and all (ADR-0015 §4.6, §5.2); step 3's drags hold too.
+  useEffect(() => watchPress((p) => workspace.hold(p, 'press')), [workspace]);
+
+  // What is shown: the tree of this device's panes (one pane on a narrow
+  // screen, whatever the layout), each slot placed in one grid from it
+  // (runtime/layout/place.ts); full screen, the one tab alone. No slot is
+  // ever moved in the DOM, only placed or hidden.
   const layout: Layout = narrow ? 'single' : view.layout;
-  const shownPanes: readonly [string | null, string | null] = narrow ? [narrowTab(view), null] : view.panes;
+  const placed = place(workspace.shownTree(narrow));
+  const fullPlaced = full ? place(leaf(fullTab.id)) : null;
+  const shownPanes = placed.leaves.map((p) => p.leaf.pane);
   const focus = narrow ? 0 : view.focus;
   const two = layout !== 'single';
-  const place = full ? 'full' : layout;
-  const paneOf = (id: string): 0 | 1 | null => {
-    if (full) return id === view.full ? 0 : null;
-    return shownPanes[0] === id ? 0 : two && shownPanes[1] === id ? 1 : null;
-  };
-  const bodyOf = (id: string): string => {
-    const p = paneOf(id);
-    return p === null ? 'hidden' : PLACE[place].body[p];
-  };
-  const tabIn = (i: 0 | 1): Tab | undefined => {
-    const id = shownPanes[i];
+  /** Where a tab's frame is: its leaf's place, or none (hidden). */
+  const bodyOf = (id: string): Placed | null =>
+    fullPlaced !== null
+      ? id === view.full
+        ? (fullPlaced.leaves[0] ?? null)
+        : null
+      : (placed.leaves.find((p) => p.leaf.pane === id) ?? null);
+  // Version 2 (LEM_PANES): the panes the tiling shows (runtime/workspace.ts shownPanes).
+  const v2 = view.tiles !== null;
+  const shownV2 = new Set(v2 ? workspace.shownPanes() : []);
+  const paneOf = (id: string): number | null =>
+    v2 ? (shownV2.has(id) ? 0 : null) : (bodyOf(id)?.index ?? null);
+  const tabIn = (i: number): Tab | undefined => {
+    const id = shownPanes[i] ?? null;
     return id === null ? undefined : view.tabs.find((t) => t.id === id);
   };
   const beside = useBeside(setSaid);
@@ -358,7 +426,19 @@ export function WorkspaceView({
   const slots = useMemo(() => [...view.tabs].sort((a, b) => a.seq - b.seq), [view.tabs]);
   const empty = view.tabs.length === 0;
   const loading = empty && status === 'loading';
-  const panes: readonly (0 | 1)[] = two ? [0, 1] : [0];
+  // Names of every tab seen, for a keys line about one gone already.
+  const known = useRef(new Map<string, Tab>());
+  for (const t of view.tabs) known.current.set(t.id, t);
+
+  // The keys line (ADR-0015 §6.2): where the keys are, for KEYS_LINE_MS,
+  // after they moved without the user's own act; the pane that tried to take
+  // them is marked meanwhile.
+  const [line, setLine] = useState<KeysLine | null>(null);
+  useEffect(() => {
+    if (line === null) return;
+    const t = setTimeout(() => setLine(null), KEYS_LINE_MS);
+    return () => clearTimeout(t);
+  }, [line]);
 
   // A frame has the keys only by the dashboard's act (runtime/focus-guard.ts):
   // every other frame is under a cover, a press on which gives it them. One
@@ -377,8 +457,8 @@ export function WorkspaceView({
       }),
     [],
   );
-  useEffect(() => guard.start(), [guard]);
-  useEffect(() => {
+  useLayoutEffect(() => guard.start(), [guard]);
+  useLayoutEffect(() => {
     guard.hooks = {
       home: () => (visible ? section.current : null),
       give: (id) => {
@@ -395,9 +475,20 @@ export function WorkspaceView({
         workspace.dropKeys();
         dropWaitingGive();
       },
+      // The frame with the keys stopped being shown by no act of the user's
+      // here (§6.3 rule 3): the guard put them on the Workspace; the line
+      // says so. The user's own switch says nothing: they moved them.
+      moved: (id, auto) => {
+        if (visible && auto) setLine({ text: keysMovedLine(known.current.get(id)), tried: null });
+      },
       onStrike: (s) => {
         const tab = view.tabs.find((t) => t.id === s.frame);
         const had = s.had === null ? undefined : view.tabs.find((t) => t.id === s.had);
+        if (visible) {
+          const a = document.activeElement;
+          const at: KeysAt = a instanceof HTMLElement && typable(a) ? 'field' : 'workspace';
+          setLine({ text: keysTriedLine(tab, at), tried: s.last ? null : s.frame });
+        }
         // An app that kept receiving the keys: Lem cannot stop a frame
         // taking them (inert does not, on Chromium and WebKit: measured), so
         // its tab is closed.
@@ -428,12 +519,32 @@ export function WorkspaceView({
     // them.
     for (const t of slots) if (t.idle === null) t.host.onKeys = (has) => guard.keys(t.id, has);
   });
+  // A share's pane whose access ended is a card, not the resource: not shown
+  // for the keys (§6.3 rule 3).
   const guarded: GuardFrame[] = slots.flatMap((t) =>
     t.idle === null
-      ? [{ id: t.id, el: t.host.el, kind: t.ref.kind, shown: visible && paneOf(t.id) !== null }]
+      ? [
+          {
+            id: t.id,
+            el: t.host.el,
+            kind: t.ref.kind,
+            shown: visible && paneOf(t.id) !== null && !accessEnded(t),
+          },
+        ]
       : [],
   );
-  useEffect(() => guard.setFrames(guarded));
+  // Whether this render follows a change of no act of the user's on this
+  // device (another device's document, an inventory read, a share's end):
+  // the frame with the keys that it hid is hushed (§6.3 rule 3). Before the
+  // browser paints the change, as the slot is hidden: a key pressed between
+  // the paint and a passive effect would not be (review of #302, S3-2).
+  const autoSeen = useRef(workspace.autoMark);
+  useLayoutEffect(() => {
+    const mark = workspace.autoMark;
+    const auto = mark !== autoSeen.current;
+    autoSeen.current = mark;
+    guard.setFrames(guarded, { auto });
+  });
   // A frame reloaded in a new element (the "Still loading" Reload, a build
   // mismatch at the open): the guard follows it at once, not at the next
   // render, or it takes the next give to it for an unknown frame's grab.
@@ -455,6 +566,77 @@ export function WorkspaceView({
   // The ring: where the keys really are, not the pane tabs open in.
   const keys = useSyncExternalStore(guard.subscribe, () => guard.holder);
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
+  const [prefs] = useViewPrefs();
+  if (view.tiles !== null)
+    return (
+      <section
+        ref={section}
+        // Where the focus guard puts the keys when no frame is to have them.
+        tabIndex={-1}
+        className={cn(
+          'flex min-h-0 flex-1 flex-col outline-none',
+          full
+            ? cn(
+                'fixed inset-0 z-40 gap-0',
+                'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
+                kb === null && 'pb-[env(safe-area-inset-bottom)]',
+                fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
+              )
+            : 'gap-1.5',
+          visible ? '' : 'hidden',
+        )}
+        style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
+        aria-label="Workspace"
+        data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
+        data-panes="tiling"
+        data-layout={view.layout}
+        data-typing={typing && !full ? 'true' : undefined}
+      >
+        {full && <ExitFull tab={fullTab} onExit={exit} />}
+        <p role="status" className="sr-only">
+          {said}
+        </p>
+        {LIST_MOUNT === 'toolbar' && !full && !prefs.focus && !narrow && <WorkspaceList mount="toolbar" />}
+        {view.notice !== null && !full && (
+          <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
+            <div className="flex items-center gap-3">
+              <span className="min-w-0 flex-1">{view.notice}</span>
+              <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
+                Dismiss
+              </Button>
+            </div>
+          </Alert>
+        )}
+        {!full && <RefusedWrite />}
+        {status === 'unsaved' && !full && (
+          <p
+            className="flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground"
+            data-testid="workspace-unsaved"
+          >
+            <CloudSlashIcon className="size-3.5" aria-hidden="true" />
+            Not saved
+          </p>
+        )}
+        {/* The keys line, over the top of the panes. */}
+        <div className="relative">
+          <KeysLineView line={full ? null : line} />
+        </div>
+        <Tiling
+          view={view}
+          tiles={view.tiles}
+          slots={slots}
+          visible={visible}
+          narrow={narrow}
+          keys={keys}
+          granted={granted}
+          tried={line?.tried ?? null}
+          onGive={() => workspace.gaveKeys()}
+          onFull={enter}
+          beside={beside}
+          said={setSaid}
+        />
+      </section>
+    );
   return (
     <section
       ref={section}
@@ -485,18 +667,22 @@ export function WorkspaceView({
       <p role="status" className="sr-only">
         {said}
       </p>
-      <TabStrip
-        className={cn((full || typing) && 'hidden')}
-        tabs={view.tabs}
-        active={(id) => paneOf(id) !== null}
-        current={shownPanes[focus] ?? null}
-        layout={view.layout}
-        rail={rail}
-        onSelect={(id) => workspace.show(id)}
-        onClose={(id) => workspace.close(id)}
-        onLayout={(l) => workspace.setLayout(l)}
-        onRail={() => workspace.setRail(!rail)}
-      />
+      {/* No box of its own when the strip is hidden: the column's gaps stay as they were. */}
+      <div className={cn('relative', (full || typing) && 'hidden')}>
+        <TabStrip
+          className={cn((full || typing) && 'hidden')}
+          tabs={view.tabs}
+          active={(id) => paneOf(id) !== null}
+          current={shownPanes[focus] ?? null}
+          layout={view.layout}
+          rail={rail}
+          onSelect={(id) => workspace.show(id)}
+          onClose={(id) => workspace.close(id)}
+          onLayout={(l) => workspace.setLayout(l)}
+          onRail={() => workspace.setRail(!rail)}
+        />
+        <KeysLineView line={full ? null : line} />
+      </div>
       {view.notice !== null && !full && (
         <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
           <div className="flex items-center gap-3">
@@ -512,21 +698,33 @@ export function WorkspaceView({
         <Rail actions={!empty} className={cn('max-md:hidden', (!rail || full) && 'hidden')} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {loading ? <LoadingWorkspace /> : empty && <EmptyWorkspace />}
-          {/* The frames' container: its children never change order. */}
-          <div className={cn('grid min-h-0 flex-1', GRID[place], empty && 'hidden')} data-testid="panes">
-            {([0, 1] as const).map((i) => {
-              const tab = tabIn(i);
+          {/* The frames' container, one grid drawn from the tree: its
+              children never change order; heads first, in tree order. */}
+          <div
+            className={cn('grid min-h-0 flex-1 gap-x-3', empty && 'hidden')}
+            style={(fullPlaced ?? placed).grid}
+            data-testid="panes"
+          >
+            {placed.leaves.map((p) => {
+              const i = p.index === 1 ? 1 : 0;
+              const tab = tabIn(p.index);
               const focused = two && focus === i;
               const keyed = tab !== undefined && tab.id === keys;
+              const tried = tab !== undefined && line?.tried === tab.id;
               return (
                 <div
-                  key={`head-${i}`}
+                  key={`head-${p.index}`}
                   className={cn(
                     'rounded-t-xl border border-b-0 bg-surface',
-                    PLACE[place].head[i],
+                    full ? 'hidden' : p.below && 'mt-3',
                     keyed ? 'border-brand' : 'border-border',
+                    // The pane that tried to take the keys, while the line says so.
+                    tried && 'ring-2 ring-amber-500',
                   )}
+                  style={full ? undefined : p.head}
+                  data-testid={`pane-top-${p.index}`}
                   data-keys={keyed ? 'true' : undefined}
+                  data-tried={tried ? 'true' : undefined}
                 >
                   {layout !== 'single' && (
                     <PaneFocus
@@ -544,26 +742,28 @@ export function WorkspaceView({
                 </div>
               );
             })}
-            {slots.map((t) => (
-              <FrameSlot
-                key={t.id}
-                tab={t}
-                place={bodyOf(t.id)}
-                bare={full}
-                keys={t.id === keys}
-                covered={t.id !== granted}
-                // The user's own give ends the one an open was waiting to make.
-                onGive={() => workspace.gaveKeys()}
-              />
-            ))}
+            {slots.map((t) => {
+              const b = bodyOf(t.id);
+              return (
+                <FrameSlot
+                  key={t.id}
+                  tab={t}
+                  place={b === null ? 'hidden' : ''}
+                  area={b?.body}
+                  bare={full}
+                  keys={t.id === keys}
+                  covered={t.id !== granted}
+                  // The user's own give ends the one an open was waiting to make.
+                  onGive={() => workspace.gaveKeys()}
+                />
+              );
+            })}
             {full ? (
-              <PaneState key={`state-${fullTab.id}`} tab={fullTab} place={PLACE.full.body[0]} />
+              <PaneState key={`state-${fullTab.id}`} tab={fullTab} area={fullPlaced?.leaves[0]?.body} />
             ) : (
-              panes.map((i) => {
-                const tab = tabIn(i);
-                return tab ? (
-                  <PaneState key={`state-${tab.id}`} tab={tab} place={PLACE[place].body[i]} />
-                ) : null;
+              placed.leaves.map((p) => {
+                const tab = tabIn(p.index);
+                return tab ? <PaneState key={`state-${tab.id}`} tab={tab} area={p.body} /> : null;
               })
             )}
           </div>

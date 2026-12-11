@@ -25,14 +25,28 @@ import { resolve } from 'node:path';
 import { validate } from '@lem/runtime/lem-wire.js';
 import type { WorkspaceCellDoc, WorkspaceStateV2 } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
-import { leaf, split, type Item, type Layout, type PaneDoc, type TreeNode } from '@/runtime/layout/model';
+import {
+  leaf,
+  leaves as leavesOf,
+  split,
+  type Item,
+  type Layout,
+  type PaneDoc,
+  type TreeNode,
+} from '@/runtime/layout/model';
 import { normalise } from '@/runtime/layout/normalise';
 import {
   closeEmpty,
   closePane,
   closeWorkspace,
   createWorkspace,
+  evenSizes,
+  fillEmpty,
+  insertPane,
+  keyOf,
+  moveBeside,
   movePane,
+  moveToEdge,
   moveWorkspace,
   openPane,
   renameWorkspace,
@@ -170,8 +184,13 @@ export function randomLayout(r: R, start = 0): Layout {
  * A state the schema takes, built to break §4.3 every way: cells on any
  * workspace in any order, parents anywhere, splits with panes, leaves of
  * no pane, panes twice, IDs repeated, weights anywhere in range.
+ *
+ * deep (review of #298, S3-7): trees as deep and as wide as the schema lets
+ * a workspace's 15 cell positions make them. Each workspace's cells in a
+ * run, mostly in pre-order; a cell's parent most often the latest split
+ * (chains), else any earlier split, now and then any earlier cell or none.
  */
-export function randomState(r: R): WorkspaceStateV2 {
+export function randomState(r: R, deep = false): WorkspaceStateV2 {
   const nw = 1 + r.int(20);
   const workspaces = Array.from({ length: nw }, (_, i) =>
     r.chance(0.1) ? { id: wid(r.int(nw)) } : r.chance(0.2) ? { id: wid(i), name: 'build' } : { id: wid(i) },
@@ -181,6 +200,7 @@ export function randomState(r: R): WorkspaceStateV2 {
     const p = randomPane(r, r.chance(0.05) ? r.int(np) : i);
     return r.chance(0.03) ? { ...p, id: wid(r.int(nw)) } : p;
   });
+  if (deep) return { v: 2, workspaces, panes, cells: deepCells(r, np) };
   const nc = 1 + r.int(120);
   const cells: WorkspaceCellDoc[] = [];
   let ws = 0;
@@ -200,6 +220,44 @@ export function randomState(r: R): WorkspaceStateV2 {
   return { v: 2, workspaces, panes, cells };
 }
 
+/** randomState's deep cells: per workspace up to 15 (the schema's parent
+ * range), splits nested in splits, and leaves piled under one split. */
+function deepCells(r: R, np: number): WorkspaceCellDoc[] {
+  const nc = 1 + r.int(120);
+  const cells: WorkspaceCellDoc[] = [];
+  let ws = 0;
+  let pos = 0;
+  const splits: number[] = [];
+  for (let k = 0; k < nc; k++) {
+    if (pos === 15 || (pos > 0 && r.chance(0.04))) {
+      if (ws === 19) break;
+      ws++;
+      pos = 0;
+      splits.length = 0;
+    }
+    const split = pos === 0 ? r.chance(0.9) : r.chance(0.4);
+    const last = splits[splits.length - 1];
+    const parent =
+      pos === 0 || r.chance(0.03)
+        ? undefined
+        : last !== undefined && r.chance(0.9)
+          ? r.chance(0.65)
+            ? last
+            : r.pick(splits)
+          : r.int(pos);
+    cells.push({
+      workspace: ws,
+      weight: r.chance(0.5) ? 1000 + r.int(9001) : r.pick([1000, 2500, 5000, 10000]),
+      ...(parent !== undefined ? { parent } : {}),
+      ...(split ? { split: r.pick(['row', 'column'] as const) } : {}),
+      ...(!split && np > 0 && r.chance(0.9) ? { pane: pid(r.int(np + 2)) } : {}),
+    });
+    if (split) splits.push(pos);
+    pos++;
+  }
+  return cells;
+}
+
 /** A random edit of `l`, as step 3's controls could make it; ids from `n`. */
 export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
   const ws = r.pick(l.workspaces);
@@ -207,7 +265,7 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
   const anyPane = () => r.pick(panes);
   const sides: Side[] = ['left', 'right', 'top', 'bottom'];
   let e: Edit;
-  switch (r.int(10)) {
+  switch (r.int(15)) {
     case 0:
       e = createWorkspace(l, wid(n.next++), ws.id);
       break;
@@ -262,8 +320,38 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
     case 8:
       e = renameWorkspace(l, ws.id, r.chance(0.5) ? '' : `w${r.int(100)}`);
       break;
-    default:
+    case 9:
       e = moveWorkspace(l, ws.id, r.int(l.workspaces.length));
+      break;
+    case 10:
+      e = panes.length > 0 ? moveToEdge(l, anyPane(), ws.id, r.pick(sides)) : { ok: false, why: 'missing' };
+      break;
+    case 11: {
+      const keys = leavesOf(ws.root).map(keyOf);
+      e =
+        panes.length > 0
+          ? moveBeside(l, anyPane(), ws.id, r.pick(keys), r.pick(sides))
+          : { ok: false, why: 'missing' };
+      break;
+    }
+    case 12:
+      e = evenSizes(l, ws.id, r.pick(leavesOf(ws.root).map(keyOf)));
+      break;
+    case 13:
+      e = panes.length > 0 ? fillEmpty(l, anyPane(), ws.id) : { ok: false, why: 'missing' };
+      break;
+    default: {
+      const id = n.next++;
+      const p = r.chance(0.5) ? tpane(id, 1 + r.int(2)) : apane(id, r.int(5));
+      const keys = leavesOf(ws.root).map(keyOf);
+      e = insertPane(
+        l,
+        p,
+        r.chance(0.5)
+          ? { beside: r.pick(keys), side: r.pick(sides) }
+          : { edge: r.pick(sides), workspace: ws.id },
+      );
+    }
   }
   return e.ok ? e.layout : l;
 }
