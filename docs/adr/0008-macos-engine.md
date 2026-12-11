@@ -1537,6 +1537,25 @@ bit does not say what the kernel delivers by:
   be built on the runner's kernel, the mode skips and says so with the kernel version and the
   attempts. `TestDarwinForeignV6OnlyBesideOwnIPv4` now shows the cost live: a true v6-only
   foreign `[::]` beside the user's `0.0.0.0` is refused, while a plain IPv4 dial reaches the user.
+- **What the macOS job showed** (macOS 15.8.3, `xnu-11417.140.69`, arm64, PR #309's runs at
+  `e124ac1b` and `a2e36c0d`):
+  - `lemforeign` built S1-1's socket in 6 and then 3 attempts (16-44 ms): its row read
+    `IPV6_V6ONLY` (`inp_flags` `0x808000`) with `inp_vflag` `0x3`, LISTEN. So the construction
+    works on the runner's kernel.
+  - With the user's listener closed, 18 of 20 plain IPv4 connects to `127.0.0.1:P` were accepted
+    by that `IPV6_V6ONLY` socket. So XNU does hand IPv4 to it, as S1-1 says.
+  - Beside the user's `SO_REUSEPORT` `[::]:P`, 20 of 20 plain IPv4 connects made right after the
+    socket was built went to the user's listener, none to it. That a connection reaches the other
+    user's socket while the user's is listening was therefore not seen; it rests on XNU's choice
+    among mapped wildcards (for example after the user's server restarts and binds again).
+  - In every mode, all 2000 captured tables (1995 in `poisoned` mode, the other 5 caught the row at
+    rest) showed the flip; the single reading allowed the dial on every flipped table, the trust
+    of `IPV6_V6ONLY` allowed it on every `poisoned` one and on none of the others, and the rule
+    refused all 2000. 200 of 200 guarded dials were refused, and no listener saw one.
+  - Two bind-loop threads can leave a socket at `0x2` for good: one saves the other's `0x2` as
+    its old value. The first run's poisoned socket took no IPv4 afterwards for that reason; the
+    `poisoned` mode loops in one thread. This only ever removes IPv4 from a socket.
+  - The other users' tcp6 listeners on the runner: root's `[::]:22` alone.
 
 **Left for the installer half** (P1.4-P1.6, P1.8, and P1.9's install step): the plists must set
 `LEM_TMUX_BIN`, `LEM_TMUX_SOCK` (absolute, at most 100 bytes) and `LEM_LOG_FILE` exactly as §6.2
