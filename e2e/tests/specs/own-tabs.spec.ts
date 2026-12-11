@@ -525,9 +525,28 @@ test.describe('own tabs on (cross-site lanes)', () => {
     // Opened: the tab is live; the pane keeps its place, in the Workspace
     // and in the stored workspace, and holds no frame, no connection and no
     // relay allocation.
+    //
+    // The pane's allocations are the ones made after the reload, on the
+    // owner's handle: whatever was held before it (an earlier spec's
+    // allocation, or one a first try of this test left, which coturn keeps
+    // until its lifetime ends) is not the pane's, and is not counted.
+    const prior = relaySessions(own).seen;
     await owner.reload();
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-    await expect.poll(() => relayHeld(own), { timeout: 30_000, message: "the pane's relayed connection" }).toBeGreaterThan(0);
+    const paneHeld = () => [...relaySessions(own).held].filter((s) => !prior.has(s));
+    // Its connection's allocations, once they stop changing.
+    let pane: string[] = [];
+    await expect
+      .poll(
+        () => {
+          const now = paneHeld();
+          const same = now.length > 0 && now.length === pane.length && now.every((s) => pane.includes(s));
+          pane = now;
+          return same;
+        },
+        { timeout: 30_000, intervals: [2000], message: "the pane's relayed connection, made after the reload" },
+      )
+      .toBe(true);
     const before = relaySessions(own).seen;
     const p = await ownTab(owner, r);
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
@@ -545,11 +564,11 @@ test.describe('own tabs on (cross-site lanes)', () => {
       .poll(async () => (await workspaceDoc(owner)).state.tabs.some((t) => t.ref === r.id), { timeout: 15_000 })
       .toBe(true);
     await expect
-      .poll(() => relayHeld(own) - relayHeldSince(own, before), {
+      .poll(() => pane.filter((s) => relaySessions(own).held.has(s)), {
         timeout: 60_000,
-        message: "the pane's relay allocation, released: only the tab's are held",
+        message: "the pane's relay allocations, released: only the tab's are held",
       })
-      .toBe(0);
+      .toEqual([]);
     expect(relayHeldSince(own, before), "the tab's own allocation").toBeGreaterThan(0);
     await owner.screenshot({ path: path.join(SCREENS, 'placeholder-desktop.png') });
     await owner.setViewportSize({ width: 390, height: 844 });
