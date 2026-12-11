@@ -300,6 +300,15 @@ grep -q 'fib daddr type local' "$STAGE/turn-nft-loaded" && ! grep -q skuid "$STA
   ! grep -q 'hook output' "$STAGE/turn-nft-nohook" && grep -q 'meta l4proto udp udp sport' "$STAGE/turn-nft-alt" ||
   { echo "bundle: the host firewall's listings are not what they should be ($STAGE/turn-nft-*)" >&2; exit 1; }
 cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+# What the last provision.sh installed ($LEM_ETC/nftables.nft): this
+# bundle's template, or (fw_installed old) one from before the own-host rules.
+fw_installed() { cp "$STAGE/fw-host${1:+-$1}.nft" "$STAGE/turn-etc/nftables.nft"; }
+fw_installed
+# A docker whose `up` fails (a failed start), everything else the real one.
+mkdir -p "$STAGE/faildocker"
+printf '%s\n' '#!/bin/sh' 'case " $* " in *" up "*) echo "docker stand-in: up fails" >&2; exit 1 ;; esac' \
+  "exec $(command -v docker) \"\$@\"" >"$STAGE/faildocker/docker"
+chmod 0755 "$STAGE/faildocker/docker"
 {
   echo '#!/usr/bin/env bash'
   echo '# The bundle test'"'"'s stand-in for the TURN host'"'"'s nft (LEM_NFT).'
@@ -1020,6 +1029,12 @@ bin_plant() { # script pattern
   sed -i "s/^\\( *\\).*$2.*\$/\\1:/" "$STAGE/plant/bin/$1"
   if cmp -s "deploy/bin/$1" "$STAGE/plant/bin/$1"; then echo "plant: /$2/ matched nothing in $1"; return 1; fi
 }
+# A planted copy of deploy/bin: SCRIPT with the sed program SED applied.
+bin_sed() { # script sed-program
+  rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
+  sed -i "$2" "$STAGE/plant/bin/$1"
+  if cmp -s "deploy/bin/$1" "$STAGE/plant/bin/$1"; then echo "plant: $2 changed nothing in $1"; return 1; fi
+}
 
 # ==== half 1 (BUNDLE_PART=1): the release image, nginx, the terminator, hardening, secrets,
 # the admin dashboard, sign-up, Route 53, coturn ======================================================
@@ -1641,7 +1656,7 @@ c_floor() {
 p_floor() { bin_plant lem-up 'lem_die "net.ipv4.ip_unprivileged_port_start is' && FLOORUP="$STAGE/plant/bin/lem-up"; }
 r_floor() { FLOORUP=deploy/bin/lem-up; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
 plant "lem-up: the TURN host's port floor" "a floor of 1024: refused, said why" "lem-up without the floor check" p_floor r_floor c_floor
-# The host firewall's check (lem_turn_firewall_missing), as lem-selfcheck
+# The host firewall's check (lem_turn_firewall_state), as lem-selfcheck
 # status reports it: the template's chain loaded into a throwaway namespace
 # and listed by the host's own nft is what the loaded chain must be. So the
 # same rules printed otherwise (another nft release) pass; a rule missing,
@@ -1671,6 +1686,14 @@ c_fw_cmp() {
   grep -q "inet lem_host output is not loaded" <<<"$w" || { echo "flushed: $w"; rc=1; }
   w="$(LEM_NFT_TEST=/nonexistent/nft fw_why loaded)"
   grep -q "nft is not installed" <<<"$w" || { echo "no nft: $w"; rc=1; }
+  # The template's rules loaded, the installed file older: a warning.
+  fw_installed old
+  w="$(fw_why loaded)"
+  fw_installed
+  grep -q "a reboot would load that one" <<<"$w" || { echo "the installed file older than the loaded rules: no warning: $w"; rc=1; }
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  turn_x "$FWCHECK" status 2>&1 | grep -qx "host firewall: ok (compared in a throwaway network namespace)" ||
+    { echo "status does not say the namespace compared"; rc=1; }
   : >"$STAGE/nft-scratch-off"
   w="$(fw_why loaded)"
   [ -z "$w" ] || { echo "no namespace, loaded, refused: $w"; rc=1; }
@@ -1680,8 +1703,8 @@ c_fw_cmp() {
   cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
   return "$rc"
 }
-r_fw_cmp() { FWCHECK=deploy/bin/lem-selfcheck; rm -f "$STAGE/nft-scratch-off"; : >"$STAGE/nft-print.sed"; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; }
-p_fw_ns() { bin_plant lem-common.sh 'ref="$(lem_nft_scratch' && FWCHECK="$STAGE/plant/bin/lem-selfcheck"; }
+r_fw_cmp() { FWCHECK=deploy/bin/lem-selfcheck; rm -f "$STAGE/nft-scratch-off"; : >"$STAGE/nft-print.sed"; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; fw_installed; }
+p_fw_ns() { bin_plant lem-common.sh 'out="$(lem_nft_scratch' && FWCHECK="$STAGE/plant/bin/lem-selfcheck"; }
 # The comparison reduced to the drop rules (the check before this review).
 p_fw_drops() {
   rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
@@ -1692,6 +1715,32 @@ p_fw_drops() {
 }
 plant "SECURE: host firewall check: as this nft prints it" "the same rules printed otherwise: pass" "the template's text compared (no namespace)" p_fw_ns r_fw_cmp c_fw_cmp
 plant "SECURE: host firewall check: the whole chain" "an accept before the drops, no hook: refused" "only the drop rules compared" p_fw_drops r_fw_cmp c_fw_cmp
+# The real `unshare -n nft` path (no LEM_NFT_SCRATCH): lem-common.sh in a
+# container with nft, unshare and the capabilities, its own namespace
+# loaded with a ruleset, as on a host (review of #304, S3-20).
+NSBIN=deploy/bin
+ns_state() { # RULESET: lem_turn_firewall_state with RULESET loaded
+  rm -rf "$STAGE/nsreal" && mkdir -p "$STAGE/nsreal/deploy/bin" "$STAGE/nsreal/deploy/host" "$STAGE/nsreal/etc"
+  cp "$NSBIN/lem-common.sh" "$STAGE/nsreal/deploy/bin/"
+  cp deploy/host/nftables.nft.template "$STAGE/nsreal/deploy/host/"
+  cp "$STAGE/fw-host.nft" "$STAGE/nsreal/etc/nftables.nft"
+  cp "$1" "$STAGE/nsreal/load.nft"
+  tar -C "$STAGE/nsreal" --owner=0 --group=0 --numeric-owner -cf - . | docker run --rm -i --network none --label "$LEM_LABEL=bundle" --cap-drop ALL \
+    --cap-add NET_ADMIN --cap-add SYS_ADMIN --entrypoint sh "lem-e2e/btools:$BUNDLE_TAG" -c \
+    'mkdir /b && tar -x -C /b && nft -f /b/load.nft && LEM_BUNDLE=/b LEM_ETC=/b/etc bash -c ". /b/deploy/bin/lem-common.sh && lem_turn_firewall_state"'
+}
+c_fw_ns_real() {
+  local rc=0 s
+  s="$(ns_state "$STAGE/fw-host.nft")"
+  [ "$s" = "$(printf 'ok\tnamespace\t')" ] || { echo "the template loaded, by the real namespace: $s"; rc=1; }
+  s="$(ns_state "$STAGE/fw-host-old.nft")"
+  [ "${s%%$'\t'*}" = stop ] && grep -q "namespace" <<<"$s" && grep -q "missing: .*fib daddr type local" <<<"$s" ||
+    { echo "no own-host rules loaded, by the real namespace: $s"; rc=1; }
+  return "$rc"
+}
+p_fw_ns_real() { bin_plant lem-common.sh 'unshare -n sh -c' && NSBIN="$STAGE/plant/bin"; }
+r_fw_ns_real() { NSBIN=deploy/bin; }
+plant "SECURE: host firewall check: unshare -n" "the real namespace path: loaded ok, old stop" "unshare -n gone (the text comparison instead)" p_fw_ns_real r_fw_ns_real c_fw_ns_real
 
 # lem-up starts no coturn while the host firewall's rules for it are not
 # loaded (the table flushed, or a host provisioned before the own-host
@@ -1707,6 +1756,7 @@ c_fw_up() {
     if out="$(turn_x "$FWUP" 2>&1)"; then echo "lem-up started the TURN stack with the firewall $l"; rc=1; fi
     grep -q "the host firewall's rules for coturn" <<<"$out" || { echo "lem-up did not say why ($l): $(tail -n 2 <<<"$out")"; rc=1; }
     if [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ]; then echo "coturn still runs with the firewall $l"; rc=1; fi
+    [ -e "$STAGE/turn-state/firewall-stop" ] || { echo "lem-up did not set the firewall stop's mark ($l)"; rc=1; }
   done
   cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
   turn_x deploy/bin/lem-up >/dev/null 2>&1 || { echo "lem-up refused with the firewall loaded"; rc=1; }
@@ -1718,6 +1768,8 @@ p_fw_up_stop() { bin_plant lem-up 'lem_stop_service coturn' && FWUP="$STAGE/plan
 r_fw_up() { FWUP=deploy/bin/lem-up; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
 plant "SECURE: lem-up: the host firewall loaded" "flushed, or no own-host rules: refused, said why, coturn down" "lem-up without the firewall check" p_fw_up r_fw_up c_fw_up
 plant "SECURE: lem-up: a running coturn stopped" "flushed, or no own-host rules: the running coturn stopped" "lem-up refuses but leaves coturn running" p_fw_up_stop r_fw_up c_fw_up
+p_fw_up_mark() { bin_plant lem-up ': >"$LEM_STATE_DIR' && FWUP="$STAGE/plant/bin/lem-up"; }
+plant "SECURE: lem-up: the firewall stop's mark" "flushed, or no own-host rules: the mark set" "lem-up stops coturn without the mark" p_fw_up_mark r_fw_up c_fw_up
 
 # ---- coturn's entrypoint: no range coturn would read as unbounded -------------------------------------
 # coturn 4.19.2 reads an all-zero end of a range as "no bound" on that side
@@ -2171,11 +2223,98 @@ r_fw_stops() {
 }
 p_fw_stop() { bin_plant lem-selfcheck 'lem_stop_service coturn # the firewall stop' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
 p_fw_bytelift() { bin_plant lem-selfcheck 'the firewall stop holds: coturn stays stopped' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
-p_fw_lift() { bin_plant lem-selfcheck 'lem_compose up --detach coturn # the firewall stop lifted' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
+p_fw_lift() { bin_plant lem-selfcheck 'lem_compose up --detach coturn && started=1 # the firewall stop lifted' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
 say "the self-check: the firewall stop"
 plant "SECURE: firewall stop: coturn stopped" "started without the rules: one self-check stops it" "lem-selfcheck never stops coturn for the firewall" p_fw_stop r_fw_stops c_fw_stops
 plant "SECURE: firewall stop: no byte lift past it" "the byte stop lifting: coturn stays stopped" "byte_lift without the firewall stop's check" p_fw_bytelift r_fw_stops c_fw_stops
 plant "SECURE: firewall stop: lifted" "the rules back: the next self-check starts coturn" "lem-selfcheck never lifts the firewall stop" p_fw_lift r_fw_stops c_fw_stops
+
+# An upgrade half done (review of #304, S2-7): the bundle extracted, its
+# template with the own-host rules, provision.sh not yet run, so the rules
+# loaded are those installed before (here: from before the own-host
+# rules). The self-check warns and stops nothing; lem-up refuses and
+# leaves a running coturn alone; nothing starts a stopped coturn on them
+# (lem-up, the firewall stop's lift, the byte stop's lift); provision.sh
+# done (the template's installed and loaded), the next self-check starts it.
+PENDSC=deploy/bin/lem-selfcheck PENDUP=deploy/bin/lem-up
+c_fw_pending() {
+  local rc=0 m out
+  m="$(date -u +%Y-%m)"
+  fw_installed old
+  cp "$STAGE/turn-nft-old" "$STAGE/turn-nft-output"
+  rm -f "$STAGE/turn-state/firewall-stop" "$STAGE"/turn-state/stopped-*
+  "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
+  for i in $(seq 1 10); do coturn_up && break; sleep 1; done
+  coturn_up || { echo "coturn did not start"; return 1; }
+  turn_x "$PENDSC" status 2>&1 | grep -q "the host firewall's rules for coturn: .*run sudo deploy/host/provision.sh" ||
+    { echo "no warning naming provision.sh"; rc=1; }
+  turn_x "$PENDSC" >/dev/null 2>&1
+  sleep 1
+  coturn_up || { echo "the self-check stopped coturn on the installed rules"; rc=1; }
+  [ ! -e "$STAGE/turn-state/firewall-stop" ] || { echo "the self-check set the firewall stop on the installed rules"; rc=1; }
+  if out="$(turn_x "$PENDUP" 2>&1)"; then echo "lem-up went ahead on the installed rules"; rc=1; fi
+  grep -q "provision.sh" <<<"$out" || { echo "lem-up did not say to run provision.sh: $(tail -n 2 <<<"$out")"; rc=1; }
+  coturn_up || { echo "lem-up stopped a running coturn on the installed rules"; rc=1; }
+  "${TURNC[@]}" stop coturn >/dev/null 2>&1
+  turn_x "$PENDUP" >/dev/null 2>&1 || true
+  sleep 2
+  if coturn_up; then echo "lem-up started coturn on rules older than the template's"; rc=1; fi
+  "${TURNC[@]}" stop coturn >/dev/null 2>&1
+  : >"$STAGE/turn-state/firewall-stop"
+  : >"$STAGE/turn-state/stopped-$m"
+  turn_x "$PENDSC" >/dev/null 2>&1
+  sleep 2
+  if coturn_up; then echo "the self-check (a lift) started coturn on rules older than the template's"; rc=1; fi
+  [ -e "$STAGE/turn-state/firewall-stop" ] || { echo "the firewall stop's mark went on older rules"; rc=1; }
+  fw_installed
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  turn_x "$PENDSC" >/dev/null 2>&1
+  for i in $(seq 1 10); do coturn_up && break; sleep 1; done
+  coturn_up || { echo "coturn did not come back after provision.sh"; rc=1; }
+  [ ! -e "$STAGE/turn-state/firewall-stop" ] || { echo "the firewall stop's mark stayed after provision.sh"; rc=1; }
+  return "$rc"
+}
+r_fw_pending() { PENDSC=deploy/bin/lem-selfcheck PENDUP=deploy/bin/lem-up; fw_installed; r_fw_stops; }
+p_pend_stop() { bin_sed lem-selfcheck 's/^  \[ "\$FW_STATE" = stop \] || return 0$/  [ "$FW_STATE" != ok ] || return 0/' && PENDSC="$STAGE/plant/bin/lem-selfcheck"; }
+p_pend_lift() { bin_sed lem-selfcheck 's/^fw_loaded() {.*}$/fw_loaded() { true; }/' && PENDSC="$STAGE/plant/bin/lem-selfcheck"; }
+p_pend_up() { bin_plant lem-up "this bundle's host firewall is not loaded yet" && PENDUP="$STAGE/plant/bin/lem-up"; }
+p_pend_upstop() { bin_sed lem-up "/this bundle's host firewall is not loaded yet/i\\      lem_stop_service coturn # PLANT" && PENDUP="$STAGE/plant/bin/lem-up"; }
+say "the self-check and lem-up: an upgrade before provision.sh"
+plant "SECURE: upgrade: the self-check warns only" "installed rules loaded, older template: coturn stays up" "the self-check stops coturn on them" p_pend_stop r_fw_pending c_fw_pending
+plant "SECURE: upgrade: no lift on older rules" "a firewall or byte stop lifting: coturn stays stopped" "fw_loaded always true" p_pend_lift r_fw_pending c_fw_pending
+plant "SECURE: upgrade: lem-up refuses" "older rules: lem-up refused, coturn not started" "lem-up without the refusal" p_pend_up r_fw_pending c_fw_pending
+plant "SECURE: upgrade: lem-up leaves coturn" "older rules: a running coturn left running" "lem-up stops coturn on them" p_pend_upstop r_fw_pending c_fw_pending
+
+# A failed start keeps the firewall stop's mark, so the next run starts
+# coturn (review of #304, S3-18): the self-check's lift and lem-up, each
+# with a docker whose `up` fails, then with the real one.
+FWSC2=deploy/bin/lem-selfcheck FWUP2=deploy/bin/lem-up
+c_fw_retry() {
+  local rc=0
+  fw_installed
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  rm -f "$STAGE"/turn-state/stopped-*
+  "${TURNC[@]}" stop coturn >/dev/null 2>&1
+  : >"$STAGE/turn-state/firewall-stop"
+  PATH="$STAGE/faildocker:$PATH" turn_x "$FWSC2" >/dev/null 2>&1 || true
+  [ -e "$STAGE/turn-state/firewall-stop" ] || { echo "self-check: a failed start removed the firewall stop's mark"; rc=1; }
+  turn_x "$FWSC2" >/dev/null 2>&1
+  for i in $(seq 1 10); do coturn_up && break; sleep 1; done
+  coturn_up || { echo "self-check: the next run did not start coturn"; rc=1; }
+  "${TURNC[@]}" stop coturn >/dev/null 2>&1
+  : >"$STAGE/turn-state/firewall-stop"
+  PATH="$STAGE/faildocker:$PATH" turn_x "$FWUP2" >/dev/null 2>&1 || true
+  [ -e "$STAGE/turn-state/firewall-stop" ] || { echo "lem-up: a failed start removed the firewall stop's mark"; rc=1; }
+  turn_x "$FWUP2" >/dev/null 2>&1 || { echo "lem-up refused with the rules loaded"; rc=1; }
+  [ ! -e "$STAGE/turn-state/firewall-stop" ] || { echo "lem-up: the mark stayed after a start"; rc=1; }
+  coturn_up || { echo "lem-up did not start coturn"; rc=1; }
+  return "$rc"
+}
+r_fw_retry() { FWSC2=deploy/bin/lem-selfcheck FWUP2=deploy/bin/lem-up; r_fw_stops; }
+p_retry_sc() { bin_sed lem-selfcheck '/# the firewall stop lifted$/i\  rm -f "$FW_MARK" # PLANT' && FWSC2="$STAGE/plant/bin/lem-selfcheck"; }
+p_retry_up() { bin_sed lem-up '0,/^  lem_turn_addresses$/s//  rm -f "$LEM_STATE_DIR\/firewall-stop" # PLANT\n  lem_turn_addresses/' && FWUP2="$STAGE/plant/bin/lem-up"; }
+plant "SECURE: firewall stop: a failed lift" "docker up fails: the mark stays, the next run starts" "the mark removed before the start" p_retry_sc r_fw_retry c_fw_retry
+plant "SECURE: lem-up: a failed start" "docker up fails: the mark stays" "lem-up removes the mark before the start" p_retry_up r_fw_retry c_fw_retry
 c_bytestop() {
   # From a known state: coturn up, nothing counted.
   "${TURNC[@]}" up --detach coturn >/dev/null 2>&1

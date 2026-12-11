@@ -159,9 +159,12 @@ enable Ubuntu's own `nftables.service`: its `/etc/nftables.conf` flushes the who
 rules and Lem's table included. Without Lem's table a relay reaches every listener on the relay
 host, so on that host `lem-up` refuses to start coturn (and stops a running one), and the next
 self-check (every 5 minutes) stops coturn and warns, until `sudo systemctl reload-or-restart
-lem-nftables` loads it again; the next self-check then starts coturn ([`coturn.md`](coturn.md)). An own reservation in
-another `sysctl.d` file that sorts after `60-lem-turn.conf` replaces Lem's at boot: include the relay
-range (49160-49999) in it. `provision.sh` merges its range with what the host reserves when it runs.
+lem-nftables` loads it again; the next self-check then starts coturn ([`coturn.md`](coturn.md)).
+An own reservation in another `sysctl.d` file that sorts after `60-lem-turn.conf`, or in
+`/etc/sysctl.conf` (read last), replaces Lem's at boot, and nothing checks it: include the relay
+range (49160-49999) in it. `provision.sh` merges its range with what the host reserves when it runs,
+and keeps what it found then: a reservation you remove later stays in Lem's file until you remove it
+there too.
 
 ## Alerting
 

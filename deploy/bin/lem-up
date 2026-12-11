@@ -26,10 +26,13 @@
 #         then a WARNING when the relay's STUN does not answer from here
 #         (lem_stun_problem: no connection from outside a machine's own
 #         network could work).
-#   TURN: fills the instance's addresses (lem.env, or the instance
-#         metadata), checks the port floor and that the host firewall's
-#         rules for coturn are loaded (without them it stops a running
-#         coturn and refuses), then coturn and the warning listener; coturn stays
+#   TURN: checks that the host firewall's rules for coturn are loaded
+#         (lem_turn_firewall_state: neither the template's nor the installed
+#         ones, it stops a running coturn and refuses; the installed ones
+#         older than this bundle's template, it refuses and leaves coturn as
+#         it is), fills the instance's addresses (lem.env, or the instance
+#         metadata), checks the port floor, then coturn and the warning
+#         listener; coturn stays
 #         stopped while this month's byte stop holds (lem-selfcheck). With
 #         LEM_TURN_ALLOWANCE set, also the relay meter (ADR-0006 App. C),
 #         which runs even while the byte stop holds: its reports keep the
@@ -81,6 +84,29 @@ if [ "$LEM_ROLE" = cp ]; then
   # plane serves sign-in and the engines without it.
   if stun="$(lem_stun_problem)" && [ -n "$stun" ]; then lem_say "WARNING: $stun"; fi
 else
+  # The host firewall's rules for coturn's uid first (a later refusal must
+  # not leave a coturn running without them): without them the relay
+  # reaches every listener on this host (lem_turn_firewall_state).
+  install -d -m 0700 "$LEM_STATE_DIR"
+  IFS=$'\t' read -r fws _ fww <<<"$(lem_turn_firewall_state)"
+  case "$fws" in
+    ok) ;;
+    stale)
+      lem_say "WARNING: the host firewall's rules for coturn: $fww"
+      ;;
+    pending)
+      # An upgrade half done: what runs keeps running as it was.
+      lem_die "this bundle's host firewall is not loaded yet: $fww. A running coturn is left as it is; nothing started"
+      ;;
+    *)
+      # A running coturn (Docker's restart policy at boot) is stopped too,
+      # under the self-check's firewall stop, which starts it again once
+      # the template's rules are loaded.
+      : >"$LEM_STATE_DIR/firewall-stop"
+      lem_stop_service coturn
+      lem_die "the host firewall's rules for coturn: $fww. Without them a relay reaches every listener on this host: coturn is stopped, and the self-check starts it again once they are loaded (sudo systemctl reload-or-restart lem-nftables; never a firewall that runs flush ruleset); nothing started"
+      ;;
+  esac
   lem_turn_addresses
   # coturn binds 443 on the host's network with no capability in effect
   # (ADR-0006 R1.3): above 443 it would only loop on bind errors.
@@ -88,18 +114,6 @@ else
   floor="$(cat "${LEM_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo unknown)"
   [[ "$floor" =~ ^[0-9]+$ ]] && [ "$floor" -le 443 ] ||
     lem_die "net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn could not bind 443 for turns:. Run deploy/host/provision.sh (it sets 443 on the TURN host, /etc/sysctl.d/60-lem-turn.conf); nothing started"
-  # The host firewall's rules for coturn's uid: without them the relay
-  # reaches every listener on this host (lem_turn_firewall_missing). A
-  # running coturn (Docker's restart policy at boot) is stopped too, under
-  # the self-check's firewall stop, which starts it again once they load.
-  install -d -m 0700 "$LEM_STATE_DIR"
-  fw="$(lem_turn_firewall_missing)"
-  if [ -n "$fw" ]; then
-    : >"$LEM_STATE_DIR/firewall-stop"
-    lem_stop_service coturn
-    lem_die "the host firewall's rules for coturn: $fw. Without them a relay reaches every listener on this host: coturn is stopped, and the self-check starts it again once they are loaded (sudo systemctl reload-or-restart lem-nftables; never a firewall that runs flush ruleset); nothing started"
-  fi
-  rm -f "$LEM_STATE_DIR/firewall-stop"
   [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
   month="$(date -u +%Y-%m)"
   meter=()
@@ -120,5 +134,8 @@ else
   else
     lem_compose --profile meter up --detach --remove-orphans coturn warn "${meter[@]}"
   fi
+  # Only now, the stack up: a start that failed keeps the firewall stop's
+  # mark, so that the self-check tries again (review of #304, S3-18).
+  rm -f "$LEM_STATE_DIR/firewall-stop" # the mark, once started
 fi
 lem_compose ps

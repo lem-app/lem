@@ -319,10 +319,13 @@ a template change: the template is a bind-mounted file, which compose does not c
 of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it. Check as
 [`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
 
-The same release (and the one after it) also adds the host firewall's rules that keep the relay off
-its own host, and checks for them. Without them `lem-up` refuses to start coturn and stops a running
-one, and the self-check (every 5 minutes) stops coturn, whoever started it, and starts it again
-once they are back. On the TURN host, in this order:
+The first release after v0.1.10 also adds the host firewall's rules that keep the relay off its own
+host, and checks for them ([`coturn.md`](coturn.md)). Until `provision.sh` has run, the rules loaded
+are the ones installed before, older than the new bundle's template: the self-check then only warns
+("run provision.sh") and stops nothing, and `lem-up` refuses and leaves a running coturn as it is.
+The self-check stops coturn only when the loaded rules are neither the template's nor the installed
+ones. Stopping the self-check's timer for the upgrade keeps even a self-check that reads a half
+extracted bundle out of the way. On the TURN host, in this order:
 
 1. **Check `LEM_TURN_DENIED_PEERS` and `LEM_TURN_ALLOWED_PEERS`** in `/etc/lem/lem.env`. coturn's
    entrypoint now refuses a range coturn would read as unbounded or as matching nothing: an end at
@@ -330,17 +333,31 @@ once they are back. On the TURN host, in this order:
    or IPv4-compatible end (`::ffff:a.b.c.d`, `::a.b.c.d`: write it as IPv4). A refused entry stops
    coturn starting, and relaying stops until it is fixed; the log names the entry
    (`sudo docker logs lem-turn-coturn-1`). Lem needs no `LEM_TURN_ALLOWED_PEERS` at all.
-2. Extract the bundle and load the image ("Upgrading lem-control" step 5).
-3. `sudo /opt/lem/deploy/host/provision.sh`: it installs the new firewall file, reloads
-   `lem-nftables`, and reserves the relay ports from the kernel's ephemeral ports.
-4. **Confirm the rules are loaded and the check agrees:** `sudo nft list chain inet lem_host output`
+2. `sudo systemctl stop lem-selfcheck.timer`, then wait until `systemctl is-active
+   lem-selfcheck.service` prints `inactive`.
+3. `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<tag>`. Extract the bundle and load the image
+   ("Upgrading lem-control" step 5: the SHA-256 first, and `LEM_CONTROL_IMAGE` if a relay allowance
+   is set).
+4. `sudo /opt/lem/deploy/host/provision.sh`: it installs the new firewall file, reloads
+   `lem-nftables`, reserves the relay ports from the kernel's ephemeral ports, and starts
+   `lem-selfcheck.timer` again (`enable --now`), so the timer runs again only once the rules are
+   loaded.
+5. **Confirm the rules are loaded and the check agrees:** `sudo nft list chain inet lem_host output`
    shows the 169.254.169.254 rule and four `fib daddr type local` rules for `meta skuid 64534`,
-   **and** `sudo /opt/lem/deploy/bin/lem-selfcheck status` shows no warning about the host firewall.
-   If either does not, `sudo systemctl reload-or-restart lem-nftables` and look again; never enable Ubuntu's
-   `nftables.service` beside it (its `flush ruleset` removes the table).
-5. `sudo /opt/lem/deploy/bin/lem-up`.
-6. Restart coturn as above, unless the byte stop holds.
-7. Check as [`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`, and read coturn's log.
+   **and** `sudo /opt/lem/deploy/bin/lem-selfcheck status` says `host firewall: ok (compared in a
+   throwaway network namespace)`, shows no warning about the host firewall and no `firewall stop:
+   holding`. If not, `sudo systemctl reload-or-restart lem-nftables` and look again; never enable
+   Ubuntu's `nftables.service` beside it (its `flush ruleset` removes the table).
+6. `sudo /opt/lem/deploy/bin/lem-up`.
+7. `sudo docker restart lem-turn-coturn-1`, unless the byte stop holds or step 6 already recreated
+   coturn (`sudo docker ps` shows its uptime).
+8. `systemctl is-active lem-selfcheck.timer` prints `active` (if `provision.sh` failed: `sudo
+   systemctl start lem-selfcheck.timer`). Check as [`coturn.md`](coturn.md) "Checking it" does, with
+   `-e 1.1.1.1`, and read coturn's log. `journalctl -t lem | grep 'FIREWALL STOP'` prints nothing
+   from this window.
+
+With this order the relay is down for one restart (step 7): it runs on the old rules until step 4,
+as before, and never without the rules after that.
 
 ## The plans block (LEM_PLANS)
 
