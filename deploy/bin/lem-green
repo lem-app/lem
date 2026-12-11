@@ -40,6 +40,9 @@
 #   3. every attempt of every job the table lists for that workflow, in
 #      that run, is success or skipped: none failed, was cancelled, or
 #      ended any other way.
+# A matrix skipped whole is one job under its unexpanded name (see
+# LEM_GREEN_TPL); it stands for each listed job it expands to and has no
+# job of its own name, and counts only as a skip, on the same clauses.
 # Anything else, an unknown value included, is not green. What this trusts:
 # main's own run of reuse.yml decided the skip. It does not prove again
 # that the pull request's run stands for this tree; that independent check
@@ -102,12 +105,48 @@ lem_green_running() {
     ($6 == "push" || $6 == "schedule" || $6 == "workflow_dispatch") {f = 1} END {exit !f}' "$2"
 }
 
+# A matrix job skipped whole by its job condition (reuse.yml's skip) is never
+# expanded: GitHub records one job under the unexpanded name, as
+# `runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)`. LEM_GREEN_TPL
+# is the awk function tpl(NAME, JOB): NAME holds `${{` and JOB is NAME with
+# each `${{ ... }}` replaced by some non-empty text, every literal part in
+# its place (the first at the start, the last at the end).
+LEM_GREEN_TPL='function tpl(t, j,   lit, k, p, i, first) {
+    if (index(t, "${{") == 0) return 0
+    first = 1
+    while (1) {
+      k = index(t, "${{")
+      lit = k ? substr(t, 1, k - 1) : t
+      if (first) {
+        if (substr(j, 1, length(lit)) != lit) return 0
+        j = substr(j, length(lit) + 1)
+      } else if (!k) {
+        return length(j) > length(lit) && substr(j, length(j) - length(lit) + 1) == lit
+      } else {
+        p = index(substr(j, 2), lit)
+        if (lit == "" || p == 0) return 0
+        j = substr(j, p + 1 + length(lit))
+      }
+      if (!k) return j == ""
+      t = substr(t, k)
+      i = index(t, "}}")
+      if (i == 0) return 0
+      t = substr(t, i + 2)
+      first = 0
+    }
+  }'
+
 # lem_green_latest JOB: from a run's jobs (name<TAB>conclusion<TAB>id on
 # stdin, every attempt), the conclusion of JOB's newest attempt; nothing if
-# it has none.
+# it has none. With no job of that name, the newest job whose unexpanded
+# matrix name stands for JOB (LEM_GREEN_TPL) speaks for it: skipped counts
+# as skipped (then held to the reuse clauses), anything else is not green.
 lem_green_latest() {
-  awk -F'\t' -v j="$1" '$1 == j && $3 ~ /^[0-9]+$/ && (!n || $3 + 0 > best) {best = $3 + 0; c = $2; n = 1}
-    END {if (n) print c}'
+  awk -F'\t' -v j="$1" "$LEM_GREEN_TPL"'
+    $3 !~ /^[0-9]+$/ {next}
+    $1 == j && (!n || $3 + 0 > best) {best = $3 + 0; c = $2; n = 1}
+    $1 != j && tpl($1, j) && (!m || $3 + 0 > tbest) {tbest = $3 + 0; tc = $2; m = 1}
+    END {if (n) print c; else if (m) print tc}'
 }
 
 # lem_green_judge SHA RUNS.tsv JOBS_FN: the rule. JOBS_FN KEY prints that
@@ -151,7 +190,8 @@ lem_green_judge() {
       why="run attempt $(lem_green_attempt "$runs" "$key"), not 1: a re-run's skip counts for nothing"
     else
       for j in "${js[@]}"; do
-        if awk -F'\t' -v j="$j" '$1 == j && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got"; then
+        if awk -F'\t' -v j="$j" "$LEM_GREEN_TPL"'
+          ($1 == j || tpl($1, j)) && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got"; then
           why="an attempt of \"$j\" did not pass"
           break
         fi

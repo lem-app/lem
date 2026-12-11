@@ -404,6 +404,33 @@ check "SECURE: reused suite: skipped beside a cancelled job is not green" fails_
 skip "$GO" "go (tmux 3.8)"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutral"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
 check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+# A matrix skipped whole is never expanded: GitHub lists one job under the
+# unexpanded name (main's 648a27ba, runtime-e2e.yml reused from #323).
+# mskip KEY NAME CONCLUSION: that run's jobs replaced by that one job.
+RT="$(key_of runtime-e2e.yml)"
+RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
+mskip() {
+  awk -F'\t' -v k="$1" '$1 != k' "$T/jobs.tsv" >"$T/jobs.skip"
+  printf '%s\t%s\t%s\t5000\n' "$1" "$2" "$3" >>"$T/jobs.skip"
+}
+mskip "$RT" "$RT_TPL" skipped
+check "SECURE: reused suite: runtime-e2e.yml's matrix skipped whole (one unexpanded job) on main's first attempt is green" \
+  lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" "$RT_TPL" skipped
+awk -F'\t' -v OFS='\t' -v k="$RT" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/runs.a2"
+check "SECURE: reused suite: a matrix skipped whole in run attempt 2 is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a2"
+mskip "$RT" "$RT_TPL" failure
+check "SECURE: reused suite: an unexpanded matrix job that failed is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" "$RT_TPL" skipped
+printf '%s\truntime-e2e (webkit 1/2)\tfailure\t4999\n' "$RT" >>"$T/jobs.skip"
+check "SECURE: reused suite: a matrix skipped whole beside an attempt of one of its jobs that failed is not green" \
+  fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" 'runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/4)' skipped
+check "SECURE: reused suite: an unexpanded name that cannot be the listed jobs stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$RT" 'bundle (part ${{ matrix.part }})' skipped
+check "SECURE: reused suite: another job's unexpanded name stands for none of runtime-e2e.yml's" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+mskip "$E2E" 'e2e (${{ matrix.lanes }})' skipped
+check "SECURE: reused suite: e2e.yml's matrix skipped whole (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 cp "$T/jobs.tsv" "$T/jobs.rerun"
 printf '%s\tgo (tmux 3.8)\tfailure\t3999\n' "$GO" >>"$T/jobs.rerun"
 check "green rule: a job whose older attempt failed and newest (highest id) passed is green" lgx "$T/jobs.rerun" "$T/runs.tsv"

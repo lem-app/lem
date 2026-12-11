@@ -101,7 +101,10 @@ run:
       always have run green on main;
    2. the run is its first attempt (`run_attempt` 1): a re-run's skip counts for nothing;
    3. every attempt of every listed job of that workflow in the run (the commit's check runs, all
-      of them) is a success or skipped: none failed, was cancelled, or ended any other way;
+      of them) is a success or skipped: none failed, was cancelled, or ended any other way. A
+      matrix skipped whole is never expanded: GitHub lists one job under its unexpanded name
+      (`runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)`), which stands, as a skip
+      only, for each listed job of that run it can expand to;
    4. the commit is main's, as for any commit. Staging does not run a separate on-main check: it
       relies on the commit's image being signed by `publish-main.yml` for a push to
       `refs/heads/main` (the certificate's identity, verified for that commit), and on the commit
