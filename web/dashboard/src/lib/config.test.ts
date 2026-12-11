@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { signInUrl } from '@/api/client';
-import { parseInstallCommand, parseProviders, parseSite, readConfig } from './config';
+import { parseInstallCommand, parseProviders, parseSite, parseStaging, readConfig } from './config';
 
 function page(providers: string): Document {
   const doc = document.implementation.createHTMLDocument('t');
@@ -117,5 +117,35 @@ describe('the spliced landing site', () => {
       expect(parseSite(bad), bad).toBeNull();
     }
     expect(readConfig(page('[{"slug":"g","name":"G"}]'), 'https://app.lem.test').site).toBeNull();
+  });
+});
+
+describe('the spliced staging mark', () => {
+  const commit = 'a'.repeat(40);
+  const image = `sha256:${'b'.repeat(64)}`;
+
+  it('is set by what a staging deployment runs', () => {
+    expect(parseStaging(`${commit} ${image} 2026-12-09T10:00:00Z`)).toBe(true);
+    expect(parseStaging('unknown unknown 2026-12-09T10:00:00Z')).toBe(true);
+    const doc = page('[{"slug":"g","name":"G"}]');
+    const m = doc.createElement('meta');
+    m.setAttribute('name', 'lem-staging');
+    m.setAttribute('content', `${commit} ${image} 2026-12-09T10:00:00Z`);
+    doc.head.appendChild(m);
+    expect(readConfig(doc, 'https://staging.lem.test').staging).toBe(true);
+  });
+
+  it('is off when empty (production), not spliced or malformed', () => {
+    for (const bad of [
+      '',
+      '__LEM_STAGING__',
+      'on',
+      `${commit} ${image}`,
+      `${commit.toUpperCase()} ${image} 2026-12-09T10:00:00Z`,
+      ` ${commit} ${image} 2026-12-09T10:00:00Z`,
+    ]) {
+      expect(parseStaging(bad), bad).toBe(false);
+    }
+    expect(readConfig(page('[{"slug":"g","name":"G"}]'), 'https://app.lem.test').staging).toBe(false);
   });
 });

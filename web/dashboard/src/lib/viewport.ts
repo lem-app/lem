@@ -363,6 +363,26 @@ function subscribePress(fn: () => void): () => void {
 }
 
 /**
+ * Told at once when a press in the dashboard begins (true) and ends (false),
+ * as useStillWhilePressed reads it: what may not change under a pointer
+ * (another device's layout, ADR-0015 §4.6, §5.2) waits for the release.
+ * Returns the stop.
+ */
+export function watchPress(fn: (pressing: boolean) => void): () => void {
+  let was = pressUnderWay;
+  const tell = () => {
+    if (pressUnderWay === was) return;
+    was = pressUnderWay;
+    fn(was);
+  };
+  const stop = subscribePress(tell);
+  return () => {
+    stop();
+    if (was) fn(false);
+  };
+}
+
+/**
  * v, but unchanged while a press is under way in the dashboard: the layout
  * does not move under a pointer between its press and its release. The
  * chrome came back at a press's pointerdown (the frame loses the focus) and

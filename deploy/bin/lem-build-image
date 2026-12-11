@@ -48,7 +48,8 @@
 # bundle test, on an arm64 host, with a test release built for arm64).
 #
 # LEM_BUILDX_FLAGS: extra `docker buildx build` flags (the bundle test
-# passes its builder, labels and tag).
+# passes its builder, labels and tag; .github/workflows/publish-main.yml its
+# registry tag). LEM_IMAGE_LABELS: labels, one key=value a line.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 die() {
@@ -77,6 +78,11 @@ set +a
 platform="${LEM_PLATFORM:-linux/amd64}"
 extra=()
 read -r -a extra <<<"${LEM_BUILDX_FLAGS:-}"
+# LEM_IMAGE_LABELS: labels to add or override, one key=value a line (a value
+# may hold spaces): publish-main.yml marks its development builds of main.
+while IFS= read -r l; do
+  [ -z "$l" ] || extra+=(--label "$l")
+done <<<"${LEM_IMAGE_LABELS:-}"
 iid="$(mktemp)"
 ctx=""
 trap 'rm -f "$iid"; if [ -n "$ctx" ]; then rm -rf "$ctx"; fi' EXIT

@@ -43,7 +43,11 @@ import {
   useRelayUsage,
 } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
-import { navigate, type Route } from '@/lib/router';
+import { NotifyToggle } from '@/components/workspace/NotifyToggle';
+import { ViewMenu } from '@/components/workspace/PaneHeader';
+import { WorkspaceList } from '@/components/workspace/WorkspaceList';
+import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
+import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
 import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
 import { NavLink, NewCount, OpenCount } from './nav';
@@ -103,6 +107,9 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
   const snap = useSharing();
   const sharing = snap.state === 'on';
+  // LEM_PANES on: the view is Workspaces, and its list is here (ADR-0015 §3.5).
+  const panes = lem.session.panes === true;
+  const list = panes && LIST_MOUNT === 'sidebar';
   return (
     <aside
       className={cn(
@@ -141,10 +148,16 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
         >
           Terminals
         </NavLink>
-        <NavLink variant="side" path="/workspace" current={route.name === 'workspace'} icon={LayoutIcon}>
-          Workspace
+        <NavLink
+          variant="side"
+          path={panes ? WORKSPACES_PATH : '/workspace'}
+          current={route.name === 'workspace'}
+          icon={LayoutIcon}
+        >
+          {panes ? 'Workspaces' : 'Workspace'}
           <OpenCount n={open} className="ml-auto" />
         </NavLink>
+        {list && <WorkspaceList mount="sidebar" className="pl-4" />}
         {sharing && (
           <NavLink variant="side" path="/shared" current={route.name === 'shared'} icon={UsersThreeIcon}>
             Shared with me
@@ -158,6 +171,12 @@ export function Sidebar({ route, open, className }: { route: Route; open: number
       </nav>
       <div className="flex shrink-0 flex-col gap-3 border-t border-border px-3 pt-4 pb-3">
         <RelayMeter />
+        {list && (
+          <div className="flex items-center justify-between gap-2">
+            <ViewMenu />
+            <NotifyToggle ghost />
+          </div>
+        )}
         <NavLink variant="side" path="/settings" current={route.name === 'settings'} icon={GearSixIcon}>
           Settings &amp; security
         </NavLink>

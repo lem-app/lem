@@ -63,7 +63,7 @@ other credential of the same user. The template bounds what they can do together
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). An allocation sends at most 2 × `max-bps` out, one to the peer and one to the client; one user's 16 at most 20 MB/s out (measured below). A relayed connection crosses two allocations, so it moves at most `max-bps` each way: 100 MiB took about 200 s each way (measured below). |
 | no `bps-capacity` | unset | coturn reserves `max-bps` of it per allocation and refuses past it (`486 Allocation Bandwidth Quota Reached`): a second admission limit hidden behind `total-quota`. `total-quota` and `max-bps` already bound the server's rate. |
 | `max-allocate-lifetime` | 120 s | How long an allocation lives without a Refresh: what bounds an abandoned one (a killed engine, a crashed browser) from holding its user's quota. coturn caps a request at it only when the request asks for 600 s or more (one asking for nothing counts as 600 s): an Allocate or a Refresh that asks for less than 600 s gets 600 s. So an abandoned allocation holds the quota for 120 s, or for **600 s** after such a request, whatever this is set to (measured below). |
-| `denied-peer-ip` | loopback, RFC 1918, CGNAT 100.64/10, link-local (cloud metadata 169.254.169.254), documentation, benchmarking, multicast and reserved ranges; IPv6 loopback, IPv4-compatible (`::1-::ffff:ffff`), mapped, translated (`::ffff:0:0:0/96`), NAT64, documentation (`2001:db8::/32`, `3fff::/20`), SRv6 SIDs (`5f00::/16`), ULA, link-local, multicast | A relay must never reach inward. Without these, a harvested credential is an SSRF pivot into your networks. **Add your own networks.** In a range of your own, use neither `::` nor `0.0.0.0` as either end, and never mix families: coturn reads an all-zero end as no bound on that side, and it sorts every IPv4 address below every IPv6 one, so `::-<IPv6>` matches every IPv4 peer and `10.0.0.0-::1` every address from 10.0.0.0 up (in an `allowed-peer-ip`, it allows them all). The bundle's entrypoint refuses such ranges, a first address above the last, and `0.0.0.0` as its own address. The server's own address is allowed whatever this list says (below). |
+| `denied-peer-ip` | loopback, RFC 1918, CGNAT 100.64/10, link-local (cloud metadata 169.254.169.254), documentation, benchmarking, multicast and reserved ranges; IPv6 loopback, IPv4-compatible (`::1-::ffff:ffff`), mapped, translated (`::ffff:0:0:0/96`), NAT64, documentation (`2001:db8::/32`, `3fff::/20`), SRv6 SIDs (`5f00::/16`), ULA, link-local, multicast | A relay must never reach inward. Without these, a harvested credential is an SSRF pivot into your networks. **Add your own networks.** In a range of your own, use neither `::` nor `0.0.0.0` as either end, and never mix families: coturn reads an all-zero end as no bound on that side, and it sorts every IPv4 address below every IPv6 one, so `::-<IPv6>` matches every IPv4 peer and `10.0.0.0-::1` every address from 10.0.0.0 up (in an `allowed-peer-ip`, it allows them all). The bundle's entrypoint refuses such ranges, a first address above the last, an IPv4-mapped or IPv4-compatible end (`::ffff:a.b.c.d`, `::a.b.c.d`, compared as IPv6: on an IPv4 relay it matches nothing; write it as IPv4), and `0.0.0.0` as its own address. The server's own address is allowed whatever this list says (below). |
 | `no-multicast-peers`, `no-tcp-relay` | on | No multicast; no TCP relaying (RFC 6062) to arbitrary TCP services. WebRTC needs neither. |
 | `min-port`, `max-port` | 49160–49999 | A bounded relay range. Open exactly this range in the firewall. |
 | no `cli`, no `web-admin` | unset | No management listener: in 4.19.2 the telnet CLI is off unless `cli` is set (the old `no-cli` is deprecated and only logs an error). There are no static users, so no `userdb`. With a relay allowance the bundle's entrypoint adds `cli` and a `cli-password` (127.0.0.1:5766), `verbose` and a `log-file` for the relay meter alone, which shares coturn's network namespace ([`deploy.md`](deploy.md), "The relay allowance"; ADR-0006 Appendix C). The CLI can stop coturn and change its quotas: keep its password as you keep the TURN secret. |
@@ -82,7 +82,40 @@ no `allowed-peer-ip` is needed for it. The other side of that: a relay client ca
 listener on the server's own addresses. The bundle's host firewall
 ([`deploy/host/nftables.nft.template`](../../deploy/host/nftables.nft.template), `output`) drops
 coturn's relayed traffic to the host's own addresses except UDP to the relay port range; a server
-set up without it needs the same rule.
+set up without it needs the same rule. In the bundle, coturn does not run long without those rules.
+The check compares three chains: the one loaded, the one the last `provision.sh` installed
+(`/etc/lem/nftables.nft`, which `lem-nftables` loads) and the bundle's template. Each file's chain
+is loaded into a throwaway network namespace and listed by the host's own nft, so another nft
+release's printing does not matter; where that cannot be done it compares the texts and says so.
+`lem-selfcheck status` says which comparison it used. nft not installed is reported as such.
+
+- **The loaded chain is neither the template's nor the installed one** (a flushed ruleset, a failed
+  load at boot, a hand edit): `lem-up` refuses to start coturn and stops a running one. The
+  self-check (2 minutes after boot, then every 5 minutes) stops coturn whoever started it (Docker's
+  restart policy at boot or after a crash, a hand-run restart), warns (the relay's health check goes
+  red), and starts it again once the template's rules are loaded, unless the byte stop holds. So
+  coturn can run without them until the next self-check. `lem-stack.service` does not run when
+  `lem-nftables.service` fails.
+- **The installed chain is loaded, but the template differs** (a new bundle extracted, `provision.sh`
+  not yet run, also when the installed file predates the own-host rules): the self-check warns,
+  "run provision.sh", and neither stops nor starts coturn. `lem-up` refuses to start coturn and
+  leaves a running one as it is. coturn then runs on the rules it ran on before the upgrade.
+- **The template's chain is loaded, but the installed file differs** (a reboot would load that one):
+  everything runs, and the self-check warns.
+
+Not covered: a table someone marked dormant by hand (`nft add table inet lem_host '{ flags dormant;
+}'`) lists the same and reads as loaded; Lem never sets that flag, and a reload clears it.
+The relay ports are reserved from the kernel's ephemeral ports
+(`net.ipv4.ip_local_reserved_ports`, added to the host's own reservations), so that no other
+socket on the host is given one.
+
+Those rules cover only the host's own addresses. A public address of the host's that is neither on
+its interface nor `external-ip`'s public part (a second IPv4 address routed to it, or an IPv6
+address when the relay host is dual-stack) is not local to the kernel, and coturn does not map it:
+a relayed packet to it leaves the host and comes back through the provider's network to whatever
+the provider's firewall lets in (UDP 3478: TURN inside TURN). The hosted relay has one static IPv4
+address; a host with more should deny the others with `LEM_TURN_DENIED_PEERS`, each as a one-address
+range (`198.51.100.7-198.51.100.7`).
 
 ## Measured on coturn 4.19.2 (ADR-0006 H1-H6)
 

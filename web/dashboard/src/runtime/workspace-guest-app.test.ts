@@ -20,11 +20,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import { ORIGINS_KEY, readOrigins } from '@/session/origins';
-import { Workspace, type Tab } from './workspace';
+import { Workspaces, type Tab } from './workspace';
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
     close = vi.fn();
+    snapshot = { status: 'connecting' };
+    subscribe = () => () => {};
     constructor(readonly d: unknown) {}
   },
 }));
@@ -79,7 +81,7 @@ beforeEach(() => {
 
 describe('Workspace: an app shared with the user', () => {
   it("[secure] its frame is on the guest's own label, never the owner's, and recorded for sign-out", async () => {
-    const ws = new Workspace(CFG, {} as never, {} as never, 'u_guest');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_guest');
     const id = await ws.openShared(SHARE, names);
     const t = ws.snapshot.tabs.find((x) => x.id === id);
     // ADR-0013 §7.1: core over (cp_origin, the guest's user ID, machine, app).
@@ -111,7 +113,7 @@ describe('Workspace: an app shared with the user', () => {
   });
 
   it('[secure] nothing opens without its port, or with a role that does not fit the resource', async () => {
-    const ws = new Workspace(CFG, {} as never, {} as never, 'u_guest');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_guest');
     await expect(ws.openShared({ ...SHARE, upstream: undefined }, names)).rejects.toThrow();
     await expect(
       ws.openShared({ ...SHARE, resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW' }, names),
@@ -125,7 +127,7 @@ describe('Workspace: an app shared with the user', () => {
   });
 
   it('is never written to the stored workspace', async () => {
-    const ws = new Workspace(CFG, {} as never, {} as never, 'u_guest');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_guest');
     await ws.openShared(SHARE, names);
     expect(ws.toDoc().tabs).toEqual([]);
   });

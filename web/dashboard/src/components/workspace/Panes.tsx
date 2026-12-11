@@ -16,8 +16,9 @@
 /**
  * The panes: one grid holds, in this order, a head per pane, every tab's
  * frame slot (in the order the tabs were opened) and the state cards over
- * the panes. A layout is only where each of them is placed in the grid
- * (PLACE): a slot is never moved in the DOM, as moving an iframe reloads it.
+ * the panes. A layout is only where each of them is placed in the grid,
+ * drawn from the tree (runtime/layout/place.ts): a slot is never moved in
+ * the DOM, as moving an iframe reloads it.
  */
 
 import {
@@ -43,7 +44,7 @@ import {
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { OWN_TAB, SafariLine, useOpenOwnTab } from '@/components/own-tab/OwnTab';
@@ -52,17 +53,18 @@ import { FullPresence, GuestBar, SharedLine, useSharedByMe } from '@/components/
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
-import { MenuButton, type MenuItem } from '@/components/ui/menu';
+import { MenuButton, useMenuShield, type MenuItem } from '@/components/ui/menu';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
-import { granteeName, isOver, markPendingOpen, plain, tabStorage } from '@/lib/sharing';
+import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import type { FramedTab, Layout, Tab } from '@/runtime/workspace';
+import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
   chipTone,
   ELSEWHERE_TEXT,
+  IDLE_DETAIL,
   connecting,
   overText,
   statusLabel,
@@ -74,40 +76,6 @@ import {
 } from './conn';
 import { CopyAsk } from './CopyAsk';
 import { kindIcon } from './TabStrip';
-
-/** One tab full screen, or the workspace's layout. */
-export type Placement = Layout | 'full';
-
-/** The grid's tracks. A pane's body row is minmax(0, 1fr): the frame gets
- * what is left, and nothing in it can push the page past the viewport. */
-export const GRID: Record<Placement, string> = {
-  single: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
-  split: 'grid-cols-2 grid-rows-[auto_minmax(0,1fr)] gap-x-3',
-  stack: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]',
-  full: 'grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
-};
-
-/** Where pane 0 and pane 1 go: their head, and their body (a frame slot,
- * the state card over it). 'hidden': not shown in this placement. */
-export const PLACE: Record<Placement, { head: readonly [string, string]; body: readonly [string, string] }> =
-  {
-    single: {
-      head: ['row-start-1 col-start-1', 'hidden'],
-      body: ['row-start-2 col-start-1', 'hidden'],
-    },
-    split: {
-      head: ['row-start-1 col-start-1', 'row-start-1 col-start-2'],
-      body: ['row-start-2 col-start-1', 'row-start-2 col-start-2'],
-    },
-    stack: {
-      head: ['row-start-1 col-start-1', 'row-start-3 col-start-1 mt-3'],
-      body: ['row-start-2 col-start-1', 'row-start-4 col-start-1'],
-    },
-    full: {
-      head: ['hidden', 'hidden'],
-      body: ['row-start-2 col-start-1', 'hidden'],
-    },
-  };
 
 /** The two panes' names, in the layouts that have two. */
 export const PANE_NAME: Record<'split' | 'stack', readonly [string, string]> = {
@@ -130,41 +98,22 @@ export interface BesideAction {
   run: () => void;
 }
 
-/**
- * A pane's head: what is in it, its connection (a button: the connection
- * dialog), another one beside it, Open in its own tab (Use here while it is
- * there), Full screen and More (the resource dialog).
- *
- * Narrow (a phone, 320 px up), the buttons are icons only and all stay: one
- * tap each. What gives way, in order: the machine's name (a screen reader's
- * only, below sm), Full screen's word (below sm), then the connection chip's
- * words, down to its dot (it shrinks first, by weight), and only then the
- * resource's name, which keeps what the chip has given up.
- */
-export function PaneHead({
-  tab,
-  onFull,
-  beside,
-  shown = true,
-}: {
-  tab: Tab;
-  onFull: () => void;
-  beside: BesideAction;
-  /** The workspace is on screen (a shared terminal's presence is read then). */
-  shown?: boolean;
-}) {
-  const s = useConn(tab);
+/** What a pane's head offers for its resource, whatever draws the head:
+ * Open in its own tab (Use here while it is there) and More's items (Rename…,
+ * Details, Share…, Stop sharing; none for someone else's). */
+export function usePaneMenu(tab: Tab): {
+  more: MenuItem[];
+  ownTab: { name: string; icon: ReactNode; disabled: boolean; run: () => void } | null;
+  sharing: boolean;
+  moved: () => void;
+} {
   const dialogs = useDialogs();
-  const openConn = useConnectionOpen(tab);
   const inv = useInventory();
   const sharing = useSharing().state === 'on';
   const appsOn = useAppSharing();
   const mine = useSharedByMe(tab);
   const shares = useActiveShares(tab.machineId, tab.ref.id, mine);
   const stop = useStopSharing();
-  const Icon = kindIcon(tab);
-  const t = tone(s);
-  const label = tab.label;
   // A terminal shared with the user is someone else's: nothing here renames,
   // inspects, shares or adds to it.
   const guest = tab.guest !== undefined;
@@ -238,6 +187,40 @@ export function PaneHead({
             ]
           : []),
       ];
+  return { more, ownTab, sharing, moved };
+}
+
+/**
+ * A pane's head: what is in it, its connection (a button: the connection
+ * dialog), another one beside it, Open in its own tab (Use here while it is
+ * there), Full screen and More (the resource dialog).
+ *
+ * Narrow (a phone, 320 px up), the buttons are icons only and all stay: one
+ * tap each. What gives way, in order: the machine's name (a screen reader's
+ * only, below sm), Full screen's word (below sm), then the connection chip's
+ * words, down to its dot (it shrinks first, by weight), and only then the
+ * resource's name, which keeps what the chip has given up.
+ */
+export function PaneHead({
+  tab,
+  onFull,
+  beside,
+  shown = true,
+}: {
+  tab: Tab;
+  onFull: () => void;
+  beside: BesideAction;
+  /** The workspace is on screen (a shared terminal's presence is read then). */
+  shown?: boolean;
+}) {
+  const s = useConn(tab);
+  const openConn = useConnectionOpen(tab);
+  const Icon = kindIcon(tab);
+  const t = tone(s);
+  const label = tab.label;
+  const guest = tab.guest !== undefined;
+  const app = tab.ref.kind === 'app';
+  const { more, ownTab, sharing, moved } = usePaneMenu(tab);
   return (
     <>
       <div className="flex items-center gap-x-2 px-3 py-1.5 text-xs sm:gap-x-3" data-testid="pane-head">
@@ -443,9 +426,19 @@ const STATE_ICON: Partial<Record<TabStatus, Icon>> = {
 
 /** Over a pane: what it waits for, as a pill over the frame, and what can
  * be done meanwhile. */
-function Waiting({ at, children, action }: { at: string; children: string; action?: ReactNode }) {
+function Waiting({
+  at,
+  area,
+  children,
+  action,
+}: {
+  at: string;
+  area?: CSSProperties;
+  children: string;
+  action?: ReactNode;
+}) {
   return (
-    <div className={cn(at, 'pointer-events-none flex flex-col items-center gap-2 p-4')}>
+    <div className={cn(at, 'pointer-events-none flex flex-col items-center gap-2 p-4')} style={area}>
       <p
         role="status"
         className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
@@ -462,10 +455,14 @@ function Waiting({ at, children, action }: { at: string; children: string; actio
 export const USE_HERE = 'Use here';
 
 /** A pane whose tab is open in its own tab: its state, and Use here. */
-function Elsewhere({ tab, at }: { tab: Tab; at: string }) {
+function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
   const { workspace } = useLem();
   return (
-    <div className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')} data-testid="pane-elsewhere">
+    <div
+      className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')}
+      style={area}
+      data-testid="pane-elsewhere"
+    >
       <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
         <span
           aria-hidden="true"
@@ -485,16 +482,17 @@ function Elsewhere({ tab, at }: { tab: Tab; at: string }) {
   );
 }
 
-/** Over a pane that is not connected: what happened, and what to do. */
-export function PaneState({ tab, place }: { tab: Tab; place: string }) {
+/** Over a pane that is not connected: what happened, and what to do.
+ * `area`: the pane's body in the grid (runtime/layout/place.ts). */
+export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string; area?: CSSProperties }) {
   const s = useConn(tab);
   const inv = useInventory();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
-  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} />;
+  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} area={area} />;
   // Open: an app's hint if it has shown nothing yet.
   if (s.status === 'open')
     return tab.conn !== null && tab.ref.kind === 'app' ? (
-      <StillLoading conn={tab.conn} label={tab.label} className={at} />
+      <StillLoading conn={tab.conn} label={tab.label} className={at} style={area} />
     ) : null;
   const where = `${tab.label} on ${tab.machineAlias}`;
   const again = (
@@ -508,20 +506,27 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
   // that does not come (or says nothing yet) can be asked for again.
   if (tab.idle === 'unchecked')
     return (
-      <Waiting at={at} action={again}>
+      <Waiting at={at} area={area} action={again}>
         {tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}
       </Waiting>
     );
-  if (tab.idle === 'ready' || connecting(s)) return <Waiting at={at}>{`Connecting to ${where}…`}</Waiting>;
+  if (tab.idle === 'ready' || connecting(s))
+    return <Waiting at={at} area={area}>{`Connecting to ${where}…`}</Waiting>;
   if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)
-    return <ViewEnded tab={tab} at={at} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />;
-  if (tab.guest !== undefined && tab.ref.kind === 'app') return <AppGuestState tab={tab} at={at} />;
+    return (
+      <ViewEnded tab={tab} at={at} area={area} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />
+    );
+  // A share's pane whose share ended before it connected (synced from
+  // another device): Access ended, never removed by itself (ADR-0015 §8.2).
+  if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended' || tab.idle === 'pending'))
+    return <AppGuestState tab={tab} at={at} area={area} />;
   const signIn = s.reauth === true && tab.guest !== undefined;
   const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
   const conn = tab.conn;
   return (
     <div
       className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      style={area}
     >
       {/* Narrow (a split pane on a phone is about 165 px): less padding, so
           the card and its button stay inside the pane. */}
@@ -589,19 +594,27 @@ export function PaneState({ tab, place }: { tab: Tab; place: string }) {
  * connection said (no longer shared, limit reached, …) and Try again.
  * Fixed words and the share's own, never the app's.
  */
-function AppGuestState({ tab, at }: { tab: Tab; at: string }) {
+function AppGuestState({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
   const s = useConn(tab);
   const { workspace } = useLem();
   const { shared } = useSharing();
   const id = tab.guest?.shareId;
   const share = shared.state === 'ok' ? shared.value.find((x) => x.id === id) : undefined;
-  const over = share !== undefined && isOver(share);
+  // 'ended': Shared with me lists no active share of this resource for it.
+  const over = tab.idle === 'ended' || (share !== undefined && isOver(share));
+  // Listed, not active yet: it connects once the owner gives access.
+  const pending = !over && tab.idle === 'pending';
   const conn = tab.conn;
-  const offline = !over && (tab.idle === 'offline' || s.status === 'offline');
-  const title = over ? 'Access ended' : offline ? 'Offline' : statusLabel(s);
-  const why =
-    over && share !== undefined
+  const offline = !over && !pending && (tab.idle === 'offline' || s.status === 'offline');
+  const title = over ? 'Access ended' : pending ? 'Waiting for access' : offline ? 'Offline' : statusLabel(s);
+  const why = over
+    ? share !== undefined && isOver(share)
       ? overText(share)
+      : 'It is no longer shared with you.'
+    : pending
+      ? share !== undefined
+        ? `${stateText(share, 'grantee')}.`
+        : IDLE_DETAIL.pending
       : offline
         ? `${plain(tab.machineAlias)} is offline. ${plain(tab.label)} connects once it is back.`
         : s.detail !== ''
@@ -610,6 +623,7 @@ function AppGuestState({ tab, at }: { tab: Tab; at: string }) {
   return (
     <div
       className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      style={area}
       data-testid="app-guest-state"
       data-over={over ? 'true' : undefined}
     >
@@ -656,12 +670,14 @@ function AppGuestState({ tab, at }: { tab: Tab; at: string }) {
 function ViewEnded({
   tab,
   at,
+  area,
   end,
   revoked,
   conn,
 }: {
   tab: Tab;
   at: string;
+  area?: CSSProperties;
   end: 'refused' | 'ended';
   revoked: boolean;
   conn: NonNullable<Tab['conn']>;
@@ -674,6 +690,7 @@ function ViewEnded({
   return (
     <div
       className={cn(at, 'flex items-center justify-center bg-background/80 p-1.5 backdrop-blur-[2px] sm:p-4')}
+      style={area}
       data-testid="view-end"
       data-reason={end}
     >
@@ -699,19 +716,38 @@ function ViewEnded({
   );
 }
 
+/** A slot in version 2's tiling (components/workspace/Tiling.tsx). */
+export interface TiledSlot {
+  /** Its rectangle (and padding) in the panes' container. */
+  style: CSSProperties;
+  /** Compact: edge to edge, no border. */
+  edge: boolean;
+  /** Someone else's (a share): the sky border (§8.1). */
+  share: boolean;
+  /** No pointer for the frame: a drag, or the settle. */
+  off: boolean;
+  /** The frame's size held while a divider moves, or null. */
+  held: { w: number; h: number } | null;
+}
+
 /** A tab's frame. Mounted once, where the tab's slot is, once the tab has
- * one (a kept tab gets it when first shown); only its classes change after
- * that. */
+ * one (a kept tab gets it when first shown); only its classes and its grid
+ * area change after that (runtime/layout/place.ts): it is never moved. */
 export function FrameSlot({
   tab,
   place,
+  area,
   bare,
   keys = false,
   covered = false,
   onGive,
+  tiled,
 }: {
   tab: Tab;
+  /** 'hidden' when not shown. */
   place: string;
+  /** Its pane's body in the grid, from the tree; none while hidden. */
+  area?: CSSProperties;
   bare: boolean;
   /** Its frame has the keys (the focus guard's reading): the ring. */
   keys?: boolean;
@@ -721,6 +757,9 @@ export function FrameSlot({
   /** The user gives this frame the keys (a press on its cover, its Type
    * in): before the dashboard's focus call. */
   onGive?: () => void;
+  /** Version 2's tiling (Tiling.tsx): the slot's rectangle and how it is
+   * drawn, instead of a grid area. */
+  tiled?: TiledSlot;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -729,17 +768,35 @@ export function FrameSlot({
   }, [tab]);
   const [held, press] = usePress();
   const cover = covered || held;
+  const t = tiled;
+  // A menu open, or just closed (ui/menu.tsx): it may lie or have lain over
+  // this frame, so neither a click on an item, the press that closes it,
+  // nor a double click's second is the frame's (§5.2), in either view.
+  const menuShield = useMenuShield();
   return (
     <div
       className={cn(
         'relative flex min-h-0 flex-col overflow-hidden bg-surface',
-        !bare && 'rounded-b-xl border border-t-0',
-        !bare && (keys ? 'border-brand' : 'border-border'),
+        t === undefined && !bare && 'rounded-b-xl border border-t-0',
+        t === undefined && !bare && (keys ? 'border-brand' : 'border-border'),
+        // The padding a divider's hit area reaches over is the slot's own,
+        // painted as the frame's background, so a press there is never the
+        // frame's (layout/tile.ts).
+        t !== undefined && cn('absolute', tab.ref.kind === 'terminal' ? 'bg-black' : 'bg-surface'),
+        t !== undefined && !t.edge && 'rounded-b-lg border border-t-0',
+        t !== undefined && !t.edge && (keys ? 'border-brand' : t.share ? 'border-sky-500' : 'border-border'),
+        // While anything is dragged and until the settle, no frame takes the
+        // pointer (§5.2, M-5): the third part of the cover.
+        t?.off === true && 'pointer-events-none',
+        menuShield && 'pointer-events-none',
         place,
       )}
+      style={t === undefined ? area : t.style}
       data-testid={`slot-${tab.ref.id}`}
       data-tab={tab.id}
       data-keys={keys ? 'true' : undefined}
+      data-off={t?.off === true ? 'true' : undefined}
+      data-menu-off={menuShield ? 'true' : undefined}
     >
       {/* Before the frame: Tab from one frame to the next passes through
           the dashboard here (the user's own act), never straight across. */}
@@ -751,6 +808,9 @@ export function FrameSlot({
       <div
         ref={ref}
         className={cn('min-h-0 flex-1', cover && 'pointer-events-none')}
+        // A terminal held at its size while a divider moves (Tiling.tsx): its
+        // engine is told once the pointer rests, not at every step.
+        style={t?.held == null ? undefined : { width: t.held.w, height: t.held.h, flex: 'none' }}
         aria-hidden={cover ? 'true' : undefined}
       />
       {tab.idle === null && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}

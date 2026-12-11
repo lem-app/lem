@@ -35,6 +35,7 @@ export declare function validate(contract: WireContract, channel: string, name: 
 export declare function validateText(contract: WireContract, channel: string, name: string | null, text: string, version?: number): string;
 export declare function validateType(contract: WireContract, typeName: string, value: unknown): string;
 export declare function validateFrameMessage(value: unknown): string;
+export declare function sanitizeText(s: string, maxBytes: number): string;
 /** Why s is not an app path (init.path: the frame contract's pattern), or null. */
 export declare function appFirstPath(path: string | undefined, origin: string): string;
 export declare function appPathError(s: string): string | null;

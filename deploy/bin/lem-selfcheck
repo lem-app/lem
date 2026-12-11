@@ -20,7 +20,9 @@
 #
 # A warning: the certificate expires within LEM_CERT_WARN_DAYS, the root
 # file system is fuller than LEM_DISK_WARN_PCT, or the clock is not
-# synchronised (permit times are CP time); on a TURN instance with a relay
+# synchronised (permit times are CP time); on a TURN instance, also the port
+# floor above 443, or the host firewall's rules for coturn not loaded
+# (nft list chain inet lem_host output); with a relay
 # allowance, also the relay meter's own warning, or a status file older
 # than 2 minutes (the meter is down: the CP fails closed, ADR-0006
 # Appendix C.7). A warning is a signal, never an
@@ -29,20 +31,38 @@
 #   TURN: the warning listener is stopped (the Route 53 TCP check's alarm).
 # It clears itself when the cause goes.
 #
+# A notice (CP only): the relay's STUN not answering from this host
+# (lem_stun_problem: nothing connects from outside a machine's own network
+# then). It goes to the journal (NOTICE:) and to `status`, never to
+# /healthz or the exit status: the byte stop stops coturn on purpose for
+# the rest of the month, and a warning would hold the CP's only liveness
+# alarm in ALARM all that time, hiding a real outage behind it.
+#
 # The byte stop (TURN only): the interface's bytes in and out are added up
 # per UTC month in $LEM_STATE_DIR (it survives reboots; a counter reset at
 # boot is a new start, not a negative delta). At LEM_BYTE_STOP_GB coturn is
-# stopped and stays stopped for the rest of the month; direct connections
-# keep working. Only the byte stop stops coturn.
+# stopped and stays stopped for the rest of the month. coturn is also the
+# only STUN server: only connections whose two ends reach each other at
+# their own addresses keep working.
+#
+# The firewall stop (TURN only): while the loaded rules for coturn are
+# neither the template's nor those the last provision.sh installed (a
+# flushed or failed load, a hand edit), coturn is stopped (whoever started
+# it), and started again once the template's are loaded, unless the byte
+# stop holds (fw_stop, fw_lift). While the installed ones are loaded but
+# older than the bundle's template (an upgrade before provision.sh), it
+# only warns: coturn is neither stopped nor started (lem_turn_firewall_state).
+# These two are the only stops.
 #
 #   lem-selfcheck              one check (what the timer runs)
 #   lem-selfcheck seed GB      set this month's count, from the Lightsail
 #                              console's figure, on a rebuilt TURN instance
-#   lem-selfcheck status       print the count and any warning
+#   lem-selfcheck status       print the count, any warning and any notice
 #
 # Overrides, for the bundle test only: LEM_NET_STATS (the statistics
 # directory, default /sys/class/net/<default route's interface>/statistics),
-# LEM_DISK_PATH (default /), LEM_CLOCK_SYNCED (yes/no instead of timedatectl).
+# LEM_DISK_PATH (default /), LEM_CLOCK_SYNCED (yes/no instead of timedatectl),
+# LEM_PORT_FLOOR_FILE, LEM_NFT and LEM_NFT_SCRATCH (lem-common.sh).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 # shellcheck source=lem-common.sh
@@ -100,12 +120,55 @@ byte_stop() {
 
 # byte_lift: under the limit (a new month, or the limit raised), start
 # coturn again if an earlier stop left it down. Needs the addresses.
+# Never on rules other than the template's: then the firewall stop's mark
+# takes over, and fw_lift starts coturn once they are loaded. The mark goes
+# only once coturn started, so that a failed start is tried again.
 byte_lift() {
-  if compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null; then
-    rm -f "$LEM_STATE_DIR"/stopped-*
-    lem_say "byte stop lifted ($((total / 1000000000)) GB of $LEM_BYTE_STOP_GB GB this month): starting coturn"
-    lem_compose up --detach coturn
+  compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null || return 0
+  if [ -e "$FW_MARK" ] || ! fw_loaded; then : >"$FW_MARK" && rm -f "$LEM_STATE_DIR"/stopped-* && lem_say "byte stop lifted; the firewall stop holds: coturn stays stopped until the template's rules are loaded" && return 0; fi
+  lem_say "byte stop lifted ($((total / 1000000000)) GB of $LEM_BYTE_STOP_GB GB this month): starting coturn"
+  if lem_compose up --detach coturn; then rm -f "$LEM_STATE_DIR"/stopped-*; fi
+}
+
+# The firewall stop (TURN only): FW_STATE stop (lem_turn_firewall_state:
+# the loaded rules for coturn neither the template's nor the installed
+# ones), coturn is stopped, whoever started it (Docker's restart policy at
+# boot or after a crash, a hand-run restart), and marked by FW_MARK: never
+# the byte stop's marker, so that neither stop lifts the other. lem-up sets
+# it too when it stops coturn.
+FW_MARK="$LEM_STATE_DIR/firewall-stop"
+FW_STATE=ok FW_HOW=- FW_WHY=""
+# fw_loaded: the template's rules are loaded (coturn may be started).
+fw_loaded() { [ "$FW_STATE" = ok ] || [ "$FW_STATE" = stale ]; }
+# fw_stop: FW_STATE stop: mark and stop coturn, by its labels (no metadata
+# or compose interpolation needed).
+fw_stop() {
+  [ "$FW_STATE" = stop ] || return 0
+  if [ ! -e "$FW_MARK" ]; then
+    : >"$FW_MARK"
+    lem_say "FIREWALL STOP: the host firewall's rules for coturn: $FW_WHY: stopping coturn until they are loaded"
   fi
+  lem_stop_service coturn # the firewall stop
+}
+# fw_lift: the template's rules loaded and the mark set: start coturn
+# again, unless the byte stop holds; the mark goes once it started (a
+# failed start is tried again by the next run). Needs the addresses.
+fw_lift() {
+  [ -e "$FW_MARK" ] && fw_loaded || return 0
+  if compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null; then
+    rm -f "$FW_MARK"
+    lem_say "firewall stop lifted; the byte stop holds: coturn stays stopped"
+    return 0
+  fi
+  lem_say "firewall stop lifted (the template's rules for coturn are loaded): starting coturn"
+  local started=0
+  lem_compose up --detach coturn && started=1 # the firewall stop lifted
+  if [ "$started" = 1 ]; then rm -f "$FW_MARK"; else lem_say "coturn did not start: the firewall stop's mark stays, and the next self-check tries again"; fi
+}
+# fw_read: FW_STATE, FW_HOW and FW_WHY (TURN only).
+fw_read() {
+  [ "$LEM_ROLE" = turn ] || return 0
+  IFS=$'\t' read -r FW_STATE FW_HOW FW_WHY <<<"$(lem_turn_firewall_state)"
 }
 
 warnings() {
@@ -142,6 +205,13 @@ warnings() {
     if ! [[ "$floor" =~ ^[0-9]+$ ]] || [ "$floor" -gt 443 ]; then
       w+=("net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn cannot bind 443 (deploy/host/provision.sh sets 443)")
     fi
+    # The host firewall's rules for coturn: a failed load at boot, or
+    # another firewall's flush ruleset, leaves the relay reaching every
+    # listener on this host; a bundle newer than the last provision.sh
+    # leaves the relay on older rules (FW_STATE, from fw_read).
+    if [ "$FW_STATE" != ok ]; then
+      w+=("the host firewall's rules for coturn: $FW_WHY$([ "$FW_STATE" != stop ] || echo ". The self-check stops coturn until they are loaded (the firewall stop)")")
+    fi
   fi
   if lem_meter_on; then
     local st="$LEM_METER_DIR/status" age
@@ -158,6 +228,14 @@ warnings() {
   fi
   local IFS=';'
   echo "${w[*]}"
+}
+
+# notices: what an operator should see but no health check should read.
+# The CP: the STUN server both ends get; without its answer every
+# connection from outside a machine's own network fails.
+notices() {
+  [ "$LEM_ROLE" = cp ] || return 0
+  lem_stun_problem
 }
 
 signal() {
@@ -184,14 +262,18 @@ case "${1:-check}" in
       lem_say "selfcheck: the restore gate is absent: nothing checked"
       exit 0
     fi
-    # Count and stop first: they need neither the metadata nor compose.
+    # The stops first: they need neither the metadata nor compose. The
+    # firewall's before the count, which can fail (no default route).
     stopped=1
+    fw_read
     if [ "$LEM_ROLE" = turn ]; then
+      fw_stop
       total="$(count)"
       if byte_stop "$total"; then stopped=0; fi
     fi
     lem_turn_addresses
     if [ "$LEM_ROLE" = turn ] && [ "$stopped" = 1 ]; then byte_lift; fi
+    if [ "$LEM_ROLE" = turn ]; then fw_lift; fi
     # coturn's verbose log, bounded by size between the weekly rotations.
     if lem_meter_on; then
       done_="$(lem_rotate_coturn_log "$LEM_COTURN_LOG_MAX_MB")"
@@ -200,6 +282,8 @@ case "${1:-check}" in
     reasons="$(warnings)"
     if [ -n "$reasons" ]; then lem_say "WARNING: $reasons"; fi
     signal "$reasons"
+    notice="$(notices || true)"
+    if [ -n "$notice" ]; then lem_say "NOTICE: $notice"; fi
     ;;
   seed)
     [ "$LEM_ROLE" = turn ] || lem_die "seed: the byte count is the TURN instance's"
@@ -211,8 +295,17 @@ case "${1:-check}" in
   status)
     if [ -f "$total_file" ]; then echo "this month ($month): $(($(cat "$total_file") / 1000000000)) GB of ${LEM_BYTE_STOP_GB:-?} GB"; fi
     compgen -G "$LEM_STATE_DIR/stopped-*" >/dev/null && echo "byte stop: holding"
+    [ ! -e "$FW_MARK" ] || echo "firewall stop: holding"
+    fw_read
+    case "$FW_HOW" in
+      namespace) echo "host firewall: $FW_STATE (compared in a throwaway network namespace)" ;;
+      text) echo "host firewall: $FW_STATE (compared as the template's text: no throwaway network namespace)" ;;
+      *) [ "$LEM_ROLE" != turn ] || echo "host firewall: $FW_STATE" ;;
+    esac
     lem_turn_addresses # as check does: the certificate check needs the names
     echo "warnings: $(warnings)"
+    notice="$(notices || true)"
+    if [ -n "$notice" ]; then echo "notice: $notice"; fi
     ;;
   *)
     echo "usage: lem-selfcheck [check | seed GB | status]" >&2

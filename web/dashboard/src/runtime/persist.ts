@@ -27,6 +27,7 @@
  */
 
 import { forgetIntents, hintKey } from '@/lib/own-tab';
+import { notifyKey } from './notify';
 import { copyKey } from './program-copy';
 
 export const RAIL_KEY = 'lem.workspace.rail.v1.';
@@ -144,9 +145,16 @@ export function writeCurrent(storage: Storage | null, userId: string, id: string
   }
 }
 
+export const VIEW_KEY = 'lem.workspace.view.v1.';
+
+/** How this device draws the workspaces, per user (ADR-0015 step 3): the
+ * style and whether the sidebar is shown. Never synced. */
+export const viewKey = (userId: string): string => VIEW_KEY + userId;
+
 /** Removes everything of the workspace this browser holds (any lem.workspace
  * key): every user's but `keep`'s rail preference, current workspace, open
- * folds, program-copy decisions (program-copy.ts) and own-tab lines dismissed
+ * folds, program-copy decisions (program-copy.ts), Notifications (notify.ts)
+ * and own-tab lines dismissed
  * (lib/own-tab.ts), all of it without; and without `keep` (a sign-out),
  * every own-tab intent too. */
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
@@ -158,6 +166,8 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
         keep !== undefined &&
         (k === railKey(keep) ||
           k === currentKey(keep) ||
+          k === notifyKey(keep) ||
+          k === viewKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
           k?.startsWith(openKey(keep, '')) === true ||
           k?.startsWith(elsewhereKey(keep, '')) === true ||

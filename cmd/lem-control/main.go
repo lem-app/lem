@@ -29,6 +29,10 @@
 // this host instead (sign-up allowlist, restore steps; internal/cp/admin).
 // `lem-control relay-meter` is the relay meter, run beside coturn on the
 // TURN host when a relay allowance is set (internal/cp/relaymeter).
+// `lem-control stun-probe HOST:PORT` sends one STUN binding request and
+// says whether it was answered (internal/cp/stunprobe; deploy/bin/lem-up
+// and lem-selfcheck run it).
+// `lem-control schema` prints the newest database migration it holds.
 package main
 
 import (
@@ -48,10 +52,11 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/relaymeter"
 	"github.com/lem-app/lem/internal/cp/server"
+	"github.com/lem-app/lem/internal/cp/stunprobe"
 )
 
 func main() {
-	if printVersion(os.Args[1:], os.Stdout) {
+	if printVersion(os.Args[1:], os.Stdout) || printSchema(os.Args[1:], os.Stdout) {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -71,6 +76,13 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "relay-meter" {
 		code := relaymeter.Main(ctx, os.Args[2:], os.Stderr)
+		stop()
+		os.Exit(code)
+	}
+	// `lem-control stun-probe …`: the STUN server answers from this host
+	// (internal/cp/stunprobe). It reads no configuration.
+	if len(os.Args) > 1 && os.Args[1] == "stun-probe" {
+		code := stunprobe.Main(ctx, os.Args[2:], os.Stdout, os.Stderr, nil)
 		stop()
 		os.Exit(code)
 	}

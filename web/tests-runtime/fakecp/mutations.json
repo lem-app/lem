@@ -2171,5 +2171,452 @@
         "replace": "tab.conn !== null ?"
       }
     ]
+  },
+  "keys-hush": {
+    "control": "ADR-0015 §6.3 rule 3 (WB-19): after another device's document hides the pane with the keys, Enter and Space press nothing in the dashboard for 800 ms: removed, a Tab, Enter typed for the terminal shows a tab and gives its frame the keys",
+    "spec": "WB-19",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "this.now() < this.hushUntil || heldOver",
+        "replace": "heldOver"
+      }
+    ]
+  },
+  "tiling-capture": {
+    "control": "ADR-0015 §5.2 cover rule, part 1: the handle of a drag (a pane header, a divider, a workspace entry) holds the pointer (setPointerCapture): removed, the pointer's events go wherever it is",
+    "spec": "all three parts are there",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "el.setPointerCapture(pointerId);",
+        "replace": "void pointerId;"
+      }
+    ]
+  },
+  "tiling-cover": {
+    "control": "ADR-0015 §5.2 cover rule, part 2: a transparent cover over the whole page while a drag moves: removed, the point under the pointer is a frame's",
+    "spec": "all three parts are there",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const coverUp = dragNow === \"move\";",
+        "replace": "const coverUp = false;"
+      }
+    ]
+  },
+  "tiling-slots-drag": {
+    "control": "ADR-0015 §5.2 cover rule, part 3: every slot pointer-events:none from the press on a handle to the end of the drag: removed, a frame takes the pointer mid-drag",
+    "spec": "all three parts are there|a press on a header, before it moves",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const slotsOff = dragNow !== null || settling;",
+        "replace": "const slotsOff = settling;"
+      }
+    ]
+  },
+  "tiling-slots-press": {
+    "control": "ADR-0015 §5.2 cover rule, part 3 at the press: the slots take no pointer from the press on a handle, before it moves: removed (only once it moves), a frame takes the pointer under a press",
+    "spec": "a press on a header, before it moves",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const slotsOff = dragNow !== null || settling;",
+        "replace": "const slotsOff = dragNow === \"move\" || settling;"
+      }
+    ]
+  },
+  "tiling-settle": {
+    "control": "ADR-0015 §5.2 the settle: the slots take no pointer for 300 ms after any change of a shown slot's rectangle: removed, a click right after a drop or a resize lands in the frame moved under it",
+    "spec": "the settle",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const slotsOff = dragNow !== null || settling;",
+        "replace": "const slotsOff = dragNow !== null;"
+      }
+    ]
+  },
+  "tiling-hit-pad": {
+    "control": "ADR-0015 §5.2: a divider's hit area is 8 px (24 coarse) whatever its gap, and the slots beside it are padded so it overlaps no frame: removed, the hit area lies over the frames' edges",
+    "spec": "a divider takes the pointer over its whole hit area",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return Math.max(0, Math.ceil((hit - gap) / 2));",
+        "replace": "return 0;"
+      }
+    ]
+  },
+  "tiling-held": {
+    "control": "ADR-0015 §5.2 as amended (live resize): a terminal's frame keeps its size while a divider moves and takes the new one once the pointer rests: removed, the terminal's engine is told its size at every step",
+    "spec": "a divider dragged live",
+    "target": "dashboard",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "const h = held?.get(tab.id) ?? null;",
+        "replace": "const h = null;"
+      }
+    ]
+  },
+  "tiling-head-settle": {
+    "control": "Review of #305, S2-1: through the settle the pane headers take no pointer: removed, a click on a header a change just moved under the pointer gives that pane's frame the keys",
+    "spec": "a header a change moved under the pointer",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const headOff = settling;",
+        "replace": "const headOff = false;"
+      }
+    ]
+  },
+  "tiling-primary": {
+    "control": "Review of #305, S3-3: only the primary pointer starts a gesture: removed, a second finger on another handle takes over the drag and its release ends the first finger's press (the hold and the slots' cover lapse)",
+    "spec": "a second finger on another handle",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return handlePress.button === 0 && handlePress.isPrimary;",
+        "replace": "return handlePress.button === 0;"
+      }
+    ]
+  },
+  "tiling-hit-coarse": {
+    "control": "ADR-0015 §5.2: a divider's hit area is 24 px on a coarse pointer: removed, 8 px",
+    "spec": "a coarse pointer: the divider takes 24 px",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "const hit = coarse ? 24 : 8;",
+        "replace": "const hit = 8;"
+      }
+    ]
+  },
+  "tiling-key-held": {
+    "control": "Review of #305, S3-4: the terminals keep their size while a divider is stepped from the keyboard and take the new one at the commit: removed, the terminal's engine is told its size at every press",
+    "spec": "a divider stepped from the keyboard: the terminal",
+    "target": "dashboard",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "if (!stepping) setHeld(sizesNow());",
+        "replace": "if (!stepping) void 0;"
+      }
+    ]
+  },
+  "menu-slots": {
+    "control": "ADR-0015 §5.2: while a menu is open, in either view, no frame slot takes the pointer (FrameSlot, useMenuShield): removed, the press outside that only closes a menu is the pane's under it (its focus-guard cover gives the hostile frame the keys)",
+    "spec": "pressing outside to close the menu",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "menuShield && \"pointer-events-none\"",
+        "replace": "false"
+      }
+    ]
+  },
+  "menu-settle": {
+    "control": "ADR-0015 §5.2 the settle: after the last menu closes, no frame slot takes the pointer until no press is down and 300 ms have passed: removed, a double click's second press on an item, or a press right after the one that closed a menu, lands in the frame the menu lay over",
+    "spec": "choosing an item, or pressing outside to close the menu|pressing outside to close the menu over a hostile app",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "menusSettling = true;",
+        "replace": "menusSettling = false;"
+      }
+    ]
+  },
+  "menu-head-settle": {
+    "control": "ADR-0015 §5.2: while a menu is open and through the settle after it, a press on a pane header's handle does nothing: removed, a press that closes a menu, or a double click's second where one lay, gives that header's pane the keys",
+    "spec": "a press on a header’s handle right after a menu closed",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (!menusSettled()) return;",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "menu-portal-no-drag": {
+    "control": "The menus without the Popover API: the portal's panel is marked data-no-drag as its button is (its events bubble through the button's React tree): removed, a press on an item is a press on the handle around the button (a workspace entry's holds the pointer, so the item's click never comes; a pane header's would give its pane the keys, which menu-head-settle also stops)",
+    "spec": "a browser without the Popover API",
+    "target": "dashboard",
+    "marker": "[regression]",
+    "edits": [
+      {
+        "find": "\"data-no-drag\": \"menu\"",
+        "replace": "\"data-no-drag-off\": \"menu\""
+      }
+    ]
+  },
+  "menu-chips-settle": {
+    "control": "ADR-0015 §5.2: the phone bar's pane chips take no tap while a menu is open, through its settle, or through the layout's settle: removed, the tap that closes a menu over the chips, or a double tap's second on one of its items, shows a pane and gives its frame the keys",
+    "spec": "the phone bar’s pane chips",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (!chipLive) return;",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "menu-list-settle": {
+    "control": "ADR-0015 §5.2: the empty pane's list takes no press while a menu is open, through its settle, or through the layout's settle: removed, the press that closes the empty pane's More, or a double click's second on one of its items, opens the resource under it and gives it the keys",
+    "spec": "the empty pane’s list",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (!listLive) return;",
+        "replace": "void 0;"
+      }
+    ]
+  },
+  "term-keys-fields": {
+    "control": "ADR-0015 §6.6: a frame's keys message is a boolean only (has): removed, a view frame's keys message carries text of the pane's (its title) to the dashboard",
+    "spec": "view_size and stream_end carry numbers",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });",
+        "replace": "tellKeys = (has) => frame.post({ v: 1, t: 'keys', has, title: document.title });"
+      }
+    ]
+  },
+  "status-terminal-only": {
+    "control": "ADR-0015 §6.7: a title, status or bell is taken from a terminal frame only, never an app's (an app's script shares its connection frame); both layers removed: the listener's kind check and the tab's",
+    "spec": "an app frame's title, status and bell are dropped",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.kind === \"terminal\") takeSignal(this, e2.data);",
+        "replace": "takeSignal(this, e2.data);",
+        "count": 2
+      },
+      {
+        "find": "const store = tab.host !== null && tab.ref.kind === \"terminal\" ? signalsOf(tab.host) : null;",
+        "replace": "const store = tab.host !== null ? signalsOf(tab.host) : null;"
+      }
+    ]
+  },
+  "status-rate": {
+    "control": "ADR-0015 §6.7: at most 4 titles, states and bells a second per terminal frame",
+    "spec": "a compromised terminal frame",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (this.times.length >= SIGNAL_RATE.max) return false;",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-clean": {
+    "control": "ADR-0015 §10: the frame cleans a program's title (no bidi, control or invisible character) and cuts it to 120 bytes",
+    "spec": "a hostile title: no bidi",
+    "target": "runtime:term.js",
+    "edits": [
+      {
+        "find": "return sanitizeText(clean, SIGNALS.titleMax).trimEnd();",
+        "replace": "return String(raw);"
+      }
+    ]
+  },
+  "status-notify-opt-in": {
+    "control": "ADR-0015 §10: no notification without the user's own Notifications on, whatever the browser's permission",
+    "spec": "the browser's permission alone turns nothing on",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return this.chosen() && this.api.permission === \"granted\" ? \"on\" : \"off\";",
+        "replace": "return this.api.permission === \"granted\" ? \"on\" : \"off\";",
+        "count": 2
+      }
+    ]
+  },
+  "status-notify-guest": {
+    "control": "ADR-0015 §10: a shared terminal, a view-only one included, never raises a notification",
+    "spec": "a view-only guest: no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (meta2 === null || meta2.guest) return;",
+        "replace": "if (meta2 === null) return;",
+        "count": 2
+      }
+    ]
+  },
+  "status-guest-title": {
+    "control": "Review of #303 S1-3: no title on a terminal shared with the user (own machines only), in the dashboard",
+    "spec": "a view-only guest: no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return guest && snap.title !== \"\" ? { ...snap, title: \"\" } : snap;",
+        "replace": "return snap;"
+      }
+    ]
+  },
+  "status-reset-live": {
+    "control": "Review of #303 S2-4: nothing of the program's while the connection is not open (a view's end, a revoke), and what it said is gone after",
+    "spec": "a view-only guest: no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    if (store !== null && !isLive) store.reset();\n",
+        "replace": ""
+      },
+      {
+        "find": "  if (!isLive) return NO_SIGNALS;\n",
+        "replace": ""
+      }
+    ]
+  },
+  "status-click-keys": {
+    "control": "Review of #303 S2-2: a notification's click leaves the keys in the dashboard, never in a terminal",
+    "spec": "a notification's click leaves the keys",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "replace": "        window.focus();\n",
+        "count": 2
+      }
+    ]
+  },
+  "status-latest": {
+    "control": "Review of #303 S2-3: past the rate the newest title or state waits and lands",
+    "spec": "a compromised terminal frame",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "    this.pending = { v };\n",
+        "replace": "    return;\n",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-invisible": {
+    "control": "Review of #303 S2-1: the chrome's title drops invisible and filler characters",
+    "spec": "a hostile title: no bidi",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".replace(INVISIBLE, \"\")",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-symbols": {
+    "control": "Review of #303 S2-1: the chrome's title keeps no emoji, pictograph or Braille blank",
+    "spec": "a hostile title: no bidi",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".replace(NOT_ALLOWED, \"\")",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-frame": {
+    "control": "Verification of d63838e8, 6: the chrome's title holds no quotation mark or bar like the dashboard's own around it",
+    "spec": "a hostile title: no bidi",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": ".replace(FRAME_LOOKALIKES, \"\")",
+        "replace": "",
+        "count": 2
+      }
+    ]
+  },
+  "status-title-gives-way": {
+    "control": "Review of #303 S1-2: the title takes only the room left; the label and machine name never shrink for it",
+    "spec": "a 120-byte title gives way first",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "className: \"min-w-0 grow basis-0 overflow-hidden\"",
+        "replace": "className: \"min-w-0 overflow-hidden\""
+      }
+    ]
+  },
+  "status-title-last": {
+    "control": "Review of #303 S1-1: the title comes last, after the label, the machine name and every mark",
+    "spec": "a program's title: last on its tab",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "              /* @__PURE__ */ jsxRuntimeExports.jsx(TabMarks, { signals: sig }),\n              /* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title })\n",
+        "replace": "              /* @__PURE__ */ jsxRuntimeExports.jsx(TabMarks, { signals: sig })\n"
+      },
+      {
+        "find": "/* @__PURE__ */ jsxRuntimeExports.jsx(\"span\", { className: \"truncate text-xs text-muted-foreground\", \"data-testid\": \"strip-machine\", children: tab.machineAlias }),",
+        "replace": "/* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title }), /* @__PURE__ */ jsxRuntimeExports.jsx(\"span\", { className: \"truncate text-xs text-muted-foreground\", \"data-testid\": \"strip-machine\", children: tab.machineAlias }),"
+      }
+    ]
+  },
+  "status-title-style": {
+    "control": "Review of #303 S1-1: the title is drawn in a style no trusted part of the tab uses",
+    "spec": "a program's title: last on its tab",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "italic text-muted-foreground/80",
+        "replace": "text-muted-foreground"
+      }
+    ]
+  },
+  "status-panes-title-last": {
+    "control": "Review of #303 S1-1, with LEM_PANES on: the title comes last in the pane's header, after the name, the machine, the connection and every mark",
+    "spec": "LEM_PANES on: a program's title in its pane's header",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "jsxRuntimeExports.jsx(TabMarks, { signals: sig }),\n    /* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title, className: cn(compact && \"text-[11px]\") })\n",
+        "replace": "jsxRuntimeExports.jsx(TabMarks, { signals: sig })\n"
+      },
+      {
+        "find": "jsxRuntimeExports.jsx(ConnChip, { tab, small }),",
+        "replace": "jsxRuntimeExports.jsx(TabTitle, { title: sig.title }), /* @__PURE__ */ jsxRuntimeExports.jsx(ConnChip, { tab, small }),"
+      }
+    ]
+  },
+  "status-panes-title-gives-way": {
+    "control": "Review of #303 S1-2, with LEM_PANES on: the title takes only the room left; the pane's name and machine never shrink for it",
+    "spec": "LEM_PANES on: a 120-byte title gives way first",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "className: \"min-w-0 grow basis-0 overflow-hidden\"",
+        "replace": "className: \"min-w-0 overflow-hidden\""
+      }
+    ]
+  },
+  "status-panes-guest-title": {
+    "control": "Review of #303 S1-3, with LEM_PANES on: no title in the header of a pane shared with the user (own machines only)",
+    "spec": "LEM_PANES on: a shared pane shows no title",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "return guest && snap.title !== \"\" ? { ...snap, title: \"\" } : snap;",
+        "replace": "return snap;"
+      }
+    ]
+  },
+  "status-panes-click-keys": {
+    "control": "Review of #303 S2-2, with LEM_PANES on: a notification's click leaves the keys in the dashboard (the named pane's name, or off any frame), never in a terminal",
+    "spec": "LEM_PANES on: a notification's click",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "        keysToTab(about.tabId);\n        window.focus();\n        keysToTab(about.tabId);\n",
+        "replace": "        window.focus();\n",
+        "count": 2
+      }
+    ]
   }
 }

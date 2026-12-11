@@ -577,6 +577,295 @@ Readings of the ADR where another reading was possible:
 9. **Every write is checked first** (the CP's rules, rule 7 by resource, the schema with its 32 KiB
    cap). One that fails is a bug of this build: never sent, and the refused-write banner shows.
 10. **Share panes found in a stored document are kept**, hidden, in the model: today's view never
-    shows or closes them, and they are written back as they were.
+    shows or closes them, and they are written back as they were. (Superseded in step 2b, §4: they
+    are panes of the view.)
 11. **A workspace closed here and changed on another device** is kept (the stored one), with the
     panes closed here as its empty pane (§4.6).
+
+## 4. Step 2b: placed from the tree, shared panes, the keys (§13 row 2)
+
+Branch `feat/panes-step2b`, on step 2. Still no new control: no workspace strip, no split button, no
+dividers. With `LEM_PANES` off, and on with no new control, the screen is today's: one pane, side by
+side, one above the other, full screen.
+
+| What | Code | Tests |
+|---|---|---|
+| `Workspace` is `Workspaces` | `runtime/workspace.ts` and its users | the suites, renamed |
+| Every frame slot a child of one flat grid, placed from the tree; never moved in the DOM | `runtime/layout/place.ts`; `Workspaces.shownTree`; `components/WorkspaceView.tsx`, `workspace/Panes.tsx` (`area`) | `place.test.ts` (today's three grids exactly; any tree tiles the grid); `workspace.test.tsx` (the layouts, a switch and another device's document: no frame leaves the DOM, every frame element the same) |
+| Shared panes in the document: kept with their `share_id`, connected only through Shared with me | `Workspaces.reconcileShares`, `take`, `refold`; `layout/today.ts` (the view holds every pane); `Panes.tsx` ("Access ended") | `workspace-panes.test.ts`; mutations `share-pane-fits`, `share-pane-new-share`, `share-pane-one-terminal`, `share-pane-ended-replaced` |
+| The keys line, the mark on the pane that tried, the take-back (the guard's, as it was) | `WorkspaceView.tsx` (`KeysLineView`), `workspace/keys.ts` | `workspace.test.tsx` |
+| §6.3: the keys to the Workspace when their pane stops being shown; by no act of the user's (another device, an inventory read, a share's end, a pane taken to its own tab from another page) Enter and Space press nothing for 800 ms | `runtime/focus-guard.ts` (`HUSH_MS`, `setFrames(…, { auto })`, `moved`); `Workspaces.autoMark`; `accessEnded` | `focus-guard.test.ts`, `workspace.test.tsx`; mutations `keys-hush`, `keys-hush-hidden`, `keys-hush-gone`, `keys-share-end`, `keys-share-end-auto`, `keys-hush-held`, `keys-hush-release`; `web/tests-runtime/tests/specs/workspace-keys.spec.ts` (WB-19), runtime mutation `keys-hush` |
+| Switching the current workspace; `hold` for presses and drags, wired to the deferred take | `Workspaces.switchTo`, `hold`, `setHold`; `lib/viewport.ts` (`watchPress`); `session/page.ts` | `workspace-panes.test.ts` |
+| Review of #298: normalise's fall-through is loud (S3-1); share panes count against the tab cap (S3-3); a generator of deep and wide trees (S3-7); turning `LEM_PANES` on and machine IDs (S3-5) | `layout/normalise.ts` (`NotSettled`); `Workspaces.full`; `test-layout.ts` (`randomState(r, true)`); `docs/operations/upgrade.md` | `normalise-loud.test.ts`; `normalise.test.ts` (1,500 deep states: 1,303 four levels deep, 642 past 8 leaves) |
+
+Readings of the ADR where another reading was possible (the implementer's, not the owner's):
+
+12. **The file stays `runtime/workspace.ts`, and `useLem().workspace` keeps its name.** The class is
+    `Workspaces`; the mutation lists and the specs name the file, and the view's own rename to
+    "Workspaces" at `/workspaces` is step 3's.
+13. **The tree drawn is today's view as a tree** (`shownTree`): one leaf, or a split of two in the
+    layout's direction, its weights the current workspace's when its root is that same split. A tree
+    of more than two leaves (only another build makes one) is still shown as today's view projects
+    it (S3-4, step 3). Full screen draws the tab alone. A pane's head is drawn only for a placed
+    leaf; before, the second head stayed mounted, hidden. Heads are not frames.
+14. **The grid's tracks are `minmax(0, <weight>fr)`, the weights summing to 10000**, not fractions of
+    one: fr values summing under 1 leave part of the grid empty.
+15. **A share's pane is a pane of the view, as an own tab is** (§8: shared panes are synced). The
+    view holding them fixes S3-2 (a reorder in the view no longer moves them) and S3-3 (they count
+    against the tab cap) without a second count. Adopted from another device, it waits, unconnected,
+    for Shared with me: the share by its ID, for the very machine, resource and kind; active, it
+    connects as the guest; an active app share with no port is "offline"; listed but not active yet
+    (invited, or waiting for the owner) it is "Waiting for access" (`pending`); listed but over, for
+    another resource, or not listed, it is "Access ended" and does not connect, and only the user
+    closes it (§8.2). Only that very share, listed active for that very resource, ever connects it
+    again: a share ended stays ended (its states are final), so in practice that is a pane checked
+    before the list had its share. (Corrected after review of #302, S3-4: this said "never
+    connects".) Until the list is read, a terminal share's role is taken as `terminal.viewer`, the
+    least. A document naming another share for the pane makes a new pane; the old connection ends.
+    A share's pane in its own tab is skipped, and checked again at once on Use here (S3-5). Version
+    1 still keeps a guest's tab this page's own.
+    **One pane per shared resource, in version 2** (review of #302, S2-1, S2-2): Open on a share
+    shows the pane of that machine and resource there is, terminal or app, whichever share it is
+    through, as the document keeps one (rule 7 by resource); a pane whose access ended is never the
+    answer: it is closed and the new share's opens in the focused pane. Version 1 is main's: by the
+    share only.
+16. **The keys' home is the Workspace region** (the focus guard's, as before), standing in for
+    §6.3's "the strip's entry" until step 3 draws the strip. The reviewer's note (review of #302):
+    from the region, the first Tab lands on the tab strip, and Enter on a tab shows it *and gives
+    its frame the keys* (WB-19 relies on this). So past 800 ms, Tab, Enter hands the keys to a frame;
+    from step 3's strip entry the same keys only switch workspaces, which gives none. Step 3 lands
+    the strip entry as home, and amends §6.3 only if it keeps the region.
+17. **The take-back puts the keys in the dashboard, not "back in the chosen pane"**: now ADR-0015
+    §6.2 itself, amended (review of #302). The guard's rule (§1.3), measured: a give back into a
+    frame right after a strike lands late on Chromium and undoes the take-back. The keys line says
+    where they are.
+18. **"No act of the user's" is a change made by another device's document (also the banner's "Use
+    the saved layout", which adopts it whole), an inventory read that changes or closes tabs, Shared
+    with me, a share's view ending, or a pane put in its own tab by another page.** Every update made
+    inside such a change moves `autoMark`; the next render passes it to the guard. The user's own
+    acts (a tab picked, a layout, a switch, another page) put the keys on the Workspace with no line
+    and nothing held back: the user moved them.
+19. **The 800 ms guard holds back Enter and Space only** (keydown, keypress, keyup, at the window, in
+    capture), and not in a field; Tab still moves. It starts only when the frame with the keys by
+    the dashboard's give stops being shown or leaves the page, in a layout effect, before the
+    browser paints the change (review of #302, S3-2). A key held across the change (pressed for the
+    frame, or in the 800 ms) stays held back past them, its repeats pressing nothing, until it is
+    released, at most `SWALLOW_MAX_MS` more; a fresh press past the 800 ms is the user's (S3-3). A
+    release in the 800 ms still reaches the strike's swallow's record of held keys, so a swallow
+    ends with it (S3-1).
+20. **The keys line** is one line over the top of the panes, under the tab strip, for 5 s, taking
+    no pointer: in the flow it would resize every frame as it came and went, and a terminal's resize
+    reaches its engine and every viewer. Its words: `Keys: Workspace. "shell" on "nas" is no longer
+    shown.`, and for a strike `"app" on "nas" tried to take the keys. Keys: Workspace.` (a terminal:
+    `The keys were moved to …`), beside the strike's note as before. The pane that tried is ringed
+    while the line shows.
+21. **`hold` is counted per holder** (`'press'`, step 3's `'drag'`): the document waits until the
+    last lets go. A press is any pointer press in the dashboard, bounded as the press watch already
+    is (3 s, its pointerup, cancel, blur, hidden). Version 1 ignores it.
+22. **`switchTo` is the user's act and changes no document**: the current workspace is per device.
+    No frame moves and none is given the keys.
+23. **normalise's fall-through**: a second pass that changes the layout throws `NotSettled` in a
+    development build and is logged in production (one line, `NotSettled: …`), which then runs up
+    to four passes as before. The runtime harness serves the release build, so every runtime spec
+    fails on that line (`web/tests-runtime/tests/lib/fixtures.ts`; its own test plants one: review
+    of #302, S3-7).
+
+Found while building, for the ADR's owner:
+
+- §6.2 said a taken-back key goes "back to the chosen pane"; the guard cannot do that safely.
+  §6.2 is amended (reading 17).
+- §6.3 names "the strip's entry" as the keys' home; there is no strip before step 3 (reading 16).
+- Version 2 keeps only panes on a machine ID of the minted form (step 2); a pane on any other ID is
+  closed by the next document taken. The upgrade note's query lists such machines.
+
+### 4.1 Changes with `LEM_PANES` off
+
+Step 2b changes these with the switch off too (as the review of #302 listed them, S3-6). The first
+two are security improvements; none changes what is saved.
+
+| Change | Before (main) | Now | Where |
+|---|---|---|---|
+| The pane with the keys hidden by another device's version-1 document, an inventory read that closes or changes tabs, or another page putting the pane in its own tab | the keys taken back to the Workspace, silently | the same, and the keys line says so, and Enter and Space press nothing for 800 ms | `adopt`, `reconcile`, the `elsewhere` storage event count as automatic (`autoMark`); `focus-guard.ts` (`HUSH_MS`) |
+| A guest's view ending (the share's end, a revoke) with the keys in its frame | the ended frame kept the keys | the guard takes them back to the Workspace, with the line and the 800 ms; the frame, losing them, posts `keys` `{has: false}` (below) | `watchEnds`; `accessEnded` in `WorkspaceView`'s guarded frames |
+| A strike (a frame found with the keys) | the note that stays | the same note, and the keys line for 5 s with a ring on the pane that tried | `WorkspaceView.tsx` (`onStrike`) |
+| Panes drawn | the `GRID` and `PLACE` class tables | `place()` from the tree, through `style`: the same tracks (`minmax(0, 10000fr)` for `1fr`); the unplaced second head no longer mounted hidden; the tab strip in a `relative` wrapper (the keys line's anchor) | `WorkspaceView.tsx`, `Panes.tsx`, `layout/place.ts` |
+| `openShared` | by the share only | unchanged: the one-pane-per-resource rule (and replacing an ended pane) is version 2's only (review of #302, S2-2) | `runtime/workspace.ts` |
+
+**A view frame's `keys` message** (found by `view.spec.ts` "view_size and stream_end carry numbers
+and an enum only…", which lists what a view frame may post). The message is main's (the terminal's
+KeyGate, §6.6), sent by every terminal frame, a view's included; a view's ended one now posts it
+because the take-back above blurs it. Kept, and allowed in that list, for a reason of the design: a
+view frame takes and holds the keys like any frame (its find field, its scroll keys; it sends no
+input, but the keys are in it), and the guard needs its word both ways: `has: false` to read at once
+where the keys went (the take-back, the ring, the line), `has: true` to give them back on a return to
+the browser window only if it gave them. The spec now checks every `keys` message is exactly
+`{v: 1, t: 'keys', has: <boolean>}`, nothing of the engine's, the pane's or the user's; runtime
+mutation `term-keys-fields` (a title added) fails it.
+
+## 5. Steps 3 and 4: the tiling, dividers and drag (§13 rows 3 and 4)
+
+Branch `feat/panes-step3`, on step 2b. Everything behind `LEM_PANES`; with it off the screen is
+step 2b's, and `/workspaces` redirects to `/workspace`.
+
+| What | Code | Tests |
+|---|---|---|
+| The view is **Workspaces** at `/workspaces`; `/workspace` redirects in place (§3.5) | `lib/router.ts` (`canonicalWorkspace`), `shell/AppShell.tsx` | `router.test.ts`; `workspace-tiling.spec.ts` |
+| One workspace list: create, rename, close, switch, drag to reorder, thumbnails; in the sidebar (default), as toolbar tabs, or as the numbered strip when the sidebar is hidden; every entry a drop target | `workspace/WorkspaceList.tsx`; the mount `workspace/workspace-list-mount.ts` | `workspace-panes.test.ts`; `workspace-panes.spec.ts` |
+| The model first: every tiling action is an op on the tree; the old fields are projected from it | `runtime/workspace.ts` (`apply`, `splitPane`, `closeLeaf`, `zoom`, `resize`, `evenSizes`, `movePane`, `nudge`, `select`); `layout/ops.ts` (`moveToEdge`, `moveBeside`, `swapLeaves`, `evenSizes`, `fillEmpty`, `insertPane`, `replacePane`) | `ops.test.ts`; `test-layout.ts` (random edits include the new ops); `workspace-sync-v2.test.ts` |
+| Geometry: rectangles, dividers with their hit area, zones, edges, the fit rule, neighbours | `layout/tile.ts` | `tile.test.ts` (`[secure]` the hit area never overlaps a frame; drag weights keep §4.3's rules) |
+| Pane headers (name, machine, state; Split right, Split down, Zoom; Close, Even sizes, Move… in More), the empty pane's search and list, the three styles, the phone bar | `workspace/PaneHeader.tsx`, `workspace/Tiling.tsx`, `workspace/tiling/view-prefs.ts` | `workspace.test.tsx`; `workspace-tiling.spec.ts` |
+| The cover: capture on the handle, the cover, every slot `pointer-events: none` from the press; the settle; `hold('drag')` | `workspace/tiling/drag.ts` (`capture`, `track`), `Tiling.tsx` (`coverUp`, `slotsOff`, the settle), `WorkspaceList.tsx` | `workspace-tiling.spec.ts`; runtime mutations below |
+| Live dividers: terminals held at their size until a 250 ms rest; the tree written on release; keys per §5.4 | `Tiling.tsx` (`pressDivider`, `keyDivider`, `held`); `Panes.tsx` (`FrameSlot`'s `tiled`) | `workspace-tiling.spec.ts` (1 to 2 engine resizes for a 60-step drag) |
+| Drag a pane by its header: five zones, the outer edges, a workspace entry; a resource from the empty pane's list onto a side or an edge | `Tiling.tsx` (`startGrab`, `targetAt`, `drop`) | `workspace-tiling.spec.ts` (each zone mid-drag, an edge drop, touch) |
+| Review of #302, V-S3-1 to V-S3-3 | `Workspaces.openShared` (the share given replaces the pane, in its leaf), `reconcileShares` (version 2 only), `openNew` (`keysTo` cleared on replace) | `workspace-panes.test.ts` |
+
+Runtime mutations, each run alone with `scripts/runtime-mutations.sh <name>` (all killed):
+
+| Mutation | Removes | Killed by |
+|---|---|---|
+| `tiling-capture` | pointer capture on the handle | the three parts, mid-drag (the header holds the pointer) |
+| `tiling-cover` | the cover | the three parts (the point over the app is the cover's) |
+| `tiling-slots-drag` | the slots' `pointer-events: none` during a drag | the three parts; a press before it moves |
+| `tiling-slots-press` | the same, at the press before the first move | a press before it moves |
+| `tiling-settle` | the settle | both settle specs (after a drop; after a keyboard resize) |
+| `tiling-hit-pad` | the padding that keeps the hit area off the frames | the hit-area spec |
+| `tiling-held` (`[regression]`) | the terminals held during a divider drag | the resize count |
+
+`keys-hush` still targets `this.now() < this.hushUntil || heldOver`, and is still killed by WB-19.
+
+**Changed at the owner's request: live resizing (§5.2 amended).** §5.2 applied a divider's sizes
+on release because resizing live sent the engine a resize at every step (M-6: 99 against 2). The
+owner asked for live resizing. It is safe because the engine's resize is still bounded: the panes
+follow the pointer, but each terminal's frame keeps its size until the pointer rests 250 ms, and
+takes the final one on release, so a drag sends one resize per rest. The spec counts at most 2 for a
+60-step drag; with the hold removed (`tiling-held`) every step sends one. The tree is written once,
+on release. §15's "Live resize" row is removed.
+
+Readings of the ADR where another reading was possible (the implementer's, not the owner's):
+
+24. **The outer edges** (new, §5.2 amended): a 22 px band inside the panes' box; a drop there makes
+    the pane span that edge at 30 % (`EDGE_WEIGHT`). A pane already spanning that edge gets the
+    pane's own zones instead.
+25. **Rename has no hint text**: a Name field and "At most 32 bytes." only when it is too long.
+26. **The region keeps the accessible name "Workspace"**; the route, the nav item and the list say
+    Workspaces. The keys line's "Keys: Workspace" and the specs read it.
+27. **A resource is dragged in from the empty pane's list.** There is no rail of resources; the
+    machine pages open as before (into the empty pane, else a new workspace, §4.4's rule kept).
+28. **Move to workspace is flat in More**: one "Move to <name>" per other workspace, then "Move to
+    new workspace", instead of a submenu.
+29. **Full screen moved into More**, with the resource's own items; the three buttons are Split
+    right, Split down, Zoom.
+30. **Focus** hides the sidebar, the edge strip and the toolbar list; the headers stay (compact),
+    and the top-right header holds an "Exit focus" button.
+31. **The keys' home stays the Workspace region** (§6.3 amended; step 2b's reading 16). From it Tab
+    reaches the first header's name, and Enter there gives that pane the keys; within the 800 ms
+    after a change of no act of the user's Enter presses nothing (WB-19's runtime spec, green).
+32. **The settle starts at the first change after the first draw**, not at the first draw: nothing
+    has moved under a pointer yet.
+33. **One pane per shared resource (V-S3-1):** a share whose role ranks higher (a terminal's typist
+    or an app's user over a viewer), or any share given for a pane not connected, replaces the pane
+    in the same leaf; a lower one shows the pane there is.
+34. **The selected pane is drawn only as the phone's chip**; on a wide screen the keys ring marks
+    where typing goes.
+35. **For a drag the keys come to the dashboard** (so Escape ends it rather than reaching a frame)
+    and go back to the frame that had them when the drag ends. A reorder in the list does not give
+    them back.
+36. **`/workspaces` with the switch off redirects to `/workspace`** instead of a not-found page.
+37. **The fit rule counts the header**: 280 × 160 per pane, header included. A workspace that cannot
+    fit shows one pane, with the chips to switch, its tree kept.
+38. **Compact is the default on a fine pointer**, Comfortable otherwise; the style and the sidebar
+    are per user and device (`lem.workspace.view.v1.<user>`), never synced, cleared at sign-out with
+    the other workspace keys.
+39. **Touch** uses the same pointer path: headers and dividers are `touch-action: none` and capture
+    the touch's pointer. On Chromium a touch drag over a hostile app passes the same check as the
+    mouse (DevTools touch input); WebKit and Firefox touch drags are not run (Playwright sends no
+    touch moves there), so the Move items stay the checked touch path there.
+
+Found while building, for the ADR's owner:
+
+- WB-06 asks for a hostile counter that fails with any one part removed. On Chromium no single
+  removal shows in the counter: the slots' `pointer-events: none` alone holds (M-5), and a header
+  drag is not seen by the frame even with all three removed (Chromium sends a mouse press's moves to
+  where it began). With all three removed the divider drag's counter fails. So each part is checked
+  structurally mid-drag (the handle holds the capture, the point over the app is the cover's, every
+  slot is `pointer-events: none`), and those checks kill each part's mutation.
+- WB-06's remote-document case (a document adopted on focus moves the hostile pane under the
+  pointer, then a click) is not planted on its own: the settle is one rule for every cause (it
+  watches the shown slots' rectangles, whatever moved them), planted here through a drop and a
+  keyboard resize.
+
+### 5.1 Review of #305
+
+| Note | Fix | Test; planted fault |
+|---|---|---|
+| S2-1: through the settle a header press gave its pane the keys, though a change had just moved it under the pointer | The headers take no pointer through the settle (`headOff`), as the slots: no keys, no drag, split, zoom or close | `workspace-tiling.spec.ts` (`[secure]` a header moved under the pointer by keyboard steps, clicked at once: no keys; after the settle, the keys); runtime mutation `tiling-head-settle`, killed |
+| S3-1: the keys given back at a drag's end without checking the frame | `mayGiveBack`: only to a pane still shown, its access not ended, and no change of no act of the user's (`autoMark`) since the drag began; else they stay on the Workspace | `drag.test.ts`; dashboard mutation `drag-give-back-checks`, killed |
+| S3-2: a gesture outlived its handle | `track` ends the gesture, applying nothing, when its pointer's capture is lost (the handle unmounted) and when the view or list unmounts | `drag.test.ts`; dashboard mutation `drag-lost-capture`, killed |
+| S3-3: two touches shared one gesture | Only the primary pointer starts a gesture (`startsGesture`); a gesture follows its own pointer only; one gesture at a time | `drag.test.ts`; `workspace-tiling.spec.ts` (`[secure]` a second finger on the divider during a header press, Chromium); dashboard mutation `drag-own-pointer`, runtime `tiling-primary`, both killed |
+| S3-4: a keyboard step resized the terminals at each press | The terminals are held at their size from the first step until the commit, as for the pointer | `workspace-tiling.spec.ts` (four steps: one or two engine resizes); runtime mutation `tiling-key-held` (`[regression]`), killed |
+| S3-5: `aria-valuenow` behind the keyboard steps | Already live: the dividers are laid from the live weights. A test now reads it at each press, before the commit | `workspace.test.tsx` |
+| S3-6: WB-07's reach; the coarse hit area | WB-07 records any node holding a frame removed or added (a `MutationObserver`), the frames' order, and a mark in every frame, through a swap, an edge drop, keyboard steps, a drop on another workspace's entry, a switch and a reorder. The coarse pointer's 24 px is checked | `workspace-tiling.spec.ts`; runtime mutation `tiling-hit-coarse`, killed |
+
+Still Chromium-only: the runtime mutations (no entry names another project). The specs pass on
+WebKit in `rt-box`; on Firefox (`runtime-e2e.sh`) they were run before these fixes.
+
+Verification of 93adcf59 (review of #305):
+
+- **V-S3-2, fixed:** a new gesture gave up the one under way only after it had set its own drag
+  phase and hold, so the old one's end cleared them (two primary pointers at once: a mouse and a
+  finger). `track` now gives up the live gesture first, then sets the phase and the hold itself,
+  and clears both before the gesture's `end`; the handles no longer set them. `drag.test.ts`;
+  dashboard mutation `drag-handoff`, killed.
+- **V-S3-4, fixed:** WB-07 asserts that its swap and its edge drop happened before it checks the
+  frames.
+- **V-S3-1, a note:** the phone's pane chips give the keys (`show` sets `keysTo`) and are not under
+  the settle: a chip row shifted by another device's new pane can take a tap meant for its
+  neighbour, whose frame then gets the keys. The shown pane is the only one on a phone, so the
+  user sees which took them before typing; the same class as step 2b's tab strip.
+- **V-S3-3, a note:** stepping a second divider from the keyboard within 300 ms of the first drops
+  the first's uncommitted steps (one timer, one slide). Not a security matter; it predates the review.
+
+### 5.2 The menus could not be seen (field report)
+
+Reported on staging (Brave, `LEM_PANES` on): a pane header's More menu opened out of sight. The
+menu was drawn inside the header, which is `overflow: hidden` and a stacking context of its own
+(`z-10`), so it was clipped to the header's height and the frame slots after it (also `z-10`)
+painted over what was left; the first item's `focus()` also scrolled the clipped header, so its own
+row slid out of view. The runtime spec still passed: Playwright scrolls an item into view before a
+click, and scrolling the header brought "Move right" into the header's strip, where the click hit it.
+
+| What | Code | Tests |
+|---|---|---|
+| Every menu (`MenuButton`) opens in the top layer (a manual popover), right after its button in the document, so no ancestor clips it, nothing paints over it, and the Tab order and ARIA are as before. Placed from the button's rectangle: below at its right edge, above when there is more room there, kept 8 px inside the window, its height capped to the room (it scrolls). The menu takes the pointer whatever its ancestors say (`pointer-events-auto`): a header takes none through the settle, and a menu opened from the keys then would let presses through | `ui/menu.tsx` (`placeMenu`, `raise`) | `menu.test.tsx`; `workspace-menus.spec.ts` (every item's centre and corners hit-test to the item, inside the window: each pane of a 2 × 2 grid in Comfortable and Compact, a short window, a narrow pane, the empty pane, a workspace entry, the View menus, the phone bar, the Share dialog's row, the full-screen pill; a menu opened from the keys during the settle) |
+| Without the Popover API (Safari before 17, Chrome before 114, Firefox before 125) the menu is drawn in a portal: into the top layer its button is in (an open modal dialog, the fullscreen element), else the body; `fixed` at `z-40`, placed the same way. It carries `data-no-drag` as its button does, since its events still bubble through the button's React tree | `ui/menu.tsx` (`portalHost`) | `menu.test.tsx` (the portal path: placed, keyboard, closing, in a dialog, in the fullscreen element); `workspace-menus.spec.ts` (the grid's menus, the Share dialog's row and the full-screen pill, and the `[secure]` case, with the Popover API removed); runtime mutation `menu-portal-no-drag` (`[regression]`), killed |
+| While any menu is open, and until no press is down and 300 ms have passed after the last closes (the settle), no frame slot takes the pointer, in either view | `ui/menu.tsx` (`useMenuShield`), `Panes.tsx` (`FrameSlot`) | `workspace-menus.spec.ts` (`[secure]` a menu over a hostile app, both paths: a click or a double click on an item, the outside press that closes it and a press right after reach no frame and give none the keys; the same with `LEM_PANES` off); runtime mutations `menu-slots` and `menu-settle`, killed |
+| Through the same span a press on a pane header's handle does nothing (the headers' buttons work: one press on another More closes one menu and opens the other); a menu closes at a drag's press, the settle, a change of the shown slots and a workspace switch | `Tiling.tsx` (`menusSettled`, `closeMenus`) | `workspace-menus.spec.ts` (`[secure]` a press on a header's handle right after a menu closed gives its pane no keys); runtime mutation `menu-head-settle`, killed |
+
+Found by the `[secure]` spec run with the popover removed: without `data-no-drag` on the portal, a
+press on an item counted as a press on the pane header's handle and gave that pane's frame the keys
+(the header's guard above now also stops that; the workspace entry's handle held the pointer, so
+the item's click never came: `menu-portal-no-drag` is killed there).
+
+Measured for `menu-slots`: without the control the outside press does not reach the app's document
+itself (the focus guard's cover over the pane takes it), but the cover gives that pane's frame the
+keys, so a press meant only to close a menu hands a hostile frame the keys. `menu-settle` is the
+same for a double click's second press and for a press right after the one that closed the menu.
+
+Verification of #312, follow-up: two dashboard controls that give a frame the keys lay where
+menus open and took a double click's second press: the phone bar's pane chips (`workspace.show`),
+under its menus, and the empty pane's list (it opens the resource), under the empty pane's More.
+Both now take no press while a menu is open, through its settle, or through the layout's settle
+(`chipLive`, `listLive`; `[secure]` cases in `workspace-menus.spec.ts`: the press that closes the
+menu and one right after it show nothing, open nothing and give no frame the keys; runtime
+mutations `menu-chips-settle` and `menu-list-settle`, killed). A header's Split and Zoom ignore a
+press within the menus' settle too (no layout action is bound to a double click), and the portal's
+host is taken once, at the open.
+
+Notes, not changed: a press whose `pointerup` never comes (a right click's native context menu on
+Linux or macOS) holds the menus' settle until the next press ends, as the layout's settle does; it
+fails closed. The full-screen case of the dialog spec accepts no fullscreen element (a lane whose
+browser grants none); the unit test covers the fullscreen host.
+
+Not covered (a note, out of this change's scope): closing a modal dialog, or dismissing a toast,
+that lies over a pane also uncovers a frame, and no settle follows; a second click on a centred
+dialog's Cancel can land in a pane. The settle here is for menus only.

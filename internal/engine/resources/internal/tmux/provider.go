@@ -443,6 +443,9 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 		}
 		return provider.AttachCommand{}, resource.Errorf(resource.ErrUnavailable, "terminal session is not running", err.Error())
 	}
+	if err := p.applyStatus(ctx); err != nil {
+		return provider.AttachCommand{}, err
+	}
 	argv := append([]string{p.cfg.Bin}, ClientArgs(p.cfg.Sock)...)
 	argv = append(argv, "attach-session")
 	var cols, rows uint16
@@ -552,6 +555,44 @@ var viewerKeys = []string{
 	"bind-key", "-N", "Switch to previous client", "-T", "prefix", "(", "if-shell", "-F", "1", "switch-client -p", ";",
 	"bind-key", "-N", "Switch to next client", "-T", "prefix", ")", "if-shell", "-F", "1", "switch-client -n", ";",
 	"bind-key", "-N", "Switch to the last client", "-T", "prefix", "L", "if-shell", "-F", "1", "switch-client -l",
+}
+
+// statusOptions are terminal status's options (ADR-0015 §10,
+// docs/protocol/terminal-status.md): a title a program sets (OSC 0 or 2)
+// goes to every attach client as its window title, and the terminal frame
+// shows it on the terminal's tab; only a program's, since tmux names a pane
+// after the host until a program sets one, and that is sent as no title.
+// And OSC 7501 program status: tmux 3.9 passes a pane's on to a client
+// whose terminal has the programstatus feature (the attach client's TERM is
+// xterm-256color); tmux 3.8 and older drop OSC 7501 and ignore the name.
+//
+// They are set on the running Lem tmux server before every attachment, as
+// viewerKeys: units/tmux.conf stays v0.1.3's, so an update asks for no
+// terminal server restart and never ends a terminal, and a server started
+// from an older file gets them all the same. Idempotent: the same three
+// values each time, the feature at its own index of terminal-features
+// (statusFeature), never appended again. A client reads the features as it
+// attaches, so the one attaching next has it.
+var statusOptions = []string{
+	"set-option", "-g", "set-titles", "on", ";",
+	"set-option", "-g", "set-titles-string", statusTitles, ";",
+	"set-option", "-s", statusFeature, "xterm*:programstatus",
+}
+
+const (
+	statusTitles = "#{?#{==:#{pane_title},#{host}},,#{pane_title}}"
+	// An index far past tmux's own entries of terminal-features (0 to 2).
+	statusFeature = "terminal-features[75]"
+)
+
+// applyStatus sets statusOptions on the server. They are display only: a
+// server that refuses them still attaches (no title then); one that cannot
+// be reached is unavailable, as for any other call.
+func (p *Provider) applyStatus(ctx context.Context) error {
+	if _, err := p.cfg.Runner.Run(ctx, statusOptions...); err != nil && Unreachable(err) {
+		return unavailable(err)
+	}
+	return nil
 }
 
 // hardenViewers reads the server's version (viewerReadOnly: a tmux not

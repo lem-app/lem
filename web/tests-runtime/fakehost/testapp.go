@@ -364,6 +364,13 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.termWrite(id, echo+"\x1b[?1lnormal cursor\r\n$ ")
 			return
 		}
+		if out, later, after, ok := statusOutput(cmd); ok {
+			s.termWrite(id, echo+out)
+			if later != "" {
+				time.AfterFunc(after, func() { s.termWrite(id, later) })
+			}
+			return
+		}
 		if out, later, after, ok := copyOutput(cmd); ok {
 			s.termWrite(id, echo+out)
 			if later != "" {

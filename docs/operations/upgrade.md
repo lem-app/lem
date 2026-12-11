@@ -78,6 +78,11 @@ deployed, the release notes say "lem-control image built from source at <commit>
 signed release". It is carried over and loaded the same way: the tar's SHA-256, then the id
 `docker load` prints.
 
+**Development builds of main, on the hosted service:** staging runs main's newest green commit by
+itself, and production takes a commit staging ran with `lem-promote`, which pulls the signed
+development image by digest, backs up, switches and checks ([`staging.md`](staging.md)). It replaces
+the build, copy and `docker load` above for those builds only; releases are deployed as above.
+
 Compose refuses to start an image id that is not loaded (`pull_policy: missing` cannot pull an
 id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 
@@ -115,6 +120,14 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    allowance" step 3 does. Do both hosts in one window.
 
 The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except across v0.1.4 (below).
+
+**Turning `LEM_PANES` on** (ADR-0015 §4.5): a user's version-1 workspace is moved to version 2 when
+they next open it, and the move is saved over it. A tab version 2 cannot hold is dropped then,
+without a notice: a second tab of the same terminal, and any tab on a machine whose ID is not of the
+form this control plane mints (`m_` and 26 characters). Every machine enrolled by a Lem control plane
+has such an ID; a row written by hand may not. Before turning it on, this lists any other, in any
+SQLite client on `/var/lib/lem/control/control.db`:
+`SELECT id FROM machines WHERE length(id) <> 28 OR substr(id, 1, 3) NOT GLOB 'm_[0-7]' OR substr(id, 4) GLOB '*[^0-9A-HJKMNP-TV-Z]*';`.
 
 ## Rolling back
 
@@ -305,6 +318,46 @@ restart lem-turn-coturn-1`, unless the byte stop holds. `lem-up` alone does not 
 a template change: the template is a bind-mounted file, which compose does not compare. A coturn
 of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it. Check as
 [`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
+
+The first release after v0.1.10 also adds the host firewall's rules that keep the relay off its own
+host, and checks for them ([`coturn.md`](coturn.md)). Until `provision.sh` has run, the rules loaded
+are the ones installed before, older than the new bundle's template: the self-check then only warns
+("run provision.sh") and stops nothing, and `lem-up` refuses and leaves a running coturn as it is.
+The self-check stops coturn only when the loaded rules are neither the template's nor the installed
+ones. Stopping the self-check's timer for the upgrade keeps even a self-check that reads a half
+extracted bundle out of the way. On the TURN host, in this order:
+
+1. **Check `LEM_TURN_DENIED_PEERS` and `LEM_TURN_ALLOWED_PEERS`** in `/etc/lem/lem.env`. coturn's
+   entrypoint now refuses a range coturn would read as unbounded or as matching nothing: an end at
+   `::` or `0.0.0.0`, two families, a first address above the last, a leading zero, or an IPv4-mapped
+   or IPv4-compatible end (`::ffff:a.b.c.d`, `::a.b.c.d`: write it as IPv4). A refused entry stops
+   coturn starting, and relaying stops until it is fixed; the log names the entry
+   (`sudo docker logs lem-turn-coturn-1`). Lem needs no `LEM_TURN_ALLOWED_PEERS` at all.
+2. `sudo systemctl stop lem-selfcheck.timer`, then wait until `systemctl is-active
+   lem-selfcheck.service` prints `inactive`.
+3. `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<tag>`. Extract the bundle and load the image
+   ("Upgrading lem-control" step 5: the SHA-256 first, and `LEM_CONTROL_IMAGE` if a relay allowance
+   is set).
+4. `sudo /opt/lem/deploy/host/provision.sh`: it installs the new firewall file, reloads
+   `lem-nftables`, reserves the relay ports from the kernel's ephemeral ports, and starts
+   `lem-selfcheck.timer` again (`enable --now`), so the timer runs again only once the rules are
+   loaded.
+5. **Confirm the rules are loaded and the check agrees:** `sudo nft list chain inet lem_host output`
+   shows the 169.254.169.254 rule and four `fib daddr type local` rules for `meta skuid 64534`,
+   **and** `sudo /opt/lem/deploy/bin/lem-selfcheck status` says `host firewall: ok (compared in a
+   throwaway network namespace)`, shows no warning about the host firewall and no `firewall stop:
+   holding`. If not, `sudo systemctl reload-or-restart lem-nftables` and look again; never enable
+   Ubuntu's `nftables.service` beside it (its `flush ruleset` removes the table).
+6. `sudo /opt/lem/deploy/bin/lem-up`.
+7. `sudo docker restart lem-turn-coturn-1`, unless the byte stop holds or step 6 already recreated
+   coturn (`sudo docker ps` shows its uptime).
+8. `systemctl is-active lem-selfcheck.timer` prints `active` (if `provision.sh` failed: `sudo
+   systemctl start lem-selfcheck.timer`). Check as [`coturn.md`](coturn.md) "Checking it" does, with
+   `-e 1.1.1.1`, and read coturn's log. `journalctl -t lem | grep 'FIREWALL STOP'` prints nothing
+   from this window.
+
+With this order the relay is down for one restart (step 7): it runs on the old rules until step 4,
+as before, and never without the rules after that.
 
 ## The plans block (LEM_PLANS)
 

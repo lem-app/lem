@@ -18,7 +18,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FRAME_CONTRACT, acceptFrameEvent, appFirstPath, appPathError, iceCandidateInit, parseStrictJSON, validate, validateFrameMessage, validateType, WireError,
+    FRAME_CONTRACT, acceptFrameEvent, appFirstPath, appPathError, iceCandidateInit, parseStrictJSON, sanitizeText, validate, validateFrameMessage, validateType, WireError,
 } from '../lem-wire.js';
 import { CHANNELS, computeWire, loadSchema, loadWireVectors } from './wire-vectors.mjs';
 
@@ -179,4 +179,25 @@ test('[secure] appFirstPath: a path the URL parser rewrites opens the front page
     for (const p of [undefined, '', '/__bb/start', '/%5F%5Fbb/start', '/__%62b/x', '/__bitbang__/x', '/x#y', '//evil.test/x', 'https://evil.test/', '/x/../__lem/x']) {
         assert.equal(appFirstPath(p, O), '/', String(p));
     }
+});
+
+// Go's SanitizeText (internal/protocol/wire, TestSanitizeText), the same
+// cases and more: what comes out is always accepted as text.
+test('[secure] sanitizeText drops what the text format refuses and cuts at a character boundary, as Go does', () => {
+    const cases = [
+        ['Ada Lovelace', 'Ada Lovelace'],
+        ['می‌خواهم', 'میخواهم'],
+        ['A\u001b[31mB‮', 'A[31mB'],
+        ['\u{1f469}‍\u{1f4bb}', '\u{1f469}\u{1f4bb}'],
+        ['bad\ud800utf8', 'badutf8'],
+        ['a⁦b⁩c‏d­e﻿f\u{e0041}g', 'abcdefg'],
+    ];
+    for (const [input, want] of cases) {
+        const got = sanitizeText(input, 128);
+        assert.equal(got, want, JSON.stringify(input));
+        assert.equal(validateFrameMessage({ v: 1, t: 'title', s: got }), 'title');
+    }
+    assert.equal(sanitizeText('ééé', 5), 'éé');
+    assert.equal(sanitizeText('ab\u{1f600}', 5), 'ab');
+    assert.equal(sanitizeText('', 5), '');
 });

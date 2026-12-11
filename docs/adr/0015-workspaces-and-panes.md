@@ -8,7 +8,10 @@
   records the rulings. Appendix A has the disposition of every finding. **Built (amended
   2026-12-10):** step 0's measurements; the focus guard, built ahead of this design (§13) and
   shipped in 0.1.10 (2026-12-10); §8.4's second relay bucket (PR #250, migration 18). Steps 1 to 8
-  are not built.
+  are not built. *Accepted 2026-12-10 (terminal status, stage 1, PR #303):* `title`, `status` and
+  `bell`, built ahead of step 8, on the tabs and, with `LEM_PANES` on, on the panes' headers; a
+  program's title on the user's own machines only, never on a terminal shared with them; system
+  notifications behind the user's own switch (§6.7, §10, §11.1, §14, §15).
 - **Date:** 2026-12-07, accepted 2026-12-08 · **Deciders:** project owner
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0014 resources in their own tab;
   0015 is the next free number.
@@ -524,14 +527,23 @@ Pointer events over a cross-origin frame go to that frame; `D` sees none.
   `pointermove` (no press) through to the frame under the header on the first move; a move without
   a press is recorded as a residual (§11.2). Drop zones come from the tree's rectangles:
   the outer quarter of a pane's side splits it there, its centre swaps, a workspace's strip entry
-  moves the pane to that workspace. The drag ends on release, `pointercancel`, Escape or the window losing
-  focus, and the frames always get the pointer back after the settle.
-- **Dividers** are the gaps between panes: 8 px on a fine pointer, 24 px on a coarse one; the hit
-  area is the gap and never overlaps a frame. Each is a focusable separator, so the keyboard and the
-  header's **Move** items are the equivalent path where the gap is under 24 px. The new sizes apply
-  **on release**, with an outline meanwhile; arrow keys move 5 % per press and apply 300 ms after the
-  last press. Resizing live would send a resize to the engine at every step, reflowing full-screen
-  programs and every viewer's window (ADR-0010 §7.3).
+  moves the pane to that workspace. **The workspace's outer edges** (amended at step 3): a drop in
+  a 22 px band along an edge of the panes' box makes the pane span that whole edge, full height or
+  full width, at 30 % of it. A resource dragged from the empty pane's list onto a pane's side, or an
+  outer edge, opens there. The drag ends on release, `pointercancel`, Escape or the window losing
+  focus, and the frames always get the pointer back after the settle. For the drag the keys come to
+  `D` (so Escape is `D`'s) and go back to the frame that had them when it ends.
+- **Dividers** are the gaps between panes: the hit area is 8 px on a fine pointer and 24 px on a
+  coarse one whatever the visible gap (4 px in Compact), and never overlaps a frame: the slots
+  beside a divider are padded by the difference. Each is a focusable separator, so the keyboard and
+  the header's **Move** items are the equivalent path. **The panes follow the pointer live**
+  (amended at step 3, the owner's request; it was "on release"): while a divider moves, each
+  terminal's frame keeps the size it had and takes the new one only after the pointer has rested
+  250 ms, and on release; the tree is written once, on release. So the engine gets one resize per
+  rest, not one per step (M-6 measured 99 live against 2 on release; the runtime spec counts 1 to 2
+  for a 60-step drag), which is what made live resizing a storm on the engine and on every viewer's
+  window (ADR-0010 §7.3). Arrow keys move 5 % per press, drawn at once, and apply 300 ms after the
+  last press.
 - **The settle (one rule).** Whenever any shown slot's rectangle changes, **whatever the cause**
   (an edit here, adopting another device's document, an inventory read, a share ending, a
   suspension or resume, zoom, the fit rule, a workspace switch), every slot gets `pointer-events: none`
@@ -593,11 +605,16 @@ in the browser's full screen, implementation notes §G.2) is kept.
 - **Taking the keys back (required).** When the poll finds the keys in a frame that is **not
   shown**, or in a shown frame **the user did not choose** (it got them with no action in `D` and
   the pointer not over it: a frame's self-focus, a sibling's `focus()`), `D` takes them back within
-  that poll: to the chosen pane if it is still shown (sending the gate's `focus` first, §6.6), else
-  to the current workspace's strip entry. The keys line says so, visibly: "*grafana* on *nas* tried
-  to take the keys. They are back in *shell*." The pane that tried gets a one-time mark in its
-  header. Measured: `D` can do this within one poll, with no activation of its own, on Chromium and
-  WebKit. A hidden frame has no ring to pulse, which is why the alarm alone is not enough.
+  that poll, into `D` itself: to the field of `D`'s the user was typing in if there was one, else to
+  the current workspace's strip entry (the Workspace region until the strip exists). The keys line
+  says so, visibly: "*grafana* on *nas* tried to take the keys. Keys: Workspace." The pane that
+  tried gets a one-time mark in its header; one click puts the keys back in the chosen pane.
+  Measured: `D` can do this within one poll, with no activation of its own, on Chromium and WebKit.
+  A hidden frame has no ring to pulse, which is why the alarm alone is not enough.
+  *Amended 2026-12-10 (step 2b, review of #302):* this said "to the chosen pane if it is still
+  shown". `D` does not give the keys back to a frame: measured on Chromium, a give made right after
+  the take-back lands late and undoes it (implementation notes §1.3), so the keys would end in a
+  frame again. Repeat strikes close the app (implementation notes §1.3).
 - **The alarm** remains for what the take-back cannot undo: the ring of the pane that tried pulses
   once. A click into a frame never triggers either.
 - **Built first for today's Workspace.** The poll and the take-back are being built ahead of this
@@ -608,12 +625,13 @@ in the browser's full screen, implementation notes §G.2) is kept.
 1. **A change never moves the keys into a different frame.** Only the user does: a click in a frame,
    or an action in `D`'s chrome (a header's Enter or click, pane mode's Enter, Full screen), after
    which `D` calls `iframe.focus()` [V `frame-host.ts:115-117`; `term.js:2489`]. The take-back
-   (§6.2) only returns them to the pane the user chose.
+   (§6.2) only returns them to `D`.
 2. **The pane with the keys stays shown:** it keeps them, wherever its rectangle moves; the settle
    applies.
 3. **It stops being shown** (closed here or on another device, moved to another workspace, zoomed
    away, suspended, its share ended, removed after an inventory read, the fit rule, a workspace
-   switch): `D` puts the keys on the current workspace's strip entry and says so in the keys line. When that was
+   switch): `D` puts the keys on the current workspace's strip entry (amended at step 3: on the
+   Workspace region, which holds the panes; implementation notes §5, reading 31) and says so in the keys line. When that was
    **not** the user's own act on this device (another device, the inventory, a share ending, a
    suspension), headers and the strip ignore Enter and Space for 800 ms after the move, as
    `CopyAsk` arms its buttons [V `web/dashboard/src/components/workspace/CopyAsk.tsx:39`]. So
@@ -691,14 +709,16 @@ so `D` drops them from app frames whatever their content.
 |---|---|---|---|---|
 | F→D | `focus_out` | none | From a terminal frame whose iframe is `D`'s `activeElement` while `document.hasFocus()`; at most 4 a second per frame | `D` enters pane mode with that pane selected. A terminal frame can give away only its own keys |
 | D→F | `focus` | none | Terminal frames, before `D`'s own `iframe.focus()` (§6.6) | Arms typed input for 1 s |
-| F→D | `status` | `s`: `none`, `idle`, `working`, `blocked`, `done` | From terminal frames; at most 4 a second per frame | §10. Display only |
-| F→D | `bell` | none | The same | §10. Display only |
+| F→D | `title` | `s`: text, at most 120 bytes; empty is no title | From terminal frames; at most 4 a second per frame | §10. Display only, on the user's own machines only, never a shared terminal's; last on the tab or the pane's header (accepted 2026-12-10) |
+| F→D | `status` | `s`: `none`, `idle`, `working`, `blocked`, `done`, `error` | From terminal frames; at most 4 a second per frame | §10. Display only |
+| F→D | `bell` | none | The same; the frame sends at most 1 a second | §10. Display only |
 | D→F | `ping` | none | Every live frame, every 5 s (§7.6) | The frame answers `pong` |
 | F→D | `pong` | none | From **any** frame, terminal or app, as that frame's own; at most 1 per `ping` | Marks that pane alive (§7.6). The one exception to "terminal frames only": its only effect is on its own pane, so an app that withholds or forges it can only get itself reloaded, under N-30's cap |
 
-`status` and `bell` come with the terminal work that emits them (§13 step 8). Nothing else is added:
-no title, no text, no size, no layout, nothing naming another pane. **Re-examined against a hostile
-app:** none of the four is taken from an app frame; `focus` is `D`'s to send. **Against a
+`title`, `status` and `bell` come with the terminal work that emits them (§13 step 8; built ahead
+of it, accepted 2026-12-10, `docs/protocol/terminal-status.md`). Nothing else is added: no other text, no
+size, no layout, nothing naming another pane. **Re-examined against a hostile
+app:** none of them is taken from an app frame; `focus` is `D`'s to send. **Against a
 compromised terminal frame** (an xterm bug fed hostile output): it can send `focus_out` at a time it
 picks and draw a lure ("press → then Enter"); pane mode's hint names the pane Enter would type into,
 an unbound key returns the keys to it, and `h j k l` are unbound in that mode. Recorded in §11.2.
@@ -964,8 +984,37 @@ and the bell.
   **Idle**; none for `none`. A bell is a dot on the header until the pane has the keys.
 - **Workspace strip:** each workspace's most pressing state (`blocked`, then `done`, then a bell, then
   `working`), as a dot and in the entry's accessible name.
-- **Never:** moving the keys or switching the workspace, reordering, sound, system notifications (LATER, with their
-  own permission prompt), program-set titles or any text from a frame (ADR-0003 §5 stands).
+- **Never:** moving the keys or switching the workspace, reordering, sound, a program-set title on
+  a terminal shared with the user, or any other text from a frame (ADR-0003 §5 stands, with the one
+  exception below).
+- **Accepted 2026-12-10 (the owner's ruling):** a terminal's title (OSC 0/2, as tmux passes it) is
+  shown on the **user's own machines only**, never on a terminal shared with them; and system
+  notifications now, behind the user's own **Notifications** switch.
+- **As built (stage 1, ahead of step 8):**
+  - *Title:* last on the tab, after the label, the machine name and every mark, or with
+    `LEM_PANES` on last in the pane's header, after the name, the machine, the connection and the
+    marks; italic, quieter, in `D`'s quotation marks, in `<bdi>`; it gives way before the label
+    (the pane's name) or the machine name loses a character; out of the button's name (its
+    description); cleaned and cut by the frame and again by `D` for the chrome (letters, marks,
+    digits, punctuation, spaces only); cleared when its connection is not open. The page's own
+    title stays `D`'s.
+  - *State and bell:* **Failed** (`error`) joins the words. The state is the word's icon (the word
+    as its tooltip and for screen readers) and the attention dot, on the tab or the header; a bell
+    or a state that comes while the connection is not open is dropped. With `LEM_PANES` on, a pane
+    counts as looked at only while the Workspaces view is on the page, the pane is shown and it has
+    the keys, so the header keeps the dot until then; a workspace holding a terminal that needs the
+    user has the dot on its entry in the workspace list and "needs you" in the entry's accessible
+    name (attention only, not the most pressing state above); on a phone or under the fit rule, a
+    pane not shown has the dot on its chip and "needs you" in the chip's name.
+  - *Notifications:* the switch is in the tab strip, or with `LEM_PANES` on at the sidebar's foot;
+    the browser's permission is asked only in that click. Only while the page is hidden, in `D`'s
+    fixed words with the tab's label and machine, never a frame's text, never for a share's
+    terminal, rate-limited. A click leaves the keys in `D`, on the named tab's button or the named
+    pane's name in its header when it is shown, never in a frame.
+  - *tmux:* the engine sets the title and feature options on the running Lem tmux server before
+    every attachment; `units/tmux.conf` stays v0.1.3's, so an update asks for no terminal server
+    restart and ends no terminal (as ADR-0010 §16 item 7's rebinding).
+  - `docs/protocol/terminal-status.md` has the detail.
 - From terminal frames only (§6.7). A share's pane shows its status under the whose mark.
 
 ## 11. Security (Q8)
@@ -993,7 +1042,7 @@ and the bell.
 - **The wire contract:** `workspace_state` version 2, 32 KiB for the workspace messages; **the
   4-level depth cap is unchanged** for every channel.
 - **Unchanged:** labels, origins, the sandbox and every frame's `allow`; every listener rule; "`D` shows no frame-supplied title,
-  icon or location"; the reconnect cap; program copy; sign-out. **Nothing is loosened.**
+  icon or location", except a terminal's title on the user's own machines (accepted 2026-12-10, §10); the reconnect cap; program copy; sign-out. **Nothing else is loosened.**
 
 ### 11.2 Threats
 
@@ -1044,7 +1093,7 @@ Each `[secure]` test plants the attack and fails with its control removed; every
 | WB-16 | Accessibility: axe on a workspace of 4 panes; separators by keyboard, applied after the last press; header order follows the screen; moves announced | §5.4 | Playwright |
 | WB-17 | Pop out: the pane becomes a placeholder, its connection closes, the state survives a reload; Show here again starts it; no item on a same-site deployment. `/workspaces?m=…&r=…` makes the workspace holding that pane current and selects it; for a resource in no workspace, and for any crafted value, it creates no pane, opens no connection beyond the current workspace's shown panes and leaves the keys where they were; `/workspace` redirects to `/workspaces` | §3.5, §9 | e2e (after ADR-0014) |
 | WB-18 | The ring follows within 200 ms a click in another frame. A click never pulses and never triggers the take-back | §6.2 | `runtime-e2e`, three lanes |
-| WB-20 | `[secure]` the take-back: the user types in a shown pane; a hostile pane (a) calls `focus()` on a hidden sibling (Chromium), (b) focuses itself while hidden (WebKit), (c) focuses itself while shown with the pointer elsewhere (Firefox, WebKit) → within one 20 ms poll the keys are back in the chosen pane (or on the strip if it is gone), the visible keys line names the pane that tried, its ring pulses; fails with the take-back removed | §6.2, §6.6 | `runtime-e2e`, three lanes |
+| WB-20 | `[secure]` the take-back: the user types in a shown pane; a hostile pane (a) calls `focus()` on a hidden sibling (Chromium), (b) focuses itself while hidden (WebKit), (c) focuses itself while shown with the pointer elsewhere (Firefox, WebKit) → within one 20 ms poll the keys are back in `D` (the field the user was in, else the strip entry; §6.2 as amended), the visible keys line names the pane that tried, its ring pulses; fails with the take-back removed | §6.2, §6.6 | `runtime-e2e`, three lanes |
 | WB-21 | A live frame's process killed → "Not responding" within 10 s, a reload as a reconnect, the pane open again; past N-30's cap **Reload** and **Suspend**; an app that withholds `pong` gets only itself reloaded. A load that finds the running mark (no `pagehide`) starts shared app panes suspended with the notice | §7.6 | `runtime-e2e` (Chromium, WebKit) |
 | WB-19 | `[secure]` a remote document that moves the pane with the keys to another workspace, closes it, or closes the current workspace; a share ended; an inventory removal; a suspension → the keys on the strip entry, never in another frame, this device's current workspace unchanged (or its neighbour when closed), the keys line visible. **A guest typing in a shared terminal; the owner stops sharing; Tab then Enter within 300 ms → no frame gets the keys, no pane's header activated**; fails with the 800 ms guard removed | §6.3 | vitest; `runtime-e2e` |
 
@@ -1108,14 +1157,14 @@ an engine release.
 | 5 | **Keyboard:** the chord in `term.js` (before view mode), `focus_out` from terminal frames only, pane mode, the focus gate (required, M-4), the frame schema and vectors | 2 | **Yes**: new messages, the kind check, input gating |
 | 6 | **Connections:** caps and hysteresis, suspend and resume, idle suspension, the pacing queue, first connects that wait, §7.6's liveness check, reload and crash-loop guard (required, M-11); **only after the relay fix of §7.7 has landed** | 2, the relay fix | **Yes**: connection lifecycle, sign-out |
 | 7 | **Pop out** | 3, ADR-0014 step 5 | With ADR-0014's |
-| 8 | **Status and bell** | 3, the terminal work emitting them | **Yes**: new messages |
+| 8 | **Status and bell**: built ahead with the title and notifications (PR #303, accepted 2026-12-10, §10) | 3, the terminal work emitting them | **Yes**: new messages |
 
 ## 14. Non-goals
 
 Layouts shared with other people and any shared canvas; floating panes; tabbed stacks; in the first
 build, pane kinds beyond terminal, app and empty (status, notes and files come next, §3.6); one
 terminal mirrored in two panes (LATER, if wanted); duplicates of shared apps; one connection serving several panes;
-program titles in `D`'s chrome; system notifications and sounds; a command palette (LATER); files
+program titles in `D`'s chrome for terminals shared with the user (on the user's own machines, accepted 2026-12-10, §10); sounds; a command palette (LATER); files
 dropped onto a terminal (the terminal work); dragging panes between browser windows; synced keys,
 zoom or current workspace; a key path from app frames; any engine change.
 
@@ -1131,10 +1180,9 @@ zoom or current workspace; a key path from app frames; any engine change.
 | Not storing empty panes | A split's chooser would vanish on reload and on other devices; one per workspace costs little (§4.2) |
 | `focus_out` from app frames, with an app-side listener | App script owns that realm: it could enter pane mode when it chooses (review S1-1; implementation notes §G.3) |
 | A zoomable free canvas | Scaled terminal text, overlapping frames and pointer routing over many frames; a shared canvas is LATER, with its own design |
-| Live resize while a divider is dragged | Resize storms on the engine and every viewer of a shared window |
 | Syncing the current workspace, keys and zoom | Devices would move each other's view |
 | An operation log or CRDT for the layout | One user's document, rarely written twice at once; the per-workspace merge and `normalise` suffice |
-| A frame message carrying the program's title | ADR-0003 §5 |
+| A frame message carrying the program's title, everywhere | ADR-0003 §5. Accepted 2026-12-10 for the user's own machines only, never a shared terminal: `title`, last and in its own style (§10) |
 | A relay handle per share (revision 2's O-11) | A guest of *k* shares would hold 16 × (*k* + 1) allocations, *k* set by others: one person could take the whole `total-quota` (§8.4) |
 | Capping relay mints to 2 distinct share handles per user per credential lifetime | Sound, but a CP-side rule with state per user and lifetime, for the same bound the second handle gives by construction |
 
@@ -1159,13 +1207,17 @@ The owner ruled on every question on 2026-12-08. The IDs are kept, since the tex
 | O-13 | Status, notes and files panes | **Wanted, next after tiling**, each with its own short design (§3.6) |
 | O-14 | `allow-modals` for shared apps | **Kept**, revisited with M-12's result (§11.1) |
 
+*2026-12-10:* the owner accepted both questions of the terminal status work (PR #303): a program's
+title shown on the user's own machines only, never on a terminal shared with them, and system
+notifications now, behind the user's own switch (§10, ADR-0003 §5).
+
 ## 17. Changes to earlier decisions (on acceptance)
 
 Each gets a dated one-line pointer where it lives.
 
 | Where | Today | Becomes |
 |---|---|---|
-| ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus`, later `status` and `bell`, terminal frames only; `ping` and `pong`, every frame (§6.7) |
+| ADR-0003 §5 | The frame message table | Plus `focus_out`, `focus`, later `title`, `status` and `bell`, terminal frames only; `ping` and `pong`, every frame (§6.7) |
 | ADR-0013 §7 (residuals) | — | Records the full-screen and dialog residuals of shared app frames, both kept by ruling (§11.1) |
 | `deploy/coturn/turnserver.conf` sizing comment; ADR-0006 §3.6 | One handle per user, 16 per person | Ruled (O-11): two handles, 32 per person, `total-quota` at least 96, in its own change |
 | ADR-0003 implementation notes §G.3 | A terminal-only chord as a follow-up | Built as §6.4 |

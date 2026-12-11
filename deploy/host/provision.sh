@@ -25,7 +25,8 @@
 #
 # It:
 #   1. installs Docker Engine and the compose plugin from Docker's apt
-#      repository (key fingerprint checked), plus nftables, curl, openssl;
+#      repository (key fingerprint checked), plus nftables, curl, openssl,
+#      jq and git (lem-staging-pull, lem-promote);
 #   2. writes /etc/docker/daemon.json: live-restore (a docker-ce upgrade
 #      keeps the containers), json-file log rotation, no-new-privileges;
 #   3. configures unattended security upgrades (Ubuntu's and Docker's),
@@ -43,10 +44,11 @@
 #   8. lists what is still missing (secrets, certificate, image), and
 #      starts nothing until it is all there.
 # No swap: ADR-0006 asks for none, and every container has a memory limit.
-# One host sysctl, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
+# Two host sysctls, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
 # = 443, so that coturn (host networking, no-new-privileges) binds 443 with no
-# capability in effect (ADR-0006 R1.3). The CP gets none: nginx's low ports
-# are its own network namespace's.
+# capability in effect (ADR-0006 R1.3), and net.ipv4.ip_local_reserved_ports =
+# coturn's relay ports, so that no other socket gets one as its ephemeral
+# port. The CP gets none: nginx's low ports are its own network namespace's.
 # It never copies a secret: secrets reach the host by SSH (the runbook).
 # ---------------------------------------------------------------------------
 set -euo pipefail
@@ -101,7 +103,7 @@ done
 step "packages"
 export DEBIAN_FRONTEND=noninteractive
 need_pkgs=()
-for p in ca-certificates curl gnupg openssl nftables unattended-upgrades; do
+for p in ca-certificates curl gnupg openssl nftables unattended-upgrades jq git; do
   dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || need_pkgs+=("$p")
 done
 if [ "${#need_pkgs[@]}" -gt 0 ]; then
@@ -212,14 +214,34 @@ if [ "$role" = turn ]; then
   # coturn binds 443 on the host's network with no capability in effect:
   # this host lets any uid bind 443 and up (ADR-0006 R1.3). The CP gets no
   # sysctl (nginx's low ports are its own network namespace's).
+  # And coturn's relay ports (min-port..max-port) kept out of the kernel's
+  # ephemeral ports: the host firewall lets the relay reach this host's own
+  # relay ports (relay to relay), so a host socket given one of them as its
+  # ephemeral port would be reachable through the relay, and coturn's own
+  # allocations would collide with it. coturn binds them explicitly, which a
+  # reservation allows.
+  relay_ports="$(sed -n 's/^min-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")-$(sed -n 's/^max-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")"
+  [[ "$relay_ports" =~ ^[0-9]+-[0-9]+$ ]] || { echo "provision: no min-port/max-port in deploy/coturn/turnserver.conf" >&2; exit 1; }
+  # Merged with what the host already reserves (the value is one list for
+  # the whole host: a line of ours alone would drop an operator's own
+  # reservation). An operator's own sysctl.d file that sets it after ours
+  # (a name sorting after 60-lem-turn.conf) replaces this one at boot: it
+  # must then hold the relay range itself (docs/operations/self-host.md).
+  reserved="$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null || true)"
+  want_reserved="$(lem_reserved_ports_merge "$reserved" "$relay_ports")"
+  covered=0
+  [ "$want_reserved" != "${reserved// /}" ] || covered=1
   floor_tmp="$(mktemp)"
   printf '%s\n' "# Lem (deploy/host/provision.sh): coturn binds 443 with no effective capability (ADR-0006 R1.3)." \
-    "net.ipv4.ip_unprivileged_port_start = 443" >"$floor_tmp"
+    "net.ipv4.ip_unprivileged_port_start = 443" \
+    "# coturn's relay ports ($relay_ports, deploy/coturn/turnserver.conf), never another socket's" \
+    "# ephemeral port, merged with this host's own reservations." \
+    "net.ipv4.ip_local_reserved_ports = $want_reserved" >"$floor_tmp"
   install_file "$floor_tmp" /etc/sysctl.d/60-lem-turn.conf 0644 || true
   rm -f "$floor_tmp"
-  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" != 443 ]; then
+  if [ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" != 443 ] || [ "$covered" = 0 ]; then
     sysctl -q -p /etc/sysctl.d/60-lem-turn.conf
-    changed "net.ipv4.ip_unprivileged_port_start = 443 (applied)"
+    changed "net.ipv4.ip_unprivileged_port_start = 443, net.ipv4.ip_local_reserved_ports = $want_reserved (applied)"
   fi
 fi
 
@@ -266,9 +288,37 @@ systemd-analyze calendar "$LEM_MAINTENANCE_CALENDAR" >/dev/null ||
   { echo "provision: LEM_MAINTENANCE_CALENDAR is not a systemd calendar value" >&2; exit 1; }
 [ "$reload" = 0 ] || systemctl daemon-reload
 systemctl enable --now lem-nftables.service >/dev/null
-[ "$fw_changed" = 0 ] || systemctl restart lem-nftables.service
+# A reload, never a restart: lem-stack.service requires lem-nftables, so a
+# restart would restart the stack too (run lem-up), and this starts nothing.
+[ "$fw_changed" = 0 ] || systemctl reload-or-restart lem-nftables.service
 systemctl enable lem-gate.service lem-stack.service >/dev/null
 systemctl enable --now lem-renew.timer lem-selfcheck.timer lem-maintenance.timer >/dev/null
+# The staging instance deploys main by itself (docs/operations/staging.md):
+# its timer only where lem.env says LEM_STAGING=on AND the staging marker,
+# made by hand on that host only, is root's and names LEM_APP_HOST; taken
+# away anywhere else (lem-staging-pull refuses to run there anyway).
+staging_marker=/etc/lem/staging-instance
+staging_marked=0
+if [ -f "$staging_marker" ] && [ ! -L "$staging_marker" ] && [ "$(stat -c %u "$staging_marker")" = 0 ] &&
+  [ "$(cat "$staging_marker")" = "$LEM_APP_HOST" ]; then
+  staging_marked=1
+fi
+if [ "$role" = cp ] && [ "${LEM_STAGING:-off}" = on ] && [ "$staging_marked" = 0 ]; then
+  echo "    lem.env says LEM_STAGING=on, but $staging_marker is not root's file naming $LEM_APP_HOST: lem-staging-pull is NOT enabled (docs/operations/staging.md)" >&2
+fi
+if [ "$role" = cp ] && [ "${LEM_STAGING:-off}" = on ] && [ "$staging_marked" = 1 ]; then
+  reload=0
+  for u in lem-staging-pull.service lem-staging-pull.timer; do
+    install_file "$BUNDLE/deploy/host/systemd/$u" "/etc/systemd/system/$u" 0644 && reload=1
+  done
+  [ "$reload" = 0 ] || systemctl daemon-reload
+  systemctl enable --now lem-staging-pull.timer >/dev/null
+elif [ -e /etc/systemd/system/lem-staging-pull.timer ]; then
+  systemctl disable --now lem-staging-pull.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/lem-staging-pull.service /etc/systemd/system/lem-staging-pull.timer
+  systemctl daemon-reload
+  changed "removed lem-staging-pull (not the staging instance: LEM_STAGING=on and the marker are both needed)"
+fi
 
 step "what is still missing"
 missing=0

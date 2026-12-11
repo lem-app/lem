@@ -63,7 +63,7 @@ import {
   takePendingOpen,
   resourceName,
 } from '@/lib/sharing';
-import type { Workspace } from '@/runtime/workspace';
+import type { Workspaces } from '@/runtime/workspace';
 import { tidyEndedAppShares } from '@/session/guest-origins';
 import { clearOriginInFrame } from '@/session/signout';
 import { originCore } from '@lem/runtime/lem-label.js';
@@ -78,7 +78,7 @@ export function canOpenShared(s: ShareItem): boolean {
 }
 
 /** Opens an active share's terminal or app in the workspace, and goes there. */
-export async function openShared(workspace: Pick<Workspace, 'openShared'>, s: ShareItem): Promise<void> {
+export async function openShared(workspace: Pick<Workspaces, 'openShared'>, s: ShareItem): Promise<void> {
   navigate('/workspace');
   await workspace.openShared(s, { label: resourceName(s), machine: ownersMachine(s), owner: ownerName(s) });
 }

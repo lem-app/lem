@@ -16,7 +16,7 @@
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { machineUp } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
-import { WorkspaceFull, type Workspace } from '@/runtime/workspace';
+import { WorkspaceFull, type Workspaces } from '@/runtime/workspace';
 
 /**
  * A resource can be opened: a running terminal or a published app, on a
@@ -35,7 +35,7 @@ export function canOpen(machine: Pick<MachineSummary, 'status' | 'online'>, item
  * (Workspace notice), and which tab to close is there to choose.
  */
 export function openInWorkspace(
-  workspace: Pick<Workspace, 'open'>,
+  workspace: Pick<Workspaces, 'open'>,
   machine: Pick<MachineSummary, 'machine_id' | 'alias'>,
   item: InventoryItem,
 ): Promise<void> {

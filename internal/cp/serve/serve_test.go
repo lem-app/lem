@@ -21,9 +21,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/engine/enroll"
@@ -179,6 +182,38 @@ func TestSiteSpliced(t *testing.T) {
 	s.Dashboard(w, httptest.NewRequest(http.MethodGet, serve.HostedOrigin+"/", nil))
 	if want := `<meta name="lem-site" content="https://lem.gg">`; w.Code != http.StatusOK || w.Body.String() != want {
 		t.Fatalf("hosted: index.html %d\n%s\nwant\n%s", w.Code, w.Body.String(), want)
+	}
+}
+
+// Staging (docs/operations/staging.md): production's index.html names
+// nothing; a staging deployment's names the commit and image it runs and
+// when it started, which the dashboard shows as "Staging" and lem-promote
+// reads.
+func TestStagingSpliced(t *testing.T) {
+	rt, dash := t.TempDir(), t.TempDir()
+	write(t, rt, map[string]string{"lem-config.js": "//"})
+	write(t, dash, map[string]string{"index.html": `<meta name="lem-staging" content="__LEM_STAGING__">`})
+	h := cptest.New(t, func(s *cptest.Setup) { s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash })
+	g := get(t, h, cptest.Host, "/", document)
+	if want := `<meta name="lem-staging" content="">`; g.status != http.StatusOK || g.body != want {
+		t.Fatalf("production: index.html %d\n%s\nwant\n%s", g.status, g.body, want)
+	}
+
+	commit, image := strings.Repeat("a", 40), "sha256:"+strings.Repeat("b", 64)
+	h = cptest.New(t, func(s *cptest.Setup) {
+		s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash
+		s.Config.Staging = &config.Staging{Commit: commit, Image: image}
+	})
+	g = get(t, h, cptest.Host, "/", document)
+	re := regexp.MustCompile(`^<meta name="lem-staging" content="` + commit + ` ` + image +
+		` \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ">$`)
+	if g.status != http.StatusOK || !re.MatchString(g.body) {
+		t.Fatalf("staging: index.html %d\n%s", g.status, g.body)
+	}
+
+	started := time.Date(2026, 12, 9, 10, 0, 0, 0, time.FixedZone("x", 3600))
+	if got := serve.StagingMeta("", "", started); got != "unknown unknown 2026-12-09T09:00:00Z" {
+		t.Fatalf("StagingMeta, nothing known: %q", got)
 	}
 }
 

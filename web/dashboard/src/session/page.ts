@@ -29,7 +29,7 @@
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
-import { Workspace } from '@/runtime/workspace';
+import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
 
@@ -37,7 +37,7 @@ export class PageSignIn {
   readonly userId: string;
   readonly api: HttpApi;
   readonly signaling: SignalingSocket;
-  readonly workspace: Workspace;
+  readonly workspace: Workspaces;
   readonly sync: SyncHandle;
   private over = false;
 
@@ -57,11 +57,15 @@ export class PageSignIn {
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
-    this.workspace = new Workspace(cfg, this.api, this.signaling, userId, store, opts);
-    this.sync =
+    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, opts);
+    const sync =
       opts.panes === true
         ? new WorkspaceSync(this.workspace.asLayout(), this.api, userId, { onForeign: foreign, format: V2 })
         : new WorkspaceSync(this.workspace, this.api, userId, { onForeign: foreign });
+    // A press or a drag here holds another device's document back until it
+    // ends (ADR-0015 §4.6): Workspaces.hold.
+    this.workspace.setHold((on) => sync.hold(on));
+    this.sync = sync;
   }
 
   get ended(): boolean {

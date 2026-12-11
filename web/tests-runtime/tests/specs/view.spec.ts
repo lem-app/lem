@@ -257,6 +257,11 @@ function checkShapes(posts: Post[]): { sizes: [number, number][]; ends: string[]
       expect(Object.keys(m).sort(), `${SECURE} stream_end carries more than its members`).toEqual(['cid', 'reason', 't', 'v']);
       expect(ID16.test(String(m.cid)) && (m.reason === 'refused' || m.reason === 'ended'), `${SECURE} stream_end out of its rules: ${JSON.stringify(m)}`).toBe(true);
       ends.push(m.reason as string);
+    } else if (m.t === 'keys') {
+      // Whether the frame's window has the keys: a boolean, nothing of the
+      // engine's, the pane's or the user's.
+      expect(Object.keys(m).sort(), `${SECURE} keys carries more than its members`).toEqual(['has', 't', 'v']);
+      expect(m.v === 1 && typeof m.has === 'boolean', `${SECURE} keys out of its rules: ${JSON.stringify(m)}`).toBe(true);
     }
   }
   return { sizes, ends };
@@ -278,12 +283,20 @@ test('[secure] view_size and stream_end carry numbers and an enum only, whatever
   await expect.poll(async () => checkShapes(await posts()).sizes, { message: `${SECURE} a tag 7 outside the rules made a view_size` })
     .toEqual([[100, 30], [120, 40], [90, 28]]);
   // The engine's words, then the end: stream_end says ended, and nothing more.
+  // (A view's status and bell are its program's, for the guest's tab: the
+  // dashboard's own words only. Never a title: status.spec.ts.)
   await owner('do=end');
   await expect(f.locator('.lem-test-rows')).toContainText('[session ended]');
   await expect.poll(async () => checkShapes(await posts()).ends, { message: 'stream_end' }).toEqual(['ended']);
   const all = await posts();
+  checkShapes(all);
   const types = [...new Set(all.map((p) => String(p.data.t)))].sort();
-  expect(types.filter((t) => !['answer', 'fp', 'ice', 'ready', 'state', 'stream_end', 'view_size'].includes(t)),
+  // keys (ADR-0015 §6.6): the frame's window took or lost the keys, a
+  // boolean (checkShapes). The dashboard takes them back from a view that
+  // ended (§6.3 rule 3), so this one says has: false after stream_end.
+  // bell and status (terminal-status.md) are the dashboard's own words; a
+  // view never sends a title.
+  expect(types.filter((t) => !['answer', 'bell', 'fp', 'ice', 'keys', 'ready', 'state', 'status', 'stream_end', 'view_size'].includes(t)),
     `${SECURE} the view frame posted a message it has no reason to`).toEqual([]);
   expect(JSON.stringify(all), `${SECURE} the engine's words reached the dashboard`).not.toMatch(/onerror|viewing ended|owned/);
 });
