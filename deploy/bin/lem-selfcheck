@@ -193,7 +193,7 @@ warnings() {
     # listener on this host (lem_turn_firewall_missing); FW_WHY, from check
     # or status.
     if [ -n "$FW_WHY" ]; then
-      w+=("the host firewall's rules for coturn: $FW_WHY. coturn is stopped until they are (the firewall stop)")
+      w+=("the host firewall's rules for coturn: $FW_WHY. The self-check stops coturn until they are loaded (the firewall stop)")
     fi
   fi
   if lem_meter_on; then

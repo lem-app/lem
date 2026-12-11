@@ -8,7 +8,9 @@
 # Does nothing while the restore gate is absent. Never without the host
 # firewall: when lem-nftables fails, this does not run (Docker's restart
 # policies still start the containers, and on the TURN instance the
-# self-check then stops coturn: lem-selfcheck, the firewall stop).
+# self-check then stops coturn: lem-selfcheck, the firewall stop). By
+# Requires=, a restart of lem-nftables restarts this too while it is active
+# (lem-up runs again); a reload of it does not.
 [Unit]
 Description=Lem stack (deploy/bin/lem-up)
 Requires=docker.service lem-nftables.service

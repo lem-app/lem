@@ -310,9 +310,9 @@ lem_nft_scratch() {
 # is loaded into a throwaway network namespace and listed by this host's
 # own nft, and the two listings must be the same, so how this nft prints a
 # rule does not matter, and a rule missing, a rule added (an accept before
-# the drops) or the chain without its output hook each counts. With no
-# namespace (no privilege, no unshare) the template's text is compared, and
-# the reason says so.
+# the drops) or the chain without its output hook each counts. Where that
+# fails (no privilege, no unshare) the template's text is compared, and the
+# reason says so. nft not installed is said as such, not as "not loaded".
 lem_turn_firewall_missing() {
   local nft="${LEM_NFT:-nft}" tpl="$LEM_BUNDLE/deploy/host/nftables.nft.template" chain have ref tmp rv hv miss extra how=""
   if ! command -v "$nft" >/dev/null 2>&1; then
@@ -325,7 +325,7 @@ lem_turn_firewall_missing() {
     return 0
   fi
   if ! have="$("$nft" list chain inet lem_host output 2>/dev/null)" || [ -z "$have" ]; then
-    echo "the chain inet lem_host output is not loaded (sudo systemctl restart lem-nftables)"
+    echo "the chain inet lem_host output is not loaded (sudo systemctl reload-or-restart lem-nftables)"
     return 0
   fi
   tmp="$(mktemp)"
@@ -337,7 +337,7 @@ lem_turn_firewall_missing() {
     rv="$(lem_nft_norm <<<"$ref")"
   else
     rv="$(printf 'table inet lem_host {\n%s\n}\n' "$chain" | lem_nft_norm)"
-    how=" (no throwaway network namespace here, so the template's text was compared: another nft release may print the same rules otherwise)"
+    how=" (the template's chain could not be loaded into a throwaway network namespace here, so the template's text was compared: another nft release may print the same rules otherwise)"
   fi
   hv="$(lem_nft_norm <<<"$have")"
   [ "$hv" = "$rv" ] && return 0
@@ -349,7 +349,29 @@ lem_turn_firewall_missing() {
     miss="the same lines in another order"
   fi
   # One line, no semicolons: the self-check joins its warnings with them.
-  echo "the loaded chain inet lem_host output is not the template's ($miss)$how: reload it with sudo systemctl restart lem-nftables after deploy/host/provision.sh" | tr ';' ','
+  echo "the loaded chain inet lem_host output is not the template's ($miss)$how: reload it with sudo systemctl reload-or-restart lem-nftables after deploy/host/provision.sh" | tr ';' ','
+}
+
+# lem_reserved_ports_merge RESERVED RANGE: net.ipv4.ip_local_reserved_ports
+# with the relay RANGE (first-last) in it, from RESERVED, the host's value
+# as sysctl prints it (comma-separated ports and first-last spans, maybe
+# empty). The value is one list for the whole host, so an operator's own
+# reservations are kept: RESERVED as it is when one span already covers
+# RANGE, else RESERVED with RANGE added (provision.sh, review of #304 S3-14).
+lem_reserved_ports_merge() {
+  local reserved="${1// /}" range="$2" s lo hi
+  local -a spans=()
+  [[ "$range" =~ ^[0-9]+-[0-9]+$ ]] || return 1
+  IFS=, read -ra spans <<<"$reserved"
+  for s in "${spans[@]}"; do
+    lo="${s%-*}" hi="${s#*-}"
+    [[ "$lo" =~ ^[0-9]+$ && "$hi" =~ ^[0-9]+$ ]] || continue
+    if [ "$lo" -le "${range%-*}" ] && [ "$hi" -ge "${range#*-}" ]; then
+      echo "$reserved"
+      return 0
+    fi
+  done
+  echo "${reserved:+$reserved,}$range"
 }
 
 # lem_stop_service SERVICE: stop that service's container by its compose

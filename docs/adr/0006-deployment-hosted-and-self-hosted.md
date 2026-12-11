@@ -470,12 +470,13 @@ coturn would read as unbounded (an all-zero end, mixed families, first above las
 Since that protection rests on the table being loaded, the TURN host checks that the loaded
 `inet lem_host output` chain is the template's: the template's chain is loaded into a throwaway
 network namespace and listed by the host's own nft, and the two listings must be the same (a text
-comparison, said as such, where no namespace can be made). Without it `lem-up` refuses to start
+comparison, said as such, where the template cannot be loaded into one). Without it `lem-up` refuses to start
 coturn and stops a running one, and `lem-selfcheck` stops coturn whoever started it (the firewall
 stop, distinct from the byte stop, so neither lifts the other), warns (the relay's health check goes
 red), and starts it again once the chain is back. coturn can still run without the rules until the
-next self-check, up to 5 minutes: Docker's restart policy starts it at boot and after a crash.
-`lem-stack.service` requires `lem-nftables.service`. The bundle test plants a flushed ruleset, a
+next self-check (2 minutes after boot, then every 5 minutes): Docker's restart policy starts it at
+boot and after a crash. `lem-stack.service` requires `lem-nftables.service`, and `provision.sh`
+reloads the firewall rather than restarting it, so that it does not restart the stack. The bundle test plants a flushed ruleset, a
 pre-amendment one, an accept before the drops, a chain without its hook and the same rules printed
 otherwise, and the removal of each check, stop and lift. `provision.sh` reserves the relay ports from the
 kernel's ephemeral ports (`net.ipv4.ip_local_reserved_ports`, merged with the host's own), and the

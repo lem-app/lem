@@ -97,7 +97,7 @@ else
   if [ -n "$fw" ]; then
     : >"$LEM_STATE_DIR/firewall-stop"
     lem_stop_service coturn
-    lem_die "the host firewall's rules for coturn: $fw. Without them a relay reaches every listener on this host: coturn is stopped, and the self-check starts it again once they are loaded (sudo systemctl restart lem-nftables; never a firewall that runs flush ruleset); nothing started"
+    lem_die "the host firewall's rules for coturn: $fw. Without them a relay reaches every listener on this host: coturn is stopped, and the self-check starts it again once they are loaded (sudo systemctl reload-or-restart lem-nftables; never a firewall that runs flush ruleset); nothing started"
   fi
   rm -f "$LEM_STATE_DIR/firewall-stop"
   [ -n "$(lem_cert_cat)" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"

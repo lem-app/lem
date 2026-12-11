@@ -228,15 +228,9 @@ if [ "$role" = turn ]; then
   # (a name sorting after 60-lem-turn.conf) replaces this one at boot: it
   # must then hold the relay range itself (docs/operations/self-host.md).
   reserved="$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null || true)"
+  want_reserved="$(lem_reserved_ports_merge "$reserved" "$relay_ports")"
   covered=0
-  IFS=, read -ra spans <<<"$reserved"
-  for s in "${spans[@]}"; do
-    s="${s// /}"
-    lo="${s%-*}" hi="${s#*-}"
-    [[ "$lo" =~ ^[0-9]+$ && "$hi" =~ ^[0-9]+$ ]] || continue
-    if [ "$lo" -le "${relay_ports%-*}" ] && [ "$hi" -ge "${relay_ports#*-}" ]; then covered=1; fi
-  done
-  if [ "$covered" = 1 ]; then want_reserved="$reserved"; else want_reserved="${reserved:+$reserved,}$relay_ports"; fi
+  [ "$want_reserved" != "${reserved// /}" ] || covered=1
   floor_tmp="$(mktemp)"
   printf '%s\n' "# Lem (deploy/host/provision.sh): coturn binds 443 with no effective capability (ADR-0006 R1.3)." \
     "net.ipv4.ip_unprivileged_port_start = 443" \
@@ -294,7 +288,9 @@ systemd-analyze calendar "$LEM_MAINTENANCE_CALENDAR" >/dev/null ||
   { echo "provision: LEM_MAINTENANCE_CALENDAR is not a systemd calendar value" >&2; exit 1; }
 [ "$reload" = 0 ] || systemctl daemon-reload
 systemctl enable --now lem-nftables.service >/dev/null
-[ "$fw_changed" = 0 ] || systemctl restart lem-nftables.service
+# A reload, never a restart: lem-stack.service requires lem-nftables, so a
+# restart would restart the stack too (run lem-up), and this starts nothing.
+[ "$fw_changed" = 0 ] || systemctl reload-or-restart lem-nftables.service
 systemctl enable lem-gate.service lem-stack.service >/dev/null
 systemctl enable --now lem-renew.timer lem-selfcheck.timer lem-maintenance.timer >/dev/null
 # The staging instance deploys main by itself (docs/operations/staging.md):

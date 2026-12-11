@@ -321,8 +321,8 @@ of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it
 
 The same release (and the one after it) also adds the host firewall's rules that keep the relay off
 its own host, and checks for them. Without them `lem-up` refuses to start coturn and stops a running
-one, and the self-check stops coturn within 5 minutes, whoever started it, and starts it again once
-they are back. On the TURN host, in this order:
+one, and the self-check (every 5 minutes) stops coturn, whoever started it, and starts it again
+once they are back. On the TURN host, in this order:
 
 1. **Check `LEM_TURN_DENIED_PEERS` and `LEM_TURN_ALLOWED_PEERS`** in `/etc/lem/lem.env`. coturn's
    entrypoint now refuses a range coturn would read as unbounded or as matching nothing: an end at
@@ -336,7 +336,7 @@ they are back. On the TURN host, in this order:
 4. **Confirm the rules are loaded and the check agrees:** `sudo nft list chain inet lem_host output`
    shows the 169.254.169.254 rule and four `fib daddr type local` rules for `meta skuid 64534`,
    **and** `sudo /opt/lem/deploy/bin/lem-selfcheck status` shows no warning about the host firewall.
-   If either does not, `sudo systemctl restart lem-nftables` and look again; never enable Ubuntu's
+   If either does not, `sudo systemctl reload-or-restart lem-nftables` and look again; never enable Ubuntu's
    `nftables.service` beside it (its `flush ruleset` removes the table).
 5. `sudo /opt/lem/deploy/bin/lem-up`.
 6. Restart coturn as above, unless the byte stop holds.

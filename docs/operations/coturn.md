@@ -83,15 +83,16 @@ listener on the server's own addresses. The bundle's host firewall
 ([`deploy/host/nftables.nft.template`](../../deploy/host/nftables.nft.template), `output`) drops
 coturn's relayed traffic to the host's own addresses except UDP to the relay port range; a server
 set up without it needs the same rule. In the bundle, coturn does not run long without those rules.
-`lem-up` refuses to start it and stops a running one. The self-check, every 5 minutes, stops it
-whoever started it (Docker's restart policy at boot or after a crash, a hand-run restart), warns
-(the relay's health check goes red), and starts it again once the rules are back, unless the byte
-stop holds. So coturn can run without them for up to 5 minutes. `lem-stack.service` does not run
-when `lem-nftables.service` fails. The check compares the loaded chain with the template's, loaded
-into a throwaway network namespace and listed by the host's own nft, so another nft release's
-printing does not matter; where no namespace can be made it compares the template's text and says
-so. The relay ports are reserved from the kernel's ephemeral ports
-(`net.ipv4.ip_local_reserved_ports`), so that no other socket on the host is given one.
+`lem-up` refuses to start it and stops a running one. The self-check (2 minutes after boot, then
+every 5 minutes) stops it whoever started it (Docker's restart policy at boot or after a crash, a
+hand-run restart), warns (the relay's health check goes red), and starts it again once the rules
+are back, unless the byte stop holds. So coturn can run without them until the next self-check.
+`lem-stack.service` does not run when `lem-nftables.service` fails. The check compares the loaded
+chain with the template's, loaded into a throwaway network namespace and listed by the host's own
+nft, so another nft release's printing does not matter; where the template cannot be loaded into
+one, it compares the template's text and says so. nft not installed is reported as such. The relay ports are reserved from the kernel's ephemeral ports
+(`net.ipv4.ip_local_reserved_ports`, added to the host's own reservations), so that no other
+socket on the host is given one.
 
 Those rules cover only the host's own addresses. A public address of the host's that is neither on
 its interface nor `external-ip`'s public part (a second IPv4 address routed to it, or an IPv6

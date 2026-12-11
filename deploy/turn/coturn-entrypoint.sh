@@ -156,15 +156,19 @@ range() {
     { [ "$a" != "$zero" ] && [ "$b" != "$zero" ]; } || { echo "an end is ::, which coturn reads as no bound" && return 1; }
     # coturn compares an IPv4-mapped or IPv4-compatible range as IPv6, and
     # this relay is IPv4 only: ::ffff:10.0.0.0-::ffff:10.255.255.255 or
-    # ::10.0.0.0-::10.255.255.255 would match no peer.
-    case "$a$b" in
-      00000000000000000000ffff* | ????????????????????????????????00000000000000000000ffff*)
-        echo "an end is IPv4-mapped (::ffff:a.b.c.d), which coturn compares as IPv6 and never matches an IPv4 peer: write it as IPv4" && return 1
-        ;;
-      000000000000000000000000* | ????????????????????????????????000000000000000000000000*)
-        echo "an end is IPv4-compatible (::a.b.c.d), which coturn compares as IPv6 and never matches an IPv4 peer: write it as IPv4" && return 1
-        ;;
-    esac
+    # ::10.0.0.0-::10.255.255.255 would match no peer. ::1 is IPv6's
+    # loopback, not an IPv4 address (:: is refused above).
+    for e in "$a" "$b"; do
+      case "$e" in
+        00000000000000000000ffff*)
+          echo "an end is IPv4-mapped (::ffff:a.b.c.d), which coturn compares as IPv6 and never matches an IPv4 peer: write it as IPv4" && return 1
+          ;;
+        00000000000000000000000000000001) ;;
+        000000000000000000000000*)
+          echo "an end is IPv4-compatible (::a.b.c.d), which coturn compares as IPv6 and never matches an IPv4 peer: write it as IPv4" && return 1
+          ;;
+      esac
+    done
     hexle "$a" "$b" || { echo "its first address is above its last" && return 1; }
   fi
 }

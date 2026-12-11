@@ -1690,8 +1690,8 @@ p_fw_drops() {
   grep -qF "(.* drop" "$STAGE/plant/bin/lem-common.sh" || { echo "plant: lem_nft_norm not replaced"; return 1; }
   FWCHECK="$STAGE/plant/bin/lem-selfcheck"
 }
-plant "host firewall check: as this nft prints it" "the same rules printed otherwise: pass" "the template's text compared (no namespace)" p_fw_ns r_fw_cmp c_fw_cmp
-plant "host firewall check: the whole chain" "an accept before the drops, no hook: refused" "only the drop rules compared" p_fw_drops r_fw_cmp c_fw_cmp
+plant "SECURE: host firewall check: as this nft prints it" "the same rules printed otherwise: pass" "the template's text compared (no namespace)" p_fw_ns r_fw_cmp c_fw_cmp
+plant "SECURE: host firewall check: the whole chain" "an accept before the drops, no hook: refused" "only the drop rules compared" p_fw_drops r_fw_cmp c_fw_cmp
 
 # lem-up starts no coturn while the host firewall's rules for it are not
 # loaded (the table flushed, or a host provisioned before the own-host
@@ -1716,8 +1716,8 @@ c_fw_up() {
 p_fw_up() { bin_plant lem-up 'lem_die "the host firewall' && FWUP="$STAGE/plant/bin/lem-up"; }
 p_fw_up_stop() { bin_plant lem-up 'lem_stop_service coturn' && FWUP="$STAGE/plant/bin/lem-up"; }
 r_fw_up() { FWUP=deploy/bin/lem-up; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; turn_x deploy/bin/lem-up >/dev/null 2>&1; }
-plant "lem-up: the host firewall loaded" "flushed, or no own-host rules: refused, said why, coturn down" "lem-up without the firewall check" p_fw_up r_fw_up c_fw_up
-plant "lem-up: a running coturn stopped" "flushed, or no own-host rules: the running coturn stopped" "lem-up refuses but leaves coturn running" p_fw_up_stop r_fw_up c_fw_up
+plant "SECURE: lem-up: the host firewall loaded" "flushed, or no own-host rules: refused, said why, coturn down" "lem-up without the firewall check" p_fw_up r_fw_up c_fw_up
+plant "SECURE: lem-up: a running coturn stopped" "flushed, or no own-host rules: the running coturn stopped" "lem-up refuses but leaves coturn running" p_fw_up_stop r_fw_up c_fw_up
 
 # ---- coturn's entrypoint: no range coturn would read as unbounded -------------------------------------
 # coturn 4.19.2 reads an all-zero end of a range as "no bound" on that side
@@ -1756,7 +1756,8 @@ c_ep_accepts() {
   local v out bad=0
   for v in LEM_TURN_DENIED_PEERS=10.0.0.0-10.255.255.255 LEM_TURN_ALLOWED_PEERS=172.30.1.0-172.30.1.255 \
     LEM_TURN_ALLOWED_PEERS=10.1.2.3-10.1.2.3 LEM_TURN_DENIED_PEERS=64:ff9b::-64:ff9b::ffff:ffff \
-    LEM_TURN_DENIED_PEERS=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff LEM_TURN_DENIED_PEERS=fe80::-FEBF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF; do
+    LEM_TURN_DENIED_PEERS=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff LEM_TURN_DENIED_PEERS=fe80::-FEBF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF \
+    LEM_TURN_DENIED_PEERS=::1-::1; do
     out="$(ep_try "$v")"
     grep -q "turn-secret is missing" <<<"$out" || { echo "$v: refused: $out"; bad=1; }
   done
@@ -2126,7 +2127,7 @@ c_fw_warn() {
 }
 r_fw_warn() { cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; r_warn_listener; }
 p_fw_warn() { bin_plant lem-selfcheck "w+=(\"the host firewall's rules for coturn" && SELFCHECK="$STAGE/plant/bin/lem-selfcheck"; }
-plant "the host firewall loaded (self-check)" "flushed, or no own-host rules: a warning, :9201 refused" "lem-selfcheck without the firewall test" p_fw_warn r_fw_warn c_fw_warn
+plant "SECURE: the host firewall loaded (self-check)" "flushed, or no own-host rules: a warning, :9201 refused" "lem-selfcheck without the firewall test" p_fw_warn r_fw_warn c_fw_warn
 r_warn_listener >/dev/null 2>&1 || true
 
 bytes() { printf '%s\n' "$1" >"$STAGE/netstats/rx_bytes"; printf '%s\n' "$2" >"$STAGE/netstats/tx_bytes"; }
@@ -2172,9 +2173,9 @@ p_fw_stop() { bin_plant lem-selfcheck 'lem_stop_service coturn # the firewall st
 p_fw_bytelift() { bin_plant lem-selfcheck 'the firewall stop holds: coturn stays stopped' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
 p_fw_lift() { bin_plant lem-selfcheck 'lem_compose up --detach coturn # the firewall stop lifted' && FWSC="$STAGE/plant/bin/lem-selfcheck"; }
 say "the self-check: the firewall stop"
-plant "firewall stop: coturn stopped" "started without the rules: one self-check stops it" "lem-selfcheck never stops coturn for the firewall" p_fw_stop r_fw_stops c_fw_stops
-plant "firewall stop: no byte lift past it" "the byte stop lifting: coturn stays stopped" "byte_lift without the firewall stop's check" p_fw_bytelift r_fw_stops c_fw_stops
-plant "firewall stop: lifted" "the rules back: the next self-check starts coturn" "lem-selfcheck never lifts the firewall stop" p_fw_lift r_fw_stops c_fw_stops
+plant "SECURE: firewall stop: coturn stopped" "started without the rules: one self-check stops it" "lem-selfcheck never stops coturn for the firewall" p_fw_stop r_fw_stops c_fw_stops
+plant "SECURE: firewall stop: no byte lift past it" "the byte stop lifting: coturn stays stopped" "byte_lift without the firewall stop's check" p_fw_bytelift r_fw_stops c_fw_stops
+plant "SECURE: firewall stop: lifted" "the rules back: the next self-check starts coturn" "lem-selfcheck never lifts the firewall stop" p_fw_lift r_fw_stops c_fw_stops
 c_bytestop() {
   # From a known state: coturn up, nothing counted.
   "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
