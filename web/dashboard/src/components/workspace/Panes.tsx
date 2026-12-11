@@ -724,6 +724,8 @@ export interface TiledSlot {
   edge: boolean;
   /** Someone else's (a share): the sky border (§8.1). */
   share: boolean;
+  /** The pane with the keys, among others shown: the ink border. */
+  active: boolean;
   /** No pointer for the frame: a drag, or the settle. */
   off: boolean;
   /** The frame's size held while a divider moves, or null. */
@@ -784,7 +786,9 @@ export function FrameSlot({
         // frame's (layout/tile.ts).
         t !== undefined && cn('absolute', tab.ref.kind === 'terminal' ? 'bg-black' : 'bg-surface'),
         t !== undefined && !t.edge && 'rounded-b-lg border border-t-0',
-        t !== undefined && !t.edge && (keys ? 'border-brand' : t.share ? 'border-sky-500' : 'border-border'),
+        t !== undefined &&
+          !t.edge &&
+          (t.active ? 'border-muted-foreground' : t.share ? 'border-sky-500' : 'border-border'),
         // While anything is dragged and until the settle, no frame takes the
         // pointer (§5.2, M-5): the third part of the cover.
         t?.off === true && 'pointer-events-none',

@@ -1733,6 +1733,27 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       expect(toasts.getSnapshot()).toEqual([]);
     });
 
+    it('the pane with the keys is drawn apart among others, and a pane alone is not', async () => {
+      const { ws, shell, web, build } = await panesOn();
+      const tone = (t: Tab) =>
+        screen
+          .getAllByTestId('pane-head')
+          .find((h) => h.getAttribute('data-pane') === t.id)
+          ?.getAttribute('data-tone');
+      expect(tone(shell)).toBe('active');
+      expect(tone(web)).toBe('dim');
+      // Build alone in its workspace, given the keys: nothing to tell apart.
+      act(() => ws.adoptLayout(twoWorkspaces(ws, shell, web, build)));
+      act(() => {
+        ws.switchTo(wid(9));
+      });
+      await wait(POLL_MS * 3);
+      press(cover(build));
+      await wait(POLL_MS * 3);
+      expect(slotOf(build).getAttribute('data-keys')).toBe('true');
+      expect(tone(build)).toBe('plain');
+    });
+
     it('the split’s weights are the stored tree’s', async () => {
       const { ws, shell, web, build } = await panesOn();
       const l = twoWorkspaces(ws, shell, web, build);
