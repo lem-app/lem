@@ -166,9 +166,14 @@ fw_lift() {
   if [ "$started" = 1 ]; then rm -f "$FW_MARK"; else lem_say "coturn did not start: the firewall stop's mark stays, and the next self-check tries again"; fi
 }
 # fw_read: FW_STATE, FW_HOW and FW_WHY (TURN only).
+# Any other answer (none: the check failed) is a stop, as in lem-up.
 fw_read() {
   [ "$LEM_ROLE" = turn ] || return 0
   IFS=$'\t' read -r FW_STATE FW_HOW FW_WHY <<<"$(lem_turn_firewall_state)"
+  case "$FW_STATE" in
+    ok | stale | pending | stop) ;;
+    *) FW_WHY="the check gave no answer (${FW_STATE:-nothing}), so nothing tells they are loaded" FW_STATE=stop ;; # an unknown state
+  esac
 }
 
 warnings() {

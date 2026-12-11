@@ -475,7 +475,8 @@ done). Loaded neither the template's nor the installed one (a flush, a failed lo
 `lem-up` refuses to start coturn and stops a running one, and `lem-selfcheck` stops coturn whoever
 started it (the firewall stop, distinct from the byte stop, so neither lifts the other), warns (the
 relay's health check goes red), and starts it again once the template's chain is loaded. Loaded the
-installed one, older than the template (an upgrade before `provision.sh`): the self-check only
+installed one, an earlier Lem template's (an upgrade before `provision.sh`; any other installed
+chain is a stop): the self-check only
 warns, and `lem-up` refuses but leaves a running coturn alone, so an upgrade does not stop the relay
 part-way. Nothing starts coturn on rules other than the template's. coturn can still run without the
 rules until the next self-check (2 minutes after boot, then every 5 minutes): Docker's restart
