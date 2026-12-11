@@ -50,9 +50,7 @@ export function useLem(): Lem {
 }
 
 export type Loaded<T> =
-  | { state: 'loading' }
-  | { state: 'ok'; value: T }
-  | { state: 'error'; message: string };
+  { state: 'loading' } | { state: 'ok'; value: T } | { state: 'error'; message: string };
 
 /** Loads once per `key`, and again when reload() is called. */
 export function useLoad<T>(load: () => Promise<T>, key: string): [Loaded<T>, () => void] {

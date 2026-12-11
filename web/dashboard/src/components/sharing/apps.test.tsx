@@ -44,14 +44,16 @@ const refused = (status: number, code: ProblemCode) =>
 
 type Fn<K extends keyof Api> = Api[K];
 type Fake = {
-  [K in
-    | 'shares'
-    | 'shared'
-    | 'createShare'
-    | 'confirmShare'
-    | 'repinShare'
-    | 'sharedPresence'
-    | 'machinePresence']: Mock<Fn<K>>;
+  [
+    K in
+      | 'shares'
+      | 'shared'
+      | 'createShare'
+      | 'confirmShare'
+      | 'repinShare'
+      | 'sharedPresence'
+      | 'machinePresence'
+  ]: Mock<Fn<K>>;
 } & Pick<Api, 'machines' | 'resources'>;
 
 function fakeApi(over: Partial<Api> & { owned?: ShareItem[]; mine?: ShareItem[] } = {}): Fake {

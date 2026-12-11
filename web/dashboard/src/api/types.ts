@@ -482,14 +482,7 @@ export interface TabShare {
 }
 
 export type ReportReason =
-  | 'phishing'
-  | 'malware'
-  | 'csam'
-  | 'copyright'
-  | 'spam'
-  | 'impersonation'
-  | 'harassment'
-  | 'other';
+  'phishing' | 'malware' | 'csam' | 'copyright' | 'spam' | 'impersonation' | 'harassment' | 'other';
 
 export interface ReportCreateRequest {
   share_id: string;

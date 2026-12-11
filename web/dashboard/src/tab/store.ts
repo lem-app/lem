@@ -186,8 +186,7 @@ export class IdbTabStore implements TabStore {
   async current(): Promise<CurrentKey | null> {
     const db = await this.open();
     const c = (await req(db.transaction(CURRENT).objectStore(CURRENT).get(CURRENT_KEY))) as
-      | CurrentKey
-      | undefined;
+      CurrentKey | undefined;
     return c ?? null;
   }
 
