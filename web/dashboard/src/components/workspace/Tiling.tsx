@@ -50,6 +50,7 @@ import {
 } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
+import { closeMenus, menusSettled } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
 import { canSplit, keyOf, parentOf, type Side } from '@/runtime/layout/ops';
 import { leaves } from '@/runtime/layout/model';
@@ -316,6 +317,19 @@ export function Tiling({
     timer = window.setTimeout(check, SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [settling, sig, presses]);
+
+  // A menu (ui/menu.tsx) closes at a drag's press, the settle, any change of
+  // the shown slots and a workspace switch: it was placed from where its
+  // button was. While one is open, and through the settle after it, no frame
+  // slot takes the pointer (FrameSlot) and a press on a header's handle does
+  // nothing (onPress below); the headers' buttons still work, so a press on
+  // another More closes one menu and opens the other.
+  useEffect(() => {
+    if (dragNow !== null || settling) closeMenus();
+  }, [dragNow, settling]);
+  useEffect(() => {
+    closeMenus();
+  }, [sig, tiles.current.id]);
 
   // The cover's parts that are the view's (§5.2): the cover, from a drag's
   // first move; no slot taking the pointer, from its press and through the settle.
@@ -616,6 +630,9 @@ export function Tiling({
                 onHeight={(h) => setHeads((m) => (m.get(t.key) === h ? m : new Map(m).set(t.key, h)))}
                 onEnter={() => giveKeys(t.key)}
                 onPress={(e) => {
+                  // A press that closes a menu, or a double click's second
+                  // landing where one was: not a press on this header.
+                  if (!menusSettled()) return;
                   if (narrow || tab === null) {
                     giveKeys(t.key);
                     return;
