@@ -22,7 +22,7 @@
 // The interstitial a link's path waits behind, and its armed clicks.
 
 import { expect, test } from '@playwright/test';
-import { RES, SECURE, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
+import { RES, SECURE, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { ACCOUNT_FLOOR, guestOf, live, measureBar, refusalOver, shellAt, tabRt as rt, watchRequests } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
@@ -36,22 +36,61 @@ test.afterEach(async () => {
 
 test('TS-03: a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
   const reqs = watchRequests(context);
+  // The arm is a wait (lib/arming.ts: 800 ms after the page shows, and
+  // after every press), so presses meant to land before it must not depend
+  // on how fast the machine is: on a loaded one, "at once" came after it
+  // (the double click 840 ms after the first press, armed by then). The
+  // page's clock stops before the shell loads (with the confirm page's
+  // Open pressed once it is armed), so the interstitial's button cannot arm
+  // while the presses below are made and judged; it goes on after.
+  await context.clock.install();
   await signIn(page);
   const t0 = Date.now();
   const a1 = new URL(await originOf(RES.a1)).host;
-  const p = await shellAt(context, RES.a1, '/whoami?ts03=1#frag');
+  const p = await shellAt(context, RES.a1, '/whoami?ts03=1#frag', U1, false);
+  const card = p.getByTestId('own-tab-confirm');
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  const go = card.getByRole('button', { name: 'Open', exact: true });
+  for (let i = 0; ; i++) {
+    await expect(go).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
+    // Ahead of the clock's now: what that runs (the dashboard's timers;
+    // its Open is armed already) is not the shell's, not loaded yet.
+    await context.clock.pauseAt((await p.evaluate(() => Date.now())) + 1000);
+    await go.click();
+    // Taken, the card gives way to "Opening in its own tab…". Refused (a
+    // focus the engine delivered as the page was activated starts the
+    // arm's wait again, lib/arming.ts), it stays, and arms again on a
+    // running clock.
+    if (await card.waitFor({ state: 'hidden', timeout: 5_000 }).then(() => true, () => false)) break;
+    if (i === 2) throw new Error('the confirm page refused three armed presses');
+    await context.clock.resume();
+  }
+  // The land page commits. A bounce WebKit never finishes is asked for again
+  // on the dashboard's clock (lib/replace.ts, ADR-0014 §4.2): run it there,
+  // while the shell has not loaded.
+  for (let i = 0; i < 3; i++) {
+    try {
+      await p.waitForURL((u) => !u.pathname.startsWith('/tab/'), { timeout: 8_000 });
+      break;
+    } catch {
+      if (new URL(p.url()).pathname.startsWith('/tab/')) await context.clock.runFor(12_000);
+    }
+  }
   const gate = p.getByTestId('tab-interstitial');
   await expect(gate, `${SECURE} a link's path went on without the interstitial`).toBeVisible({ timeout: 30_000 });
   expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, `${SECURE} the address kept the link`).toBe('/');
   await expect(p.getByTestId('tab-path')).toHaveText('/whoami?ts03=1');
   // Pressed at once, and double-clicked: nothing (forced: Playwright would
-  // otherwise wait for the armed button, aria-disabled until then).
+  // otherwise wait for the armed button, aria-disabled until then). Each
+  // while the button is not armed, which the stopped clock keeps so.
   // By its arm, not its label: a refused press relabels it "Not ready yet".
   const open = p.locator('[data-arm="tab-open"]');
   await expect(open).toHaveAccessibleName('Open this page');
+  await expect(open, 'precondition: not armed before the press').toHaveAttribute('aria-disabled', 'true');
   await open.click({ force: true });
   await p.waitForTimeout(200);
   await expect(gate, `${SECURE} the interstitial took a click before it was armed`).toBeVisible({ timeout: 1000 });
+  await expect(open, 'precondition: not armed before the double click').toHaveAttribute('aria-disabled', 'true');
   await open.dblclick({ force: true, timeout: 2000 });
   await p.waitForTimeout(400);
   await expect(gate, `${SECURE} the interstitial took a double click before it was armed`).toBeVisible({ timeout: 1000 });
@@ -63,6 +102,7 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
   // after counts for nothing. Then the click waits for the arm
   // (aria-disabled). Firefox's click spans the label's end when timed by
   // the clock alone.
+  await context.clock.resume();
   await refusalOver(open);
   await open.click();
   await live(p);
