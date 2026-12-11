@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -188,8 +189,11 @@ func TestT18FindListener(t *testing.T) {
 // listener won. Shape of the attack: the victim's AF_INET6 socket on
 // [::ffff:0.0.0.0]:P (a tcp row on darwin, level 2) with SO_REUSEPORT,
 // joined by another user's dual-stack [::]:P (level 3), which XNU may
-// prefer. Another user's v6-only [::]:P (inp_vflag 0x2) never gets an
-// IPv4 connection and must not refuse the app.
+// prefer. Another user's [::]:P read as v6-only (inp_vflag 0x2) refuses
+// the app too: no darwin row shows a socket is truly v6-only (review of
+// PR #309, S1-1), so the second reading counts it, even beside an AF_INET
+// listener whose row is VflagFixed. A tcp6 row marked VflagFixed (which
+// the parser never makes) is not trusted either.
 func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
 	a4 := "127.0.0.1:3000"
 	g := Guard{Pin: resource.ListenerPin{UID: me}}
@@ -197,7 +201,10 @@ func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
 		tb := tables(t, v4, v6)
 		tb.Darwin = true
 		for i := range tb.TCP6 {
-			tb.TCP6[i].V6Only = v6only
+			tb.TCP6[i].V6Only, tb.TCP6[i].VflagFixed = v6only, v6only
+		}
+		for i := range tb.TCP {
+			tb.TCP[i].VflagFixed = v6only
 		}
 		return tb
 	}
@@ -215,21 +222,160 @@ func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
 			t.Errorf("SECURE: darwin, %s: pin uid %d, listener %+v: %s, want %s", c.name, me, l, r, ReasonForeign)
 		}
 	}
-	// V1: a foreign v6-only [::] beside the pinned IPv4 listener is not a
-	// competitor; alone, it is not an IPv4 listener at all.
+	// A foreign [::] read as v6-only beside the pinned IPv4 listener (on
+	// Linux, review V1, it is no competitor): the cost of S1-1's fix.
+	// Alone, it is found, so a none pin refuses too.
 	for _, v4 := range [][]sock{{{"0.0.0.0:3000", 0x0A, me}}, {{"127.0.0.1:3000", 0x0A, me}}} {
 		l := FindListener(darwin(v4, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4))
-		if err := g.checkListener(l, a4); err != nil || l.Ambiguous {
-			t.Errorf("darwin, %s beside a foreign v6-only [::]: %+v %v", v4[0].ap, l, err)
+		if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
+			t.Errorf("SECURE: darwin, %s beside a foreign [::] read as v6-only: %+v, %s", v4[0].ap, l, r)
 		}
 	}
-	if l := FindListener(darwin(nil, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4)); l.Found {
-		t.Errorf("darwin: a v6-only [::] alone serves 127.0.0.1: %+v", l)
+	none := Guard{Pin: resource.ListenerPin{None: true}}
+	if l := FindListener(darwin(nil, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4)); reason(none.checkListener(l, a4)) != ReasonForeign {
+		t.Errorf("SECURE: darwin: none pin, a foreign [::] read as v6-only alone: %+v", l)
 	}
 	// The pinned UID alone on every level still passes.
 	l := FindListener(darwin([]sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, me}}, false), netip.MustParseAddrPort(a4))
 	if err := g.checkListener(l, a4); err != nil {
 		t.Fatalf("one UID on every level: %v", err)
+	}
+}
+
+// SECURE (review of PR #308, S2-pre; ADR-0008 §15): on darwin a socket's
+// owner can hold its inp_vflag flipped for the whole table read, with a
+// bind() on the bound socket: XNU's tcp6_usr_bind writes vflag 0x2 (any
+// v6 address) or 0x1 (a v4-mapped one), then waits for the table lock the
+// pcblist sysctl holds, then restores it. Only an AF_INET socket is
+// VflagFixed; an AF_INET6 socket with IPV6_V6ONLY may still take IPv4
+// (review of PR #309, S1-1). Every other row may be read in the wrong
+// family, so a foreign listener that could take the dial must refuse it in
+// whichever family it reads.
+func TestSECUREDarwinUntrustedVflag(t *testing.T) {
+	type row struct {
+		ap    string
+		uid   uint32
+		fixed bool // VflagFixed
+		v6o   bool // V6Only as read (tcp6 rows)
+	}
+	darwin := func(rows ...row) Tables {
+		tb := Tables{Darwin: true}
+		for _, r := range rows {
+			ap := netip.MustParseAddrPort(r.ap)
+			s := Socket{Addr: ap.Addr(), Port: ap.Port(), State: stListen, UID: r.uid, VflagFixed: r.fixed, V6Only: r.v6o}
+			if ap.Addr().Is4() {
+				tb.TCP = append(tb.TCP, s)
+			} else {
+				tb.TCP6 = append(tb.TCP6, s)
+			}
+		}
+		return tb
+	}
+	pin := Guard{Pin: resource.ListenerPin{UID: me}}
+	none := Guard{Pin: resource.ListenerPin{None: true}}
+	for _, c := range []struct {
+		name string
+		g    Guard
+		dial string
+		tb   Tables
+	}{
+		// The review's shape: this user's dual-stack [::] joined by another
+		// user's dual-stack [::] (SO_REUSEPORT), which reads as v6-only (0x2)
+		// during its owner's bind([::1]:0). Either may get 127.0.0.1.
+		{"[::] beside a foreign [::] read as v6-only", pin, "127.0.0.1:3000",
+			darwin(row{"[::]:3000", me, false, false}, row{"[::]:3000", other, false, true})},
+		{"0.0.0.0 beside a foreign [::] read as v6-only", pin, "127.0.0.1:3000",
+			darwin(row{"0.0.0.0:3000", me, true, false}, row{"[::]:3000", other, false, true})},
+		{"none pin, a foreign [::] read as v6-only", none, "127.0.0.1:3000",
+			darwin(row{"[::]:3000", other, false, true})},
+		// The symmetric flip: bind(::ffff:127.0.0.1:0) makes the foreign
+		// dual-stack [::] a tcp 0.0.0.0 row (0x1), out of an IPv6 dial's levels.
+		{"[::] beside a foreign [::] read as tcp 0.0.0.0, dialled as ::1", pin, "[::1]:3000",
+			darwin(row{"[::]:3000", me, false, false}, row{"0.0.0.0:3000", other, false, false})},
+		{"none pin, a foreign [::] read as tcp 0.0.0.0, dialled as ::1", none, "[::1]:3000",
+			darwin(row{"0.0.0.0:3000", other, false, false})},
+		// A foreign [::1] read as 0x1 is the tcp row 0.0.0.1.
+		{"[::] beside a foreign [::1] read as tcp 0.0.0.1", pin, "[::1]:3000",
+			darwin(row{"[::]:3000", me, false, false}, row{"0.0.0.1:3000", other, false, false})},
+		// An AF_INET6 socket bound to ::ffff:127.0.0.1 holds 127.0.0.1 in the
+		// last 4 bytes; read as 0x2 it is the tcp6 row ::127.0.0.1, and XNU
+		// would give it 127.0.0.1 before this user's wildcard.
+		{"0.0.0.0 beside a foreign mapped 127.0.0.1 read as tcp6", pin, "127.0.0.1:3000",
+			darwin(row{"0.0.0.0:3000", me, true, false}, row{"[::7f00:1]:3000", other, false, true})},
+		// This user's own dual-stack [::] caught mid-bind reads as v6-only:
+		// the second reading finds it, the first does not, and the one dial
+		// is refused rather than decided on two different answers.
+		{"own [::] read as v6-only", pin, "127.0.0.1:3000",
+			darwin(row{"[::]:3000", me, false, true})},
+		// S1-1: a foreign [::] read as v6-only beside this user's AF_INET
+		// 0.0.0.0, whether a true v6-only socket or a poisoned one that takes
+		// IPv4: the table cannot tell them apart. A tcp6 row marked
+		// VflagFixed is not trusted either, so the case is refused both ways.
+		{"0.0.0.0 beside a foreign [::] read as v6-only, the row VflagFixed", pin, "127.0.0.1:3000",
+			darwin(row{"0.0.0.0:3000", me, true, false}, row{"[::]:3000", other, true, true})},
+		{"127.0.0.1 beside a foreign [::] read as v6-only, the row VflagFixed", pin, "127.0.0.1:3000",
+			darwin(row{"127.0.0.1:3000", me, true, false}, row{"[::]:3000", other, true, true})},
+		{"none pin, a foreign [::] read as v6-only, the row VflagFixed", none, "127.0.0.1:3000",
+			darwin(row{"[::]:3000", other, true, true})},
+	} {
+		l := FindListener(c.tb, netip.MustParseAddrPort(c.dial))
+		if r := reason(c.g.checkListener(l, c.dial)); r != ReasonForeign {
+			t.Errorf("SECURE: darwin, %s: %+v: %s, want %s", c.name, l, r, ReasonForeign)
+		}
+	}
+	// What stays allowed: this user's dual-stack [::] alone, on both
+	// families; a foreign AF_INET 0.0.0.0 beside this user's v6-only [::1],
+	// for an IPv6 dial; and a foreign v6-only [::1] beside this user's
+	// 127.0.0.1 (read as tcp, it is 0.0.0.1, no wildcard).
+	for _, c := range []struct {
+		name, dial string
+		tb         Tables
+	}{
+		{"own [::]", "127.0.0.1:3000", darwin(row{"[::]:3000", me, false, false})},
+		{"own [::]", "[::1]:3000", darwin(row{"[::]:3000", me, false, false})},
+		{"own 127.0.0.1, foreign v6-only [::1]", "127.0.0.1:3000",
+			darwin(row{"127.0.0.1:3000", me, true, false}, row{"[::1]:3000", other, false, true})},
+		{"own v6-only [::1], foreign AF_INET 0.0.0.0", "[::1]:3000",
+			darwin(row{"[::1]:3000", me, true, true}, row{"0.0.0.0:3000", other, true, false})},
+	} {
+		l := FindListener(c.tb, netip.MustParseAddrPort(c.dial))
+		if err := pin.checkListener(l, c.dial); err != nil || l.Ambiguous || l.UID != me {
+			t.Errorf("darwin, %s, dialled as %s: %+v %v", c.name, c.dial, l, err)
+		}
+	}
+	// Linux tables are read once: a [::] there is never v6-only (V6Only is
+	// darwin's), and the levels are Linux's own lookup order.
+	lin := Tables{TCP: []Socket{{Addr: any4, Port: 3000, State: stListen, UID: me}}, TCP6: []Socket{{Addr: any6, Port: 3000, State: stListen, UID: other, V6Only: true}}}
+	if l := FindListener(lin, netip.MustParseAddrPort("127.0.0.1:3000")); !l.Found || l.Ambiguous || l.UID != me {
+		t.Errorf("linux: the darwin rule ran: %+v", l)
+	}
+}
+
+// The program check (Guard.Program, via ListenerRows) gets the rows of
+// both readings of a darwin table when they agree on one UID (review of
+// PR #309, S3-4): here the first reading's winner is this user's AF_INET
+// 0.0.0.0 alone, and the second reading adds this user's [::] read as
+// v6-only, a socket of another program that may take the dial too.
+func TestDarwinListenerRowsBothReadings(t *testing.T) {
+	tb := Tables{Darwin: true,
+		TCP:  []Socket{{Addr: any4, Port: 3000, State: stListen, UID: me, VflagFixed: true, Handle: 1, Gen: 1}},
+		TCP6: []Socket{{Addr: any6, Port: 3000, State: stListen, UID: me, V6Only: true, Handle: 2, Gen: 2}},
+	}
+	l, rows := ListenerRows(tb, netip.MustParseAddrPort("127.0.0.1:3000"))
+	if !l.Found || l.Ambiguous || l.UID != me {
+		t.Fatalf("one UID: %+v", l)
+	}
+	var handles []uint64
+	for _, s := range rows {
+		handles = append(handles, s.Handle)
+	}
+	if !slices.Contains(handles, 1) || !slices.Contains(handles, 2) {
+		t.Errorf("rows for the program check: %+v, want both sockets (handles 1 and 2)", rows)
+	}
+	// Linux is read once: its rows are the winning level's alone.
+	lin := Tables{TCP: tb.TCP, TCP6: tb.TCP6}
+	if _, rows := ListenerRows(lin, netip.MustParseAddrPort("127.0.0.1:3000")); len(rows) != 1 || rows[0].Handle != 1 {
+		t.Errorf("linux rows: %+v", rows)
 	}
 }
 
