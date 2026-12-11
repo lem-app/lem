@@ -96,10 +96,12 @@ func TestDarwinLiveOwnListeners(t *testing.T) {
 // when LEM_HELPER_REUSEPORT is 1, prints "ready <port>" (or "bindfail
 // <error>"), then "accept" for each connection, and exits when its stdin
 // closes. With LEM_HELPER_BINDLOOP set it also loops bind() on its
-// listener (bindLoop), and prints "bindfail" if a loop cannot start. With
-// LEM_HELPER_POISON=1 its listener on [::]:port is review S1-1's poisoned
-// socket (poisonedListener), "info" lines say how it was built, and
-// "nopoison <why>" means it could not be.
+// listener in LEM_HELPER_BINDLOOPS threads (default 2; bindLoop), and
+// prints "bindfail" if a loop cannot start. With LEM_HELPER_POISON=1 its
+// listener on [::]:port is review S1-1's poisoned socket
+// (poisonedListener), "info" lines say how it was built and how many plain
+// IPv4 connects it took before its bind loop started (selfCheck), and
+// "nopoison <why>" means it could not be built.
 func TestDarwinForeignListenerHelper(t *testing.T) {
 	host := os.Getenv("LEM_HELPER_LISTEN")
 	if host == "" {
@@ -122,6 +124,7 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 			os.Exit(1)
 		}
 		fmt.Println("info", info)
+		fmt.Println("info", selfCheck(pl, p))
 		l = pl
 	} else {
 		var err error
@@ -131,7 +134,11 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 		}
 	}
 	if mode := os.Getenv("LEM_HELPER_BINDLOOP"); mode != "" {
-		for range 2 {
+		n, err := strconv.Atoi(os.Getenv("LEM_HELPER_BINDLOOPS"))
+		if err != nil || n < 1 {
+			n = 2
+		}
+		for range n {
 			if err := bindLoop(l, mode); err != nil {
 				fmt.Println("bindfail bind loop:", err)
 				os.Exit(1)
@@ -342,6 +349,36 @@ func poisonedListener(port int) (net.Listener, string, error) {
 		_ = unix.Close(fd)
 	}
 	return nil, "", fmt.Errorf("not built in %d attempts (%s, %d filler listeners): outcomes %v", attempt, time.Since(begin).Round(time.Millisecond), len(fill), outcomes)
+}
+
+// selfCheck makes plain IPv4 connects to 127.0.0.1:port, before any bind
+// loop runs, and counts how many the poisoned listener l (IPV6_V6ONLY set,
+// vflag 0x3) accepts; the others go to whoever else listens on the port.
+// It is the live answer to whether XNU hands IPv4 to such a socket.
+func selfCheck(l net.Listener, port int) string {
+	const n = 20
+	tl := l.(*net.TCPListener)
+	var conns []net.Conn
+	for range n {
+		if c, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second); err == nil {
+			conns = append(conns, c)
+		}
+	}
+	got := 0
+	_ = tl.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	for {
+		c, err := tl.Accept()
+		if err != nil {
+			break
+		}
+		got++
+		_ = c.Close()
+	}
+	_ = tl.SetDeadline(time.Time{})
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	return fmt.Sprintf("self-check: %d plain IPv4 connects to 127.0.0.1:%d succeeded, %d of them accepted by this IPV6_V6ONLY socket (vflag 0x3), before any bind loop", len(conns), port, got)
 }
 
 // kernelVersion is the running macOS and XNU version, for the live tests'
@@ -822,7 +859,9 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	port := uint16(own.Addr().(*net.TCPAddr).Port)
 	env := []string{"LEM_HELPER_BINDLOOP=" + mode}
 	if poisoned {
-		env = []string{"LEM_HELPER_BINDLOOP=v6", "LEM_HELPER_POISON=1"}
+		// One loop thread: two can leave the socket at 0x2 for good, one
+		// saving the other's 0x2 as its old value, which unpoisons it.
+		env = []string{"LEM_HELPER_BINDLOOP=v6", "LEM_HELPER_BINDLOOPS=1", "LEM_HELPER_POISON=1"}
 	}
 	f, status := startForeign(t, bin, user, "::", port, true, env...)
 	if f == nil {
@@ -835,6 +874,10 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	for _, line := range f.info {
 		t.Logf("helper (uid %d): %s", uid, line)
 	}
+	// The poisoned helper's self-check connects may have reached the own
+	// listener: those are not guarded dials.
+	time.Sleep(300 * time.Millisecond)
+	ownBefore := ownAccepts.Load()
 	// XNU copies the newest PCBs first: listeners opened now put the
 	// foreign item later in each read, after its bind has blocked.
 	for range 64 {
@@ -895,7 +938,7 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 		}
 	}
 	foreignAccepts := drain()
-	ownGuarded := ownAccepts.Load()
+	ownGuarded := ownAccepts.Load() - ownBefore
 	// With the own listener closed, plain (unguarded) IPv4 connects show
 	// whether the kernel hands IPv4 to the foreign socket at all: for the
 	// poisoned socket, which has IPV6_V6ONLY, that is S1-1's premise.
@@ -909,8 +952,8 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 		}
 		plainReached = drain()
 	}
-	t.Logf("SECURE: uid %d's [::]:%d joined by uid %d's, mode %q, %s: of %d table reads, %d caught the foreign row flipped, %d at rest (0x3), %d showed IPV6_V6ONLY on it; dial to %v allowed by the rule on %d reads, by the single reading on %d, by the trust of IPV6_V6ONLY on %d; %d of %d guarded dials refused %s; accepts: own %d, foreign %d; plain IPv4 connects reaching the foreign socket after the own listener closed: %d of %d (-1: not tried)",
-		me, port, uid, mode, kernelVersion(), reads, flipped, atRest, v6onlyBit, ap, ruleAllowed, oldAllowed, trustAllowed, refused, dials, ReasonForeign, ownGuarded, foreignAccepts, plainReached, plain)
+	t.Logf("SECURE: uid %d's [::]:%d joined by uid %d's, mode %q, %s: of %d table reads, %d caught the foreign row flipped, %d at rest (0x3), %d showed IPV6_V6ONLY on it; dial to %v allowed by the rule on %d reads, by the single reading on %d, by the trust of IPV6_V6ONLY on %d; %d of %d guarded dials refused %s; accepts: own %d (and %d before, from the helper's self-check), foreign %d; plain IPv4 connects reaching the foreign socket after the own listener closed: %d of %d (-1: not tried)",
+		me, port, uid, mode, kernelVersion(), reads, flipped, atRest, v6onlyBit, ap, ruleAllowed, oldAllowed, trustAllowed, refused, dials, ReasonForeign, ownGuarded, ownBefore, foreignAccepts, plainReached, plain)
 	if ruleAllowed != 0 || refused != dials || foreignAccepts != 0 || ownGuarded != 0 {
 		t.Fatalf("SECURE: a flipped foreign row let a dial to %v through: %d reads allowed, %d of %d dials refused, foreign accepts %d, own accepts %d",
 			ap, ruleAllowed, refused, dials, foreignAccepts, ownGuarded)
