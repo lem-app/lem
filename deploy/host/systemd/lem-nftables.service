@@ -5,6 +5,10 @@
 # deploy/host/nftables.nft.template): its own table, inet lem_host, loaded
 # and replaced atomically; Docker's rules and anything else in the ruleset
 # are left alone (no `flush ruleset`, unlike Ubuntu's nftables.service).
+# A reload loads the file again, as a start does (the file replaces the
+# table atomically). lem-stack.service requires this unit, so a restart of
+# it restarts an active stack too (lem-up runs again); a reload does not,
+# which is why Lem's own commands reload (`systemctl reload-or-restart`).
 [Unit]
 Description=Lem host firewall (nftables table inet lem_host)
 Before=docker.service network-pre.target
@@ -14,6 +18,7 @@ Wants=network-pre.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /etc/lem/nftables.nft
+ExecReload=/usr/sbin/nft -f /etc/lem/nftables.nft
 ExecStop=/usr/sbin/nft delete table inet lem_host
 
 [Install]
