@@ -85,8 +85,12 @@ export interface ShellDeps {
   locks: Locks;
   /** This origin's localStorage, for the clear owed (null: refused). */
   storage: Storage | null;
-  /** location.replace, for the bounce. */
+  /** location.replace: retry()'s reload of / on this origin. */
   go: (url: string) => void;
+  /** The bounce to the dashboard's /tab/<label>, across browsing context
+   * groups: asked again while the page stays (lib/replace.ts), stuck if it
+   * never left. Without it, go. */
+  bounce?: (url: string, stuck: () => void) => void;
   now?: () => number;
   clear?: typeof clearOriginInFrame;
   /** Builds the frame (tests: a fake). */
@@ -105,6 +109,7 @@ export const FAILED_TEXT = {
   mismatch: "This tab doesn't match what it was opened for. Open it again from Workspaces.",
   unavailable: "This tab isn't available right now. It tries again by itself.",
   stillUnavailable: "This tab still isn't available. It keeps trying, or you can open it again.",
+  stuck: 'Lem could not open this in its own tab.',
 } as const;
 
 /** The first wait before an unavailable tab asks again, doubling to at most
@@ -401,7 +406,9 @@ export class TabShell {
       w,
       now: this.now(),
     });
-    this.d.go(url);
+    const stuck = () => this.set({ s: 'failed', text: FAILED_TEXT.stuck, openAgain: true });
+    if (this.d.bounce === undefined) this.d.go(url);
+    else this.d.bounce(url, stuck);
   }
 
   /** A clear an earlier end left owed (marked before it began). */

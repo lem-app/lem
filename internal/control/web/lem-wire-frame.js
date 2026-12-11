@@ -41,6 +41,12 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "the frame's answer; D checks its fingerprint equals fp_b"
         },
+        "bell": {
+          "adr": "ADR-0015 §6.7, §10",
+          "dir": "frame→D",
+          "fields": {},
+          "when": "a terminal's: its program rang the bell (BEL), at most one a second. D takes it only from a terminal frame, at most 4 a second per frame: a mark on the terminal's tab while the terminal is not the one being looked at, and, with the user's own Notifications on and the page hidden, a notification in D's fixed words. It carries nothing and grants nothing"
+        },
         "clear": {
           "adr": "ADR-0003 §9.4",
           "dir": "D→clear page",
@@ -273,6 +279,24 @@ export const FRAME_CONTRACT = Object.freeze({
           ],
           "when": "display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate)"
         },
+        "status": {
+          "adr": "ADR-0015 §6.7, §10",
+          "dir": "frame→D",
+          "fields": {
+            "s": {
+              "enum": [
+                "none",
+                "idle",
+                "working",
+                "blocked",
+                "done",
+                "error"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "a terminal's: its program's state, from OSC 7501's root record (docs/protocol/terminal-status.md); none when there is none (cleared, or the terminal reset). Sent when it changes, at most 4 a second (the frame keeps the last). D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for it on the terminal's tab; nothing of the program's text (msg, title, app) is carried. It grants nothing"
+        },
         "stream_end": {
           "adr": "ADR-0010 §16 item 19",
           "dir": "frame→D",
@@ -287,6 +311,18 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           },
           "when": "a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal"
+        },
+        "title": {
+          "adr": "ADR-0015 §6.7, §10",
+          "dir": "frame→D",
+          "fields": {
+            "s": {
+              "format": "text",
+              "max_len": 120,
+              "type": "string"
+            }
+          },
+          "when": "a terminal's: the title its program set (OSC 0 or 2, as tmux passes it: its set-titles), for the terminal's tab, sent when it changes, at most 4 a second (the frame keeps the last). Display text from another machine: the frame drops every character the text format refuses and cuts it to 120 bytes; D takes it only from a terminal frame, at most 4 a second per frame (the newest kept), cleans it again for its chrome, and shows it on a tab (or, with panes, a pane's header) of the user's own machine only, never a shared one: last, after its own label, the machine's name and its marks, in a style of its own, giving way before either loses a character (docs/protocol/terminal-status.md, accepted 2026-12-10). Empty: no title. It grants nothing"
         },
         "view_size": {
           "adr": "ADR-0010 §16 item 19",

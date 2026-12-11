@@ -205,6 +205,27 @@ function forbiddenText(cp) {
         (cp >= 0xfdd0 && cp <= 0xfdef) || (cp & 0xfffe) === 0xfffe;
 }
 
+/**
+ * Text from elsewhere made to fit the text format, as Go's SanitizeText:
+ * every character forbiddenText refuses is dropped (a lone surrogate too),
+ * and the rest is cut at a character boundary to at most maxBytes of UTF-8.
+ * A terminal's title (term.js titleText) and the dashboard's copy of it
+ * (runtime/terminal-signals.ts) both go through it. It may return ''.
+ */
+export function sanitizeText(s, maxBytes) {
+    let out = '';
+    let n = 0;
+    for (const ch of String(s)) {
+        const cp = ch.codePointAt(0);
+        if ((cp >= 0xd800 && cp <= 0xdfff) || forbiddenText(cp)) continue;
+        const len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+        if (n + len > maxBytes) break;
+        out += ch;
+        n += len;
+    }
+    return out;
+}
+
 // init.path's rule (ADR-0014 §3.2, §6) is the frame contract's own: the app
 // variant's pattern and length, which Go's validator holds to as well.
 const APP_PATH = FRAME_CONTRACT.channels.frame.messages.init.variants

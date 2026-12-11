@@ -1327,6 +1327,9 @@ func examples() map[string][]example {
 		"frame/keys":           {ex("has", wire.FrameKeys{FrameEnvelope: fenv(), Has: true}), ex("lost", wire.FrameKeys{FrameEnvelope: fenv()})},
 		"frame/view_size":      {ex("ok", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 120, Rows: 40}), ex("smallest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 2, Rows: 2}), ex("largest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 1000, Rows: 1000})},
 		"frame/stream_end":     {ex("refused", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "refused"}), ex("ended", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "ended"})},
+		"frame/title":          {ex("ok", wire.FrameTitle{FrameEnvelope: fenv(), S: "vim main.go — ~/src/lem"}), ex("none", wire.FrameTitle{FrameEnvelope: fenv()}), ex("longest", wire.FrameTitle{FrameEnvelope: fenv(), S: strings.Repeat("é", 60)})},
+		"frame/bell":           {ex("ok", wire.FrameBell{FrameEnvelope: fenv()})},
+		"frame/status":         {ex("none", wire.FrameStatus{FrameEnvelope: fenv(), S: "none"}), ex("idle", wire.FrameStatus{FrameEnvelope: fenv(), S: "idle"}), ex("working", wire.FrameStatus{FrameEnvelope: fenv(), S: "working"}), ex("blocked", wire.FrameStatus{FrameEnvelope: fenv(), S: "blocked"}), ex("done", wire.FrameStatus{FrameEnvelope: fenv(), S: "done"}), ex("error", wire.FrameStatus{FrameEnvelope: fenv(), S: "error"})},
 		"frame/content":        {ex("loading", wire.FrameContent{FrameEnvelope: fenv(), S: "loading"}), ex("loaded", wire.FrameContent{FrameEnvelope: fenv(), S: "loaded"}), ex("failed", wire.FrameContent{FrameEnvelope: fenv(), S: "failed"})},
 
 		// operation documents
@@ -1665,6 +1668,22 @@ func handRejects(channel string) []Case {
 			rj("copy-supported-allow", "copy_supported", `{"v":1,"t":"copy_supported","allow":true}`, "copy_supported carries nothing"),
 			rj("init-scroll-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","scroll":"true"}`, "scroll is a boolean"),
 			rj("init-kind-prefix-mismatch", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+appID+`"}`, "kind agrees with the resource_id prefix"),
+			rj("title-over-cap", "title", `{"v":1,"t":"title","s":"`+strings.Repeat("a", 121)+`"}`, "SECURE: a title is at most 120 bytes"),
+			rj("title-over-cap-multibyte", "title", `{"v":1,"t":"title","s":"`+strings.Repeat("é", 61)+`"}`, "SECURE: 120 bytes, not characters"),
+			rj("title-control", "title", `{"v":1,"t":"title","s":"a\u001b[31mb"}`, "SECURE: no control characters in a title"),
+			rj("title-newline", "title", `{"v":1,"t":"title","s":"line one\nline two"}`, "SECURE: one line"),
+			rj("title-bidi", "title", `{"v":1,"t":"title","s":"abc\u202edcba"}`, "SECURE: no bidi overrides in a title"),
+			rj("title-isolate", "title", `{"v":1,"t":"title","s":"abc\u2067x"}`, "SECURE: no bidi isolates in a title"),
+			rj("title-zero-width", "title", `{"v":1,"t":"title","s":"a\u200bb"}`, "SECURE: no invisible characters in a title"),
+			rj("title-number", "title", `{"v":1,"t":"title","s":7}`, "s is a string"),
+			rj("title-html", "title", `{"v":1,"t":"title","s":"x","html":"<b>x</b>"}`, "a title carries text only"),
+			rj("bell-text", "bell", `{"v":1,"t":"bell","s":"ding"}`, "bell carries nothing"),
+			rj("bell-count", "bell", `{"v":1,"t":"bell","n":5}`, "bell carries nothing"),
+			rj("status-other", "status", `{"v":1,"t":"status","s":"urgent"}`, "SECURE: s is one of the six states"),
+			rj("status-clear", "status", `{"v":1,"t":"status","s":"clear"}`, "OSC 7501's clear is sent as none"),
+			rj("status-case", "status", `{"v":1,"t":"status","s":"Working"}`, "states are lower case"),
+			rj("status-msg", "status", `{"v":1,"t":"status","s":"blocked","msg":"Allow rm -rf?"}`, "SECURE: no text from the program"),
+			rj("status-progress", "status", `{"v":1,"t":"status","s":"working","progress":50}`, "no progress"),
 			rj("padded-over-cap", "prepare", `{"v":1,"t":"prepare"`+strings.Repeat(" ", 81920)+`}`, "valid except for size: the 80 KiB frame cap"),
 		}
 	case wire.ChanOperation:

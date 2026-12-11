@@ -263,3 +263,35 @@ test('TS-17: own tabs switched off and on again: a 404 clears nothing, the tab s
   expect(clearsOf(reqs), `${SECURE} a 404 from the tab API cleared the app`).toEqual([]);
   expect(await canaries(await appContent(p, RES.a1)), `${SECURE} switching own tabs off lost the app's data`).toContain('canary-ts17');
 });
+
+// The dashboard and a t host both send COOP same-origin, so each bounce
+// between them switches browsing context groups, and WebKit sometimes
+// never commits such a navigation: the server answers, the old page stays
+// (WebKit bug 327297). Each bounce asks again while its page stays
+// (lib/replace.ts). Here the first request of each reaches the fake CP,
+// which answers it, and the page is then given a 204: the old page stays,
+// as in the stall. Asking again must spend nothing: one exchange, no burn.
+test('TS-20: a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing', async ({ page, context }) => {
+  const asked: Record<string, number> = {};
+  const stallFirst = async (name: string, pattern: string) => {
+    asked[name] = 0;
+    await context.route(pattern, async (r) => {
+      if (!r.request().isNavigationRequest()) return r.fallback();
+      asked[name] = (asked[name] ?? 0) + 1;
+      if (asked[name] > 1) return r.fallback();
+      // The CP serves it, as in the stall; the browser does not show it.
+      await r.fetch();
+      return r.fulfill({ status: 204 });
+    });
+  };
+  await signIn(page);
+  await stallFirst('dashboard', `${D}/tab/**`);
+  await stallFirst('land', 'https://t*.u.lem.test/__lem/tab/land');
+  const p = await shellAt(context, RES.a1);
+  await live(p);
+  expect(asked.dashboard, 'the bounce to /tab/<label> was not asked for again').toBeGreaterThanOrEqual(2);
+  expect(asked.land, 'the bounce to the land page was not asked for again').toBeGreaterThanOrEqual(2);
+  const st = await tabState();
+  expect(st.requests.filter((r) => r.route === '/session' && r.method === 'POST'), `${SECURE} asking again made a second exchange`).toHaveLength(1);
+  expect(st.exchanges.map((e) => ({ ok: e.ok, why: e.why })), `${SECURE} asking again burnt or spent the code`).toEqual([{ ok: true, why: '' }]);
+});

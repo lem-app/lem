@@ -543,6 +543,8 @@ test.describe('the fit rule, the drops, the keyboard (§4.7, §5.2, §5.4)', () 
     await expect(page.getByTestId('phone-bar')).toBeVisible();
     await expect(page.getByRole('button', { name: /^Workspace: / })).toBeVisible();
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
+    // The chips take no tap through the settle (the resize moved them).
+    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
     await page.getByTestId('pane-chip').filter({ hasText: RES.termA.label }).click();
     await expect(head(page, RES.termA)).toBeVisible();
     await expect(slot(page, RES.a1)).toBeHidden();

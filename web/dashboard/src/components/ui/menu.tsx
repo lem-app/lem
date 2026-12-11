@@ -253,6 +253,13 @@ export function MenuButton({
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
   const top = hasTopLayer();
+  // The portal's host, taken once at the open: a fullscreen that ends while
+  // it is open must not move it (its placing and focus ran at the open).
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const show = () => {
+    setHost(top ? null : portalHost(trigger.current));
+    setOpen(true);
+  };
 
   const close = (focus: boolean) => {
     setOpen(false);
@@ -402,17 +409,17 @@ export function MenuButton({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={(e) => {
           if (e.key !== 'ArrowDown' || open) return;
           e.preventDefault();
-          setOpen(true);
+          show();
         }}
         {...button}
       >
         {children}
       </Button>
-      {panel !== false && (top ? panel : createPortal(panel, portalHost(trigger.current)))}
+      {panel !== false && (top ? panel : createPortal(panel, host ?? document.body))}
     </span>
   );
 }

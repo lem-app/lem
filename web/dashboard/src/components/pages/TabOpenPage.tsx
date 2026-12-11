@@ -88,7 +88,8 @@ type Step =
   | { s: 'confirm'; target: Target }
   | { s: 'opening' }
   | { s: 'used' }
-  | { s: 'failed'; message: string };
+  | { s: 'failed'; message: string }
+  | { s: 'stuck' };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : 'Failed.');
 
@@ -97,7 +98,13 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : 'Faile
  * (rec.used): a double click, a second render or a remount asks no more.
  * Resolves to what the page shows if it did not leave.
  */
-async function mint(lem: Lem, rec: TabOpenRecord, label: string, target: Target): Promise<Step> {
+async function mint(
+  lem: Lem,
+  rec: TabOpenRecord,
+  label: string,
+  target: Target,
+  stuck: () => void,
+): Promise<Step> {
   const frag = rec.frag;
   if (rec.used || frag.kind !== 'open') return { s: 'used' };
   rec.used = true;
@@ -134,7 +141,8 @@ async function mint(lem: Lem, rec: TabOpenRecord, label: string, target: Target)
   // The Workspace's own click from a pane: the pane moves here at this
   // mint, before the tab connects (watchMoved; ADR-0014 §13).
   if (rec.intent === true && rec.move && frag.w !== null) markMoved(pageStorage(), frag.w);
-  tabNav.replace(url);
+  // Asked again while this page stays (lib/replace.ts); stuck, if never left.
+  tabNav.replace(url, stuck);
   return { s: 'opening' };
 }
 
@@ -198,7 +206,7 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
         if (!mayRestart(tabStorage(), label)) return show({ s: 'loop' });
         r.used = true;
         show({ s: 'opening' });
-        tabNav.replace(startUrl(label, cfg));
+        tabNav.replace(startUrl(label, cfg), () => show({ s: 'stuck' }));
         return;
       }
       if (r.frag.kind === 'bad') return show({ s: 'bad-link' });
@@ -206,7 +214,7 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
       // 5. The Workspace's own click, or the confirm page.
       if (r.intent === true) {
         show({ s: 'opening' });
-        show(await mint(now.current, r, label, target));
+        show(await mint(now.current, r, label, target, () => show({ s: 'stuck' })));
         return;
       }
       show({ s: 'confirm', target });
@@ -228,7 +236,7 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
           target={step.target}
           onOpen={() => {
             setStep({ s: 'opening' });
-            void mint(lem, rec.current, label, step.target).then(setStep);
+            void mint(lem, rec.current, label, step.target, () => setStep({ s: 'stuck' })).then(setStep);
           }}
         />
       );
@@ -266,6 +274,25 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
       );
     case 'failed':
       return <Notice title="Lem could not open this in its own tab">{step.message}</Notice>;
+    case 'stuck':
+      // The bounce never left this page (lib/replace.ts gave up): a fresh
+      // open from the label's start page.
+      return (
+        <Notice
+          title="Lem could not open this in its own tab"
+          action={
+            <Button
+              variant="outline"
+              onClick={() => {
+                setStep({ s: 'opening' });
+                tabNav.replace(startUrl(label, lem.cfg), () => setStep({ s: 'stuck' }));
+              }}
+            >
+              Try again
+            </Button>
+          }
+        />
+      );
   }
 }
 
@@ -278,12 +305,12 @@ function Busy({ children }: { children: string }) {
   );
 }
 
-function Notice({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+function Notice({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <Card className="mx-auto max-w-md" data-testid="own-tab-notice">
       <CardHeader className="gap-2 p-7 pb-2">
         <CardTitle className="text-xl">{title}</CardTitle>
-        <CardDescription>{children}</CardDescription>
+        {children !== undefined && <CardDescription>{children}</CardDescription>}
       </CardHeader>
       <CardContent className="flex justify-end gap-2 p-7 pt-4">
         {action}

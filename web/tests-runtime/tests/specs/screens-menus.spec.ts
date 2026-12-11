@@ -73,7 +73,8 @@ test('the menus, open', async ({ page }) => {
   await shot(page, shown, '390-more-pane');
   await shot(page, page.getByRole('button', { name: /^Workspace: / }), '390-workspace');
   await shot(page, page.getByRole('button', { name: 'Navigation' }), '390-navigation');
-  // A bottom-row pane, chosen with its chip.
+  // A bottom-row pane, chosen with its chip (after the menus' settle).
+  await page.waitForTimeout(400);
   await page.getByTestId('pane-chip').filter({ hasText: RES.a2.label }).click();
   await shot(page, head(page, RES.a2).getByRole('button', { name: /^More:/ }), '390-more-bottom-row-pane');
 });

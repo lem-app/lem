@@ -303,6 +303,25 @@ first-party storage), unless a new design is reviewed (§20 D2).
    window which did not start its open is dead at once, not after 60 s. Then, as after a refused
    exchange: "This link was already used or has expired" and **Open again** (step 1).
 
+*Implementation note (2026-12-11), WebKit bug 327297:* the bounces of steps 3 to 5 (the shell to
+`/tab/<label>`, the dashboard to the land or start page) switch browsing context groups: COOP is
+on both sides. WebKit sometimes never commits such a navigation and reports nothing: the server
+answers, and the old page stays with its timers running. It was seen on WebKit's Linux ports,
+more often under CPU load, and is the cause of the runtime harness's WebKit flake (PR #314). Safari
+is untested. Both bounces go through `replaceUntilGone` (`web/dashboard/src/lib/replace.ts`):
+- The same `location.replace` is asked for again at 6, 18 and 42 s, while the page is still at the
+  address it was called from.
+- One chain at a time. It stops on `pagehide`.
+- At 60 s (the code's life) the page says it could not open the tab: the dashboard with **Try
+  again**, the shell with **Open again**.
+
+Asking again spends nothing, because each address is a GET with no side effect and the code is
+spent only by step 6's exchange. Remove the workaround when WebKit fixes the bug.
+
+Known limit, not covered: the dashboard's other cross-group navigations stall the same way. These
+are the sign-in provider links (`App.tsx`), `leavePage` (`lib/sharing.ts`) and the sign-in redirect
+chain.
+
 ### 4.3 What the binding stops
 
 - **An attacker's code in a victim's browser.** Mallory can mint codes for her own resources with a
