@@ -264,6 +264,9 @@ test("[secure] the browser's permission alone turns nothing on: no notification 
   const f = await shell(page, RES.termA);
   await expect(await notificationsSwitch(page), `${SECURE} on without the user's click`).toHaveAttribute('aria-checked', 'false');
   await page.keyboard.press('Escape');
+  // The dialog gave the focus back to the account menu: the terminal again.
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
   await run(page, f, 'st-working', 'st-working done');
   await page.keyboard.type('belllater\r');
   await setHidden(page, true);
