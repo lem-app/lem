@@ -39,9 +39,6 @@ set -g history-limit 10000
 set -g update-environment ""
 set -s set-clipboard off
 set -g default-terminal tmux-256color
-set -g set-titles on
-set -g set-titles-string "#{?#{==:#{pane_title},#{host}},,#{pane_title}}"
-set -as terminal-features "xterm*:programstatus"
 `
 
 // Server is one running test server.

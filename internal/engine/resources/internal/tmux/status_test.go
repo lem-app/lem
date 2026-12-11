@@ -190,19 +190,51 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	}
 }
 
-// The status lines of units/tmux.conf load on every supported tmux (3.2a
-// to 3.8), the OSC 7501 feature included, which tmux before 3.9 does not
-// know: the server applies them, and an attach client starts.
-func TestStatusConfigLoads(t *testing.T) {
+// units/tmux.conf is v0.1.3's, byte for byte (an update asks for no
+// terminal server restart: the installer's legacy cases). The status options
+// are set on the running server by every attachment instead, on every
+// supported tmux (3.2a to 3.8), the OSC 7501 feature included, which tmux
+// before 3.9 does not know; set again, nothing grows. The test server here
+// is started from a file without them, as a server from v0.1.10 is.
+func TestStatusOptionsSetLive(t *testing.T) {
+	conf, err := os.ReadFile("units/tmux.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range []string{"set-titles", "terminal-features"} {
+		if strings.Contains(string(conf), opt) {
+			t.Fatalf("units/tmux.conf sets %s: an update would ask for a terminal server restart", opt)
+		}
+	}
 	s := tmuxtest.Start(t)
+	if got := s.Must(t, "show-options", "-g", "-v", "set-titles"); got != "off" {
+		t.Fatalf("before any attachment, set-titles %q: the test server is not a v0.1.3 one", got)
+	}
+	p := newProv(t, s)
+	id := newID()
+	create(t, p, id)
+	for i := 0; i < 3; i++ {
+		mode := provider.AttachControl
+		if i == 1 {
+			mode = provider.AttachView
+		}
+		if _, err := p.Attach(context.Background(), id, mode); err != nil {
+			t.Fatalf("attach %d: %v", i, err)
+		}
+	}
 	if got := s.Must(t, "show-options", "-g", "-v", "set-titles"); got != "on" {
 		t.Fatalf("set-titles %q", got)
 	}
-	if got := s.Must(t, "show-options", "-g", "-v", "set-titles-string"); got != "#{?#{==:#{pane_title},#{host}},,#{pane_title}}" {
+	if got := s.Must(t, "show-options", "-g", "-v", "set-titles-string"); got != statusTitles {
 		t.Fatalf("set-titles-string %q", got)
 	}
-	if got := s.Must(t, "show-options", "-s", "terminal-features"); !strings.Contains(got, "xterm*:programstatus") {
-		t.Fatalf("terminal-features %q", got)
+	features := s.Must(t, "show-options", "-s", "terminal-features")
+	if n := strings.Count(features, "xterm*:programstatus"); n != 1 {
+		t.Fatalf("programstatus %d times in terminal-features (set again, it grew?): %q", n, features)
+	}
+	// tmux's own entries stay.
+	if !strings.Contains(features, "terminal-features[0]") {
+		t.Fatalf("terminal-features lost its own entries: %q", features)
 	}
 	// OSC 52 stays off whatever else changed (ADR-0003 §7).
 	if got := s.Must(t, "show-options", "-s", "-v", "set-clipboard"); got != "off" {

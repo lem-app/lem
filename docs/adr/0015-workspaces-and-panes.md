@@ -1011,6 +1011,9 @@ and the bell.
     fixed words with the tab's label and machine, never a frame's text, never for a share's
     terminal, rate-limited. A click leaves the keys in `D`, on the named tab's button or the named
     pane's name in its header when it is shown, never in a frame.
+  - *tmux:* the engine sets the title and feature options on the running Lem tmux server before
+    every attachment; `units/tmux.conf` stays v0.1.3's, so an update asks for no terminal server
+    restart and ends no terminal (as ADR-0010 §16 item 7's rebinding).
   - `docs/protocol/terminal-status.md` has the detail.
 - From terminal frames only (§6.7). A share's pane shows its status under the whose mark.
 

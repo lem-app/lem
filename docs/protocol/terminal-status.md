@@ -119,13 +119,16 @@ tab, not to a place on the screen. Keys typed before that reach no terminal.
 
 ## tmux
 
-The engine's tmux configuration sets `set-titles on` with the pane's title (empty while it is the
-host name, tmux's default), and `terminal-features xterm*:programstatus`. A pane's title is a value
+The engine sets `set-titles on` with the pane's title (empty while it is the host name, tmux's
+default), and `xterm*:programstatus` in `terminal-features` (at its own index, so setting it again
+adds nothing), on the running Lem tmux server before every attachment, as it rebinds the viewers'
+keys (ADR-0010 §16 item 7). `units/tmux.conf` stays v0.1.3's, byte for byte: an update asks for no
+terminal server restart and ends no terminal, and a server started from an older file gets the
+options at the next attachment. A client reads the features as it attaches. A pane's title is a value
 in that format, never format text: tmux's own `#{}`, `#()` and `%` syntax in a title runs nothing
 and expands to nothing (tested on 3.2a, 3.3a and 3.8). 3.2a and 3.3a pass it to the client
 literally; 3.8 does too, except that it writes `#(` as `_(`, its own guard against a job in a
 title. tmux 3.2a to 3.8 pass the title
 and the bell but drop OSC 7501; tmux 3.9 (not yet released) passes it with that feature, so until
 then a program's state does not reach the tab on a real engine; the title and the bell do. When
-3.9 ships, what else `programstatus` forwards (queries especially) needs a look. A tmux server
-started before this configuration keeps its old one until it restarts.
+3.9 ships, what else `programstatus` forwards (queries especially) needs a look.
