@@ -90,18 +90,27 @@ release's printing does not matter; where that cannot be done it compares the te
 `lem-selfcheck status` says which comparison it used. nft not installed is reported as such.
 
 - **The loaded chain is neither the template's nor the installed one** (a flushed ruleset, a failed
-  load at boot, a hand edit): `lem-up` refuses to start coturn and stops a running one. The
+  load at boot, an edit with `nft`), **or it is the installed one but that is not an earlier Lem
+  template's** (an empty chain, a rule the template lacks): `lem-up` refuses to start coturn and stops a running one. The
   self-check (2 minutes after boot, then every 5 minutes) stops coturn whoever started it (Docker's
   restart policy at boot or after a crash, a hand-run restart), warns (the relay's health check goes
   red), and starts it again once the template's rules are loaded, unless the byte stop holds. So
   coturn can run without them until the next self-check. `lem-stack.service` does not run when
   `lem-nftables.service` fails.
-- **The installed chain is loaded, but the template differs** (a new bundle extracted, `provision.sh`
-  not yet run, also when the installed file predates the own-host rules): the self-check warns,
+- **The installed chain is loaded, but the template differs, and the installed chain is an earlier
+  Lem template's** (its rules all the template's, with the output hook and the metadata rule: a new
+  bundle extracted, `provision.sh` not yet run, also when the installed file predates the own-host
+  rules): the self-check warns,
   "run provision.sh", and neither stops nor starts coturn. `lem-up` refuses to start coturn and
   leaves a running one as it is. coturn then runs on the rules it ran on before the upgrade.
 - **The template's chain is loaded, but the installed file differs** (a reboot would load that one):
   everything runs, and the self-check warns.
+
+So editing `/etc/lem/nftables.nft` and loading it (`systemctl reload-or-restart lem-nftables`, or a
+reboot) gives: with the output chain left as the template's, nothing (the other chains are not
+checked); with only some of the template's output rules kept, the output hook and the metadata rule
+among them, a warning, and coturn is neither stopped nor started; anything else in that chain (a
+rule added, the chain emptied), a stop. The next `provision.sh` writes the file again and loads it.
 
 Not covered: a table someone marked dormant by hand (`nft add table inet lem_host '{ flags dormant;
 }'`) lists the same and reads as loaded; Lem never sets that flag, and a reload clears it.

@@ -279,6 +279,7 @@ fw_render deploy/host/nftables.nft.template "$STAGE/fw-host.nft"
 grep -v 'fib daddr type local' "$STAGE/fw-host.nft" >"$STAGE/fw-host-old.nft"
 sed '/type filter hook output/a\		meta skuid 64534 accept' "$STAGE/fw-host.nft" >"$STAGE/fw-host-accept.nft"
 sed '/type filter hook output/d' "$STAGE/fw-host.nft" >"$STAGE/fw-host-nohook.nft"
+grep -v 'meta skuid' "$STAGE/fw-host.nft" >"$STAGE/fw-host-empty.nft"
 fw_list() { # NFT-FILE: the output chain's listing after loading it
   docker run --rm -i --network none --label "$LEM_LABEL=bundle" --cap-drop ALL --cap-add NET_ADMIN --entrypoint sh \
     "lem-e2e/btools:$BUNDLE_TAG" -c 'cat >/tmp/f.nft && nft -f /tmp/f.nft && nft list chain inet lem_host output && nft flush ruleset &&
@@ -287,7 +288,7 @@ fw_list() { # NFT-FILE: the output chain's listing after loading it
 fwl="$(fw_list "$STAGE/fw-host.nft")" || { echo "bundle: the host firewall's template did not load" >&2; exit 1; }
 sed '/^===$/,$d' <<<"$fwl" >"$STAGE/turn-nft-loaded"
 sed '1,/^===$/d' <<<"$fwl" >"$STAGE/turn-nft-flushed"
-for l in old accept nohook; do
+for l in old accept nohook empty; do
   fwl="$(fw_list "$STAGE/fw-host-$l.nft")" || { echo "bundle: the host firewall's $l variant did not load" >&2; exit 1; }
   sed '/^===$/,$d' <<<"$fwl" >"$STAGE/turn-nft-$l"
 done
@@ -297,7 +298,8 @@ sed -f "$STAGE/nft-print-alt.sed" "$STAGE/turn-nft-loaded" >"$STAGE/turn-nft-alt
 grep -q 'fib daddr type local' "$STAGE/turn-nft-loaded" && ! grep -q skuid "$STAGE/turn-nft-flushed" &&
   grep -q 'skuid 64534 ip daddr 169.254.169.254' "$STAGE/turn-nft-old" && ! grep -q 'fib daddr' "$STAGE/turn-nft-old" &&
   grep -qx $'\t\tmeta skuid 64534 accept' "$STAGE/turn-nft-accept" && grep -q 'fib daddr type local' "$STAGE/turn-nft-nohook" &&
-  ! grep -q 'hook output' "$STAGE/turn-nft-nohook" && grep -q 'meta l4proto udp udp sport' "$STAGE/turn-nft-alt" ||
+  ! grep -q 'hook output' "$STAGE/turn-nft-nohook" && grep -q 'meta l4proto udp udp sport' "$STAGE/turn-nft-alt" &&
+  grep -q 'hook output' "$STAGE/turn-nft-empty" && ! grep -q skuid "$STAGE/turn-nft-empty" ||
   { echo "bundle: the host firewall's listings are not what they should be ($STAGE/turn-nft-*)" >&2; exit 1; }
 cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
 # What the last provision.sh installed ($LEM_ETC/nftables.nft): this
@@ -1743,6 +1745,32 @@ c_fw_ns_real() {
 p_fw_ns_real() { bin_plant lem-common.sh 'unshare -n sh -c' && NSBIN="$STAGE/plant/bin"; }
 r_fw_ns_real() { NSBIN=deploy/bin; }
 plant "SECURE: host firewall check: unshare -n" "the real namespace path: loaded ok, old stop" "unshare -n gone (the text comparison instead)" p_fw_ns_real r_fw_ns_real c_fw_ns_real
+# provision.sh reloads the firewall whenever the loaded table is not what
+# /etc/lem/nftables.nft loads, not only when it wrote the file (review of
+# #304, S3-22: a run that failed after writing it, run again):
+# lem_nft_installed_differs, with the real nft and unshare.
+reload_says() { # LOADED INSTALLED: "differs" or "same"
+  rm -rf "$STAGE/nsreal" && mkdir -p "$STAGE/nsreal/deploy/bin"
+  cp "$NSBIN/lem-common.sh" "$STAGE/nsreal/deploy/bin/"
+  cp "$2" "$STAGE/nsreal/inst.nft"
+  if [ -n "$1" ]; then cp "$1" "$STAGE/nsreal/load.nft"; else : >"$STAGE/nsreal/load.nft"; fi
+  tar -C "$STAGE/nsreal" --owner=0 --group=0 --numeric-owner -cf - . | docker run --rm -i --network none --label "$LEM_LABEL=bundle" --cap-drop ALL \
+    --cap-add NET_ADMIN --cap-add SYS_ADMIN --entrypoint sh "lem-e2e/btools:$BUNDLE_TAG" -c \
+    'mkdir /b && tar -x -C /b && { [ ! -s /b/load.nft ] || nft -f /b/load.nft; } &&
+      bash -c ". /b/deploy/bin/lem-common.sh && if lem_nft_installed_differs /b/inst.nft; then echo differs; else echo same; fi"'
+}
+c_fw_reload() {
+  local rc=0 r
+  r="$(reload_says "$STAGE/fw-host.nft" "$STAGE/fw-host.nft")"
+  [ "$r" = same ] || { echo "installed and loaded the same: $r"; rc=1; }
+  r="$(reload_says "$STAGE/fw-host-old.nft" "$STAGE/fw-host.nft")"
+  [ "$r" = differs ] || { echo "an older chain loaded than installed (a provision.sh that failed after writing it): $r"; rc=1; }
+  r="$(reload_says "" "$STAGE/fw-host.nft")"
+  [ "$r" = differs ] || { echo "nothing loaded: $r"; rc=1; }
+  return "$rc"
+}
+p_fw_reload() { bin_sed lem-common.sh '/^lem_nft_installed_differs() {$/a\  return 1 # PLANT' && NSBIN="$STAGE/plant/bin"; }
+plant "SECURE: provision.sh: reload when not installed" "loaded older than installed, or none: differs" "reload only when the file was written" p_fw_reload r_fw_ns_real c_fw_reload
 
 # lem-up starts no coturn while the host firewall's rules for it are not
 # loaded (the table flushed, or a host provisioned before the own-host
@@ -2287,6 +2315,58 @@ plant "SECURE: upgrade: the self-check warns only" "installed rules loaded, olde
 plant "SECURE: upgrade: no lift on older rules" "a firewall or byte stop lifting: coturn stays stopped" "fw_loaded always true" p_pend_lift r_fw_pending c_fw_pending
 plant "SECURE: upgrade: lem-up refuses" "older rules: lem-up refused, coturn not started" "lem-up without the refusal" p_pend_up r_fw_pending c_fw_pending
 plant "SECURE: upgrade: lem-up leaves coturn" "older rules: a running coturn left running" "lem-up stops coturn on them" p_pend_upstop r_fw_pending c_fw_pending
+
+# "pending" only for an earlier Lem template's chain (review of #304,
+# S3-23): an installed and loaded chain that is empty (its hook alone) or
+# has a rule the template lacks (an accept before the drops) is a stop.
+# The pre-amendment chain (the metadata rule alone) stays pending:
+# c_fw_pending above.
+NARROWSC=deploy/bin/lem-selfcheck
+c_fw_narrow() {
+  local rc=0 v out
+  for v in empty accept; do
+    fw_installed "$v"
+    cp "$STAGE/turn-nft-$v" "$STAGE/turn-nft-output"
+    rm -f "$STAGE/turn-state/firewall-stop" "$STAGE"/turn-state/stopped-*
+    "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
+    for i in $(seq 1 10); do coturn_up && break; sleep 1; done
+    turn_x "$NARROWSC" >/dev/null 2>&1
+    sleep 1
+    if coturn_up; then echo "coturn still runs on an installed $v chain"; rc=1; fi
+    out="$(turn_x "$NARROWSC" status 2>&1 || true)"
+    grep -q "not an earlier Lem template's" <<<"$out" || { echo "no stop reason for an installed $v chain"; rc=1; }
+  done
+  fw_installed
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  return "$rc"
+}
+r_fw_narrow() { NARROWSC=deploy/bin/lem-selfcheck; fw_installed; r_fw_stops; }
+p_fw_narrow() { bin_sed lem-common.sh 's/^  \[ -n "\$hook" \] && \[ -n "\$meta" \] || return 1$/  return 0/' && NARROWSC="$STAGE/plant/bin/lem-selfcheck"; }
+plant "SECURE: pending: earlier templates only" "an empty or extra-rule chain installed: a stop" "any installed chain counts as pending" p_fw_narrow r_fw_narrow c_fw_narrow
+
+# A firewall check that answers nothing (it failed part-way) is a stop in
+# the self-check, as in lem-up: a copy of deploy/bin whose
+# lem_turn_firewall_state prints nothing.
+UNK_PLANT=""
+c_fw_unknown() {
+  local rc=0 out
+  rm -rf "$STAGE/unk" && mkdir -p "$STAGE/unk" && cp -r deploy/bin "$STAGE/unk/bin"
+  printf '%s\n' 'lem_turn_firewall_state() { :; }' >>"$STAGE/unk/bin/lem-common.sh"
+  if [ -n "$UNK_PLANT" ]; then sed -i '/# an unknown state$/d' "$STAGE/unk/bin/lem-selfcheck"; fi
+  cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
+  rm -f "$STAGE/turn-state/firewall-stop" "$STAGE"/turn-state/stopped-*
+  "${TURNC[@]}" up --detach coturn >/dev/null 2>&1
+  for i in $(seq 1 10); do coturn_up && break; sleep 1; done
+  turn_x "$STAGE/unk/bin/lem-selfcheck" >/dev/null 2>&1
+  sleep 1
+  if coturn_up; then echo "coturn still runs when the firewall check answers nothing"; rc=1; fi
+  out="$(turn_x "$STAGE/unk/bin/lem-selfcheck" status 2>&1 || true)"
+  grep -q "the check gave no answer" <<<"$out" || { echo "no reason given"; rc=1; }
+  return "$rc"
+}
+p_fw_unknown() { UNK_PLANT=1; }
+r_fw_unknown() { UNK_PLANT=""; r_fw_stops; }
+plant "SECURE: firewall stop: no answer" "the check answers nothing: coturn stopped" "an unknown state read as warn-only" p_fw_unknown r_fw_unknown c_fw_unknown
 
 # A failed start keeps the firewall stop's mark, so the next run starts
 # coturn (review of #304, S3-18): the self-check's lift and lem-up, each

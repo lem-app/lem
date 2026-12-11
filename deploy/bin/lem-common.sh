@@ -340,6 +340,32 @@ lem_nft_diff() {
   fi
 }
 
+# lem_nft_installed_differs FILE: the loaded inet lem_host table is not
+# what FILE loads, each listed by this host's nft (FILE loaded into a
+# throwaway network namespace); also when that cannot be told (nothing
+# loaded, no namespace), so that provision.sh reloads (an atomic reload).
+lem_nft_installed_differs() {
+  local nft="${LEM_NFT:-nft}" have want
+  have="$("$nft" list table inet lem_host 2>/dev/null)" || return 0
+  command -v unshare >/dev/null 2>&1 || return 0
+  want="$(unshare -n sh -c '"$0" -f "$1" && "$0" list table inet lem_host' "$nft" "$1" 2>/dev/null)" || return 0
+  [ -n "$have" ] && [ -n "$want" ] || return 0
+  [ "$(lem_nft_norm <<<"$have")" != "$(lem_nft_norm <<<"$want")" ]
+}
+
+# lem_nft_older T I: the listed chain I is an earlier Lem template's of the
+# listed chain T: every line of I is one of T's, and I has T's output hook
+# and its metadata rule (the pre-amendment chain was those two alone). An
+# empty chain, or one with a rule T lacks (an accept before the drops), is
+# not.
+lem_nft_older() {
+  local hook meta
+  hook="$(grep -m1 'hook output' <<<"$1")"
+  meta="$(grep -m1 '169\.254\.169\.254' <<<"$1")"
+  [ -n "$hook" ] && [ -n "$meta" ] || return 1
+  [ -z "$(grep -vxF -f <(printf '%s\n' "$1") <<<"$2")" ] && grep -qxF -- "$hook" <<<"$2" && grep -qxF -- "$meta" <<<"$2"
+}
+
 # lem_turn_firewall_state: one line, STATE, HOW and WHY separated by tabs.
 # The template's chain, and the installed one, are each loaded into a
 # throwaway network namespace and listed by this host's own nft (HOW
@@ -350,12 +376,13 @@ lem_nft_diff() {
 # says so. STATE:
 #   ok       L is T, and I is T.
 #   stale    L is T, I is not (a reboot would load I): start and run, warn.
-#   pending  L is I, and I is not T: the bundle is newer than the last
-#            provision.sh (an upgrade half done). Warn; coturn is neither
-#            stopped nor started for it: lem-up refuses to start it, and
-#            leaves a running one alone. An I without the own-host rules
-#            (a host provisioned before them) counts too: L is then what
-#            that host ran before this bundle, nothing was removed.
+#   pending  L is I, and I is an earlier Lem template's (lem_nft_older): the
+#            bundle is newer than the last provision.sh (an upgrade half
+#            done). Warn; coturn is neither stopped nor started for it:
+#            lem-up refuses to start it, and leaves a running one alone. An
+#            I without the own-host rules (a host provisioned before them)
+#            counts too: L is then what that host ran before this bundle,
+#            nothing was removed. An I edited otherwise is a stop.
 #   stop     anything else: nft not installed, the chain not loaded, or L
 #            neither T nor I (flushed, a failed load, edited by hand), or
 #            a template without its 5 rules. coturn is stopped.
@@ -392,9 +419,12 @@ lem_turn_firewall_state() {
     fi
     state=stale
     why="the loaded chain is the template's, but $inst is not, and a reboot would load that one: run sudo deploy/host/provision.sh"
-  elif [ -n "$ri" ] && [ "$hv" = "$ri" ]; then
+  elif [ -n "$ri" ] && [ "$hv" = "$ri" ] && lem_nft_older "$rt" "$ri"; then
     state=pending
     why="the loaded chain is $inst's, from an earlier provision.sh, not this bundle's template ($(lem_nft_diff "$rt" "$ri")): run sudo deploy/host/provision.sh, which loads it. Until then lem-up starts no coturn and the self-check stops none for it"
+  elif [ -n "$ri" ] && [ "$hv" = "$ri" ]; then
+    state=stop
+    why="the loaded chain is $inst's, which is not an earlier Lem template's ($(lem_nft_diff "$rt" "$ri"): a rule the template lacks, or no output hook or metadata rule): run sudo deploy/host/provision.sh, which installs and loads the template's"
   else
     state=stop
     why="the loaded chain inet lem_host output is neither the template's nor $inst's (against the template, $(lem_nft_diff "$rt" "$hv"))$note: reload it with sudo systemctl reload-or-restart lem-nftables after deploy/host/provision.sh"

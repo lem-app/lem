@@ -290,7 +290,12 @@ systemd-analyze calendar "$LEM_MAINTENANCE_CALENDAR" >/dev/null ||
 systemctl enable --now lem-nftables.service >/dev/null
 # A reload, never a restart: lem-stack.service requires lem-nftables, so a
 # restart would restart the stack too (run lem-up), and this starts nothing.
-[ "$fw_changed" = 0 ] || systemctl reload-or-restart lem-nftables.service
+# Whenever what is loaded is not what is installed, not only when the file
+# changed: a run that failed after installing it, run again, loads it
+# (review of #304, S3-22).
+if [ "$fw_changed" = 1 ] || lem_nft_installed_differs /etc/lem/nftables.nft; then
+  systemctl reload-or-restart lem-nftables.service
+fi
 systemctl enable lem-gate.service lem-stack.service >/dev/null
 systemctl enable --now lem-renew.timer lem-selfcheck.timer lem-maintenance.timer >/dev/null
 # The staging instance deploys main by itself (docs/operations/staging.md):

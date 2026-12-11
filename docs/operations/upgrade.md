@@ -339,7 +339,8 @@ extracted bundle out of the way. On the TURN host, in this order:
    ("Upgrading lem-control" step 5: the SHA-256 first, and `LEM_CONTROL_IMAGE` if a relay allowance
    is set).
 4. `sudo /opt/lem/deploy/host/provision.sh`: it installs the new firewall file, reloads
-   `lem-nftables`, reserves the relay ports from the kernel's ephemeral ports, and starts
+   `lem-nftables` (whenever what is loaded is not that file, so a run again after a failure loads
+   it too), reserves the relay ports from the kernel's ephemeral ports, and starts
    `lem-selfcheck.timer` again (`enable --now`), so the timer runs again only once the rules are
    loaded.
 5. **Confirm the rules are loaded and the check agrees:** `sudo nft list chain inet lem_host output`
@@ -351,8 +352,10 @@ extracted bundle out of the way. On the TURN host, in this order:
 6. `sudo /opt/lem/deploy/bin/lem-up`.
 7. `sudo docker restart lem-turn-coturn-1`, unless the byte stop holds or step 6 already recreated
    coturn (`sudo docker ps` shows its uptime).
-8. `systemctl is-active lem-selfcheck.timer` prints `active` (if `provision.sh` failed: `sudo
-   systemctl start lem-selfcheck.timer`). Check as [`coturn.md`](coturn.md) "Checking it" does, with
+8. `systemctl is-active lem-selfcheck.timer` prints `active`. If `provision.sh` failed, the timer
+   may still be stopped: start it (`sudo systemctl start lem-selfcheck.timer`) only once
+   `sudo /opt/lem/deploy/bin/lem-selfcheck status` says `host firewall: ok`; if it says `stop`,
+   `sudo systemctl reload-or-restart lem-nftables` first, and look again. Check as [`coturn.md`](coturn.md) "Checking it" does, with
    `-e 1.1.1.1`, and read coturn's log. `journalctl -t lem | grep 'FIREWALL STOP'` prints nothing
    from this window.
 
