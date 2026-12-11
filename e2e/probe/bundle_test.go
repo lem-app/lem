@@ -367,7 +367,8 @@ func TestBundleSignUp(t *testing.T) {
 
 // TestBundleRelayDeniesInward: the production coturn configuration refuses
 // relaying to private, loopback and link-local peers (the metadata service
-// included), whatever credential is used; a peer it allows still works.
+// included), whatever credential is used; a public peer, and a peer it
+// allows, still work.
 func TestBundleRelayDeniesInward(t *testing.T) {
 	bundleOnly(t)
 	c := selfMinted(t, "turn."+strings.TrimPrefix(bundleHost(), "app.")+":3478", "bundleprobezzzzz", 5*time.Minute)
@@ -376,22 +377,32 @@ func TestBundleRelayDeniesInward(t *testing.T) {
 		t.Fatalf("allocate: %v", err)
 	}
 	defer a.Release()
-	for _, peer := range []string{"10.0.0.1:9", "169.254.169.254:80", "172.16.0.1:9", "192.168.1.1:9", "127.0.0.1:9", "100.64.0.1:9"} {
-		addr, _ := net.ResolveUDPAddr("udp4", peer)
-		if _, err := a.relay.WriteTo([]byte("x"), addr); err == nil || !strings.Contains(err.Error(), "403") {
-			t.Errorf("SECURE: a relay to %s was permitted (err %v)", peer, err)
+	t.Run("inward", func(t *testing.T) {
+		for _, peer := range []string{"10.0.0.1:9", "169.254.169.254:80", "172.16.0.1:9", "192.168.1.1:9", "127.0.0.1:9", "100.64.0.1:9"} {
+			addr, _ := net.ResolveUDPAddr("udp4", peer)
+			if _, err := a.relay.WriteTo([]byte("x"), addr); err == nil || !strings.Contains(err.Error(), "403") {
+				t.Errorf("SECURE: a relay to %s was permitted (err %v)", peer, err)
+			}
 		}
-	}
-	// The probe's own address is on the test's /24, allowed for the run.
-	self, err := net.Dial("udp4", c.Server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mine := self.LocalAddr().(*net.UDPAddr)
-	self.Close()
-	if _, err := a.relay.WriteTo([]byte("x"), &net.UDPAddr{IP: mine.IP, Port: 9}); err != nil {
-		t.Fatalf("a relay to an allowed peer (%s) failed: %v", mine.IP, err)
-	}
+		// The probe's own address is on the test's /24, allowed for the run.
+		self, err := net.Dial("udp4", c.Server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mine := self.LocalAddr().(*net.UDPAddr)
+		self.Close()
+		if _, err := a.relay.WriteTo([]byte("x"), &net.UDPAddr{IP: mine.IP, Port: 9}); err != nil {
+			t.Fatalf("a relay to an allowed peer (%s) failed: %v", mine.IP, err)
+		}
+	})
+	// A public peer, outside the run's allowed-peer-ip (its /24): coturn
+	// grants the permission on the address alone (the network has no route
+	// to it). denied-peer-ip=::-::ffff:ffff refused every IPv4 peer here.
+	t.Run("public-peer", func(t *testing.T) {
+		if _, err := a.relay.WriteTo([]byte("x"), &net.UDPAddr{IP: net.IPv4(1, 1, 1, 1), Port: 9}); err != nil {
+			t.Errorf("a relay to the public peer 1.1.1.1 was refused: %v", err)
+		}
+	})
 }
 
 // ---- the terminator, with an echo backend in lem-control's place -----------

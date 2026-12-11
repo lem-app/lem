@@ -49,7 +49,8 @@
       [{"slug", "name"}], one button each (ADR-0007 §3.1). lem-install is
       the command that adds a machine to this control plane. lem-site is
       the landing site (lem.gg) on the hosted service, empty on a
-      self-hosted control plane.
+      self-hosted control plane. lem-staging is what a staging deployment
+      runs (commit, image, start), empty everywhere else.
     -->
     <meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__" />
     <meta name="lem-providers" content="__LEM_PROVIDERS__" />
@@ -57,6 +58,7 @@
     <meta name="lem-build" content="__BB_BUILD__" />
     <meta name="lem-install" content="__LEM_INSTALL__" />
     <meta name="lem-site" content="__LEM_SITE__" />
+    <meta name="lem-staging" content="__LEM_STAGING__" />
     <meta name="description" content="Your terminals and apps, from any browser." />
     <meta name="theme-color" content="#fcfbf7" />
     <!-- lem.gg's icons, bundled: the page loads nothing from another origin. -->

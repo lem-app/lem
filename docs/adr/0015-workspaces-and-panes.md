@@ -524,14 +524,23 @@ Pointer events over a cross-origin frame go to that frame; `D` sees none.
   `pointermove` (no press) through to the frame under the header on the first move; a move without
   a press is recorded as a residual (§11.2). Drop zones come from the tree's rectangles:
   the outer quarter of a pane's side splits it there, its centre swaps, a workspace's strip entry
-  moves the pane to that workspace. The drag ends on release, `pointercancel`, Escape or the window losing
-  focus, and the frames always get the pointer back after the settle.
-- **Dividers** are the gaps between panes: 8 px on a fine pointer, 24 px on a coarse one; the hit
-  area is the gap and never overlaps a frame. Each is a focusable separator, so the keyboard and the
-  header's **Move** items are the equivalent path where the gap is under 24 px. The new sizes apply
-  **on release**, with an outline meanwhile; arrow keys move 5 % per press and apply 300 ms after the
-  last press. Resizing live would send a resize to the engine at every step, reflowing full-screen
-  programs and every viewer's window (ADR-0010 §7.3).
+  moves the pane to that workspace. **The workspace's outer edges** (amended at step 3): a drop in
+  a 22 px band along an edge of the panes' box makes the pane span that whole edge, full height or
+  full width, at 30 % of it. A resource dragged from the empty pane's list onto a pane's side, or an
+  outer edge, opens there. The drag ends on release, `pointercancel`, Escape or the window losing
+  focus, and the frames always get the pointer back after the settle. For the drag the keys come to
+  `D` (so Escape is `D`'s) and go back to the frame that had them when it ends.
+- **Dividers** are the gaps between panes: the hit area is 8 px on a fine pointer and 24 px on a
+  coarse one whatever the visible gap (4 px in Compact), and never overlaps a frame: the slots
+  beside a divider are padded by the difference. Each is a focusable separator, so the keyboard and
+  the header's **Move** items are the equivalent path. **The panes follow the pointer live**
+  (amended at step 3, the owner's request; it was "on release"): while a divider moves, each
+  terminal's frame keeps the size it had and takes the new one only after the pointer has rested
+  250 ms, and on release; the tree is written once, on release. So the engine gets one resize per
+  rest, not one per step (M-6 measured 99 live against 2 on release; the runtime spec counts 1 to 2
+  for a 60-step drag), which is what made live resizing a storm on the engine and on every viewer's
+  window (ADR-0010 §7.3). Arrow keys move 5 % per press, drawn at once, and apply 300 ms after the
+  last press.
 - **The settle (one rule).** Whenever any shown slot's rectangle changes, **whatever the cause**
   (an edit here, adopting another device's document, an inventory read, a share ending, a
   suspension or resume, zoom, the fit rule, a workspace switch), every slot gets `pointer-events: none`
@@ -593,11 +602,16 @@ in the browser's full screen, implementation notes §G.2) is kept.
 - **Taking the keys back (required).** When the poll finds the keys in a frame that is **not
   shown**, or in a shown frame **the user did not choose** (it got them with no action in `D` and
   the pointer not over it: a frame's self-focus, a sibling's `focus()`), `D` takes them back within
-  that poll: to the chosen pane if it is still shown (sending the gate's `focus` first, §6.6), else
-  to the current workspace's strip entry. The keys line says so, visibly: "*grafana* on *nas* tried
-  to take the keys. They are back in *shell*." The pane that tried gets a one-time mark in its
-  header. Measured: `D` can do this within one poll, with no activation of its own, on Chromium and
-  WebKit. A hidden frame has no ring to pulse, which is why the alarm alone is not enough.
+  that poll, into `D` itself: to the field of `D`'s the user was typing in if there was one, else to
+  the current workspace's strip entry (the Workspace region until the strip exists). The keys line
+  says so, visibly: "*grafana* on *nas* tried to take the keys. Keys: Workspace." The pane that
+  tried gets a one-time mark in its header; one click puts the keys back in the chosen pane.
+  Measured: `D` can do this within one poll, with no activation of its own, on Chromium and WebKit.
+  A hidden frame has no ring to pulse, which is why the alarm alone is not enough.
+  *Amended 2026-12-10 (step 2b, review of #302):* this said "to the chosen pane if it is still
+  shown". `D` does not give the keys back to a frame: measured on Chromium, a give made right after
+  the take-back lands late and undoes it (implementation notes §1.3), so the keys would end in a
+  frame again. Repeat strikes close the app (implementation notes §1.3).
 - **The alarm** remains for what the take-back cannot undo: the ring of the pane that tried pulses
   once. A click into a frame never triggers either.
 - **Built first for today's Workspace.** The poll and the take-back are being built ahead of this
@@ -608,12 +622,13 @@ in the browser's full screen, implementation notes §G.2) is kept.
 1. **A change never moves the keys into a different frame.** Only the user does: a click in a frame,
    or an action in `D`'s chrome (a header's Enter or click, pane mode's Enter, Full screen), after
    which `D` calls `iframe.focus()` [V `frame-host.ts:115-117`; `term.js:2489`]. The take-back
-   (§6.2) only returns them to the pane the user chose.
+   (§6.2) only returns them to `D`.
 2. **The pane with the keys stays shown:** it keeps them, wherever its rectangle moves; the settle
    applies.
 3. **It stops being shown** (closed here or on another device, moved to another workspace, zoomed
    away, suspended, its share ended, removed after an inventory read, the fit rule, a workspace
-   switch): `D` puts the keys on the current workspace's strip entry and says so in the keys line. When that was
+   switch): `D` puts the keys on the current workspace's strip entry (amended at step 3: on the
+   Workspace region, which holds the panes; implementation notes §5, reading 31) and says so in the keys line. When that was
    **not** the user's own act on this device (another device, the inventory, a share ending, a
    suspension), headers and the strip ignore Enter and Space for 800 ms after the move, as
    `CopyAsk` arms its buttons [V `web/dashboard/src/components/workspace/CopyAsk.tsx:39`]. So
@@ -1044,7 +1059,7 @@ Each `[secure]` test plants the attack and fails with its control removed; every
 | WB-16 | Accessibility: axe on a workspace of 4 panes; separators by keyboard, applied after the last press; header order follows the screen; moves announced | §5.4 | Playwright |
 | WB-17 | Pop out: the pane becomes a placeholder, its connection closes, the state survives a reload; Show here again starts it; no item on a same-site deployment. `/workspaces?m=…&r=…` makes the workspace holding that pane current and selects it; for a resource in no workspace, and for any crafted value, it creates no pane, opens no connection beyond the current workspace's shown panes and leaves the keys where they were; `/workspace` redirects to `/workspaces` | §3.5, §9 | e2e (after ADR-0014) |
 | WB-18 | The ring follows within 200 ms a click in another frame. A click never pulses and never triggers the take-back | §6.2 | `runtime-e2e`, three lanes |
-| WB-20 | `[secure]` the take-back: the user types in a shown pane; a hostile pane (a) calls `focus()` on a hidden sibling (Chromium), (b) focuses itself while hidden (WebKit), (c) focuses itself while shown with the pointer elsewhere (Firefox, WebKit) → within one 20 ms poll the keys are back in the chosen pane (or on the strip if it is gone), the visible keys line names the pane that tried, its ring pulses; fails with the take-back removed | §6.2, §6.6 | `runtime-e2e`, three lanes |
+| WB-20 | `[secure]` the take-back: the user types in a shown pane; a hostile pane (a) calls `focus()` on a hidden sibling (Chromium), (b) focuses itself while hidden (WebKit), (c) focuses itself while shown with the pointer elsewhere (Firefox, WebKit) → within one 20 ms poll the keys are back in `D` (the field the user was in, else the strip entry; §6.2 as amended), the visible keys line names the pane that tried, its ring pulses; fails with the take-back removed | §6.2, §6.6 | `runtime-e2e`, three lanes |
 | WB-21 | A live frame's process killed → "Not responding" within 10 s, a reload as a reconnect, the pane open again; past N-30's cap **Reload** and **Suspend**; an app that withholds `pong` gets only itself reloaded. A load that finds the running mark (no `pagehide`) starts shared app panes suspended with the notice | §7.6 | `runtime-e2e` (Chromium, WebKit) |
 | WB-19 | `[secure]` a remote document that moves the pane with the keys to another workspace, closes it, or closes the current workspace; a share ended; an inventory removal; a suspension → the keys on the strip entry, never in another frame, this device's current workspace unchanged (or its neighbour when closed), the keys line visible. **A guest typing in a shared terminal; the owner stops sharing; Tab then Enter within 300 ms → no frame gets the keys, no pane's header activated**; fails with the 800 ms guard removed | §6.3 | vitest; `runtime-e2e` |
 
@@ -1131,7 +1146,6 @@ zoom or current workspace; a key path from app frames; any engine change.
 | Not storing empty panes | A split's chooser would vanish on reload and on other devices; one per workspace costs little (§4.2) |
 | `focus_out` from app frames, with an app-side listener | App script owns that realm: it could enter pane mode when it chooses (review S1-1; implementation notes §G.3) |
 | A zoomable free canvas | Scaled terminal text, overlapping frames and pointer routing over many frames; a shared canvas is LATER, with its own design |
-| Live resize while a divider is dragged | Resize storms on the engine and every viewer of a shared window |
 | Syncing the current workspace, keys and zoom | Devices would move each other's view |
 | An operation log or CRDT for the layout | One user's document, rarely written twice at once; the per-workspace merge and `normalise` suffice |
 | A frame message carrying the program's title | ADR-0003 §5 |

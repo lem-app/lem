@@ -104,6 +104,14 @@ type hostConn struct {
 	pingN          string
 	disconnectedAt time.Time
 
+	// What a connection that never established logs (logUnestablished):
+	// the ICE servers it was given, and the candidates of each type it
+	// gathered and was sent, and whether each side ended its candidates.
+	// Counts only.
+	stunURLs, turnURLs    int
+	gathered, remote      candidateCount
+	localDone, remoteDone bool
+
 	// asGuest makes a test's connection, which has no lease, a guest's.
 	asGuest bool
 }
@@ -148,8 +156,9 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 		limit = a.cfg.hooks.maxConns
 	}
 	a.mu.Lock()
-	if len(a.conns) >= limit || a.conns[m.CID] != nil {
+	if n := len(a.conns); n >= limit || a.conns[m.CID] != nil {
 		a.mu.Unlock()
+		a.logf("connection %s: refused: %d connections open or pending (at most %d), or the cid in use", m.CID, n, limit)
 		lease.Close()
 		a.sendConnError(m.CID, protocol.ReasonLease)
 		return
@@ -181,6 +190,15 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}}
 	for _, s := range servers {
 		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: s.URLs, Username: s.Username, Credential: s.Credential})
+		hc.mu.Lock()
+		for _, u := range s.URLs {
+			if strings.HasPrefix(u, "stun:") || strings.HasPrefix(u, "stuns:") {
+				hc.stunURLs++
+			} else {
+				hc.turnURLs++
+			}
+		}
+		hc.mu.Unlock()
 	}
 	if hc.relay {
 		// The signed transport (§8.1): only relay candidates are gathered,
@@ -351,6 +369,13 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 	if !over && !set && m.Candidate != "" {
 		hc.pendingICE = append(hc.pendingICE, m.Candidate)
 	}
+	switch {
+	case over:
+	case m.Candidate != "":
+		hc.remote.add(candidateType(m.Candidate))
+	default:
+		hc.remoteDone = true // the browser's end of candidates
+	}
 	hc.mu.Unlock()
 	switch {
 	case over:
@@ -374,6 +399,13 @@ func (hc *hostConn) onLocalCandidate(c *webrtc.ICECandidate) {
 	if h := hc.a.cfg.hooks.onGathered; h != nil && c != nil {
 		h(c)
 	}
+	hc.mu.Lock()
+	if c != nil {
+		hc.gathered.add(c.Typ.String())
+	} else {
+		hc.localDone = true // gathering complete
+	}
+	hc.mu.Unlock()
 	cand := ""
 	if c != nil {
 		if hc.relay && c.Typ != webrtc.ICECandidateTypeRelay {
@@ -556,6 +588,9 @@ func (hc *hostConn) close(r closeReason) {
 	for _, k := range gk {
 		hc.a.releaseResourceBudget(k)
 	}
+	if !est {
+		hc.logUnestablished(r, pc)
+	}
 	if pc != nil {
 		go func() { _ = pc.Close() }() // never from inside a pion callback's stack
 	}
@@ -570,6 +605,81 @@ func (hc *hostConn) close(r closeReason) {
 	} else {
 		a.sendConnError(hc.cid, r.audit)
 	}
+}
+
+// logUnestablished is the one line a connection that never established
+// leaves in the engine's log (journalctl): why it ended, ICE's state, how
+// many STUN and TURN URLs it was given, and how many candidates of each
+// type it gathered and was sent. Counts only: no address of either end or
+// of a server. When both sides ended their candidates with no
+// server-reflexive or relay one on either, no path exists unless both ends
+// share a network: the line says so, since that is what a deployment whose
+// STUN does not answer looks like. A connection closed while either side
+// was still gathering (the tab closed, Try again) gets no such hint.
+func (hc *hostConn) logUnestablished(r closeReason, pc *webrtc.PeerConnection) {
+	state := "not started"
+	if pc != nil {
+		state = pc.ICEConnectionState().String()
+	}
+	hc.mu.Lock()
+	stun, turn, local, remote := hc.stunURLs, hc.turnURLs, hc.gathered, hc.remote
+	done := hc.localDone && hc.remoteDone
+	hc.mu.Unlock()
+	hint := ""
+	if done && local.reflexive() == 0 && remote.reflexive() == 0 {
+		hint = "; no STUN or relay candidate on either side, so no path unless both ends share a network"
+	}
+	hc.a.logf("connection %s: not established (%s): ice %s; servers stun=%d turn=%d; gathered %s; received %s%s",
+		hc.cid, closeWhy(r), state, stun, turn, local, remote, hint)
+}
+
+// closeWhy says why a connection that never established ended.
+func closeWhy(r closeReason) string {
+	switch r.wire {
+	case "failed":
+		return "ICE or DTLS failed"
+	case "lease":
+		return "the handshake deadline or the lease"
+	case "peer":
+		return "closed by the peer"
+	}
+	return r.wire
+}
+
+// candidateCount counts ICE candidates by type.
+type candidateCount struct{ host, srflx, prflx, relay int }
+
+func (c *candidateCount) add(typ string) {
+	switch typ {
+	case "host":
+		c.host++
+	case "srflx":
+		c.srflx++
+	case "prflx":
+		c.prflx++
+	case "relay":
+		c.relay++
+	}
+}
+
+// reflexive counts what only a STUN or TURN server gives: server-reflexive
+// and relay candidates.
+func (c candidateCount) reflexive() int { return c.srflx + c.relay }
+
+func (c candidateCount) String() string {
+	return fmt.Sprintf("host=%d srflx=%d prflx=%d relay=%d", c.host, c.srflx, c.prflx, c.relay)
+}
+
+// candidateType is a candidate line's type ("candidate:1 1 udp 1
+// 192.0.2.1 9 typ host" is host), or "".
+func candidateType(candidate string) string {
+	f := strings.Fields(candidate)
+	for i := 0; i+1 < len(f); i++ {
+		if f[i] == "typ" {
+			return f[i+1]
+		}
+	}
+	return ""
 }
 
 func (a *Engine) sendConnError(cid string, reason protocol.Reason) {

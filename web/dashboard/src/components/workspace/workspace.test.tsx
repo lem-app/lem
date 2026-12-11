@@ -25,10 +25,12 @@ import type { CreateOutcome } from '@/components/dialogs/create';
 import type { ConnSnapshot } from '@/runtime/connection';
 import { railKey } from '@/runtime/persist';
 import type { WorkspaceDoc } from '@/runtime/workspace-doc';
-import { FULL_NOTICE, Workspace, WorkspaceFull, type Tab } from '@/runtime/workspace';
+import { FULL_NOTICE, Workspaces, WorkspaceFull, type Tab } from '@/runtime/workspace';
 import { SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
-import { GIVE_MS, LAND_MS, POLL_MS } from '@/runtime/focus-guard';
+import { GIVE_MS, HUSH_MS, LAND_MS, POLL_MS, SWALLOW_MS } from '@/runtime/focus-guard';
+import { leaf, split, type Layout } from '@/runtime/layout/model';
+import { wid } from '@/test-layout';
 import { ARM_MS as STILL_ARM_MS } from './StillLoading';
 import { FrameHost } from '@/runtime/frame-host';
 import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
@@ -110,6 +112,8 @@ vi.mock('@lem/runtime/lem-label.js', () => ({
 const CFG = { cpOrigin: 'https://app.lem.test', originSuffix: 'u.lem.test', originPort: '', build: 'b' };
 
 const ALPHA = machine('m_a', 'alpha');
+/** alpha under a machine ID of the minted form, as version 2 keeps. */
+const MINTED = machine('m_01JDX5Q0Z8K3M4N5P6R7S8T9MA', 'alpha');
 const term = (id: string, label: string, state: TerminalItem['state'] = 'running'): TerminalItem => ({
   ref: { kind: 'terminal', id },
   label,
@@ -146,7 +150,7 @@ function setup(
   machines: () => MachineSummary[] = () => [ALPHA],
   lists: Record<string, InventoryItem[]> = {},
 ) {
-  const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+  const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
   if (stored !== null) ws.adopt(stored);
   const r = renderSignedIn(
     <>
@@ -164,10 +168,10 @@ function setup(
   return { ...r, ws };
 }
 
-async function open(ws: Workspace, item: InventoryItem): Promise<Tab> {
+async function open(ws: Workspaces, item: InventoryItem, m: MachineSummary = ALPHA): Promise<Tab> {
   let id = '';
   await act(async () => {
-    id = await ws.open(ALPHA.machine_id, ALPHA.alias, item);
+    id = await ws.open(m.machine_id, m.alias, item);
   });
   const tab = ws.snapshot.tabs.find((t) => t.id === id);
   if (tab === undefined) throw new Error('no tab');
@@ -182,6 +186,8 @@ const el = (t: Tab): HTMLIFrameElement => {
 };
 const slots = () => screen.getAllByTestId(/^slot-/);
 const classes = (el: Element) => el.className.split(/\s+/);
+/** Where an element is in the panes' grid (runtime/layout/place.ts): row, column. */
+const area = (el: HTMLElement) => [el.style.gridRow, el.style.gridColumn];
 
 /** The document the control plane has for u_1, adopted by the next setup. */
 let stored: WorkspaceDoc | null = null;
@@ -247,32 +253,42 @@ describe('Workspace', () => {
     const [sa, sb] = before as [HTMLElement, HTMLElement];
 
     // One pane: the tab shown last; the other is hidden.
-    expect(classes(sb)).toEqual(expect.arrayContaining(['row-start-2', 'col-start-1']));
+    // Today's grids, drawn from the tree: one pane a column of head and body.
+    expect(grid.style.gridTemplateColumns).toBe('minmax(0, 10000fr)');
+    expect(grid.style.gridTemplateRows).toBe('auto minmax(0, 10000fr)');
+    expect(area(sb)).toEqual(['2 / 3', '1 / 2']);
     expect(classes(sa)).toContain('hidden');
 
     fireEvent.click(screen.getByRole('button', { name: /^Split/ }));
     expect(ws.snapshot.layout).toBe('split');
-    expect(classes(grid)).toContain('grid-cols-2');
+    expect(grid.style.gridTemplateColumns).toBe('minmax(0, 5000fr) minmax(0, 5000fr)');
+    expect(classes(grid)).toContain('gap-x-3');
     fireEvent.click(screen.getByRole('button', { name: 'Right pane: choose to open tabs here' }));
     expect(
       screen.getByRole('button', { name: 'Right pane (tabs open here)' }).getAttribute('aria-pressed'),
     ).toBe('true');
     fireEvent.click(within(screen.getByTestId('tab-trm_1')).getAllByRole('button')[0] as HTMLElement);
     expect(ws.snapshot.panes).toEqual([b.id, a.id]);
-    expect(classes(sb)).toEqual(expect.arrayContaining(['row-start-2', 'col-start-1']));
-    expect(classes(sa)).toEqual(expect.arrayContaining(['row-start-2', 'col-start-2']));
+    expect(area(sb)).toEqual(['2 / 3', '1 / 2']);
+    expect(area(sa)).toEqual(['2 / 3', '2 / 3']);
 
     fireEvent.click(screen.getByRole('button', { name: /^Stack/ }));
     expect(ws.snapshot.layout).toBe('stack');
-    expect(classes(grid)).toContain('grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]');
+    expect(grid.style.gridTemplateColumns).toBe('minmax(0, 10000fr)');
+    expect(grid.style.gridTemplateRows).toBe('auto minmax(0, 5000fr) auto minmax(0, 5000fr)');
     expect(screen.getByRole('button', { name: 'Bottom pane (tabs open here)' })).toBeTruthy();
-    expect(classes(sb)).toEqual(expect.arrayContaining(['row-start-2', 'col-start-1']));
-    expect(classes(sa)).toEqual(expect.arrayContaining(['row-start-4', 'col-start-1']));
+    expect(area(sb)).toEqual(['2 / 3', '1 / 2']);
+    expect(area(sa)).toEqual(['4 / 5', '1 / 2']);
+    // The lower head keeps today's gap above it.
+    const heads = [screen.getByTestId('pane-top-0'), screen.getByTestId('pane-top-1')];
+    expect(heads.map((h) => h.style.gridRow)).toEqual(['1', '3']);
+    expect(classes(heads[0] as HTMLElement)).not.toContain('mt-3');
+    expect(classes(heads[1] as HTMLElement)).toContain('mt-3');
 
     // Back to one pane: the focused (bottom) pane's tab stays.
     fireEvent.click(screen.getByRole('button', { name: /^Single pane \(layout now/ }));
     expect(ws.snapshot).toMatchObject({ layout: 'single', panes: [a.id, null] });
-    expect(classes(sa)).toEqual(expect.arrayContaining(['row-start-2', 'col-start-1']));
+    expect(area(sa)).toEqual(['2 / 3', '1 / 2']);
     expect(classes(sb)).toContain('hidden');
 
     // Full screen: the tab alone, then back.
@@ -562,7 +578,7 @@ describe('Workspace from the control plane', () => {
       useSaved: vi.fn(),
       tryAgain: vi.fn(),
     };
-    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
     renderSignedIn(<WorkspaceView visible />, {
       api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
       lem: { workspace: ws, workspaceSync: sync },
@@ -1016,7 +1032,7 @@ describe('Typing on a phone', () => {
     };
     const sharing = new SharingStore(api as unknown as Api, { on: true });
     await sharing.refresh('owned');
-    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
     const r = renderSignedIn(<Shell />, { api, lem: { workspace: ws }, sharing });
     await screen.findByRole('region', { name: 'Workspace' });
     return { ...r, ws, keyboard };
@@ -1171,24 +1187,36 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   };
 
   /** shell in the left pane, web in the right, build in a tab not shown;
-   * the keys in shell by a press on its pane. */
-  async function typing() {
+   * the keys in shell by a press on its pane. panes: LEM_PANES on. */
+  async function typing(panes = false) {
     const toasts = new ToastStore();
-    const ws = new Workspace(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined, {
+      panes,
+    });
+    // Version 2 keeps only panes on a machine ID of the minted form.
+    const m = panes ? MINTED : ALPHA;
     renderSignedIn(<WorkspaceView visible />, {
       api: {
-        machines: async () => ({ machines: [ALPHA] }),
+        machines: async () => ({ machines: [m] }),
         resources: async (id: string) => list(id, [SHELL, BUILD, WEB, NEXT]),
       },
       lem: { workspace: ws },
       toasts,
     });
-    const shell = await open(ws, SHELL);
-    const build = await open(ws, BUILD);
+    const shell = await open(ws, SHELL, m);
+    const build = await open(ws, BUILD, m);
     act(() => ws.show(shell.id));
-    act(() => ws.setLayout('split'));
-    act(() => ws.setFocus(1));
-    const web = await open(ws, WEB);
+    if (panes) {
+      // Version 2: build opened in a workspace of its own (no empty pane
+      // where shell is); an empty pane beside shell takes web.
+      act(() => {
+        ws.splitPane(shell.id, 'right');
+      });
+    } else {
+      act(() => ws.setLayout('split'));
+      act(() => ws.setFocus(1));
+    }
+    const web = await open(ws, WEB, m);
     await wait(POLL_MS * 3);
     press(cover(shell));
     await wait(POLL_MS * 3);
@@ -1554,5 +1582,181 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     expect(document.activeElement, '[secure] Type in gave nothing').toBe(el(web));
     expect(screen.queryByTestId('toast')).toBeNull();
+  });
+
+  describe('LEM_PANES on (ADR-0015 §5.1, §6.2, §6.3)', () => {
+    /** typing, with LEM_PANES on, and past any swallow of its own (a give's
+     * late answer taken back as typing sets up): what follows is the test's. */
+    const panesOn = async () => {
+      const r = await typing(true);
+      await wait(SWALLOW_MS);
+      return r;
+    };
+    /** The model now: shell and web side by side in the current workspace,
+     * build alone in another (wid(9)). */
+    const twoWorkspaces = (ws: Workspaces, shell: Tab, web: Tab, build: Tab): Layout => {
+      const l = ws.toLayout();
+      return {
+        ...l,
+        workspaces: [
+          {
+            id: l.workspaces[0]?.id ?? wid(0),
+            root: split('row', [leaf(shell.id, 5000), leaf(web.id, 5000)]),
+          },
+          { id: wid(9), root: leaf(build.id) },
+        ],
+      };
+    };
+    /** Enter on the Type in of a pane: was it held back? */
+    const enterOn = (name: string): KeyboardEvent => {
+      const b = screen.getByRole('button', { name });
+      act(() => b.focus());
+      const e = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        b.dispatchEvent(e);
+      });
+      return e;
+    };
+    const line = () => screen.getByTestId('keys-line');
+    const watchFrames = () => {
+      const removed: Node[] = [];
+      const o = new MutationObserver((rs) => rs.forEach((r) => removed.push(...r.removedNodes)));
+      o.observe(screen.getByTestId('panes'), { childList: true, subtree: true });
+      return () => {
+        o.disconnect();
+        return removed.filter(
+          (n) =>
+            n instanceof HTMLIFrameElement ||
+            (n instanceof HTMLElement && n.querySelector('iframe') !== null),
+        );
+      };
+    };
+
+    it('[secure] another device’s document takes the pane with the keys away: the keys to the Workspace, the keys line says so, and Enter presses nothing for HUSH_MS', async () => {
+      const { ws, shell, web, build, toasts } = await panesOn();
+      expect(document.activeElement).toBe(el(shell));
+      const frames = ws.snapshot.tabs.map((t) => t.host?.el);
+      const gone = watchFrames();
+      const l = ws.toLayout();
+      // Another device put shell in a workspace of its own; web alone here.
+      act(() =>
+        ws.adoptLayout({
+          ...l,
+          workspaces: [
+            { id: l.workspaces[0]?.id ?? wid(0), root: leaf(web.id) },
+            { id: wid(9), root: split('row', [leaf(shell.id, 5000), leaf(build.id, 5000)]) },
+          ],
+        }),
+      );
+      await wait(POLL_MS * 3);
+      expect(document.activeElement, '[secure] the hidden terminal kept the keys').toBe(region());
+      expect(line().textContent).toBe('Keys: Workspace. "shell" on "alpha" is no longer shown.');
+      expect(toasts.getSnapshot(), 'no strike: nothing the frame did').toEqual([]);
+      // Tab, Enter: the Enter typed for the terminal reaches no button.
+      expect(enterOn('Type in web on alpha').defaultPrevented, '[secure] Enter pressed a D button').toBe(
+        true,
+      );
+      await wait(POLL_MS * 3);
+      expect(document.activeElement).not.toBe(el(web));
+      await wait(HUSH_MS);
+      expect(enterOn('Type in web on alpha').defaultPrevented, 'past HUSH_MS').toBe(false);
+      // No frame moved or reloaded.
+      expect(gone(), 'a frame left the DOM').toEqual([]);
+      expect(ws.snapshot.tabs.map((t) => t.host?.el)).toEqual(frames);
+      expect(ws.currentWorkspace, 'another device switched the workspace').toBe(l.workspaces[0]?.id);
+    });
+
+    it('the user’s own switch: the keys to the Workspace, no line, nothing held back; no frame moved', async () => {
+      const { ws, shell, web, build, toasts } = await panesOn();
+      act(() => ws.adoptLayout(twoWorkspaces(ws, shell, web, build)));
+      await wait(POLL_MS * 3);
+      expect(document.activeElement, 'the keys stayed where the user put them').toBe(el(shell));
+      const frames = ws.snapshot.tabs.map((t) => t.host?.el);
+      const gone = watchFrames();
+      act(() => {
+        ws.switchTo(wid(9));
+      });
+      await wait(POLL_MS * 3);
+      expect(document.activeElement).toBe(region());
+      expect(line().textContent).toBe('');
+      expect(classes(screen.getByTestId(`slot-${build.ref.id}`))).not.toContain('hidden');
+      expect(classes(screen.getByTestId(`slot-${shell.ref.id}`))).toContain('hidden');
+      act(() => {
+        ws.switchTo(ws.workspaceIds[0] ?? '');
+      });
+      await wait(POLL_MS * 3);
+      expect(toasts.getSnapshot(), 'no strike').toEqual([]);
+      expect(line().textContent).toBe('');
+      expect(enterOn('Type in web on alpha').defaultPrevented).toBe(false);
+      expect(gone(), 'a frame left the DOM').toEqual([]);
+      expect(ws.snapshot.tabs.map((t) => t.host?.el)).toEqual(frames);
+      for (const t of [shell, web, build])
+        expect(el(t).parentElement?.parentElement).toBe(screen.getByTestId(`slot-${t.ref.id}`));
+    });
+
+    it('[secure] a share ending with the keys in its pane: the keys to the Workspace, said, and Enter held back', async () => {
+      const { ws, toasts } = await panesOn();
+      let id = '';
+      await act(async () => {
+        id = await ws.openShared(
+          share({
+            id: 'shr_g',
+            machine_id: MINTED.machine_id,
+            resource: 'trm_g',
+            role: 'terminal.typist',
+            state: 'active',
+            owner_id: 'u_o',
+            owner_name: 'Alice',
+          }),
+          { label: 'theirs', machine: 'their-laptop', owner: 'Alice' },
+        );
+      });
+      const g = ws.snapshot.tabs.find((x) => x.id === id);
+      if (g === undefined) throw new Error('no tab');
+      await wait(POLL_MS * 3);
+      if (screen.queryByTestId(`cover-${g.ref.id}`) !== null) press(cover(g));
+      await wait(POLL_MS * 3);
+      expect(document.activeElement).toBe(el(g));
+      // The owner stops sharing: the frame's stream ends.
+      act(() => fake(g).set({ viewEnd: 'ended' }));
+      await wait(POLL_MS * 3);
+      expect(document.activeElement, '[secure] the ended view kept the keys').toBe(region());
+      expect(line().textContent).toContain('Keys: Workspace. "theirs"');
+      expect(enterOn('Type in shell on alpha').defaultPrevented, '[secure] Enter pressed a D button').toBe(
+        true,
+      );
+      expect(toasts.getSnapshot()).toEqual([]);
+    });
+
+    it('the split’s weights are the stored tree’s', async () => {
+      const { ws, shell, web, build } = await panesOn();
+      const l = twoWorkspaces(ws, shell, web, build);
+      act(() =>
+        ws.adoptLayout({
+          ...l,
+          workspaces: l.workspaces.map((w, i) =>
+            i === 0 ? { ...w, root: split('row', [leaf(shell.id, 3000), leaf(web.id, 7000)]) } : w,
+          ),
+        }),
+      );
+      // The divider between them says where it is, in percent (§5.4).
+      expect(screen.getByRole('separator', { name: 'Resize panes' }).getAttribute('aria-valuenow')).toBe(
+        '30',
+      );
+      // Each keyboard step is said at once, before it is committed (review of
+      // #305, S3-5): the value follows the live weights.
+      const sep = screen.getByRole('separator', { name: 'Resize panes' });
+      fireEvent.keyDown(sep, { key: 'ArrowRight' });
+      expect(sep.getAttribute('aria-valuenow')).toBe('35');
+      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize panes' }), { key: 'ArrowRight' });
+      expect(screen.getByRole('separator', { name: 'Resize panes' }).getAttribute('aria-valuenow')).toBe(
+        '40',
+      );
+    });
   });
 });

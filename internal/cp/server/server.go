@@ -171,7 +171,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir, Providers: providers,
 		// The runtime's switch is the CP's one switch (ADR-0014 §11): off
 		// unless turned on and the frames are cross-site with D.
-		OwnTab: cfg.OwnTabs()})
+		OwnTab: cfg.OwnTabs(), Staging: stagingMeta(cfg, now())})
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -704,4 +704,13 @@ func (c *Core) session(w http.ResponseWriter, r *http.Request) (auth.Principal, 
 		return auth.Principal{}, false
 	}
 	return p, true
+}
+
+// stagingMeta is index.html's lem-staging value: what a staging deployment
+// runs (config.Staging, serve.StagingMeta), "" in production.
+func stagingMeta(cfg *config.Config, started time.Time) string {
+	if cfg.Staging == nil {
+		return ""
+	}
+	return serve.StagingMeta(cfg.Staging.Commit, cfg.Staging.Image, started)
 }

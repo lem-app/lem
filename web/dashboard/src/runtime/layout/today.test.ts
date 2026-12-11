@@ -71,13 +71,13 @@ describe('project: a migrated version 1 shows as it did', () => {
     }
   });
 
-  it('a tree only a later build makes: its first two leaves; a share’s pane is not a tab here', () => {
+  it('a tree only a later build makes: its first two leaves; a share’s pane is a tab, its share said apart', () => {
     const l = normal(row(L(1), col(L(2), L(3))), L(4));
     l.panes = l.panes.map((p) => (p.id === pid(4) ? { ...p, share_id: shareId(1) } : p));
-    const p = project(l, wid(0), 0, 1).doc;
-    expect(p).toEqual({
+    const pr = project(l, wid(0), 0, 1);
+    expect(pr.doc).toEqual({
       v: 1,
-      tabs: [1, 2, 3].map((i) => {
+      tabs: [1, 2, 3, 4].map((i) => {
         const t = tpane(i);
         return { id: t.id, machine_id: t.machine_id, kind: t.kind, ref: t.ref };
       }),
@@ -85,13 +85,14 @@ describe('project: a migrated version 1 shows as it did', () => {
       panes: [pid(1), pid(2)],
       focus: 1,
     });
+    expect([...pr.shares]).toEqual([[pid(4), shareId(1)]]);
     // The current workspace closed elsewhere: the one now at its place.
     expect(project(l, wid(7), 1, 0).current).toBe(wid(1));
   });
 });
 
 describe('fold: a change in today’s view, in the model', () => {
-  const tabsOf = (l: Layout): PaneDoc[] => l.panes.filter((p) => p.share_id === undefined);
+  const tabsOf = (l: Layout): PaneDoc[] => l.panes;
 
   it('nothing changed: the model as it was, a later build’s tree included', () => {
     const l = normal(row(L(1), col(L(2), L(3))), L(4));
@@ -136,11 +137,20 @@ describe('fold: a change in today’s view, in the model', () => {
     expect(out.workspaces[0]?.root).toEqual(split('row', [leaf(pid(1), 5000), leaf(null, 5000)]));
   });
 
-  it('a share’s pane in the model is kept as it is: today’s view never shows or closes it', () => {
-    const l = normal(L(1), L(2));
+  it('a share’s pane is a pane like any other: kept in its place, with its share; closed in the view, gone', () => {
+    const l = normal(L(2), L(1));
     l.panes = l.panes.map((p) => (p.id === pid(2) ? { ...p, share_id: shareId(1) } : p));
-    const out = fold(l, wid(0), tabsOf(l), { layout: 'stack', slots: [pid(1), null] }, newId);
-    expect(out.panes.map((p) => p.id)).toEqual([pid(1), pid(2)]);
-    expect(shape(out)).toEqual([[pid(1)], [pid(2)]]);
+    const out = fold(l, wid(0), tabsOf(l), { layout: 'stack', slots: [pid(2), null] }, newId);
+    // Not moved to the end (review of #298, S3-2): written back as it was read.
+    expect(out.panes).toEqual(l.panes);
+    expect(shape(out)).toEqual([[pid(2)], [pid(1)]]);
+    const closed = fold(
+      out,
+      wid(0),
+      tabsOf(out).filter((p) => p.id !== pid(2)),
+      { layout: 'stack', slots: [null, null] },
+      newId,
+    );
+    expect(closed.panes.map((p) => p.id)).toEqual([pid(1)]);
   });
 });

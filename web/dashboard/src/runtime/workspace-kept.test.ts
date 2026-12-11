@@ -28,7 +28,7 @@ import { forgetWorkspaces, railKey } from './persist';
 import {
   FULL_NOTICE,
   PLACEHOLDER,
-  Workspace,
+  Workspaces,
   WorkspaceFull,
   type InventoryState,
   type Tab,
@@ -100,15 +100,15 @@ const inv = (items: (TerminalItem | AppItem)[], m: MachineSummary = ALPHA): Inve
     machines: { state: 'ok', value: [m] },
     resources: m.status === 'active' ? { m_1: list(items) } : {},
   });
-const page = (user = 'u_1') => new Workspace(CFG, {} as never, {} as never, user);
-const ids = (w: Workspace) => w.snapshot.tabs.map((t) => t.ref.id);
-const idle = (w: Workspace) => w.snapshot.tabs.map((t) => t.idle);
+const page = (user = 'u_1') => new Workspaces(CFG, {} as never, {} as never, user);
+const ids = (w: Workspaces) => w.snapshot.tabs.map((t) => t.ref.id);
+const idle = (w: Workspaces) => w.snapshot.tabs.map((t) => t.idle);
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const conn = (t: Tab | undefined) => {
   if (t?.conn == null) throw new Error('no connection');
   return t.conn;
 };
-const itemOf = (w: Workspace, id: string) => {
+const itemOf = (w: Workspaces, id: string) => {
   const item = w.snapshot.tabs.find((t) => t.id === id)?.item;
   if (item == null) throw new Error('no item');
   return item;

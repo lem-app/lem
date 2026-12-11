@@ -18,6 +18,7 @@
 
 import { test, expect } from '@playwright/test';
 import { SECURE } from '../lib/rt.ts';
+import { NOT_SETTLED, test as ft } from '../lib/fixtures.ts';
 
 test('plant: flake', async ({}, info) => {
   expect(info.retry, 'the first attempt fails').toBe(1);
@@ -25,4 +26,15 @@ test('plant: flake', async ({}, info) => {
 
 test('plant: secure flake', async ({}, info) => {
   expect(info.retry, `${SECURE} the first attempt fails`).toBe(1);
+});
+
+// The suite's test (lib/fixtures.ts) fails a test whose page logged
+// NotSettled, as the dashboard's release build does (review of #302, S3-7);
+// another console error fails nothing.
+ft('plant: not settled', async ({ page }) => {
+  await page.evaluate((m) => console.error(`${m}: normalise's second pass changed the layout`), NOT_SETTLED);
+});
+
+ft('plant: another console error', async ({ page }) => {
+  await page.evaluate(() => console.error('Error: something else'));
 });

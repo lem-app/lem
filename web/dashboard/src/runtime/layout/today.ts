@@ -19,13 +19,15 @@
  * controls). The model is what is stored and merged; the view is what today's
  * controls show and change:
  *
- *   - project: the view of a model. The tabs are the panes today's view can
- *     open (not those of a share: this build keeps a guest's tab in its page
- *     only, as before), in the document's order. The panes and the layout are
- *     this device's current workspace: one leaf is single, a row split, a
- *     column stack, showing its first two leaves (a tree only a later build
- *     makes is shown so, and kept as it is until changed here).
- *   - fold: a change made in the view, made in the model. Tabs closed lose
+ *   - project: the view of a model. The tabs are every pane, in the
+ *     document's order, a share's too (ADR-0015 §8: shared panes are synced;
+ *     `shares` says which pane is through which share, which version 1's tab
+ *     cannot). The panes and the layout are this device's current workspace:
+ *     one leaf is single, a row split, a column stack, showing its first two
+ *     leaves (a tree only a later build makes is shown so, and kept as it is
+ *     until changed here).
+ *   - fold: a change made in the view, made in the model. The view's tabs
+ *     are every pane there is, in order (a share's with its share_id). Tabs closed lose
  *     their leaves (in the current workspace, the leaf becomes its empty
  *     pane, so the pane stays as the view has it). When the arrangement
  *     changed, the current workspace's tree is rebuilt from it; a pane shown
@@ -61,9 +63,6 @@ export interface Arrangement {
   slots: readonly [string | null, string | null];
 }
 
-/** Whether today's view has a pane as a tab: not a share's (kept in the page only). */
-export const opensHere = (p: PaneDoc): boolean => p.share_id === undefined;
-
 /** A workspace as today's view shows it; `shows` says which panes it has as tabs. */
 export function arrangement(w: Item, shows: (paneId: string) => boolean): Arrangement {
   const pick = (lf: LeafNode | undefined): string | null =>
@@ -86,27 +85,28 @@ export function currentOf(l: Layout, current: string, at: number): { item: Item;
   return { item, index: Math.max(0, index) };
 }
 
-/** The version-1-shaped view of a model on this device. */
+/** The version-1-shaped view of a model on this device, and the share each
+ * shared pane is through (by pane ID). */
 export function project(
   l: Layout,
   current: string,
   at: number,
   focus: 0 | 1,
-): { current: string; index: number; doc: WorkspaceStateV1 } {
+): { current: string; index: number; doc: WorkspaceStateV1; shares: ReadonlyMap<string, string> } {
   const { item, index } = currentOf(l, current, at);
-  // share_id left out: a version-1 tab has none.
-  const tabs = l.panes
-    .filter(opensHere)
-    .map((p) =>
-      p.kind === 'app'
-        ? { id: p.id, machine_id: p.machine_id, kind: p.kind, ref: p.ref }
-        : { id: p.id, machine_id: p.machine_id, kind: p.kind, ref: p.ref },
-    );
+  // share_id apart: a version-1 tab has none.
+  const tabs = l.panes.map((p) =>
+    p.kind === 'app'
+      ? { id: p.id, machine_id: p.machine_id, kind: p.kind, ref: p.ref }
+      : { id: p.id, machine_id: p.machine_id, kind: p.kind, ref: p.ref },
+  );
+  const shares = new Map(l.panes.flatMap((p) => (p.share_id === undefined ? [] : [[p.id, p.share_id]])));
   const has = new Set(tabs.map((t) => t.id));
   const a = arrangement(item, (id) => has.has(id));
   return {
     current: item.id,
     index,
+    shares,
     doc: {
       v: 1,
       tabs,
@@ -125,9 +125,8 @@ function mapLeaves(n: TreeNode, f: (x: LeafNode) => LeafNode): TreeNode {
 
 /**
  * The model after a change made in today's view: `panes`, the tabs it has
- * (a guest's left out), in order; `arranged`, its layout and the tab in each
- * pane (a guest's tab counts as no tab). `newId` names the workspaces it
- * makes.
+ * (a share's with its share_id), in order; `arranged`, its layout and the
+ * tab in each pane. `newId` names the workspaces it makes.
  */
 export function fold(
   model: Layout,
@@ -137,8 +136,8 @@ export function fold(
   newId: () => string,
 ): Layout {
   const here = new Set(panes.map((p) => p.id));
-  const kept = [...panes, ...model.panes.filter((p) => !opensHere(p) && !here.has(p.id))];
-  const keep = new Set(kept.map((p) => p.id));
+  const kept = [...panes];
+  const keep = here;
   const ci = Math.max(
     0,
     model.workspaces.findIndex((w) => w.id === current),

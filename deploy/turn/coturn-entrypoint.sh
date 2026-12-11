@@ -25,7 +25,8 @@
 #   total-quota              LEM_TURN_TOTAL_QUOTA
 #   cert, pkey               lego's turn.crt and turn.key
 #   denied-peer-ip,          one line per range in LEM_TURN_DENIED_PEERS and
-#   allowed-peer-ip          LEM_TURN_ALLOWED_PEERS
+#   allowed-peer-ip          LEM_TURN_ALLOWED_PEERS (each refused at start
+#                            unless coturn reads it as written: range())
 # Every other line is the template's. With LEM_TURN_METER=1 (a relay
 # allowance, ADR-0006 Appendix C) it also sets what the relay meter needs:
 #   verbose                  the allocation and usage lines the meter reads
@@ -53,22 +54,121 @@ ipv4() {
   IFS=$old_ifs
   [ "$#" = 4 ] || return 1
   for o in "$@"; do
+    # No leading zero: shell arithmetic would read 010 as octal.
+    case "$o" in 0?*) return 1 ;; esac
     [ "$o" -le 255 ] 2>/dev/null || return 1
   done
 }
 
+# v4int A: a checked IPv4 address as a number.
+v4int() {
+  old_ifs=$IFS
+  IFS=.
+  # shellcheck disable=SC2086 # split on the dots on purpose
+  set -- $1
+  IFS=$old_ifs
+  echo $((($1 << 24) + ($2 << 16) + ($3 << 8) + $4))
+}
+
+# v6groups G: colon-separated groups, each printed as 4 hex digits.
+v6groups() {
+  [ -n "$1" ] || return 0
+  case "$1" in :* | *:) return 1 ;; esac
+  old_ifs=$IFS
+  IFS=:
+  # shellcheck disable=SC2086 # split on the colons on purpose
+  set -- $1
+  IFS=$old_ifs
+  for g in "$@"; do
+    case "$g" in "" | ?????* | *[!0-9A-Fa-f]*) return 1 ;; esac
+    printf '%04x' "0x$g"
+  done
+}
+
+# v6hex A: an IPv6 address as 32 lower-case hex digits, or failure.
+v6hex() {
+  a=$1
+  case "$a" in "" | *[!0-9A-Fa-f:.]* | *:::* | *::*::*) return 1 ;; esac
+  case "$a" in
+    *.*)
+      t=${a##*:}
+      ipv4 "$t" || return 1
+      n=$(v4int "$t")
+      a="${a%:*}:$(printf '%x:%x' $((n >> 16)) $((n & 65535)))"
+      ;;
+  esac
+  case "$a" in
+    *::*) l=${a%%::*} r=${a#*::} comp=1 ;;
+    *) l=$a r="" comp=0 ;;
+  esac
+  hl=$(v6groups "$l") || return 1
+  hr=$(v6groups "$r") || return 1
+  fill=$((8 - ${#hl} / 4 - ${#hr} / 4))
+  if [ "$comp" = 1 ]; then [ "$fill" -ge 1 ] || return 1; else [ "$fill" = 0 ] || return 1; fi
+  z=""
+  while [ "$fill" -gt 0 ]; do
+    z="${z}0000"
+    fill=$((fill - 1))
+  done
+  echo "$hl$z$hr"
+}
+
+# hexle A B: A <= B, both 32 hex digits.
+hexle() {
+  a=$1 b=$2
+  while [ -n "$a" ]; do
+    x=$((0x$(printf %.8s "$a")))
+    y=$((0x$(printf %.8s "$b")))
+    [ "$x" -lt "$y" ] && return 0
+    [ "$x" -gt "$y" ] && return 1
+    a=${a#????????} b=${b#????????}
+  done
+  return 0
+}
+
+# range R: a first-last range coturn reads as written, or it prints why
+# not and fails. coturn 4.19.2 reads an all-zero end as "no bound" on that
+# side, and orders every IPv4 address below every IPv6 one
+# (ioa_addr_in_range, addr_less_eq): so ::-<IPv6>, 0.0.0.0-0.0.0.0,
+# 10.0.0.0-0.0.0.0 or 10.0.0.0-::1 would each match far more than it says,
+# and in LEM_TURN_ALLOWED_PEERS open the relay to every private network.
 range() {
   case "$1" in
-    *[!0-9A-Fa-f.:-]* | -* | *- | "") return 1 ;;
-    *-*) return 0 ;;
-    *) return 1 ;;
+    *[!0-9A-Fa-f.:-]* | -* | *- | *-*-*) echo "not one first-last range" && return 1 ;;
+    *-*) ;;
+    *) echo "not a first-last range" && return 1 ;;
   esac
+  lo=${1%-*} hi=${1#*-}
+  case "$lo" in *:*) flo=6 ;; *) flo=4 ;; esac
+  case "$hi" in *:*) fhi=6 ;; *) fhi=4 ;; esac
+  [ "$flo" = "$fhi" ] || { echo "its ends are of two families (coturn orders every IPv4 address below every IPv6 one)" && return 1; }
+  if [ "$flo" = 4 ]; then
+    { ipv4 "$lo" && ipv4 "$hi"; } || { echo "not two IPv4 addresses" && return 1; }
+    a=$(v4int "$lo") b=$(v4int "$hi")
+    { [ "$a" != 0 ] && [ "$b" != 0 ]; } || { echo "an end is 0.0.0.0, which coturn reads as no bound" && return 1; }
+    [ "$a" -le "$b" ] || { echo "its first address is above its last" && return 1; }
+  else
+    { a=$(v6hex "$lo") && b=$(v6hex "$hi"); } || { echo "not two IPv6 addresses" && return 1; }
+    zero=00000000000000000000000000000000
+    { [ "$a" != "$zero" ] && [ "$b" != "$zero" ]; } || { echo "an end is ::, which coturn reads as no bound" && return 1; }
+    hexle "$a" "$b" || { echo "its first address is above its last" && return 1; }
+  fi
 }
 
 : "${LEM_TURN_REALM:?}" "${LEM_TURN_PUBLIC_IP:?}" "${LEM_TURN_PRIVATE_IP:?}"
 total="${LEM_TURN_TOTAL_QUOTA:-160}"
 ipv4 "$LEM_TURN_PUBLIC_IP" || fail "LEM_TURN_PUBLIC_IP is not an IPv4 address: $LEM_TURN_PUBLIC_IP"
 ipv4 "$LEM_TURN_PRIVATE_IP" || fail "LEM_TURN_PRIVATE_IP is not an IPv4 address: $LEM_TURN_PRIVATE_IP"
+# coturn allows external-ip's private part as a peer by itself: 0.0.0.0
+# there would allow every peer.
+[ "$(v4int "$LEM_TURN_PUBLIC_IP")" != 0 ] || fail "LEM_TURN_PUBLIC_IP is 0.0.0.0, which coturn reads as any address"
+[ "$(v4int "$LEM_TURN_PRIVATE_IP")" != 0 ] || fail "LEM_TURN_PRIVATE_IP is 0.0.0.0, which coturn reads as any address: every peer would be allowed"
+for r in ${LEM_TURN_DENIED_PEERS:-}; do
+  why="$(range "$r")" || fail "LEM_TURN_DENIED_PEERS: $r: $why"
+done
+for r in ${LEM_TURN_ALLOWED_PEERS:-}; do
+  why="$(range "$r")" || fail "LEM_TURN_ALLOWED_PEERS: $r: $why"
+done
 case "$LEM_TURN_REALM" in
   *[!A-Za-z0-9.-]* | "") fail "LEM_TURN_REALM is not a host name: $LEM_TURN_REALM" ;;
 esac
@@ -130,12 +230,11 @@ done <"$template"
 if [ "$meter" = 1 ]; then
   printf 'verbose\ncli\ncli-password=%s\n' "$cli" >>"$out"
 fi
+# Each range checked at the top (range()).
 for r in ${LEM_TURN_DENIED_PEERS:-}; do
-  range "$r" || fail "LEM_TURN_DENIED_PEERS: $r is not a first-last range"
   printf 'denied-peer-ip=%s\n' "$r" >>"$out"
 done
 for r in ${LEM_TURN_ALLOWED_PEERS:-}; do
-  range "$r" || fail "LEM_TURN_ALLOWED_PEERS: $r is not a first-last range"
   printf 'allowed-peer-ip=%s\n' "$r" >>"$out"
 done
 

@@ -15,7 +15,7 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { machinePath, navigate, parseRoute, useRoute } from './router';
+import { canonicalWorkspace, machinePath, navigate, parseRoute, useRoute } from './router';
 
 afterEach(() => {
   cleanup();
@@ -62,5 +62,21 @@ describe('useRoute', () => {
     expect(history.length).toBe(before + 1);
     act(() => navigate('/machines'));
     expect(result.current).toEqual({ name: 'machines' });
+  });
+});
+
+describe('canonicalWorkspace (LEM_PANES, ADR-0015 §3.5)', () => {
+  it('puts the view at /workspaces with the switch on, at /workspace with it off, in place', () => {
+    history.replaceState(null, '', '/workspace?x=1');
+    const before = history.length;
+    expect(canonicalWorkspace(true)).toBe(true);
+    expect(location.pathname + location.search).toBe('/workspaces?x=1');
+    expect(canonicalWorkspace(true)).toBe(false);
+    expect(canonicalWorkspace(false)).toBe(true);
+    expect(location.pathname).toBe('/workspace');
+    expect(history.length).toBe(before);
+    history.replaceState(null, '', '/machines');
+    expect(canonicalWorkspace(true)).toBe(false);
+    expect(location.pathname).toBe('/machines');
   });
 });

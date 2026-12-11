@@ -28,7 +28,15 @@ import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
 import { AppShell } from '@/components/shell/AppShell';
 import { Button } from '@/components/ui/button';
-import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Alert,
+  Badge,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
 import { hasOpened, signInReturn, SIGN_OUT_LINE } from '@/lib/own-tab';
@@ -36,7 +44,7 @@ import { forgetOnSignOut, INVITATION_PATH, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
-import type { Workspace } from '@/runtime/workspace';
+import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
@@ -92,19 +100,22 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
 // provider (ADR-0007 §3.1); each account is that provider's (iss, sub), never
 // linked to another by email. On the hosted service (site, spliced by the
 // control plane) the logo links to the landing site and the page names its
-// Terms and Privacy Policy; a self-hosted control plane shows neither.
+// Terms and Privacy Policy; a self-hosted control plane shows neither. A
+// staging deployment says "Staging" under the logo.
 export function SignedOut({
   retryLogout,
   retryClears,
   notice,
   providers,
   site,
+  staging = false,
 }: {
   retryLogout: () => Promise<LogoutOutcome>;
   retryClears: (onPending: (n: number) => void) => ClearingLoop;
   notice?: string;
   providers: Provider[];
   site: string | null;
+  staging?: boolean;
 }) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
@@ -141,6 +152,11 @@ export function SignedOut({
           </a>
         ) : (
           <LemLogo className="h-7 self-center" />
+        )}
+        {staging && (
+          <Badge variant="warning" className="-mt-3 self-center">
+            Staging
+          </Badge>
         )}
         <Card>
           <CardHeader className="items-center gap-2 p-7 pb-2 text-center">
@@ -292,7 +308,7 @@ export function App({
   // user (PageSignIn).
   const api = useMemo(() => new HttpApi(), []);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
-  const workspace = useRef<Workspace | null>(null);
+  const workspace = useRef<Workspaces | null>(null);
   const workspaceSync = useRef<SyncHandle | null>(null);
   const signingOut = useRef(false);
   const signOutRef = useRef<(then?: string) => void>(() => {});
@@ -495,6 +511,7 @@ export function App({
         notice={boot.notice}
         providers={cfg.providers}
         site={cfg.site}
+        staging={cfg.staging}
       />
     );
   if (boot.state === 'error')
@@ -520,6 +537,7 @@ export function App({
         retryClears={retryClears}
         providers={cfg.providers}
         site={cfg.site}
+        staging={cfg.staging}
       />
     );
   return (

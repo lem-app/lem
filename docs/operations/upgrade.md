@@ -78,6 +78,11 @@ deployed, the release notes say "lem-control image built from source at <commit>
 signed release". It is carried over and loaded the same way: the tar's SHA-256, then the id
 `docker load` prints.
 
+**Development builds of main, on the hosted service:** staging runs main's newest green commit by
+itself, and production takes a commit staging ran with `lem-promote`, which pulls the signed
+development image by digest, backs up, switches and checks ([`staging.md`](staging.md)). It replaces
+the build, copy and `docker load` above for those builds only; releases are deployed as above.
+
 Compose refuses to start an image id that is not loaded (`pull_policy: missing` cannot pull an
 id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 
@@ -115,6 +120,14 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    allowance" step 3 does. Do both hosts in one window.
 
 The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except across v0.1.4 (below).
+
+**Turning `LEM_PANES` on** (ADR-0015 §4.5): a user's version-1 workspace is moved to version 2 when
+they next open it, and the move is saved over it. A tab version 2 cannot hold is dropped then,
+without a notice: a second tab of the same terminal, and any tab on a machine whose ID is not of the
+form this control plane mints (`m_` and 26 characters). Every machine enrolled by a Lem control plane
+has such an ID; a row written by hand may not. Before turning it on, this lists any other, in any
+SQLite client on `/var/lib/lem/control/control.db`:
+`SELECT id FROM machines WHERE length(id) <> 28 OR substr(id, 1, 3) NOT GLOB 'm_[0-7]' OR substr(id, 4) GLOB '*[^0-9A-HJKMNP-TV-Z]*';`.
 
 ## Rolling back
 
@@ -294,6 +307,17 @@ restoring that snapshot, and the shares and holds made since are lost with it. S
 until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS` `free` or
 `unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command, `lem-admin hold-report`, is
 there too.
+
+## The relay's peer list (2026-12-09)
+
+A TURN host set up before 2026-12-09 refuses every IPv4 peer (the template's
+`denied-peer-ip=::-::ffff:ffff` line; [`coturn.md`](coturn.md), "Checking it"), so a connection
+relays only when both ends relay. **Update the template and restart coturn:** bring the TURN
+host's bundle to a release with the fix (as in "Upgrading lem-control" step 5), then `sudo docker
+restart lem-turn-coturn-1`, unless the byte stop holds. `lem-up` alone does not restart coturn for
+a template change: the template is a bind-mounted file, which compose does not compare. A coturn
+of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it. Check as
+[`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
 
 ## The plans block (LEM_PLANS)
 

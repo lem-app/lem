@@ -471,6 +471,12 @@ guards without removing anything, against the real daemon;
 output-directory guard and `--stale`'s evidence in a container, against a
 fake `docker`.
 
+The harness tests are one file per section in `scripts/test/harness/`
+(`NN-<name>.sh`, shared fakes and helpers in `lib.sh`), run in order by the
+runner `scripts/test/harness-test.sh`. A new guard goes in a new numbered
+file, not appended to an existing one, so pull requests adding guards do not
+conflict.
+
 ## Debugging a failure
 
 - `e2e/out/<lane>.log`: a lane's output; `e2e/out/<lane>/<phase>.log`: each

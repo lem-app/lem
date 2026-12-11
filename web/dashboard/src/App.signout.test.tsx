@@ -31,6 +31,7 @@ const CFG: DashboardConfig = {
   providers: [{ slug: 'google', name: 'Google' }],
   installCommand: null,
   site: null,
+  staging: false,
 };
 
 const SESSION = {

@@ -31,6 +31,14 @@
 # host network. The tests run as an unprivileged user, with tmux installed,
 # so the permission and tmux share tests run instead of skipping.
 #
+# /tmp, where the tests' temporary directories live, is a tmpfs: the
+# installer and the control plane's SQLite fsync every write, as they must,
+# and on a disk shared with other checkouts' runs each fsync waits on the
+# others (internal/install alone took over 10 minutes on a busy machine,
+# 10 seconds on tmpfs). Durability is not what those tests check. The build's
+# scratch (the linked test binaries) is there too: t.TempDir follows
+# GOTMPDIR, so the two cannot be split that way.
+#
 # The image also carries a Node binary (no npm packages): the browser modules
 # internal/control/web/lem-protocol.js and lem-wire.js are tested with
 # `node --test` against the same protocol/ vector files as the Go code.
@@ -89,6 +97,8 @@ case "$TMUX_RELEASE" in
 esac
 NETWORK="lem-go-test-$$"
 CONTAINER="lem-go-test-$$"
+# The tests' /tmp in memory (see above).
+SCRATCH=(--tmpfs /tmp:rw,exec,nosuid,nodev,size=4g)
 IIDFILE="$(mktemp)"
 
 lem_builder
@@ -122,6 +132,7 @@ if [ -n "$TMUX_RELEASE" ]; then
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
+    "${SCRATCH[@]}" \
     "$IMAGE_ID" \
     sh -c 'set -e
       echo "==> $(tmux -V)"
@@ -139,6 +150,7 @@ if [ "$RACE" = cp ]; then
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
+    "${SCRATCH[@]}" \
     "$IMAGE_ID" \
     sh -c 'set -e
       echo "==> go test -race ./internal/protocol/... ./internal/cp/... (LEM_GO_TEST_RACE=cp)"
@@ -148,11 +160,15 @@ if [ "$RACE" = cp ]; then
 fi
 
 # Each step prints its name so a failure in CI says which gate went red.
-# Extra script arguments become `go test` arguments ("$@" inside sh -c).
+# Extra script arguments become `go test` arguments ("$@" inside sh -c) of
+# the race pass and the full pass, so `-run TestFoo` runs only TestFoo in
+# both. The test-key pass keeps its own: a `-tags` there would replace
+# lem_testkeys.
 docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
+  "${SCRATCH[@]}" \
   --env RACE="$RACE" \
   "$IMAGE_ID" \
   sh -c 'set -e
@@ -173,7 +189,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     node --test "internal/control/web/test/*.test.mjs"
     if [ "$RACE" = 1 ]; then
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the engine"
-    go test -race -count=1 ./internal/protocol/... ./internal/cp/... ./internal/engine/resources/... \
+    go test -race -count=1 "$@" ./internal/protocol/... ./internal/cp/... ./internal/engine/resources/... \
       ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... \
       ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... \
       ./internal/release/... ./internal/install/...

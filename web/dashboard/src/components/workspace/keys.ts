@@ -65,3 +65,30 @@ export function closedText(t: Named | undefined, had: Named | undefined): string
 function back(had: Named | undefined): string {
   return had === undefined ? '' : ` Click ${toastName(had.label)} to type there again.`;
 }
+
+// The keys line (ADR-0015 §6.2): one line under the tab strip, for a few
+// seconds, whenever the keys moved without the user's own act, saying where
+// they are now. Until step 3's workspace strip, the Workspace region holds
+// them (the focus guard's home).
+
+/** The pane, short: ""shell" on "nas"". */
+const short = (t: Named | undefined): string =>
+  t === undefined ? 'A pane' : `${toastName(t.label)} on ${toastName(t.machineAlias)}`;
+
+/** Where the keys are after the guard took them back. */
+export type KeysAt = 'workspace' | 'field';
+
+const AT: Record<KeysAt, string> = { workspace: 'Keys: Workspace.', field: 'Keys: where you were typing.' };
+
+/** The pane with the keys stopped being shown (§6.3 rule 3). */
+export function keysMovedLine(t: Named | undefined): string {
+  return `${AT.workspace} ${short(t)} is no longer shown.`;
+}
+
+/** A frame found with the keys, taken back (§6.2): an app tried; a terminal
+ * had them moved into it (by another frame: Lem's terminal never takes them). */
+export function keysTriedLine(t: Named | undefined, at: KeysAt): string {
+  return t !== undefined && t.ref.kind === 'terminal'
+    ? `The keys were moved to ${short(t)}. ${AT[at]}`
+    : `${short(t)} tried to take the keys. ${AT[at]}`;
+}
