@@ -67,8 +67,9 @@ describe('keyboardState', () => {
     // Up again, then the focus goes: down at once.
     s = keyboardState(s, { width: w, height: 544, editing: true });
     expect(s.up).toBe(true);
+    // (The keyboard may stay up as the focus moves: the reference is kept.)
     s = keyboardState(s, { width: w, height: 544, editing: false });
-    expect(s).toEqual({ width: w, ref: 544, low: 544, up: false });
+    expect(s).toEqual({ width: w, ref: 844, low: 544, up: false });
   });
 
   it('a rotation with the keyboard up keeps it up until the page grows by a keyboard', () => {
