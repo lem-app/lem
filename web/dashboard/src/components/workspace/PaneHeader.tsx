@@ -315,14 +315,16 @@ function TabMenu({ tab, a, label, small }: { tab: Tab; a: PaneActions; label: st
   );
 }
 
-/** A tab's lines under its header: a share's (SharedLine) and Safari's own-tab line. */
+/** A tab's lines under its header: a share's (SharedLine) and Safari's own-tab
+ * line. Not the header's handle: a press on them is their buttons' own, and
+ * starts no drag and gives the frame no keys (onHandle). */
 function TabLines({ tab, shown }: { tab: Tab; shown: boolean }) {
   const { moved } = usePaneMenu(tab);
   return (
-    <>
+    <div className="contents" data-no-drag="">
       <SharedLine tab={tab} shown={shown} />
       <SafariLine machineId={tab.machineId} resource={tab.ref} moved={moved} />
-    </>
+    </div>
   );
 }
 
