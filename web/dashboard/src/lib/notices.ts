@@ -26,7 +26,8 @@
  * While anything reads it, the notices are read again (GET /v1/me) when the
  * tab becomes visible or gains focus, at most every REFRESH_MS, so a
  * dismissal in another tab, or a machine added meanwhile, shows without a
- * reload.
+ * reload. While the page is hidden, the shell's Activity reads them slowly
+ * too (read; lib/hidden-poll.ts), for its notifications.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -100,12 +101,16 @@ export class NoticesStore {
   private refresh = (): void => {
     if (document.visibilityState !== 'visible' || Date.now() - this.last < REFRESH_MS) return;
     this.last = Date.now();
-    this.api.me().then(
-      (me) => {
-        if (me !== null) this.set({ notices: me.notices ?? [], more: me.notices_more === true });
-      },
-      () => {},
-    );
+    this.read().catch(() => {});
+  };
+
+  /** Reads the notices now (and, hidden, lib/hidden-poll.ts): 'stop' when
+   * the user is signed out. Rejects when the read failed. */
+  read = async (): Promise<'ok' | 'stop'> => {
+    const me = await this.api.me();
+    if (me === null) return 'stop';
+    this.set({ notices: me.notices ?? [], more: me.notices_more === true });
+    return 'ok';
   };
 
   private listen(): () => void {
