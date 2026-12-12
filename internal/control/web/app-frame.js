@@ -255,9 +255,13 @@ function main() {
             // where a sibling frame can take them with no change D can read
             // (Chromium, WebKit: measured); this frame's focus of its own
             // content frame does not.
+            // Handled after the give's act: the window's focus above has put
+            // the keys in the app's page already, unless it did not land; and
+            // a focus of the element now would be outside the act (and may
+            // take them off the app's own field).
             onFocus() {
-                if (content.el) content.el.focus();
-                else window.focus();
+                if (!content.el) window.focus();
+                else if (!document.hasFocus() || document.activeElement !== content.el) content.el.focus();
             },
             async onSession() {
                 open = true;

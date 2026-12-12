@@ -23,16 +23,20 @@
 // Resume (a click) had them. Neither harness browser holds the frame's focus
 // to that rule, so the order is what is asserted: the give comes at the
 // lift, never at the press. Then the grant holds, the cover is gone, and the
-// next tap is the frame's own (the one that raises iOS's keyboard).
+// next tap is the frame's own (the one that raises iOS's keyboard). The
+// touches are trusted where the harness can make them: whole taps by
+// page.touchscreen on both engines, a touch's press, moves and lift apart by
+// CDP on Chromium. On WebKit those apart are pointer events from script
+// (touch()): they show the order, never an activation.
 //
 // An app's connection frame passes the keys on to the app's page within the
 // give's own act (its window's focus), as a terminal's grid takes them: the
 // `focus` message is handled after the act, and an app pane given the keys
 // from it alone had no ring on iOS, from its header too.
 
-import type { Frame, Page } from '@playwright/test';
+import type { CDPSession, Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, open, resourceFrame, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { RES, SECURE, contentFrame, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
 
 const DEVICES = [
   ['phone', { width: 390, height: 664 }],
@@ -47,24 +51,44 @@ const keysIn = (f: Frame) =>
     return `${where}:${document.hasFocus()}`;
   });
 
-/** A press on r's cover that is not the user's touch: a pointer event of
- * the given type, as a touch's, from script (no user activation). */
-async function touchEvent(page: Page, r: Res, type: string): Promise<void> {
-  await page.getByTestId(`cover-${r.id}`).evaluate((el, type) => {
-    const box = el.getBoundingClientRect();
+const sessions = new WeakMap<Page, CDPSession>();
+
+/**
+ * One phase of a touch at (x, y) in the page. On Chromium it is the
+ * browser's own (CDP's touch input: trusted, as a finger's). WebKit's
+ * Playwright has only whole taps (page.touchscreen.tap), so there the phases
+ * are pointer events from script (untrusted), at the element under the
+ * touch's start, as a touch's implicit capture sends them.
+ */
+async function touch(page: Page, browserName: string, phase: 'start' | 'move' | 'end', x: number, y: number): Promise<void> {
+  if (browserName === 'chromium') {
+    // One session for the whole touch: its phases belong together.
+    let cdp = sessions.get(page);
+    if (cdp === undefined) {
+      cdp = await page.context().newCDPSession(page);
+      sessions.set(page, cdp);
+    }
+    const type = phase === 'start' ? 'touchStart' : phase === 'move' ? 'touchMove' : 'touchEnd';
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: phase === 'end' ? [] : [{ x, y, id: 1 }] });
+    return;
+  }
+  await page.evaluate(({ phase, x, y }) => {
+    const w = window as unknown as { __touchAt?: Element | null };
+    if (phase === 'start') w.__touchAt = document.elementFromPoint(x, y);
+    const el = w.__touchAt;
+    if (el === null || el === undefined) return;
+    const type = phase === 'start' ? 'pointerdown' : phase === 'move' ? 'pointermove' : 'pointerup';
     el.dispatchEvent(
-      new PointerEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-        pointerId: 41,
-        pointerType: 'touch',
-        isPrimary: true,
-        clientX: box.left + box.width / 2,
-        clientY: box.top + box.height / 2,
-      }),
+      new PointerEvent(type, { bubbles: true, cancelable: true, button: phase === 'move' ? -1 : 0, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }),
     );
-  }, type);
+  }, { phase, x, y });
+}
+
+/** The centre of what l shows. */
+async function centre(l: Locator): Promise<{ x: number; y: number }> {
+  const b = await l.boundingBox();
+  if (b === null) throw new Error('no box');
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
 
 /** The frame's own log of the presses that reached it. */
@@ -132,13 +156,14 @@ for (const [device, viewport] of DEVICES) {
         await expect(cover).toHaveCount(1);
 
         // The press alone gives nothing: before the lift there is no user activation.
-        await touchEvent(page, r, 'pointerdown');
+        const c = await centre(cover);
+        await touch(page, browserName, 'start', c.x, c.y);
         await page.waitForTimeout(300);
         expect(await top.evaluate(() => document.hasFocus()), 'the keys given at a touch\'s press, before any user activation').toBe(false);
         expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
         await expect(slot).not.toHaveAttribute('data-keys', 'true');
         // The lift on the cover gives them.
-        await touchEvent(page, r, 'pointerup');
+        await touch(page, browserName, 'end', c.x, c.y);
         await expect(slot).toHaveAttribute('data-keys', 'true');
         await expect(cover).toHaveCount(0);
         if (kind === 'terminal') await expect.poll(() => keysIn(f)).toBe('xterm:true');
@@ -191,11 +216,16 @@ for (const [device, viewport] of DEVICES) {
         i.id = 'field';
         i.style.cssText = 'position:fixed;left:20px;top:80px;width:200px;height:40px';
         document.body.append(i);
-        const w = window as unknown as { __focusedBy: string };
+        const w = window as unknown as { __focusedBy: string; __autofocus: boolean };
         w.__focusedBy = '';
+        w.__autofocus = true;
         let pressed = false;
         addEventListener('pointerdown', () => (pressed = true), true);
         i.addEventListener('focus', () => (w.__focusedBy = pressed ? 'tap' : 'script'));
+        // As an app may: its field takes the keys its page is given.
+        addEventListener('focus', () => {
+          if (w.__autofocus) i.focus();
+        });
       });
       const cover = page.getByTestId(`cover-${RES.a1.id}`);
       const slot = page.getByTestId(`slot-${RES.a1.id}`);
@@ -214,8 +244,17 @@ for (const [device, viewport] of DEVICES) {
       // terminal's grid does: not from the `focus` message, after it.
       await expect.poll(() => f.evaluate(() => document.hasFocus())).toBe(true);
       if (browserName === 'webkit') expect(await parentInGive(f), "the app's page took the keys after the give's act").toBe('true');
+      // The app's own field took them, and the dashboard's later `focus`
+      // message left them there (review of #347, S3-1).
       await page.waitForTimeout(1000);
       await expect(slot).toHaveAttribute('data-keys', 'true');
+      expect(await f.evaluate(() => document.activeElement?.id), "the late focus message took the keys off the app's field").toBe('field');
+      await f.evaluate(() => {
+        const w = window as unknown as { __focusedBy: string; __autofocus: boolean };
+        w.__autofocus = false;
+        w.__focusedBy = '';
+        (document.activeElement as HTMLElement | null)?.blur();
+      });
       // The user's next tap is on the app's field: it lands in the app, which
       // focuses it in its own gesture (where iOS raises the keyboard).
       const field = await f.locator('#field').boundingBox();
@@ -226,6 +265,63 @@ for (const [device, viewport] of DEVICES) {
       await page.waitForTimeout(500);
       await expect(slot).toHaveAttribute('data-keys', 'true');
       expect(await page.getByRole('status').filter({ hasText: /kept receiving/ }).count()).toBe(0);
+    });
+
+    test("a pane's header on a phone gives at the touch's lift, not its press", async ({ page, browserName }) => {
+      test.skip(device !== 'phone', "a phone's header (no drag)");
+      await signIn(page, 'u1', '/workspaces');
+      await open(page, RES.termA);
+      await page.reload();
+      const f = await resourceFrame(page, RES.termA);
+      await expect(f.locator('.lem-test-rows')).toContainText('$', { timeout: 30_000 });
+      const slot = page.getByTestId(`slot-${RES.termA.id}`);
+      const head = workspace(page).getByTestId('pane-head');
+      await expect(head).toHaveCount(1);
+      await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+      const hb = await head.boundingBox();
+      if (hb === null) throw new Error('no header box');
+      const at = { x: hb.x + hb.width * 0.6, y: hb.y + Math.min(hb.height, 32) / 2 };
+      await touch(page, browserName, 'start', at.x, at.y);
+      await page.waitForTimeout(300);
+      expect(await f.evaluate(() => document.hasFocus()), "the keys given at a touch's press, before any user activation").toBe(false);
+      await expect(slot).not.toHaveAttribute('data-keys', 'true');
+      await touch(page, browserName, 'end', at.x, at.y);
+      await expect(slot).toHaveAttribute('data-keys', 'true');
+      await expect.poll(() => keysIn(f)).toBe('xterm:true');
+    });
+
+    test('[secure] a touch begun on one pane and lifted on another gives neither', async ({ page, browserName }) => {
+      test.skip(device !== 'tablet', 'two panes side by side');
+      // Made on a wide screen (Split right in the header).
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await signIn(page, 'u1', '/workspaces');
+      await open(page, RES.termA);
+      await workspace(page).getByRole('button', { name: 'Split right' }).click();
+      await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+      await open(page, RES.a1);
+      // An iPad in landscape: the two side by side (portrait shows one at a time).
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await page.reload();
+      await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
+      const coverA = page.getByTestId(`cover-${RES.termA.id}`);
+      const coverB = page.getByTestId(`cover-${RES.a1.id}`);
+      await expect(coverA).toHaveCount(1);
+      await expect(coverB).toHaveCount(1);
+      await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+      const a = await centre(coverA);
+      const b = await centre(coverB);
+      await touch(page, browserName, 'start', a.x, a.y);
+      for (let i = 1; i <= 6; i++) await touch(page, browserName, 'move', a.x + ((b.x - a.x) * i) / 6, a.y);
+      await touch(page, browserName, 'end', b.x, b.y);
+      await page.waitForTimeout(500);
+      for (const r of [RES.termA, RES.a1]) {
+        await expect(page.getByTestId(`slot-${r.id}`), `${SECURE} a touch across two panes gave ${r.label} the keys`).not.toHaveAttribute('data-keys', 'true');
+      }
+      await expect(coverA).toHaveCount(1);
+      await expect(coverB).toHaveCount(1);
+      // A tap on either still gives it.
+      await page.touchscreen.tap(b.x, b.y);
+      await expect(page.getByTestId(`slot-${RES.a1.id}`)).toHaveAttribute('data-keys', 'true');
     });
   });
 }

@@ -191,6 +191,46 @@ export function takeKeys(el: Element | null): void {
 /** How far a press moves before it is a drag (px). */
 export const DRAG_START = 4;
 
+/** How far a touch may move and still be a tap that gives (px). */
+export const TAP_SLOP = 10;
+
+/**
+ * A press that gives a pane the keys (its cover, a phone's pane header): the
+ * one rule for when. A mouse gives at its press. A touch or a pen gives at
+ * the lift of the same primary pointer, inside the element it began on,
+ * moved no further than TAP_SLOP, not cancelled (a scroll, a pinch) and not
+ * lost: only the lift is a user activation (HTML), and iOS's Safari moves no
+ * keys into a cross-origin frame without one. The element stays under the
+ * finger for the whole touch, as it ends where it began.
+ */
+export interface TapPress {
+  pointerType: string;
+  pointerId: number;
+  isPrimary: boolean;
+  clientX: number;
+  clientY: number;
+  currentTarget: Element;
+}
+export function tapGive(e: TapPress, give: () => void): void {
+  if (e.pointerType !== 'touch' && e.pointerType !== 'pen') {
+    give();
+    return;
+  }
+  if (!e.isPrimary) return;
+  const el = e.currentTarget;
+  const { pointerId: id, clientX: x0, clientY: y0 } = e;
+  const types = ['pointerup', 'pointercancel', 'lostpointercapture'] as const;
+  const end = (u: PointerEvent) => {
+    if (u.pointerId !== id) return;
+    for (const t of types) window.removeEventListener(t, end, true);
+    if (u.type !== 'pointerup' || !el.isConnected) return;
+    const r = el.getBoundingClientRect();
+    const inside = u.clientX >= r.left && u.clientX <= r.right && u.clientY >= r.top && u.clientY <= r.bottom;
+    if (inside && Math.hypot(u.clientX - x0, u.clientY - y0) <= TAP_SLOP) give();
+  };
+  for (const t of types) window.addEventListener(t, end, true);
+}
+
 /** The workspace entry at (x, y) in the page, by the entries' rectangles. */
 export function workspaceAt(x: number, y: number): string | null {
   for (const el of document.querySelectorAll<HTMLElement>('[data-ws-drop]')) {
