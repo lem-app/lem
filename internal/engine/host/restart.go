@@ -321,8 +321,8 @@ func (hc *hostConn) restarted() {
 	}
 	words := ""
 	if hc.relay || hc.a.cfg.hooks.requireRelayPair || hc.a.cfg.hooks.restartRequireRelayPair {
-		// R8. A restart clears pion's selected pair, and the controlling
-		// agent nominates the new one about a round trip after it is valid,
+		// R8. A restart clears pion's selected pair, and pion (the
+		// controlling side) nominates the new one a round trip after it is valid,
 		// while data already flows over the best valid pair: the round trip
 		// can come back first. So the check waits, bounded, for a pair, and
 		// judges that one; none by then fails closed, as a pair whose local
