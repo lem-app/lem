@@ -18,7 +18,8 @@
 # Removes each control in web/tests-runtime/fakecp/mutations.json in turn and
 # runs the spec that guards it (Chromium, or the entry's "project"): every run must FAIL, on a
 # [secure] assertion (or the entry's "marker", e.g. [regression]). Prints one line per mutation and exits non-zero if any
-# mutation survived, or was not applied (BROKEN: an edit no longer matches).
+# mutation survived, or was not applied (BROKEN: an edit no longer matches, no
+# such entry, an entry without a spec, or an empty list: never a pass over nothing).
 #
 #   scripts/runtime-mutations.sh                 # all
 #   scripts/runtime-mutations.sh O-08-name ...   # the named mutations only
@@ -38,7 +39,12 @@ lem_fresh_out "$REPO_ROOT/web/tests-runtime/out" "$REPO_ROOT/web/tests-runtime/o
 
 names=("$@")
 if [ "${#names[@]}" -eq 0 ]; then
-  mapfile -t names < <(grep -oE '^  "[a-z0-9-]+": \{' "$FILE" | sed -E 's/^  "([^"]+)".*/\1/')
+  mapfile -t names < <(jq -r 'keys_unsorted[]' "$FILE")
+fi
+# Never a pass over nothing: an empty or unreadable list fails.
+if [ "${#names[@]}" -eq 0 ]; then
+  echo "BROKEN   no mutations in $FILE (empty or unreadable)"
+  exit 1
 fi
 
 survived=0
@@ -46,16 +52,20 @@ survived=0
 # reviewer (README: a security control's entry never names a marker).
 others=()
 for name in "${names[@]}"; do
-  spec="$(grep -A2 "^  \"$name\": {" "$FILE" | sed -nE 's/^    "spec": "(.*)",$/\1/p')"
+  # No such entry, or one without a spec (an empty -g runs every spec, and
+  # would pass on any [secure] failure anywhere): broken, never run.
+  spec="$(jq -r --arg n "$name" '.[$n].spec // empty | strings' "$FILE" 2>/dev/null)"
+  if [ -z "$spec" ]; then
+    echo "BROKEN   $name  (no such mutation, or no spec, in $FILE)"
+    survived=1
+    continue
+  fi
   # An entry may name the engine whose layer it guards ("project"); else Chromium.
-  block="$(awk -v n="  \"$name\": {" '$0 == n {f=1; next} f && /^  "/ {exit} f' "$FILE")"
-  project="$(sed -nE 's/^    "project": "([a-z]+)",?$/\1/p' <<<"$block")"
-  project="${project:-chromium}"
+  project="$(jq -r --arg n "$name" '.[$n].project // "chromium"' "$FILE")"
   # The assertion the run must fail on: [secure], or the entry's "marker"
   # for a control that is not a security one ([regression]: an app's first
   # load, the field report of 2026-12-08).
-  marker="$(sed -nE 's/^    "marker": "\[([a-z]+)\]",?$/\1/p' <<<"$block")"
-  marker="${marker:-secure}"
+  marker="$(jq -r --arg n "$name" '.[$n].marker // "[secure]" | ltrimstr("[") | rtrimstr("]")' "$FILE")"
   [ "$marker" != secure ] && others+=("$name [$marker]")
   out="$(mktemp)"
   env_engines=()
