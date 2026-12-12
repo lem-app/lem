@@ -107,13 +107,18 @@
  *      are carried once a path is back), instead of a new connection. D
  *      asks (signaling connection.restart) on its own events and the
  *      engine's word, never on the frame's: (a) its signaling socket
- *      reopened after a close, (b) `online` fired (D drops its socket and
- *      opens a new one first: the old socket first, so the CP never finds
- *      it alive and refuses), (c) the host said the connection's ICE went
- *      disconnected (connection.disconnected). The frame's `disconnected`
- *      is a hint: D says it is reconnecting and sends a heartbeat, so that
- *      a dead socket is found sooner. Deadlines from the first sign of the
- *      cut (the socket's close, `offline`, either side's disconnected): no
+ *      reopened after a close, (b) `online` fired, (c) the host said the
+ *      connection's ICE went disconnected (connection.disconnected). (b)
+ *      asks on the socket the page has, which is the connection's own (R4
+ *      takes it without a probe); a refusal, or no answer within
+ *      RESTART_ACCEPT_MS, changes nothing: no reconnect, nothing counted,
+ *      so against an engine that cannot restart (v0.1.10) `online` is what
+ *      it was. The page cannot tell an engine's versions; the CP's refusal
+ *      says it. The frame's `disconnected` is a hint: D says it is
+ *      reconnecting (for HINT_MAX_MS at most) and sends a heartbeat, which
+ *      the CP does not answer. Deadlines from the first sign of the cut
+ *      that D itself saw (the socket's close, `offline`, the host's
+ *      disconnected; never the frame's word, which cannot move them): no
  *      restart asked after RESTART_START_MS; connection.restarting within
  *      RESTART_ACCEPT_MS of the ask; connection.established within
  *      RESTART_TIMEOUT_MS of connection.restarting. One in flight, one per
@@ -124,8 +129,9 @@
  *      refusal (connection.error, the same for an engine below the
  *      restart's version) or a deadline missed ends the attempt and falls
  *      back to the full reconnect of 8/9, within the cap, naming the cid in
- *      replaces (14), and that attempt is never asked about again. Only D's
- *      timers and the CP's messages decide; a frame's state never does.
+ *      replaces (14), and that attempt is never asked about again; over
+ *      the cap it ends, as `limited`. Only D's timers and the CP's messages
+ *      decide; a frame's state never does.
  *
  * No frame message requests a permit: step 3 runs only from connect(),
  * which only the user (open, reconnect), a host close, a signaling
@@ -190,6 +196,14 @@ export const RESTARTS_MAX = 6;
 export const RESTARTS_WINDOW_MS = 300_000;
 /** 17. A frame's disconnected sends at most one heartbeat in this long. */
 const HINT_HEARTBEAT_MS = 5_000;
+/** 17. A frame's disconnected shows "Reconnecting" this long at most: the
+ * browser's own ICE has failed by then (about 30 s), and a frame (an app's
+ * script) cannot hold the status longer. */
+export const HINT_MAX_MS = 30_000;
+/** 17. A first sign with nothing after it this long is stale: a connection
+ * that lived on past the whole restart budget (12 + 4 + 10 s) and the
+ * host's ICE failure was not cut then. */
+const SIGN_STALE_MS = RESTART_START_MS + RESTART_ACCEPT_MS + RESTART_TIMEOUT_MS;
 
 export type ConnStatus =
   'loading' | 'connecting' | 'open' | 'closed' | 'failed' | 'identity_failed' | 'limited' | 'stale';
@@ -365,12 +379,18 @@ interface Attempt {
   restarts: number[];
   /** 17. A restart was refused or missed a deadline: never asked again. */
   noRestart: boolean;
+  /** 17. Given up after a restart failed: the frame's answer and
+   * candidates for it are not sent on. */
+  givenUp: boolean;
 }
 
 /** 17. One restart: asked (until connection.restarting), then restarting
  * (until connection.established), each under its own deadline. */
 interface Restart {
   phase: 'asking' | 'restarting';
+  /** Asked on `online` alone (b): until the CP takes it, a refusal or no
+   * answer changes nothing. */
+  soft: boolean;
   timer: ReturnType<typeof setTimeout>;
   /** The fresh servers of connection.restarting, for the frame. */
   servers: IceServer[];
@@ -481,6 +501,8 @@ export class ResourceConnection {
   private firstSign: number | null = null;
   /** 17. When the frame's hint last sent a heartbeat. */
   private hintAt = 0;
+  /** 17. Ends a hint's "Reconnecting" (HINT_MAX_MS). */
+  private hintTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -768,6 +790,7 @@ export class ResourceConnection {
         restart: null,
         restarts: [],
         noRestart: false,
+        givenUp: false,
       };
       this.attempt = a;
       const note = relayNote(a, this.d.guest !== undefined);
@@ -966,7 +989,13 @@ export class ResourceConnection {
 
   /** A first sign of a cut: the start bound counts from the earliest. */
   private sawSign(): void {
-    this.firstSign ??= Date.now();
+    const now = Date.now();
+    const stale =
+      this.firstSign !== null &&
+      now - this.firstSign > SIGN_STALE_MS &&
+      this.lost === null &&
+      this.attempt?.restart == null;
+    if (this.firstSign === null || stale) this.firstSign = now;
   }
 
   /** Whether attempt a may be asked about now. */
@@ -990,18 +1019,20 @@ export class ResourceConnection {
   }
 
   /** Asks for a restart of a, if it may be asked about; whether it was. */
-  private tryRestart(a: Attempt): boolean {
+  private tryRestart(a: Attempt, soft = false): boolean {
     if (!this.mayRestart(a)) return false;
     a.restarts.push(Date.now());
     const r: Restart = {
       phase: 'asking',
+      soft,
       timer: setTimeout(() => this.restartFailed(a, r), RESTART_ACCEPT_MS),
       servers: [],
       offerSent: false,
       answered: false,
     };
     a.restart = r;
-    this.set({ reconnecting: true });
+    // A soft ask says nothing until the CP takes it.
+    if (!soft) this.set({ reconnecting: true });
     // A send that fails leaves the deadline to decide.
     this.d.signaling.send({ type: 'connection.restart', cid: a.cid }).catch(() => {});
     return true;
@@ -1014,6 +1045,8 @@ export class ResourceConnection {
         if (r.phase !== 'asking') return true;
         clearTimeout(r.timer);
         r.phase = 'restarting';
+        r.soft = false; // taken: the connection is in a restart now
+        this.set({ reconnecting: true });
         r.servers = m.ice_servers;
         r.timer = setTimeout(() => this.restartFailed(a, r), RESTART_TIMEOUT_MS);
         // A round of its own: one offer, one answer, MAX_ICE each way.
@@ -1102,7 +1135,7 @@ export class ResourceConnection {
     } catch (e) {
       if (!(e instanceof ProtocolError)) throw e;
     }
-    if (fp === null || !bytesEqual(fp, a.fpB)) {
+    if (fp === null || !bytesEqual(a.fpB, fp)) {
       void this.d.signaling.send({
         type: 'connection.client_error',
         cid: a.cid,
@@ -1120,7 +1153,13 @@ export class ResourceConnection {
     if (a.restart !== r) return;
     clearTimeout(r.timer);
     a.restart = null;
+    if (r.soft) {
+      // (b), never taken: nothing changes (an engine that cannot restart,
+      // or a socket that did not answer, which its own close will show).
+      return;
+    }
     a.noRestart = true;
+    a.givenUp = true;
     if (a !== this.attempt || this.closed) return;
     this.abandoned = a.cid;
     this.set({ reconnecting: undefined });
@@ -1130,6 +1169,12 @@ export class ResourceConnection {
       this.recheckIn(Math.random() * OPEN_JITTER_MS);
       return;
     }
+    if (this.d.limiter.left(this.d.resource.ref.id) === 0) {
+      // Over the cap: the attempt given up ends here, as limited.
+      this.endAttempt('error');
+      this.set({ status: 'limited', path: null, detail: 'Too many reconnects; try again in a few minutes.' });
+      return;
+    }
     void this.connect(true);
   }
 
@@ -1137,9 +1182,9 @@ export class ResourceConnection {
   private onOnline(): void {
     this.sawSign();
     const a = this.attempt;
-    if (a === null || !a.established || this.closed || a.restart !== null) return;
-    // The old socket first: a new one is opened, and its opening asks.
-    this.d.signaling.cycle();
+    // On the socket the page has: a closed one asks when it reopens (a).
+    if (a === null || this.lost !== null) return;
+    this.tryRestart(a, true);
   }
 
   // 9. Signaling lost.
@@ -1320,7 +1365,7 @@ export class ResourceConnection {
         return;
       case 'answer': {
         const a = this.attempt;
-        if (a === null || m.cid !== a.cid) return;
+        if (a === null || m.cid !== a.cid || a.givenUp) return;
         if (a.restart !== null) {
           this.restartAnswer(a, a.restart, m.sdp);
           return;
@@ -1351,7 +1396,7 @@ export class ResourceConnection {
         const a = this.attempt;
         // In a restart, only once its answer went (17).
         const answered = a?.restart != null ? a.restart.answered : a?.answered === true;
-        if (a === null || m.cid !== a.cid || !answered || ++a.iceOut > MAX_ICE) return;
+        if (a === null || m.cid !== a.cid || a.givenUp || !answered || ++a.iceOut > MAX_ICE) return;
         sawCandidate(a, 'local', m.candidate);
         void this.d.signaling.send({ type: 'connection.ice', cid: a.cid, candidate: m.candidate });
         return;
@@ -1364,9 +1409,16 @@ export class ResourceConnection {
         if (m.s === 'disconnected') {
           // 17. A hint: the connection shows it is reconnecting, and a
           // heartbeat finds a dead socket sooner (whose reopening asks).
+          // It moves no deadline of D's (firstSign), and holds the status
+          // HINT_MAX_MS at most.
           if (this.snap.status !== 'open') return;
-          this.sawSign();
           this.set({ reconnecting: true });
+          if (this.hintTimer !== null) clearTimeout(this.hintTimer);
+          this.hintTimer = setTimeout(() => {
+            this.hintTimer = null;
+            if (this.attempt?.restart == null && this.snap.reconnecting === true)
+              this.set({ reconnecting: undefined });
+          }, HINT_MAX_MS);
           const now = Date.now();
           if (now - this.hintAt >= HINT_HEARTBEAT_MS) {
             this.hintAt = now;
@@ -1380,8 +1432,6 @@ export class ResourceConnection {
           return;
         }
         if (m.s === 'open') {
-          // Whole again by itself: no sign stands (unless signaling is lost).
-          if (this.lost === null) this.firstSign = null;
           this.set({
             reconnecting: undefined,
             status: 'open',
@@ -1548,6 +1598,8 @@ export class ResourceConnection {
   /** Ends the connection for good and removes the frame. */
   close(reason: 'user' | 'signout' = 'user'): void {
     this.closed = true;
+    if (this.hintTimer !== null) clearTimeout(this.hintTimer);
+    this.hintTimer = null;
     this.generation++;
     this.offEvents();
     this.endAttempt(reason);

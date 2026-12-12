@@ -43,6 +43,7 @@ let certSeq = 0;
 class FakePC {
     static instances = [];
     static answerFp = null;      // override the answer's fingerprint
+    static sldGate = null;       // a promise setLocalDescription waits for
     static async generateCertificate() {
         certSeq++;
         return { fp: new Uint8Array(32).fill(certSeq) };
@@ -68,7 +69,7 @@ class FakePC {
     async createOffer() { return { type: 'offer', sdp: sdpWith(this.cert.fp) }; }
     async setRemoteDescription(d) { this.srd.push(d); this.remoteDescription = d; }
     async createAnswer() { return { type: 'answer', sdp: sdpWith(FakePC.answerFp ?? this.cert.fp) }; }
-    async setLocalDescription(d) { this.localDescription = d; }
+    async setLocalDescription(d) { if (FakePC.sldGate) await FakePC.sldGate; this.localDescription = d; }
     async addIceCandidate(c) { this.added.push(c); }
     async getStats() {
         return new Map([
@@ -84,6 +85,7 @@ class FakePC {
 function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {} } = {}) {
     FakePC.instances = [];
     FakePC.answerFp = null;
+    FakePC.sldGate = null;
     const posted = [];
     const parent = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
     const listeners = [];
@@ -623,14 +625,14 @@ test('restart: the same connection, certificate and policy, the fresh servers, a
     assert.equal(pc.closed, false);
     assert.equal(pc.srd.length, 2, 'the restart offer applied to the same connection');
     assert.deepEqual(pc.configured.at(-1).iceServers, FRESH);
-    assert.equal(pc.configured.at(-1).iceTransportPolicy, 'relay', 'relay only stays relay only');
+    assert.equal(pc.configured.at(-1).iceTransportPolicy, 'relay', '[secure] relay only stays relay only');
     assert.equal(pc.cfg.certificates[0], s.frame.cert);
     assert.equal(answers().length, 2);
     assert.equal(s.sessions.length, 1, 'the session goes on: no new one');
     // Local candidates of the round: only relay ones, counted again.
     pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
     pc.onicecandidate({ candidate: { candidate: 'candidate:2 1 udp 1 192.0.2.9 6000 typ relay raddr 0.0.0.0 rport 0' } });
-    assert.equal(s.frame.iceOut, 1);
+    assert.equal(s.frame.iceOut, 1, '[secure] only relay candidates leave the frame');
     // The round trip: one pong, n as received; a second ping gets none.
     dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
     dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
@@ -724,4 +726,33 @@ test('state: disconnected once when ICE goes, open with the path when it is back
     pc.oniceconnectionstatechange();
     await settle();
     assert.deepEqual(states(), ['open', 'disconnected', 'open']);
+});
+
+test('S2-1: a candidate that comes while the restart answer is being made is applied, in order', async () => {
+    const { s, pc } = await openSession();
+    let open;
+    FakePC.sldGate = new Promise((r) => { open = r; });
+    s.send(restartMsg());
+    await settle();
+    assert.equal(pc.srd.length, 2, 'the restart offer is in place');
+    const before = pc.added.length;
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:1 1 udp 1 10.0.0.3 3001 typ host' });
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:2 1 udp 1 10.0.0.3 3002 typ host' });
+    await settle();
+    open();
+    await settle();
+    assert.deepEqual(pc.added.slice(before).map((c) => c.candidate),
+        ['candidate:1 1 udp 1 10.0.0.3 3001 typ host', 'candidate:2 1 udp 1 10.0.0.3 3002 typ host']);
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 2);
+});
+
+test('[secure] relay only: a host candidate the host sends is not applied, in any round', async () => {
+    const { s, pc } = await openSession({ transport: 'relay', ice_servers: [{ urls: ['turn:192.0.2.1:3478'], username: 'u', credential: 'c' }] });
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:1 1 udp 1 10.0.0.3 3001 typ host' });
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:2 1 udp 1 192.0.2.1 6000 typ relay raddr 0.0.0.0 rport 0' });
+    s.send(restartMsg());
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:3 1 udp 1 10.0.0.3 3003 typ host' });
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:4 1 udp 1 192.0.2.1 6001 typ relay raddr 0.0.0.0 rport 0' });
+    await settle();
+    assert.deepEqual(pc.added.map((c) => / typ (\w+)/.exec(c.candidate)[1]), ['relay', 'relay']);
 });

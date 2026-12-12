@@ -502,6 +502,7 @@ func main() {
 		neverImage.Store(false)
 		ignorePong.Store(false)
 		otherFp.Store(false)
+		lateICE.Store(false)
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}
 		logbook.mu.Unlock()

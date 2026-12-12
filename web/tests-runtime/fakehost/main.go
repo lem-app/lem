@@ -263,7 +263,16 @@ func (c *control) request(msg map[string]any) {
 	if relay {
 		cfg.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
-	pc, err := webrtc.NewPeerConnection(cfg)
+	// The network the fake's ICE uses: the standard one, with a cut
+	// (cut.go).
+	n, err := newCutNet()
+	if err != nil {
+		reject("lease")
+		return
+	}
+	se := webrtc.SettingEngine{}
+	se.SetNet(n)
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(cfg)
 	if err != nil {
 		reject("lease")
 		return
@@ -294,6 +303,7 @@ type session struct {
 	// its session.ping not yet answered.
 	restarting bool
 	pingN      string
+	saidDown   time.Time // the last connection.disconnected
 	cred    credits // the frame's credit on each stream (flood.go)
 }
 
@@ -306,6 +316,15 @@ func (s *session) start() {
 	}
 	s.dc = dc
 	s.pc.OnICECandidate(func(cand *webrtc.ICECandidate) {
+		// ?ice=late (restart.go): a restart round's candidates go
+		// lateICE after they were gathered (pion's callbacks run in
+		// order, so they stay in order).
+		s.mu.Lock()
+		late := s.restarting && lateICE.Load()
+		s.mu.Unlock()
+		if late {
+			time.Sleep(lateICEDelay)
+		}
 		if cand == nil {
 			s.c.send(map[string]any{"type": "connection.ice", "cid": s.cid, "candidate": ""})
 			return
@@ -316,6 +335,14 @@ func (s *session) start() {
 		}
 		logbook.add("host-candidates", map[string]any{"machine": m.id, "cid": s.cid, "candidate": c})
 		s.c.send(map[string]any{"type": "connection.ice", "cid": s.cid, "candidate": c})
+	})
+	// As the engine (internal/engine/host): an established connection's ICE
+	// going disconnected is said to the control plane (v5 only, at most once
+	// in 5 s, never during a restart): ADR-0017 trigger c.
+	s.pc.OnICEConnectionStateChange(func(st webrtc.ICEConnectionState) {
+		if st == webrtc.ICEConnectionStateDisconnected {
+			s.disconnected()
+		}
 	})
 	s.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
 		switch st {

@@ -143,8 +143,11 @@ hooks: `restart-refuse` refuses every restart; `swap-fp-h-restart` swaps fp_H in
 only. The fake host's `GET :8091/restart?do=disconnected` sends `connection.disconnected` for every
 established connection (the host's word, trigger c), `?pong=ignore` (`take` after) never takes a
 pong, so no restart is established, and `?offer=other-fp` (`same` after) gives a restart's offer
-another certificate's fp_H under a genuine HP; its log `restarts` has each round's phases. The
-fakes cut no path: a restart over a path that never died is still a full round.
+another certificate's fp_H under a genuine HP, `?ice=late` (`now` after) sends a restart round's
+candidates 0.8 s after they were gathered, and `?do=cut` cuts the path (`fakehost/cut.go`): every
+UDP socket its ICE holds goes silent both ways for good, so ICE goes disconnected at both ends, the
+host says so (`connection.disconnected`, as the engine does), and only a restart, which gathers
+anew, brings a path back. Its log `restarts` has each round's phases.
 
 **View streams.** A terminal SYN with `mode: "view"` (ADR-0010 §7.2) is answered by the fake host
 as the engine answers one (`fakehost/view.go`): the window's size (100 x 30) and history, no

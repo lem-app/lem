@@ -28,6 +28,14 @@ package main
 // Test API (:8091/restart):
 //   ?do=disconnected  every established connection says connection.disconnected
 //                     (ADR-0017 §2 trigger c), as the engine does on ICE disconnected
+//   ?do=cut           a path cut (cut.go): every UDP socket of the fake's ICE
+//                     open now goes silent both ways, for good; an
+//                     established connection's ICE goes disconnected and
+//                     says so (connection.disconnected), and only a restart,
+//                     which gathers anew, brings a path back
+//   ?ice=late         a restart round's candidates are sent lateICEDelay
+//                     after they were gathered (?ice=now after): they reach a
+//                     frame after the restart's offer is in place
 //   ?pong=ignore      session.pong is not taken: no restart is ever
 //                     established (the frame's DTLS gone, Firefox's case)
 //   ?pong=take        back to taking it
@@ -44,15 +52,20 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/pion/webrtc/v4"
 )
 
 const alphaID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA"
+
+// lateICEDelay is how late ?ice=late sends a restart round's candidates.
+const lateICEDelay = 800 * time.Millisecond
 
 // protoOf is the control versions a machine's fake engine speaks.
 func protoOf(machineID string) []int {
@@ -65,6 +78,7 @@ func protoOf(machineID string) []int {
 var (
 	ignorePong atomic.Bool
 	otherFp    atomic.Bool
+	lateICE    atomic.Bool
 	controlsMu sync.Mutex
 	controls   []*control
 )
@@ -92,6 +106,13 @@ func restartAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	case q.Get("do") == "cut":
+		cutPath()
+		logbook.add("restarts", map[string]any{"phase": "cut"})
+	case q.Get("ice") == "late":
+		lateICE.Store(true)
+	case q.Get("ice") == "now":
+		lateICE.Store(false)
 	case q.Get("pong") == "ignore":
 		ignorePong.Store(true)
 	case q.Get("pong") == "take":
@@ -229,4 +250,21 @@ func iceServers(list []any) []webrtc.ICEServer {
 		out = append(out, srv)
 	}
 	return out
+}
+
+// disconnected is the engine's connection.disconnected: an established
+// connection's ICE went disconnected, on an engine at control version 5,
+// at most once in 5 s, never during a restart.
+func (s *session) disconnected() {
+	s.mu.Lock()
+	ok := s.estab && !s.closed && !s.restarting && time.Since(s.saidDown) >= 5*time.Second
+	if ok {
+		s.saidDown = time.Now()
+	}
+	s.mu.Unlock()
+	if !ok || !slices.Contains(protoOf(s.c.m.id), 5) {
+		return
+	}
+	logbook.add("restarts", map[string]any{"machine": s.c.m.id, "cid": s.cid, "phase": "disconnected"})
+	s.c.send(map[string]any{"v": 5, "type": "connection.disconnected", "cid": s.cid})
 }

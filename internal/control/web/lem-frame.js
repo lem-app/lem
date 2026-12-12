@@ -134,7 +134,10 @@ export class ResourceFrame {
         this.cert = null;          // this connection's RTCCertificate
         this.fpB = null;           // its fingerprint, 32 bytes
         this.fpH = null;           // the host's, from the offer that opened the connection
-        this.restart = null;       // a restart round: null | 'applying' | 'answered' (a ping owed one pong)
+        // A restart round: null | 'applying' (its offer not yet in place:
+        // remote candidates wait) | 'answering' | 'answered' (a ping owed
+        // one pong).
+        this.restart = null;
         this.iceDown = false;      // the open connection's ICE said disconnected (state)
         this.pc = null;
         this.cid = null;
@@ -397,6 +400,10 @@ export class ResourceFrame {
             });
             await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
             if (pc !== this.pc) return;
+            // The offer is in place: the queued candidates go first, in
+            // order, and every later one goes straight on (onRemoteIce),
+            // also while the answer is being made: none is dropped.
+            this.restart = 'answering';
             const queued = this.remoteQueue;
             this.remoteQueue = [];
             for (const c of queued) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
@@ -453,6 +460,9 @@ export class ResourceFrame {
         if (msg.cid !== this.cid || this.pc === null) return;
         if (++this.iceIn > MAX_ICE_PER_CID) return;
         if (msg.candidate === '') return;           // end of candidates
+        // Relay only: a relay candidate of the host's, or none (the host
+        // sends no other; ADR-0017 R8, in every round).
+        if (this.relay && !/ typ relay( |$)/.test(msg.candidate)) return;
         // A restart's candidates wait for its offer: the description the
         // connection has is the last round's.
         if (this.pc.remoteDescription && this.restart !== 'applying') this.pc.addIceCandidate(iceCandidateInit(msg.candidate)).catch(() => {});

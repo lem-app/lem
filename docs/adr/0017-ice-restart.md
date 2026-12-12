@@ -214,6 +214,19 @@ Defence in depth, with no test that fails without it, and why:
   engine (`lem-proto3`) refuses the restart, and the tab makes one new connection to the same
   shell.
 
+**Testing status (2026-12-12, the browser PR).** Built: frame and dashboard unit tests, and runtime
+specs against the fakes, including a path that truly dies (the fake host's ICE sockets cut both
+ways, `fakehost/cut.go`: ICE goes disconnected at both ends, the host says so, and only the restart
+brings a path back, the keys typed during the cut arriving in order), the refusal of an engine
+below version 5, and mutations `restart-offer-fp` and `restart-answer-fp`. Not built: the
+end-to-end cases above (the coturn restart, the direct-path cut, `lem-proto3`). The harness's
+`udp-block c` cuts only machine c's outbound UDP, which the engine's ICE does not see, and a
+both-ways cut at its router did not end the engine's path in a first attempt. **The end-to-end
+cut tests above, and a check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS
+and iOS), are a precondition of the engine release that turns the restart on** (the first engine
+release whose session speaks control version 5); until then every restart is refused and the page
+falls back.
+
 ## 6. Proposed delivery (three PRs)
 
 The honest change touches the wire contract, the CP's lease rule, the engine's connection, the
@@ -265,14 +278,34 @@ The browser half (2026-12-12), the conservative reading where this ADR left a ch
   answer, R2) is refused (`client_error`, the restart never reaches the frame or the CP) and the
   connection falls back to the full reconnect, with a new certificate and a freshly authorised
   permit, within the reconnect cap; it is never restarted again.
-- **`online` (trigger b)** lets the page's socket go at once (it counts as closed) and opens a new
-  one, whose opening asks: the old socket first. `offline` only records the first sign.
+- **`online` (trigger b)** asks on the socket the page has, which is the connection's own (R4 takes
+  it without a probe); the socket is not replaced. Until the CP takes it, a refusal or no answer
+  within 4 s changes nothing: no reconnect, no reconnect counted, no status shown. The page cannot
+  tell an engine's control versions; the CP's uniform refusal says it, so against an engine that
+  cannot restart (v0.1.10) `online` behaves exactly as before this ADR. A restart the CP took and
+  that does not complete falls back as any other. `offline` only records the first sign.
+- **The start bound counts from D's own signs only** (its socket's close, `offline`, the host's
+  `connection.disconnected`); the frame's `disconnected` and `open` never move it. A sign with
+  nothing after it for the whole budget (26 s) is stale.
 - **D's own caps** mirror the CP's: one restart in flight, one per 5 s, six per 5 minutes per
-  connection; the frame's `disconnected` sends at most one heartbeat per 5 s.
-- **Display**: "Reconnecting…" in the existing Connection status, amber, while a restart is in
-  flight or the frame says its ICE is disconnected; the terminal stays on screen.
+  connection; the frame's `disconnected` sends at most one heartbeat per 5 s (the CP does not
+  answer it: it finds a dead socket only if the send itself fails).
+- **Display**: "Reconnecting…" in the existing Connection status, amber, while a restart the CP
+  took is in flight, or for at most 30 s after the frame says its ICE is disconnected; the terminal
+  stays on screen. A restart that fails over the reconnect cap ends the connection as limited.
 
 Known limits:
+
+- **A one-way cut is seen by the frame alone** (known gap, 2026-12-12). When only the engine's
+  direction dies (a NAT rebinding on the browser's side, an egress-only block), the engine still
+  receives, stays ICE-connected and says nothing; only the frame's `disconnected` sees it, which
+  is a hint. Such a connection is not restarted and ends as before this ADR (the browser's ICE
+  fails, and the engine's after it). D does not ask on the frame's word. An amendment that let it
+  would need all of: (a) on the current socket only, never replacing it; (b) for engines that
+  speak control version 5 only; (c) a frame-triggered restart that is refused or late does not
+  fall back to the full reconnect: the connection goes on as before; (d) a cap of its own, about
+  one a minute, inside the six per 5 minutes; (e) terminal frames only, whose realm is Lem's
+  script, never an app's.
 
 - **Firefox, an interface going away.** Firefox fails DTLS and closes the data channel 50-120 ms
   after the interface the pair was on goes away (§9), so no restart can keep that session: the

@@ -38,6 +38,7 @@ import {
   RECHECK_MS,
   RELAY_NOTE,
   RELAY_RETRY_MS,
+  HINT_MAX_MS,
   RESTART_ACCEPT_MS,
   RESTART_EVERY_MS,
   RESTART_START_MS,
@@ -151,7 +152,6 @@ function setup(
   const handlers = new Map<string, (m: CidMessage) => void>();
   const opens = new Set<() => void>();
   const closes = new Set<(code: number, reopens: boolean) => void>();
-  let cycles = 0;
   const signaling: Signaling = {
     send: async (m) => {
       sent.push(m);
@@ -170,12 +170,6 @@ function setup(
       return () => closes.delete(fn);
     },
     ready: async () => {},
-    // As SignalingSocket: the socket let go (1006), a new one opened.
-    cycle: () => {
-      cycles++;
-      for (const fn of [...closes]) fn(1006, true);
-      for (const fn of [...opens]) fn();
-    },
   };
   // The machine list the connection reads while signaling is lost.
   // hang: a request that never answers (a half-open TCP connection).
@@ -285,7 +279,6 @@ function setup(
     deps,
     meCalls: () => meCalls,
     reloads: () => reloads,
-    cycles: () => cycles,
   };
 }
 
@@ -2272,14 +2265,137 @@ describe('ResourceConnection: an ICE restart (17, ADR-0017)', () => {
     s.conn.close();
   });
 
-  it('online: the socket is let go and opened again, and its opening asks', async () => {
+  it('online: asks on the socket it has, saying nothing until the CP takes it', async () => {
     const s = await established();
     window.dispatchEvent(new Event('offline'));
     window.dispatchEvent(new Event('online'));
     await flush();
-    expect(s.cycles()).toBe(1);
     expect(restarts(s)).toEqual([{ type: 'connection.restart', cid: base.cid }]);
+    expect(s.conn.snapshot.reconnecting).toBeUndefined();
+    s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+    expect(s.conn.snapshot.reconnecting).toBe(true);
     s.conn.close();
+  });
+
+  it('S2-2: online against an engine that cannot restart (v0.1.10) changes nothing: no reconnect, no cap spent', async () => {
+    for (const answer of ['refused', 'none'] as const) {
+      vi.useFakeTimers();
+      const s = await established();
+      try {
+        const left = s.limiter.left(terminal.ref.id);
+        const posted = s.posted.length;
+        window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+        await flush();
+        expect(restarts(s)).toHaveLength(1);
+        if (answer === 'refused')
+          s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+        await vi.advanceTimersByTimeAsync(RESTART_ACCEPT_MS + OPEN_JITTER_MS + LOST_MAX_MS);
+        expect(s.creates, answer).toHaveLength(1);
+        expect(s.limiter.left(terminal.ref.id), answer).toBe(left);
+        expect(s.posted.length, `${answer}: nothing posted to the frame`).toBe(posted);
+        expect(s.conn.snapshot, answer).toMatchObject({ status: 'open' });
+        expect(s.conn.snapshot.reconnecting, answer).toBeUndefined();
+      } finally {
+        s.conn.close();
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('online, taken, then never established: the fallback, as for any taken restart', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      window.dispatchEvent(new Event('online'));
+      await flush();
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      await vi.advanceTimersByTimeAsync(RESTART_TIMEOUT_MS + 10);
+      expect(s.creates).toHaveLength(2);
+      expect(s.creates[1]).toMatchObject({ replaces: base.cid });
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("[secure] a frame cannot move the start bound: its disconnected and open leave D's first sign alone", async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      // The frame's word long before: no sign of D's.
+      s.frame({ v: 1, t: 'state', cid: base.cid, s: 'disconnected' });
+      await vi.advanceTimersByTimeAsync(RESTART_START_MS + 1000);
+      s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      expect(restarts(s), "the bound counts from the host's word").toHaveLength(1);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+    vi.useFakeTimers();
+    const t = await established();
+    try {
+      // D's own sign; the frame's open does not clear it.
+      window.dispatchEvent(new Event('offline'));
+      t.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+      await vi.advanceTimersByTimeAsync(RESTART_START_MS + 1000);
+      t.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      expect(restarts(t), 'past the bound from offline').toHaveLength(0);
+    } finally {
+      t.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] a frame holds "Reconnecting" HINT_MAX_MS at most', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.frame({ v: 1, t: 'state', cid: base.cid, s: 'disconnected' });
+      expect(s.conn.snapshot.reconnecting).toBe(true);
+      await vi.advanceTimersByTimeAsync(HINT_MAX_MS + 10);
+      expect(s.conn.snapshot.reconnecting).toBeUndefined();
+      expect(s.conn.snapshot.status).toBe('open');
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('a restart that fails over the reconnect cap ends the old attempt, as limited', async () => {
+    const s = await established();
+    while (s.limiter.left(terminal.ref.id) > 0) s.limiter.take(terminal.ref.id);
+    s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+    s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+    await flush();
+    expect(s.creates).toHaveLength(1);
+    expect(s.posted.at(-1)).toMatchObject({ t: 'close', cid: base.cid });
+    expect(s.conn.snapshot.status).toBe('limited');
+    // The frame's late open does not bring it back.
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    expect(s.conn.snapshot.status).toBe('limited');
+    s.conn.close();
+  });
+
+  it("a restart given up while signaling is lost sends nothing more of the frame's for it", async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.signalingClosed(1006, true);
+      s.signalingOpened();
+      await flush();
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await settle();
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(new Uint8Array(32).fill(9)) });
+      const sent = s.sent.length;
+      s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: 'candidate:2 1 udp 1 192.0.2.8 9 typ host' });
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      expect(s.sent.length).toBe(sent);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
   });
 
   it('[secure] a connection not yet established, or a view that ended, is never asked about', async () => {
@@ -2292,7 +2408,6 @@ describe('ResourceConnection: an ICE restart (17, ADR-0017)', () => {
     window.dispatchEvent(new Event('online'));
     await flush();
     expect(restarts(s)).toHaveLength(0);
-    expect(s.cycles()).toBe(0);
     s.conn.close();
   });
 });

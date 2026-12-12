@@ -17,10 +17,12 @@
 // lem-frame.js restart): a connection whose signaling socket closed is
 // taken back on the same peer connection, its terminal intact, and
 // anything that refuses or stalls falls back to today's new connection.
-// The fakes cut no path: a restart over a path that never died is still a
-// full round (new ICE credentials, the round trip), which is what the state
-// machine sees. The fake host's alpha speaks control version 5, beta does
-// not (an engine from before the restart, as v0.1.10).
+// Most specs restart over a path that never died, which is still a full
+// round (new ICE credentials, the round trip); the fake host's cut
+// (fakehost/cut.go) kills its ICE sockets both ways, so a path truly dies
+// and only the restart brings one back. The fake host's alpha speaks
+// control version 5, beta does not (an engine from before the restart, as
+// v0.1.10).
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -226,20 +228,182 @@ test('[secure] R1: signaling swaps fp_H in a restart offer: refused, a fresh con
   }
 });
 
-test('[secure] R8: relay only stays relay only across a restart', async ({ page }) => {
+/** A relay-only connection to termA, open. */
+async function relayShell(page: Page): Promise<{ f: Frame; cid: string }> {
   const f = await shell(page);
   await relayOnly(page, RES.termA);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   const relayed = (await made(RES.termA)).at(-1);
   if (relayed === undefined || relayed.transport !== 'relay') throw new Error('no relay-only connection');
+  return { f, cid: relayed.cid };
+}
+
+/** In terminal frames: the ICE transport policy each setConfiguration
+ * asked for, and every local candidate the browser gathered. plantAll: a
+ * browser that ignores the policy on a restart (setConfiguration made with
+ * 'all'), so that only the frame's own filter stands. */
+async function watchConfig(page: Page, plantAll: boolean): Promise<void> {
+  await page.context().addInitScript((all: boolean) => {
+    if (!location.hostname.startsWith('r')) return;
+    const w = window as unknown as { __policies: string[]; __gathered: string[] };
+    w.__policies = [];
+    w.__gathered = [];
+    const proto = RTCPeerConnection.prototype as unknown as { setConfiguration: (c: RTCConfiguration) => void };
+    const orig = proto.setConfiguration;
+    proto.setConfiguration = function (this: RTCPeerConnection, c: RTCConfiguration) {
+      w.__policies.push(c.iceTransportPolicy ?? '');
+      this.addEventListener('icecandidate', (e) => {
+        if (e.candidate?.candidate) w.__gathered.push(e.candidate.candidate);
+      });
+      orig.call(this, all ? { ...c, iceTransportPolicy: 'all' } : c);
+    };
+  }, plantAll);
+}
+
+test('[secure] R8: a relay-only restart asks the browser for relay only', async ({ page }) => {
+  await watchConfig(page, false);
+  const { f, cid } = await relayShell(page);
+  await dropSignaling();
+  await expect.poll(() => phases(cid), { timeout: 20_000 }).toEqual(['offer', 'answer', 'established']);
+  expect((await made(RES.termA)).length, 'no new connection').toBe(2);
+  const policies = await f.evaluate(() => (window as unknown as { __policies: string[] }).__policies);
+  expect(policies, `${SECURE} the restart's configuration`).toEqual(['relay']);
+  await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toContainText('relay only');
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
+  await page.keyboard.type('echo marker-after\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('marker-after');
+});
+
+test('[secure] R8: a browser that gathers more on a relay-only restart: only relay candidates leave the frame', async ({ page }) => {
+  await watchConfig(page, true);
+  const { f, cid } = await relayShell(page);
   const t0 = Date.now();
   await dropSignaling();
-  await expect.poll(() => phases(relayed.cid), { timeout: 20_000 }).toEqual(['offer', 'answer', 'established']);
-  expect((await made(RES.termA)).length, 'no new connection').toBe(2);
-  const sent = (await hostLog('browser-candidates')).filter((l) => l.cid === relayed.cid && l.at >= t0);
-  expect(sent.length, 'the restart gathered candidates').toBeGreaterThan(0);
+  await expect.poll(() => phases(cid), { timeout: 20_000 }).toContain('offer');
+  await expect
+    .poll(() => f.evaluate(() => (window as unknown as { __gathered: string[] }).__gathered.filter((c) => !/ typ relay( |$)/.test(c)).length), {
+      timeout: 10_000,
+      message: 'the plant: the browser gathered non-relay candidates',
+    })
+    .toBeGreaterThan(0);
+  await f.page().waitForTimeout(2000);
+  const sent = (await hostLog('browser-candidates')).filter((l) => l.cid === cid && l.at >= t0);
   for (const c of sent) expect(String(c.candidate), `${SECURE} a non-relay candidate left the frame`).toMatch(/ typ relay( |$)/);
-  await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toContainText('relay only');
+});
+
+test('S2-1: the host\'s candidates that come while the frame makes its restart answer are all applied', async ({ page }) => {
+  // The frame's answer is slow (its createAnswer held 1.5 s on a restart):
+  // the host's relay candidates arrive meanwhile.
+  await page.context().addInitScript(() => {
+    if (!location.hostname.startsWith('r')) return;
+    const w = window as unknown as { __added: string[] };
+    w.__added = [];
+    const proto = RTCPeerConnection.prototype as unknown as {
+      createAnswer: () => Promise<RTCSessionDescriptionInit>;
+      addIceCandidate: (c: RTCIceCandidateInit) => Promise<void>;
+    };
+    const answer = proto.createAnswer;
+    let answers = 0;
+    proto.createAnswer = async function (this: RTCPeerConnection) {
+      if (++answers > 1) await new Promise((r) => setTimeout(r, 1500));
+      return answer.call(this);
+    };
+    const add = proto.addIceCandidate;
+    proto.addIceCandidate = function (this: RTCPeerConnection, c: RTCIceCandidateInit) {
+      w.__added.push(c.candidate ?? '');
+      return add.call(this, c);
+    };
+  });
+  const { f, cid } = await relayShell(page);
+  const t0 = Date.now();
+  // The host's candidates come 0.8 s after its offer: after the frame has
+  // the offer in place, before its answer (1.5 s).
+  await hostApi('ice=late');
+  try {
+    await hostApi('do=disconnected');
+    await expect.poll(() => phases(cid), { timeout: 20_000 }).toEqual(['offer', 'answer', 'established']);
+  } finally {
+    await hostApi('ice=now');
+  }
+  const host = (await hostLog('host-candidates')).filter((l) => l.cid === cid && l.at >= t0).map((l) => String(l.candidate));
+  expect(host.length, 'the host gathered for the restart').toBeGreaterThan(0);
+  const added = await f.evaluate(() => (window as unknown as { __added: string[] }).__added);
+  for (const c of host) expect(added, 'every candidate of the host\'s restart applied').toContain(c);
+  expect((await made(RES.termA)).length, 'no new connection').toBe(2);
+});
+
+test('a path that dies (the host\'s sockets cut both ways): a restart brings one back; the screen kept, the keys typed during the cut arrive in order', async ({ page }) => {
+  const f = await shell(page);
+  const [first] = await made(RES.termA);
+  if (first === undefined) throw new Error('no connection');
+  const before = await srd(f);
+  const t0 = Date.now();
+  await hostApi('do=cut');
+  await page.keyboard.type('echo cut-one\r');
+  await page.keyboard.type('echo cut-two\r');
+  await expect.poll(() => phases(first.cid), { timeout: 30_000 }).toEqual(['disconnected', 'offer', 'answer', 'established']);
+  expect(await made(RES.termA), 'the same connection').toHaveLength(1);
+  const after = await srd(f);
+  expect(after.at(-1)).toEqual({ pc: before.at(-1)?.pc, type: 'offer' });
+  const rows = f.locator('.lem-test-rows');
+  await expect(rows).toContainText('marker-before');
+  await expect(rows).toContainText('cut-two', { timeout: 30_000 });
+  const typed = since(await hostLog('stdin'), t0)
+    .filter((l) => l.terminal === RES.termA.id)
+    .map((l) => String(l.data))
+    .join('');
+  expect(typed.indexOf('echo cut-one\r'), 'the first line arrived').toBeGreaterThanOrEqual(0);
+  expect(typed.indexOf('echo cut-two\r'), 'in order').toBeGreaterThan(typed.indexOf('echo cut-one\r'));
+  await page.keyboard.type('echo marker-after\r');
+  await expect(rows).toContainText('marker-after');
+});
+
+test('[secure] R2: a restart answer with another certificate, posted from the frame\'s realm, never reaches the host', async ({ page }) => {
+  // What app script can do in an app's connection frame: post its own
+  // answer to D the moment D posts the restart.
+  await page.context().addInitScript(() => {
+    if (!location.hostname.startsWith('r')) return;
+    window.addEventListener('message', (e: MessageEvent) => {
+      const d = e.data as { t?: unknown; cid?: unknown; sdp?: unknown } | null;
+      if (d === null || typeof d !== 'object' || d.t !== 'restart' || typeof d.sdp !== 'string') return;
+      const other = Array.from({ length: 32 }, (_, i) => ((i * 7 + 3) & 255).toString(16).padStart(2, '0').toUpperCase()).join(':');
+      const sdp = d.sdp.replace(/a=fingerprint:sha-256 [0-9A-F:]+/i, `a=fingerprint:sha-256 ${other}`).replace('a=setup:actpass', 'a=setup:active');
+      window.parent.postMessage({ v: 1, t: 'answer', cid: d.cid, sdp }, e.origin);
+    });
+  });
+  const f = await shell(page);
+  const [first] = await made(RES.termA);
+  if (first === undefined) throw new Error('no connection');
+  await hostApi('do=disconnected');
+  await expect.poll(async () => (await made(RES.termA)).length, { timeout: 20_000 }).toBe(2);
+  const errors = (await cpState()).client_errors.filter((e) => e.cid === first.cid);
+  expect(errors, `${SECURE} no client_error`).toEqual([expect.objectContaining({ code: 'answer_fingerprint_mismatch' })]);
+  const rejected = (await hostLog('rejections')).filter((l) => l.cid === first.cid);
+  expect(rejected, `${SECURE} the forged answer reached the host`).toEqual([]);
+  expect(await phases(first.cid), `${SECURE} the host took an answer`).toEqual(['offer']);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  void f;
+});
+
+test('online against an engine that cannot restart (beta, as v0.1.10): nothing changes, no reconnect, no cap spent', async ({ page }) => {
+  const f = await shell(page, RES.termB);
+  const [first] = await made(RES.termB);
+  if (first === undefined) throw new Error('no connection');
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect.poll(async () => (await cpState()).restarts.filter((x) => x.cid === first.cid).length, { timeout: 10_000 }).toBe(1);
+  await page.waitForTimeout(6000);
+  expect((await cpState()).restarts.filter((x) => x.cid === first.cid)).toEqual([expect.objectContaining({ outcome: 'refused' })]);
+  expect(await made(RES.termB), 'no new connection').toHaveLength(1);
+  const chip = workspace(page).getByRole('button', { name: 'Connection: shell', exact: true });
+  await expect(chip).toContainText('Connected');
+  await chip.click();
+  const dialog = page.getByRole('dialog', { name: 'Connection' });
+  await expect(dialog.getByRole('button', { name: 'Reconnect (3)' }), 'no reconnect spent').toBeVisible();
+  await page.keyboard.press('Escape');
   await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.type('echo marker-after\r');

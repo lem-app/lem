@@ -217,60 +217,6 @@ describe('SignalingSocket: reopening while an operation waits', () => {
   });
 });
 
-describe('SignalingSocket: cycle, the old socket first (ADR-0017 §2)', () => {
-  beforeEach(() => {
-    FakeWS.all = [];
-    vi.useFakeTimers();
-    vi.stubGlobal('WebSocket', FakeWS);
-    vi.spyOn(Math, 'random').mockReturnValue(0.5);
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  });
-
-  it('lets a half-open socket go at once, says closed, opens a new one, and hears the old one no more', async () => {
-    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
-    const closes: [number, boolean][] = [];
-    s.onClose((code, reopens) => closes.push([code, reopens]));
-    const opens = vi.fn();
-    s.onOpen(opens);
-    const got: OperationResult[] = [];
-    s.onOperation('opkey-1', (m) => got.push(m));
-    await opened(s);
-    const old = ws(0);
-    // Half-open: its close never comes on its own.
-    old.close = () => {};
-    s.cycle();
-    expect(closes).toEqual([[1006, true]]);
-    expect(FakeWS.all, 'a new socket at once, no backoff').toHaveLength(2);
-    ws(1).accept();
-    expect(opens).toHaveBeenCalledTimes(2);
-    old.deliver(RESULT);
-    expect(got, 'nothing from the socket let go').toEqual([]);
-    ws(1).deliver(RESULT);
-    expect(got).toHaveLength(1);
-    // Its close, late, says nothing more and opens nothing.
-    old.drop(1006);
-    await vi.advanceTimersByTimeAsync(REOPEN_MS * 8);
-    expect(closes).toHaveLength(1);
-    expect(FakeWS.all).toHaveLength(2);
-    s.close();
-  });
-
-  it('nothing while no socket is needed, and nothing once closed for good', async () => {
-    const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
-    await opened(s);
-    s.cycle();
-    expect(FakeWS.all).toHaveLength(1);
-    s.onOperation('opkey-1', () => {});
-    s.close();
-    s.cycle();
-    expect(FakeWS.all).toHaveLength(1);
-  });
-});
-
 describe('SignalingSocket: a close does not end the connections (D-1)', () => {
   beforeEach(() => {
     FakeWS.all = [];

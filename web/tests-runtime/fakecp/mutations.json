@@ -2630,5 +2630,39 @@
         "count": 2
       }
     ]
+  },
+  "restart-answer-fp": {
+    "control": "ADR-0017 R2: a restart's answer must carry fp_b, the certificate the permit names (runtime/connection.ts restartAnswer); another, from the frame's realm, is refused before it reaches the control plane",
+    "spec": "R2: a restart answer with another certificate",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "if (fp === null || !bytesEqual(a2.fpB, fp)) {",
+        "replace": "if (fp === null) {",
+        "count": 2
+      }
+    ]
+  },
+  "restart-relay-policy": {
+    "control": "ADR-0017 R8: a relay-only connection's restart keeps the ICE transport policy relay (lem-frame.js onRestart setConfiguration)",
+    "spec": "R8: a relay-only restart asks the browser for relay only",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "iceTransportPolicy: this.relay ? 'relay' : 'all',",
+        "replace": "iceTransportPolicy: 'all',"
+      }
+    ]
+  },
+  "relay-only-filter": {
+    "control": "ADR-0002 §8.1 trn / ADR-0017 R8: the frame's own filter lets no non-relay candidate out of a relay-only connection, in any round, whatever the browser gathers",
+    "spec": "R8: a browser that gathers more on a relay-only restart",
+    "target": "runtime:lem-frame.js",
+    "edits": [
+      {
+        "find": "if (c && this.relay && !/ typ relay( |$)/.test(c)) return;",
+        "replace": ""
+      }
+    ]
   }
 }
