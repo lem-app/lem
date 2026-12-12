@@ -91,6 +91,9 @@ export class FrameHost implements FrameHostLike {
    * (true) or lost them. The focus guard (the Workspace) or the tab shell
    * answers it; nothing else does. */
   onKeys: ((has: boolean) => void) | null = null;
+  /** A terminal's focus_out (ADR-0015 §6.4): the user pressed the pane-mode
+   * chord in it. Only the Workspaces view answers it (pane-mode.ts). */
+  onFocusOut: (() => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
   /** Whether this document of the frame was sent its init. */
   private inited = false;
@@ -116,6 +119,14 @@ export class FrameHost implements FrameHostLike {
       }
       if (t === 'keys') {
         if (this.kind === 'terminal') this.onKeys?.((e.data as { has: boolean }).has);
+        return;
+      }
+      // The pane-mode chord pressed in a terminal (ADR-0015 §6.4, §6.7): from
+      // terminal frames only. An app frame's realm is app script's, so its
+      // focus_out is dropped whatever it says. The Workspace takes it only
+      // from the frame holding the keys by its give (pane-mode.ts).
+      if (t === 'focus_out') {
+        if (this.kind === 'terminal') this.onFocusOut?.();
         return;
       }
       // A terminal's title, status and bell, for its tab (ADR-0015 §6.7):

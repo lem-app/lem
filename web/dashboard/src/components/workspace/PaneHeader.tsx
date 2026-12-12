@@ -70,7 +70,7 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
-import { SharedLine } from '@/components/sharing/Presence';
+import { GuestMarker, SharedLine } from '@/components/sharing/Presence';
 import { SafariLine } from '@/components/own-tab/OwnTab';
 import { AccountMenu } from '@/components/shell/AccountMenu';
 import { Button } from '@/components/ui/button';
@@ -98,7 +98,17 @@ import { captureMarks, startsGesture } from './tiling/drag';
 import { workspaceLabel } from './WorkspaceList';
 
 /** How a pane's header and frame are drawn among the panes shown. */
-export type PaneTone = 'active' | 'dim' | 'plain';
+export type PaneTone = 'active' | 'dim' | 'plain' | 'selected';
+
+/** Pane mode's status in the selected pane's header (Tiling.tsx). */
+export interface PaneStatus {
+  text: string;
+  /** The pane, for a screen reader. */
+  name: string;
+  /** A share's pane: its whose mark goes with the status (WB-11). */
+  guest: boolean;
+  level: 'limited' | 'full';
+}
 
 /** What a header does to its pane (Tiling.tsx gives them). */
 export interface PaneActions {
@@ -333,6 +343,7 @@ export function PaneHeader({
   onHeight,
   exitFocus,
   inert = false,
+  paneStatus = null,
 }: {
   /** Null: the empty pane. */
   tab: Tab | null;
@@ -357,6 +368,8 @@ export function PaneHeader({
   exitFocus: (() => void) | null;
   /** Takes no pointer (the settle, §5.2): neither the header nor its buttons. */
   inert?: boolean;
+  /** Pane mode, this pane selected: its status in place of the buttons. */
+  paneStatus?: PaneStatus | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -395,7 +408,10 @@ export function PaneHeader({
               ? 'border-sky-500'
               : 'border-border'),
         // Among panes, the others' headers sit a tone down; compact's always do.
-        tone === 'dim' || (compact && tone !== 'active') ? 'bg-subtle' : 'bg-surface',
+        tone === 'dim' || (compact && tone !== 'active' && tone !== 'selected') ? 'bg-subtle' : 'bg-surface',
+        // Selected in pane mode: a quieter mark than the keys' ring (§6.2), which
+        // stays with the keys' holder.
+        tone === 'selected' && 'outline-1 -outline-offset-1 outline-dashed outline-muted-foreground',
         tone === 'dim' ? 'text-muted-foreground' : 'text-foreground',
         tried && 'ring-2 ring-amber-500 ring-inset',
         !narrow && 'cursor-grab active:cursor-grabbing',
@@ -437,52 +453,65 @@ export function PaneHeader({
             </span>
           </button>
         )}
-        <span className="ml-auto flex shrink-0 items-center gap-0.5" data-no-drag="">
-          {!narrow && !tight && (
-            <>
-              <Tiny
-                label="Split right"
-                icon={SquareSplitHorizontalIcon}
-                run={() => a.split('right')}
-                disabled={!a.canSplit('right')}
-                words={words}
-              />
-              <Tiny
-                label="Split down"
-                icon={SquareSplitVerticalIcon}
-                run={() => a.split('bottom')}
-                disabled={!a.canSplit('bottom')}
-                words={words}
-              />
-              {a.zoom !== null && (
+        {paneStatus !== null ? (
+          <span
+            role="status"
+            className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap text-muted-foreground"
+            data-testid="pane-status"
+            data-level={paneStatus.level}
+          >
+            {paneStatus.guest && <GuestMarker className="px-1.5 py-0 text-[11px]" />}
+            <span className="sr-only">{paneStatus.name}: </span>
+            {paneStatus.text}
+          </span>
+        ) : (
+          <span className="ml-auto flex shrink-0 items-center gap-0.5" data-no-drag="">
+            {!narrow && !tight && (
+              <>
                 <Tiny
-                  label={a.zoomed ? 'Unzoom' : 'Zoom'}
-                  icon={a.zoomed ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
-                  run={a.zoom}
+                  label="Split right"
+                  icon={SquareSplitHorizontalIcon}
+                  run={() => a.split('right')}
+                  disabled={!a.canSplit('right')}
                   words={words}
                 />
-              )}
-            </>
-          )}
-          {tab !== null ? (
-            <TabMenu tab={tab} a={a} label={name} small={!words} />
-          ) : (
-            <MenuButton
-              size="xs"
-              variant="ghost"
-              className={cn(words ? 'h-6 px-1.5' : 'size-6 p-0')}
-              aria-label="More: Empty pane"
-              title="More"
-              menuLabel="More: Empty pane"
-              items={moreItems(null, a, [], [])}
-            >
-              <DotsThreeIcon aria-hidden="true" />
-            </MenuButton>
-          )}
-          {exitFocus !== null && (
-            <Tiny label="Exit focus" icon={CornersInIcon} run={exitFocus} words={false} />
-          )}
-        </span>
+                <Tiny
+                  label="Split down"
+                  icon={SquareSplitVerticalIcon}
+                  run={() => a.split('bottom')}
+                  disabled={!a.canSplit('bottom')}
+                  words={words}
+                />
+                {a.zoom !== null && (
+                  <Tiny
+                    label={a.zoomed ? 'Unzoom' : 'Zoom'}
+                    icon={a.zoomed ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
+                    run={a.zoom}
+                    words={words}
+                  />
+                )}
+              </>
+            )}
+            {tab !== null ? (
+              <TabMenu tab={tab} a={a} label={name} small={!words} />
+            ) : (
+              <MenuButton
+                size="xs"
+                variant="ghost"
+                className={cn(words ? 'h-6 px-1.5' : 'size-6 p-0')}
+                aria-label="More: Empty pane"
+                title="More"
+                menuLabel="More: Empty pane"
+                items={moreItems(null, a, [], [])}
+              >
+                <DotsThreeIcon aria-hidden="true" />
+              </MenuButton>
+            )}
+            {exitFocus !== null && (
+              <Tiny label="Exit focus" icon={CornersInIcon} run={exitFocus} words={false} />
+            )}
+          </span>
+        )}
       </div>
       {tab !== null && <TabLines tab={tab} shown={shown} />}
       {tab !== null && <StatusMark tab={tab} />}

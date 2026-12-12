@@ -22,13 +22,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
-import { dropWaitingGive, FrameHost, GIVE_WAIT_MS } from './frame-host';
+import { dropWaitingGive, FrameHost, GIVE_WAIT_MS, type FrameKind } from './frame-host';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
 const CID = 'AAAAAAAAAAAAAAAAAAAAAA';
 
-function mounted() {
-  const host = new FrameHost('terminal', ORIGIN, 'Terminal: t');
+function mounted(kind: FrameKind = 'terminal') {
+  const host = new FrameHost(kind, ORIGIN, kind === 'app' ? 'App: a' : 'Terminal: t');
   const got: FrameIn[] = [];
   host.onMessage = (m) => got.push(m);
   const parent = document.createElement('div');
@@ -56,8 +56,8 @@ afterEach(() => {
   }
   open = [];
 });
-const frame = () => {
-  const m = mounted();
+const frame = (kind: FrameKind = 'terminal') => {
+  const m = mounted(kind);
   open.push(m);
   return m;
 };
@@ -188,6 +188,43 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(post.mock.calls.map((c) => (c[0] as { t: string }).t)).toEqual(['init', 'focus']);
     // No new give: the guard's account of who has the keys stays as it was.
     expect(wfocus).not.toHaveBeenCalled();
+  });
+
+  it('a terminal’s focus_out goes to onFocusOut, never onMessage (ADR-0015 §6.4)', () => {
+    const f = frame();
+    let n = 0;
+    f.host.onFocusOut = () => n++;
+    f.deliver({ v: 1, t: 'focus_out' });
+    expect(n).toBe(1);
+    expect(f.got).toEqual([]);
+  });
+
+  it('[secure] an app frame’s focus_out is dropped whatever it says: its realm is app script’s (ADR-0015 §6.7, WB-02)', () => {
+    const f = frame('app');
+    let n = 0;
+    f.host.onFocusOut = () => n++;
+    f.deliver({ v: 1, t: 'focus_out' });
+    expect(n, '[secure] an app frame entered pane mode').toBe(0);
+    expect(f.got).toEqual([]);
+  });
+
+  it('[secure] a focus_out that names anything, is malformed, oversized or not from its own frame is dropped', () => {
+    const f = frame();
+    let n = 0;
+    f.host.onFocusOut = () => n++;
+    const other = frame();
+    f.deliver({ v: 1, t: 'focus_out', pane: 'tab_x' });
+    f.deliver({ v: 1, t: 'focus_out', key: 'l' });
+    f.deliver({ v: 2, t: 'focus_out' });
+    f.deliver({ t: 'focus_out' });
+    f.deliver('{"v":1,"t":"focus_out"}');
+    f.deliver({ v: 1, t: 'focus_out', pad: 'x'.repeat(90_000) });
+    f.deliver({ v: 1, t: 'focus_out' }, { origin: 'https://h-other.u.lem.test' });
+    f.deliver({ v: 1, t: 'focus_out' }, { source: other.host.el.contentWindow });
+    f.deliver({ v: 1, t: 'focus_out' }, { source: window });
+    expect(n, '[secure] a malformed or foreign focus_out was taken').toBe(0);
+    f.deliver({ v: 1, t: 'focus_out' });
+    expect(n).toBe(1);
   });
 
   it('focus() is the dashboard’s own act: the frame taking the keys then is the user’s', () => {

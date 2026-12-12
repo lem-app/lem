@@ -29,7 +29,7 @@ import {
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, pausedCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
-    GRID_RETRY, KeyGate, ARM_MS, gridFocuser,
+    GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText,
 } from '../term.js';
 import { validateFrameMessage } from '../lem-wire.js';
@@ -660,6 +660,29 @@ test('output credit: output is granted back as xterm parses it, the rest as it i
     assert.deepEqual(outputCredit(Uint8Array.of(6, 0, 0)), { bytes: 3, onParse: false });
     assert.deepEqual(outputCredit(Uint8Array.of(7, 80, 0, 24, 0)), { bytes: 5, onParse: false });
     assert.deepEqual(outputCredit(new Uint8Array(0)), { bytes: 0, onParse: false });
+});
+
+test('[secure] the pane-mode chord: a trusted Ctrl+Shift+Space keydown only; Ctrl+Space and Shift+Space stay the program\'s, a script\'s event is no chord', () => {
+    const k = (mods) => ({ type: 'keydown', isTrusted: true, isComposing: false, key: ' ', code: 'Space', keyCode: 32, ctrlKey: true, altKey: false, metaKey: false, shiftKey: true, ...mods });
+    assert.equal(paneChord(k({})), true);
+    assert.equal(paneChord(k({ key: 'Unidentified' })), true, 'by its code, whatever the layout says');
+    // A script's dispatchEvent (isTrusted false) never enters pane mode.
+    assert.equal(paneChord(k({ isTrusted: false })), false);
+    assert.equal(paneChord(k({ isTrusted: undefined })), false);
+    // Ctrl+Space is NUL (set-mark in an editor), Shift+Space a space.
+    assert.equal(paneChord(k({ shiftKey: false })), false);
+    assert.equal(paneChord(k({ ctrlKey: false })), false);
+    assert.equal(paneChord(k({ altKey: true })), false);
+    assert.equal(paneChord(k({ metaKey: true })), false);
+    assert.equal(paneChord(k({ key: 'a', code: 'KeyA', keyCode: 65 })), false);
+    assert.equal(paneChord(k({ type: 'keyup' })), false);
+    assert.equal(paneChord(k({ type: 'keypress' })), false);
+    // An input method's composition keeps its keys.
+    assert.equal(paneChord(k({ isComposing: true })), false);
+    // xterm makes no key of the chord (its default branch skips Ctrl with
+    // Shift), and Lem's own key map sends nothing for it either.
+    assert.equal(keyBytes(k({})), null);
+    assert.equal(keyBytes(k({}), true), null);
 });
 
 test('find opens on Ctrl+Shift+F, or Cmd+F on a Mac, a key no program gets; Ctrl+F stays the shell\'s', () => {

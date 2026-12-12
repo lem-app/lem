@@ -90,7 +90,9 @@ import {
   useDragPhase,
   workspaceAt,
 } from './tiling/drag';
+import { usePaneMode } from './tiling/pane-mode';
 import { useViewPrefs } from './tiling/view-prefs';
+import { paneName, paneStatus } from './keys';
 import { workspaceLabel } from './WorkspaceList';
 
 /** How long after the last change and the last press no slot takes the pointer (§5.2). */
@@ -276,10 +278,46 @@ export function Tiling({
           ? { tiles: [soloTile(tiles.selected, all)], dividers: [] as Divider[] }
           : tile(root, all, gap, hit, FIT);
   const shownTiles = visible ? laid.tiles : [];
-  // The pane with the keys is told apart only among others shown; alone (a
-  // phone, one pane) it is drawn as any pane.
+  // Pane mode (§6.4): the keys are the dashboard's; the selected pane is
+  // the one Enter gives them to.
+  const paneMode = usePaneMode({
+    workspace,
+    tiles,
+    slots,
+    visible,
+    full: full !== null,
+    box,
+    actionsOf: (key, tab) => actionsOf(key, tab),
+    giveKeys: (key) => giveKeys(key),
+  });
+  const chosen = paneMode === null ? null : tiles.selected;
+  // Pane mode's status, in the selected pane's own header (no pane's header
+  // or bar is covered): what Enter does there.
+  const status = (() => {
+    if (paneMode === null) return null;
+    const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
+    return {
+      text: paneStatus(t, t != null && t.idle === null && !accessEnded(t)),
+      name: paneName(t),
+      guest: t != null && t.guest !== undefined,
+      level: paneMode.entry === 'd' ? ('full' as const) : ('limited' as const),
+    };
+  })();
+  // The ring follows the keys' holder (§6.2), never the selection: in pane
+  // mode the keys are the dashboard's, so no pane has it. The pane with the
+  // keys is told apart only among others shown; alone (a phone, one pane)
+  // it is drawn as any pane. The selection has its own, quieter mark.
   const marks = shownTiles.length > 1 && shownTiles.some((t) => t.key !== '' && t.key === keys);
-  const toneOf = (key: string): PaneTone => (!marks ? 'plain' : key === keys ? 'active' : 'dim');
+  const toneOf = (key: string): PaneTone =>
+    chosen !== null && shownTiles.length > 1
+      ? key === chosen
+        ? 'selected'
+        : 'dim'
+      : !marks
+        ? 'plain'
+        : key === keys
+          ? 'active'
+          : 'dim';
   const padding = one || full !== null ? 0 : pad(gap, hit);
   const headOf = (key: string): number => (full !== null ? 0 : (heads.get(key) ?? headDefault));
   const bodyRect = (t: Tile): Rect => bodyOf(t.rect, headOf(t.key));
@@ -630,6 +668,7 @@ export function Tiling({
         data-dragging={dragNow ?? undefined}
         data-settling={settling ? 'true' : undefined}
         data-cramped={cramped ? 'true' : undefined}
+        data-pane-mode={paneMode?.entry}
       >
         {/* The headers, first and in tree order. */}
         {full === null &&
@@ -645,6 +684,7 @@ export function Tiling({
                 narrow={narrow}
                 keyed={tab !== null && tab.id === keys}
                 tone={toneOf(t.key)}
+                paneStatus={t.key === chosen ? status : null}
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
                 width={t.rect.w}
@@ -723,7 +763,8 @@ export function Tiling({
           shownTiles.map((t) => {
             const tab = view.tabs.find((x) => x.id === t.key);
             const active = toneOf(t.key) === 'active';
-            if (tab === undefined || (!active && tab.guest === undefined)) return null;
+            // The empty pane too, selected in pane mode.
+            if (!active && tab?.guest === undefined) return null;
             return (
               <div
                 key={`ring-${t.key}`}
