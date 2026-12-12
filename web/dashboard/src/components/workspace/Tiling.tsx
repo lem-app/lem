@@ -75,7 +75,7 @@ import {
   type Zone,
 } from '@/runtime/layout/tile';
 import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
-import { FrameSlot, PaneState, type BesideAction } from './Panes';
+import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
 import { EmptyPane, PaneHeader, PhoneBar, type PaneActions, type PaneTone } from './PaneHeader';
 import {
   DRAG_START,
@@ -86,6 +86,7 @@ import {
   setDropWorkspace,
   startsGesture,
   takeKeys,
+  tapGive,
   track,
   useDragPhase,
   workspaceAt,
@@ -428,8 +429,7 @@ export function Tiling({
       markNow: workspace.autoMark,
     });
     if (!back) return;
-    onGive();
-    tab.host.focus();
+    giveTab(tab, onGive);
   };
 
   // ---- dividers ------------------------------------------------------------
@@ -594,10 +594,7 @@ export function Tiling({
   const giveKeys = (key: string) => {
     workspace.select(key);
     const tab = slots.find((t) => t.id === key);
-    if (tab?.idle === null) {
-      onGive();
-      tab.host.focus();
-    }
+    if (tab?.idle === null) giveTab(tab, onGive);
   };
 
   // ---- the actions of a header ----------------------------------------------
@@ -699,7 +696,9 @@ export function Tiling({
                   // landing where one was: not a press on this header.
                   if (!menusSettled()) return;
                   if (narrow || tab === null) {
-                    giveKeys(t.key);
+                    // A phone's header: no drag; a mouse at its press, a
+                    // touch at its lift, as a cover (tapGive).
+                    tapGive(e, () => giveKeys(t.key));
                     return;
                   }
                   startGrab(e, { pane: t.key }, tab.label, () => giveKeys(t.key));
