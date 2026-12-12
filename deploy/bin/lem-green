@@ -40,6 +40,14 @@
 #   3. every attempt of every job the table lists for that workflow, in
 #      that run, is success or skipped: none failed, was cancelled, or
 #      ended any other way.
+#   4. the run's reuse job, `reuse / tested on its pull request? (<suite>)`,
+#      succeeded (its newest attempt).
+# A matrix skipped whole is one job under its unexpanded name, the workflow's
+# own `name:` line (lem_green_unexpanded; the harness tests check each against
+# its workflow). It stands only for a listed job of that run that has no job
+# of its own name and that it expands to (LEM_GREEN_TPL), and only as a skip,
+# on the same clauses. Under any other conclusion it makes the run not green,
+# whatever its listed jobs say.
 # Anything else, an unknown value included, is not green. What this trusts:
 # main's own run of reuse.yml decided the skip. It does not prove again
 # that the pull request's run stands for this tree; that independent check
@@ -53,6 +61,9 @@
 #   lem-green want
 #       The table: <workflow file>|<its suite, or - (never reused)>|<every
 #       job its run must hold; ';' between> (a job's name may hold a '|').
+#   lem-green unexpanded
+#       <workflow file>|<the unexpanded name of its matrix job>, for each
+#       reusable workflow whose listed jobs come from a matrix.
 #   lem-green judge SHA RUNS.tsv JOBS.tsv
 #       The rule alone, on data already fetched (deploy/bin/lem-deploy.sh,
 #       anonymously, and the harness tests). RUNS.tsv: one run a line,
@@ -81,6 +92,17 @@ ci.yml|-|license-headers
 WANT
 }
 
+# lem_green_unexpanded prints, for each reusable workflow with a matrix job,
+# the name GitHub gives that job when it is skipped before expansion: the
+# job's `name:` as written (the harness tests check it is).
+lem_green_unexpanded() {
+  cat <<'UNEXPANDED'
+runtime-e2e.yml|runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)
+bundle.yml|bundle (part ${{ matrix.part }})
+installer.yml|installer (${{ matrix.distro }})
+UNEXPANDED
+}
+
 # lem_green_pick SHA RUNS.tsv WORKFLOW prints the key of the newest run of
 # WORKFLOW on SHA from main's triggers that completed with success; nothing
 # if none.
@@ -102,19 +124,65 @@ lem_green_running() {
     ($6 == "push" || $6 == "schedule" || $6 == "workflow_dispatch") {f = 1} END {exit !f}' "$2"
 }
 
-# lem_green_latest JOB: from a run's jobs (name<TAB>conclusion<TAB>id on
-# stdin, every attempt), the conclusion of JOB's newest attempt; nothing if
-# it has none.
+# A matrix job skipped whole by its job condition (reuse.yml's skip) is never
+# expanded: GitHub records one job under the unexpanded name, as
+# `runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)`. LEM_GREEN_TPL
+# is the awk function tpl(NAME, JOB): NAME holds `${{` and JOB is NAME with
+# each `${{ ... }}` replaced by some non-empty text, every literal part in
+# its place (the first at the start, the last at the end).
+LEM_GREEN_TPL='function tpl(t, j,   lit, k, p, i, first) {
+    if (index(t, "${{") == 0) return 0
+    first = 1
+    while (1) {
+      k = index(t, "${{")
+      lit = k ? substr(t, 1, k - 1) : t
+      if (first) {
+        if (lit == "" || substr(j, 1, length(lit)) != lit) return 0
+        j = substr(j, length(lit) + 1)
+      } else if (!k) {
+        return length(j) > length(lit) && substr(j, length(j) - length(lit) + 1) == lit
+      } else {
+        p = index(substr(j, 2), lit)
+        if (lit == "" || p == 0) return 0
+        j = substr(j, p + 1 + length(lit))
+      }
+      if (!k) return j == ""
+      t = substr(t, k)
+      i = index(t, "}}")
+      if (i == 0) return 0
+      t = substr(t, i + 2)
+      first = 0
+    }
+  }'
+
+# lem_green_unexpanded_of WORKFLOW: its matrix job's unexpanded name, or
+# nothing.
+lem_green_unexpanded_of() {
+  local wf name
+  while IFS='|' read -r wf name; do
+    if [ "$wf" = "$1" ]; then printf '%s\n' "$name"; fi
+  done < <(lem_green_unexpanded)
+}
+
+# lem_green_latest JOB [UNEXPANDED]: from a run's jobs (name<TAB>conclusion
+# <TAB>id on stdin, every attempt), the conclusion of JOB's newest attempt;
+# nothing if it has none. With no job of that name, a job named UNEXPANDED
+# (the workflow's matrix job, never expanded) that JOB is an expansion of
+# (LEM_GREEN_TPL) speaks for it, and only as `skipped`: under any other
+# conclusion it vouches for nothing.
 lem_green_latest() {
-  awk -F'\t' -v j="$1" '$1 == j && $3 ~ /^[0-9]+$/ && (!n || $3 + 0 > best) {best = $3 + 0; c = $2; n = 1}
-    END {if (n) print c}'
+  awk -F'\t' -v j="$1" -v u="${2:-}" "$LEM_GREEN_TPL"'
+    $3 !~ /^[0-9]+$/ {next}
+    $1 == j && (!n || $3 + 0 > best) {best = $3 + 0; c = $2; n = 1}
+    u != "" && $1 == u && $2 == "skipped" && tpl(u, j) {m = 1}
+    END {if (n) print c; else if (m) print "skipped"}'
 }
 
 # lem_green_judge SHA RUNS.tsv JOBS_FN: the rule. JOBS_FN KEY prints that
 # run's jobs as name<TAB>conclusion<TAB>id lines, every attempt (and fails
 # if it cannot).
 lem_green_judge() {
-  local sha="$1" runs="$2" jobs_fn="$3" wf suite want key got j c why missing=0
+  local sha="$1" runs="$2" jobs_fn="$3" wf suite want key got j c why unx missing=0
   local -a js skipped
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "lem-green: $sha is not a full commit" >&2; return 2; }
   while IFS='|' read -r wf suite want; do
@@ -129,10 +197,16 @@ lem_green_judge() {
       continue
     fi
     got="$("$jobs_fn" "$key")" || { echo "lem-green: could not read the jobs of $wf run $key" >&2; return 2; }
+    unx="$(lem_green_unexpanded_of "$wf")"
+    # The matrix job, unexpanded, ended other than skipped (any attempt).
+    if [ -n "$unx" ] && awk -F'\t' -v u="$unx" '$1 == u && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got"; then
+      echo "lem-green: $wf run $key on $sha has \"$unx\" ended other than skipped" >&2
+      missing=1
+    fi
     IFS=';' read -ra js <<<"$want"
     skipped=()
     for j in "${js[@]}"; do
-      c="$(lem_green_latest "$j" <<<"$got")"
+      c="$(lem_green_latest "$j" "$unx" <<<"$got")"
       case "$c" in
         success) ;;
         skipped) skipped+=("$j") ;;
@@ -143,12 +217,14 @@ lem_green_judge() {
       esac
     done
     [ "${#skipped[@]}" != 0 ] || continue
-    # Skipped by main's run (reuse.yml): counted only on the three clauses.
+    # Skipped by main's run (reuse.yml): counted only on the four clauses.
     why=""
     if [ "$suite" = - ]; then
       why="never reused: main must run it"
     elif [ "$(lem_green_attempt "$runs" "$key")" != 1 ]; then
       why="run attempt $(lem_green_attempt "$runs" "$key"), not 1: a re-run's skip counts for nothing"
+    elif [ "$(lem_green_latest "reuse / tested on its pull request? ($suite)" <<<"$got")" != success ]; then
+      why="its job \"reuse / tested on its pull request? ($suite)\" did not succeed"
     else
       for j in "${js[@]}"; do
         if awk -F'\t' -v j="$j" '$1 == j && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got"; then
@@ -173,13 +249,14 @@ lem_green_main() {
   set -euo pipefail
   case "${1:-}" in
     want) lem_green_want ;;
+    unexpanded) lem_green_unexpanded ;;
     judge)
       [ $# = 4 ] || { echo "usage: lem-green judge SHA RUNS.tsv JOBS.tsv" >&2; return 2; }
       LEM_GREEN_JOBS="$4"
       lem_green_judge "$2" "$3" lem_green_jobs_file
       ;;
     *)
-      echo "usage: lem-green want | judge SHA RUNS.tsv JOBS.tsv" >&2
+      echo "usage: lem-green want | unexpanded | judge SHA RUNS.tsv JOBS.tsv" >&2
       return 2
       ;;
   esac
