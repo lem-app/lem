@@ -30,7 +30,10 @@ import { SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { GIVE_MS, HUSH_MS, LAND_MS, POLL_MS, SWALLOW_MS } from '@/runtime/focus-guard';
 import { leaf, split, type Layout } from '@/runtime/layout/model';
-import { wid } from '@/test-layout';
+import { L, layoutOf, machine as mid, pid, row, col, wid } from '@/test-layout';
+import { navigate, WORKSPACES_PATH } from '@/lib/router';
+import { viewKey } from '@/runtime/persist';
+import { WorkspaceList } from './WorkspaceList';
 import { ARM_MS as STILL_ARM_MS } from './StillLoading';
 import { FrameHost } from '@/runtime/frame-host';
 import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
@@ -1779,5 +1782,77 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
         '40',
       );
     });
+  });
+});
+
+describe('Resting marks (compact panes, the sidebar list)', () => {
+  it("an offline pane's card covers its whole body, so no black band rims it; a workspace entry is marked only on the Workspaces view", async () => {
+    localStorage.setItem(viewKey('u_1'), JSON.stringify({ style: 'compact' }));
+    // The panes' box: room for a 2x2 (jsdom lays nothing out).
+    function wide(this: HTMLElement): number {
+      return this.dataset.testid === 'panes' ? 1200 : 0;
+    }
+    function tall(this: HTMLElement): number {
+      return this.dataset.testid === 'panes' ? 800 : 0;
+    }
+    const w = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(wide);
+    const h = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(tall);
+    try {
+      history.replaceState(null, '', '/');
+      const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
+        panes: true,
+      });
+      ws.adoptLayout(layoutOf(row(col(L(1), L(2)), col(L(3), L(4)))));
+      const off = machine(mid(1), 'macbook', { online: false, last_seen: Date.now() - 60_000 });
+      renderSignedIn(
+        <>
+          <WorkspaceView visible />
+          <WorkspaceList mount="sidebar" />
+        </>,
+        {
+          api: { machines: async () => ({ machines: [off] }), resources: async (id: string) => list(id, []) },
+          lem: { workspace: ws },
+        },
+      );
+      await waitFor(() => expect(screen.getAllByText('Machine offline').length).toBeGreaterThan(0));
+      // Panes 1 and 2 stacked on the left, 3 and 4 on the right. The body's
+      // padding by a divider is the slot's, painted black for a terminal:
+      // the card lies over it too, the pane's full width and down to the gap.
+      const head = (n: number) => {
+        const el = screen.getAllByTestId('pane-head').find((x) => x.getAttribute('data-pane') === pid(n));
+        if (el === undefined) throw new Error(`no head ${n}`);
+        return el;
+      };
+      const cards = screen
+        .getAllByText(/^macbook is offline\./)
+        .map((x) => x.closest<HTMLElement>('[style]'));
+      expect(cards).toHaveLength(4);
+      const num = (v: string | undefined) => Number.parseFloat(v ?? 'NaN');
+      for (const [i, n] of [1, 2, 3, 4].entries()) {
+        expect(cards[i]?.style.left, `pane ${n}`).toBe(head(n).style.left);
+        expect(cards[i]?.style.width, `pane ${n}`).toBe(head(n).style.width);
+      }
+      for (const [i, below] of [
+        [0, 2],
+        [2, 4],
+      ] as const) {
+        const bottom = num(cards[i]?.style.top) + num(cards[i]?.style.height);
+        expect(num(head(below).style.top) - bottom, `the gap above pane ${below}`).toBe(4);
+      }
+      expect(screen.queryByTestId('keys-ring')).toBeNull();
+
+      // Home: the workspace entry is a plain row, not the current page.
+      const entry = () => screen.getByTestId('workspace-list-sidebar').querySelector('[data-ws-entry]');
+      expect(entry()?.getAttribute('data-current')).toBeNull();
+      expect(entry()?.className.split(/\s+/)).not.toContain('bg-muted');
+      expect(entry()?.querySelector('button')?.getAttribute('aria-current')).toBeNull();
+      act(() => navigate(WORKSPACES_PATH));
+      expect(entry()?.getAttribute('data-current')).toBe('true');
+      expect(entry()?.className.split(/\s+/)).toContain('bg-muted');
+      expect(entry()?.querySelector('button')?.getAttribute('aria-current')).toBe('true');
+    } finally {
+      w.mockRestore();
+      h.mockRestore();
+    }
   });
 });
