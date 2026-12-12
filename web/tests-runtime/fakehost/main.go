@@ -116,7 +116,9 @@ type config struct {
 }
 
 func (c *control) send(v map[string]any) {
-	v["v"] = 1
+	if _, ok := v["v"]; !ok {
+		v["v"] = 1 // a message of a later version names its own (connection.disconnected: 5)
+	}
 	v["id"] = ulid()
 	b, _ := json.Marshal(v)
 	c.mu.Lock()
@@ -136,7 +138,7 @@ func (c *control) run() {
 		c.mu.Lock()
 		c.ws = ws
 		c.mu.Unlock()
-		c.send(map[string]any{"type": "hello", "engine_version": "fakehost", "proto": []int{1}, "machine_id": c.m.id,
+		c.send(map[string]any{"type": "hello", "engine_version": "fakehost", "proto": protoOf(c.m.id), "machine_id": c.m.id,
 			"state_id": "AAAAAAAAAAAAAAAAAAAAAA", "inventory_seq": 0, "capabilities": []any{}})
 		log.Printf("%s: control connected", c.m.id)
 		for {
@@ -167,6 +169,13 @@ func (c *control) handle(msg map[string]any) {
 	case "connection.answer":
 		if s := c.get(cid); s != nil {
 			s.answer(str(msg, "sdp"))
+		}
+	case "connection.restart":
+		if s := c.get(cid); s != nil {
+			list, _ := msg["ice_servers"].([]any)
+			go s.restart(list)
+		} else {
+			c.send(map[string]any{"type": "connection.error", "cid": cid, "code": "rejected", "reason": "lease"})
 		}
 	case "connection.ice":
 		if s := c.get(cid); s != nil {
@@ -254,7 +263,16 @@ func (c *control) request(msg map[string]any) {
 	if relay {
 		cfg.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
-	pc, err := webrtc.NewPeerConnection(cfg)
+	// The network the fake's ICE uses: the standard one, with a cut
+	// (cut.go).
+	n, err := newCutNet()
+	if err != nil {
+		reject("lease")
+		return
+	}
+	se := webrtc.SettingEngine{}
+	se.SetNet(n)
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(cfg)
 	if err != nil {
 		reject("lease")
 		return
@@ -281,6 +299,11 @@ type session struct {
 	hello   bool
 	closed  bool
 	estab   bool
+	// An ICE restart in flight (restart.go): its answer not yet taken, or
+	// its session.ping not yet answered.
+	restarting bool
+	pingN      string
+	saidDown   time.Time // the last connection.disconnected
 	cred    credits // the frame's credit on each stream (flood.go)
 }
 
@@ -293,6 +316,15 @@ func (s *session) start() {
 	}
 	s.dc = dc
 	s.pc.OnICECandidate(func(cand *webrtc.ICECandidate) {
+		// ?ice=late (restart.go): a restart round's candidates go
+		// lateICE after they were gathered (pion's callbacks run in
+		// order, so they stay in order).
+		s.mu.Lock()
+		late := s.restarting && lateICE.Load()
+		s.mu.Unlock()
+		if late {
+			time.Sleep(lateICEDelay)
+		}
 		if cand == nil {
 			s.c.send(map[string]any{"type": "connection.ice", "cid": s.cid, "candidate": ""})
 			return
@@ -304,9 +336,25 @@ func (s *session) start() {
 		logbook.add("host-candidates", map[string]any{"machine": m.id, "cid": s.cid, "candidate": c})
 		s.c.send(map[string]any{"type": "connection.ice", "cid": s.cid, "candidate": c})
 	})
+	// As the engine (internal/engine/host): an established connection's ICE
+	// going disconnected is said to the control plane (v5 only, at most once
+	// in 5 s, never during a restart): ADR-0017 trigger c.
+	s.pc.OnICEConnectionStateChange(func(st webrtc.ICEConnectionState) {
+		if st == webrtc.ICEConnectionStateDisconnected {
+			s.disconnected()
+		}
+	})
 	s.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
+			// Once: after a restart only the round trip says it is done
+			// (restart.go), never the ICE state.
+			s.mu.Lock()
+			again := s.estab
+			s.mu.Unlock()
+			if again {
+				return
+			}
 			// ADR-0002 §9 host step 5: the peer certificate is the one the
 			// permit names, independently of pion's own check.
 			der := s.pc.SCTP().Transport().GetRemoteCertificate()
@@ -316,7 +364,9 @@ func (s *session) start() {
 				s.close("failed")
 				return
 			}
+			s.mu.Lock()
 			s.estab = true
+			s.mu.Unlock()
 			s.c.send(map[string]any{"type": "connection.established", "cid": s.cid})
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			s.close("peer")
@@ -366,6 +416,13 @@ func (s *session) answer(sdp string) {
 	}
 	if err := s.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}); err != nil {
 		s.close("failed")
+		return
+	}
+	s.mu.Lock()
+	restarting := s.restarting
+	s.mu.Unlock()
+	if restarting {
+		s.restartAnswered()
 	}
 }
 
@@ -419,6 +476,13 @@ func (s *session) sendControl(v map[string]any) {
 	s.send(0, flagSYN, b)
 }
 
+// sendControlFin is a stream-0 control frame with SYN|FIN, as the engine
+// sends session.hello and session.ping.
+func (s *session) sendControlFin(v map[string]any) {
+	b, _ := json.Marshal(v)
+	s.send(0, flagSYN|flagFIN, b)
+}
+
 // sendBody sends a body as DAT frames of at most 16 KiB, then FIN.
 func (s *session) sendBody(id uint32, body []byte, fin []byte) {
 	for len(body) > 0 {
@@ -457,6 +521,9 @@ func (s *session) frame(b []byte) {
 		}
 		if str(msg, "type") == "connect" {
 			s.sendControl(map[string]any{"type": "ready", "negotiated_version": 4})
+		}
+		if str(msg, "type") == "session.pong" {
+			s.pong(str(msg, "n"))
 		}
 		// The frame's credit (flood.go).
 		if str(msg, "type") == "window_update" {

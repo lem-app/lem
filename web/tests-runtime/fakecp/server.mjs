@@ -43,6 +43,14 @@
  * RT_MUTATE names entries of mutations.json to apply to what is served:
  * each removes one security control, so a spec can show it fails without it.
  *
+ * The ICE restart (ADR-0017): signaling connection.restart takes an
+ * established connection of the same session back on the asking socket,
+ * as the CP does for the same user, session and tab (no probe of a live
+ * holder here: the fake has one page per session), and only where the
+ * machine's engine said it speaks control version 5; anything else gets
+ * the uniform connection.error. Session hooks: restart-refuse refuses every
+ * restart; swap-fp-h-restart swaps fp_H in a restart's offer only.
+ *
  * Own tabs (ADR-0014) are the control plane's deployment switch, off by
  * default as there: the global hook "own-tab" turns it on, which splices
  * __LEM_OWN_TAB__ "on" into the runtime and names each label page's own tab
@@ -234,6 +242,7 @@ const START_NAMES = JSON.stringify(Object.fromEntries(Object.entries(MACHINES).m
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const hostKeys = {};          // machine -> base64url device key, from the fake host
 const hosts = {};             // machine -> control socket
+const hostProto = {};         // machine -> the control versions its hello listed
 const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
@@ -267,7 +276,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
+const log = { restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
 // GET and PUT /v1/workspace: one document per user, with its revision. The
 // specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
 // test: each test starts from empty workspaces, as from a fresh browser.
@@ -527,7 +536,7 @@ function createConnection(res, s, text, via = 'dashboard') {
     const permit = `${enc({ alg: 'EdDSA', typ: 'lem-conn+jwt', kid: 'rt' })}.${enc(claims)}.${encodeBase64Url(new Uint8Array(64))}`;
     const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
     conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
-    log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via });
+    log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
     return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
 }
 
@@ -643,6 +652,7 @@ function signalingSocket(s, ws) {
         const msg = parseStrictJSON(text);
         log.signaling_in.push({ at: now(), user: s.user, type, cid: msg.cid ?? null, code: msg.code ?? null });
         if (type === 'heartbeat') return;
+        if (type === 'connection.restart') return restartConnection(s, ws, msg.cid);
         const c = conns.get(msg.cid);
         // Routing (N-24): only this session's cids.
         if (!c || c.session !== s || s.revoked) return;
@@ -659,6 +669,29 @@ function signalingSocket(s, ws) {
     };
 }
 
+// ADR-0017 R4, R9 (as far as a fake with one page per session goes): the
+// same session, established, no restart in the last 5 s, on an engine that
+// speaks version 5. Refusals are uniform, an unknown cid's included.
+function restartConnection(s, ws, cid) {
+    const c = conns.get(cid);
+    const refuse = (why) => {
+        log.restarts.push({ at: now(), cid, user: s.user, outcome: 'refused', why });
+        toBrowser(ws, { type: 'connection.error', cid, code: 'rejected' });
+    };
+    if (!c || c.session !== s || s.revoked) return refuse('not this session\'s');
+    if (!c.established) return refuse('not established');
+    if (c.restartAt !== undefined && now() - c.restartAt < 5000) return refuse('within 5 s');
+    if (s.hooks.has('restart-refuse')) return refuse('hook');
+    if (!hosts[c.machine] || !(hostProto[c.machine] ?? [1]).includes(5)) return refuse('engine below version 5');
+    c.restartAt = now();
+    c.socket = ws; // re-homed to the asking socket
+    const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
+    log.restarts.push({ at: now(), cid, user: s.user, outcome: 'restarting' });
+    toBrowser(ws, { type: 'connection.restarting', cid, ice_servers });
+    toHost(c.machine, { v: 5, type: 'connection.restart', cid, ice_servers });
+    return undefined;
+}
+
 function hostSocket(machine, ws) {
     hosts[machine] = ws;
     ws.onclose = () => { if (hosts[machine] === ws) delete hosts[machine]; };
@@ -666,13 +699,18 @@ function hostSocket(machine, ws) {
         let type;
         try { type = validateText(SCHEMA, 'control', null, text); } catch (e) { console.warn('host message refused', e.message); return; }
         const msg = parseStrictJSON(text);
+        if (type === 'hello') {
+            hostProto[machine] = msg.proto;
+            return;
+        }
         const c = conns.get(msg.cid);
         // Only cids assigned to this machine, only to the opening socket (N-24).
         if (!c || c.machine !== machine || c.socket === null) return;
         const hooks = c.session.hooks;
         if (type === 'connection.offer') {
             let sdp = msg.sdp;
-            if (hooks.has('swap-fp-h')) {
+            c.offers = (c.offers ?? 0) + 1;
+            if (hooks.has('swap-fp-h') || (hooks.has('swap-fp-h-restart') && c.offers > 1)) {
                 const fake = [...randomBytes(32)].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
                 sdp = sdp.replace(/a=fingerprint:sha-256 [0-9A-F:]+/gi, `a=fingerprint:sha-256 ${fake}`);
             }
@@ -682,12 +720,16 @@ function hostSocket(machine, ws) {
         } else if (type === 'connection.error') {
             toBrowser(c.socket, { type: 'connection.error', cid: c.cid, code: 'rejected' });
         } else if (type === 'connection.established') {
+            c.established = true;
             toBrowser(c.socket, { type: 'connection.established', cid: c.cid });
             if (hooks.has('closed-storm')) {
                 setTimeout(() => toBrowser(c.socket, { type: 'connection.closed', cid: c.cid, reason: 'peer' }), 300);
             }
         } else if (type === 'connection.closed') {
+            c.established = false;
             toBrowser(c.socket, { type: 'connection.closed', cid: c.cid, reason: msg.reason });
+        } else if (type === 'connection.disconnected') {
+            toBrowser(c.socket, { type: 'connection.disconnected', cid: c.cid });
         }
     };
 }

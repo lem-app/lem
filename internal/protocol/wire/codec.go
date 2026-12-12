@@ -201,7 +201,7 @@ func init() {
 		name string
 		v    any
 	}{
-		{"init", FrameInit{}}, {"prepare", FramePrepare{}}, {"offer", FrameOffer{}}, {"ice", FrameICE{}},
+		{"init", FrameInit{}}, {"prepare", FramePrepare{}}, {"offer", FrameOffer{}}, {"restart", FrameRestart{}}, {"ice", FrameICE{}},
 		{"close", FrameClose{}}, {"ready", FrameReady{}}, {"fp", FrameFP{}}, {"answer", FrameAnswer{}},
 		{"state", FrameState{}}, {"clear", FrameClear{}}, {"cleared", FrameCleared{}},
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}},

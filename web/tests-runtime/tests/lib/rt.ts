@@ -52,7 +52,10 @@ export function coreOf(r: Res, user = U1): Promise<string> {
 }
 
 export interface CpState {
-  connections: { cid: string; user: string; resource: string; fp_b: string; transport: string }[];
+  /** replaces: the cid the request named (ADR-0002 notes, 14), or null. */
+  connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; replaces: string | null }[];
+  /** ICE restarts asked for (ADR-0017): taken (restarting) or refused, and why. */
+  restarts: { at: number; cid: string; user: string; outcome: 'restarting' | 'refused'; why?: string }[];
   logouts: { at: number; had_session: boolean }[];
   client_errors: { cid: string; code: string }[];
   signaling_in: { type: string; cid: string | null }[];
@@ -77,7 +80,7 @@ export async function cpState(): Promise<CpState> {
 }
 
 export type HostLine = Record<string, unknown> & { at: number };
-export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood'): Promise<HostLine[]> {
+export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];
 }

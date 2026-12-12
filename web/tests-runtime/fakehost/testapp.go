@@ -477,6 +477,7 @@ func main() {
 	}
 	for _, m := range machines {
 		c := &control{m: m, cfg: cfg, conn: map[string]*session{}}
+		addControl(c)
 		go c.run()
 	}
 	mux := http.NewServeMux()
@@ -492,12 +493,16 @@ func main() {
 	})
 	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/stream", streamAPI)
+	mux.HandleFunc("/restart", restartAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
 		neverImage.Store(false)
+		ignorePong.Store(false)
+		otherFp.Store(false)
+		lateICE.Store(false)
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}
 		logbook.mu.Unlock()

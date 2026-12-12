@@ -41,7 +41,7 @@ import { Popover } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip } from '@/components/ui/tooltip';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
-import { chipTone, connecting, pathWord, statusLabel, tone } from '@/components/workspace/conn';
+import { chipTone, connecting, pathWord, reconnecting, statusLabel, tone } from '@/components/workspace/conn';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
@@ -650,7 +650,7 @@ function Bar({
   // The connection's words in the status's title too (Detail shows them
   // while it is not open), as the Workspace's chip has them.
   const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
-  const path = snap.status === 'open' ? pathWord(snap) : null;
+  const path = snap.status === 'open' && !reconnecting(snap) ? pathWord(snap) : null;
   const shared = me.share_id !== undefined;
   const ownerName = plain(me.owner_name ?? '');
   // The people besides the user: on a phone in More, a count on its button.

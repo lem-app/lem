@@ -20,9 +20,10 @@
 // within the cap (O-17); a signaling loss keeps the frame and reconnects
 // once signaling and the machine are back (D-1).
 
+import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { encodeBase64Url, encodeHostProof, permitHash } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
@@ -37,6 +38,12 @@ import {
   RECHECK_MS,
   RELAY_NOTE,
   RELAY_RETRY_MS,
+  HINT_MAX_MS,
+  RESTART_ACCEPT_MS,
+  RESTART_EVERY_MS,
+  RESTART_START_MS,
+  RESTART_TIMEOUT_MS,
+  RESTARTS_MAX,
   GUEST_TEXT,
   guestText,
   offerMode,
@@ -1982,5 +1989,425 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.reloads()).toBe(0);
     expect(s.posted.length).toBe(posted);
     expect(s.conn.snapshot.status).toBe('open');
+  });
+});
+
+describe('ResourceConnection: an ICE restart (17, ADR-0017)', () => {
+  const FRESH = [{ urls: ['turn:turn.example:3478'], username: '2:h', credential: 'c2' }];
+  const types = (s: { sent: SignalingOut[] }) => s.sent.map((m) => m.type);
+  const restarts = (s: { sent: SignalingOut[] }) => s.sent.filter((m) => m.type === 'connection.restart');
+
+  // The offer's check is WebCrypto's, which completes on the real event
+  // loop: a fake timer's tick does not wait for it.
+  const realTimeout = globalThis.setTimeout;
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) {
+      await flush();
+      await new Promise((r) => realTimeout(r, 2));
+    }
+    await flush();
+  };
+
+  /** Connected, its offer verified, answered and established. */
+  const established = async () => {
+    const s = await connected(base);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await settle();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    await settle();
+    return s;
+  };
+
+  /** A genuine HP, by the vector's host key, over another fp_H: the host
+   * itself with another certificate. */
+  const signedOffer = async (fpH: Uint8Array): Promise<{ sdp: string; hp: string }> => {
+    const keys = identity as unknown as { keys: { device: { seed_hex: string } } };
+    const der = Buffer.concat([
+      Buffer.from('302e020100300506032b657004220420', 'hex'),
+      Buffer.from(keys.keys.device.seed_hex, 'hex'),
+    ]);
+    const key = createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
+    const msg = encodeHostProof({
+      cpOrigin: base.cp_origin,
+      cid: base.cid,
+      machineId: base.machine_id,
+      keyVersion: base.key_version,
+      permitHash: await permitHash(base.permit),
+      hostFingerprint: fpH,
+    });
+    return { sdp: sdpWith(fpH), hp: encodeBase64Url(new Uint8Array(sign(null, msg, key))) };
+  };
+
+  it('signaling back within the bound: a restart on the same connection, no permit, the frame kept', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.signalingClosed(1006, true);
+      s.signalingOpened();
+      await flush();
+      expect(restarts(s)).toEqual([{ type: 'connection.restart', cid: base.cid }]);
+      expect(s.conn.snapshot).toMatchObject({ status: 'open', reconnecting: true });
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      s.signal(base.cid, {
+        type: 'connection.ice',
+        cid: base.cid,
+        candidate: 'candidate:1 1 udp 1 192.0.2.7 9 typ host',
+      });
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await settle();
+      const restart = s.posted.filter((m) => m.t === 'restart');
+      expect(restart).toEqual([
+        { v: 1, t: 'restart', cid: base.cid, sdp: base.offer_sdp, ice_servers: FRESH },
+      ]);
+      // The candidate that came before the offer follows it.
+      expect(s.posted.at(-1)).toEqual({
+        v: 1,
+        t: 'ice',
+        cid: base.cid,
+        candidate: 'candidate:1 1 udp 1 192.0.2.7 9 typ host',
+      });
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: 'candidate:2 1 udp 1 192.0.2.8 9 typ host' });
+      expect(s.sent.filter((m) => m.type === 'connection.answer')).toHaveLength(2);
+      expect(s.sent.at(-1)).toEqual({
+        type: 'connection.ice',
+        cid: base.cid,
+        candidate: 'candidate:2 1 udp 1 192.0.2.8 9 typ host',
+      });
+      s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+      await flush();
+      expect(s.conn.snapshot.status).toBe('open');
+      expect(s.conn.snapshot.reconnecting).toBeUndefined();
+      // Nothing else: no permit, no close to the frame, no recheck after.
+      await vi.advanceTimersByTimeAsync(RESTART_TIMEOUT_MS + OPEN_JITTER_MS + LOST_MAX_MS);
+      expect(s.creates).toHaveLength(1);
+      expect(s.posted.filter((m) => m.t === 'close' || m.t === 'prepare')).toHaveLength(1); // the first prepare
+      expect(restarts(s)).toHaveLength(1);
+      expect(s.conn.snapshot.status).toBe('open');
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] R1: a restart offer with another fp_H, even with a genuine HP, is refused: a fresh connection instead', async () => {
+    for (const forged of [true, false]) {
+      vi.useFakeTimers();
+      const s = await established();
+      try {
+        // forged: signaling swapped fp_H (HP fails); else the host's key
+        // signed another certificate (HP passes, the pin does not).
+        const other = forged
+          ? { sdp: sdpWith(new Uint8Array(32).fill(0x77)), hp: base.proof }
+          : await signedOffer(new Uint8Array(32).fill(0x77));
+        s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+        s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+        s.signal(base.cid, { type: 'connection.offer', cid: base.cid, ...other });
+        await settle();
+        expect(
+          s.posted.filter((m) => m.t === 'restart'),
+          'the frame never sees it',
+        ).toHaveLength(0);
+        expect(s.sent).toContainEqual({
+          type: 'connection.client_error',
+          cid: base.cid,
+          code: 'host_identity_check_failed',
+        });
+        // The fallback: a new permit for a new certificate, naming the cid.
+        expect(s.creates).toHaveLength(2);
+        expect(s.creates[1]).toMatchObject({ replaces: base.cid });
+        expect(s.posted.filter((m) => m.t === 'close').at(-1)).toMatchObject({ cid: base.cid });
+      } finally {
+        s.conn.close();
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('[secure] R2: a restart answer with another certificate is never sent: a fresh connection instead', async () => {
+    const s = await established();
+    s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+    s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await settle();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(new Uint8Array(32).fill(9)) });
+    s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: 'candidate:2 1 udp 1 192.0.2.8 9 typ host' });
+    await flush();
+    expect(
+      s.sent.filter((m) => m.type === 'connection.answer'),
+      'only the first round',
+    ).toHaveLength(1);
+    expect(s.sent.filter((m) => m.type === 'connection.ice')).toHaveLength(0);
+    expect(s.sent).toContainEqual({
+      type: 'connection.client_error',
+      cid: base.cid,
+      code: 'answer_fingerprint_mismatch',
+    });
+    expect(s.creates).toHaveLength(2);
+    s.conn.close();
+  });
+
+  it('refused (an engine below the restart, another tab, the budget): the full reconnect, never asked again', async () => {
+    const s = await established();
+    s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+    s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+    await flush();
+    expect(s.creates).toHaveLength(2);
+    expect(s.creates[1]).toMatchObject({ replaces: base.cid });
+    expect(restarts(s)).toHaveLength(1);
+    s.conn.close();
+  });
+
+  it('an engine that never answers (v0.1.10): no connection.restarting in time is a refusal', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.signalingClosed(1006, true);
+      s.signalingOpened();
+      await flush();
+      expect(restarts(s)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(RESTART_ACCEPT_MS - 10);
+      expect(s.creates).toHaveLength(1);
+      // Then 9 as before: the machine list, then the reconnect.
+      await vi.advanceTimersByTimeAsync(10 + OPEN_JITTER_MS + 10);
+      expect(s.creates).toHaveLength(2);
+      expect(s.creates[1]).toMatchObject({ replaces: base.cid });
+      expect(restarts(s)).toHaveLength(1);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('accepted but never established in RESTART_TIMEOUT_MS: the full reconnect', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      await vi.advanceTimersByTimeAsync(RESTART_ACCEPT_MS - 100);
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      // The completion deadline counts from connection.restarting.
+      await vi.advanceTimersByTimeAsync(RESTART_TIMEOUT_MS - 10);
+      expect(s.creates).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(s.creates).toHaveLength(2);
+      // A late established for the old cid changes nothing.
+      s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+      expect(s.conn.snapshot.status).toBe('connecting');
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('past RESTART_START_MS from the first sign no restart is asked: the reconnect of 9', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.signalingClosed(1006, true);
+      await vi.advanceTimersByTimeAsync(RESTART_START_MS + 1);
+      s.signalingOpened();
+      await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS + 10);
+      expect(restarts(s)).toHaveLength(0);
+      expect(s.creates).toHaveLength(2);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounded: one in flight, one per RESTART_EVERY_MS, RESTARTS_MAX in the window', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    const done = async () => {
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await settle();
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+      await flush();
+    };
+    try {
+      const word = () => s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      word();
+      word(); // one in flight
+      expect(restarts(s)).toHaveLength(1);
+      await done();
+      word(); // within RESTART_EVERY_MS of the last
+      expect(restarts(s)).toHaveLength(1);
+      for (let i = 2; i <= RESTARTS_MAX + 2; i++) {
+        await vi.advanceTimersByTimeAsync(RESTART_EVERY_MS);
+        word();
+        if (s.sent.at(-1)?.type === 'connection.restart') await done();
+      }
+      expect(restarts(s)).toHaveLength(RESTARTS_MAX);
+      expect(s.creates).toHaveLength(1);
+      expect(types(s).filter((t) => t === 'connection.client_error')).toHaveLength(0);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] a frame never asks: its disconnected shows reconnecting and sends a heartbeat, at most one in 5 s', async () => {
+    const s = await established();
+    for (let i = 0; i < 5; i++) s.frame({ v: 1, t: 'state', cid: base.cid, s: 'disconnected' });
+    await flush();
+    expect(restarts(s)).toHaveLength(0);
+    expect(types(s).filter((t) => t === 'heartbeat')).toHaveLength(1);
+    expect(s.conn.snapshot).toMatchObject({ status: 'open', reconnecting: true });
+    // Back by itself: reconnecting no more.
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    expect(s.conn.snapshot.reconnecting).toBeUndefined();
+    expect(s.creates).toHaveLength(1);
+    s.conn.close();
+  });
+
+  it('online: asks on the socket it has, saying nothing until the CP takes it', async () => {
+    const s = await established();
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(restarts(s)).toEqual([{ type: 'connection.restart', cid: base.cid }]);
+    expect(s.conn.snapshot.reconnecting).toBeUndefined();
+    s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+    expect(s.conn.snapshot.reconnecting).toBe(true);
+    s.conn.close();
+  });
+
+  it('S2-2: online against an engine that cannot restart (v0.1.10) changes nothing: no reconnect, no cap spent', async () => {
+    for (const answer of ['refused', 'none'] as const) {
+      vi.useFakeTimers();
+      const s = await established();
+      try {
+        const left = s.limiter.left(terminal.ref.id);
+        const posted = s.posted.length;
+        window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+        await flush();
+        expect(restarts(s)).toHaveLength(1);
+        if (answer === 'refused')
+          s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+        await vi.advanceTimersByTimeAsync(RESTART_ACCEPT_MS + OPEN_JITTER_MS + LOST_MAX_MS);
+        expect(s.creates, answer).toHaveLength(1);
+        expect(s.limiter.left(terminal.ref.id), answer).toBe(left);
+        expect(s.posted.length, `${answer}: nothing posted to the frame`).toBe(posted);
+        expect(s.conn.snapshot, answer).toMatchObject({ status: 'open' });
+        expect(s.conn.snapshot.reconnecting, answer).toBeUndefined();
+      } finally {
+        s.conn.close();
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('online, taken, then never established: the fallback, as for any taken restart', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      window.dispatchEvent(new Event('online'));
+      await flush();
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      await vi.advanceTimersByTimeAsync(RESTART_TIMEOUT_MS + 10);
+      expect(s.creates).toHaveLength(2);
+      expect(s.creates[1]).toMatchObject({ replaces: base.cid });
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("[secure] a frame cannot move the start bound: its disconnected and open leave D's first sign alone", async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      // The frame's word long before: no sign of D's.
+      s.frame({ v: 1, t: 'state', cid: base.cid, s: 'disconnected' });
+      await vi.advanceTimersByTimeAsync(RESTART_START_MS + 1000);
+      s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      expect(restarts(s), "the bound counts from the host's word").toHaveLength(1);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+    vi.useFakeTimers();
+    const t = await established();
+    try {
+      // D's own sign; the frame's open does not clear it.
+      window.dispatchEvent(new Event('offline'));
+      t.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+      await vi.advanceTimersByTimeAsync(RESTART_START_MS + 1000);
+      t.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      expect(restarts(t), 'past the bound from offline').toHaveLength(0);
+    } finally {
+      t.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] a frame holds "Reconnecting" HINT_MAX_MS at most', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.frame({ v: 1, t: 'state', cid: base.cid, s: 'disconnected' });
+      expect(s.conn.snapshot.reconnecting).toBe(true);
+      await vi.advanceTimersByTimeAsync(HINT_MAX_MS + 10);
+      expect(s.conn.snapshot.reconnecting).toBeUndefined();
+      expect(s.conn.snapshot.status).toBe('open');
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('a restart that fails over the reconnect cap ends the old attempt, as limited', async () => {
+    const s = await established();
+    while (s.limiter.left(terminal.ref.id) > 0) s.limiter.take(terminal.ref.id);
+    s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+    s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+    await flush();
+    expect(s.creates).toHaveLength(1);
+    expect(s.posted.at(-1)).toMatchObject({ t: 'close', cid: base.cid });
+    expect(s.conn.snapshot.status).toBe('limited');
+    // The frame's late open does not bring it back.
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    expect(s.conn.snapshot.status).toBe('limited');
+    s.conn.close();
+  });
+
+  it("a restart given up while signaling is lost sends nothing more of the frame's for it", async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.signalingClosed(1006, true);
+      s.signalingOpened();
+      await flush();
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await settle();
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(new Uint8Array(32).fill(9)) });
+      const sent = s.sent.length;
+      s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: 'candidate:2 1 udp 1 192.0.2.8 9 typ host' });
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      expect(s.sent.length).toBe(sent);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] a connection not yet established, or a view that ended, is never asked about', async () => {
+    const s = await connected(base);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await settle();
+    s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+    s.signalingClosed(1006, true);
+    s.signalingOpened();
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(restarts(s)).toHaveLength(0);
+    s.conn.close();
   });
 });

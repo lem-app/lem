@@ -279,7 +279,7 @@ export function ownTabs(x) {
                 if (!spendNonce(host, body.nonce)) return problem(res, 409, 'conflict', 'Conflict');
                 const row = rowByKey(host, body.jkt);
                 if (!row || row.state !== 'live' || row.current !== body.jkt || row.s.revoked
-                    || !(await verify(row.keys.get(body.jkt), 'connect', origin, [body.nonce, body.fp_b, body.transport], body.sig)))
+                    || !(await verify(row.keys.get(body.jkt), 'connect', origin, [body.nonce, body.fp_b, body.transport, ...(body.replaces === undefined ? [] : [body.replaces])], body.sig)))
                     return problem(res, 404, 'not_found', 'Not found');
                 return permit(res, row, body);
             }

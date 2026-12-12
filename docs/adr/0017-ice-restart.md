@@ -5,8 +5,9 @@
   session and the same tab key, with every permission re-checked at that moment, and the
   encryption identity on both ends unchanged. The rest of this ADR is the implementer's design
   (2026-12-09, revised after the spike of §9 on 2026-12-10), with the known limits of §8. The
-  protocol, control plane and engine are built (PR #307); the dashboard and frame are not, so
-  nothing asks for a restart yet.
+  protocol, control plane and engine are built (PR #307), the dashboard and frame too
+  (2026-12-12, branch `feat/ice-restart-browser`; §8, "The browser half"). The engine's half is
+  not in v0.1.10: until the next engine release every restart is refused and falls back.
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0016 direct-only connections;
   0017 is the next free number.
 - **Changes:** ADR-0002 notes L32 / N.12 ("a connection is never re-adopted by a new socket") and
@@ -213,6 +214,19 @@ Defence in depth, with no test that fails without it, and why:
   engine (`lem-proto3`) refuses the restart, and the tab makes one new connection to the same
   shell.
 
+**Testing status (2026-12-12, the browser PR).** Built: frame and dashboard unit tests, and runtime
+specs against the fakes, including a path that truly dies (the fake host's ICE sockets cut both
+ways, `fakehost/cut.go`: ICE goes disconnected at both ends, the host says so, and only the restart
+brings a path back, the keys typed during the cut arriving in order), the refusal of an engine
+below version 5, and mutations `restart-offer-fp` and `restart-answer-fp`. Not built: the
+end-to-end cases above (the coturn restart, the direct-path cut, `lem-proto3`). The harness's
+`udp-block c` cuts only machine c's outbound UDP, which the engine's ICE does not see, and a
+both-ways cut at its router did not end the engine's path in a first attempt. **The end-to-end
+cut tests above, and a check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS
+and iOS), are a precondition of the engine release that turns the restart on** (the first engine
+release whose session speaks control version 5); until then every restart is refused and the page
+falls back.
+
 ## 6. Proposed delivery (three PRs)
 
 The honest change touches the wire contract, the CP's lease rule, the engine's connection, the
@@ -258,7 +272,40 @@ The implementer's reading, the conservative one in each case:
   allowance is refused uniformly, and D falls back to the full reconnect, which the same check
   then refuses or admits as today.
 
+The browser half (2026-12-12), the conservative reading where this ADR left a choice:
+
+- **A changed fingerprint on a restart** (fp_H in the host's new offer, R1, or fp_B in the frame's
+  answer, R2) is refused (`client_error`, the restart never reaches the frame or the CP) and the
+  connection falls back to the full reconnect, with a new certificate and a freshly authorised
+  permit, within the reconnect cap; it is never restarted again.
+- **`online` (trigger b)** asks on the socket the page has, which is the connection's own (R4 takes
+  it without a probe); the socket is not replaced. Until the CP takes it, a refusal or no answer
+  within 4 s changes nothing: no reconnect, no reconnect counted, no status shown. The page cannot
+  tell an engine's control versions; the CP's uniform refusal says it, so against an engine that
+  cannot restart (v0.1.10) `online` behaves exactly as before this ADR. A restart the CP took and
+  that does not complete falls back as any other. `offline` only records the first sign.
+- **The start bound counts from D's own signs only** (its socket's close, `offline`, the host's
+  `connection.disconnected`); the frame's `disconnected` and `open` never move it. A sign with
+  nothing after it for the whole budget (26 s) is stale.
+- **D's own caps** mirror the CP's: one restart in flight, one per 5 s, six per 5 minutes per
+  connection; the frame's `disconnected` sends at most one heartbeat per 5 s (the CP does not
+  answer it: it finds a dead socket only if the send itself fails).
+- **Display**: "Reconnecting…" in the existing Connection status, amber, while a restart the CP
+  took is in flight, or for at most 30 s after the frame says its ICE is disconnected; the terminal
+  stays on screen. A restart that fails over the reconnect cap ends the connection as limited.
+
 Known limits:
+
+- **A one-way cut is seen by the frame alone** (known gap, 2026-12-12). When only the engine's
+  direction dies (a NAT rebinding on the browser's side, an egress-only block), the engine still
+  receives, stays ICE-connected and says nothing; only the frame's `disconnected` sees it, which
+  is a hint. Such a connection is not restarted and ends as before this ADR (the browser's ICE
+  fails, and the engine's after it). D does not ask on the frame's word. An amendment that let it
+  would need all of: (a) on the current socket only, never replacing it; (b) for engines that
+  speak control version 5 only; (c) a frame-triggered restart that is refused or late does not
+  fall back to the full reconnect: the connection goes on as before; (d) a cap of its own, about
+  one a minute, inside the six per 5 minutes; (e) terminal frames only, whose realm is Lem's
+  script, never an app's.
 
 - **Firefox, an interface going away.** Firefox fails DTLS and closes the data channel 50-120 ms
   after the interface the pair was on goes away (§9), so no restart can keep that session: the
