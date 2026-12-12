@@ -772,7 +772,7 @@
     ]
   },
   "copy-ask-armed": {
-    "control": "ADR-0003 §7: the copy question's buttons (lib/arming.ts, shared with the tab shell and the dashboard's tab page) take nothing until 800 ms after the later of it appearing and the last press, and only a press begun on them while armed counts",
+    "control": "ADR-0003 §7: the copy question's buttons (lib/arming.ts, shared with the tab shell and the dashboard's tab page) take nothing until 1.5 s after the later of it appearing and the last press, and only a press begun on them while armed counts",
     "spec": "cannot be clicked by timing",
     "target": "dashboard",
     "edits": [
@@ -784,7 +784,7 @@
     ]
   },
   "copy-ask-rearm": {
-    "control": "ADR-0003 §7: every press starts the copy question's 800 ms again (a 'keep clicking here' lure; lib/arming.ts)",
+    "control": "ADR-0003 §7: every press starts the copy question's 1.5 s again (a 'keep clicking here' lure; lib/arming.ts)",
     "spec": "cannot be clicked by timing",
     "target": "dashboard",
     "edits": [

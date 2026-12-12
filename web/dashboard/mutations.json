@@ -159,19 +159,19 @@
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
       {
-        "find": "  }, [shown, refused]);",
-        "replace": "  }, [refused]);"
+        "find": "  }, [shown]);",
+        "replace": "  }, []);"
       }
     ]
   },
   "arming-refusal-rewaits": {
-    "control": "PR #260 review S2-A: a refused press's relabel (and its end) disarms and restarts the wait",
+    "control": "PR #260 review S2-A: a refusal with no press (a click no pointer or key made) disarms and restarts the wait (a press already did, in the capture listener)",
     "file": "src/lib/arming.ts",
     "tests": ["src/lib/arming.test.tsx"],
     "edits": [
       {
-        "find": "  }, [shown, refused]);",
-        "replace": "  }, [shown]);"
+        "find": "      setArm({ armed: false, refused: name });\n      restart.current();\n",
+        "replace": "      setArm({ armed: false, refused: name });\n"
       }
     ]
   },
@@ -717,8 +717,8 @@
     "tests": ["src/lib/arming.test.tsx"],
     "edits": [
       {
-        "find": "  useEffect,\n  useLayoutEffect,\n",
-        "replace": "  useEffect,\n"
+        "find": "  useCallback,\n  useLayoutEffect,\n",
+        "replace": "  useCallback,\n  useEffect,\n"
       },
       {
         "find": "  useLayoutEffect(() => {",
@@ -1661,8 +1661,8 @@
     "tests": ["src/runtime/workspace-panes.test.ts"],
     "edits": [
       {
-        "find": "    if (existing !== undefined && !(this.v2 && accessEnded(existing))) {\n",
-        "replace": "    if (existing !== undefined) {\n"
+        "find": "      (accessEnded(existing) ||\n",
+        "replace": "      (false ||\n"
       }
     ]
   },

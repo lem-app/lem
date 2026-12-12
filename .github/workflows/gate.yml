@@ -5,8 +5,8 @@
 # require. The plan (scripts/ci-paths.sh, on the pull request's merge commit
 # against its base) says what the change needs; it fails closed (a path no
 # suite claims, or CI itself, runs everything). Then, all at once:
-#   - always: licence headers, vocabulary, the patch ledger, the
-#     retry-reporter copies;
+#   - always: licence headers, vocabulary, the patch ledger, the mutation
+#     lists (scripts/check-mutations.sh), the retry-reporter copies;
 #   - the dashboard check (tsc -b, eslint, prettier, vitest, build, the
 #     dashboard rules of scripts/check-rules.mjs);
 #   - Go: build, vet, darwin cross-checks, node --test, every package's
@@ -155,6 +155,10 @@ jobs:
         run: ./scripts/check-patch-ledger.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
+      # Every mutation entry still removes what it says and names a test
+      # that is there: a find that no longer matches is a silent no-op.
+      - name: The mutation lists fit the code (scripts/check-mutations.sh)
+        run: ./scripts/check-mutations.sh
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
 

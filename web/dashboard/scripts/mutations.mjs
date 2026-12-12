@@ -16,7 +16,8 @@
 // Removes each control in mutations.json in turn and runs the vitest files
 // that guard it: every run must FAIL, on a [secure] test. Prints one line per
 // mutation and exits non-zero if any mutation survived, or was not applied
-// (BROKEN: a find no longer matches exactly once). Each file is restored
+// (BROKEN: a find no longer matches exactly once, no such mutation, or an
+// empty list: never a pass over nothing). Each file is restored
 // after its run. Run inside the dashboard check image, from web/dashboard
 // (scripts/dashboard-mutations.sh does):
 //
@@ -29,6 +30,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 const all = JSON.parse(readFileSync('mutations.json', 'utf8'));
 const names = process.argv.slice(2).length > 0 ? process.argv.slice(2) : Object.keys(all);
+// Never a pass over nothing: an empty list fails.
+if (names.length === 0) {
+  console.log('BROKEN   no mutations in mutations.json');
+  process.exit(1);
+}
 
 let bad = 0;
 for (const name of names) {

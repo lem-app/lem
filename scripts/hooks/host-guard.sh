@@ -43,7 +43,7 @@
 
 set -uo pipefail
 
-# --- JSON: one string member, by path (mawk and gawk; no jq on the host) ----
+# --- JSON: one string member, by path (mawk and gawk: a host may have no jq) -
 # Prints the value of tool_input.command (WANT=command) or cwd (WANT=cwd).
 read -r -d '' JSON_AWK <<'EOF'
 function hexval(h,   i, v, c) {
