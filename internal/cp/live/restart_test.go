@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -670,6 +671,46 @@ func TestOrphanLapses(t *testing.T) {
 	sig2 := w.alice.Signal()
 	askRestart(sig2, cid)
 	w.refusedRestart(sig2, cid, "a lapsed connection")
+}
+
+// SECURE (R10): a socket that closes while a lease round checks its
+// connection (the checks read the database, unlocked) leaves an orphan,
+// and that round sends it no extension. The race is made certain by
+// closing the socket, and waiting for the orphan, inside the hook between
+// the round's check and its send.
+func TestOrphanedDuringALeaseRoundIsNotExtended(t *testing.T) {
+	w := restartSetup(t)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	orphaned := make(chan bool, 1)
+	var armed atomic.Bool
+	armed.Store(true)
+	w.h.Core.Hub.LeaseChecked(func() {
+		if !armed.CompareAndSwap(true, false) {
+			return
+		}
+		sig.Close()
+		deadline := time.Now().Add(3 * time.Second)
+		for !w.h.Core.Hub.Orphan(cid) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		// What is queued now was sent before the socket closed.
+		w.ctl.Drain()
+		orphaned <- w.h.Core.Hub.Orphan(cid)
+	})
+	select {
+	case ok := <-orphaned:
+		if !ok {
+			t.Fatal("the closed socket's connection is no orphan")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no lease round checked the connection")
+	}
+	for deadline := time.Now().Add(3 * cptest.FastTiming.LeaseExtend); time.Now().Before(deadline); {
+		if le, ok := w.ctl.Recv(time.Until(deadline)).(*wire.LeaseExtend); ok && le.CID == cid {
+			t.Fatal("SECURE: the round that checked it extended an orphan")
+		}
+	}
 }
 
 // R9: one restart in flight, and none within 5 s of the last.
