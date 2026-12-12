@@ -38,13 +38,18 @@
  * that gap would count on content shown for less than the wait (PR #252
  * review, S3-1).
  *
- * A press it does not take says so: the button's label reads NOT_READY for
- * REFUSED_MS, so a person whose press was too early sees why nothing
- * happened and presses again. The relabel moves nothing (PR #260 review,
- * S2-A): say() stacks both labels in one grid cell, the unused one
- * invisible and aria-hidden, so the button keeps its width in either and
- * no button beside it slides under the pointer; and the refusal is part of
- * what the page shows, so the relabel, and its end, start the wait again.
+ * A press it does not take says so: the button's label reads NOT_READY
+ * until the button arms, so a person whose press was too early sees why
+ * nothing happened and presses again once it says its label. The refusal
+ * starts the wait again (it changes what the page shows), and the wait's
+ * end both arms the button and gives it its label back, in one state
+ * update from one timer: the label never says NOT_READY on an armed button
+ * nor its own label on a refused, unarmed one. (Two timers, one arming at
+ * 800 ms and one ending the label at 1500 ms, let an armed button say
+ * NOT_READY, then disarmed it again under its own label.) The relabel moves
+ * nothing (PR #260 review, S2-A): say() stacks both labels in one grid
+ * cell, the unused one invisible and aria-hidden, so the button keeps its
+ * width in either and no button beside it slides under the pointer.
  *
  * Mark each armed button with data-arm="<name>", wrap its onClick in
  * guard(name, run), and its label in say(name, label).
@@ -53,7 +58,6 @@
 import {
   createElement,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -61,9 +65,8 @@ import {
   type ReactNode,
 } from 'react';
 
-export const ARM_MS = 800;
-/** How long a refused press's NOT_READY shows. */
-export const REFUSED_MS = 1500;
+/** The one wait, for every way the button disarms (a refusal included). */
+export const ARM_MS = 1500;
 export const NOT_READY = 'Not ready yet';
 
 /** The page is shown and has the focus: the wait can start. */
@@ -72,39 +75,42 @@ const ready = (): boolean => document.visibilityState === 'visible' && document.
 const armOf = (el: Element | null): string | null =>
   el?.closest('[data-arm]')?.getAttribute('data-arm') ?? null;
 
+/** Armed, and the button whose press was refused since it last armed: one
+ * state, so the label and the arm change in the same render. */
+type Arm = { armed: boolean; refused: string | null };
+
 export function useArming(shown = ''): {
   armed: boolean;
   guard: (name: string, run: () => void) => (e: MouseEvent) => void;
   say: (name: string, label: ReactNode) => ReactNode;
 } {
-  const [armed, setArmed] = useState(false);
-  /** The button whose last press was not taken, for REFUSED_MS. */
-  const [refused, setRefused] = useState<string | null>(null);
-  const refusedTimer = useRef(0);
-  useEffect(() => () => window.clearTimeout(refusedTimer.current), []);
+  const [{ armed, refused }, setArm] = useState<Arm>({ armed: false, refused: null });
   // The same, for the listeners (no render between a press and its click).
   const armedNow = useRef(false);
   /** The armed button a pointer press began on, if armed as it began. */
   const pressed = useRef<string | null>(null);
   /** The armed button an Enter or Space went down on, if armed then. */
   const keyed = useRef<string | null>(null);
+  /** Disarms and starts the wait again: the effect's own, for guard. */
+  const restart = useRef<() => void>(() => {});
   useLayoutEffect(() => {
-    // What the page shows changed (or it first showed; a refusal's label,
-    // or its end, is a change too): a press begun before counts for nothing
-    // on what the page is now.
+    // What the page shows changed (or it first showed): a press begun
+    // before counts for nothing on what the page is now.
     pressed.current = null;
     keyed.current = null;
     let timer = 0;
     const wait = () => {
       armedNow.current = false;
-      setArmed(false);
+      setArm((a) => (a.armed ? { ...a, armed: false } : a));
       window.clearTimeout(timer);
       if (!ready()) return; // focus or visibility starts it again
       timer = window.setTimeout(() => {
         armedNow.current = true;
-        setArmed(true);
+        // The one place it arms; a refusal's label ends with it.
+        setArm({ armed: true, refused: null });
       }, ARM_MS);
     };
+    restart.current = wait;
     const onPointer = (e: PointerEvent) => {
       pressed.current = armedNow.current ? armOf(e.target instanceof Element ? e.target : null) : null;
       keyed.current = null;
@@ -124,6 +130,7 @@ export function useArming(shown = ''): {
     window.addEventListener('blur', wait);
     window.addEventListener('focus', wait);
     return () => {
+      restart.current = () => {};
       window.clearTimeout(timer);
       document.removeEventListener('pointerdown', onPointer, true);
       document.removeEventListener('keydown', onKey, true);
@@ -131,7 +138,7 @@ export function useArming(shown = ''): {
       window.removeEventListener('blur', wait);
       window.removeEventListener('focus', wait);
     };
-  }, [shown, refused]);
+  }, [shown]);
   const guard = useCallback(
     (name: string, run: () => void) => (e: MouseEvent) => {
       // detail 0: a click no pointer made (a key's, or assistive
@@ -143,14 +150,14 @@ export function useArming(shown = ''): {
           : pressed.current === name;
       pressed.current = null;
       keyed.current = null;
-      window.clearTimeout(refusedTimer.current);
       if (ok) {
-        setRefused(null);
         run();
         return;
       }
-      setRefused(name);
-      refusedTimer.current = window.setTimeout(() => setRefused(null), REFUSED_MS);
+      // Refused: it says so until it arms, and the relabel changes what the
+      // page shows, so the wait starts again from it.
+      setArm({ armed: false, refused: name });
+      restart.current();
     },
     [],
   );

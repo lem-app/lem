@@ -582,6 +582,27 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
+  it('[secure] Open takes nothing 1.0 s after the page shows or gets the focus, and arms when it stops saying Not ready yet', async () => {
+    arrive(`#i=${I}&b=${B}`);
+    const { createTab } = page({});
+    await screen.findByTestId('own-tab-confirm');
+    const said = () => openButton().querySelector('[data-said]')?.getAttribute('data-said');
+    for (const restart of [() => {}, () => fireEvent.focus(window)]) {
+      restart();
+      await act(() => new Promise((r) => setTimeout(r, 1000)));
+      click(openButton());
+      await act(async () => {});
+      expect(createTab, '[secure] Open took a click 1.0 s after the wait began').not.toHaveBeenCalled();
+      // It says so, and is not armed while it does; when it arms it says Open.
+      expect(said()).toBe('refused');
+      expect(openButton().getAttribute('aria-disabled')).toBe('true');
+      await waitFor(() => expect(said()).toBe('label'), { timeout: 3000 });
+      expect(openButton().getAttribute('aria-disabled'), '[secure] Open said Open while not armed').toBe(
+        'false',
+      );
+    }
+  }, 15_000);
+
   it('Enter on Open, once armed, opens', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({});
