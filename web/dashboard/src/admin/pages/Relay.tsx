@@ -118,7 +118,7 @@ export function RelayPage() {
               <Label htmlFor="month">Month</Label>
               <Select
                 id="month"
-                className="h-8 w-40 text-[13px]"
+                className="h-8 w-40 md:text-[13px]"
                 value={d.month}
                 onChange={(e) => setQ({ month: e.target.value })}
               >

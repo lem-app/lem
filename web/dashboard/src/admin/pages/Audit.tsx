@@ -117,7 +117,7 @@ export function AuditPage() {
               <Label htmlFor="audit-type">Type</Label>
               <Select
                 id="audit-type"
-                className="w-64 font-mono text-[13px]"
+                className="w-64 font-mono md:text-[13px]"
                 value={type}
                 onChange={(e) => filter({ type: e.target.value })}
               >

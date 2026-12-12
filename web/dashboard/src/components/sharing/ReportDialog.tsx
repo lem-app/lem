@@ -36,7 +36,7 @@ import { useLem } from '@/app-context';
 import type { DialogProps } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
 import { Button } from '@/components/ui/button';
-import { Alert, Label, Select } from '@/components/ui/card';
+import { Alert, Label, Select, Textarea } from '@/components/ui/card';
 import { useSharingStore } from '@/lib/share-store';
 import {
   Dialog,
@@ -240,14 +240,13 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor={`${ids}-text`}>What happened (optional)</Label>
-                <textarea
+                <Textarea
                   id={`${ids}-text`}
                   value={text}
                   maxLength={MAX_TEXT}
                   rows={4}
                   disabled={busy}
                   aria-describedby={`${ids}-count`}
-                  className="w-full rounded-lg border border-input bg-surface px-3 py-2 text-sm text-foreground focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   onChange={(e) => setText(e.target.value)}
                 />
                 <p id={`${ids}-count`} className="text-xs text-muted-foreground">
