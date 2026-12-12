@@ -16,6 +16,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { COARSE_QUERY } from '@/lib/viewport';
 import { Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './dialog';
 
 function Field() {
@@ -128,6 +129,45 @@ describe('Dialog', () => {
       </Dialog>,
     );
     expect(document.activeElement).toBe(screen.getByLabelText('Second'));
+  });
+
+  it('on a touch screen the dialog itself takes the focus, named by its title, so no keyboard comes up; Escape still closes it', () => {
+    const coarse = (on: boolean) =>
+      vi.stubGlobal(
+        'matchMedia',
+        (q: string) =>
+          ({
+            matches: on && q === COARSE_QUERY,
+            media: q,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          }) as unknown as MediaQueryList,
+      );
+    coarse(true);
+    const onOpenChange = vi.fn();
+    const { unmount } = render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogTitle>Rename</DialogTitle>
+        <input aria-label="Name" data-autofocus />
+      </Dialog>,
+    );
+    const d = screen.getByRole('dialog', { name: 'Rename' });
+    expect(document.activeElement, 'a field took the focus on a touch screen').toBe(d);
+    expect(d.getAttribute('tabindex')).toBe('-1');
+    fireEvent(d, new Event('cancel', { cancelable: true }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    unmount();
+    // A fine pointer: as before, the marked field.
+    coarse(false);
+    render(
+      <Dialog open onOpenChange={() => {}}>
+        <DialogTitle>Rename</DialogTitle>
+        <input aria-label="Name" data-autofocus />
+      </Dialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+    expect(dialogEl().hasAttribute('tabindex')).toBe(false);
+    vi.unstubAllGlobals();
   });
 
   it('closes the native dialog when unmounted open', () => {

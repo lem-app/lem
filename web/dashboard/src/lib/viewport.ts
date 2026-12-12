@@ -84,6 +84,15 @@ export function useNarrow(): boolean {
   return useSyncExternalStore(subscribeNarrow, () => narrowQuery()?.matches === true);
 }
 
+/** A touch screen: a coarse primary pointer, where focusing a field raises
+ * an on-screen keyboard. */
+export const COARSE_QUERY = '(pointer: coarse)';
+
+/** Whether the primary pointer is coarse now. */
+export function coarseNow(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia(COARSE_QUERY).matches;
+}
+
 /** A phone's width, or a phone's height (landscape, or Android's keyboard,
  * which shrinks the viewport itself). */
 export const COMPACT_QUERY = '(max-width: 767.98px), (max-height: 499.98px)';
@@ -241,7 +250,7 @@ export function keyboardUpNow(): boolean {
     width: window.innerWidth,
     height,
     editing: takesText(document.activeElement),
-    touch: typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
+    touch: coarseNow(),
   });
   // Safari on iOS: its keyboard leaves the layout viewport as it is, so the
   // visual viewport alone says so, with no reference needed.

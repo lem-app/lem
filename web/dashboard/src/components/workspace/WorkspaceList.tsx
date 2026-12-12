@@ -186,7 +186,7 @@ function useEntryMenu(): {
                   setRefused(false);
                 }}
                 aria-invalid={refused || bytes(name.trim()) > 32 ? 'true' : undefined}
-                autoFocus
+                data-autofocus
               />
               {(refused || bytes(name.trim()) > 32) && <FieldError>At most 32 bytes.</FieldError>}
             </div>

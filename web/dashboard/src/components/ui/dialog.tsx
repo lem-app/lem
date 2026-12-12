@@ -23,7 +23,12 @@
 // The children render only while open, so a form inside starts afresh each
 // time. Where showModal is missing (jsdom), the open attribute is set instead.
 // The element to focus first carries data-autofocus (else the browser
-// focuses the first focusable one).
+// focuses the first focusable one). On a touch screen (a coarse primary
+// pointer) the dialog itself takes the focus instead: a field focused on
+// open raises the on-screen keyboard over half the dialog. The dialog is
+// named by its title, so a screen reader announces it; the page behind
+// stays inert and Escape and the X work as ever. Nothing changes where the
+// pointer is fine.
 
 import { XIcon } from '@phosphor-icons/react';
 import {
@@ -36,13 +41,23 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { coarseNow } from '@/lib/viewport';
 
 const Ids = createContext<{ title: string; description: string }>({ title: '', description: '' });
 
 function show(el: HTMLDialogElement): void {
   if (el.open) return;
+  const touch = coarseNow();
+  // showModal() focuses an autofocus dialog itself, never a field in it.
+  el.toggleAttribute('autofocus', touch);
+  if (touch) el.tabIndex = -1;
+  else el.removeAttribute('tabindex');
   if (typeof el.showModal === 'function') el.showModal();
   else el.setAttribute('open', '');
+  if (touch) {
+    el.focus();
+    return;
+  }
   // React's autoFocus focuses before the dialog is shown, and renders no
   // autofocus attribute for showModal() to honour: data-autofocus does.
   el.querySelector<HTMLElement>('[data-autofocus]')?.focus();
@@ -118,7 +133,7 @@ export function Dialog({
       className={cn(
         // Centred by the user agent (margin: auto); a sheet at the bottom
         // below md. Not displayed while closed (the UA's dialog:not([open])).
-        'm-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-hidden rounded-xl border border-border bg-surface p-0 text-foreground shadow-[0_24px_64px_rgba(12,12,12,0.18)] open:flex open:flex-col',
+        'm-auto outline-none max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-hidden rounded-xl border border-border bg-surface p-0 text-foreground shadow-[0_24px_64px_rgba(12,12,12,0.18)] open:flex open:flex-col',
         'max-md:mb-0 max-md:max-h-[calc(100dvh-3rem)] max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]',
         'backdrop:bg-[rgba(12,12,12,0.38)]',
         sizes[size],
