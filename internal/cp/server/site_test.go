@@ -60,23 +60,19 @@ func TestMeAppSharingOnlyCrossSite(t *testing.T) {
 	}
 }
 
-// me.response's panes (ADR-0015 step 2): present and true only when the
-// deployment turns LEM_PANES on; absent by default, so a dashboard keeps
-// workspace documents of version 1. Read from the raw body, as above.
-func TestMePanesFollowsConfig(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		h := cptest.New(t, func(s *cptest.Setup) { s.Config.PanesEnabled = on })
-		b := h.NewBrowser()
-		b.Login("idp", cptest.Alice.Subject)
-		resp := b.Do(http.MethodGet, "/v1/me", nil)
-		if resp.Status != http.StatusOK {
-			t.Fatalf("/v1/me: %d %s", resp.Status, resp.Body)
-		}
-		if has := strings.Contains(string(resp.Body), `"panes"`); has != on {
-			t.Fatalf("switch %v: panes present %v: %s", on, has, resp.Body)
-		}
-		if on && !meOf(t, b).Panes {
-			t.Fatalf("panes not true: %s", resp.Body)
-		}
+// me.response's panes is always true (ADR-0015: workspaces and panes are
+// the only Workspace view; LEM_PANES is retired), whatever the deployment
+// set: a dashboard loaded before keeps version 1 without it. Read from the
+// raw body, as above.
+func TestMePanesAlwaysOn(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	resp := b.Do(http.MethodGet, "/v1/me", nil)
+	if resp.Status != http.StatusOK {
+		t.Fatalf("/v1/me: %d %s", resp.Status, resp.Body)
+	}
+	if !strings.Contains(string(resp.Body), `"panes":true`) || !meOf(t, b).Panes {
+		t.Fatalf("panes not true: %s", resp.Body)
 	}
 }

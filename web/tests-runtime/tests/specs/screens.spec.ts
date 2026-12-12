@@ -28,7 +28,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activityDialog, go, open, openConnection, screenshotPage, setLayout, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, activityDialog, go, open, screenshotPage, signIn, tab } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
@@ -285,125 +285,10 @@ test('screens: dialogs', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
-test('screens: workspace', async ({ page }) => {
-  await signIn(page);
-  await go(page, '/workspace');
-  await expect(page.getByText('Nothing open yet')).toBeVisible();
-  await shot(page, '30-workspace-empty', { full: false, sizes: ['desktop', 'phone', 'small'] });
-
-  await open(page, RES.termA);
-  await expect(tab(page, RES.termA)).toHaveAttribute('data-path', 'direct');
-  await page.waitForTimeout(1000);
-  await shot(page, '31-workspace-terminal-rail-open', { full: false, sizes: ['desktop', 'phone', 'small'] });
-
-  await openConnection(page, RES.termA);
-  await dialogShot(page, '32-dialog-connection');
-  await page.keyboard.press('Escape');
-
-  const rail = workspace(page).getByRole('button', { name: 'Resources', exact: true });
-  await rail.click();
-  await expect(rail).toHaveAttribute('aria-pressed', 'false');
-  await shot(page, '33-workspace-rail-closed', { full: false, sizes: ['desktop'] });
-  await rail.click();
-
-  await open(page, RES.a1);
-  await page.waitForTimeout(1000);
-  await shot(page, '34-workspace-app', { full: false, sizes: ['desktop', 'phone', 'small'] });
-
-  await setLayout(page, 'split');
-  await workspace(page).getByRole('button', { name: /^Right pane/ }).click();
-  await tab(page, RES.termA).getByRole('button').first().click();
-  await page.waitForTimeout(800);
-  await shot(page, '35-workspace-split', { full: false, sizes: ['desktop'] });
-  // A pane's More menu, open (opened at each size: a resize may close it).
-  const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
-  for (const size of ['desktop', 'phone'] as Size[]) {
-    await page.setViewportSize(VIEWPORTS[size]);
-    await page.waitForTimeout(400);
-    await more.click();
-    await expect(page.getByRole('menu', { name: `More: ${RES.termA.label}` })).toBeVisible();
-    await page.screenshot({ path: `${OUT}/35b-workspace-pane-more-${size}.png` });
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('menu')).toHaveCount(0);
-  }
-  await page.setViewportSize(VIEWPORTS.desktop);
-  await setLayout(page, 'stack');
-  await page.waitForTimeout(800);
-  await shot(page, '36-workspace-stack', { full: false, sizes: ['desktop'] });
-  await setLayout(page, 'single');
-
-  // Connecting: the connection request never answers.
-  await page.route(`${D}/v1/connections`, () => {});
-  await open(page, RES.termB, { expectOpen: false });
-  await expect(tab(page, RES.termB)).toHaveAttribute('data-status', /loading|connecting/);
-  await page.waitForTimeout(500);
-  await shot(page, '37-workspace-connecting', { full: false });
-  await page.unroute(`${D}/v1/connections`);
-
-  // Failed: the control plane refuses the connection.
-  await page.route(`${D}/v1/connections`, (r) => jsonBody(r, 503, unavailable));
-  await open(page, RES.a3, { expectOpen: false });
-  await expect(tab(page, RES.a3)).toHaveAttribute('data-status', 'failed', { timeout: 30_000 });
-  await page.waitForTimeout(500);
-  await shot(page, '38-workspace-failed', { full: false });
-});
-
-// The workspace from the control plane after a reload (on a phone one
-// pane, the focused one): the tab shown on the left connects,
-// the one on the right waits for its machine (beta, offline in MIXED), and
-// the one in no pane is not connected yet. Then the "Add to workspace"
-// picker, and a pane's "+": two tabs of one app, side by side.
-test('screens: workspace kept, the picker, a second tab of an app', async ({ page }) => {
-  await signIn(page);
-  await open(page, RES.termA);
-  await open(page, RES.a1);
-  await open(page, RES.termB);
-  await setLayout(page, 'split');
-  const wb = workspace(page);
-  await tab(page, RES.termA).getByRole('button').first().click();
-  await wb.getByRole('button', { name: /^Right pane/ }).click();
-  await tab(page, RES.termB).getByRole('button').first().click();
-  // Written to the control plane about a second after the last change.
-  await page.waitForTimeout(1500);
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
-  await page.reload();
-  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'offline');
-  await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'idle');
-  await page.waitForTimeout(1000);
-  await shot(page, '60-workspace-kept', { full: false, sizes: ['desktop', 'phone', 'small'] });
-  await page.unroute(`${D}/v1/machines`);
-
-  await wb.getByRole('button', { name: 'Add to workspace' }).click();
-  const picker = page.getByRole('dialog', { name: 'Add to workspace' });
-  // Only what can be opened: beta is offline, so only alpha is listed.
-  await expect(picker.getByRole('list', { name: 'alpha' })).toBeVisible();
-  await expect(picker.getByRole('list', { name: 'beta' })).toHaveCount(0);
-  await shot(page, '61-dialog-add-to-workspace', { full: false, sizes: ['desktop', 'phone', 'small'] });
-  await picker.getByRole('searchbox').fill('app');
-  await page.waitForTimeout(300);
-  await shot(page, '62-dialog-add-to-workspace-filtered', { full: false, sizes: ['phone'] });
-  await page.keyboard.press('Escape');
-  await expect(picker).toBeHidden();
-
-  // The app on the right (the focused pane), then that pane's +: a second
-  // tab of it, which takes the right pane; the first then goes on the left.
-  await tab(page, RES.a1).getByRole('button').first().click();
-  await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  await wb.getByRole('button', { name: `Open ${RES.a1.label} in another tab` }).click();
-  await expect(tab(page, RES.a1)).toHaveCount(2);
-  await wb.getByRole('button', { name: /^Left pane/ }).click();
-  await tab(page, RES.a1).first().getByRole('button').first().click();
-  for (const i of [0, 1]) await expect(tab(page, RES.a1).nth(i)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  await page.waitForTimeout(1500);
-  await shot(page, '63-workspace-app-twice', { full: false, sizes: ['desktop', 'phone', 'small'] });
-});
-
 // An offline machine's last reported terminal and app (beta in MIXED):
 // "Machine offline", what they last reported, no Open or Resume, after the
-// online machine's, dimmed; the workspace rail leaves them out. Then alpha
-// too reports offline while its terminal is open: the tab stays as it is,
-// and the rail has nothing to open.
+// online machine's, dimmed. Then alpha too reports offline while its
+// terminal is open: its pane stays as it is.
 test('screens: offline machine', async ({ page }) => {
   await securityAnswers(page);
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
@@ -442,7 +327,7 @@ test('screens: offline machine', async ({ page }) => {
 
   await open(page, RES.termA);
   await page.waitForTimeout(1000);
-  await shot(page, '57-offline-workspace-rail', { full: false });
+  await shot(page, '57-offline-workspace', { full: false });
 
   // alpha reports offline too; its open terminal keeps its tab and pane.
   await page.unroute(`${D}/v1/machines`);
@@ -451,9 +336,6 @@ test('screens: offline machine', async ({ page }) => {
   // The inventory is read again on focus, at most every 15 s.
   await page.waitForTimeout(15_500);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  const rail = page.getByRole('complementary', { name: 'Resources' });
-  await expect(rail.getByText('Nothing running to open.')).toBeVisible();
-  await expect(rail.getByRole('list')).toHaveCount(0);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
   await shot(page, '58-offline-workspace-open-tab', { full: false });
 });

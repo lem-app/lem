@@ -25,7 +25,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, activateFrame, hostLog, open, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, hostLog, open, pressChrome, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, cellOf, grid } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
 
@@ -308,9 +308,9 @@ test.describe('touch selection', () => {
     await expect.poll(() => copies(f)).toEqual(['alpha-beta']);
     await expect(bar).toBeHidden();
     if (browserName === 'chromium') {
-      await page.locator('header').click({ position: { x: 300, y: 5 } });
+      await pressChrome(page);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('alpha-beta');
-      // The keys left the pane for the header: a touch reaches it again once
+      // The keys left the pane for the chrome: a touch reaches it again once
       // it is tapped (the focus guard's cover).
       await activateFrame(page, f, { tap: true });
     }

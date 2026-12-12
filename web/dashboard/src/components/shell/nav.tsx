@@ -60,14 +60,6 @@ export function NavLink({
   );
 }
 
-/** The workspaces the Workspaces item counts, given the open tabs and the
- * tiling's workspaces (null with LEM_PANES off): the rows of the list under
- * it (empty ones too), or else the one tabbed Workspace while a tab is open
- * in it. */
-export function workspaceCount(tabs: number, tiled: number | null): number {
-  return tiled ?? (tabs > 0 ? 1 : 0);
-}
-
 /** The number of workspaces, read out as "(n workspaces)". */
 export function WorkspaceCount({ n, className }: { n: number; className?: string }) {
   if (n === 0) return null;

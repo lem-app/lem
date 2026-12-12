@@ -18,7 +18,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
 import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
 
 async function hostile(page: Page): Promise<Frame> {
@@ -163,7 +163,7 @@ async function typedSince(t0: number): Promise<string> {
 }
 
 async function clipboard(page: Page, text: string): Promise<void> {
-  await page.locator('header').click({ position: { x: 600, y: 5 } });
+  await pressChrome(page);
   await page.evaluate((t) => navigator.clipboard.writeText(t), text);
 }
 
@@ -216,7 +216,7 @@ test.describe('keyboard paste and copy', () => {
     await page.keyboard.press('Control+C');
     await page.waitForTimeout(500);
     expect(await typedSince(t0)).toBe('');
-    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    await pressChrome(page);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^(hostile|done)$/);
 
     await activateFrame(page, f);
@@ -236,7 +236,7 @@ test.describe('keyboard paste and copy', () => {
       await page.keyboard.press(keys);
       await page.waitForTimeout(300);
       expect(JSON.stringify(await typedSince(t0))).toBe('""');
-      await page.locator('header').click({ position: { x: 600, y: 5 } });
+      await pressChrome(page);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^(hostile|done)$/);
     });
   }
@@ -269,7 +269,7 @@ test.describe('keyboard paste and copy', () => {
     test.info().annotations.push({ type: 'frame-clipboard-read', description: JSON.stringify(read) });
     expect(read.focused, 'the frame had no focus: a refusal would prove nothing').toBe(true);
     expect(read, `${SECURE} the terminal frame read the clipboard`).not.toHaveProperty('text');
-    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    await pressChrome(page);
     expect(await page.evaluate(() => navigator.clipboard.readText()), `${SECURE} terminal output wrote the clipboard`).toBe('before');
   });
 });
@@ -307,7 +307,7 @@ const onMac = (page: Page) => page.context().addInitScript(() => Object.definePr
 
 /** A word of the hostile output selected with the mouse: "hostile" or "done". */
 async function selectWord(page: Page, f: Frame): Promise<void> {
-  // After the header's click the pane is covered again: pressed first.
+  // After a press on the chrome the pane is covered again: pressed first.
   await activateFrame(page, f);
   await clickText(f, 'hostile', { clicks: 2 });
 }

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Workspaces with LEM_PANES on (ADR-0015 step 2b): a share's pane kept in
+// Workspaces (ADR-0015 step 2b): a share's pane kept in
 // the document and connected only through Shared with me (§8), the current
 // workspace switched by the user and kept against another device's document
 // (§3.5, §6.3 rule 4), the hold (§4.6), the tree drawn (§5.1) and the
@@ -278,8 +278,10 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     expect(await ws.openShared(share({ id: shareId(2) }), appNames)).toBe(one);
   });
 
-  it('LEM_PANES off: Shared with me never changes a guest tab (as main: review of #302, V-S3-2)', async () => {
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
+  it('Version 1: Shared with me never changes a guest tab (as main: review of #302, V-S3-2)', async () => {
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
+      panes: false,
+    });
     const a = await ws.openShared(share(), appNames);
     const t = tabOf(ws, a);
     ws.reconcileShares(listed(share({ state: 'revoked' })));
@@ -287,8 +289,10 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     expect(tabOf(ws, a)).toBe(t);
   });
 
-  it('LEM_PANES off: as before, by the share only (a second share, a new tab; its ended tab, shown)', async () => {
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
+  it('Version 1: as before, by the share only (a second share, a new tab; its ended tab, shown)', async () => {
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
+      panes: false,
+    });
     const a = await ws.openShared(share(), appNames);
     const b = await ws.openShared(share({ id: shareId(2) }), appNames);
     expect(b).not.toBe(a);
@@ -329,7 +333,9 @@ describe('the current workspace (§3.5, §6.3 rule 4)', () => {
   });
 
   it('version 1 has none to switch', () => {
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
+      panes: false,
+    });
     expect(ws.switchTo(wid(0))).toBe(false);
     expect(ws.workspaceIds).toEqual([]);
   });

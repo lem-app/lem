@@ -36,7 +36,7 @@
 
 import type { CDPSession, Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, contentFrame, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
+import { RES, SECURE, contentFrame, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 const DEVICES = [
   ['phone', { width: 390, height: 664 }],
@@ -134,9 +134,6 @@ for (const [device, viewport] of DEVICES) {
   test.describe(`a tap on a pane reached workspace first, ${device}`, () => {
     test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
     test.use({ viewport, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
-    // The tiled view (LEM_PANES on), as in production.
-    test.beforeEach(() => setGlobalHooks(['panes']));
-    test.afterEach(() => setGlobalHooks([]));
 
     for (const r of [RES.termA, RES.a1]) {
       const kind = r.id.startsWith('trm_') ? 'terminal' : 'app';

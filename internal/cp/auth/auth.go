@@ -808,9 +808,11 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		// Whether resources open in their own tab (ADR-0014 §11): on, and
 		// the frames cross-site with the dashboard.
 		OwnTab: s.cfg.OwnTabs(),
-		// Whether the dashboard writes version-2 workspace documents
-		// (ADR-0015 step 2, LEM_PANES).
-		Panes: s.cfg.PanesEnabled,
+		// Always true: workspaces and panes are the only Workspace view
+		// (ADR-0015), and LEM_PANES is retired. Kept for a dashboard loaded
+		// before that, which keeps version 1 without it and would then
+		// refuse a stored version 2.
+		Panes: true,
 	})
 }
 

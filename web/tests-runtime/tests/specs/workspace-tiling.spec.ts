@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The tiling (ADR-0015 steps 3 and 4, LEM_PANES on): panes placed from the
+// The tiling (ADR-0015 steps 3 and 4): panes placed from the
 // tree, moved by their headers, resized by their dividers.
 //
 //   - WB-06, the cover (§5.2): a hostile app's pane sees no pointer event
@@ -37,15 +37,10 @@ import {
   hostLog,
   open,
   resourceFrame,
-  setGlobalHooks,
   signIn,
   workspace,
   type Res,
 } from '../lib/rt.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
 
 const SETTLE_MS = 300;
 
@@ -90,7 +85,6 @@ const seen = (f: Frame) => f.evaluate(() => (window as unknown as { __ptr: strin
 /** termA on the left, the hostile app a1 on the right, a1 given the keys (no
  * focus-guard cover over it: only the drag's cover is between it and the pointer). */
 async function setup(page: Page, size = { width: 1440, height: 900 }) {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
   await expect(page).toHaveURL(/\/workspaces$/);
@@ -566,7 +560,6 @@ test.describe('the fit rule, the drops, the keyboard (§4.7, §5.2, §5.4)', () 
   });
 
   test('/workspace goes to /workspaces with the switch on', async ({ page }) => {
-    await setGlobalHooks(['panes']);
     await signIn(page, 'u1', '/workspace');
     await expect(page).toHaveURL(/\/workspaces$/);
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Workspaces/ })).toBeVisible();

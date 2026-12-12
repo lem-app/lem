@@ -31,6 +31,7 @@ import {
   permitRequests,
   resourceFrame,
   sleep,
+  paneHead,
   tab,
   typeIn,
   uniq,
@@ -133,7 +134,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const permits = permitRequests(grantee);
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
-  await expect(grantee).toHaveURL(`${D}/workspace`);
+  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   const ws = workspace(grantee);
   await expect(ws.getByTestId('guest-marker')).toHaveText('Shared with you');
@@ -154,13 +155,13 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const mark = uniq('ttl');
   await typeIn(owner, mine, `printf '\\033]2;${mark}\\342\\200\\256 \\343\\205\\244\\360\\237\\237\\242%0400d\\007'; echo set-${mark}\r`, `set-${mark}`);
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(`set-${mark}`, { timeout: 20_000 });
-  const title = tab(owner, r).getByTestId('term-title');
+  const title = paneHead(owner, r).getByTestId('term-title');
   await expect(title).toHaveText(new RegExp(`^${mark} 0+$`), { timeout: 20_000 });
   const shown = (await title.textContent()) ?? '';
   expect(Buffer.byteLength(shown), `${SECURE} the title past 120 bytes`).toBeLessThanOrEqual(120);
   expect(shown, SECURE).not.toMatch(/[‮ㅤ\u{1f7e2}]/u);
   await sleep(2000);
-  await expect(tab(grantee, r).getByTestId('term-title'), `${SECURE} the owner's title in the guest's chrome`).toHaveCount(0);
+  await expect(workspace(grantee).getByTestId('term-title'), `${SECURE} the owner's title in the guest's chrome`).toHaveCount(0);
 
   await expect.poll(() => viewSize(grantee), { message: 'the size line' }).toMatch(/^\d+x\d+$/);
   const first = await viewSize(grantee);

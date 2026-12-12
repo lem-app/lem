@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The workspace kept as version 2 (LEM_PANES on; ADR-0015 §4.5, §4.6):
+// The workspace kept as version 2 (ADR-0015 §4.5, §4.6):
 // a stored version 1 migrated and written, today's view unchanged on the
 // model, two devices agreeing, the conflict path, the deferred take, the
 // refused write and its banner, and a stored document treated as untrusted:
@@ -172,7 +172,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('LEM_PANES on: a stored version 1', () => {
+describe('a stored version 1', () => {
   it('is migrated, shown as before, and the migration written as version 2 over its revision', async () => {
     const { api, puts, s } = cp({ revision: 3, state: V1DOC });
     const { ws, sync } = device(api);
@@ -253,7 +253,9 @@ describe('LEM_PANES on: a stored version 1', () => {
     a.sync.start();
     await tick();
     const v2 = s.state;
-    const off = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    const off = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null, {
+      panes: false,
+    });
     const sync = new WorkspaceSync(off, api, U);
     sync.start();
     await tick(10 * DEBOUNCE_MS);
@@ -263,7 +265,7 @@ describe('LEM_PANES on: a stored version 1', () => {
   });
 });
 
-describe('LEM_PANES on: the conflict path (§4.6)', () => {
+describe('the conflict path (§4.6)', () => {
   it('another device wrote since: its change and this page’s both stand, written over its revision', async () => {
     const { api, puts, s, elsewhere } = cp({ revision: 1, state: V1DOC });
     const { ws, sync } = device(api);
@@ -337,7 +339,7 @@ describe('LEM_PANES on: the conflict path (§4.6)', () => {
   });
 });
 
-describe('LEM_PANES on: the refused write (§4.6)', () => {
+describe('the refused write (§4.6)', () => {
   it('refused as it stands: the banner, not sent again; Try again sends it; Use the saved layout drops it', async () => {
     const start = normalise(layoutOf(L(1))).layout;
     const { api, puts, s } = cp({ revision: 1, state: encode(start) });
@@ -428,7 +430,7 @@ describe('LEM_PANES on: the refused write (§4.6)', () => {
   });
 });
 
-describe('LEM_PANES on: a stored document is untrusted (§4.4)', () => {
+describe('a stored document is untrusted (§4.4)', () => {
   it('[secure] every shared vector read: normalised before it is shown, written back only as the control plane takes it', async () => {
     for (const v of vectors()) {
       const { api, puts, s } = cp({ revision: 1, state: v.state });
@@ -514,7 +516,7 @@ describe('LEM_PANES on: a stored document is untrusted (§4.4)', () => {
   });
 });
 
-describe('LEM_PANES on: the tiling’s edits on the model (step 3)', () => {
+describe('the tiling’s edits on the model (step 3)', () => {
   const app = (id: string): AppItem => ({
     ref: { kind: 'app', id },
     label: id,

@@ -187,10 +187,8 @@ lem_load() {
     # same-site, and lem-control logs so at start.
     LEM_OWN_TABS="${LEM_OWN_TABS:-off}"
     lem_need LEM_OWN_TABS '^(on|off)$' "on or off"
-    # Workspaces and panes (ADR-0015 step 2): off unless on. Rendered into
-    # control.json only, as LEM_OWN_TABS.
-    LEM_PANES="${LEM_PANES:-off}"
-    lem_need LEM_PANES '^(on|off)$' "on or off"
+    # LEM_PANES is retired (workspaces and panes are the only Workspace
+    # view, ADR-0015): any value is accepted and ignored.
     # A staging instance (docs/operations/staging.md): off unless on. On,
     # the dashboard says "Staging", and deploy/bin/lem-staging-pull may run
     # here; lem-promote, production's, refuses to. Production never sets it.

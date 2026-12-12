@@ -13,14 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MeResponse, ResourceRef } from '@/api/types';
-import { PaneHead, PaneState } from '@/components/workspace/Panes';
+import { PaneState } from '@/components/workspace/Panes';
 import { INTENT_PREFIX, MOVED_PREFIX, MOVED_WATCH_MS, tabNav, takeIntent } from '@/lib/own-tab';
 import type { IdleTab } from '@/runtime/workspace';
-import { fakeWorkspace, list, machine, renderSignedIn } from '@/test-utils';
+import { fakeWorkspace, list, machine, renderSignedIn, TestPaneHeader } from '@/test-utils';
 import { OwnTabButton, OwnTabCopySync, SafariLine } from './OwnTab';
 
 vi.mock('@lem/runtime/lem-label.js', () => ({
@@ -82,21 +82,14 @@ function head(
   elsewhere: (id: string) => void = () => {},
   ws: { close?: (id: string) => void; useHere?: (id: string) => void } = {},
 ) {
-  return renderSignedIn(
-    <PaneHead
-      tab={t}
-      onFull={() => {}}
-      beside={{ label: 'More', title: '', disabled: false, run: () => {} }}
-    />,
-    {
-      api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
-      lem: {
-        cfg: CFG as never,
-        session: SESSION(ownTab),
-        workspace: { ...fakeWorkspace(), elsewhere, close: () => {}, useHere: () => {}, ...ws } as never,
-      },
+  return renderSignedIn(<TestPaneHeader tab={t} />, {
+    api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
+    lem: {
+      cfg: CFG as never,
+      session: SESSION(ownTab),
+      workspace: { ...fakeWorkspace(), elsewhere, close: () => {}, useHere: () => {}, ...ws } as never,
     },
-  );
+  });
 }
 
 /** The open page in the window, as another page of this origin: its mark,
@@ -113,13 +106,20 @@ function intentOf(w: string): Record<string, unknown> {
   return JSON.parse(localStorage.getItem(INTENT_PREFIX + w) ?? 'null') as Record<string, unknown>;
 }
 
-/** The pane head's Open in its own tab, once enabled (its label computed). */
-async function ownTabButton(name: string): Promise<HTMLButtonElement> {
-  return waitFor(() => {
-    const el = screen.getByRole('button', { name: `Open in its own tab: ${name}` }) as HTMLButtonElement;
-    expect(el.disabled).toBe(false);
-    return el;
-  });
+/** The pane's More, open: its items' words. */
+function moreItems(name: string): string[] {
+  if (screen.queryByRole('menu', { name: `More: ${name}` }) === null)
+    fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
+  return within(screen.getByRole('menu', { name: `More: ${name}` }))
+    .getAllByRole('menuitem')
+    .map((e) => e.textContent ?? '');
+}
+
+/** Open in its own tab, in the pane's More, once there (its label computed). */
+async function ownTabButton(name: string): Promise<HTMLElement> {
+  if (screen.queryByRole('menu', { name: `More: ${name}` }) === null)
+    fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
+  return waitFor(() => screen.getByRole('menuitem', { name: 'Open in its own tab' }));
 }
 
 /** Clicks the pane head's own-tab button; the w it opened. */
@@ -143,20 +143,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Open in its own tab, a button of the Workspace pane’s head', () => {
+describe('Open in its own tab, an item of the pane’s More', () => {
   it('the owner’s terminal: writes the intent and opens the shell’s start page, in the click', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(TRM), true);
-    // Disabled until its label is computed, then its label only: an icon,
-    // named, with no line beside it.
+    // There once its label is computed; once, beside the terminal's own items.
     const item = await ownTabButton('shell');
-    expect(item.textContent).toBe('');
-    expect(item.title).toBe('Open in its own tab');
-    expect(item.dataset.testid).toBe('pane-own-tab');
-    // One entry for one action: not in More as well.
-    fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
-    const items = await waitFor(() => screen.getAllByRole('menuitem'));
-    expect(items.map((e) => e.textContent)).toEqual(['Rename…', 'Details']);
+    const items = moreItems('shell');
+    expect(items.filter((t) => t === 'Open in its own tab')).toHaveLength(1);
+    expect(items).toEqual(expect.arrayContaining(['Rename…', 'Details']));
     fireEvent.click(item);
     expect(open).toHaveBeenCalledTimes(1);
     const url = open.mock.calls[0]?.[0] ?? '';
@@ -167,11 +162,12 @@ describe('Open in its own tab, a button of the Workspace pane’s head', () => {
     expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1')).toBe(true);
   });
 
-  it('a guest’s app: the button, and no More (it held nothing else)', async () => {
+  it('a guest’s app: the item, and none of the owner’s', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(APP, true), true);
     const item = await ownTabButton('grafana');
-    expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
+    expect(moreItems('grafana')).not.toEqual(expect.arrayContaining(['Rename…']));
+    expect(moreItems('grafana')).not.toEqual(expect.arrayContaining(['Details']));
     fireEvent.click(item);
     expect(open.mock.calls[0]?.[0]).toMatch(
       /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=/,
@@ -183,7 +179,6 @@ describe('Open in its own tab, a button of the Workspace pane’s head', () => {
     head(tab(TRM), false);
     await act(async () => {});
     expect(screen.queryByRole('button', { name: /own tab/ })).toBeNull();
-    expect(screen.queryByTestId('pane-own-tab')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
     await act(async () => {});
     expect(screen.queryByRole('menuitem', { name: /own tab/ })).toBeNull();
@@ -191,8 +186,9 @@ describe('Open in its own tab, a button of the Workspace pane’s head', () => {
     head(tab(APP, true), false);
     await act(async () => {});
     expect(screen.queryByRole('button', { name: /own tab/ })).toBeNull();
-    expect(screen.queryByTestId('pane-own-tab')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More: grafana' }));
+    await act(async () => {});
+    expect(screen.queryByRole('menuitem', { name: /own tab/ })).toBeNull();
     expect(open).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
   });
@@ -228,16 +224,17 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     expect(elsewhere).toHaveBeenCalledTimes(1);
   });
 
-  it('a pane open in its own tab: the head’s button is Use here in place of Open in its own tab, and nothing else is new', async () => {
+  it('a pane open in its own tab: More has Use here in place of Open in its own tab, and nothing else is new', async () => {
     const useHere = vi.fn();
     head({ ...tab(TRM), elsewhere: true }, true, () => {}, { useHere });
-    expect(screen.queryByRole('button', { name: /^Open in its own tab/ })).toBeNull();
-    const back = screen.getByRole('button', { name: 'Use here: shell' });
-    expect(back.dataset.testid).toBe('pane-own-tab');
-    expect(back.title).toBe('Use here');
-    fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
-    const items = await waitFor(() => screen.getAllByRole('menuitem'));
-    expect(items.map((e) => e.textContent)).toEqual(['Rename…', 'Details']);
+    const back = await waitFor(() => {
+      if (screen.queryByRole('menu', { name: 'More: shell' }) === null)
+        fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
+      return screen.getByRole('menuitem', { name: 'Use here' });
+    });
+    const items = moreItems('shell');
+    expect(items).not.toContain('Open in its own tab');
+    expect(items).toEqual(expect.arrayContaining(['Rename…', 'Details']));
     fireEvent.click(back);
     expect(useHere).toHaveBeenCalledWith('tab_1');
     // No connection chip: there is no connection, and the state is not

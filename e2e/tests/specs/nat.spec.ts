@@ -41,6 +41,7 @@ import {
   relayOnly,
   resourceFrame,
   signIn,
+  showPane,
   tab,
   typeIn,
 } from '../lib/lem.ts';
@@ -89,7 +90,7 @@ for (const udp of ['open', 'blocked'] as const) {
       // permit and TURN credential (see created() in lib/lem.ts).
       const making = createTerminal(page, m);
       making.catch(() => {});
-      await expect(page).toHaveURL(`${D}/workspace`, { timeout: 45_000 });
+      await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`), { timeout: 45_000 });
       const start = Date.now();
       const t = await making;
       const ms = Date.now() - start;
@@ -97,7 +98,7 @@ for (const udp of ['open', 'blocked'] as const) {
       console.log(`MEASURE nat: ${browserName}, machine c's UDP ${udp}: the auto tab opened over ${path} after ${ms} ms`);
       expect(ms, `the auto tab opened within ${AUTO_OPEN_MS} ms`).toBeLessThanOrEqual(AUTO_OPEN_MS);
       expect(path, 'no direct path exists to machine c').toBe('relay');
-      await tab(page, t).getByRole('button').first().click();
+      await showPane(page, t);
       await typeIn(page, await resourceFrame(page, t), 'echo behind-nat-ok\r', 'behind-nat-ok');
     } finally {
       if (udp === 'blocked') await udpOpenAfter(page, handle);
@@ -121,7 +122,7 @@ test('a VM behind NAT with its UDP blocked: a relay-only terminal opens', async 
     await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
     console.log(`MEASURE nat: ${browserName}, machine c's UDP blocked: relay only opened ${Date.now() - start} ms after the click`);
-    await tab(page, t).getByRole('button').first().click();
+    await showPane(page, t);
     await typeIn(page, await resourceFrame(page, t), 'echo relay-only-ok\r', 'relay-only-ok');
   } finally {
     await udpOpenAfter(page, handle);

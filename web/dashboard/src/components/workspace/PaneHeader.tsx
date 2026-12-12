@@ -82,9 +82,8 @@ import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
 import { chipTone, connecting, statusLabel, tone, useConn, useConnectionOpen } from './conn';
-import { usePaneMenu, type BesideAction } from './Panes';
+import { kindIcon, usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
-import { kindIcon } from './TabStrip';
 import {
   AttentionDot,
   NEEDS_YOU,
@@ -213,7 +212,7 @@ function PaneIcon({ tab }: { tab: Tab | null }) {
 /** The pane's connection state for the tests (as the tab strip's tab had it). */
 function StatusMark({ tab }: { tab: Tab }) {
   const s = useConn(tab);
-  return <span hidden data-testid={`tab-${tab.ref.id}`} data-status={s.status} />;
+  return <span hidden data-testid={`tab-${tab.ref.id}`} data-status={s.status} data-path={s.path ?? ''} />;
 }
 
 function Tiny({
