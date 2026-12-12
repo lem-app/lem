@@ -52,7 +52,7 @@ import { Button } from '@/components/ui/button';
 import { FieldError, Input, Label } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
-import { navigate, WORKSPACES_PATH } from '@/lib/router';
+import { navigate, useRoute, WORKSPACES_PATH } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { MAX_WORKSPACES, panesOf, type Item } from '@/runtime/layout/model';
 import { tile } from '@/runtime/layout/tile';
@@ -246,6 +246,8 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
   const t = view.tiles;
+  // An entry is marked only while the Workspaces view is the page shown.
+  const onView = useRoute().name === 'workspace';
   const drop = useDropWorkspace();
   const { itemsFor, dialogs } = useEntryMenu();
   const [reorder, setReorder] = useState<Reorder | null>(null);
@@ -319,7 +321,7 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
       >
         {t.workspaces.map((w, i) => {
           const label = workspaceLabel(w, tabs);
-          const current = w.id === t.current.id;
+          const current = onView && w.id === t.current.id;
           const count = panesOf(w.root).length;
           const needs = attention[i] === true;
           const name = `${label}, workspace ${i + 1} of ${n}, ${count === 1 ? '1 pane' : `${count} panes`}${needs ? NEEDS_YOU : ''}`;

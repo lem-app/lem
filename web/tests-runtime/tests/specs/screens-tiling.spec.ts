@@ -23,7 +23,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, RES, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, D, RES, go, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -200,3 +200,37 @@ for (const width of [1280, 1152]) {
     await shot(page, `flip-${width}`);
   });
 }
+
+// Two of four panes on an offline machine (beta), the top left one with the
+// keys, in both styles; then Home, its sidebar's workspace entry unmarked.
+test('offline panes beside the active one, and the sidebar on Home', async ({ page }) => {
+  await setGlobalHooks(['panes']);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.termA);
+  await view(page, 'Compact');
+  await split(page, RES.termA, 'Split right', RES.a1);
+  await split(page, RES.termA, 'Split down', RES.termB);
+  await split(page, RES.a1, 'Split down', RES.a3);
+  // Written to the control plane about a second after the last change.
+  await page.waitForTimeout(1500);
+  type M = { machine_id: string; online: boolean };
+  const offline = (m: M) => (m.machine_id === RES.termB.machine ? { ...m, online: false, last_seen: Date.now() - 5 * 60_000 } : m);
+  await page.route(`${D}/v1/machines`, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { machines: M[] };
+    await r.fulfill({ response: res, json: { ...body, machines: body.machines.map(offline) } });
+  });
+  await page.reload();
+  await expect(workspace(page).getByText('Machine offline', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await head(page, RES.termA).getByTestId('pane-name').click();
+  await expect(head(page, RES.termA)).toHaveAttribute('data-tone', 'active');
+  for (const style of ['Compact', 'Comfortable']) {
+    await view(page, style);
+    await shot(page, `offline-${style.toLowerCase()}`);
+  }
+  await go(page, '/');
+  await page.waitForTimeout(500);
+  await shot(page, 'sidebar-home');
+  await page.unroute(`${D}/v1/machines`);
+});

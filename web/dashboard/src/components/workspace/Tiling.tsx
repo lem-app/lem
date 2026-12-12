@@ -762,8 +762,11 @@ export function Tiling({
               />
             );
           const tab = view.tabs.find((x) => x.id === t.key);
+          // Over the whole body, the slot's padding included: a terminal's
+          // slot paints that padding black, which round a state card would
+          // read as a heavy border (the dividers stay above, z-20).
           return tab === undefined ? null : (
-            <PaneState key={`state-${t.key}`} tab={tab} place="absolute" area={px(frameRect(t))} />
+            <PaneState key={`state-${t.key}`} tab={tab} place="absolute" area={px(bodyRect(t))} />
           );
         })}
         {/* The dividers: in the gaps; their hit area reaches over the slots'
