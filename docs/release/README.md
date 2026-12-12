@@ -91,8 +91,11 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    main's workflows (runtime, e2e, Go, bundle, installer, both macOS ones, dashboard, CI), a run on
    `SHA` from a push, the schedule or a manual run must have succeeded, with every shard and job it
    must hold green (`scripts/ci-full-green.sh`). A suite main skipped because the merged pull
-   request already passed it on the same tree (`reuse.yml`) counts only if `scripts/ci-reuse.sh`
-   proves that again. Its proof needs the pull request's gate run, which GitHub deletes after 90
+   request already passed it on the same tree (`reuse.yml`) counts only if the run's reuse job
+   succeeded and `scripts/ci-reuse.sh` proves it again. A matrix skipped whole is one job under
+   its unexpanded name (`runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)`): only the
+   workflow's own matrix job name stands for its listed jobs, and only as a skip; ended any
+   other way, the run is not green. Its proof needs the pull request's gate run, which GitHub deletes after 90
    days: for an older commit, run each skipped workflow by hand (`gh workflow run <file> --ref
    vX.Y.Z`), which runs everything and counts. A merge pushed with `[skip ci]` has no main run at
    all, so a tag on it cannot be released. Only then does `build` run: it builds `SHA` in the same containers, read-only,
