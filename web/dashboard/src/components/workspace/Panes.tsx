@@ -344,6 +344,12 @@ export function TypeIn({ tab, onGive }: { tab: FramedTab; onGive?: () => void })
  * them. Wheel and hover reach a pane only once it has been pressed.
  */
 function Cover({ tab, onPress, onGive }: { tab: FramedTab; onPress: () => void; onGive?: () => void }) {
+  // A touch's or a pen's press under way on this cover: its pointer.
+  const touch = useRef<number | null>(null);
+  const give = () => {
+    onGive?.();
+    tab.host.focus();
+  };
   return (
     <div
       aria-hidden="true"
@@ -356,8 +362,23 @@ function Cover({ tab, onPress, onGive }: { tab: FramedTab; onPress: () => void; 
         // what is behind (the Workspace).
         e.preventDefault();
         onPress();
-        onGive?.();
-        tab.host.focus();
+        // A touch or a pen gives on its lift (pointerup), a mouse on its
+        // press: only those are a user activation (HTML), and iOS's Safari
+        // moves no keys into a cross-origin frame without one (the pane
+        // stayed covered, no keyboard).
+        if (e.pointerType === 'touch' || e.pointerType === 'pen') touch.current = e.pointerId;
+        else give();
+      }}
+      onPointerUp={(e) => {
+        if (touch.current !== e.pointerId) return;
+        touch.current = null;
+        // Lifted on the cover: a drag that ends elsewhere gives nothing.
+        const r = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+        give();
+      }}
+      onPointerCancel={(e) => {
+        if (touch.current === e.pointerId) touch.current = null;
       }}
       // The press would put the keys on the Workspace (its tabindex) after
       // the frame's.

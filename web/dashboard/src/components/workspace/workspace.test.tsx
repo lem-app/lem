@@ -1291,6 +1291,38 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
   });
 
+  it('a touch on a cover gives the keys on its lift, the user activation (iOS moves none at the press)', async () => {
+    const { shell, web } = await typing();
+    const touchEvent = (type: string, id = 7) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
+      Object.defineProperty(e, 'pointerType', { value: 'touch' });
+      Object.defineProperty(e, 'pointerId', { value: id });
+      return e;
+    };
+    const fire = (type: string, id?: number) =>
+      act(() => {
+        cover(web).dispatchEvent(touchEvent(type, id));
+      });
+    fire('pointerdown');
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, 'given at the press, before any user activation').toBe(el(shell));
+    expect(cover(web)).toBeTruthy();
+    fire('pointerup');
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(web));
+    expect(screen.queryByTestId(`cover-${web.ref.id}`)).toBeNull();
+    // A lift alone (a press begun elsewhere), or one after a cancel, gives nothing.
+    press(cover(shell));
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(shell));
+    fire('pointerup', 8);
+    fire('pointerdown', 9);
+    fire('pointercancel', 9);
+    fire('pointerup', 9);
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(shell));
+  });
+
   it('the tab the user opens or picks gets the keys', async () => {
     const { ws, web } = await typing();
     act(() => ws.show(web.id));

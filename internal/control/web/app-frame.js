@@ -115,6 +115,21 @@ function main() {
 
     let frame = null;
     const content = new ContentFrame();
+    // This frame's window takes the keys (the dashboard's give: its focus()
+    // of this window, in the user's tap or click): on to the app's page in
+    // that act, as term.js gives its grid them there. The `focus` message
+    // (onFocus below) is handled after the act, and iOS's Safari moves no
+    // keys inside a cross-origin frame outside one (an app pane, from its
+    // header too, had no ring there). Once the window's focus is done (a
+    // microtask, still within the act), and by the content frame's window:
+    // asked during that focus, or by the frame element's focus(), Chromium
+    // and WebKit left the app's page without them (measured; on WebKit too
+    // at every give after the first, the element still named active here).
+    window.addEventListener('focus', () => {
+        queueMicrotask(() => {
+            if (content.el && document.hasFocus()) content.el.contentWindow?.focus();
+        });
+    });
     // What the dashboard is told of the content frame (`content`, display
     // only: loading, loaded, failed; nothing of the app's, no title or
     // location), and only when it changes.
