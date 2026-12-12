@@ -248,7 +248,7 @@ first, TCP and TLS only as the fallback) brings it to 2:
 | Relay-only connection, 2026-12-12 | Before | After |
 |---|---|---|
 | pion browser model and engine (`TestRelayQuotaPerUser`) | 4 a connection; 4 at once, the 5th refused | 2 a connection; 8 at once, the 9th refused |
-| Chromium and engine (`relay.spec.ts`, "each holds at most 2") | 5, 5, 5; the 4th tab refused at 16 held | 2, 2, 2, 2 for 4 tabs (measured); 8 tabs held at once since the review (CHROMIUM8) |
+| Chromium and engine (`relay.spec.ts`, "each holds at most 2") | 5, 5, 5; the 4th tab refused at 16 held | 2, 2, 2, 2 for 4 tabs (measured); 8 tabs held at once, 16 allocations, 2 each (measured once, in the review's gate run; the spec holds 4, as 8 overran the lane's TURN mint limit) |
 | Firefox and engine | not measured | 2, 2, 2, 2 for 4 tabs; 8 at user-quota 16 extrapolated |
 | WebKit (Playwright's) and engine | not measured | 2, 2, 2, 2 for 4 tabs; 8 at user-quota 16 extrapolated |
 | Machine c's UDP blocked (`nat.spec.ts`, relay only) | connects at once | connects over `turns:` after the engine's 2 s wait: 2.6 s after the click (Chromium), 2.8 s (Firefox), 3.3 s (WebKit), 2.2 s (pion, `TestBehindNAT`) |

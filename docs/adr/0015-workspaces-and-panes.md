@@ -884,8 +884,8 @@ PeerConnection; nothing in the wire changes. Rules that came with the review (PR
 **Measured after it** (e2e harness, coturn 4.19.2, production's two URLs): **2 allocations** per
 relay-only connection, one per end, with pion at both ends (`TestRelayQuotaPerUser`: **8**
 connections held at once, the 9th refused) and with Chromium, Firefox and Playwright's WebKit
-(`relay.spec.ts`: 2 for each of 4 tabs held at once; Chromium holds 8 since the review). **8
-panes** for the browsers other than Chromium is extrapolated from 2 per connection. A network
+(`relay.spec.ts`: 2 for each of 4 tabs held at once; Chromium held 8, 16 allocations, in one
+run). **8 panes** for Firefox and WebKit is extrapolated from 2 per connection. A network
 that drops UDP at the engine still connects, over `turns:`, about 2 s later (`nat.spec.ts`,
 machine c's UDP blocked: relay only opened 2.6-3.3 s after the click in the three browsers;
 `TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked`), and then costs 1 (pion) or 2 (Chromium, two
