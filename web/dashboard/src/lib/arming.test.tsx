@@ -16,7 +16,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useLayoutEffect, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ARM_MS, NOT_READY, REFUSED_MS, useArming } from './arming';
+import { ARM_MS, NOT_READY, useArming } from './arming';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -73,7 +73,7 @@ describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('a press it does not take says so, briefly, and the next one counts', () => {
+  it('a press it does not take says so until it arms, and the next one counts', () => {
     const run = vi.fn();
     render(<Said run={run} />);
     const b = () => screen.getByRole('button');
@@ -83,10 +83,10 @@ describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
     expect(run).not.toHaveBeenCalled();
     expect(shownLabel(b()), 'a refused press said nothing').toBe(NOT_READY);
     expect(screen.getByRole('button', { name: NOT_READY })).toBe(b());
-    act(() => vi.advanceTimersByTime(REFUSED_MS));
+    act(() => vi.advanceTimersByTime(ARM_MS - 1));
+    expect(shownLabel(b())).toBe(NOT_READY);
+    act(() => vi.advanceTimersByTime(1));
     expect(shownLabel(b())).toBe('Open');
-    // The label's end is a change too: the wait starts again from it.
-    act(() => vi.advanceTimersByTime(ARM_MS));
     fireEvent.pointerDown(b());
     fireEvent.click(b(), { detail: 1 });
     expect(run).toHaveBeenCalledTimes(1);
@@ -118,7 +118,7 @@ describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
     fireEvent.pointerDown(b());
     fireEvent.click(b(), { detail: 1 });
     check(NOT_READY, 'Open');
-    act(() => vi.advanceTimersByTime(REFUSED_MS));
+    act(() => vi.advanceTimersByTime(ARM_MS));
     check('Open', NOT_READY);
   });
 
@@ -146,14 +146,98 @@ describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
   });
 });
 
+describe('one rule, one timer: the arm and the label move together, at 1.5 s', () => {
+  /** What the button shows and whether it takes a click, as one reading. */
+  const reading = () => {
+    const b = screen.getByRole('button');
+    return { label: shownLabel(b), armed: b.getAttribute('aria-disabled') === 'false' };
+  };
+  /** Steps the clock 10 ms at a time until the button arms: at every step
+   * its label and its arm agree, and it arms no sooner than `atLeast`. */
+  const armsWithItsLabel = (atLeast: number) => {
+    let t = 0;
+    for (; t <= 4000; t += 10) {
+      const r = reading();
+      if (r.label === NOT_READY || r.armed) {
+        expect(
+          r.armed,
+          `[secure] at ${t} ms the button ${r.armed ? 'is armed' : 'is not armed'} while it says "${r.label ?? ''}"`,
+        ).toBe(r.label !== NOT_READY);
+      }
+      if (r.armed) break;
+      act(() => vi.advanceTimersByTime(10));
+    }
+    expect(t, '[secure] the button armed sooner than the rule').toBeGreaterThanOrEqual(atLeast);
+    expect(reading()).toEqual({ label: 'Open', armed: true });
+  };
+  /** A whole click on the button: the press begins on it. */
+  const click = () => {
+    fireEvent.pointerDown(screen.getByRole('button'));
+    fireEvent.click(screen.getByRole('button'), { detail: 1 });
+  };
+
+  const triggers: [string, (rerender: (shown: string) => void) => void][] = [
+    ['what it shows changing', (rerender) => rerender('Mallory')],
+    ['the page getting the focus', () => fireEvent.focus(window)],
+    ['the page losing the focus', () => fireEvent.blur(window)],
+    ['a visibility change', () => fireEvent(document, new Event('visibilitychange'))],
+    ['a press elsewhere', () => fireEvent.pointerDown(document.body)],
+    ['a key', () => fireEvent.keyDown(document.body, { key: 'a' })],
+  ];
+
+  it('[secure] a click 1.0 s after the page shows does nothing; then it arms as its label says so', () => {
+    const run = vi.fn();
+    render(<Said run={run} />);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(reading().armed, '[secure] armed 1.0 s after the page showed').toBe(false);
+    click();
+    expect(run, '[secure] a click 1.0 s after the page showed was taken').not.toHaveBeenCalled();
+    expect(reading()).toEqual({ label: NOT_READY, armed: false });
+    // The refusal is a re-arm: 1.5 s from it, the label and the arm, together.
+    armsWithItsLabel(1500);
+    click();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  for (const [name, trigger] of triggers) {
+    it(`[secure] after ${name}: a click 1.0 s later does nothing, and the arm comes with the label`, () => {
+      const run = vi.fn();
+      const { rerender } = render(<Said run={run} shown="Alice" />);
+      act(() => vi.advanceTimersByTime(2000));
+      expect(reading()).toEqual({ label: 'Open', armed: true });
+      act(() => trigger((shown) => rerender(<Said run={run} shown={shown} />)));
+      expect(reading().armed, `[secure] still armed after ${name}`).toBe(false);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(reading().armed, `[secure] armed 1.0 s after ${name}`).toBe(false);
+      click();
+      expect(run, `[secure] a click 1.0 s after ${name} was taken`).not.toHaveBeenCalled();
+      armsWithItsLabel(1500);
+      click();
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it('[secure] a refusal with no press (a click no pointer made) waits the same 1.5 s, label and arm together', () => {
+    const run = vi.fn();
+    render(<Said run={run} />);
+    act(() => vi.advanceTimersByTime(500));
+    fireEvent.click(screen.getByRole('button'), { detail: 0 });
+    expect(run).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1000));
+    fireEvent.click(screen.getByRole('button'), { detail: 0 });
+    expect(run, '[secure] a click 1.0 s after a refusal was taken').not.toHaveBeenCalled();
+    armsWithItsLabel(1500);
+  });
+});
+
 /** The label the button shows (the other is kept, invisible, for its width). */
 function shownLabel(b: HTMLElement): string | null {
   const said = b.querySelector('[data-said]')?.getAttribute('data-said');
   return b.querySelector(`[data-say="${said === 'refused' ? 'refused' : 'label'}"]`)?.textContent ?? null;
 }
 
-function Said({ run }: { run: () => void }) {
-  const { armed, guard, say } = useArming();
+function Said({ run, shown = '' }: { run: () => void; shown?: string }) {
+  const { armed, guard, say } = useArming(shown);
   return (
     <button type="button" aria-disabled={!armed} data-arm="go" onClick={guard('go', run)}>
       {say('go', 'Open')}

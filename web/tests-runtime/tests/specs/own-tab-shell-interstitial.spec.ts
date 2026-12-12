@@ -36,7 +36,7 @@ test.afterEach(async () => {
 
 test('TS-03: a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
   const reqs = watchRequests(context);
-  // The arm is a wait (lib/arming.ts: 800 ms after the page shows, and
+  // The arm is a wait (lib/arming.ts: 1.5 s after the page shows, and
   // after every press), so presses meant to land before it must not depend
   // on how fast the machine is: on a loaded one, "at once" came after it
   // (the double click 840 ms after the first press, armed by then). The
@@ -97,11 +97,10 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
   expect(reqs.filter((r) => new URL(r.url()).host === a1), `${SECURE} the app's origin was asked before the click`).toEqual([]);
   expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), `${SECURE} the app was reached before the click`).toEqual([]);
   // Armed: one click opens the page, path and query, never the fragment.
-  // Once the refused presses' "Not ready yet" is over: its end starts the
-  // wait again (lib/arming.ts), and a click begun before it and ending
-  // after counts for nothing. Then the click waits for the arm
-  // (aria-disabled). Firefox's click spans the label's end when timed by
-  // the clock alone.
+  // Once the refused presses' "Not ready yet" is over: its end is the arm
+  // (lib/arming.ts: one timer for both), and a click begun before it and
+  // ending after counts for nothing. Firefox's click spans the label's end
+  // when timed by the clock alone.
   await context.clock.resume();
   await refusalOver(open);
   await open.click();

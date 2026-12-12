@@ -347,7 +347,7 @@ test('[secure] the question cannot be clicked by timing: its buttons take nothin
   expect(await allows(page), `${SECURE} a timed click allowed the machine`).toEqual([]);
   expect((await spied(f)).writes, `${SECURE} a timed click let the copy through`).toEqual([]);
   // "Keep clicking here": clicks on Allow's place every 300 ms, past the
-  // 800 ms from the bar appearing; each starts the wait again.
+  // arm's wait from the bar appearing; each starts the wait again.
   for (let i = 0; i < 8; i++) {
     await page.waitForTimeout(300);
     await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);

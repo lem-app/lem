@@ -508,7 +508,7 @@ may write the device's clipboard when it reaches the frame, on these conditions 
 - at most one write every 250 ms (the last one waiting wins); a write held for that is checked
   again as it goes (the machine still allowed, the frame still focused and shown); every write
   shows "Copied by a program in this terminal" (`role="status"`);
-- the question's buttons take nothing until 800 ms after the later of the question appearing and
+- the question's buttons take nothing until 1.5 s after the later of the question appearing and
   the last press (any press in the dashboard, which is where a lure's clicks on Allow's place land
   once the question is up, or focus moving into a frame), and a click counts only when its press
   began on the button while armed: a program cannot time a "double-click here" or a "keep

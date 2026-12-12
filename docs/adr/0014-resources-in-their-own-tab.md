@@ -547,9 +547,10 @@ The mechanics:
   no request reaches the app until a click. **Open this page** sends the path and query as
   `init.path` (§3.2), never the fragment: a hash-routed app opens at that path's front.
 - **Armed buttons.** The interstitial's, the confirm page's (§4.2) and **Stop sharing** (§7.3)
-  follow ADR-0003 §7's rule for the copy question: they take nothing until 800 ms after the later of
+  follow ADR-0003 §7's rule for the copy question: they take nothing until 1.5 s after the later of
   the page becoming visible and focused and the last press anywhere, and a click counts only when
-  its press began on the button while armed.
+  its press began on the button while armed. A press too early relabels the button "Not ready
+  yet" until it arms: one timer arms it and gives its label back together.
 - **`POST`, any other method:** `t` hosts take only `GET`/`HEAD` but for the tab API.
 - **Terminals** ignore path, query and fragment entirely (§9).
 
@@ -748,7 +749,7 @@ the bar in full screen; read the shell's memory through a side channel where pro
   - **The owner:** the mode comes from `D`'s storage, set in `D`'s chrome only, carried in
     `POST /v1/tabs` (exact `Origin`) into the tab session, and returned by `/__lem/tab/me`; no URL,
     query or fragment can set it. **Off**: no question. **Ask first**: the question is asked in the
-    bar under ADR-0003 §7's rules (the 800 ms arming, presses that began on the button, focus and
+    bar under ADR-0003 §7's rules (the 1.5 s arming, presses that began on the button, focus and
     the 3 s input window); **Allow** and **Not now** hold for that tab's page only, and nothing is
     stored on a label host. **Allowed**: as in the Workspace.
   - **The bar's Program copy switch** (the machine page's name for the setting), shown while the
@@ -963,7 +964,7 @@ control removed. Lanes as ADR-0013 §13; `runtime-e2e` is `scripts/runtime-e2e.s
 | OT-08 | `[secure]` hostile app in its own tab: `top.document`, IndexedDB of `t<core>`, the tab API and socket with and without credentials, `top.location`, `history.back()`, `window.open('')` then `opener.top.location`, forged `init`/`copy` posted to the shell → each fails; the bar's text and box unchanged | §7.2 | `hostile.spec.ts` in a tab, three lanes |
 | OT-09 | `[secure]` planted script in the terminal frame of an owner's and of a guest's terminal tab: the same list as OT-08 → each fails; the guest's bar still says **Shared with you** | §7.2, §9 | runtime-e2e, three lanes |
 | OT-10 | `[secure]` `evil.test` link, `window.open` and a typed address to `t<core>/x?y`, `/?y`, `/#/admin` → URL becomes `/` before any request; interstitial shows the whole path; the upstream records nothing until **Open this page**; then a reload, `history.back()`/`forward()` and a browser restart → `/` or the interstitial, never `/x`; `/__lem/x`, `/__bb/x` → front page; **Go to the front page** → `/`; cross-site `POST` → refused | §6 | `own-tab.spec.ts` |
-| OT-11 | `[secure]` interstitial, confirm page and Stop sharing: a click within 800 ms of showing or focus, and a press that began off the button, do nothing | §6 | `own-tab.spec.ts`; vitest |
+| OT-11 | `[secure]` interstitial, confirm page and Stop sharing: a click within 1.5 s of showing or focus, and a press that began off the button, do nothing | §6 | `own-tab.spec.ts`; vitest |
 | OT-12 | `init.path` vectors: query kept, fragment refused, `/__bb/x`, `/__bitbang__/x`, `/__lem/x`, `//h`, CR/LF → refused; terminal `init` with `path` → refused | §3.2 | `lem-wire` vectors; `node --test` |
 | OT-13 | `[secure]` terminal tab opened with `?c=ls%0a`, `#ls%0a`, path `/ls%0a` → the engine's terminal receives no byte until a key | §9 | runtime-e2e |
 | OT-14 | `[secure]` the shell's `Permissions-Policy` has `clipboard-read=()`; the shell bundle contains no `clipboard.read`, `readText`, `execCommand('paste')`; per engine: Chromium rejects a planted `readText()`, Firefox and WebKit return no text without the user's own Paste confirmation; an OSC 52 query is not answered | §9 | runtime-e2e, three lanes; dashboard check |
