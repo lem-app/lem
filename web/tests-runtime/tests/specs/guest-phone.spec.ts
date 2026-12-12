@@ -146,12 +146,14 @@ async function fullScreen(page: Page): Promise<Locator> {
     Element.prototype.requestFullscreen = () => Promise.reject(new Error('no fullscreen on this phone'));
   });
   const ws = workspace(page);
-  const button = ws.getByRole('button', { name: `Full screen: ${T.label}` });
-  // Pressed with the chrome away, it stays away until the press ends (the
-  // press takes the focus from the terminal: lib/viewport.ts,
-  // useStillWhilePressed), so the click lands on the button.
-  await settled(page, button);
-  await button.click();
+  const more = ws.getByRole('button', { name: `More: ${T.label}`, exact: true });
+  // The keys to the Workspace first: the chrome comes back and the layout
+  // settles before More's menu opens.
+  await ws.focus();
+  await expect(ws).not.toHaveAttribute('data-typing', /./);
+  await settled(page, more);
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();
   await expect(ws).toHaveAttribute('data-full', 'page');
   const bar = ws.getByTestId('guest-bar');
   await expect(bar).toBeVisible();
@@ -208,12 +210,11 @@ test.describe('a guest on a phone', () => {
     await keyboardUp(page);
     // The key bar comes up over the keyboard: the grid refits above it.
     await expect(keyBar(f)).toBeVisible();
-    // Typing in a terminal on a phone: the top bar and the tab strip step
-    // aside; the pane head and the guest's line stay, and so does the bar.
+    // Typing in a terminal on a phone: the phone bar steps aside; the pane
+    // head and the guest's line stay, and so does the bar.
     await expect(ws).toHaveAttribute('data-typing', 'true');
-    await expect(page.getByRole('banner')).toBeHidden();
-    await expect(ws.getByTestId('workspace-tabs')).toBeHidden();
-    await expect(ws.getByRole('button', { name: `Full screen: ${T.label}` })).toBeVisible();
+    await expect(page.getByTestId('phone-bar')).toHaveCount(0);
+    await expect(ws.getByRole('button', { name: `More: ${T.label}`, exact: true })).toBeVisible();
     await expect(keyBar(f)).toBeVisible();
     await shot(page, browserName, 'type-keyboard');
     await markedAndTall(page, line, 'a typist, the keyboard up');
@@ -229,8 +230,7 @@ test.describe('a guest on a phone', () => {
     // The keyboard goes down: the chrome is back, and the rows.
     await page.setViewportSize(PHONE);
     await expect(ws).not.toHaveAttribute('data-typing', /./);
-    await expect(page.getByRole('banner')).toBeVisible();
-    await expect(ws.getByTestId('workspace-tabs')).toBeVisible();
+    await expect(page.getByTestId('phone-bar')).toBeVisible();
     await expect(keyBar(f)).toBeHidden();
     await expect.poll(() => rowsOf(f)).toBe(rowsDown);
 

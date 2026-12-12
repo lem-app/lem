@@ -25,7 +25,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, activateFrame, go, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, go, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
 
 interface Spy {
   writes: { text: string; ok: boolean | null }[];
@@ -231,7 +231,7 @@ test('Allow for this machine writes the copy that asked; later copies write at o
   await expect(ask(page)).toBeHidden();
   await landed(f, 'copied by a program', browserName);
   if (browserName === 'chromium') {
-    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    await pressChrome(page);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('copied by a program');
   }
   // Typed into the terminal: the program's next copies go at once.
@@ -287,7 +287,7 @@ test('[secure] allowed, but the frame no longer focused: dropped', async ({ page
   const f = await allowed(page);
   await page.keyboard.type('copysoon\r');
   // The keys go elsewhere (the dashboard) before the program's write comes.
-  await page.locator('header').click({ position: { x: 600, y: 5 } });
+  await pressChrome(page);
   await expect(f.locator('.lem-test-rows')).toContainText('soon done', { timeout: 5000 });
   await page.waitForTimeout(300);
   expect(await f.evaluate(() => document.hasFocus())).toBe(false);

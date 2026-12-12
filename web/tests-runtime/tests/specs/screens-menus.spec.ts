@@ -23,16 +23,12 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountMenu, RES, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountMenu, RES, open, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
 
 const OUT = './results/screens/preview';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
 
 const head = (page: Page, r: Res) =>
   workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
@@ -54,7 +50,6 @@ async function shot(page: Page, trigger: Locator, name: string) {
 }
 
 test('the menus, open', async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);

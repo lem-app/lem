@@ -23,7 +23,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, RES, activate, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, RES, activate, open, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -66,7 +66,6 @@ async function both(page: Page, name: string, keyed?: Res) {
 }
 
 test('panes, state by state', async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize(DESK);
   await signIn(page, 'u1', '/workspaces');
   await view(page, 'Comfortable');

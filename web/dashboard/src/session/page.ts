@@ -43,25 +43,24 @@ export class PageSignIn {
 
   /** meApi: the unbound API the page read GET /v1/me with. onForeign: the
    * session is another user's; it runs once, after this sign-in ended.
-   * panes: the deployment keeps the workspace as version 2 (me.response
-   * panes, ADR-0015 step 2). */
+   * The workspace is kept as version 2 (ADR-0015): a stored version 1 is
+   * moved to it when read (runtime/workspace-format.ts). */
   constructor(
     cfg: DashboardConfig,
     meApi: HttpApi,
     userId: string,
     onForeign: () => void,
     store?: Storage | null,
-    opts: { panes?: boolean } = {},
   ) {
     const foreign = () => this.end(onForeign);
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
-    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, opts);
-    const sync =
-      opts.panes === true
-        ? new WorkspaceSync(this.workspace.asLayout(), this.api, userId, { onForeign: foreign, format: V2 })
-        : new WorkspaceSync(this.workspace, this.api, userId, { onForeign: foreign });
+    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { panes: true });
+    const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
+      onForeign: foreign,
+      format: V2,
+    });
     // A press or a drag here holds another device's document back until it
     // ends (ADR-0015 §4.6): Workspaces.hold.
     this.workspace.setHold((on) => sync.hold(on));

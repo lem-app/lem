@@ -33,7 +33,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, activateFrame, go, hostLog, open, openButton, reconnect, resourceFrame, setGlobalHooks, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
+import { RES, SECURE, activateFrame, fullScreen, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -92,6 +92,19 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
     && (await ws.getAttribute('data-full')) === null
     && (await page.evaluate(() => document.activeElement?.tagName === 'IFRAME'));
   if (typing) await expect(ws).toHaveAttribute('data-typing', 'true');
+  // The tiling lays the panes out again as the phone bar steps aside: a key
+  // is pressed once the frames are still.
+  const rects = () => page.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => JSON.stringify(f.getBoundingClientRect())).join());
+  await expect
+    .poll(async () => {
+      const seen: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        if (i > 0) await page.waitForTimeout(150);
+        seen.push(await rects());
+      }
+      return seen.every((x) => x === seen[0]);
+    })
+    .toBe(true);
 }
 const keyboardDown = (page: Page, s: Size) => page.setViewportSize(s.viewport);
 
@@ -159,7 +172,7 @@ test.describe('key bar, touch', () => {
     // frame has seen the keyboard: the frame grows back by that much, less
     // than the keyboard took, and the bar stays (KEYBAR.settle).
     await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
-    await expect(page.getByRole('banner')).toBeHidden();
+    await expect(page.getByTestId('phone-bar')).toHaveCount(0);
     await expect(toolbar(f)).toBeVisible();
     // Laid out once the terminal has refitted to the box above the bar.
     await expect.poll(() => f.evaluate(() => {
@@ -218,7 +231,7 @@ test.describe('key bar, touch', () => {
     await keyboardDown(page, PHONE);
     await expect(toolbar(f)).toBeHidden();
     await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
-    await expect(page.getByRole('banner')).toBeVisible();
+    await expect(page.getByTestId('phone-bar')).toBeVisible();
     await expect.poll(() => f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length)).toBe(rowsBefore);
     // Without the focus, no keyboard: a shorter frame alone shows no bar.
     await f.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -228,100 +241,95 @@ test.describe('key bar, touch', () => {
   });
 
   test('panes on a phone: typing, the phone bar steps aside (the pane header stays); a terminal chosen while the keyboard is up has the bar', async ({ page, browserName }) => {
-    await setGlobalHooks(['panes']);
-    try {
-      // Screenshots for review (RT_SCREENS=1, Chromium): CDP's capture, as
-      // in the screens test below (Playwright's took the frame's focus).
-      const screens = process.env.RT_SCREENS === '1' && browserName === 'chromium';
-      const shot = async (name: string) => {
-        if (!screens) return;
-        await page.waitForTimeout(600);
-        const cdp = await page.context().newCDPSession(page);
-        mkdirSync('./results/screens', { recursive: true });
-        const { data } = (await cdp.send('Page.captureScreenshot', { format: 'png' })) as { data: string };
-        writeFileSync(`./results/screens/keybar-panes-${name}.png`, Buffer.from(data, 'base64'));
-        await cdp.detach();
-      };
-      // termA | termB, made on a wide screen, then a phone: one pane, chips.
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await signIn(page, 'u1', '/workspaces');
-      await open(page, RES.termA);
-      await workspace(page).getByRole('button', { name: 'Split right' }).click();
-      await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
-      await open(page, RES.termB);
-      await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
-      await page.setViewportSize(PHONE.viewport);
-      const bar = page.getByTestId('phone-bar');
-      const chips = page.getByTestId('pane-chip');
-      await expect(chips).toHaveCount(2);
-      const panes = workspace(page).getByTestId('panes');
-      const choose = async (i: number) => {
-        // A chip takes no tap within the layout's settle (§5.2).
-        await expect(panes).not.toHaveAttribute('data-settling', 'true');
-        await chips.nth(i).click();
-        await expect(chips.nth(i)).toHaveAttribute('aria-pressed', 'true');
-      };
-      const fA = await resourceFrame(page, RES.termA);
-      const fB = await resourceFrame(page, RES.termB);
-      // Each shown once on the phone, keyboard down; termA last.
-      await choose(1);
-      await expect(fB.locator('.lem-test-rows')).toContainText('$');
-      await choose(0);
-      await activateFrame(page, fA, { tap: true });
-      await fA.locator('.xterm').tap();
-      expect(await focusIs(fA)).toBe('xterm');
-      await shot('1-keyboard-down');
+    // Screenshots for review (RT_SCREENS=1, Chromium): CDP's capture, as
+    // in the screens test below (Playwright's took the frame's focus).
+    const screens = process.env.RT_SCREENS === '1' && browserName === 'chromium';
+    const shot = async (name: string) => {
+      if (!screens) return;
+      await page.waitForTimeout(600);
+      const cdp = await page.context().newCDPSession(page);
+      mkdirSync('./results/screens', { recursive: true });
+      const { data } = (await cdp.send('Page.captureScreenshot', { format: 'png' })) as { data: string };
+      writeFileSync(`./results/screens/keybar-panes-${name}.png`, Buffer.from(data, 'base64'));
+      await cdp.detach();
+    };
+    // termA | termB, made on a wide screen, then a phone: one pane, chips.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, 'u1', '/workspaces');
+    await open(page, RES.termA);
+    await workspace(page).getByRole('button', { name: 'Split right' }).click();
+    await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+    await open(page, RES.termB);
+    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
+    await page.setViewportSize(PHONE.viewport);
+    const bar = page.getByTestId('phone-bar');
+    const chips = page.getByTestId('pane-chip');
+    await expect(chips).toHaveCount(2);
+    const panes = workspace(page).getByTestId('panes');
+    const choose = async (i: number) => {
+      // A chip takes no tap within the layout's settle (§5.2).
+      await expect(panes).not.toHaveAttribute('data-settling', 'true');
+      await chips.nth(i).click();
+      await expect(chips.nth(i)).toHaveAttribute('aria-pressed', 'true');
+    };
+    const fA = await resourceFrame(page, RES.termA);
+    const fB = await resourceFrame(page, RES.termB);
+    // Each shown once on the phone, keyboard down; termA last.
+    await choose(1);
+    await expect(fB.locator('.lem-test-rows')).toContainText('$');
+    await choose(0);
+    await activateFrame(page, fA, { tap: true });
+    await fA.locator('.xterm').tap();
+    expect(await focusIs(fA)).toBe('xterm');
+    await shot('1-keyboard-down');
 
-      // The keyboard up for termA: the bar; the phone bar (the Workspace
-      // menu and the chips) steps aside, the pane header stays, and every
-      // row, the prompt's among them, is above the bar.
-      await keyboardUp(page, PHONE);
-      await expect(toolbar(fA)).toBeVisible();
-      await expect(bar).toHaveCount(0);
-      await expect(workspace(page).getByTestId('pane-head')).toBeVisible();
-      await expect.poll(() => fA.evaluate(() => {
-        const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-        const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
-        return s !== undefined && b !== undefined && s.bottom <= b.top + 0.5 && b.bottom <= innerHeight + 0.5;
-      })).toBe(true);
-      await shot('2-typing');
+    // The keyboard up for termA: the bar; the phone bar (the Workspace
+    // menu and the chips) steps aside, the pane header stays, and every
+    // row, the prompt's among them, is above the bar.
+    await keyboardUp(page, PHONE);
+    await expect(toolbar(fA)).toBeVisible();
+    await expect(bar).toHaveCount(0);
+    await expect(workspace(page).getByTestId('pane-head')).toBeVisible();
+    await expect.poll(() => fA.evaluate(() => {
+      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
+      return s !== undefined && b !== undefined && s.bottom <= b.top + 0.5 && b.bottom <= innerHeight + 0.5;
+    })).toBe(true);
+    await shot('2-typing');
 
-      // The keyboard stays up as the focus goes elsewhere (a field: the
-      // Workspace's own place for the keys stands in for it): the phone bar
-      // is back, and termB is chosen with the keyboard still up. Its frame,
-      // hidden while the keyboard came up, is shown already short, then
-      // given the keys: the keyboard is up for it, so is its bar. (Whether
-      // the frame sees its new size before or after the focus comes is a
-      // race; the next step fixes the order.)
-      await workspace(page).focus();
-      await expect(bar).toBeVisible();
-      await expect(toolbar(fA)).toBeHidden();
-      await choose(1);
-      await expect.poll(() => focusIs(fB)).toBe('xterm');
-      await shot('3-chosen-keyboard-up');
-      await expect(toolbar(fB)).toBeVisible();
-      await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
-      await expect(bar).toHaveCount(0);
-      // The size first, then the focus: termB loses the keys with the
-      // keyboard still up (the phone bar back, its frame looks at its
-      // height without the focus), then is tapped. The bar again.
-      await workspace(page).focus();
-      await expect(bar).toBeVisible();
-      await expect(toolbar(fB)).toBeHidden();
-      await activateFrame(page, fB, { tap: true });
-      await fB.locator('.xterm').tap();
-      expect(await focusIs(fB)).toBe('xterm');
-      await expect(toolbar(fB)).toBeVisible();
-      await expect(bar).toHaveCount(0);
+    // The keyboard stays up as the focus goes elsewhere (a field: the
+    // Workspace's own place for the keys stands in for it): the phone bar
+    // is back, and termB is chosen with the keyboard still up. Its frame,
+    // hidden while the keyboard came up, is shown already short, then
+    // given the keys: the keyboard is up for it, so is its bar. (Whether
+    // the frame sees its new size before or after the focus comes is a
+    // race; the next step fixes the order.)
+    await workspace(page).focus();
+    await expect(bar).toBeVisible();
+    await expect(toolbar(fA)).toBeHidden();
+    await choose(1);
+    await expect.poll(() => focusIs(fB)).toBe('xterm');
+    await shot('3-chosen-keyboard-up');
+    await expect(toolbar(fB)).toBeVisible();
+    await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
+    await expect(bar).toHaveCount(0);
+    // The size first, then the focus: termB loses the keys with the
+    // keyboard still up (the phone bar back, its frame looks at its
+    // height without the focus), then is tapped. The bar again.
+    await workspace(page).focus();
+    await expect(bar).toBeVisible();
+    await expect(toolbar(fB)).toBeHidden();
+    await activateFrame(page, fB, { tap: true });
+    await fB.locator('.xterm').tap();
+    expect(await focusIs(fB)).toBe('xterm');
+    await expect(toolbar(fB)).toBeVisible();
+    await expect(bar).toHaveCount(0);
 
-      // The keyboard down: the bar goes, the phone bar comes back.
-      await keyboardDown(page, PHONE);
-      await expect(toolbar(fB)).toBeHidden();
-      await expect(bar).toBeVisible();
-      await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
-    } finally {
-      await setGlobalHooks([]);
-    }
+    // The keyboard down: the bar goes, the phone bar comes back.
+    await keyboardDown(page, PHONE);
+    await expect(toolbar(fB)).toBeHidden();
+    await expect(bar).toBeVisible();
+    await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
   });
 
   test('esc, tab, the arrows and the page keys send xterm\'s keys, in normal and in application cursor mode; the focus stays in the terminal', async ({ page }) => {
@@ -768,7 +776,7 @@ async function viewShell(page: Page): Promise<{ f: Frame; v: Viewer }> {
   // who is in it), which with a phone's keyboard up leaves the frame a row
   // or so, too little for any bar (KEYBAR.minTerminal); full screen, a bar
   // would have the room, and only the view keeps it away.
-  await page.getByRole('button', { name: 'Full screen: shell' }).click();
+  await fullScreen(page, RES.termA);
   await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   return { f, v };
@@ -872,7 +880,7 @@ test.describe('key bar, a view', () => {
       .toContain('control');
     expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
-    await page.getByRole('button', { name: 'Full screen: shell' }).click();
+    await fullScreen(page, RES.termA);
     await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     expect(await focusIs(f)).toBe('xterm');

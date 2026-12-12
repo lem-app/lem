@@ -14,13 +14,15 @@
 // Public License for more details.
 
 // Terminal status (ADR-0015 §10; term.js, Status; the dashboard's
-// runtime/terminal-signals.ts and notify.ts): a program's title on its
-// terminal's tab, its bell marking a tab the user is not looking at, its
-// OSC 7501 state as the dashboard's own word, and notifications only after
-// the user's own click. The fake shell's commands print the sequences
-// (fakehost/status.go). The browser's Notification and the page's
-// visibility are stand-ins in the dashboard's window (statusPage), so a
-// notification is recorded, never shown, and "hidden" is the test's word.
+// runtime/terminal-signals.ts and notify.ts): a program's title in its
+// terminal's pane header, its bell marking a pane the user is not looking
+// at, its OSC 7501 state as the dashboard's own word, and notifications only
+// after the user's own click. The title's place and room in the header, and
+// a notification's click, are status-panes.spec.ts's. The fake shell's
+// commands print the sequences (fakehost/status.go). The browser's
+// Notification and the page's visibility are stand-ins in the dashboard's
+// window (statusPage), so a notification is recorded, never shown, and
+// "hidden" is the test's word.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -88,83 +90,13 @@ async function run(page: Page, f: Frame, cmd: string, done: string): Promise<voi
   await expect(f.locator('.lem-test-rows')).toContainText(done);
 }
 
-/** Shows r's tab in the pane (its tab's select button). */
-async function show(page: Page, r: typeof RES.termA | typeof RES.termB): Promise<void> {
-  await tab(page, r).locator('button').first().click();
-}
+/** r's pane header (it holds the hidden mark tab-<id>): where its signals show. */
+const head = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) =>
+  workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 
-const titleOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('term-title');
-const stateOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('term-state');
-const markOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => tab(page, r).getByTestId('term-attention');
-
-/** Where the tab's label, machine name and the program's title sit, and how
- * each is drawn. */
-async function parts(page: Page, r: typeof RES.termA) {
-  return tab(page, r).evaluate((t) => {
-    const at = (id: string) => {
-      const e = t.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-      if (e === null) return null;
-      const b = e.getBoundingClientRect();
-      const cs = getComputedStyle(e);
-      return {
-        left: b.left,
-        right: b.right,
-        width: b.width,
-        cut: e.scrollWidth > e.clientWidth + 0.5,
-        style: cs.fontStyle,
-        color: cs.color,
-        text: e.textContent ?? '',
-      };
-    };
-    return { label: at('strip-label'), machine: at('strip-machine'), title: at('term-title'), box: at('term-title-box') };
-  });
-}
-
-test("[secure] a program's title: last on its tab, after the label and machine name, in a style of its own", async ({ page }) => {
-  await signIn(page);
-  const f = await shell(page, RES.termA);
-  await run(page, f, 'titlemachine', 'titlemachine done');
-  await expect(titleOf(page, RES.termA)).toHaveText('prod-db');
-  const p = await parts(page, RES.termA);
-  if (p.label === null || p.machine === null || p.title === null || p.box === null) throw new Error(`parts: ${JSON.stringify(p)}`);
-  expect(p.label.right, `${SECURE} the title before the label`).toBeLessThanOrEqual(p.machine.left);
-  expect(p.machine.right, `${SECURE} the title before the machine name: it reads as the machine`).toBeLessThanOrEqual(p.box.left);
-  // Nothing of the dashboard's after it: it is the last item of the button.
-  const last = await tab(page, RES.termA).locator('button').first().evaluate((b) => b.lastElementChild?.getAttribute('data-testid'));
-  expect(last, `${SECURE} the title is not the last item`).toBe('term-title-box');
-  expect(p.title.style, `${SECURE} the title is drawn like the machine name`).toBe('italic');
-  expect(p.machine.style).not.toBe('italic');
-  expect(p.box.text, `${SECURE} the title is not in the dashboard's quotation marks`).toBe('“prod-db”');
-  // Not in the tab button's name; a description says it.
-  const button = tab(page, RES.termA).locator('button').first();
-  expect(await button.getAttribute('aria-description')).toBe('Program title: prod-db');
-  await expect(tab(page, RES.termA).getByRole('button', { name: /prod-db/ })).toHaveCount(0);
-  await run(page, f, 'title0', 'title0 done');
-  await expect(titleOf(page, RES.termA)).toHaveText('cargo build: 3/5');
-  await run(page, f, 'notitle', 'notitle done');
-  await expect(titleOf(page, RES.termA)).toHaveCount(0);
-  // The page's own title is the dashboard's.
-  expect(await page.title()).toBe('Lem');
-});
-
-test('[secure] a 120-byte title gives way first: the label and machine name keep every character, at 1280 and 390 px', async ({ page }) => {
-  await signIn(page);
-  const f = await shell(page, RES.termA);
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: width < 640 ? 844 : 800 });
-    await run(page, f, 'notitle', 'notitle done');
-    await expect(titleOf(page, RES.termA)).toHaveCount(0);
-    const before = await parts(page, RES.termA);
-    await run(page, f, 'titlelong', 'titlelong done');
-    await expect(titleOf(page, RES.termA)).toHaveText('W'.repeat(120));
-    const after = await parts(page, RES.termA);
-    if (before.label === null || before.machine === null || after.label === null || after.machine === null) throw new Error('parts');
-    expect(after.machine.cut, `${SECURE} the machine name was cut at ${width} px`).toBe(false);
-    expect(after.label.cut, `${SECURE} the label was cut at ${width} px`).toBe(false);
-    expect(Math.abs(after.machine.width - before.machine.width), `${SECURE} the machine name shrank at ${width} px`).toBeLessThan(0.5);
-    expect(Math.abs(after.label.width - before.label.width), `${SECURE} the label shrank at ${width} px`).toBeLessThan(0.5);
-  }
-});
+const titleOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => head(page, r).getByTestId('term-title');
+const stateOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => head(page, r).getByTestId('term-state');
+const markOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => head(page, r).getByTestId('term-attention');
 
 test('[secure] a hostile title: no bidi, invisible, filler or pictograph character, at most 120 bytes, as text in <bdi>', async ({ page }) => {
   await signIn(page);
@@ -177,8 +109,8 @@ test('[secure] a hostile title: no bidi, invisible, filler or pictograph charact
   const el = titleOf(page, RES.termA);
   expect(await el.evaluate((e) => e.tagName)).toBe('BDI');
   expect(await el.evaluate((e) => e.children.length), `${SECURE} the title made elements`).toBe(0);
-  const text = await tab(page, RES.termA).innerText();
-  expect(text, `${SECURE} the tab lost its label`).toContain('shell');
+  const text = await head(page, RES.termA).innerText();
+  expect(text, `${SECURE} the pane lost its label`).toContain('shell');
   // Only the dashboard's own quotes around the title, and no bar of the
   // title's own.
   expect(await el.innerText(), `${SECURE} the title drew quotes or a bar like the dashboard's`).not.toMatch(/[“”ǀ]/u);
@@ -194,7 +126,7 @@ test("program states show as the dashboard's words, never the program's message;
     await run(page, f, `st-${s}`, `st-${s} done`);
     await expect(stateOf(page, RES.termA)).toHaveAttribute('data-state', s);
     await expect(stateOf(page, RES.termA)).toHaveAttribute('title', word);
-    if (s === 'blocked') expect(await tab(page, RES.termA).innerText(), `${SECURE} the program's message was shown`).not.toContain('sign in again');
+    if (s === 'blocked') expect(await head(page, RES.termA).innerText(), `${SECURE} the program's message was shown`).not.toContain('sign in again');
   }
   await run(page, f, 'st-clear', 'st-clear done');
   await expect(stateOf(page, RES.termA)).toHaveCount(0);
@@ -206,22 +138,31 @@ test("program states show as the dashboard's words, never the program's message;
   expect(typed, `${SECURE} the terminal answered OSC 7501`).not.toContain('7501');
 });
 
-test('a bell marks a terminal\'s tab while it is not looked at; showing it clears the mark', async ({ page }) => {
+test("a program's bell marks its terminal while it is not looked at; looking at it clears the mark", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await shell(page, RES.termA);
+  // termB in a workspace of its own (no empty pane here).
   const fb = await shell(page, RES.termB);
+  const entries = page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]');
+  await expect(entries).toHaveCount(2);
   await run(page, fb, 'belllater', '$');
-  await show(page, RES.termA);
-  await expect(markOf(page, RES.termB)).toBeVisible({ timeout: 10_000 });
+  await entries.nth(0).getByRole('button').first().click();
+  await expect(entries.nth(1).getByTestId('ws-attention')).toBeVisible({ timeout: 10_000 });
+  await expect(entries.nth(0).getByTestId('ws-attention')).toHaveCount(0);
   await expect(markOf(page, RES.termA)).toHaveCount(0);
-  await show(page, RES.termB);
-  await expect(markOf(page, RES.termB)).toHaveCount(0);
-  // Shown and looked at: a bell marks nothing.
+  // Shown, the mark stays until its pane has the keys.
+  await entries.nth(1).getByRole('button').first().click();
+  await expect(markOf(page, RES.termB)).toBeVisible();
   await activateFrame(page, fb);
   await fb.locator('.xterm').click();
+  await expect(markOf(page, RES.termB)).toHaveCount(0);
+  await expect(entries.getByTestId('ws-attention')).toHaveCount(0);
+  // Shown and looked at: a bell marks nothing.
   await run(page, fb, 'bell', 'bell done');
   await page.waitForTimeout(500);
   await expect(markOf(page, RES.termB)).toHaveCount(0);
+  await expect(entries.getByTestId('ws-attention')).toHaveCount(0);
 });
 
 test('[secure] notifications: none without the user\'s click, the permission asked only in it, then one in fixed words', async ({ page }) => {
@@ -276,41 +217,6 @@ test("[secure] the browser's permission alone turns nothing on: no notification 
   await page.waitForTimeout(500);
   await setHidden(page, false);
   expect((await spy(page)).notes, `${SECURE} a notification without the user's click`).toEqual([]);
-});
-
-test("[secure] a notification's click leaves the keys in the dashboard, on the named tab, never in the terminal that had them", async ({ page }) => {
-  await statusPage(page, 'granted');
-  await signIn(page);
-  await shell(page, RES.termB);
-  const fa = await shell(page, RES.termA);
-  await notificationsOn(page);
-  await activateFrame(page, fa);
-  await fa.locator('.xterm').click();
-  // termB, not shown, rings while the page is hidden; termA has the keys.
-  await setHidden(page, true);
-  const fb = await resourceFrame(page, RES.termB);
-  await fb.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
-  await expect.poll(async () => (await spy(page)).notes.length, { timeout: 10_000 }).toBe(1);
-  expect((await spy(page)).notes[0]).toMatch(/^Lem\|shell on [^:]+: Bell$/);
-  await setHidden(page, false);
-  const t0 = Date.now();
-  await page.evaluate(() => {
-    const n = (window as unknown as { __made: { onclick: unknown }[] }).__made.at(-1);
-    if (typeof n?.onclick !== 'function') throw new Error('no onclick');
-    (n.onclick as () => void)();
-  });
-  const named = await tab(page, RES.termB).getAttribute('data-tab');
-  const where = await page.evaluate(() => {
-    const a = document.activeElement;
-    return { tag: a?.tagName ?? '', tab: a?.closest('[data-tab]')?.getAttribute('data-tab') ?? null };
-  });
-  expect(where.tag, `${SECURE} a frame has the keys after the click`).not.toBe('IFRAME');
-  expect(where, `${SECURE} the keys are not on the named tab's own button`).toEqual({ tag: 'BUTTON', tab: named });
-  // "y" typed now reaches no terminal.
-  await page.keyboard.type('yy');
-  await page.waitForTimeout(500);
-  const typed = (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l.data)).join('');
-  expect(typed, `${SECURE} keys typed after the click reached a terminal`).not.toContain('yy');
 });
 
 test('[secure] a compromised terminal frame: at most 4 titles a second, the last one always lands, and one notification for a flood of bells', async ({ page }) => {
@@ -371,6 +277,9 @@ test("[secure] an app frame's title, status and bell are dropped: an app's scrip
 test('a connection that drops and comes back shows the latest title and state again', async ({ page }) => {
   await signIn(page);
   const f = await shell(page, RES.termA);
+  // OSC 0 sets it as OSC 2 does.
+  await run(page, f, 'title0', 'title0 done');
+  await expect(titleOf(page, RES.termA)).toHaveText('cargo build: 3/5');
   await run(page, f, 'title', 'title done');
   await run(page, f, 'titlemachine', 'titlemachine done');
   await run(page, f, 'st-blocked', 'st-blocked done');
@@ -400,17 +309,17 @@ test("[secure] a view-only guest: no title from the owner's machine; its state a
   const r = await fetch(`${HOST_API}/view?do=status`);
   expect(r.status).toBe(200);
   await expect(f.locator('.lem-test-rows')).toContainText('status sent');
-  const t = tab(page, RES.termA);
+  const t = head(page, RES.termA);
   await expect(t.getByTestId('term-state')).toHaveAttribute('data-state', 'blocked');
   await expect(t.getByTestId('term-attention')).toBeVisible();
-  await expect(t).toHaveAttribute('data-guest', 'true');
-  await expect(t.getByTestId('guest-tab-mark')).toBeVisible();
+  // Under the guest mark: the pane is someone else's.
+  await expect(t).toHaveAttribute('aria-label', /someone else's$/);
   // The view frame sends no title; one sent anyway (the frame compromised by
   // the owner's output) is the dashboard's to drop.
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Lem: sign in again' }, d), D);
   await page.waitForTimeout(1000);
   expect(await t.getByTestId('term-title').count(), `${SECURE} a title from someone else's machine in the guest's chrome`).toBe(0);
-  expect(await t.locator('button').first().getAttribute('aria-description'), SECURE).toBe(null);
+  expect(await t.getByTestId('pane-name').getAttribute('aria-description'), SECURE).toBe(null);
   expect((await spy(page)).notes, `${SECURE} a shared terminal raised a notification`).toEqual([]);
   await setHidden(page, false);
   const sent = (await hostLog('view-in')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id && l.tag !== 6);

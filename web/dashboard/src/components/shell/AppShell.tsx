@@ -51,7 +51,6 @@ import { useKeyboardViewport } from '@/lib/viewport';
 import { ActivitySources } from '@/components/dialogs/ActivityDialog';
 import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
-import { workspaceCount } from './nav';
 
 function NotFound() {
   return <NotFoundPage onBack={() => navigate('/')} />;
@@ -108,24 +107,22 @@ export function TabRoute({ label }: { label: string }) {
 }
 
 function Layout() {
-  const { workspace, session } = useLem();
-  // LEM_PANES (ADR-0015): the view is Workspaces at /workspaces, where
-  // /workspace redirects; with it off, the other way.
-  const panes = session.panes === true;
+  const { workspace } = useLem();
+  // The view is Workspaces at /workspaces, where /workspace redirects (ADR-0015).
   const route = useRoute();
   const onRoute = route.name;
   useEffect(() => {
-    if (onRoute === 'workspace') canonicalWorkspace(panes);
-  }, [onRoute, panes]);
+    if (onRoute === 'workspace') canonicalWorkspace();
+  }, [onRoute]);
   const [prefs] = useViewPrefs();
-  const workspaces = useSyncExternalStore(workspace.subscribe, () =>
-    workspaceCount(workspace.snapshot.tabs.length, workspace.snapshot.tiles?.workspaces.length ?? null),
+  const workspaces = useSyncExternalStore(
+    workspace.subscribe,
+    () => workspace.snapshot.tiles?.workspaces.length ?? 0,
   );
   const onWorkspace = route.name === 'workspace';
   // The tiling's own chrome: no top bar (the list is in the sidebar, the
   // phone has its own bar), or no sidebar at all (Focus).
-  const tiling = panes && onWorkspace;
-  const focusView = tiling && prefs.focus;
+  const focusView = onWorkspace && prefs.focus;
   // The sidebar collapsed to its rail: on every page, one preference;
   // Focus hides either, and leaving it brings back whichever was set.
   const rail = !focusView && !prefs.sidebar;
@@ -186,7 +183,7 @@ function Layout() {
     <div
       className={cn(
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-        (away || tiling) && 'pt-[env(safe-area-inset-top)]',
+        (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
       )}
       style={
         onWorkspace && kb !== null
@@ -220,14 +217,24 @@ function Layout() {
         />
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar route={route} workspaces={workspaces} className={cn((full || away || tiling) && 'hidden')} />
+        <TopBar
+          route={route}
+          workspaces={workspaces}
+          className={cn((full || away || onWorkspace) && 'hidden')}
+        />
         <main
           ref={scroller}
           className={cn(
             'flex min-h-0 flex-1 flex-col',
             onWorkspace
               ? cn(
-                  tiling ? (focusView ? 'p-0' : prefs.style === 'compact' ? 'p-1' : 'p-2') : 'p-2 md:p-3',
+                  onWorkspace
+                    ? focusView
+                      ? 'p-0'
+                      : prefs.style === 'compact'
+                        ? 'p-1'
+                        : 'p-2'
+                    : 'p-2 md:p-3',
                   inset &&
                     'pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
                 )

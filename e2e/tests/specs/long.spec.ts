@@ -26,7 +26,7 @@
 // assertions hold over both at once, only shorter.
 
 import { test, expect } from '../lib/fixtures.ts';
-import { FULL, contentFrame, download, machineId, open, connectApp, signIn, sseUntil, tab } from '../lib/lem.ts';
+import { FULL, contentFrame, download, machineId, open, connectApp, pressChrome, signIn, sseUntil, tab } from '../lib/lem.ts';
 
 const SEED = 0x0181;
 const TICKS = FULL ? 600 : 90;
@@ -74,9 +74,9 @@ test('O-19: two tabs on one app; one closed mid-download, the other carries on',
   // browser only the tab in front is focused; Playwright keeps every page
   // focused, so tab 2's frame, given the keys as it opened, would carry tab
   // 1's download too and take it down as tab 2 closes. A click on tab 2's
-  // dashboard (its breadcrumb, outside the frame) takes the focus out of
+  // dashboard (its chrome, outside the frame) takes the focus out of
   // tab 2's frame, as going to another tab does in a browser.
-  await t2.getByRole('navigation', { name: 'Breadcrumb' }).click();
+  await pressChrome(t2);
   await t1.bringToFront();
   // Both tabs download; tab 2 is closed once it has read some of it.
   const d1 = download(f1, 300, SEED);

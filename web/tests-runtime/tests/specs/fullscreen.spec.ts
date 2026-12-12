@@ -21,7 +21,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, go, hostLog, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { RES, contentFrame, fullScreen, go, hostLog, open, paneHead, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 const SHOTS = './results/screens';
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
@@ -100,9 +100,9 @@ for (const [name, size] of Object.entries(SIZES)) {
     await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-${name}-normal.png` });
 
     let t0 = Date.now();
-    await page.getByRole('button', { name: 'Full screen: shell' }).click();
+    await fullScreen(page, RES.termA);
     await expect(workspace(page)).toHaveAttribute('data-full', 'page');
-    await expect(page.locator('header')).toBeHidden();
+    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Exit full screen: shell on alpha' })).toBeVisible();
     await expect(workspace(page).getByRole('status').first()).toHaveText(/full screen\. The exit button is at the top right\./);
     await expectFills(page, f, `full screen at ${name}`);
@@ -130,8 +130,7 @@ for (const [name, size] of Object.entries(SIZES)) {
     t0 = Date.now();
     await page.getByRole('button', { name: 'Exit full screen: shell on alpha' }).click();
     await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
-    await expect(page.locator('header')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Full screen: shell' })).toBeVisible();
+    await expect(paneHead(page, RES.termA)).toBeVisible();
     await expect(workspace(page).getByRole('status').first()).toHaveText('Full screen ended.');
     await expect.poll(async () => (await measure(page, f)).grid?.rows).toBe(before);
     await expect.poll(() => lastResizeRows(t0), { message: 'the restored size reached the shell' }).toBe(before);
@@ -165,7 +164,7 @@ test('browser fullscreen with Escape locked to the page (Chromium)', async ({ pa
   const before = (await measure(page, f)).grid?.rows ?? 0;
 
   let t0 = Date.now();
-  await page.getByRole('button', { name: 'Full screen: shell' }).click();
+  await fullScreen(page, RES.termA);
   await expect(workspace(page)).toHaveAttribute('data-full', 'browser');
   expect(await page.evaluate(() => document.fullscreenElement?.getAttribute('aria-label'))).toBe('Workspace');
   await expect.poll(() => page.evaluate(() => (window as unknown as { __kb: string[] }).__kb)).toEqual(['lock:Escape']);
@@ -188,12 +187,12 @@ test('browser fullscreen with Escape locked to the page (Chromium)', async ({ pa
   await page.evaluate(() => document.exitFullscreen());
   await expect(workspace(page)).toHaveAttribute('data-full', 'page');
   await expect.poll(() => page.evaluate(() => (window as unknown as { __kb: string[] }).__kb)).toEqual(['lock:Escape', 'unlock']);
-  await expect(page.locator('header')).toBeHidden();
+  await expect(workspace(page).getByTestId('pane-head')).toHaveCount(0);
   await expectFills(page, f, 'after leaving browser fullscreen');
 
   // In again, and out with the button: both end.
   await page.getByRole('button', { name: 'Exit full screen: shell on alpha' }).click();
-  await page.getByRole('button', { name: 'Full screen: shell' }).click();
+  await fullScreen(page, RES.termA);
   await expect(workspace(page)).toHaveAttribute('data-full', 'browser');
   await page.getByRole('button', { name: 'Exit full screen: shell on alpha' }).click();
   await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
@@ -208,7 +207,7 @@ test('an app goes full screen in its own frame, isolation unchanged; leaving the
   const frame = page.locator('iframe').first();
   const attrs = async () => ({ sandbox: await frame.getAttribute('sandbox'), allow: await frame.getAttribute('allow') });
   const before = await attrs();
-  await page.getByRole('button', { name: 'Full screen: app one' }).click();
+  await fullScreen(page, RES.a1);
   await expect(workspace(page)).toHaveAttribute('data-full', /^(page|browser)$/);
   await expectFills(page, null, 'app full screen');
   expect(await attrs(), 'the frame keeps its sandbox and permissions').toEqual(before);
@@ -229,9 +228,9 @@ test('an app goes full screen in its own frame, isolation unchanged; leaving the
   });
   await expect(page.locator('header')).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
-  await go(page, '/workspace');
+  await go(page, '/workspaces');
   await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
-  await expect(page.getByRole('button', { name: 'Full screen: app one' })).toBeVisible();
+  await expect(paneHead(page, RES.a1)).toBeVisible();
 });
 
 // No frame message starts or ends full screen (§G): a frame that posts
@@ -253,7 +252,7 @@ test('a frame cannot put the dashboard in or out of full screen', async ({ page 
   await post(tries);
   await page.waitForTimeout(500);
   await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
-  await expect(page.locator('header')).toBeVisible();
+  await expect(paneHead(page, RES.a1)).toBeVisible();
   // An app may go fullscreen itself (allow="fullscreen", ADR-0003 §4 and
   // §7): that is its own frame's, and is not the dashboard's full screen.
   // (Playwright's evaluate counts as a user gesture, so it succeeds.)
@@ -263,7 +262,7 @@ test('a frame cannot put the dashboard in or out of full screen', async ({ page 
   if (own) await page.evaluate(() => document.exitFullscreen());
   await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
 
-  await page.getByRole('button', { name: 'Full screen: app one' }).click();
+  await fullScreen(page, RES.a1);
   await expect(workspace(page)).toHaveAttribute('data-full', /./);
   await post([{ v: 1, t: 'fullscreen', on: false }, { v: 1, t: 'exit' }]);
   await page.waitForTimeout(500);

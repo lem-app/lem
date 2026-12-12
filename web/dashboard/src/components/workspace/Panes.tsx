@@ -22,6 +22,7 @@
  */
 
 import {
+  AppWindowIcon,
   ArrowClockwiseIcon,
   ArrowSquareInIcon,
   ArrowSquareOutIcon,
@@ -41,6 +42,7 @@ import {
   ShieldWarningIcon,
   SignInIcon,
   TerminalIcon,
+  TerminalWindowIcon,
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
@@ -75,13 +77,10 @@ import {
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';
-import { kindIcon } from './TabStrip';
 
-/** The two panes' names, in the layouts that have two. */
-export const PANE_NAME: Record<'split' | 'stack', readonly [string, string]> = {
-  split: ['Left pane', 'Right pane'],
-  stack: ['Top pane', 'Bottom pane'],
-};
+/** A tab's icon, by the kind of its resource. */
+export const kindIcon = (tab: Tab): Icon =>
+  tab.ref.kind === 'terminal' ? TerminalWindowIcon : AppWindowIcon;
 
 /** A pane head's "another one beside": another tab like the one in the
  * pane, next to it. For an app, the same app again (its own frame and
@@ -386,33 +385,6 @@ function usePress(): [boolean, () => void] {
     };
   }, [held]);
   return [held, () => setHeld(true)];
-}
-
-/** In two panes: which pane tabs open in, and the button that moves it. */
-export function PaneFocus({
-  name,
-  focused,
-  onFocus,
-}: {
-  name: string;
-  focused: boolean;
-  onFocus: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={cn(
-        'flex w-full items-center gap-1.5 border-b border-border px-3 py-1 text-left font-mono text-[11px] uppercase tracking-wide focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-        focused ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-      )}
-      aria-pressed={focused}
-      onClick={onFocus}
-    >
-      {focused && <span aria-hidden="true" className="size-1.5 rounded-full bg-brand" />}
-      {name}
-      {focused ? ' (tabs open here)' : ': choose to open tabs here'}
-    </button>
-  );
 }
 
 const STATE_ICON: Partial<Record<TabStatus, Icon>> = {

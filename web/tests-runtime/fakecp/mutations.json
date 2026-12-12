@@ -2489,18 +2489,6 @@
       }
     ]
   },
-  "status-click-keys": {
-    "control": "Review of #303 S2-2: a notification's click leaves the keys in the dashboard, never in a terminal",
-    "spec": "a notification's click leaves the keys",
-    "target": "dashboard",
-    "edits": [
-      {
-        "find": "        onClick();\n        window.focus();\n        onClick();\n",
-        "replace": "        window.focus();\n",
-        "count": 2
-      }
-    ]
-  },
   "status-latest": {
     "control": "Review of #303 S2-3: past the rate the newest title or state waits and lands",
     "spec": "a compromised terminal frame",
@@ -2549,35 +2537,9 @@
       }
     ]
   },
-  "status-title-gives-way": {
-    "control": "Review of #303 S1-2: the title takes only the room left; the label and machine name never shrink for it",
-    "spec": "a 120-byte title gives way first",
-    "target": "dashboard",
-    "edits": [
-      {
-        "find": "className: \"min-w-0 grow basis-0 overflow-hidden\"",
-        "replace": "className: \"min-w-0 overflow-hidden\""
-      }
-    ]
-  },
-  "status-title-last": {
-    "control": "Review of #303 S1-1: the title comes last, after the label, the machine name and every mark",
-    "spec": "a program's title: last on its tab",
-    "target": "dashboard",
-    "edits": [
-      {
-        "find": "              /* @__PURE__ */ jsxRuntimeExports.jsx(TabMarks, { signals: sig }),\n              /* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title })\n",
-        "replace": "              /* @__PURE__ */ jsxRuntimeExports.jsx(TabMarks, { signals: sig })\n"
-      },
-      {
-        "find": "/* @__PURE__ */ jsxRuntimeExports.jsx(\"span\", { className: \"truncate text-xs text-muted-foreground\", \"data-testid\": \"strip-machine\", children: tab.machineAlias }),",
-        "replace": "/* @__PURE__ */ jsxRuntimeExports.jsx(TabTitle, { title: sig.title }), /* @__PURE__ */ jsxRuntimeExports.jsx(\"span\", { className: \"truncate text-xs text-muted-foreground\", \"data-testid\": \"strip-machine\", children: tab.machineAlias }),"
-      }
-    ]
-  },
   "status-title-style": {
     "control": "Review of #303 S1-1: the title is drawn in a style no trusted part of the tab uses",
-    "spec": "a program's title: last on its tab",
+    "spec": "LEM_PANES on: a program's title in its pane's header",
     "target": "dashboard",
     "edits": [
       {

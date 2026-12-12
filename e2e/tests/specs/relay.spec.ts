@@ -35,6 +35,7 @@ import {
   relayOnly,
   resourceFrame,
   signIn,
+  showPane,
   tab,
   typeIn,
   type Res,
@@ -106,7 +107,7 @@ test('relay-only tabs: each holds at most 2 relay allocations, and one user hold
   expect(refused, 'every relay-only tab opened').toBe('');
   expect(most, `a relay-only connection holds at most ${RELAY_PER_CONNECTION} allocations`).toBeLessThanOrEqual(RELAY_PER_CONNECTION);
   for (const [i, t] of tabs.entries()) {
-    await tab(page, t).getByRole('button').first().click();
+    await showPane(page, t);
     await typeIn(page, await resourceFrame(page, t), `echo m3-${i}\r`, `m3-${i}`);
   }
 });
@@ -175,9 +176,9 @@ test('a control-plane restart with two relay-only tabs: both reconnect over the 
       .poll(() => permits.length, { timeout: 120_000, message: 'both tabs reconnected on their own' })
       .toBeGreaterThanOrEqual(2);
     for (const t of tabs) {
+      await showPane(page, t);
       await expect(tab(page, t), 'the reconnect got the relay').toHaveAttribute('data-status', 'open', { timeout: 60_000 });
       await expect(tab(page, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
-      await tab(page, t).getByRole('button').first().click();
       await typeIn(page, await resourceFrame(page, t), 'echo relayed-after\r', 'relayed-after');
     }
   } finally {

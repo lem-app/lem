@@ -18,8 +18,7 @@
  * runtime/terminal-signals.ts): the program's state as the dashboard's own
  * icon and word, a dot while it needs the user (a bell, or blocked, done or
  * failed, while the tab was not being looked at), and the program's title.
- * With LEM_PANES off they are on the tab strip's tab (TabStrip.tsx); with it
- * on, on the pane's header (PaneHeader.tsx), and a workspace holding a
+ * They are on the pane's header (PaneHeader.tsx), and a workspace holding a
  * terminal that needs the user has the dot in the workspace list
  * (WorkspaceList.tsx).
  *
@@ -103,8 +102,7 @@ const storeOf = (tab: Tab) => (tab.host === null || tab.ref.kind !== 'terminal' 
 
 /** The tab's signals, kept told whether the user is looking at it; nothing
  * while its connection is not open, and no title on a shared terminal. One
- * caller per tab, for every tab, shown or not: the tab strip's tab, or with
- * LEM_PANES on a TabSignalKeeper. */
+ * caller per tab, for every tab, shown or not: its TabSignalKeeper. */
 export function useTabSignals(tab: Tab, active: boolean, conn: TabSnapshot): Signals {
   const lem = useContext(LemContext);
   const store = storeOf(tab);
@@ -139,7 +137,7 @@ export function useTabSignals(tab: Tab, active: boolean, conn: TabSnapshot): Sig
   return useShownSignals(tab, conn);
 }
 
-/** LEM_PANES on: a tab's signals kept told for it, shown in a pane or not
+/** A tab's signals kept told for it, shown in a pane or not
  * (a pane's header is drawn only while its pane is). Draws nothing. */
 export function TabSignalKeeper({ tab, active }: { tab: Tab; active: boolean }) {
   useTabSignals(tab, active, useConn(tab));

@@ -15,7 +15,7 @@
 
 // The workspace is the control plane's (GET and PUT /v1/workspace, per
 // user): made in one browser, it is there in another of the same user, and
-// restoring it connects only the tab shown, not every tab in it. Another
+// restoring it connects only the panes shown, not every pane in it. Another
 // user's browser never sees it. The endpoint's own controls (401, another
 // user's document, sizes, stale revisions, Origin) are SECURE: tests in
 // internal/cp/workspace and internal/cp/server.
@@ -27,6 +27,7 @@ import {
   MACHINES,
   asPage,
   createTerminal,
+  docRefs,
   go,
   machineId,
   machines,
@@ -41,34 +42,35 @@ import {
   workspaceDoc,
 } from '../lib/lem.ts';
 
-test('a workspace made in one browser is there in a fresh one of the same user; restoring it connects only the tab shown', async ({ browser }) => {
+test('a workspace made in one browser is there in a fresh one of the same user; restoring it connects only the pane shown', async ({ browser }) => {
   test.setTimeout(180_000);
   const one = await (await browser.newContext()).newPage();
   await signIn(one);
   const m = await machineId(one, 'a');
   const t1 = await createTerminal(one, m);
   const t2 = await createTerminal(one, m);
-  // Written to the control plane (debounced), in the strip's order, t2 shown.
-  await expect.poll(async () => (await workspaceDoc(one)).state.tabs.map((t) => t.ref), { timeout: 15_000 }).toEqual([t1.id, t2.id]);
+  // Written to the control plane (debounced), version 2: t1 in the first
+  // workspace, t2 in a workspace of its own after it.
+  await expect.poll(async () => docRefs((await workspaceDoc(one)).state), { timeout: 15_000 }).toEqual([t1.id, t2.id]);
   const doc = (await workspaceDoc(one)).state;
-  expect(doc.panes[0]).toBe(doc.tabs[1]?.id);
+  expect(doc.v === 2 ? doc.workspaces.length : 0).toBe(2);
 
-  // A second browser (nothing shared but the user): the same workspace.
+  // A second browser (nothing shared but the user): the same workspaces,
+  // the first one shown.
   const ctx = await browser.newContext();
   const two = await ctx.newPage();
   const permits = permitRequests(two);
   await signIn(two, 'alice', '/workspace');
-  await expect(workspace(two).getByTestId(/^tab-/)).toHaveCount(2);
-  await expect(tab(two, t2)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-  await expect(tab(two, t1)).toHaveAttribute('data-status', 'idle');
-  await expect(tab(two, t1)).toContainText(t1.label);
+  await expect(two.locator('[data-ws-entry]')).toHaveCount(2);
+  await expect(tab(two, t1)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+  await expect(tab(two, t2)).toHaveCount(0);
   await two.waitForTimeout(2000);
-  expect(permits, 'one connection, for the tab shown: none for the tab in no pane').toHaveLength(1);
+  expect(permits, 'one connection, for the pane shown: none for the workspace not shown').toHaveLength(1);
 
   // A reload restores it again, with no connection more than the one shown.
   await two.reload();
-  await expect(tab(two, t2)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-  await expect(tab(two, t1)).toHaveAttribute('data-status', 'idle');
+  await expect(tab(two, t1)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+  await expect(tab(two, t2)).toHaveCount(0);
   await two.waitForTimeout(2000);
   expect(permits).toHaveLength(2);
   await ctx.close();
@@ -79,14 +81,14 @@ test('[secure] another user never sees the workspace', async ({ browser }) => {
   const one = await (await browser.newContext()).newPage();
   await signIn(one);
   const t = await createTerminal(one, await machineId(one, 'a'));
-  await expect.poll(async () => (await workspaceDoc(one)).state.tabs.map((x) => x.ref), { timeout: 15_000 }).toEqual([t.id]);
+  await expect.poll(async () => docRefs((await workspaceDoc(one)).state), { timeout: 15_000 }).toEqual([t.id]);
   const two = await (await browser.newContext()).newPage();
   await signIn(two, 'bob', '/workspace');
-  await expect(workspace(two).getByText('Nothing open yet')).toBeVisible();
+  await expect(workspace(two).getByRole('button', { name: 'Empty pane', exact: true })).toBeVisible();
   await expect(tab(two, t), `${SECURE} bob was shown alice's workspace`).toHaveCount(0);
-  expect((await workspaceDoc(two)).state.tabs.map((x) => x.ref), `${SECURE} bob's document has alice's tab`).not.toContain(t.id);
+  expect(docRefs((await workspaceDoc(two)).state), `${SECURE} bob's document has alice's pane`).not.toContain(t.id);
   // Bob's page wrote nothing over alice's.
-  expect((await workspaceDoc(one)).state.tabs.map((x) => x.ref)).toEqual([t.id]);
+  expect(docRefs((await workspaceDoc(one)).state)).toEqual([t.id]);
   await one.context().close();
   await two.context().close();
 });
@@ -115,7 +117,8 @@ test('a terminal and its machine renamed: the engine and the control plane keep 
   await name.fill(renamed);
   await name.press('Enter');
   await expect(dialog).toBeHidden({ timeout: 45_000 });
-  await expect(tab(page, t)).toContainText(renamed);
+  // The pane's name says the terminal and its machine.
+  await expect(wb.getByRole('button', { name: `${renamed} on ${MACHINES.a}`, exact: true })).toBeVisible();
   await expect(wb.locator(`iframe[title="Terminal: ${renamed}"]`)).toHaveCount(1);
   const r = await page.request.get(`${D}/v1/machines/${m}/resources`, { headers: await asPage(page) });
   const listed = ((await r.json()) as { resources: { ref: { id: string }; label: string }[] }).resources;
@@ -141,7 +144,7 @@ test('a terminal and its machine renamed: the engine and the control plane keep 
     await expect(page.getByRole('heading', { name: `${MACHINES.a} renamed`, level: 1 })).toBeVisible();
     expect((await machines(page)).find((x) => x.machine_id === m)?.alias).toBe(`${MACHINES.a} renamed`);
     await go(page, '/workspace');
-    await expect(tab(page, t)).toContainText(`${MACHINES.a} renamed`);
+    await expect(workspace(page).getByRole('button', { name: `${renamed} on ${MACHINES.a} renamed`, exact: true })).toBeVisible();
     // The control plane refuses another machine's name itself.
     const taken = await page.request.post(`${D}/v1/machines/${m}/rename`, { headers, data: { alias: ` ${MACHINES.b} ` } });
     expect(taken.status()).toBe(409);

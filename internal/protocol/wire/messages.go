@@ -914,8 +914,9 @@ type MeResponse struct {
 	// OwnTab is true when resources can be opened in their own tab
 	// (ADR-0014 §11). Absent otherwise.
 	OwnTab bool `json:"own_tab,omitempty"`
-	// Panes is true when the deployment's dashboard writes version-2
-	// workspace documents (ADR-0015 step 2, LEM_PANES). Absent otherwise.
+	// Panes is always true: the dashboard writes version-2 workspace
+	// documents (ADR-0015). Kept for a dashboard loaded before LEM_PANES
+	// was retired, which would otherwise keep version 1.
 	Panes bool `json:"panes,omitempty"`
 }
 

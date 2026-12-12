@@ -32,7 +32,6 @@ import {
   UsersThreeIcon,
   WarningIcon,
 } from '@phosphor-icons/react';
-import { useLem } from '@/app-context';
 import { Eyebrow, LemLogo } from '@/components/brand';
 import {
   gb,
@@ -74,16 +73,12 @@ function SidebarToggle({ show }: { show: boolean }) {
 
 /** Where the main navigation's links go, and which is current. */
 function useNav(route: Route) {
-  const lem = useLem();
   const snap = useSharing();
-  const panes = lem.session.panes === true;
   return {
     snap,
     sharing: snap.state === 'on',
-    list: panes && LIST_MOUNT === 'sidebar',
+    list: LIST_MOUNT === 'sidebar',
     machines: route.name === 'machines' || route.name === 'machine' || route.name === 'enroll',
-    workspacesPath: panes ? WORKSPACES_PATH : '/workspace',
-    workspacesLabel: panes ? 'Workspaces' : 'Workspace',
   };
 }
 
@@ -127,10 +122,10 @@ export function SidebarRail({
           label="Terminals"
         />
         <RailLink
-          path={n.workspacesPath}
+          path={WORKSPACES_PATH}
           current={route.name === 'workspace'}
           icon={LayoutIcon}
-          label={n.workspacesLabel}
+          label="Workspaces"
         >
           {workspaces > 0 ? <WorkspaceCount n={workspaces} /> : undefined}
         </RailLink>
@@ -202,13 +197,11 @@ export function Sidebar({
   workspaces: number;
   className?: string;
 }) {
-  const lem = useLem();
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
   const snap = useSharing();
   const sharing = snap.state === 'on';
-  // LEM_PANES on: the view is Workspaces, and its list is here (ADR-0015 §3.5).
-  const panes = lem.session.panes === true;
-  const list = panes && LIST_MOUNT === 'sidebar';
+  // The view is Workspaces, and its list is here (ADR-0015 §3.5).
+  const list = LIST_MOUNT === 'sidebar';
   return (
     <aside
       className={cn(
@@ -248,13 +241,8 @@ export function Sidebar({
         >
           Terminals
         </NavLink>
-        <NavLink
-          variant="side"
-          path={panes ? WORKSPACES_PATH : '/workspace'}
-          current={route.name === 'workspace'}
-          icon={LayoutIcon}
-        >
-          {panes ? 'Workspaces' : 'Workspace'}
+        <NavLink variant="side" path={WORKSPACES_PATH} current={route.name === 'workspace'} icon={LayoutIcon}>
+          Workspaces
           <WorkspaceCount n={workspaces} className="ml-auto" />
         </NavLink>
         {list && <WorkspaceList mount="sidebar" className="pl-4" />}

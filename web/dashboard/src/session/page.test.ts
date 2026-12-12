@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, type Fetch } from '@/api/client';
 import type { DashboardConfig } from '@/lib/config';
+import { machine, terminal } from '@/test-layout';
 import { PageSignIn, pageTeardown } from './page';
 import { LOGOUT_KEY, resumeSignOut, signOut, type SignOutDeps } from './signout';
 
@@ -187,5 +188,45 @@ describe("PageSignIn: the session became another user's", () => {
     expect((await resumeSignOut(signOutDeps(p.page, closed))).signedOut).toBe(true);
     await signedOutHere(p, closed);
     localStorage.clear();
+  });
+});
+
+describe('PageSignIn: the Workspaces view is the tiling, whatever the deployment set (LEM_PANES retired)', () => {
+  beforeEach(() => {
+    FakeWS.all = [];
+    vi.stubGlobal('WebSocket', FakeWS);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('a stored version 1 (a user who never had panes on) is moved to version 2 and written; the view is tiled', async () => {
+    const v1 = {
+      v: 1,
+      tabs: [{ id: 'tab_aaaaaaaa', machine_id: machine(1), kind: 'terminal', ref: terminal(1) }],
+      layout: 'single',
+      panes: ['tab_aaaaaaaa', ''],
+      focus: 0,
+    };
+    const puts: { revision: number; state: { v: number; panes: { id: string; ref: string }[] } }[] = [];
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    const cp: Fetch = async (url, init) => {
+      if (url === '/v1/workspace' && init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)) as (typeof puts)[number]);
+        return json({ revision: 4 });
+      }
+      if (url === '/v1/workspace') return json({ user_id: 'u_1', revision: 3, state: v1 });
+      return new Response(MISMATCH, { status: 403 });
+    };
+    const page = new PageSignIn(CFG, new HttpApi(cp), 'u_1', () => {}, null);
+    expect(page.workspace.snapshot.tiles).not.toBeNull();
+    page.sync.start();
+    await vi.waitFor(() => expect(puts).toHaveLength(1), { timeout: 5000 });
+    expect(puts[0]?.revision).toBe(3);
+    expect(puts[0]?.state.v).toBe(2);
+    expect(puts[0]?.state.panes.map((p) => [p.id, p.ref])).toEqual([['tab_aaaaaaaa', terminal(1)]]);
+    expect(page.workspace.snapshot.tiles?.workspaces).toHaveLength(1);
+    expect(page.workspace.snapshot.tabs.map((t) => t.id)).toEqual(['tab_aaaaaaaa']);
+    page.end();
   });
 });

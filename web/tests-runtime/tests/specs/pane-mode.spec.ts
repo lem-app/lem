@@ -43,16 +43,11 @@ import {
   hostLog,
   open,
   resourceFrame,
-  setGlobalHooks,
   signIn,
   workspace,
   type Res,
 } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
 
 const CHORD = 'Control+Shift+Space';
 /** Through the layout's settle before a press (Tiling.tsx SETTLE_MS). */
@@ -115,7 +110,6 @@ const keysSeen = (f: Frame) => f.evaluate(() => (window as unknown as { __keys: 
 
 /** termA on the left, termB on the right, termA given the keys. */
 async function twoTerminals(page: Page) {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
@@ -379,7 +373,6 @@ test('the full set: 1-9 go to a workspace; Escape then gives the keys back only 
 });
 
 test(`${SECURE} WB-04, WB-11: a view-only guest's terminal enters pane mode, and the status carries the share's mark (it is named like the user's own "shell" on "alpha")`, async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   const t0 = Date.now();
   await openAsViewer(page);
@@ -399,7 +392,6 @@ test(`${SECURE} WB-04, WB-11: a view-only guest's terminal enters pane mode, and
 });
 
 test(`${SECURE} WB-02: an app frame's focus_out never enters pane mode, and what is typed next reaches no terminal`, async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
@@ -443,7 +435,6 @@ test(`${SECURE} WB-02: an app frame's focus_out never enters pane mode, and what
 });
 
 test(`${SECURE} a terminal without the keys cannot enter pane mode: its focus_out is dropped`, async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);

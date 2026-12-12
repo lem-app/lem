@@ -871,12 +871,12 @@
   },
   "focus-ring": {
     "control": "ADR-0015 §6.2: the ring follows where the keys are, not the pane tabs open in",
-    "file": "src/components/WorkspaceView.tsx",
+    "file": "src/components/workspace/Tiling.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "keys={t.id === keys}",
-        "replace": "keys={t.id === tabIn(focus)?.id}"
+        "find": "              bare={full !== null}\n              keys={tab.id === keys}",
+        "replace": "              bare={full !== null}\n              keys={tab.id === tiles.selected}"
       }
     ]
   },
@@ -1147,12 +1147,12 @@
   },
   "focus-cover": {
     "control": "ADR-0015 §6, §5.2: every frame without the keys by D's call is under D's cover",
-    "file": "src/components/WorkspaceView.tsx",
+    "file": "src/components/workspace/Tiling.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "covered={t.id !== granted}",
-        "replace": "covered={false}"
+        "find": "              covered={tab.id !== granted}\n              onGive={() => {",
+        "replace": "              covered={false}\n              onGive={() => {"
       }
     ]
   },
@@ -1595,8 +1595,8 @@
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "shown: visible && paneOf(t.id) !== null && !accessEnded(t),",
-        "replace": "shown: visible && paneOf(t.id) !== null,"
+        "find": "shown: visible && isShown(t.id) && !accessEnded(t),",
+        "replace": "shown: visible && isShown(t.id),"
       }
     ]
   },
