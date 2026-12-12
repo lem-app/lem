@@ -203,23 +203,11 @@ probe_shard() {
 }
 
 # A /24 under 172.30.0.0/16 that no Docker network on this host uses (the
-# networks of other projects are only read, never touched), nor any given
-# as arguments (the lanes of this run, picked before their networks exist).
-pick_subnet() {
-  local used n i
-  # A failed listing would make every /24 look free: it fails the run.
-  used="$(lem_used_subnets)" || return 1
-  for i in "$@"; do used="$used"$'\n'"$i.0/24"; done
-  for i in $(seq 0 99); do
-    n=$(( (RANDOM % 200) + 30 ))
-    if ! grep -q "^172\.30\.$n\." <<<"$used" && ! grep -q '^172\.30\.0\.0/16$\|^172\.16\.0\.0/12$' <<<"$used"; then
-      echo "172.30.$n"
-      return 0
-    fi
-  done
-  echo "e2e: no free 172.30.x.0/24" >&2
-  return 1
-}
+# networks of other projects are only read, never touched), no other run
+# has reserved (a run picking at once, in any checkout), nor any given as
+# arguments (the lanes of this run): lem_pick_subnet in lib/build.sh. A
+# failed listing would make every /24 look free: it fails the run.
+pick_subnet() { lem_pick_subnet e2e "$@"; }
 if [ -z "${E2E_NET:-}" ]; then E2E_NET="$(pick_subnet)" || exit 1; fi
 # Machine c's network behind its router (compose.yaml, nat): another /24.
 if [ -z "${E2E_LAN:-}" ]; then E2E_LAN="$(pick_subnet "$E2E_NET")" || exit 1; fi

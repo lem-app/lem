@@ -58,5 +58,10 @@ if [ "${#rel[@]}" -eq 0 ]; then
 fi
 echo "==> ${#rel[@]} file(s): ${rel[*]}"
 
-id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)"
+# This checkout's tag and label (lib/build.sh): e2e-clean.sh --mine and
+# --stale find it, and no other checkout's build moves it.
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
+id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+  -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)"
 exec docker run --rm --network none "$id" sh scripts/check.sh --quick "${rel[@]}"

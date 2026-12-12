@@ -43,8 +43,10 @@ LEM_CHECKOUT_LABEL=org.lem.checkout
 # The checkout the script runs from, and its id: the first 8 hex digits of
 # the SHA-256 of its absolute path. Stable for a checkout, so a rebuild
 # replaces its images instead of adding to them; different for every
-# worktree and clone. Images of a checkout that no longer exists are found
-# by their org.lem.checkout label (scripts/e2e-clean.sh --stale).
+# worktree and clone: `git rev-parse --show-toplevel` is the worktree's own
+# directory, never the main checkout's or the common git directory
+# (harness-test.sh section 22). Images of a checkout that no longer exists
+# are found by their org.lem.checkout label (scripts/e2e-clean.sh --stale).
 LEM_CHECKOUT="${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 LEM_CHECKOUT_ID="$(printf '%s' "$LEM_CHECKOUT" | sha256sum | cut -c1-8)"
 export LEM_CHECKOUT LEM_CHECKOUT_ID
@@ -118,6 +120,63 @@ lem_used_subnets() {
   done
   tr ' ' '\n' <<<"$out" | grep . || true
 }
+
+# Subnets. An e2e topology (and the bundle test's) takes a /24 under
+# 172.30.0.0/16 that no Docker network uses. A /24 picked is used only once
+# compose makes its network, minutes later (after the build), so runs that
+# pick in that window, in this checkout or another, could pick the same one.
+# So the pick is made under a lock for the whole host and recorded as a
+# reservation in LEM_SUBNET_DIR (a file named for the /24, holding the pid of
+# the script that picked it, $$), which other picks skip while that process
+# lives; one whose process is gone is dropped. 172.30.232.0/24 is the
+# runtime suite's (web/tests-runtime/compose.yaml), outside the range.
+LEM_SUBNET_DIR="${LEM_SUBNET_DIR:-/tmp/lem-subnets-$(id -u)}"
+
+# lem_pick_subnet WHAT [PREFIX...] prints 172.30.N, for a /24 no Docker
+# network uses, no live run has reserved and no PREFIX names (the ones this
+# run picked already), and reserves it for this script ($$). WHAT names the
+# caller in its errors. Fails if none is free or Docker cannot say.
+lem_pick_subnet() (
+  what="$1"
+  shift
+  d="$LEM_SUBNET_DIR"
+  command -v flock >/dev/null 2>&1 || { echo "$what: flock not found (util-linux)" >&2; exit 1; }
+  [ -e "$d" ] || mkdir -m 700 -- "$d" 2>/dev/null || [ -d "$d" ] ||
+    { echo "$what: cannot make $d" >&2; exit 1; }
+  # Another user's directory (or a link) is refused, never written into.
+  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then
+    echo "$what: $d is not a directory of this user's; refusing it (LEM_SUBNET_DIR names another)" >&2
+    exit 1
+  fi
+  exec 8>"$d/.lock" || { echo "$what: cannot open $d/.lock" >&2; exit 1; }
+  flock --timeout 120 8 || { echo "$what: $d/.lock held for 120 s; giving up" >&2; exit 1; }
+  used="$(lem_used_subnets)" || exit 1
+  for f in "$d"/172.30.*; do
+    [ -f "$f" ] || continue
+    pid="$(cat -- "$f" 2>/dev/null)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      used="$used"$'\n'"${f##*/}.0/24"
+    else
+      rm -f -- "$f"
+    fi
+  done
+  for i in "$@"; do used="$used"$'\n'"$i.0/24"; done
+  if grep -q '^172\.30\.0\.0/16$\|^172\.16\.0\.0/12$' <<<"$used"; then
+    echo "$what: a Docker network holds all of 172.30.0.0/16; no /24 under it is free" >&2
+    exit 1
+  fi
+  # Every /24 from 30 to 229, from a random start.
+  start=$((RANDOM % 200))
+  for i in $(seq 0 199); do
+    n=$(((start + i) % 200 + 30))
+    grep -q "^172\.30\.$n\." <<<"$used" && continue
+    echo "$$" >"$d/172.30.$n" || { echo "$what: cannot reserve 172.30.$n.0/24 in $d" >&2; exit 1; }
+    echo "172.30.$n"
+    exit 0
+  done
+  echo "$what: no free 172.30.x.0/24" >&2
+  exit 1
+)
 
 # lem_take_lock FILE WAIT WHAT takes an exclusive flock on FILE (fd 9), held
 # until the shell exits, waiting at most WAIT seconds for WHAT (another run)

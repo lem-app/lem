@@ -86,6 +86,7 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 - **Before a worktree is removed, run `scripts/e2e-clean.sh --mine --yes` in it.**
   `scripts/e2e-clean.sh --stale --dry-run` is read-only and cheap: run it routinely.
 - Leave nothing running: `scripts/e2e-clean.sh --dry-run`, then `scripts/e2e-clean.sh`.
+- Several agents at once: one worktree and one scratch folder each (`e2e/README.md`, "Several agents at once").
 
 ---
 
