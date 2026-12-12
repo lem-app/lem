@@ -319,10 +319,21 @@ func (hc *hostConn) restarted() {
 		hc.close(closeLease)
 		return
 	}
-	if (hc.relay || hc.a.cfg.hooks.requireRelayPair || hc.a.cfg.hooks.restartRequireRelayPair) && !selectedPairIsRelay(hc.pc) {
-		hc.a.logf("connection %s: trn=relay but the restarted pair is not relayed", hc.cid)
-		hc.close(closeFailed)
-		return
+	words := ""
+	if hc.relay || hc.a.cfg.hooks.requireRelayPair || hc.a.cfg.hooks.restartRequireRelayPair {
+		// R8. A restart clears pion's selected pair, and pion (the
+		// controlling side) nominates the new one a round trip after it is valid,
+		// while data already flows over the best valid pair: the round trip
+		// can come back first. So the check waits, bounded, for a pair, and
+		// judges that one; none by then fails closed, as a pair whose local
+		// candidate is not a relay one does.
+		pair := hc.awaitRestartedPair()
+		words = pairWords(pair, nil)
+		if pair == nil || pair.Local.Typ != webrtc.ICECandidateTypeRelay {
+			hc.a.logf("connection %s: trn=relay but the restarted pair is not relayed (%s)", hc.cid, words)
+			hc.close(closeFailed)
+			return
+		}
 	}
 	if _, ok := hc.lease.Grant(); !ok {
 		hc.close(closeLease)
@@ -333,8 +344,47 @@ func (hc *hostConn) restarted() {
 	hc.restarting = false
 	hc.mu.Unlock()
 	if done {
-		hc.a.logf("connection %s: restart done: %s", hc.cid, pairTypes(hc.pc))
+		if words == "" {
+			// 'auto': nothing waits for the pair, which pion nominates only
+			// after its relay acceptance wait when every pair is relayed.
+			words = pairTypes(hc.pc)
+		}
+		hc.a.logf("connection %s: restart done: %s", hc.cid, words)
 		hc.a.send(&wire.ConnectionEstablished{Envelope: env(), CID: hc.cid})
+	}
+}
+
+// restartPairWait bounds R8's wait for a selected pair after a restart's
+// round trip: a few nominations' round trips, and well inside the
+// restart's completion deadline (the dashboard's 10 s from the control
+// plane's acceptance, ADR-0017 §2), of which the round trip itself
+// usually takes 1-3 s. restartPairPoll is how often it looks.
+const (
+	restartPairWait = 3 * time.Second
+	restartPairPoll = 50 * time.Millisecond
+)
+
+// awaitRestartedPair is the selected pair with both its candidates, once
+// pion has one, within restartPairWait; nil if none by then or the
+// connection ended.
+func (hc *hostConn) awaitRestartedPair() *webrtc.ICECandidatePair {
+	deadline := time.Now().Add(restartPairWait)
+	for {
+		pair, err := hc.pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+		if f := hc.a.cfg.hooks.restartSelectedPair; f != nil {
+			pair, err = f(pair, err)
+		}
+		if err == nil && pair != nil && pair.Local != nil && pair.Remote != nil {
+			return pair
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+		select {
+		case <-hc.done:
+			return nil
+		case <-time.After(restartPairPoll):
+		}
 	}
 }
 

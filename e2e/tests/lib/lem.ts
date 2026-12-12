@@ -230,6 +230,13 @@ export interface Signal {
 /** Records every message of the page's signaling sockets, both ways,
  * passing each through unchanged. Installed before the page loads. */
 export async function watchSignaling(page: Page): Promise<Signal[]> {
+  return (await tapSignaling(page)).seen;
+}
+
+/** watchSignaling, and a blip as holdSignaling's: drop() closes the open
+ * sockets (4000 to the page) and holds every new one CONNECTING until
+ * release(). */
+export async function tapSignaling(page: Page): Promise<{ seen: Signal[]; drop(): void; release(): void }> {
   const seen: Signal[] = [];
   const note = (dir: Signal['dir'], m: string | Buffer) => {
     if (typeof m !== 'string') return;
@@ -247,8 +254,15 @@ export async function watchSignaling(page: Page): Promise<Signal[]> {
       // not JSON: not a message of the wire contract
     }
   };
-  await page.routeWebSocket(/\/v1\/signaling(\?user=[^&]*)?$/, (ws) => {
+  const live = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
+  let gate: Promise<void> | null = null;
+  let open = () => {};
+  await page.routeWebSocket(/\/v1\/signaling(\?user=[^&]*)?$/, async (ws) => {
+    // A route handler that has not returned leaves the page's socket
+    // CONNECTING: it neither opens nor fails.
+    if (gate !== null) await gate;
     const server = ws.connectToServer();
+    live.add({ page: ws, server });
     ws.onMessage((m) => {
       note('out', m);
       server.send(m);
@@ -258,7 +272,21 @@ export async function watchSignaling(page: Page): Promise<Signal[]> {
       ws.send(m);
     });
   });
-  return seen;
+  return {
+    seen,
+    drop() {
+      gate ??= new Promise<void>((r) => (open = r));
+      for (const p of live) {
+        p.page.close({ code: 4000, reason: 'e2e: signaling blip' });
+        p.server.close();
+      }
+      live.clear();
+    },
+    release() {
+      gate = null;
+      open();
+    },
+  };
 }
 
 /** Records the page's permit requests (POST /v1/connections): each is a

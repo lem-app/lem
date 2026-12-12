@@ -261,11 +261,21 @@ session speaks control version 5; until then every restart is refused and the pa
 none of it waived:
 
 - the end-to-end cases of this section not built yet: the coturn restart (both ends' allocations
-  killed), the direct-path cut (machines a and b have no router to cut at), and the fallback
-  against an engine below version 5 (`lem-proto3`) end to end;
-- R8 tolerating a pair not yet nominated: the relay-pair check waits, bounded, for a selected
-  pair before it judges, still failing closed when there is none or it is not relay/relay;
+  killed: a ctl verb restarting coturn and then the relay meter, which shares its network
+  namespace, in the cut lane, where no relay accounting spec runs; a relay-only terminal's
+  restart then gets fresh allocations), and the direct-path cut (machines a and b reach the
+  browser with no router between them, so a cut needs `NET_ADMIN` in their or the runner's
+  network namespace, which the harness's containment check forbids today; a router in front of a
+  machine with a direct path to the browser would do it);
 - the check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS and iOS).
+
+Built since (2026-12-12, branch `fix/restart-relay-pair-wait`): R8 tolerates a pair not yet
+nominated. After a restart's round trip the engine waits for a selected pair, at most
+`restartPairWait` (3 s, inside the restart's 10 s), and judges that one: none by then, or one whose
+local candidate is not a relay one, ends the connection as before (Go unit, `SECURE:`: a late
+relayed pair accepted, a late unrelayed one and none at all refused). And the fallback against an
+engine below version 5 end to end (the cut lane: machine b on `lem-proto3`, a signaling blip, the
+restart refused with the uniform `connection.error`, one new connection to the same shell).
 
 Firefox and WebKit on the cut are not built either.
 
