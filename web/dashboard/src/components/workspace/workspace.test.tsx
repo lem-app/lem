@@ -1291,6 +1291,86 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
   });
 
+  /** A touch's pointer event at (x, y) on `target` (jsdom has no PointerEvent). */
+  const touch = (target: Element, type: string, x: number, y: number, { id = 7, primary = true } = {}) =>
+    act(() => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+      Object.defineProperty(e, 'pointerType', { value: 'touch' });
+      Object.defineProperty(e, 'pointerId', { value: id });
+      Object.defineProperty(e, 'isPrimary', { value: primary });
+      target.dispatchEvent(e);
+    });
+  /** The two covers side by side: web's 0-100, shell's 100-200 (jsdom lays nothing out). */
+  const placeCovers = (web: Tab, shell: Tab) => {
+    const at = (left: number) => ({
+      left,
+      right: left + 100,
+      top: 0,
+      bottom: 100,
+      x: left,
+      y: 0,
+      width: 100,
+      height: 100,
+    });
+    for (const [t, left] of [
+      [web, 0],
+      [shell, 100],
+    ] as const) {
+      const c = screen.queryByTestId(`cover-${t.ref.id}`);
+      if (c !== null) vi.spyOn(c, 'getBoundingClientRect').mockReturnValue(at(left) as DOMRect);
+    }
+  };
+
+  it('a touch on a cover gives the keys on its lift, the user activation (iOS moves none at the press)', async () => {
+    const { shell, web } = await typing();
+    placeCovers(web, shell);
+    touch(cover(web), 'pointerdown', 50, 50);
+    await wait(POLL_MS * 3);
+    expect(document.activeElement, 'given at the press, before any user activation').toBe(el(shell));
+    expect(cover(web)).toBeTruthy();
+    touch(cover(web), 'pointerup', 52, 51);
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(web));
+    expect(screen.queryByTestId(`cover-${web.ref.id}`)).toBeNull();
+  });
+
+  it('[secure] a touch gives only the pane it began and ended on, as a tap: not across, off, by a second finger, cancelled or dragged', async () => {
+    const { shell, web } = await typing();
+    // The keys home: both panes covered.
+    act(() => region().focus());
+    await wait(POLL_MS * 3);
+    placeCovers(web, shell);
+    const none = async (what: string) => {
+      await wait(POLL_MS * 3);
+      expect(document.activeElement, `[secure] ${what} gave a pane the keys`).toBe(region());
+    };
+    // Begun on web's cover, lifted on shell's (a real touch's lift goes to
+    // the element it began on; its point is over shell).
+    touch(cover(web), 'pointerdown', 50, 50);
+    touch(cover(shell), 'pointerup', 150, 50);
+    await none('a touch begun on one cover and lifted on another');
+    touch(cover(web), 'pointerdown', 50, 50);
+    touch(cover(web), 'pointerup', 50, 140);
+    await none('a lift outside the cover');
+    touch(cover(web), 'pointerdown', 50, 50, { id: 8, primary: false });
+    touch(cover(web), 'pointerup', 50, 50, { id: 8, primary: false });
+    await none('a second finger');
+    touch(cover(web), 'pointerdown', 50, 50);
+    touch(cover(web), 'pointercancel', 50, 50);
+    touch(cover(web), 'pointerup', 50, 50);
+    await none('a cancelled touch (a scroll, a pinch)');
+    touch(cover(web), 'pointerdown', 10, 50);
+    touch(cover(web), 'pointerup', 80, 50);
+    await none('a drag across the cover');
+    touch(cover(web), 'pointerup', 50, 50, { id: 9 });
+    await none('a lift alone');
+    // And a tap still gives.
+    touch(cover(web), 'pointerdown', 50, 50);
+    touch(cover(web), 'pointerup', 50, 50);
+    await wait(POLL_MS * 3);
+    expect(document.activeElement).toBe(el(web));
+  });
+
   it('the tab the user opens or picks gets the keys', async () => {
     const { ws, web } = await typing();
     act(() => ws.show(web.id));
