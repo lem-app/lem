@@ -29,6 +29,10 @@
 #                        machine reaches coturn over TCP (turns: on 443)
 #                        only, as a network that lets only TCP out does.
 #   nat.sh udp open      UDP out again (the default).
+#   nat.sh cut on        the machine's media path cut both ways: every flow
+#                        between the LAN and coturn open now is dropped, new
+#                        ones pass (a network change, ADR-0017).
+#   nat.sh cut off       the cut undone.
 set -eu
 : "${NET:?}" "${LAN:?}"
 
@@ -71,8 +75,51 @@ case "${1:-}" in
     esac
     echo "nat: UDP from $LAN.0/24 $2"
     ;;
+  cut)
+    # Machine c's media path, cut both ways at its router (ADR-0017). Its
+    # media are its flows to coturn ($NET.12): its turn: and turns:
+    # allocations, and on 'auto' its server-reflexive path to the browser's
+    # relay. The engine's control channel (edge-engine) and DNS are other
+    # flows, untouched, so a restart can still be signalled.
+    #   on   a network change: every media flow open now is dropped both
+    #        ways from here on (marked 1 in conntrack, and marked packets
+    #        dropped first in FORWARD, before the ESTABLISHED accept, which
+    #        an appended rule would never get past); a flow opened after
+    #        it (a restart's new sockets) passes.
+    #   all  an outage: every packet between the machine and coturn,
+    #        whatever its flow, dropped both ways.
+    #   off  both undone.
+    c="$LAN.23"
+    case "${2:-}" in
+      on)
+        iptables -C FORWARD -m connmark --mark 1 -j DROP 2>/dev/null ||
+          iptables -I FORWARD 1 -m connmark --mark 1 -j DROP
+        n="$(conntrack -U --orig-src "$c" --orig-dst "$NET.12" -m 1 2>&1 >/dev/null | sed -n 's/.* \([0-9][0-9]*\) flow entr.*/\1/p')"
+        # Nothing to cut is a spec's mistake, never a cut.
+        [ "${n:-0}" -gt 0 ] || { echo "nat: cut: no flow between $c and $NET.12" >&2; exit 1; }
+        echo "nat: cut: $n flows between $c and $NET.12 dropped both ways"
+        ;;
+      all)
+        for r in "-s $c -d $NET.12" "-s $NET.12 -d $c"; do
+          # shellcheck disable=SC2086 # the rule's words
+          iptables -C FORWARD $r -j DROP 2>/dev/null || iptables -I FORWARD 1 $r -j DROP
+        done
+        echo "nat: cut: everything between $c and $NET.12 dropped both ways"
+        ;;
+      off)
+        while iptables -D FORWARD -m connmark --mark 1 -j DROP 2>/dev/null; do :; done
+        for r in "-s $c -d $NET.12" "-s $NET.12 -d $c"; do
+          # shellcheck disable=SC2086 # the rule's words
+          while iptables -D FORWARD $r -j DROP 2>/dev/null; do :; done
+        done
+        conntrack -U --orig-src "$c" -m 0 >/dev/null 2>&1 || true
+        echo "nat: cut off"
+        ;;
+      *) echo "usage: nat.sh cut on|all|off" >&2; exit 2 ;;
+    esac
+    ;;
   *)
-    echo "usage: nat.sh router | route | udp blocked|open" >&2
+    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off" >&2
     exit 2
     ;;
 esac

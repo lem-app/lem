@@ -17,7 +17,8 @@
 // sharing; ADR-0015 §8.1) is not part of the header's drag handle: a
 // pointer press on one of its buttons is that button's click, starts no
 // drag and gives the pane's frame no keys. The fake CP has no sharing: GET
-// /v1/me is told it is on, and the owner's shares are answered here.
+// /v1/me is told it is on, and the owner's shares are answered here. And
+// the header itself is one row on a phone ("a bar is one row on a phone").
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -94,4 +95,33 @@ test("a pointer press on a button in the line under a pane's header is its click
   await expect(line.getByTestId('held-owner')).toHaveCount(0);
   expect(await frame.evaluate((f) => document.activeElement === f), 'the press gave the frame the keys').toBe(false);
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-drag', /./);
+});
+
+test('a pane header is one row on a phone: at 390 and 320 px every control is on the row and inside it, and the name keeps at least 40 px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.termA);
+  const head = workspace(page).getByTestId('pane-head').first();
+  const row = head.locator(':scope > div').first();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+    const box = await row.boundingBox();
+    if (box === null) throw new Error(`no header row at ${width} px`);
+    expect(box.x + box.width, `the header is wider than the screen at ${width} px`).toBeLessThanOrEqual(width);
+    expect(await row.evaluate((e) => e.scrollWidth - e.clientWidth), `the header overflows at ${width} px`).toBeLessThanOrEqual(0);
+    const buttons = row.getByRole('button');
+    const n = await buttons.count();
+    expect(n).toBeGreaterThan(1);
+    for (let i = 0; i < n; i++) {
+      const b = buttons.nth(i);
+      if (!(await b.isVisible())) continue;
+      const bb = await b.boundingBox();
+      if (bb === null) continue;
+      expect(bb.x + bb.width, `a header button leaves the header at ${width} px`).toBeLessThanOrEqual(box.x + box.width + 0.5);
+      expect(Math.abs(bb.y + bb.height / 2 - (box.y + box.height / 2)), `a header button wrapped at ${width} px`).toBeLessThan(4);
+    }
+    const name = await head.getByTestId('pane-name').evaluate((e) => e.clientWidth);
+    expect(name, `the pane's name cut to nothing at ${width} px`).toBeGreaterThanOrEqual(40);
+  }
 });

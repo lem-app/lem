@@ -292,7 +292,7 @@ test('two browsers writing at once: the stale write is refused, merged and writt
   await expect.poll(() => storedRefs(two)).toEqual([RES.termA.id, RES.a1.id]);
   await open(one, RES.a2);
   // Merged into what the second stored: all three kept.
-  await expect.poll(async () => (await storedRefs(one)).sort()).toEqual([RES.termA.id, RES.a1.id, RES.a2.id].sort());
+  await expect.poll(() => arranged(one)).toEqual([[RES.termA.id], [RES.a2.id], [RES.a1.id]]);
   const puts = (await cpState()).workspace_puts.filter((p) => p.user === 'u1');
   expect(puts.some((p) => !p.stored), 'a write over a stale revision was refused').toBe(true);
   // The first now has a1's workspace too, not connected: it is not shown there.
@@ -319,7 +319,8 @@ test('the control plane out of reach: the workspace works, says "Not saved", and
   // Back: read, merged (what was stored stays), written.
   await setHooks(page, []);
   await expect(workspace(page).getByTestId('workspace-unsaved')).toBeHidden({ timeout: 30_000 });
-  await expect.poll(async () => (await storedRefs(page)).sort()).toEqual([RES.termA.id, RES.a1.id].sort());
+  // The page's own workspace (a1, made while nothing was read) first, then the stored one.
+  await expect.poll(() => arranged(page)).toEqual([[RES.a1.id], [RES.termA.id]]);
   await expect(entries(page).filter({ hasText: RES.termA.label })).toHaveCount(1);
 });
 

@@ -25,7 +25,8 @@
  *
  * While anything polls a list (usePoll: the shell does, for its notices
  * and badges), that list is read every SHARE_POLL_MS (there is no push in
- * phase 1), not while the page is hidden, and at once when it is shown
+ * phase 1), not while the page is hidden (there the shell's Activity reads
+ * them slowly: readPolled, lib/hidden-poll.ts), and at once when it is shown
  * again; each list is also read on demand after a change (refresh). Each
  * answer after the first is compared with the one before, and what
  * changed for the user goes to onEvent: someone accepted an invitation
@@ -136,7 +137,8 @@ export class SharingStore {
     owned: null,
     shared: null,
   };
-  private readonly inflight: Record<ListKind, Promise<void> | null> = { owned: null, shared: null };
+  /** A read in flight, to the error it failed with (undefined: none). */
+  private readonly inflight: Record<ListKind, Promise<unknown> | null> = { owned: null, shared: null };
   private stopped = false;
 
   constructor(
@@ -200,14 +202,31 @@ export class SharingStore {
   }
 
   /** Reads a list again. While sharing is off, nothing is sent. */
-  refresh = (kind: ListKind): Promise<void> => {
-    if (this.stopped || this.snap.state === 'off') return Promise.resolve();
+  refresh = (kind: ListKind): Promise<void> => this.load(kind).then(() => {});
+
+  /**
+   * Reads the lists something polls, now (the page hidden: lib/hidden-poll.ts,
+   * for Activity's notifications). Rejects with the first failure; while
+   * sharing is off, nothing is sent.
+   */
+  readPolled = async (): Promise<'ok'> => {
+    for (const k of ['owned', 'shared'] as const) {
+      if (this.polls[k] === 0) continue;
+      const e = await this.load(k);
+      if (e !== undefined) throw e;
+    }
+    return 'ok';
+  };
+
+  /** A list read again, to the error it failed with (undefined: none). */
+  private load(kind: ListKind): Promise<unknown> {
+    if (this.stopped || this.snap.state === 'off') return Promise.resolve(undefined);
     const running = this.inflight[kind];
     if (running !== null) return running;
     const p = (kind === 'owned' ? this.api.shares() : this.api.shared())
       .then(
-        (r) => {
-          if (this.stopped) return;
+        (r): unknown => {
+          if (this.stopped) return undefined;
           const before = this.snap[kind];
           // Where apps are not shared, no app share shows (one a control
           // plane still lists gives no access: messages.md, app sharing).
@@ -219,18 +238,20 @@ export class SharingStore {
           });
           if (before.state === 'ok')
             for (const ev of sharingEvents(kind, before.value, shares)) for (const fn of this.events) fn(ev);
+          return undefined;
         },
-        (e: unknown) => {
-          if (this.stopped) return;
+        (e: unknown): unknown => {
+          if (this.stopped) return undefined;
           if (e instanceof ProblemError && e.problem.code === 'not_found') {
             this.stop();
             this.snap = OFF;
             for (const fn of this.listeners) fn();
-            return;
+            return undefined;
           }
           // A list already shown stays; one never read says why.
           if (this.snap[kind].state !== 'ok')
             this.set({ [kind]: { state: 'error', message: e instanceof Error ? e.message : 'Failed.' } });
+          return e;
         },
       )
       .finally(() => {
@@ -238,7 +259,7 @@ export class SharingStore {
       });
     this.inflight[kind] = p;
     return p;
-  };
+  }
 
   /** Reads `kind` now and every SHARE_POLL_MS until the returned stop is
    * called (by every caller that asked). */

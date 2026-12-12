@@ -35,7 +35,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
-import { ExitFull, type BesideAction } from '@/components/workspace/Panes';
+import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
@@ -375,7 +375,7 @@ export function WorkspaceView({
       home: () => (visible ? section.current : null),
       give: (id) => {
         const t = slots.find((x) => x.id === id);
-        if (t?.idle === null) t.host.focus();
+        if (t?.idle === null) giveTab(t);
       },
       rearm: (id) => {
         const t = slots.find((x) => x.id === id);
@@ -471,8 +471,7 @@ export function WorkspaceView({
     const id = workspace.wantsKeys();
     const t = id === null ? undefined : view.tabs.find((x) => x.id === id);
     if (t?.idle === null && t.host.el.isConnected && visible && isShown(t.id)) {
-      workspace.gaveKeys();
-      t.host.focus();
+      giveTab(t, () => workspace.gaveKeys());
     }
   });
   // The ring: where the keys really are, not the pane tabs open in.

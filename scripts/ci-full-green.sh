@@ -49,7 +49,7 @@ REUSE="${REUSE:-$(dirname "$0")/ci-reuse.sh}"
 want() {
   cat <<'WANT'
 runtime-e2e.yml|runtime|runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2)
-e2e.yml|-|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
+e2e.yml|-|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3)
 go.yml|go|go;go (tmux 3.8);go (tmux 3.2a)
 bundle.yml|bundle|bundle (part 1);bundle (part 2)
 installer.yml|installer|installer (debian12);installer (ubuntu2204);installer (alma9);release pipeline

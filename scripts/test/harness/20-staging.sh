@@ -32,6 +32,20 @@ check "SECURE: lem-green: e2e.yml made reusable in lem-green alone fails the tab
 sed 's/;go (tmux 3\.2a)$//' deploy/bin/lem-green >"$LG/job"
 check "SECURE: lem-green: a job dropped from lem-green alone fails the table check" not green_tables_match "$LG/job"
 rm -rf "$LG"
+# Every lane of e2e.yml's matrix is a job of the table (e2e (<lanes>)), so a
+# lane renamed or dropped there is caught by the per-job check too.
+e2e_lanes_listed() {
+  local want lanes lane ok=0
+  want="$(bash scripts/ci-full-green.sh --want | awk -F'|' '$1 == "e2e.yml" { print $3 }')"
+  lanes="$(awk '/^        lanes:$/ { on = 1; next } on && /^ *#/ { next } on && /^          - "/ { sub(/^          - "/, ""); sub(/"$/, ""); print; next } on { exit }' .github/workflows/e2e.yml)"
+  # A matrix this cannot read fails, never passes empty.
+  [ -n "$lanes" ] && [ -n "$want" ] || { echo "no lanes or no e2e.yml jobs read" >&2; return 1; }
+  while IFS= read -r lane; do
+    [[ ";$want;" == *";e2e ($lane);"* ]] || { echo "e2e.yml lane $lane is not in the green table" >&2; ok=1; }
+  done <<<"$lanes"
+  return "$ok"
+}
+check "lem-green: every lane of e2e.yml's matrix is a job of the green table" e2e_lanes_listed
 # lem-green counts a skipped job of a reusable workflow, whatever skipped
 # it: so the only thing that may skip one is reuse.yml's verdict (review
 # pr-296 N1). In each workflow of lem-green's table, read job by job (the

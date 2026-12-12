@@ -17,6 +17,8 @@ package host
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -419,5 +421,33 @@ func TestPongOf(t *testing.T) {
 		if _, is := pongOf(bad); is {
 			t.Fatalf("taken as a pong: %x", bad)
 		}
+	}
+}
+
+// The pair's words in the log are candidate types or a fixed word, never
+// pion's error: pion's candidate parse errors quote the whole candidate
+// (ice candidate_base.go: "%w: %v in %s" with the raw line), so a remote
+// candidate that fails its round trip would put an address in the log.
+func TestPairWordsNeverPrintAnAddress(t *testing.T) {
+	raw := "candidate:1 1 udp 2130706431 203.0.113.7 notaport typ srflx raddr 198.51.100.9 rport 4242"
+	err := fmt.Errorf("%w: %v in %s", errors.New("failed to parse port"), errors.New(`strconv.ParseUint: parsing "notaport": invalid syntax`), raw)
+	got := pairWords(nil, err)
+	if got != "no selected pair (error)" {
+		t.Fatalf("SECURE: pairWords with pion's error = %q, want the fixed word", got)
+	}
+	for _, leak := range []string{"203.0.113.7", "198.51.100.9", "4242", "notaport", "candidate:"} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("SECURE: the pair's log words %q carry %q from pion's error", got, leak)
+		}
+	}
+	if got := pairWords(nil, nil); got != "no selected pair" {
+		t.Fatalf("pairWords(nil, nil) = %q", got)
+	}
+	pair := &webrtc.ICECandidatePair{
+		Local:  &webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeRelay, Address: "203.0.113.7", Port: 4242},
+		Remote: &webrtc.ICECandidate{Typ: webrtc.ICECandidateTypePrflx, Address: "198.51.100.9", Port: 4243},
+	}
+	if got := pairWords(pair, nil); got != "pair relay/prflx" {
+		t.Fatalf("SECURE: pairWords of a pair = %q, want the types alone", got)
 	}
 }

@@ -2081,8 +2081,8 @@
     "target": "dashboard",
     "edits": [
       {
-        "find": "      onClick: () => {\n        onGive?.();\n        tab.host.focus();\n      },",
-        "replace": "      onClick: () => {\n        onGive?.();\n      },"
+        "find": "      onClick: () => giveTab(tab, onGive),",
+        "replace": "      onClick: () => onGive?.(),"
       }
     ]
   },

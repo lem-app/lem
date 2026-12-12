@@ -156,7 +156,8 @@ export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> 
 
 /** Asks scripts/e2e.sh to act on the topology (a fixed list: restart
  * a-engine, b-engine, edge-engine or control; stop or start a-engine, b-engine
- * or control; reenrol b; udp-block or udp-open c, machine c's UDP out). */
+ * or control; reenrol b; udp-block or udp-open c, machine c's UDP out;
+ * cut, outage or uncut c, machine c's media path both ways). */
 export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   const dir = `${LOGS}/ctl`;
   mkdirSync(dir, { recursive: true });
@@ -215,6 +216,49 @@ export async function holdSignaling(page: Page): Promise<{ drop(): void; release
       open();
     },
   };
+}
+
+/** One signaling message the page sent (out) or got (in). */
+export interface Signal {
+  at: number;
+  dir: 'in' | 'out';
+  type: string;
+  cid?: string;
+  candidate?: string;
+}
+
+/** Records every message of the page's signaling sockets, both ways,
+ * passing each through unchanged. Installed before the page loads. */
+export async function watchSignaling(page: Page): Promise<Signal[]> {
+  const seen: Signal[] = [];
+  const note = (dir: Signal['dir'], m: string | Buffer) => {
+    if (typeof m !== 'string') return;
+    try {
+      const j = JSON.parse(m) as { type?: unknown; cid?: unknown; candidate?: unknown };
+      if (typeof j.type !== 'string') return;
+      seen.push({
+        at: Date.now(),
+        dir,
+        type: j.type,
+        cid: typeof j.cid === 'string' ? j.cid : undefined,
+        candidate: typeof j.candidate === 'string' ? j.candidate : undefined,
+      });
+    } catch {
+      // not JSON: not a message of the wire contract
+    }
+  };
+  await page.routeWebSocket(/\/v1\/signaling(\?user=[^&]*)?$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      note('out', m);
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      note('in', m);
+      ws.send(m);
+    });
+  });
+  return seen;
 }
 
 /** Records the page's permit requests (POST /v1/connections): each is a

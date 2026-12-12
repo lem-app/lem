@@ -70,6 +70,7 @@ import {
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';
+import { tapGive } from './tiling/drag';
 
 /** A tab's icon, by the kind of its resource. */
 export const kindIcon = (tab: Tab): Icon =>
@@ -196,10 +197,7 @@ export function TypeIn({ tab, onGive }: { tab: FramedTab; onGive?: () => void })
       type="button"
       className="sr-only rounded-md bg-surface px-2 py-1 text-xs font-medium focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label={`Type in ${tab.label} on ${tab.machineAlias}`}
-      onClick={() => {
-        onGive?.();
-        tab.host.focus();
-      }}
+      onClick={() => giveTab(tab, onGive)}
     >
       Type in {tab.label}
     </button>
@@ -226,14 +224,22 @@ function Cover({ tab, onPress, onGive }: { tab: FramedTab; onPress: () => void; 
         // what is behind (the Workspace).
         e.preventDefault();
         onPress();
-        onGive?.();
-        tab.host.focus();
+        // A mouse at its press, a touch at its lift (tapGive).
+        tapGive(e, () => giveTab(tab, onGive));
       }}
       // The press would put the keys on the Workspace (its tabindex) after
       // the frame's.
       onMouseDown={(e) => e.preventDefault()}
     />
   );
+}
+
+/** D gives the tab's frame the keys, at the user's own act (a press on its
+ * pane or header, Type in, Enter, a chip): the one give of a user's act
+ * (runtime/focus-guard.ts). onGive: told first. */
+export function giveTab(tab: FramedTab, onGive?: () => void): void {
+  onGive?.();
+  tab.host.focus();
 }
 
 /** A press on a cover until it ends: the cover stays for the rest of it (its

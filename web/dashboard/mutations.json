@@ -1156,6 +1156,17 @@
       }
     ]
   },
+  "focus-cover-hidden": {
+    "control": "ADR-0015 §6, §5.2: a frame not shown is under D's cover too (a hidden slot's)",
+    "file": "src/components/workspace/Tiling.tsx",
+    "tests": ["src/components/workspace/workspace.test.tsx"],
+    "edits": [
+      {
+        "find": "                covered={tab.id !== granted}\n                onGive={onGive}",
+        "replace": "                covered={false}\n                onGive={onGive}"
+      }
+    ]
+  },
   "focus-cover-a11y": {
     "control": "S2 (review of d8ed92b9): a covered frame is out of the accessibility tree until given the keys: removed, a screen reader's activation in it is a strike",
     "file": "src/components/workspace/Panes.tsx",
@@ -1261,8 +1272,8 @@
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "        onPress();\n        onGive?.();\n        tab.host.focus();\n",
-        "replace": "        onPress();\n        onGive?.();\n"
+        "find": "tapGive(e, () => giveTab(tab, onGive));",
+        "replace": "tapGive(e, () => onGive?.());"
       }
     ]
   },
@@ -1327,8 +1338,8 @@
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "        onGive?.();\n        tab.host.focus();\n      }}\n    >\n      Type in",
-        "replace": "        onGive?.();\n      }}\n    >\n      Type in"
+        "find": "      onClick={() => giveTab(tab, onGive)}\n    >\n      Type in",
+        "replace": "      onClick={() => onGive?.()}\n    >\n      Type in"
       }
     ]
   },
@@ -1338,7 +1349,7 @@
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
       {
-        "find": "      workspace.gaveKeys();\n      t.host.focus();\n",
+        "find": "      giveTab(t, () => workspace.gaveKeys());\n",
         "replace": "      workspace.gaveKeys();\n"
       }
     ]

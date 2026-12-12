@@ -442,6 +442,18 @@ func (hc *hostConn) watchStates(pc *webrtc.PeerConnection) {
 		}
 	})
 	pc.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
+		// An established connection's ICE changes are rare and say why a
+		// restart came or did not (ADR-0017): the state alone in the log.
+		hc.mu.Lock()
+		est := hc.established && !hc.closed
+		hc.mu.Unlock()
+		if est {
+			switch s {
+			case webrtc.ICEConnectionStateDisconnected, webrtc.ICEConnectionStateFailed,
+				webrtc.ICEConnectionStateConnected, webrtc.ICEConnectionStateChecking:
+				hc.a.logf("connection %s: ice %s", hc.cid, s)
+			}
+		}
 		if s == webrtc.ICEConnectionStateDisconnected {
 			go hc.onDisconnected()
 		}
@@ -694,6 +706,7 @@ func (hc *hostConn) checkCertificate() {
 		hc.mu.Lock()
 		hc.established, hc.grant = true, g
 		hc.mu.Unlock()
+		hc.a.logf("connection %s: established: %s", hc.cid, pairTypes(hc.pc))
 		hc.a.send(&wire.ConnectionEstablished{Envelope: env(), CID: hc.cid})
 		hc.attach()
 	})
@@ -829,6 +842,8 @@ func (hc *hostConn) close(r closeReason) {
 	}
 	if !est {
 		hc.logUnestablished(r, pc)
+	} else {
+		hc.a.logf("connection %s: ended (%s)", hc.cid, r.wire)
 	}
 	if pc != nil {
 		go func() { _ = pc.Close() }() // never from inside a pion callback's stack
