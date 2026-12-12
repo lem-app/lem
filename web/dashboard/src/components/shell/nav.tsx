@@ -60,8 +60,16 @@ export function NavLink({
   );
 }
 
-/** The number of open workspace tabs, read out as "(n open)". */
-export function OpenCount({ n, className }: { n: number; className?: string }) {
+/** The workspaces the Workspaces item counts, given the open tabs and the
+ * tiling's workspaces (null with LEM_PANES off): the rows of the list under
+ * it (empty ones too), or else the one tabbed Workspace while a tab is open
+ * in it. */
+export function workspaceCount(tabs: number, tiled: number | null): number {
+  return tiled ?? (tabs > 0 ? 1 : 0);
+}
+
+/** The number of workspaces, read out as "(n workspaces)". */
+export function WorkspaceCount({ n, className }: { n: number; className?: string }) {
   if (n === 0) return null;
   return (
     <span
@@ -72,7 +80,7 @@ export function OpenCount({ n, className }: { n: number; className?: string }) {
     >
       <span className="sr-only">(</span>
       {n}
-      <span className="sr-only"> open)</span>
+      <span className="sr-only"> {n === 1 ? 'workspace' : 'workspaces'})</span>
     </span>
   );
 }
@@ -97,7 +105,7 @@ export function NewCount({ n, what, className }: { n: number; what: string; clas
 }
 
 /** A link of the collapsed sidebar's rail: its icon, its words for the
- * tooltip and the screen reader, a count (OpenCount, NewCount) at the
+ * tooltip and the screen reader, a count (WorkspaceCount, NewCount) at the
  * icon's corner; the current page marked as in the sidebar. */
 export function RailLink({
   path,

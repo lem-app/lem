@@ -48,8 +48,8 @@ test('the sidebar collapsed to its rail stays so on every page and after a reloa
   // leaving Focus brings the rail back, not the sidebar.
   await rail.getByRole('link', { name: /^Workspaces/ }).click();
   await open(page, RES.termA);
-  // The count read out as OpenCount has it (its sr-only parts).
-  await expect(rail.getByRole('link', { name: /^Workspaces \(\s?1 open\)$/ })).toBeVisible();
+  // The count read out as WorkspaceCount has it (its sr-only parts).
+  await expect(rail.getByRole('link', { name: /^Workspaces \(\s?1 workspace\)$/ })).toBeVisible();
   await (await accountItem(page, 'Focus')).click();
   await expect(rail).toHaveCount(0);
   await workspace(page).getByRole('button', { name: 'Exit focus' }).click();

@@ -45,7 +45,7 @@ import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
-import { NavLink, NewCount, OpenCount } from './nav';
+import { NavLink, NewCount, WorkspaceCount } from './nav';
 
 const TITLES: Record<Route['name'], string> = {
   home: 'Home',
@@ -120,7 +120,7 @@ function revealCurrent(strip: HTMLElement): void {
   else if (a.left < b.left) strip.scrollLeft -= b.left - a.left;
 }
 
-function MobileNav({ route, open }: { route: Route; open: number }) {
+function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) {
   const snap = useSharing();
   const sharing = snap.state === 'on';
   const item = (path: string, current: boolean, icon: Icon, label: ReactNode) => (
@@ -165,7 +165,7 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
         LayoutIcon,
         <>
           Workspace
-          <OpenCount n={open} />
+          <WorkspaceCount n={workspaces} />
         </>,
       )}
       {item(
@@ -190,7 +190,15 @@ function MobileNav({ route, open }: { route: Route; open: number }) {
   );
 }
 
-export function TopBar({ route, open, className }: { route: Route; open: number; className?: string }) {
+export function TopBar({
+  route,
+  workspaces,
+  className,
+}: {
+  route: Route;
+  workspaces: number;
+  className?: string;
+}) {
   const lem = useLem();
   const dialogs = useDialogs();
   return (
@@ -238,7 +246,7 @@ export function TopBar({ route, open, className }: { route: Route; open: number;
           <AccountMenu compact className="md:hidden" />
         </div>
       </div>
-      <MobileNav route={route} open={open} />
+      <MobileNav route={route} workspaces={workspaces} />
     </header>
   );
 }
