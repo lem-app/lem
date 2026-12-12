@@ -69,6 +69,10 @@ type Config struct {
 	hooks hooks // test seams, set only by this package's tests
 }
 
+// pairRead stands in for a read of pion's selected candidate pair: it gets
+// what pion returned and returns what the caller is to see.
+type pairRead func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error)
+
 // hooks are test seams. Production leaves every one zero.
 type hooks struct {
 	disablePionFingerprintCheck bool                       // N-22: only the post-DTLS check may catch the mismatch
@@ -85,6 +89,7 @@ type hooks struct {
 	requireRelayPair            bool                       // demand a relayed pair whatever the transport
 	restartRequireRelayPair     bool                       // demand a relayed pair after an ICE restart only (ADR-0017 R8)
 	restartRemoteCert           func([]byte) []byte        // the peer certificate an ICE restart's re-check reads (R3)
+	restartSelectedPair         pairRead                   // what R8's wait after a restart reads of pion's selected pair
 	engineStreams               *session.Budget            // overrides the engine-wide app budget
 	resourceBudget              func() *session.Budget     // overrides each resource's budget
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read

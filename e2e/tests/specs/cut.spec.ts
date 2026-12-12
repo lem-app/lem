@@ -34,6 +34,7 @@
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
+  LOGS,
   MACHINES,
   activateFrame,
   ask,
@@ -50,11 +51,13 @@ import {
   signIn,
   tab,
   typeIn,
+  tapSignaling,
   watchSignaling,
   type Res,
   type Signal,
 } from '../lib/lem.ts';
 import type { Frame, Page } from '@playwright/test';
+import { rmSync, writeFileSync } from 'node:fs';
 
 const ENGINE_LOG = 'c-engine.log';
 
@@ -306,4 +309,60 @@ test('an outage no restart can bridge: the page falls back to a new connection t
   console.log(`MEASURE outage: ${permits.length} permit(s) for the fallback`);
   expect(await reconnectsLeft(page, t), 'the fallback spent a reconnect').toBeLessThan(left);
   expect(engineSince(at), 'the old connection ended on the engine').toMatch(new RegExp(`connection ${cid}: (ended|restart refused)`));
+});
+
+// The fallback against an engine below the restart's version (ADR-0017
+// §5): machine b on lem-proto3 (this checkout's engine offering control
+// versions 1 to 3, e2e/README.md "Machines"). The page's signaling socket
+// drops and comes back, so the page asks for a restart of its terminal on
+// b (trigger a); the control plane refuses it (uniform connection.error,
+// the engine session is below v5), and the page falls back to a new
+// connection to the same shell, spending one reconnect.
+test('an engine below the restart version (lem-proto3): the restart is refused and the page reconnects to the same shell', async ({ page }) => {
+  test.setTimeout(300_000);
+  const flag = `${LOGS}/b-engine-proto3`;
+  const at = log('b-engine.log').length;
+  writeFileSync(flag, '');
+  await ask('restart b-engine');
+  try {
+    await expect
+      .poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: 'machine b on lem-proto3' })
+      .toContain('lem-proto3 (control versions 1 to 3)');
+    const tap = await tapSignaling(page);
+    const sig = tap.seen;
+    await signIn(page);
+    const m = await machineId(page, 'b');
+    await expect
+      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online' })
+      .toBe(true);
+    const t = await createTerminal(page, m);
+    const f = await resourceFrame(page, t);
+    const mark = `v3${Date.now() % 1000000}`;
+    await typeIn(page, f, `export OLD=${mark}-$$; echo pid-$OLD\r`, new RegExp(`pid-${mark}-\\d+`));
+    const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await rows(f))?.[1];
+    if (pid === undefined) throw new Error('the shell printed no PID');
+    const cid = lastEstablished(sig);
+    const left = await reconnectsLeft(page, t);
+    const permits = permitRequests(page);
+    const from = sig.length;
+
+    tap.drop();
+    await page.waitForTimeout(1000);
+    tap.release();
+    const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
+    await signal(sig, asked, 'in', 'connection.error', cid, 10_000);
+    expect(
+      after(sig, asked, cid).filter((s) => s.dir === 'in' && s.type === 'connection.restarting'),
+      'an engine below version 5 got a restart',
+    ).toEqual([]);
+    await expect.poll(() => permits.length, { timeout: 30_000, message: 'the page fell back to a new connection' }).toBeGreaterThanOrEqual(1);
+    await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 60_000 });
+    expect(lastEstablished(sig), 'a new connection').not.toBe(cid);
+    await typeIn(page, await resourceFrame(page, t), 'echo after-$OLD\r', `after-${mark}-${pid}`);
+    expect(permits, 'one new connection').toHaveLength(1);
+    expect(await reconnectsLeft(page, t), 'the fallback spent one reconnect').toBe(left - 1);
+  } finally {
+    rmSync(flag, { force: true });
+    await ask('restart b-engine');
+  }
 });

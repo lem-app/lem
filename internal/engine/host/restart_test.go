@@ -451,3 +451,90 @@ func TestPairWordsNeverPrintAnAddress(t *testing.T) {
 		t.Fatalf("SECURE: pairWords of a pair = %q, want the types alone", got)
 	}
 }
+
+// lateRelayPair is R8's view of pion's selected pair after a restart: no
+// pair until after has passed since its first read, then pair (nil: none
+// ever). The connection under test is direct, so what the check judges is
+// only what the hook gives.
+func lateRelayPair(after time.Duration, pair *webrtc.ICECandidatePair) pairRead {
+	var mu sync.Mutex
+	var first time.Time
+	return func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if first.IsZero() {
+			first = time.Now()
+		}
+		if pair == nil || time.Since(first) < after {
+			return nil, nil
+		}
+		return pair, nil
+	}
+}
+
+func pairOf(local, remote webrtc.ICECandidateType) *webrtc.ICECandidatePair {
+	return &webrtc.ICECandidatePair{Local: &webrtc.ICECandidate{Typ: local}, Remote: &webrtc.ICECandidate{Typ: remote}}
+}
+
+// R8 with a pair nominated after the round trip came back (pion nominates
+// about a round trip after the pair is valid, and data flows before): the
+// check waits for it, within restartPairWait, and a relayed one is
+// accepted.
+func TestRestartedPairNominatedLateIsAccepted(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{
+		restartRequireRelayPair: true,
+		restartSelectedPair:     lateRelayPair(restartPairWait/3, pairOf(webrtc.ICECandidateTypeRelay, webrtc.ICECandidateTypeRelay)),
+	}})
+	b := h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after a late nomination")
+	for _, s := range h.sent(b.cid) {
+		if strings.HasPrefix(s, "closed:") {
+			t.Fatalf("a relayed pair nominated late ended the connection: %s", s)
+		}
+	}
+}
+
+// SECURE (R8): the wait never makes a pair that is not relayed pass: one
+// nominated late whose local candidate is not a relay one ends the
+// connection, which is never reported established again.
+func TestRestartedPairNominatedLateNotRelayedIsRefused(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{
+		restartRequireRelayPair: true,
+		restartSelectedPair:     lateRelayPair(restartPairWait/3, pairOf(webrtc.ICECandidateTypeHost, webrtc.ICECandidateTypeRelay)),
+	}})
+	b := h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	if got := h.waitClosed(b.cid); got != "closed:failed" {
+		t.Fatalf("SECURE: a late pair that is not relayed: %s", got)
+	}
+	if n := h.established(b.cid); n != 1 {
+		t.Fatalf("SECURE: established %d times", n)
+	}
+}
+
+// SECURE (R8): no selected pair by the end of the wait fails closed: the
+// connection ends, not before the wait is out, and is never reported
+// established again.
+func TestRestartedPairNoneByTheDeadlineIsRefused(t *testing.T) {
+	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{
+		restartRequireRelayPair: true,
+		restartSelectedPair:     lateRelayPair(0, nil),
+	}})
+	b := h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	n := b.ping()
+	start := time.Now()
+	b.pong(n)
+	if got := h.waitClosed(b.cid); got != "closed:failed" {
+		t.Fatalf("SECURE: no selected pair after a relay-only restart: %s", got)
+	}
+	if d := time.Since(start); d < restartPairWait-200*time.Millisecond {
+		t.Fatalf("ended %v after the pong: the wait for a pair was not kept", d)
+	}
+	if n := h.established(b.cid); n != 1 {
+		t.Fatalf("SECURE: established %d times", n)
+	}
+}
