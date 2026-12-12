@@ -345,6 +345,16 @@ export function Tiling({
       return `${t.key}:${f.x},${f.y},${f.w},${f.h}`;
     })
     .join('|');
+  // Where the headers are, which a menu is placed from: the same but the
+  // heights. A change of heights alone (the on-screen keyboard coming or
+  // going) moves no header, so it leaves an open menu where it was.
+  const headsAt = shownTiles
+    .filter((t) => t.key !== '')
+    .map((t) => {
+      const f = frameRect(t);
+      return `${t.key}:${f.x},${f.y},${f.w}`;
+    })
+    .join('|');
   const [settling, setSettling] = useState(false);
   const changed = useRef(0);
   const before = useRef<string | null>(null);
@@ -368,18 +378,19 @@ export function Tiling({
     return () => window.clearTimeout(timer);
   }, [settling, sig, presses]);
 
-  // A menu (ui/menu.tsx) closes at a drag's press, the settle, any change of
-  // the shown slots and a workspace switch: it was placed from where its
-  // button was. While one is open, and through the settle after it, no frame
-  // slot takes the pointer (FrameSlot) and a press on a header's handle does
-  // nothing (onPress below); the headers' buttons still work, so a press on
-  // another More closes one menu and opens the other.
+  // A menu (ui/menu.tsx) closes at a drag's press, a change of where the
+  // shown slots are (not of their heights alone: see headsAt) and a
+  // workspace switch: it was placed from where its button was. While one is
+  // open, and through the settle after it, no frame slot takes the pointer
+  // (FrameSlot) and a press on a header's handle does nothing (onPress
+  // below); the headers' buttons still work, so a press on another More
+  // closes one menu and opens the other.
   useEffect(() => {
-    if (dragNow !== null || settling) closeMenus();
-  }, [dragNow, settling]);
+    if (dragNow !== null) closeMenus();
+  }, [dragNow]);
   useEffect(() => {
     closeMenus();
-  }, [sig, tiles.current.id]);
+  }, [headsAt, tiles.current.id]);
 
   // The cover's parts that are the view's (§5.2): the cover, from a drag's
   // first move; no slot taking the pointer, from its press and through the settle.
