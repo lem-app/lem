@@ -103,9 +103,19 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   elsewhere: 'in its own tab',
 };
 
+/** An open connection whose path is being brought back (an ICE restart,
+ * ADR-0017): its frame and terminal stay, so it is still 'open'. */
+export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && s.reconnecting === true;
+
+/** The status in a word, as the tab strip shows it. */
+export function statusWord(s: TabSnapshot): string {
+  return reconnecting(s) ? 'reconnecting' : STATUS_TEXT[s.status];
+}
+
 export function tone(s: TabSnapshot): Tone {
   // A sign-in the share needs is a step to take, not a failure.
   if (s.reauth === true) return 'amber';
+  if (reconnecting(s)) return 'amber';
   switch (s.status) {
     case 'open':
       return 'green';
@@ -134,6 +144,7 @@ export function pathWord(s: TabSnapshot): string | null {
 
 /** The state as a short phrase: "Connected · direct", "Connecting…". */
 export function statusLabel(s: TabSnapshot): string {
+  if (reconnecting(s)) return 'Reconnecting…';
   if (s.status === 'open') {
     const p = pathWord(s);
     return p === null ? 'Connected' : `Connected · ${p}`;
@@ -190,7 +201,7 @@ export function overText(share: ShareItem): string {
 /** The state as a sentence fragment: "Connected directly", "Connected
  * through the relay (relay only)", "Connecting…". */
 export function connWords(s: TabSnapshot): string {
-  if (s.status !== 'open') return statusLabel(s);
+  if (s.status !== 'open' || reconnecting(s)) return statusLabel(s);
   if (s.path === 'direct') return 'Connected directly';
   if (s.path === 'relay')
     return s.transport === 'relay'

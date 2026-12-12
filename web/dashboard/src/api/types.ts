@@ -668,6 +668,12 @@ export type SignalingIn = Envelope &
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }
     | { type: 'connection.closed'; cid: string; reason: 'lease' | 'revoked' | 'peer' | 'failed' }
+    /** The CP took connection.restart (ADR-0017): the fresh ICE servers;
+     * the host's new offer follows. */
+    | { type: 'connection.restarting'; cid: string; ice_servers: IceServer[] }
+    /** The host said the connection's ICE went disconnected (ADR-0017 §2,
+     * trigger c): a reason to ask for a restart, nothing more. */
+    | { type: 'connection.disconnected'; cid: string }
     | {
         type: 'operation.result';
         machine_id: string;
@@ -691,6 +697,9 @@ export type SignalingOut =
   /** A tab's socket only: the answer to tab.challenge. */
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
+  /** An ICE restart of an established connection this page opened
+   * (ADR-0017). */
+  | { type: 'connection.restart'; cid: string }
   | { type: 'connection.answer'; cid: string; sdp: string }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {
@@ -707,7 +716,14 @@ export type FrameIn =
   | { v: 1; t: 'fp'; fp_b: string }
   | { v: 1; t: 'answer'; cid: string; sdp: string }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
-  | { v: 1; t: 'state'; cid: string; s: 'open' | 'closed' | 'failed'; path?: 'direct' | 'relay' }
+  /** Display only; disconnected is a hint (ADR-0017 §2), never a restart. */
+  | {
+      v: 1;
+      t: 'state';
+      cid: string;
+      s: 'open' | 'disconnected' | 'closed' | 'failed';
+      path?: 'direct' | 'relay';
+    }
   | { v: 1; t: 'copy_ask' }
   | { v: 1; t: 'copy_supported' }
   /** A terminal's window took the keys or lost them (ADR-0015 §6.6). */
@@ -770,6 +786,9 @@ export type FrameOut =
        * frame's terminal stream watches only. Absent: control. */
       mode?: 'view';
     }
+  /** An ICE restart of the open connection (ADR-0017): the host's new
+   * offer, after D's checks, and the fresh servers. */
+  | { v: 1; t: 'restart'; cid: string; sdp: string; ice_servers: IceServer[] }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
   /** paused: a tab's Program copy switch is off (ADR-0014 §9); allow and

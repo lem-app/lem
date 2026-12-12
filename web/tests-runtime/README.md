@@ -131,6 +131,21 @@ connect the frame as the dashboard does (`/__rt-tab/connections` and the `/__rt-
 socket on its own host, harness only, riding u1's newest session; the HP check is the dashboard's
 and is not played). `specs/own-tab.spec.ts`.
 
+**ICE restart** (ADR-0017, `specs/restart.spec.ts`). The fake host restarts ICE as the engine does
+(`fakehost/restart.go`): a new offer with the same fp_H and a fresh HP, the answer's fp_B checked
+against cnf, then stream-0 `session.ping`, and `connection.established` only on its `session.pong`.
+Alpha's engine says it speaks control versions 1-5, beta's 1 only (an engine from before the
+restart, as v0.1.10): the fake CP takes `connection.restart` back for the same session on an engine
+at version 5, re-homes it to the asking socket and answers `connection.restarting`; anything else is
+the uniform `connection.error` (no probe of a live holder: one page per session here).
+`/__rt/state` lists `restarts` (taken or refused, and why) and each connection's `replaces`. Session
+hooks: `restart-refuse` refuses every restart; `swap-fp-h-restart` swaps fp_H in a restart's offer
+only. The fake host's `GET :8091/restart?do=disconnected` sends `connection.disconnected` for every
+established connection (the host's word, trigger c), `?pong=ignore` (`take` after) never takes a
+pong, so no restart is established, and `?offer=other-fp` (`same` after) gives a restart's offer
+another certificate's fp_H under a genuine HP; its log `restarts` has each round's phases. The
+fakes cut no path: a restart over a path that never died is still a full round.
+
 **View streams.** A terminal SYN with `mode: "view"` (ADR-0010 §7.2) is answered by the fake host
 as the engine answers one (`fakehost/view.go`): the window's size (100 x 30) and history, no
 scroll. Every DAT the frame sends on it is logged as `view-in` (its tag and length) and only a

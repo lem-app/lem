@@ -72,6 +72,7 @@ function harness(
       return () => opens.delete(fn);
     },
     onClose: () => () => {},
+    cycle: () => {},
   };
   const api = {
     createOperation: async (machineId: string, request: string) => {

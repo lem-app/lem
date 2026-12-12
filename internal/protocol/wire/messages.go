@@ -1271,6 +1271,15 @@ type FrameOffer struct {
 	Mode       string      `json:"mode,omitempty"`
 }
 
+// FrameRestart is D's ICE restart of the frame's open connection
+// (ADR-0017): the host's new offer, with the fresh servers.
+type FrameRestart struct {
+	FrameEnvelope
+	CID        string      `json:"cid"`
+	SDP        string      `json:"sdp"`
+	ICEServers []ICEServer `json:"ice_servers"`
+}
+
 type FrameICE struct {
 	FrameEnvelope
 	CID       string `json:"cid"`

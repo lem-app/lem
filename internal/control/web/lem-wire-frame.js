@@ -145,13 +145,13 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "answer to prepare; accepted only while D awaits it"
         },
         "ice": {
-          "adr": "ADR-0003 §5",
+          "adr": "ADR-0003 §5; ADR-0017 §2",
           "dir": "both",
           "fields": {
             "candidate": "candidate",
             "cid": "id16"
           },
-          "when": "trickled candidates; at most 100 per cid"
+          "when": "trickled candidates; at most 100 per cid, counted again from each restart"
         },
         "init": {
           "adr": "ADR-0003 §5, App. B; ADR-0014 §3.2",
@@ -253,8 +253,18 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "the frame loaded; on a build mismatch D reloads it once"
         },
+        "restart": {
+          "adr": "ADR-0017 §2, §4",
+          "dir": "D→frame",
+          "fields": {
+            "cid": "id16",
+            "ice_servers": "ice_servers",
+            "sdp": "sdp"
+          },
+          "when": "an ICE restart of the frame's open connection (ADR-0017): the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong"
+        },
         "state": {
-          "adr": "ADR-0003 §5; path: 0003-implementation-notes.md",
+          "adr": "ADR-0003 §5; path: 0003-implementation-notes.md; ADR-0017 §2",
           "dir": "frame→D",
           "fields": {
             "cid": "id16",
@@ -268,6 +278,7 @@ export const FRAME_CONTRACT = Object.freeze({
             "s": {
               "enum": [
                 "open",
+                "disconnected",
                 "closed",
                 "failed"
               ],
@@ -277,7 +288,7 @@ export const FRAME_CONTRACT = Object.freeze({
           "optional": [
             "path"
           ],
-          "when": "display only; never triggers a reconnect. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate)"
+          "when": "display only; never triggers a reconnect or a restart. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate), and again with open when the connection's ICE is back after disconnected or a restart. disconnected: the open connection's ICE went disconnected; D shows that it is reconnecting and sends a signaling heartbeat, and asks for no restart on it (ADR-0017 §2: a hint only, which an app's script can forge)"
         },
         "status": {
           "adr": "ADR-0015 §6.7, §10",

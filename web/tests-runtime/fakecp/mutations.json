@@ -2618,5 +2618,17 @@
         "count": 2
       }
     ]
+  },
+  "restart-offer-fp": {
+    "control": "ADR-0017 R1: a restart's offer must name the fp_H of the offer the connection was opened with (runtime/connection.ts, step 17); a genuine HP over another certificate is refused before the frame sees it",
+    "spec": "R1: a restart offer naming another certificate",
+    "target": "dashboard",
+    "edits": [
+      {
+        "find": "= a2.fpH !== null && bytesEqual(parseSdpFingerprint(m.sdp), a2.fpH);",
+        "replace": "= true;",
+        "count": 2
+      }
+    ]
   }
 }

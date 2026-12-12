@@ -5,8 +5,9 @@
   session and the same tab key, with every permission re-checked at that moment, and the
   encryption identity on both ends unchanged. The rest of this ADR is the implementer's design
   (2026-12-09, revised after the spike of §9 on 2026-12-10), with the known limits of §8. The
-  protocol, control plane and engine are built (PR #307); the dashboard and frame are not, so
-  nothing asks for a restart yet.
+  protocol, control plane and engine are built (PR #307), the dashboard and frame too
+  (2026-12-12, branch `feat/ice-restart-browser`; §8, "The browser half"). The engine's half is
+  not in v0.1.10: until the next engine release every restart is refused and falls back.
 - **Number:** ADR-0009 is the post-quantum draft (PR #169), ADR-0016 direct-only connections;
   0017 is the next free number.
 - **Changes:** ADR-0002 notes L32 / N.12 ("a connection is never re-adopted by a new socket") and
@@ -257,6 +258,19 @@ The implementer's reading, the conservative one in each case:
   (`relay.Minted`, the same pool: the owner's, or the share's). A restart that would pass the
   allowance is refused uniformly, and D falls back to the full reconnect, which the same check
   then refuses or admits as today.
+
+The browser half (2026-12-12), the conservative reading where this ADR left a choice:
+
+- **A changed fingerprint on a restart** (fp_H in the host's new offer, R1, or fp_B in the frame's
+  answer, R2) is refused (`client_error`, the restart never reaches the frame or the CP) and the
+  connection falls back to the full reconnect, with a new certificate and a freshly authorised
+  permit, within the reconnect cap; it is never restarted again.
+- **`online` (trigger b)** lets the page's socket go at once (it counts as closed) and opens a new
+  one, whose opening asks: the old socket first. `offline` only records the first sign.
+- **D's own caps** mirror the CP's: one restart in flight, one per 5 s, six per 5 minutes per
+  connection; the frame's `disconnected` sends at most one heartbeat per 5 s.
+- **Display**: "Reconnecting…" in the existing Connection status, amber, while a restart is in
+  flight or the frame says its ICE is disconnected; the terminal stays on screen.
 
 Known limits:
 

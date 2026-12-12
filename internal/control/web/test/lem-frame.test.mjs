@@ -58,6 +58,13 @@ class FakePC {
         FakePC.instances.push(this);
     }
     createDataChannel() {}
+    getConfiguration() { return { ...this.cfg }; }
+    setConfiguration(c) {
+        // As the browser: the certificates cannot change.
+        if (c.certificates !== undefined && c.certificates[0] !== this.cert) throw new Error('InvalidModificationError');
+        (this.configured ??= []).push(c);
+        this.cfg = { ...this.cfg, ...c };
+    }
     async createOffer() { return { type: 'offer', sdp: sdpWith(this.cert.fp) }; }
     async setRemoteDescription(d) { this.srd.push(d); this.remoteDescription = d; }
     async createAnswer() { return { type: 'answer', sdp: sdpWith(FakePC.answerFp ?? this.cert.fp) }; }
@@ -580,4 +587,141 @@ test('selectedPath: relay when either end is relay', async () => {
     assert.equal(await selectedPath(stats('host', 'relay')), 'relay');
     assert.equal(await selectedPath(stats('srflx', 'prflx')), 'direct');
     assert.equal(await selectedPath({ getStats: async () => new Map() }), null);
+});
+
+// ---- ICE restart (ADR-0017) ----------------------------------------------------
+
+const FP_H = new Uint8Array(32).fill(0xaa);
+const FRESH = [{ urls: ['turn:192.0.2.9:3478'], username: 'u2', credential: 'c2' }];
+const restartMsg = (over = {}) => ({ v: 1, t: 'restart', cid: CID, sdp: sdpWith(FP_H), ice_servers: FRESH, ...over });
+const N = encodeBase64Url(new Uint8Array(16).fill(3));
+const FLAG_FIN = 4;
+const controls = (sent) => sent.filter((f) => f.streamId === 0).map((f) => JSON.parse(new TextDecoder().decode(f.payload)));
+const pongs = (sent) => controls(sent).filter((m) => m.type === 'session.pong');
+
+// An open session: offer, data channel, hello, connect, ready.
+async function openSession(over = {}) {
+    const s = await ready();
+    s.send(offer(over));
+    await settle();
+    const pc = FakePC.instances[1];
+    const sent = [];
+    const dc = { readyState: 'open', send: (b) => sent.push(SwspChannel.parseFrame(b)), close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    return { s, pc, dc, sent };
+}
+
+test('restart: the same connection, certificate and policy, the fresh servers, an answer with fp_b, then one pong', async () => {
+    const { s, pc, dc, sent } = await openSession({ transport: 'relay', ice_servers: [{ urls: ['turn:192.0.2.1:3478'], username: 'u', credential: 'c' }] });
+    const answers = () => s.posted.filter((p) => p.msg.t === 'answer');
+    s.send(restartMsg());
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'no new peer connection');
+    assert.equal(pc.closed, false);
+    assert.equal(pc.srd.length, 2, 'the restart offer applied to the same connection');
+    assert.deepEqual(pc.configured.at(-1).iceServers, FRESH);
+    assert.equal(pc.configured.at(-1).iceTransportPolicy, 'relay', 'relay only stays relay only');
+    assert.equal(pc.cfg.certificates[0], s.frame.cert);
+    assert.equal(answers().length, 2);
+    assert.equal(s.sessions.length, 1, 'the session goes on: no new one');
+    // Local candidates of the round: only relay ones, counted again.
+    pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
+    pc.onicecandidate({ candidate: { candidate: 'candidate:2 1 udp 1 192.0.2.9 6000 typ relay raddr 0.0.0.0 rport 0' } });
+    assert.equal(s.frame.iceOut, 1);
+    // The round trip: one pong, n as received; a second ping gets none.
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
+    assert.deepEqual(pongs(sent), [{ type: 'session.pong', n: N }]);
+    // A later restart is taken again.
+    s.send(restartMsg());
+    await settle();
+    assert.equal(pc.srd.length, 3);
+});
+
+test('[secure] R1: a restart whose fp_H is not the first offer\'s ends the connection, unapplied', async () => {
+    for (const sdp of [sdpWith(new Uint8Array(32).fill(0xbb)), sdpWith(FP_H) + `a=fingerprint:sha-256 ${hex(new Uint8Array(32).fill(0xbb))}\r\n`]) {
+        const { s, pc } = await openSession();
+        s.send(restartMsg({ sdp }));
+        await settle();
+        assert.equal(pc.srd.length, 1, 'never reaches setRemoteDescription');
+        assert.equal(pc.configured, undefined, 'no servers taken');
+        assert.ok(pc.closed, 'the connection ends');
+        assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'failed' });
+    }
+});
+
+test('[secure] R2: a restart answer without fp_b is never posted, and the connection ends', async () => {
+    const { s, pc } = await openSession();
+    FakePC.answerFp = new Uint8Array(32).fill(0xee);
+    s.send(restartMsg());
+    await settle();
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1, 'only the first round\'s');
+    assert.ok(pc.closed);
+});
+
+test('[secure] a restart for another cid, before the session is open, or during a round is not taken', async () => {
+    const a = await openSession();
+    a.s.send(restartMsg({ cid: encodeBase64Url(new Uint8Array(16).fill(9)) }));
+    await settle();
+    assert.equal(a.pc.srd.length, 1);
+    assert.equal(a.pc.closed, false);
+    // Before hello/ready: no session yet.
+    const b = await ready();
+    b.send(offer());
+    await settle();
+    b.send(restartMsg());
+    await settle();
+    assert.equal(FakePC.instances[1].srd.length, 1);
+    // A second restart while the first awaits its ping: one round at a time.
+    const c = await openSession();
+    c.s.send(restartMsg());
+    await settle();
+    c.s.send(restartMsg());
+    await settle();
+    assert.equal(c.pc.srd.length, 2);
+});
+
+test('[secure] R11: no pong before a restart was answered, and none for a malformed n', async () => {
+    const { s, dc, sent } = await openSession();
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.ping', n: N }) });
+    assert.equal(pongs(sent).length, 0, 'no restart: no pong');
+    s.send(restartMsg());
+    await settle();
+    for (const n of ['', 'x'.repeat(23), 'a+b/'.repeat(5) + 'ab', 7]) {
+        dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.ping', n }) });
+    }
+    assert.equal(pongs(sent).length, 0);
+    assert.equal(s.frame.restart, 'answered', 'still owed its round trip');
+});
+
+test('a restart\'s remote candidates wait for its offer, counted again from the round', async () => {
+    const { s, pc } = await openSession();
+    for (let i = 0; i < 90; i++) s.send({ v: 1, t: 'ice', cid: CID, candidate: `candidate:${i} 1 udp 1 10.0.0.1 ${1000 + i} typ host` });
+    await settle();
+    assert.equal(pc.added.length, 90);
+    s.send(restartMsg());
+    for (let i = 0; i < 150; i++) s.send({ v: 1, t: 'ice', cid: CID, candidate: `candidate:${i} 1 udp 1 10.0.0.2 ${2000 + i} typ host` });
+    await settle();
+    assert.equal(pc.added.length, 90 + MAX_ICE_PER_CID, 'a fresh 100 for the round, and no more');
+    assert.ok(pc.added.slice(90).every((c) => c.candidate.includes('10.0.0.2')));
+});
+
+test('state: disconnected once when ICE goes, open with the path when it is back', async () => {
+    const { s, pc } = await openSession();
+    const states = () => s.posted.filter((p) => p.msg.t === 'state').map((p) => p.msg.s);
+    pc.iceConnectionState = 'disconnected';
+    pc.oniceconnectionstatechange();
+    pc.oniceconnectionstatechange();
+    assert.deepEqual(states(), ['open', 'disconnected']);
+    pc.iceConnectionState = 'connected';
+    pc.oniceconnectionstatechange();
+    await settle();
+    assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'open', path: 'direct' });
+    // Connected with nothing new: nothing posted.
+    pc.oniceconnectionstatechange();
+    await settle();
+    assert.deepEqual(states(), ['open', 'disconnected', 'open']);
 });

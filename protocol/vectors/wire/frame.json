@@ -273,6 +273,69 @@
       "note": "one version per channel"
     },
     {
+      "id": "restart-ok",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": true
+    },
+    {
+      "id": "restart-unknown-member",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}],\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "restart-missing-v",
+      "name": "restart",
+      "json": "{\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "restart-missing-t",
+      "name": "restart",
+      "json": "{\"v\":1,\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "restart-missing-cid",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "restart-missing-sdp",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false
+    },
+    {
+      "id": "restart-missing-ice_servers",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\"}",
+      "ok": false
+    },
+    {
+      "id": "restart-case-folded-duplicate",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}],\"Ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "restart-other-version",
+      "name": "restart",
+      "json": "{\"v\":2,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "restart-stun-only",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\\r\\no=- 4611731400430051336 2 IN IP4 127.0.0.1\\r\\ns=-\\r\\nt=0 0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\nc=IN IP4 0.0.0.0\\r\\na=fingerprint:sha-256 AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB\\r\\na=setup:actpass\\r\\na=mid:0\\r\\na=sctp-port:5000\\r\\n\",\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]}]}",
+      "ok": true
+    },
+    {
       "id": "close-ok",
       "name": "close",
       "json": "{\"v\":1,\"t\":\"close\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"reason\":\"signout\"}",
@@ -621,6 +684,12 @@
       "id": "state-path",
       "name": "state",
       "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"open\",\"path\":\"relay\"}",
+      "ok": true
+    },
+    {
+      "id": "state-disconnected",
+      "name": "state",
+      "json": "{\"v\":1,\"t\":\"state\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"s\":\"disconnected\"}",
       "ok": true
     },
     {
@@ -1556,6 +1625,27 @@
       "id": "ice-servers-9",
       "name": "offer",
       "json": "{\"v\":1,\"t\":\"offer\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]}],\"transport\":\"auto\"}",
+      "ok": false,
+      "note": "at most 8 ICE servers"
+    },
+    {
+      "id": "restart-transport",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"transport\":\"auto\"}",
+      "ok": false,
+      "note": "a restart keeps the connection's transport: it names none"
+    },
+    {
+      "id": "restart-mode",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[],\"mode\":\"view\"}",
+      "ok": false,
+      "note": "a restart keeps the connection's mode: it names none"
+    },
+    {
+      "id": "restart-ice-servers-9",
+      "name": "restart",
+      "json": "{\"v\":1,\"t\":\"restart\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"ice_servers\":[{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]},{\"urls\":[\"stun:s\"]}]}",
       "ok": false,
       "note": "at most 8 ICE servers"
     },

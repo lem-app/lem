@@ -40,7 +40,7 @@ import { Button } from '@/components/ui/button';
 import { TabPresence } from '@/components/sharing/Presence';
 import { cn } from '@/lib/utils';
 import { nextLayout, type Layout, type Tab } from '@/runtime/workspace';
-import { connecting, ELSEWHERE_TEXT, STATUS_TEXT, statusLabel, tone, useConn } from './conn';
+import { connecting, ELSEWHERE_TEXT, statusLabel, statusWord, tone, useConn } from './conn';
 import { TabMarks, TabTitle, titleDescription, useTabSignals } from './TabSignals';
 
 export const kindIcon = (tab: Tab): Icon =>
@@ -112,7 +112,7 @@ function TabButton({
           <Dot tone={tone(s)} pulse={connecting(s)} />
         )}
         <span className="sr-only">
-          {s.status === 'elsewhere' ? ELSEWHERE_TEXT : STATUS_TEXT[s.status]}
+          {s.status === 'elsewhere' ? ELSEWHERE_TEXT : statusWord(s)}
           {s.path !== null ? `, ${s.path}` : ''}
         </span>
         {s.path === 'relay' && (

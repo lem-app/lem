@@ -48,6 +48,11 @@ export interface Signaling {
    * (reopensAfter). Nothing is synthesised for the connections: each decides
    * for itself (runtime/connection.ts). */
   onClose(fn: (code: number, reopens: boolean) => void): () => void;
+  /** ADR-0017 §2, the old socket first: the socket open now is let go at
+   * once, as one the network closed (onClose with 1006, reopening), and a
+   * new one is opened, on which a connection asks for its restart. Nothing
+   * while no socket is needed. */
+  cycle(): void;
 }
 
 export const SIGNALING_PATH = '/v1/signaling';
@@ -202,6 +207,8 @@ export class SignalingSocket implements Signaling {
       };
       ws.onmessage = (e: MessageEvent) => {
         if (typeof e.data !== 'string') return;
+        // A socket let go (cycle) says nothing more.
+        if (openedAt !== null && this.ws !== ws) return;
         let m: SignalingIn;
         try {
           m = decodeSignaling(e.data);
@@ -305,6 +312,27 @@ export class SignalingSocket implements Signaling {
     return () => {
       this.closes.delete(fn);
     };
+  }
+
+  cycle(): void {
+    if (this.shut || !this.needed()) return;
+    const ws = this.ws;
+    if (ws !== null) {
+      // Let go now: its own close, whenever it comes, finds itself
+      // superseded and says nothing more. A half-open socket may take a
+      // while to close; the control plane must not find it answering.
+      this.ws = null;
+      try {
+        ws.close(1000);
+      } catch {
+        // already closing
+      }
+      for (const fn of [...this.closes]) fn(1006, true);
+    }
+    if (this.opening !== null) return;
+    if (this.reopenTimer !== null) clearTimeout(this.reopenTimer);
+    this.reopenTimer = null;
+    this.connect().catch(() => {}); // its close schedules the next attempt
   }
 
   /** Closes the socket for good (the page's sign-in has ended): nothing
