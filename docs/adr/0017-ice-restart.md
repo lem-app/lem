@@ -256,19 +256,6 @@ valid, which races the round trip: R8's check (`restarted`) takes "no selected p
 relayed" and ends the connection, so a relay-only restart can lose that race and fall back. It
 fails closed; it is an availability defect, likelier on slow or lossy paths.
 
-**Owed before the engine release that turns the restart on** (the first engine release whose
-session speaks control version 5; until then every restart is refused and the page falls back),
-none of it waived:
-
-- the end-to-end cases of this section not built yet: the coturn restart (both ends' allocations
-  killed: a ctl verb restarting coturn and then the relay meter, which shares its network
-  namespace, in the cut lane, where no relay accounting spec runs; a relay-only terminal's
-  restart then gets fresh allocations), and the direct-path cut (machines a and b reach the
-  browser with no router between them, so a cut needs `NET_ADMIN` in their or the runner's
-  network namespace, which the harness's containment check forbids today; a router in front of a
-  machine with a direct path to the browser would do it);
-- the check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS and iOS).
-
 Built since (2026-12-12, branch `fix/restart-relay-pair-wait`): R8 tolerates a pair not yet
 nominated. After a restart's round trip the engine waits for a selected pair, at most
 `restartPairWait` (3 s, inside the restart's 10 s), and judges that one: none by then, or one whose
@@ -276,6 +263,33 @@ local candidate is not a relay one, ends the connection as before (Go unit, `SEC
 relayed pair accepted, a late unrelayed one and none at all refused). And the fallback against an
 engine below version 5 end to end (the cut lane: machine b on `lem-proto3`, a signaling blip, the
 restart refused with the uniform `connection.error`, one new connection to the same shell).
+
+Built since (2026-12-12, branch `test/e2e-ice-restart-owed`), the two end-to-end cases this section
+still owed, in the cut lane:
+
+- **The direct-path cut.** Containment never forbade it: machine c's router (`nat`, which already
+  has `NET_ADMIN`) lifts its rule between the machine and the browsers (`direct c`), as a home
+  router that lets a peer-to-peer path through, so an `auto` terminal runs on a direct pair (the
+  engine logs `pair host/srflx` or the like, no relay; the page says `direct`). `cut c` drops that
+  flow both ways; the engine's ICE goes disconnected, the page asks, and the same connection comes
+  back (direct again, over the restart's new flows), keys in order, no permit.
+- **The coturn restart.** A ctl verb (`restart coturn`, the cut lane only) restarts coturn and then
+  the relay meter, which shares its network namespace; every allocation of both ends is gone. A
+  relay-only terminal comes back by a restart, not a fallback: coturn is back by the time the
+  engine notices the loss (the restart is asked about 3.5 s after the verb returns, coturn up
+  again), the restart's fresh credentials make new allocations, and the same connection is
+  established again about 2.5 s after the restart was asked, relay only still
+  (`[secure]`: every candidate of the round relay, both ways, and the engine's pair relay/relay).
+
+And the waiter of R8 is tied to its round: a connection that ends during the wait logs `restart
+abandoned (ended)`, not a pair "not relayed", and a round begun since is left to its own waiter
+(Go unit tests for both); the `lem-proto3` case has its control, the same blip on b's own engine
+answered with `connection.restarting`.
+
+**Owed before the engine release that turns the restart on** (the first engine release whose
+session speaks control version 5; until then every restart is refused and the page falls back):
+the check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS and iOS). Nothing
+else; nothing waived.
 
 Firefox and WebKit on the cut are not built either.
 

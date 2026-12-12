@@ -30,9 +30,12 @@
 #                        only, as a network that lets only TCP out does.
 #   nat.sh udp open      UDP out again (the default).
 #   nat.sh cut on        the machine's media path cut both ways: every flow
-#                        between the LAN and coturn open now is dropped, new
-#                        ones pass (a network change, ADR-0017).
+#                        between it and coturn or the browsers open now is
+#                        dropped, new ones pass (a network change, ADR-0017).
+#   nat.sh cut all       nothing between it and coturn (an outage).
 #   nat.sh cut off       the cut undone.
+#   nat.sh direct on|off a direct path between the LAN and the browsers
+#                        (.30), and none again (the default).
 set -eu
 : "${NET:?}" "${LAN:?}"
 
@@ -49,9 +52,13 @@ case "${1:-}" in
     iptables -t nat -A POSTROUTING -s "$LAN.0/24" -o "$wan" -j MASQUERADE
     iptables -N lem_udp
     iptables -A FORWARD -s "$LAN.0/24" -j lem_udp
+    # Nothing between the LAN and the browsers or the probe, in a chain of
+    # its own so that `direct on` can lift the browsers' rule alone.
+    iptables -N lem_peers
+    iptables -A FORWARD -j lem_peers
     for peer in "$NET.30" "$NET.31"; do
-      iptables -A FORWARD -s "$LAN.0/24" -d "$peer" -j DROP
-      iptables -A FORWARD -s "$peer" -d "$LAN.0/24" -j DROP
+      iptables -A lem_peers -s "$LAN.0/24" -d "$peer" -j DROP
+      iptables -A lem_peers -s "$peer" -d "$LAN.0/24" -j DROP
     done
     iptables -A FORWARD -i "$lan" -o "$wan" -j ACCEPT
     iptables -A FORWARD -i "$wan" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
@@ -79,8 +86,9 @@ case "${1:-}" in
     # Machine c's media path, cut both ways at its router (ADR-0017). Its
     # media are its flows to coturn ($NET.12): its turn: and turns:
     # allocations, and on 'auto' its server-reflexive path to the browser's
-    # relay. The engine's control channel (edge-engine) and DNS are other
-    # flows, untouched, so a restart can still be signalled.
+    # relay; and with `direct on`, its flows to the browsers ($NET.30). The
+    # engine's control channel (edge-engine) and DNS are other flows,
+    # untouched, so a restart can still be signalled.
     #   on   a network change: every media flow open now is dropped both
     #        ways from here on (marked 1 in conntrack, and marked packets
     #        dropped first in FORWARD, before the ESTABLISHED accept, which
@@ -94,10 +102,14 @@ case "${1:-}" in
       on)
         iptables -C FORWARD -m connmark --mark 1 -j DROP 2>/dev/null ||
           iptables -I FORWARD 1 -m connmark --mark 1 -j DROP
-        n="$(conntrack -U --orig-src "$c" --orig-dst "$NET.12" -m 1 2>&1 >/dev/null | sed -n 's/.* \([0-9][0-9]*\) flow entr.*/\1/p')"
+        n=0
+        for dst in "$NET.12" "$NET.30"; do
+          k="$(conntrack -U --orig-src "$c" --orig-dst "$dst" -m 1 2>&1 >/dev/null | sed -n 's/.* \([0-9][0-9]*\) flow entr.*/\1/p')"
+          n=$((n + ${k:-0}))
+        done
         # Nothing to cut is a spec's mistake, never a cut.
-        [ "${n:-0}" -gt 0 ] || { echo "nat: cut: no flow between $c and $NET.12" >&2; exit 1; }
-        echo "nat: cut: $n flows between $c and $NET.12 dropped both ways"
+        [ "$n" -gt 0 ] || { echo "nat: cut: no flow between $c and $NET.12 or $NET.30" >&2; exit 1; }
+        echo "nat: cut: $n flows between $c and $NET.12 or $NET.30 dropped both ways"
         ;;
       all)
         for r in "-s $c -d $NET.12" "-s $NET.12 -d $c"; do
@@ -118,8 +130,31 @@ case "${1:-}" in
       *) echo "usage: nat.sh cut on|all|off" >&2; exit 2 ;;
     esac
     ;;
+  direct)
+    # A direct path between the machine and the browsers (.30), as a home
+    # router that lets a peer-to-peer path through: the router's rule
+    # between them lifted, so the machine's own packets to a browser go
+    # out masqueraded (the same mapping its server-reflexive candidate
+    # names) and the browser's come back on that flow. The probe (.31)
+    # stays out of reach. `direct off` puts the rule back.
+    case "${2:-}" in
+      on)
+        while iptables -D lem_peers -s "$LAN.0/24" -d "$NET.30" -j DROP 2>/dev/null; do :; done
+        while iptables -D lem_peers -s "$NET.30" -d "$LAN.0/24" -j DROP 2>/dev/null; do :; done
+        echo "nat: a direct path between $LAN.0/24 and $NET.30"
+        ;;
+      off)
+        iptables -C lem_peers -s "$LAN.0/24" -d "$NET.30" -j DROP 2>/dev/null ||
+          iptables -I lem_peers 1 -s "$LAN.0/24" -d "$NET.30" -j DROP
+        iptables -C lem_peers -s "$NET.30" -d "$LAN.0/24" -j DROP 2>/dev/null ||
+          iptables -I lem_peers 1 -s "$NET.30" -d "$LAN.0/24" -j DROP
+        echo "nat: no direct path between $LAN.0/24 and $NET.30"
+        ;;
+      *) echo "usage: nat.sh direct on|off" >&2; exit 2 ;;
+    esac
+    ;;
   *)
-    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off" >&2
+    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off" >&2
     exit 2
     ;;
 esac

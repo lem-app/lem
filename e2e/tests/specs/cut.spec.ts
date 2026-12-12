@@ -37,6 +37,7 @@ import {
   LOGS,
   MACHINES,
   activateFrame,
+  closeTab,
   ask,
   createTerminal,
   log,
@@ -97,8 +98,9 @@ async function signal(sig: Signal[], from: number, dir: Signal['dir'], type: str
 const engineSince = (at: number) => log(ENGINE_LOG).slice(at);
 
 /** A terminal on machine c, open, with its shell's PID and a marker on
- * screen; relay only when asked. */
-async function terminalOnC(page: Page, relay: boolean): Promise<{ t: Res; f: Frame; mark: string; pid: string }> {
+ * screen; relay only when asked; over the relay unless a direct path was
+ * given (`direct c`). */
+async function terminalOnC(page: Page, relay: boolean, path: 'relay' | 'direct' = 'relay'): Promise<{ t: Res; f: Frame; mark: string; pid: string }> {
   const m = await onlineC(page);
   let t: Res;
   if (relay) {
@@ -108,7 +110,7 @@ async function terminalOnC(page: Page, relay: boolean): Promise<{ t: Res; f: Fra
   } else {
     t = await createTerminal(page, m);
   }
-  await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
+  await expect(tab(page, t)).toHaveAttribute('data-path', path);
   const f = await resourceFrame(page, t);
   const mark = `cut${Date.now() % 1000000}`;
   await typeIn(page, f, `export CUT=${mark}-$$; echo pid-$CUT\r`, new RegExp(`pid-${mark}-\\d+`));
@@ -140,6 +142,7 @@ const rows = (f: Frame) => f.locator('.lem-test-rows').innerText();
 // the next one, or its retry, starts with machine c's path whole.
 test.afterEach(async () => {
   await ask('uncut c');
+  await ask('nodirect c');
 });
 
 for (const relay of [false, true]) {
@@ -311,15 +314,59 @@ test('an outage no restart can bridge: the page falls back to a new connection t
   expect(engineSince(at), 'the old connection ended on the engine').toMatch(new RegExp(`connection ${cid}: (ended|restart refused)`));
 });
 
+
+/** A terminal on machine b, open, with its shell's PID on screen. */
+async function terminalOnB(page: Page, m: string, tag: string): Promise<{ t: Res; f: Frame; mark: string; pid: string }> {
+  await expect
+    .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online' })
+    .toBe(true);
+  const t = await createTerminal(page, m);
+  const f = await resourceFrame(page, t);
+  const mark = `${tag}${Date.now() % 1000000}`;
+  await typeIn(page, f, `export OLD=${mark}-$$; echo pid-$OLD\r`, new RegExp(`pid-${mark}-\\d+`));
+  const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await rows(f))?.[1];
+  if (pid === undefined) throw new Error('the shell printed no PID');
+  return { t, f, mark, pid };
+}
+
+/** The page's signaling socket drops and comes back after a second. */
+async function blip(page: Page, tap: { drop(): void; release(): void }): Promise<void> {
+  tap.drop();
+  await page.waitForTimeout(1000);
+  tap.release();
+}
+
 // The fallback against an engine below the restart's version (ADR-0017
 // §5): machine b on lem-proto3 (this checkout's engine offering control
 // versions 1 to 3, e2e/README.md "Machines"). The page's signaling socket
 // drops and comes back, so the page asks for a restart of its terminal on
-// b (trigger a); the control plane refuses it (uniform connection.error,
-// the engine session is below v5), and the page falls back to a new
-// connection to the same shell, spending one reconnect.
+// b (trigger a). The control, first: on b's own engine (version 5) the same
+// blip is answered with connection.restarting and the same connection comes
+// back. Then on lem-proto3 the control plane refuses it (the uniform
+// connection.error, the engine session below v5), and the page falls back to
+// a new connection to the same shell, spending one reconnect: what differs
+// between the two is the engine's version alone.
 test('an engine below the restart version (lem-proto3): the restart is refused and the page reconnects to the same shell', async ({ page }) => {
   test.setTimeout(300_000);
+  const tap = await tapSignaling(page);
+  const sig = tap.seen;
+  await signIn(page);
+  const m = await machineId(page, 'b');
+
+  // The control: the same blip on version 5 restarts the same connection.
+  {
+    const { t } = await terminalOnB(page, m, 'v5');
+    const cid = lastEstablished(sig);
+    const permits = permitRequests(page);
+    const from = sig.length;
+    await blip(page, tap);
+    const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
+    const taken = await signal(sig, asked, 'in', 'connection.restarting', cid, 10_000);
+    await signal(sig, taken, 'in', 'connection.established', cid, 20_000);
+    expect(permits, 'precondition: on version 5 the blip is bridged by a restart').toEqual([]);
+    await closeTab(page, t);
+  }
+
   const flag = `${LOGS}/b-engine-proto3`;
   const at = log('b-engine.log').length;
   writeFileSync(flag, '');
@@ -328,27 +375,13 @@ test('an engine below the restart version (lem-proto3): the restart is refused a
     await expect
       .poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: 'machine b on lem-proto3' })
       .toContain('lem-proto3 (control versions 1 to 3)');
-    const tap = await tapSignaling(page);
-    const sig = tap.seen;
-    await signIn(page);
-    const m = await machineId(page, 'b');
-    await expect
-      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online' })
-      .toBe(true);
-    const t = await createTerminal(page, m);
-    const f = await resourceFrame(page, t);
-    const mark = `v3${Date.now() % 1000000}`;
-    await typeIn(page, f, `export OLD=${mark}-$$; echo pid-$OLD\r`, new RegExp(`pid-${mark}-\\d+`));
-    const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await rows(f))?.[1];
-    if (pid === undefined) throw new Error('the shell printed no PID');
+    const { t, mark, pid } = await terminalOnB(page, m, 'v3');
     const cid = lastEstablished(sig);
     const left = await reconnectsLeft(page, t);
     const permits = permitRequests(page);
     const from = sig.length;
 
-    tap.drop();
-    await page.waitForTimeout(1000);
-    tap.release();
+    await blip(page, tap);
     const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
     await signal(sig, asked, 'in', 'connection.error', cid, 10_000);
     expect(
@@ -361,8 +394,95 @@ test('an engine below the restart version (lem-proto3): the restart is refused a
     await typeIn(page, await resourceFrame(page, t), 'echo after-$OLD\r', `after-${mark}-${pid}`);
     expect(permits, 'one new connection').toHaveLength(1);
     expect(await reconnectsLeft(page, t), 'the fallback spent one reconnect').toBe(left - 1);
+    expect(log('b-engine.log').slice(at), 'lem-proto3 was never sent a restart').not.toContain(`connection ${cid}: restart`);
   } finally {
     rmSync(flag, { force: true });
     await ask('restart b-engine');
   }
+});
+
+/** Cut, keys typed while no path exists, and the same connection back by a
+ * restart: what every bridged cut asserts. */
+async function bridged(page: Page, sig: Signal[], f: Frame, mark: string, pid: string, cid: string, how: string, label: string): Promise<{ from: number; taken: number }> {
+  const from = sig.length;
+  await ask(how);
+  const cutAt = Date.now();
+  const seq = 'seq-0123456789abcdefghij';
+  await keys(page, f, `echo ${seq}-$CUT\r`);
+  expect(await rows(f), 'precondition: no path is left').not.toContain(`${seq}-${mark}-${pid}`);
+  const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
+  const taken = await signal(sig, asked, 'in', 'connection.restarting', cid, 10_000);
+  const done = await signal(sig, taken, 'in', 'connection.established', cid, 30_000);
+  console.log(
+    `MEASURE ${label}: restart asked +${(sig[asked]?.at ?? 0) - cutAt} ms, taken +${(sig[taken]?.at ?? 0) - cutAt} ms, established +${(sig[done]?.at ?? 0) - cutAt} ms`,
+  );
+  await expect(f.locator('.lem-test-rows')).toContainText(`${seq}-${mark}-${pid}`, { timeout: 20_000 });
+  await typeIn(page, f, 'echo after-$CUT\r', `after-${mark}-${pid}`);
+  expect(lastEstablished(sig), 'the connection established is the one from before').toBe(cid);
+  expect(
+    after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open'),
+    'no new connection was opened',
+  ).toEqual([]);
+  return { from, taken };
+}
+
+// A direct path (ADR-0017 §5's direct-path cut): machine c's router lets a
+// path through to the browser (`direct c`, as a home router that allows
+// peer-to-peer), so an 'auto' terminal runs on a direct pair, no relay.
+// The cut drops that flow both ways; the restart brings the same
+// connection back, on a path of its own choosing (direct again: the
+// restart's new sockets are new flows).
+test("a direct path to a machine is cut ('auto'): the same connection comes back by an ICE restart, with the keys in order", async ({ page }) => {
+  test.setTimeout(240_000);
+  const sig = await watchSignaling(page);
+  await signIn(page);
+  // No relayIdle: nothing here counts allocations.
+  await ask('direct c');
+  try {
+    const { t, f, mark, pid } = await terminalOnC(page, false, 'direct');
+    const cid = lastEstablished(sig);
+    expect(log(ENGINE_LOG), 'precondition: the engine runs it on a pair without a relay').toMatch(
+      new RegExp(`connection ${cid}: established: pair (host|srflx|prflx)/(host|srflx|prflx)\\n`),
+    );
+    const left = await reconnectsLeft(page, t);
+    const permits = permitRequests(page);
+    const at = log(ENGINE_LOG).length;
+    await bridged(page, sig, f, mark, pid, cid, 'cut c', 'direct cut');
+    expect(permits, 'no permit was asked for').toEqual([]);
+    expect(await reconnectsLeft(page, t), 'no reconnect spent').toBe(left);
+    const done = new RegExp(`connection ${cid}: restart done: (.*)`).exec(engineSince(at))?.[1];
+    expect(done, 'the engine restarted the connection').toBeTruthy();
+    console.log(`MEASURE direct cut: after the restart the page says ${await tab(page, t).getAttribute('data-path')}, the engine ${done}`);
+  } finally {
+    await ask('uncut c');
+    await ask('nodirect c');
+  }
+});
+
+// coturn restarted (ADR-0017 §5): every allocation of both ends is gone
+// with it. A relay-only terminal loses its path; the engine's ICE goes
+// disconnected, the page asks, and the restart's fresh credentials make new
+// allocations on the coturn that is back: the same connection, relay only
+// still. The relay meter, in coturn's network namespace, is restarted with
+// it (the cut lane only: no relay accounting runs here).
+test('coturn restarts under a relay-only terminal: the same connection comes back by an ICE restart, relay only still', async ({ page }) => {
+  test.setTimeout(240_000);
+  const sig = await watchSignaling(page);
+  await signIn(page);
+  await relayIdle(page);
+  const { t, f, mark, pid } = await terminalOnC(page, true);
+  const cid = lastEstablished(sig);
+  const left = await reconnectsLeft(page, t);
+  const permits = permitRequests(page);
+  const at = log(ENGINE_LOG).length;
+  const { taken } = await bridged(page, sig, f, mark, pid, cid, 'restart coturn', 'coturn restart');
+  expect(permits, 'no permit was asked for').toEqual([]);
+  expect(await reconnectsLeft(page, t), 'no reconnect spent').toBe(left);
+  await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
+  const round = after(sig, taken, cid).filter((s) => s.type === 'connection.ice' && s.candidate !== undefined && s.candidate !== '');
+  expect(round.filter((s) => s.dir === 'in').length, "precondition: the engine's restart sent candidates").toBeGreaterThan(0);
+  for (const s of round) {
+    expect(s.candidate, `${SECURE} a relay-only restart's candidate (${s.dir}) is not a relay candidate`).toMatch(/ typ relay( |$)/);
+  }
+  expect(engineSince(at), `${SECURE} the restarted pair is not relayed on the engine`).toMatch(new RegExp(`connection ${cid}: restart done: pair relay/relay`));
 });

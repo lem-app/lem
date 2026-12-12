@@ -323,15 +323,18 @@ serve_requests() {
           if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh udp "$([ "${action% c}" = udp-block ] && echo blocked || echo open)" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
-        "cut c" | "outage c" | "uncut c")
+        "cut c" | "outage c" | "uncut c" | "direct c" | "nodirect c")
           # Machine c's media path cut both ways at its router, and back
           # (config/nat.sh cut; its control channel is untouched): cut, the
-          # flows to coturn open now die and new ones pass (a network
-          # change); outage, nothing passes to coturn.
+          # flows to coturn and the browsers open now die and new ones pass
+          # (a network change); outage, nothing passes to coturn. direct: a
+          # direct path between machine c and the browsers, and none again.
           say "asked: $action"
           case "$action" in
             "cut c") how="cut on" ;;
             "outage c") how="cut all" ;;
+            "direct c") how="direct on" ;;
+            "nodirect c") how="direct off" ;;
             *) how="cut off" ;;
           esac
           # shellcheck disable=SC2086 # two words
@@ -339,6 +342,13 @@ serve_requests() {
             res=ok
           else res="failed"; fi
           say "$out" ;;
+        "restart coturn")
+          # coturn restarted, every allocation with it; then the relay meter,
+          # which runs in coturn's network namespace and loses it with the
+          # old container (the cut lane only: no relay accounting runs there).
+          say "asked: $action"
+          if [ "${E2E_LANE:-}" = cut ] && "${COMPOSE[@]}" restart coturn >/dev/null 2>&1 &&
+            "${COMPOSE[@]}" restart meter >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "reenrol b-engine")
           # A removed machine enrols again: its state directory moved aside,
           # as ErrRevoked tells the user, then the engine's container restarts
