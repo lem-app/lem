@@ -2401,7 +2401,7 @@
     ]
   },
   "pane-focus-out-kind": {
-    "control": "ADR-0015 §6.7: focus_out is taken from a terminal frame only, never an app's (an app's script shares its connection frame's realm); both layers removed: the listener's kind check and the tiling's terminal-only handler",
+    "control": "ADR-0015 §6.7: focus_out is taken from a terminal frame only, never an app's (an app's script shares its connection frame's realm); both layers removed: the listener's kind check (in the dashboard's bundle and the own tab's, both of which hold frame-host.ts: count 2) and focusOutTaken's (found by its property, frameKind, which no other code has: no name the bundler may rename)",
     "spec": "an app frame's focus_out never enters pane mode",
     "target": "dashboard",
     "edits": [
@@ -2411,8 +2411,8 @@
         "count": 2
       },
       {
-        "find": "t2.idle === null && t2.ref.kind === \"terminal\" ? [t2] : []",
-        "replace": "t2.idle === null ? [t2] : []"
+        "find": ".frameKind !== \"terminal\") return false;",
+        "replace": ".frameKind === \"no kind\") return false;"
       }
     ]
   },

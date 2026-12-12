@@ -250,22 +250,33 @@ test('pane mode', async ({ page }) => {
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${OUT}/tiling-pane-mode-${name}.png` });
   };
+  const status = workspace(page).getByTestId('pane-status');
   for (const style of ['Compact', 'Comfortable']) {
     await view(page, style);
     await activate(page, RES.termA);
     await page.waitForTimeout(300);
+    // Limited: the chord in the terminal.
     await page.keyboard.press('Control+Shift+Space');
-    await expect(workspace(page).getByTestId('keys-line')).toHaveAttribute('data-pane-mode', 'true');
-    await snap(`${style.toLowerCase()}-entered`);
+    await expect(status).toHaveAttribute('data-level', 'limited');
+    await snap(`${style.toLowerCase()}-limited`);
     await page.keyboard.press('ArrowRight');
-    await snap(style.toLowerCase());
+    await snap(`${style.toLowerCase()}-limited-selected`);
+    // Full: the chord again, in the dashboard.
+    await page.keyboard.press('Control+Shift+Space');
+    await expect(status).toHaveAttribute('data-level', 'full');
+    await snap(`${style.toLowerCase()}-full`);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(400);
-  await workspace(page).evaluate((el) => (el as HTMLElement).focus());
+  await activate(page, RES.termA);
+  await page.waitForTimeout(300);
   await page.keyboard.press('Control+Shift+Space');
-  await snap('phone');
+  await expect(status).toHaveAttribute('data-level', 'limited');
+  await snap('phone-limited');
+  await page.keyboard.press('Control+Shift+Space');
+  await expect(status).toHaveAttribute('data-level', 'full');
+  await snap('phone-full');
   await page.keyboard.press('Escape');
 });

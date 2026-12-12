@@ -29,11 +29,25 @@
 
 import type { Side } from './layout/ops';
 
-/** How pane mode was entered: by a terminal's focus_out, or by the chord in
- * the dashboard's own document. `h j k l` select only in the latter (§6.4):
- * a compromised terminal that sends focus_out after `git pus` cannot turn
- * `h`, Enter into "select the left pane and type there". */
+/**
+ * How pane mode was entered, and so which keys it binds (§6.4 as amended
+ * 2026-12-12, review of #335, S2-1):
+ *
+ *   - 'frame', limited: by a terminal's focus_out. A compromised terminal
+ *     can forge it at a moment it picks (it sees what is typed), so the
+ *     user's next keys must not become commands: arrows select, Escape
+ *     leaves, Enter gives the keys to the origin pane or to a pane selected
+ *     at least ENTER_DWELL_MS ago (a quicker Enter does nothing), the chord
+ *     unlocks the full set, and every other key leaves and is dropped.
+ *   - 'd', full: by the chord in the dashboard's own document, a trusted key
+ *     event no frame can forge (or the chord again in limited pane mode).
+ */
 export type Entry = 'frame' | 'd';
+
+/** Limited pane mode: Enter gives the keys to a pane other than the origin
+ * only once it has been selected this long (ms). Up, then Enter typed as a
+ * shell's history after a forged focus_out does not move the keys. */
+export const ENTER_DWELL_MS = 500;
 
 /** What a key does in pane mode. */
 export type PaneKey =
@@ -49,6 +63,9 @@ export type PaneKey =
   | { kind: 'workspace'; index: number }
   /** Give the selected pane the keys. */
   | { kind: 'enter' }
+  /** Limited pane mode: the chord again, the full set from now on (the
+   * view checks the event is trusted). */
+  | { kind: 'unlock' }
   /** Escape, and every key with no binding: the keys back to where pane mode
    * was entered from; the key itself is dropped. */
   | { kind: 'leave' }
@@ -115,10 +132,19 @@ export function paneKey(e: KeyLike, entry: Entry, workspaces: number): PaneKey {
   if (e.isComposing === true) return { kind: 'leave' };
   const other = e.ctrlKey || e.altKey || e.metaKey;
   const arrow = ARROWS[e.key];
+  const plain = !other && !e.shiftKey;
+  if (entry === 'frame') {
+    // Limited (forged entry possible): select, Enter, Escape, the chord.
+    if (arrow !== undefined && plain) return { kind: 'select', side: arrow };
+    if (e.key === 'Enter' && plain) return { kind: 'enter' };
+    if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === 'Space' || e.key === ' '))
+      return { kind: 'unlock' };
+    return { kind: 'leave' };
+  }
   if (arrow !== undefined && !other)
     return e.shiftKey ? { kind: 'move', side: arrow } : { kind: 'select', side: arrow };
   if (other) return { kind: 'leave' };
-  if (!e.shiftKey && entry === 'd') {
+  if (!e.shiftKey) {
     const vi = VI[e.key];
     if (vi !== undefined) return { kind: 'select', side: vi };
   }
@@ -133,6 +159,25 @@ export function paneKey(e: KeyLike, entry: Entry, workspaces: number): PaneKey {
     return index < workspaces ? { kind: 'workspace', index } : { kind: 'leave' };
   }
   return { kind: 'leave' };
+}
+
+/**
+ * Whether Enter gives the keys now (§6.4 as amended): always in the full
+ * set; in limited pane mode to the pane it was entered from, or to one
+ * selected at least ENTER_DWELL_MS ago. Else Enter does nothing and pane
+ * mode stays.
+ */
+export function enterAllowed(c: {
+  entry: Entry;
+  selected: string;
+  /** The pane pane mode was entered from, if a pane. */
+  origin: string | null;
+  /** When the selection last changed in pane mode. */
+  selectedAt: number;
+  now: number;
+}): boolean {
+  if (c.entry === 'd' || c.selected === c.origin) return true;
+  return c.now - c.selectedAt >= ENTER_DWELL_MS;
 }
 
 /** At most this many focus_out a second from one frame (§6.7). */
@@ -155,6 +200,8 @@ export class FocusOutRate {
   /** Counts a focus_out from `id`; true while within the rate. */
   take(id: string): boolean {
     const t = this.now();
+    for (const [k, v] of this.seen)
+      if (k !== id && v.every((x) => t - x >= FOCUS_OUT_WINDOW_MS)) this.seen.delete(k);
     const list = (this.seen.get(id) ?? []).filter((x) => t - x < FOCUS_OUT_WINDOW_MS);
     list.push(t);
     this.seen.set(id, list);
@@ -164,8 +211,11 @@ export class FocusOutRate {
 
 /** What is read when a focus_out arrives. */
 export interface FocusOutCheck {
-  /** The frame it came from (FrameHost: its window and origin, a terminal). */
+  /** The frame it came from (FrameHost: its window and origin). */
   id: string;
+  /** Its pane's kind, as the dashboard knows it: only a terminal's is taken
+   * (the second layer; FrameHost's kind check is the first). */
+  frameKind: 'terminal' | 'app';
   el: HTMLIFrameElement;
   doc: Document;
   /** The frame the focus guard holds as given the keys by the dashboard. */
@@ -182,8 +232,10 @@ export interface FocusOutCheck {
  * iframe is the dashboard's activeElement while its document has the focus,
  * and that holds the keys by the dashboard's own give, shown, with pane mode
  * free to enter. So a frame gives away only its own keys, and only keys the
- * user gave it. (The kind check is FrameHost's; the rate is FocusOutRate's.)
+ * user gave it. (FrameHost checks the kind first; the rate is FocusOutRate's.)
  */
-export function focusOutTaken(c: FocusOutCheck): boolean {
+export function focusOutTaken(check: FocusOutCheck): boolean {
+  if (check.frameKind !== 'terminal') return false;
+  const c = check;
   return c.open && c.shown && c.granted === c.id && c.doc.activeElement === c.el && c.doc.hasFocus();
 }

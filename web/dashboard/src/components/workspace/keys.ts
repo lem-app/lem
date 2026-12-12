@@ -85,11 +85,20 @@ export function keysMovedLine(t: Named | undefined): string {
   return `${AT.workspace} ${short(t)} is no longer shown.`;
 }
 
-/** Pane mode's line (§6.4): the selected pane, and where Enter puts the keys.
- * null: the empty pane; `framed` false: a pane with nothing to type in yet. */
-export function paneHint(t: Named | null | undefined, framed: boolean): string {
-  if (t === null) return 'Empty pane: Enter to choose';
-  return framed ? `${short(t)}: Enter to type there` : short(t);
+/** Pane mode's status (§6.4), in the selected pane's own header, beside its
+ * name (and a share's mark): what Enter does there. null: the empty pane;
+ * `framed` false: a pane with nothing to type in yet. */
+export function paneStatus(t: Named | null | undefined, framed: boolean): string {
+  if (t === null) return 'Enter to choose';
+  return framed ? 'Enter to type here' : 'Selected';
+}
+
+/** The selected pane, for a screen reader (the status's own words are
+ * short): ""shell" on "nas"", or ""x", a terminal shared by "o"". */
+export function paneName(t: Named | null | undefined): string {
+  if (t === null) return 'Empty pane';
+  if (t === undefined) return 'A pane';
+  return t.guest !== undefined ? pane(t).name : short(t);
 }
 
 /** A frame found with the keys, taken back (§6.2): an app tried; a terminal

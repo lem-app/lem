@@ -92,7 +92,7 @@ import {
 } from './tiling/drag';
 import { usePaneMode } from './tiling/pane-mode';
 import { useViewPrefs } from './tiling/view-prefs';
-import { paneHint } from './keys';
+import { paneName, paneStatus } from './keys';
 import { workspaceLabel } from './WorkspaceList';
 
 /** How long after the last change and the last press no slot takes the pointer (§5.2). */
@@ -215,7 +215,6 @@ export function Tiling({
   onFull,
   beside,
   said,
-  onHint,
   typing = false,
 }: {
   view: WorkspaceView;
@@ -233,8 +232,6 @@ export function Tiling({
   onFull: (tab: Tab) => void;
   beside: (tab: Tab) => BesideAction;
   said: (s: string) => void;
-  /** Pane mode's line (§6.4), or null when pane mode is off. */
-  onHint?: (s: string | null) => void;
   /** Typing in a terminal on a phone, the keyboard up (AppShell,
    * chromeAway): the phone bar steps aside so the terminal and its key bar
    * keep the room; the pane header stays. */
@@ -294,23 +291,33 @@ export function Tiling({
     giveKeys: (key) => giveKeys(key),
   });
   const chosen = paneMode === null ? null : tiles.selected;
-  const hint =
-    paneMode === null
-      ? null
-      : (() => {
-          const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
-          return paneHint(t, t != null && t.idle === null && !accessEnded(t));
-        })();
-  useEffect(() => {
-    onHint?.(hint);
-  }, [hint, onHint]);
-  useEffect(() => () => onHint?.(null), [onHint]);
-  // The pane with the keys is told apart only among others shown; alone (a
-  // phone, one pane) it is drawn as any pane. In pane mode, the selected one.
-  const marked = chosen ?? keys;
-  const marks =
-    shownTiles.length > 1 && shownTiles.some((t) => (chosen !== null || t.key !== '') && t.key === marked);
-  const toneOf = (key: string): PaneTone => (!marks ? 'plain' : key === marked ? 'active' : 'dim');
+  // Pane mode's status, in the selected pane's own header (no pane's header
+  // or bar is covered): what Enter does there.
+  const status = (() => {
+    if (paneMode === null) return null;
+    const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
+    return {
+      text: paneStatus(t, t != null && t.idle === null && !accessEnded(t)),
+      name: paneName(t),
+      guest: t != null && t.guest !== undefined,
+      level: paneMode.entry === 'd' ? ('full' as const) : ('limited' as const),
+    };
+  })();
+  // The ring follows the keys' holder (§6.2), never the selection: in pane
+  // mode the keys are the dashboard's, so no pane has it. The pane with the
+  // keys is told apart only among others shown; alone (a phone, one pane)
+  // it is drawn as any pane. The selection has its own, quieter mark.
+  const marks = shownTiles.length > 1 && shownTiles.some((t) => t.key !== '' && t.key === keys);
+  const toneOf = (key: string): PaneTone =>
+    chosen !== null && shownTiles.length > 1
+      ? key === chosen
+        ? 'selected'
+        : 'dim'
+      : !marks
+        ? 'plain'
+        : key === keys
+          ? 'active'
+          : 'dim';
   const padding = one || full !== null ? 0 : pad(gap, hit);
   const headOf = (key: string): number => (full !== null ? 0 : (heads.get(key) ?? headDefault));
   const bodyRect = (t: Tile): Rect => bodyOf(t.rect, headOf(t.key));
@@ -677,6 +684,7 @@ export function Tiling({
                 narrow={narrow}
                 keyed={tab !== null && tab.id === keys}
                 tone={toneOf(t.key)}
+                paneStatus={t.key === chosen ? status : null}
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
                 width={t.rect.w}

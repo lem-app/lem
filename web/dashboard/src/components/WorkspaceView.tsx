@@ -224,11 +224,10 @@ interface KeysLine {
  * the top of the panes, under the tab strip, taking no pointer: in the flow
  * it would resize every frame as it came and went, and a terminal's resize
  * reaches its engine and every viewer (ADR-0015 §5.2). */
-function KeysLineView({ line, pane = false }: { line: KeysLine | null; pane?: boolean }) {
+function KeysLineView({ line }: { line: KeysLine | null }) {
   return (
     <p
       role="status"
-      data-pane-mode={pane ? 'true' : undefined}
       className={cn(
         line === null
           ? 'sr-only'
@@ -436,8 +435,6 @@ export function WorkspaceView({
   // after they moved without the user's own act; the pane that tried to take
   // them is marked meanwhile.
   const [line, setLine] = useState<KeysLine | null>(null);
-  // Pane mode's line (§6.4; Tiling): in the keys line's place while it is on.
-  const [hint, setHint] = useState<string | null>(null);
   useEffect(() => {
     if (line === null) return;
     const t = setTimeout(() => setLine(null), KEYS_LINE_MS);
@@ -625,10 +622,7 @@ export function WorkspaceView({
         )}
         {/* The keys line, over the top of the panes. */}
         <div className="relative">
-          <KeysLineView
-            line={full ? null : hint !== null ? { text: hint, tried: null } : line}
-            pane={!full && hint !== null}
-          />
+          <KeysLineView line={full ? null : line} />
         </div>
         {/* Every terminal's signals kept told whether it is looked at, as the
             tab strip's tabs do with LEM_PANES off: a pane's header is drawn
@@ -655,7 +649,6 @@ export function WorkspaceView({
           onFull={enter}
           beside={beside}
           said={setSaid}
-          onHint={setHint}
           typing={typing && !full}
         />
       </section>

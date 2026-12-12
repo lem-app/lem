@@ -663,6 +663,21 @@ in the browser's full screen, implementation notes §G.2) is kept.
   document. Entered by a frame's `focus_out`, they are unbound and so return the keys: a compromised
   terminal that sends `focus_out` after `git pus` cannot turn `h`, Enter into "select the left pane
   and type there".
+- *Amended 2026-12-12 (step 5, review of #335, S2-1): two levels.* A compromised terminal sees what
+  is typed, so it can forge `focus_out` just before keys a user types by habit, with no lure: Up,
+  Enter (a shell's history), `kill 12⏎` (a digit is a workspace), `xargs` (`x` closes). So pane mode
+  **entered by a frame's `focus_out` is limited**: arrows select; Escape leaves; Enter gives the keys
+  to the pane pane mode came from, or to a pane selected at least 500 ms before (a quicker Enter does
+  nothing and pane mode stays); every other key leaves and is dropped. Digits, Shift+arrows, `z`,
+  `h j k l` and the additions below are not bound there. **The full set** is bound only when the
+  chord is pressed in `D`'s own document, a trusted key event no frame can forge: pane mode entered
+  from `D`, or the chord pressed again in limited pane mode (the keys are `D`'s then), which
+  unlocks it. Additions, with tmux's keys, in the full set only: `%` splits right, `"` splits down,
+  `x` closes the selected pane. The ring stays with the keys' holder (§6.2); in pane mode that is
+  `D`, so no pane has it, and the selected pane has a quieter mark of its own (a dashed outline and
+  the status, below). The status is one short line in the selected pane's own header, in place of
+  its buttons ("Enter to type here"), with a share's whose mark for a shared pane (WB-11); it covers
+  no other header or bar.
 
 ### 6.5 Leaving an app by keyboard: a limit
 
@@ -1058,7 +1073,7 @@ and the bell.
 | A hostile pane | Clickjacking by layout: a click landing in a frame the user did not aim at | The cover; the settle on every rectangle change, remote ones included (§5.2; WB-06) | — |
 | Another device, the inventory, a share's end | Move the keys into a different pane, or switch the workspace | §6.3 (WB-19) | — |
 | A hostile pane | Look like another pane or like Lem's header; full screen over the whole view | Headers, borders, whose mark outside every frame at every size (§8.1; WB-11) | Fake content inside its own rectangle. **In full screen** (kept for shared apps by ruling, O-10): the pane header and the browser's address bar are hidden and the app can draw fake chrome. Chrome's full-screen notice names the app's label; **Firefox's names `lem.gg`**, so on Firefox the notice vouches for Lem over the app's fake chrome |
-| A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another pane | Pane mode's hint names the target; unbound keys return; no `h j k l` after a frame's `focus_out` (§6.4; WB-05) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
+| A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another pane | Pane mode's hint names the target; unbound keys return; after a frame's `focus_out` only arrows, Escape and a deliberate Enter (500 ms after a new selection) are bound, the rest only once the chord is pressed in `D` (§6.4, amended 2026-12-12; WB-05) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
 | A hostile program | Trigger the chord or pane mode | Only a trusted `keydown` in the frame (WB-04) | — |
 | A hostile program | Claim attention (`blocked`, bells) | Enums, rate-capped, display only, its own pane (§10; WB-14) | The user looks at that pane |
 | A hostile shared app | Take the guest's relay quota and allowance with harvested credentials | Existing weakness (§8.4); away shared apps suspended; a second handle and allowance per guest for shares, on their own track | Until O-11 is built, as today; after it, shares can starve each other |
