@@ -588,6 +588,8 @@ export function WorkspaceView({
         )}
         style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
         aria-label="Workspace"
+        // Pane mode's chord (ADR-0015 §6.4), for assistive technology.
+        aria-keyshortcuts="Control+Shift+Space"
         data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
         data-panes="tiling"
         data-layout={view.layout}

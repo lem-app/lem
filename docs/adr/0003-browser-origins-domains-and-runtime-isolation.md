@@ -255,6 +255,10 @@ the PIN, routing and `open`, all of which ADR-0002 deletes. It is replaced by th
 | F→D | `answer` | `cid`, `sdp`. `D` checks that the answer's fingerprint equals `fp_B` |
 | F→D | `state` | `cid`, `s` (`open`\|`closed`\|`failed`). Display only. It never triggers a reconnect |
 
+*2026-12-12 (ADR-0015 §6.7, step 5):* plus `focus_out` (F→D, no fields): a terminal's pane-mode
+chord, taken from terminal frames only and only from the one holding the keys by `D`'s give. The
+whole list is `docs/protocol/messages.md`.
+
 **Reconnects** are `D`'s decision only: a click, or a CP-relayed host close. They are capped at
 3 per resource per 5 minutes (ADR-0002 N-30).
 

@@ -1208,6 +1208,11 @@ type FrameKeys struct {
 	Has bool `json:"has"`
 }
 
+// FrameFocusOut is a terminal frame's word that the user pressed the
+// pane-mode chord there (ADR-0015 §6.4, §6.7). It carries nothing; D takes
+// it only from a terminal frame holding the keys by D's give.
+type FrameFocusOut struct{ FrameEnvelope }
+
 // FrameCopySupported is a terminal frame's word that the engine carries
 // program copies (its SYN reply said so).
 type FrameCopySupported struct{ FrameEnvelope }

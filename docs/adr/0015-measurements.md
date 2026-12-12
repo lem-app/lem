@@ -17,9 +17,10 @@ depend on the name, and mentions of production's frame domain below say `lemhost
 
 ## Verdict
 
-- **Stop rules.** **M-3 fires on existing evidence** (Chromium users who can
-  only relay take 5 allocations a connection, so 3 panes at `user-quota` 16,
-  under 4: `user-quota` goes to the owner before step 6, O-11). **M-1 fires on
+- **Stop rules.** **M-3 fired on existing evidence** (Chromium users who can
+  only relay took 5 allocations a connection, so 3 panes at `user-quota` 16,
+  under 4) and is **fixed** without touching `user-quota` (ADR-0015 §7.7,
+  2026-12-12: 2 a connection, 8 panes; "M-3: relay allocations" below). **M-1 fires on
   Playwright's WebKit** (with one other pane streaming the echo is over 50 ms
   at every visible size, headed and headless), not on Chromium; Safari on a
   laptop (step 1) decides whether it fires for a shipping browser, so the
@@ -237,10 +238,25 @@ its own process (M-1). Not binding.
 
 ### M-3: relay allocations
 
-Not measurable here (no real coturn, no real ICE). Existing evidence and the
-procedure: "M-3 and M-9" below. **The stop rule fires on existing evidence for
-Chromium relay-only users** (5 allocations a connection, 3 panes at
-`user-quota` 16).
+Not measurable in this measurement harness (no real coturn, no real ICE);
+measured instead in the e2e harness, which runs the pinned coturn 4.19.2 with
+the template and production's two URLs (`turn:` on UDP 3478, `turns:` on TCP
+443). **The stop rule fired for Chromium relay-only users** (5 allocations a
+connection, 3 panes at `user-quota` 16) and the fix of ADR-0015 §7.7 (over UDP
+first, TCP and TLS only as the fallback) brings it to 2:
+
+| Relay-only connection, 2026-12-12 | Before | After |
+|---|---|---|
+| pion browser model and engine (`TestRelayQuotaPerUser`) | 4 a connection; 4 at once, the 5th refused | 2 a connection; 8 at once, the 9th refused |
+| Chromium and engine (`relay.spec.ts`, "each holds at most 2") | 5, 5, 5; the 4th tab refused at 16 held | 2, 2, 2, 2 for 4 tabs (measured); 8 tabs held at once, 16 allocations, 2 each (measured once, in the review's gate run; the spec holds 4, as 8 overran the lane's TURN mint limit) |
+| Firefox and engine | not measured | 2, 2, 2, 2 for 4 tabs; 8 at user-quota 16 extrapolated |
+| WebKit (Playwright's) and engine | not measured | 2, 2, 2, 2 for 4 tabs; 8 at user-quota 16 extrapolated |
+| Machine c's UDP blocked (`nat.spec.ts`, relay only) | connects at once | connects over `turns:` after the engine's 2 s wait: 2.6 s after the click (Chromium), 2.8 s (Firefox), 3.3 s (WebKit), 2.2 s (pion, `TestBehindNAT`) |
+
+Why it was 4 and 5: each end allocated once per TURN URL; Chromium makes two
+`turns:` allocations (coturn logged two TLS sessions in the same millisecond
+for every Chromium tab). The `auto` cost per browser on the hosted service is
+still the procedure below.
 
 ### M-4: focus
 
@@ -664,15 +680,18 @@ changes a server, a setting or a quota.
 ### M-3: relay allocations per live pane
 
 What is known already (docs/operations/coturn.md, H1, coturn 4.19.2): a
-relay-only connection holds **4** allocations with pion at both ends and **5**
-when the browser is Chromium, which opens two `turns:` allocations; an `auto`
+relay-only connection held **4** allocations with pion at both ends and **5**
+when the browser is Chromium, which opens two `turns:` allocations, until the
+fix of ADR-0015 §7.7 (2026-12-12: **2**, one per end, over UDP first; with an
+engine released before it, 3 in Chromium); an `auto`
 connection holds the browser end's only (pion 2, Firefox 1-2, Chromium "none
 logged" for tabs that went direct, so its real cost is unmeasured). At
-`user-quota` 16 a relay-only user holds **4 live panes, 3 on Chromium** (the 4th
-Chromium pane needs allocations 16-20). **So M-3's stop rule already fires for
-Chromium relay-only users** ("a relayed user cannot hold 4 live panes"):
-`user-quota` goes to the owner before step 6 (O-11). What is left to measure is
-the `auto` cost per browser.
+`user-quota` 16 a relay-only user held **4 live panes, 3 on Chromium**, so M-3's
+stop rule fired; after the fix **8** (5 with an older engine). What is left to
+measure on the hosted service is the `auto` cost per browser, and the relay-only
+count there (step 5 below: expect 2 a pane, 1 at each end; on a network that
+blocks UDP the browser end holds its `turns:` allocations instead, 1 in Firefox
+and 2 in Chromium, so 2 or 3 a pane).
 
 Procedure (a test account, one browser at a time, 20 minutes each):
 
@@ -702,8 +721,8 @@ Procedure (a test account, one browser at a time, 20 minutes each):
    pane that relayed, per relay-only pane; the pane count at which a 486 first
    appears.
 
-Decision: if a relay-only user cannot hold 4 panes (already true on Chromium),
-`user-quota` is the owner's call before step 6; with the `auto` count, §7.1's
+Decision: if a relay-only user cannot hold 4 panes (true on Chromium before
+the fix of ADR-0015 §7.7), `user-quota` is the owner's call before step 6; with the `auto` count, §7.1's
 "about 8 `auto` per user" is confirmed or corrected.
 
 ### M-9: battery on a phone

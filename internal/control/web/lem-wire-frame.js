@@ -136,6 +136,12 @@ export const FRAME_CONTRACT = Object.freeze({
           "fields": {},
           "when": "D gives the frame the keys (ADR-0015 §6: a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself"
         },
+        "focus_out": {
+          "adr": "ADR-0015 §6.4, §6.7",
+          "dir": "frame→D",
+          "fields": {},
+          "when": "a terminal's: the user pressed the pane-mode chord (Ctrl+Shift+Space, a trusted keydown, taken before the view-mode branch and before xterm, so it reaches no program) while this frame had the keys and was armed; the frame cancels the key and sends this. It carries nothing. D takes it only from a terminal frame (an app frame's realm is app script's: dropped whatever it says), only while that frame's iframe is D's activeElement, document.hasFocus() is true and the frame holds the keys by D's own give, only in the Workspaces view with panes, at most 4 a second per frame (every one received counts); then D takes the keys into its own document and enters pane mode with that pane selected. A terminal frame can give away only its own keys, and no key typed in pane mode reaches any frame. It grants nothing"
+        },
         "fp": {
           "adr": "ADR-0003 §5",
           "dir": "frame→D",

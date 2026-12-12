@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MAX_ICE_PER_CID, ResourceFrame, offerMode, selectedPath } from '../lem-frame.js';
+import { MAX_ICE_PER_CID, ResourceFrame, iceServersFor, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
 import { FLAG_SYN, SwspChannel } from '../connection.js';
 import { encodeBase64Url } from '../lem-protocol.js';
 
@@ -82,7 +82,7 @@ class FakePC {
     close() { this.closed = true; }
 }
 
-function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {} } = {}) {
+function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {}, relayFallbackMs, retireGraceMs } = {}) {
     FakePC.instances = [];
     FakePC.answerFp = null;
     FakePC.sldGate = null;
@@ -103,6 +103,8 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
     const frame = new ResourceFrame({
         kind, win, rtc: { RTCPeerConnection: FakePC }, config,
         hooks: { onSession: (s) => sessions.push(s), ...hooks },
+        ...(relayFallbackMs === undefined ? {} : { relayFallbackMs }),
+        ...(retireGraceMs === undefined ? {} : { retireGraceMs }),
     });
     const started = frame.start();
     const send = (data, { source = parent, origin = CP, ports = [] } = {}) => {
@@ -206,8 +208,8 @@ test('init only matches the configured port', async () => {
     assert.equal(s.frame.state, 'inert');
 });
 
-async function ready() {
-    const s = setup();
+async function ready(opts = {}) {
+    const s = setup(opts);
     s.send(initFor('terminal'));
     await settle();
     s.send({ v: 1, t: 'prepare' });
@@ -312,6 +314,116 @@ test('offer applied, answer posted, relay-only honoured', async () => {
     const ice = s.posted.filter((p) => p.msg.t === 'ice');
     assert.equal(ice.length, 1);
     assert.match(ice[0].msg.candidate, /typ relay/);
+});
+
+// ADR-0015 §7.7 (M-3): relay only, the frame gathers over UDP first and
+// over TCP and TLS only when UDP gives no relay candidate, so a relay-only
+// tab holds one relay allocation, not one per TURN URL (Chromium: three).
+const PRODUCTION_ICE = [
+    { urls: ['stun:turn.lem.test:3478'] },
+    { urls: ['turn:turn.lem.test:3478?transport=udp', 'turns:turn.lem.test:443?transport=tcp'], username: '1:h', credential: 'c' },
+];
+const RELAY = 'candidate:2 1 udp 1 192.0.2.1 6000 typ relay raddr 0.0.0.0 rport 0';
+const turnUrls = (pc) => pc.cfg.iceServers.flatMap((x) => x.urls).filter((u) => !u.startsWith('stun'));
+
+test('relayUrlTier and relayTiers split as wire.RelayTiers does', () => {
+    assert.equal(relayUrlTier('stun:a:3478'), 0);
+    assert.equal(relayUrlTier('turn:a:3478'), 1);
+    assert.equal(relayUrlTier('TURN:a:3478?transport=UDP'), 1);
+    assert.equal(relayUrlTier('turn:a:3478?transport=tcp'), 2);
+    assert.equal(relayUrlTier('turns:a:443?transport=tcp'), 2);
+    const [first, fallback] = relayTiers(PRODUCTION_ICE);
+    assert.deepEqual(first, [PRODUCTION_ICE[0], { ...PRODUCTION_ICE[1], urls: ['turn:turn.lem.test:3478?transport=udp'] }]);
+    assert.deepEqual(fallback, [PRODUCTION_ICE[0], { ...PRODUCTION_ICE[1], urls: ['turns:turn.lem.test:443?transport=tcp'] }]);
+    assert.equal(relayTiers([{ urls: ['turn:a:3478'], username: 'u', credential: 'c' }]), null);
+    assert.equal(relayTiers([{ urls: ['turns:a:443'], username: 'u', credential: 'c' }]), null);
+});
+
+test('relay only: UDP first; the answer waits for its relay candidate, and TCP/TLS is never gathered', async () => {
+    const s = await ready({ relayFallbackMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'the throwaway PC and one real PC');
+    const pc = FakePC.instances[1];
+    assert.deepEqual(turnUrls(pc), ['turn:turn.lem.test:3478?transport=udp']);
+    assert.ok(!s.types().includes('answer'), 'no answer before the tier is chosen');
+    pc.onicecandidate({ candidate: { candidate: RELAY } });
+    await settle();
+    assert.equal(FakePC.instances.length, 2);
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
+    const ice = s.posted.filter((p) => p.msg.t === 'ice');
+    assert.equal(ice.length, 1);
+    assert.equal(ice[0].msg.candidate, RELAY);
+});
+
+test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and its answer alone is posted', async () => {
+    const s = await ready({ relayFallbackMs: 30, retireGraceMs: 150 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:9 1 udp 1 198.51.100.1 7000 typ relay raddr 0.0.0.0 rport 0' });
+    await settle();
+    const udp = FakePC.instances[1];
+    await new Promise((r) => setTimeout(r, 60));
+    await settle();
+    assert.equal(FakePC.instances.length, 3, 'a second real PC');
+    const tls = FakePC.instances[2];
+    assert.equal(s.frame.tier, 2);
+    assert.ok(!udp.closed, 'the UDP tier\'s PC stays open for its grace: a late allocation is released, not orphaned');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(udp.closed, 'the UDP tier\'s PC is closed after its grace');
+    assert.deepEqual(turnUrls(tls), ['turns:turn.lem.test:443?transport=tcp']);
+    assert.equal(tls.cfg.iceTransportPolicy, 'relay');
+    assert.equal(tls.cert, s.frame.cert, 'the same certificate: the permit binds it');
+    assert.equal(tls.srd.length, 1);
+    assert.equal(tls.added.length, 1, 'the host candidate taken before is given to the new PC');
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
+    udp.onicecandidate({ candidate: { candidate: RELAY } });   // the old PC, late: dropped
+    tls.onicecandidate({ candidate: { candidate: RELAY.replace('6000', '6001') } });
+    const ice = s.posted.filter((p) => p.msg.t === 'ice');
+    assert.equal(ice.length, 1);
+    assert.match(ice[0].msg.candidate, /6001/);
+});
+
+test('[secure] relay only, on the fallback tier: no non-relay candidate leaves, and the PC gathers relay only', async () => {
+    const s = await ready({ relayFallbackMs: 20, retireGraceMs: 20 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    await settle();
+    const tls = FakePC.instances[2];
+    assert.equal(tls.cfg.iceTransportPolicy, 'relay');
+    tls.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
+    tls.onicecandidate({ candidate: { candidate: 'candidate:3 1 udp 1 203.0.113.9 5001 typ srflx raddr 10.0.0.1 rport 5000' } });
+    tls.onicecandidate({ candidate: { candidate: 'candidate:4 1 tcp 1 10.0.0.1 9 typ host tcptype active' } });
+    const ice = s.posted.filter((p) => p.msg.t === 'ice' && p.msg.candidate !== '');
+    assert.equal(ice.length, 0, 'no host, srflx or TCP candidate of the fallback tier leaves the frame');
+});
+
+test('a teardown during the wait closes both PCs and posts no answer', async () => {
+    const s = await ready({ relayFallbackMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    await settle();
+    assert.ok(FakePC.instances[1].closed);
+    assert.equal(FakePC.instances.length, 2, 'no fallback PC');
+    assert.ok(!s.types().includes('answer'));
+});
+
+test('iceServersFor: the servers of one gather, for the start and a restart', () => {
+    assert.deepEqual(iceServersFor(PRODUCTION_ICE, false, 1), { servers: PRODUCTION_ICE, tier: 0 });
+    assert.deepEqual(iceServersFor(PRODUCTION_ICE, true, 1), { servers: relayTiers(PRODUCTION_ICE)[0], tier: 1 });
+    assert.deepEqual(iceServersFor(PRODUCTION_ICE, true, 2), { servers: relayTiers(PRODUCTION_ICE)[1], tier: 2 });
+    const udpOnly = [{ urls: ['turn:a:3478'], username: 'u', credential: 'c' }];
+    assert.deepEqual(iceServersFor(udpOnly, true, 2), { servers: udpOnly, tier: 0 });
+});
+
+test('auto keeps every TURN URL at once', async () => {
+    const s = await ready();
+    s.send(offer({ transport: 'auto', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    assert.deepEqual(turnUrls(FakePC.instances[1]), ['turn:turn.lem.test:3478?transport=udp', 'turns:turn.lem.test:443?transport=tcp']);
+    assert.ok(s.types().includes('answer'));
 });
 
 test('an offer is applied once: a second one, for any cid, makes no second connection', async () => {
@@ -755,4 +867,78 @@ test('[secure] relay only: a host candidate the host sends is not applied, in an
     s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:4 1 udp 1 192.0.2.1 6001 typ relay raddr 0.0.0.0 rport 0' });
     await settle();
     assert.deepEqual(pc.added.map((c) => / typ (\w+)/.exec(c.candidate)[1]), ['relay', 'relay']);
+});
+
+// ---- ICE restart, relay only in tiers (ADR-0017 with ADR-0015 §7.7) -----------
+
+/** A relay-only session opened on the UDP tier, with production's servers. */
+async function relaySession(readyOpts) {
+    const s = await ready(readyOpts);
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    const pc = FakePC.instances[1];
+    pc.onicecandidate({ candidate: { candidate: RELAY } });
+    await settle();
+    const sent = [];
+    const dc = { readyState: 'open', send: (b) => sent.push(SwspChannel.parseFrame(b)), close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    assert.equal(s.frame.tier, 1);
+    return { s, pc, dc, sent };
+}
+
+test('[secure] a relay-only restart allocates on its tier\'s TURN URLs only, and only relay candidates leave', async () => {
+    const { s, pc } = await relaySession({ relayFallbackMs: 10_000 });
+    const answers = () => s.posted.filter((p) => p.msg.t === 'answer').length;
+    s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'the same PeerConnection');
+    assert.deepEqual(turnUrls(pc), ['turn:turn.lem.test:3478?transport=udp'], '[secure] one tier, one allocation');
+    assert.equal(pc.cfg.iceTransportPolicy, 'relay', '[secure] relay only');
+    assert.equal(answers(), 1, 'the answer waits for a relay candidate on its tier');
+    pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
+    pc.onicecandidate({ candidate: { candidate: RELAY.replace('6000', '6100') } });
+    await settle();
+    assert.equal(answers(), 2);
+    const ice = s.posted.filter((p) => p.msg.t === 'ice' && p.msg.candidate !== '').map((p) => p.msg.candidate);
+    assert.deepEqual(ice.slice(1), [RELAY.replace('6000', '6100')], '[secure] no host candidate of the restart leaves');
+});
+
+test('a relay-only restart that gathers no relay candidate answers anyway, and the next restart gathers on the other tier', async () => {
+    const { s, pc, dc } = await relaySession({ relayFallbackMs: 30 });
+    s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+    await settle();
+    await new Promise((r) => setTimeout(r, 60));
+    await settle();
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 2, 'answered after the wait');
+    assert.equal(s.frame.tier, 2, 'the next restart\'s tier');
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
+    s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'still the same PeerConnection');
+    assert.deepEqual(turnUrls(pc), ['turns:turn.lem.test:443?transport=tcp']);
+});
+
+test('[secure] a PeerConnection of a tier given up on never takes a restart', async () => {
+    const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    await settle();
+    const [, udp, tls] = FakePC.instances;
+    const dc = { readyState: 'open', send() {}, close() {} };
+    tls.ondatachannel({ channel: dc });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+    await settle();
+    assert.equal(udp.srd.length, 1, '[secure] the retired PC took nothing');
+    assert.equal(udp.configured, undefined, '[secure] nor any servers');
+    assert.equal(tls.srd.length, 2);
+    udp.iceConnectionState = 'disconnected';
+    udp.oniceconnectionstatechange?.();
+    assert.ok(!s.posted.some((p) => p.msg.t === 'state' && p.msg.s === 'disconnected'), 'the retired PC says nothing');
 });

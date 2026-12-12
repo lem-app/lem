@@ -1335,6 +1335,7 @@ func examples() map[string][]example {
 		"frame/copy_ask":       {ex("ok", wire.FrameCopyAsk{FrameEnvelope: fenv()})},
 		"frame/copy_supported": {ex("ok", wire.FrameCopySupported{FrameEnvelope: fenv()})},
 		"frame/keys":           {ex("has", wire.FrameKeys{FrameEnvelope: fenv(), Has: true}), ex("lost", wire.FrameKeys{FrameEnvelope: fenv()})},
+		"frame/focus_out":      {ex("ok", wire.FrameFocusOut{FrameEnvelope: fenv()})},
 		"frame/view_size":      {ex("ok", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 120, Rows: 40}), ex("smallest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 2, Rows: 2}), ex("largest", wire.FrameViewSize{FrameEnvelope: fenv(), CID: cid, Cols: 1000, Rows: 1000})},
 		"frame/stream_end":     {ex("refused", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "refused"}), ex("ended", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "ended"})},
 		"frame/title":          {ex("ok", wire.FrameTitle{FrameEnvelope: fenv(), S: "vim main.go — ~/src/lem"}), ex("none", wire.FrameTitle{FrameEnvelope: fenv()}), ex("longest", wire.FrameTitle{FrameEnvelope: fenv(), S: strings.Repeat("é", 60)})},
@@ -1701,6 +1702,14 @@ func handRejects(channel string) []Case {
 			rj("status-case", "status", `{"v":1,"t":"status","s":"Working"}`, "states are lower case"),
 			rj("status-msg", "status", `{"v":1,"t":"status","s":"blocked","msg":"Allow rm -rf?"}`, "SECURE: no text from the program"),
 			rj("status-progress", "status", `{"v":1,"t":"status","s":"working","progress":50}`, "no progress"),
+			rj("focus-out-pane", "focus_out", `{"v":1,"t":"focus_out","pane":"tab_01JDX5Q0Z8K3M4N5P6R7S8T9TB"}`, "SECURE: focus_out names no pane: a frame gives away only its own keys"),
+			rj("focus-out-key", "focus_out", `{"v":1,"t":"focus_out","key":"l"}`, "SECURE: focus_out carries no key"),
+			rj("focus-out-select", "focus_out", `{"v":1,"t":"focus_out","select":"left"}`, "SECURE: focus_out carries no selection or command"),
+			rj("focus-out-text", "focus_out", `{"v":1,"t":"focus_out","s":"press → then Enter"}`, "SECURE: focus_out carries no text"),
+			rj("focus-out-v2", "focus_out", `{"v":2,"t":"focus_out"}`, "v is 1"),
+			rj("focus-out-null", "focus_out", `{"v":1,"t":"focus_out","has":null}`, "focus_out carries nothing"),
+			rj("focus-out-case", "focus_out", `{"v":1,"t":"Focus_Out"}`, "the type is exact"),
+			rj("focus-out-padded-over-cap", "focus_out", `{"v":1,"t":"focus_out"`+strings.Repeat(" ", 81920)+`}`, "SECURE: valid except for size: the 80 KiB frame cap"),
 			rj("padded-over-cap", "prepare", `{"v":1,"t":"prepare"`+strings.Repeat(" ", 81920)+`}`, "valid except for size: the 80 KiB frame cap"),
 		}
 	case wire.ChanOperation:

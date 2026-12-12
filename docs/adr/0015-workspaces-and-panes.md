@@ -89,7 +89,7 @@ tabbed view; "a workspace" is one of the new layouts (§3.1, §3.5).
   `internal/cp/live/api.go:176-178`]; a guest 2 connections per person per resource, counted until
   closed [V `internal/cp/live/shares.go:60-63`, `:766-786`]; 8 attachments per terminal [V
   `internal/engine/resources/manager.go:81`]; coturn `user-quota` 16 [V
-  `deploy/coturn/turnserver.conf:56`], 3 to 4 relay-only connections or about 8 `auto` ones per user
+  `deploy/coturn/turnserver.conf:56`], 3 to 4 relay-only connections (8 after §7.7's fix) or about 8 `auto` ones per user
   (ADR-0006 §3.6 [V `docs/adr/0006-deployment-hosted-and-self-hosted.md:204`]). A **first** connect
   refused `rate_limited` fails with **Try again**; only a recovery waits [V
   `web/dashboard/src/runtime/connection.ts:601-616`, `:1097`].
@@ -663,6 +663,21 @@ in the browser's full screen, implementation notes §G.2) is kept.
   document. Entered by a frame's `focus_out`, they are unbound and so return the keys: a compromised
   terminal that sends `focus_out` after `git pus` cannot turn `h`, Enter into "select the left pane
   and type there".
+- *Amended 2026-12-12 (step 5, review of #335, S2-1): two levels.* A compromised terminal sees what
+  is typed, so it can forge `focus_out` just before keys a user types by habit, with no lure: Up,
+  Enter (a shell's history), `kill 12⏎` (a digit is a workspace), `xargs` (`x` closes). So pane mode
+  **entered by a frame's `focus_out` is limited**: arrows select; Escape leaves; Enter gives the keys
+  to the pane pane mode came from, or to a pane selected at least 500 ms before (a quicker Enter does
+  nothing and pane mode stays); every other key leaves and is dropped. Digits, Shift+arrows, `z`,
+  `h j k l` and the additions below are not bound there. **The full set** is bound only when the
+  chord is pressed in `D`'s own document, a trusted key event no frame can forge: pane mode entered
+  from `D`, or the chord pressed again in limited pane mode (the keys are `D`'s then), which
+  unlocks it. Additions, with tmux's keys, in the full set only: `%` splits right, `"` splits down,
+  `x` closes the selected pane. The ring stays with the keys' holder (§6.2); in pane mode that is
+  `D`, so no pane has it, and the selected pane has a quieter mark of its own (a dashed outline and
+  the status, below). The status is one short line in the selected pane's own header, in place of
+  its buttons ("Enter to type here"), with a share's whose mark for a shared pane (WB-11); it covers
+  no other header or bar.
 
 ### 6.5 Leaving an app by keyboard: a limit
 
@@ -743,7 +758,7 @@ exhausts the process takes the whole dashboard tab (§7.6). Safari's model is a 
 | Browser peer connections | Chromium 500 per process; Firefox and WebKit none reached at 600 (M-2) | Not binding: the hard cap of 20 is far under half (250) |
 | Memory, CPU, echo latency | M-1, §12 | The visible and live caps (§4.8) |
 | WebGL contexts | Not used (DOM renderer) | If a GPU renderer comes: a context only while the frame's box is non-zero, DOM fallback on loss; M-8 (16 per process on Chromium and WebKit) |
-| Relay, `user-quota` 16 | Relay-only: 4 allocations per connection with pion at both ends, **5 with Chromium**; `auto` cost unmeasured | A relay-only Chromium user holds **3** live panes; the next is refused by coturn and its card says the relay limit was reached. M-3's stop rule fired: the fix is on the relay track and must land before step 6 (§7.7) |
+| Relay, `user-quota` 16 | Relay-only: **2 allocations** per connection, one per end, over UDP first (§7.7; before it 4 with pion at both ends, 5 with Chromium); `auto` cost unmeasured | A relay-only user holds **8** live panes (5 with an engine released before the fix); the next is refused by coturn and its card says the relay limit was reached. M-3 fired and is fixed (§7.7) |
 | Permits: 30 per user per minute, 12 per resource per 5 min | Per user, all devices | §7.3 paces starts under them |
 | TURN credentials: 90 per user per 10 min | Per user, all devices | §7.3 |
 | Reconnect cap, 3 per resource per 5 min | Automatic reconnects and clicks | A start or resume is a first connection, not a reconnect |
@@ -841,16 +856,64 @@ new connection was made in 2 minutes. So step 6 **requires**:
 The crash itself is a residual (§11.2): on Chromium one pane, on WebKit (and Safari, if confirmed)
 the whole dashboard tab until reloaded; the user suspends or removes the pane (O-12).
 
-### 7.7 Relay allocations (M-3 fired)
+### 7.7 Relay allocations (M-3 fired; fixed 2026-12-12)
 
 M-3's stop rule fired on existing evidence (`docs/operations/coturn.md`, H1): a relay-only
-connection holds 4 allocations with pion at both ends and **5 when the browser is Chromium**, which
-opens two `turns:` allocations, so at `user-quota` 16 a relay-only Chromium user holds **3** live
-panes, under the 4 the rule asks for. The `auto` cost per browser is still to be measured on the
-hosted service (the measurements' M-3 procedure). The fix (fewer allocations per connection, relay
-only after a direct attempt fails, and the quota) is tracked on the relay track and **must land
-before build step 6**. The separate relay bucket for what is shared with a user (O-11) landed as
-PR #250 (amended 2026-12-10).
+connection held 4 allocations with pion at both ends and **5 when the browser is Chromium**, so at
+`user-quota` 16 a relay-only Chromium user held **3** live panes, under the 4 the rule asks for.
+
+**Why.** Every end of a relay-only connection allocates once per TURN URL it is given, and the
+control plane gives both ends both of production's: `turn:` over UDP 3478 and `turns:` on TCP 443
+[V `internal/cp/turn/turn.go:144-169`; `internal/cp/live/browser.go:300-303`, relay only: the
+host gets the browser's servers]. pion does one allocation per URL; Chromium one over UDP and
+**two** over `turns:` (coturn logged two TLS allocations within the same millisecond for every
+Chromium tab, measured 2026-12-12). So 2 + 2 with pion at both ends, 3 + 2 with Chromium. None of
+them is given back while the connection lives.
+
+**The fix (2026-12-12): over UDP first, TCP and TLS only as the fallback.** Relay only, each end
+gathers on the `turn:` URLs over UDP alone; only if no relay candidate comes within 2 s
+(`wire.RelayFallbackAfter`, `lem-frame.js` `RELAY_FALLBACK_MS`) does it build a new
+PeerConnection on the `turns:` and `turn:?transport=tcp` URLs instead. The offer (the engine) and
+the answer (the frame) leave only once the tier is chosen, so the other end only ever sees one
+PeerConnection; nothing in the wire changes. Rules that came with the review (PR #333):
+
+- **Never on the control channel.** The engine chooses the tier off its control read loop, per
+  connection: a revoke, a `lease.extend` and every other connection's signalling are read while a
+  connection waits, and a revoke or the lease's end during the wait ends it there (no TCP or TLS
+  allocation, no offer).
+- **The PeerConnection given up on stays open for 10 s** (`retireGrace`, `RETIRE_GRACE_MS`), then
+  closes: an Allocate over UDP granted after the 2 s gets its relay candidate and is released
+  (a Refresh with lifetime 0). Closed at once, such an allocation outlives its client and holds the
+  user's quota until coturn's lifetime ends (600 s): measured with pion (an in-process relay whose
+  UDP answers come 800 ms late: closed at once, the late allocation was never released; kept open,
+  it was released at the end of the grace). What browsers do with an Allocate in flight at
+  `close()` is not measured. So an end that falls back holds one more allocation for at most 10 s.
+- **An ICE restart chooses its tier again.** A PeerConnection cannot take back an offer it set,
+  so the engine asks first: if the relay's UDP address answers a STUN Binding request over UDP
+  within 2 s (no allocation, no credential), the restart gathers over UDP, else over TCP and TLS;
+  one offer. The frame records its tier (`iceServersFor`, `this.tier`); its restart half (ADR-0017,
+  built separately) gathers with `iceServersFor(fresh servers, relay, tier)`, starting from the
+  tier it is on, and moves to the other tier at the next restart when a restart's gather finds no
+  relay candidate within 2 s.
+
+**Measured after it** (e2e harness, coturn 4.19.2, production's two URLs): **2 allocations** per
+relay-only connection, one per end, with pion at both ends (`TestRelayQuotaPerUser`: **8**
+connections held at once, the 9th refused) and with Chromium, Firefox and Playwright's WebKit
+(`relay.spec.ts`: 2 for each of 4 tabs held at once; Chromium held 8, 16 allocations, in one
+run). **8 panes** for Firefox and WebKit is extrapolated from 2 per connection. A network
+that drops UDP at the engine still connects, over `turns:`, about 2 s later (`nat.spec.ts`,
+machine c's UDP blocked: relay only opened 2.6-3.3 s after the click in the three browsers;
+`TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked`), and then costs 1 (pion) or 2 (Chromium, two
+`turns:` allocations) at that end; a browser whose own UDP is blocked is covered by the frame's
+unit tests only. `user-quota` and every other limit stay as they were.
+
+**Where it is live.** The browser's half (`lem-frame.js`) is live on deploy: a Chromium tab with
+an engine released before the fix costs 1 + 2 = 3, so **5 panes** (worked out, not measured). The engine's half ships with
+the next engine release; from then on 2, 8 panes. `auto` is unchanged: its host gets STUN only
+already, and its browser end still allocates on both URLs (pion 2, Chromium up to 3) for the
+connection's life; its real cost on the hosted service is still the measurements' M-3 procedure.
+The separate relay bucket for what is shared with a user (O-11) landed as PR #250 (amended
+2026-12-10).
 
 ## 8. Cross-machine and sharing (Q5)
 
@@ -1058,13 +1121,13 @@ and the bell.
 | A hostile pane | Clickjacking by layout: a click landing in a frame the user did not aim at | The cover; the settle on every rectangle change, remote ones included (§5.2; WB-06) | — |
 | Another device, the inventory, a share's end | Move the keys into a different pane, or switch the workspace | §6.3 (WB-19) | — |
 | A hostile pane | Look like another pane or like Lem's header; full screen over the whole view | Headers, borders, whose mark outside every frame at every size (§8.1; WB-11) | Fake content inside its own rectangle. **In full screen** (kept for shared apps by ruling, O-10): the pane header and the browser's address bar are hidden and the app can draw fake chrome. Chrome's full-screen notice names the app's label; **Firefox's names `lem.gg`**, so on Firefox the notice vouches for Lem over the app's fake chrome |
-| A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another pane | Pane mode's hint names the target; unbound keys return; no `h j k l` after a frame's `focus_out` (§6.4; WB-05) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
+| A compromised terminal frame (an xterm bug fed hostile output) | Send `focus_out` and lure the user into another pane | Pane mode's hint names the target; unbound keys return; after a frame's `focus_out` only arrows, Escape and a deliberate Enter (500 ms after a new selection) are bound, the rest only once the chord is pressed in `D` (§6.4, amended 2026-12-12; WB-05) | A user who follows the lure; the frame already has its own machine's shell (ADR-0003 §7) |
 | A hostile program | Trigger the chord or pane mode | Only a trusted `keydown` in the frame (WB-04) | — |
 | A hostile program | Claim attention (`blocked`, bells) | Enums, rate-capped, display only, its own pane (§10; WB-14) | The user looks at that pane |
 | A hostile shared app | Take the guest's relay quota and allowance with harvested credentials | Existing weakness (§8.4); away shared apps suspended; a second handle and allowance per guest for shares, on their own track | Until O-11 is built, as today; after it, shares can starve each other |
 | A hostile shared app | Crash the frame process it runs in | Liveness check and reload; no crash loop after a tab crash; the user suspends or removes it (§7.6; WB-21) | Chromium: its own pane. WebKit (Safari if confirmed): the whole dashboard tab until reloaded |
 | A forged document | Open someone else's resource or share | IDs grant nothing; the CP's checks (§4.2, §4.3; WB-08) | — |
-| Many panes | Exhaust permits, credentials, relay, the engine | Caps, hysteresis, pacing (§7; WB-12) | A relay-only Chromium user has 3 live panes until the relay fix (§7.7) |
+| Many panes | Exhaust permits, credentials, relay, the engine | Caps, hysteresis, pacing (§7; WB-12) | A relay-only user has 8 live panes at `user-quota` 16 (5 until the engine release with the relay fix, §7.7) |
 | A guest | Keep using a pane after Stop sharing | Revocation as today; Access ended (WB-15) | — |
 | The owner | Not knowing who is in a shared resource shown small | Presence and Stop sharing in every header, never truncated (§8.1; WB-15) | — |
 
@@ -1109,7 +1172,7 @@ and M-11 are unmeasured.
 |---|---|---|---|
 | M-1 | Echo latency in the focused terminal with 0, 1, 4 and 7 others streaming; memory of every process; which frames share a process | Visible cap = the largest of 4, 6, 8 keeping echo p95 under 50 ms, **measured from the key's `keydown` to the character in the terminal's DOM** (`dom`); by the time it is painted even an idle pane is near 50 ms, since xterm waits a frame to write. Soft cap = the largest of 8, 12, 16 under 1.5 GB. Under 4 visible: stop | **Chromium:** 8 visible holds with up to 4 others streaming (34-38 ms), degrades past that (77-83 ms with 7), CPU-bound. **Playwright's WebKit:** degrades with any other pane streaming (95-255 ms): the rule fires there; Safari is a real-device check. Live 16/20 under 1.5 GB on both. Starting caps in §4.8 |
 | M-2 | Peer connections before failure | Hard cap at most half the lowest | Chromium 500 per process; not binding |
-| M-3 | Relay allocations per live pane | If a relayed user cannot hold 4 panes at `user-quota` 16, to the owner before step 6 | **Fired** on existing evidence: 5 per relay-only Chromium connection, 3 panes (§7.7). `auto` cost owed on the hosted service |
+| M-3 | Relay allocations per live pane | If a relayed user cannot hold 4 panes at `user-quota` 16, to the owner before step 6 | **Fired** on existing evidence: 5 per relay-only Chromium connection, 3 panes. **Fixed** 2026-12-12 (§7.7): 2 per relay-only connection, 8 panes, measured in the e2e harness; `auto` cost owed on the hosted service |
 | M-4 | Focus moves by frames; what `D` sees | Sibling focus works anywhere: build the gate | **Gate required** (Chromium, Firefox); self-focus without activation on Firefox and WebKit; hidden frames can take the keys; the policy bites nowhere; polling at 20 ms and pointer events work (§6.1, §6.2, §6.6) |
 | M-5 | The drag cover | Stop if any pointer event reaches a frame | **Holds** with all three parts, every engine, injected and real mouse, Chromium touch; Chromium leaked one pen move without a press (§5.2) |
 | M-6 | Resize messages during a divider drag | Informational | 99 live versus 2 on release |
@@ -1300,6 +1363,6 @@ Each item of the results' "What the measurements contradict in ADR-0015"
 | 7 | M-1's threshold needs its measure named | §12: `dom` (keydown to the character in the terminal's DOM); results and starting caps in §4.8 |
 | 8 | All three parts of the cover are needed | §5.2: required, none dropped; the Chromium pen leak recorded; WB-06 fails without any one |
 | — | The focus gate | §6.6, §13 step 5, WB-03: required (sibling focus moves the keys on Chromium and Firefox) |
-| — | M-3 fired | §7.1, §7.7: 3 relay-only Chromium panes at `user-quota` 16; the fix on the relay track before step 6; PR #250 for the shared bucket |
+| — | M-3 fired | §7.1, §7.7: 3 relay-only Chromium panes at `user-quota` 16; fixed 2026-12-12 (UDP first, TCP and TLS as the fallback: 2 a connection, 8 panes); PR #250 for the shared bucket |
 | — | M-10 | §12, §13 step 1: the 32 KiB body cap is required |
 | — | M-7 | §6.4: Ctrl+Shift+Space confirmed; ChromeOS with two or more input methods gets another default |

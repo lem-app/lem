@@ -869,3 +869,87 @@ browser grants none); the unit test covers the fullscreen host.
 Not covered (a note, out of this change's scope): closing a modal dialog, or dismissing a toast,
 that lies over a pane also uncovers a frame, and no settle follows; a second click on a centred
 dialog's Cancel can land in a pane. The settle here is for menus only.
+
+## 6. Step 5: the keyboard (§13 row 5)
+
+Branch `feat/panes-step5-keyboard`. Behind `LEM_PANES`, in the tiling only. The focus gate
+(§6.6) was built with the focus guard (§1.8) and is unchanged; so is the guard itself.
+
+| What | Code | Tests |
+|---|---|---|
+| The chord: a trusted Ctrl+Shift+Space keydown, taken right after the gate's listeners (an unarmed frame's is dropped with every key) and before the view-mode branch, xterm, find, the history view and the key bar; cancelled; `focus_out` posted | `internal/control/web/term.js` (`paneChord`, the window `keydown` listener after `gated`) | `term.test.mjs` (`[secure]` untrusted events, Ctrl+Space, Shift+Space, IME, `keyBytes` nothing) |
+| `focus_out`: frame→`D`, no fields; schema, Go type, vectors (8 refusals: a pane, a key, a command, text, `v` 2, a null member, the type's case, the 80 KiB cap) | `internal/protocol/wire/schema.json`, `messages.go`, `codec.go`, `gen/main.go`; `protocol/vectors/wire/frame.json`; `docs/protocol/messages.md`, `lem-wire-frame.js` (generated) | `go test ./internal/protocol/...`; `node --test` (the vectors) |
+| The kind check: `FrameHost` hands `focus_out` on from terminal frames only; the tiling sets the handler on terminal panes only (two layers) | `runtime/frame-host.ts`, `components/workspace/tiling/pane-mode.ts` | `frame-host.test.ts` (`[secure]` an app's dropped; malformed, oversized, foreign window or origin dropped); runtime mutation `pane-focus-out-kind`, killed by `pane-mode.spec.ts` WB-02 |
+| Taken only from the frame the focus guard holds as given the keys (`grantMark`), its iframe `D`'s `activeElement`, `document.hasFocus()`, shown, not full screen, not in pane mode; at most 4 a second per frame, every one received counted | `runtime/pane-mode.ts` (`focusOutTaken`, `FocusOutRate`) | `pane-mode.test.ts`; `pane-mode.spec.ts` (a terminal without the keys) |
+| Pane mode: the keys to the Workspace region (a `D` element) on entry; every key cancelled at the window in the capture phase while it is on; the bindings; leaving by `D`'s own give | `runtime/pane-mode.ts` (`paneKey`, `isChord`), `components/workspace/tiling/pane-mode.ts` (`usePaneMode`), `Tiling.tsx`, `WorkspaceView.tsx`, `PaneHeader.tsx` (the status, the `selected` tone), `keys.ts` (`paneStatus`, `paneName`) | `pane-mode.test.ts`, `tiling/pane-mode.test.tsx` (each entry check alone: the grant, the tiling's kind check, the rate, the keys taken out of the frame); `pane-mode.spec.ts` (WB-04, WB-05, WB-11, limited pane mode, the full set) |
+
+Bindings (§6.4 as amended 2026-12-12, review of #335, S2-1):
+
+| Key | Limited (entered by a terminal's `focus_out`) | Full (the chord in `D`'s own document) |
+|---|---|---|
+| Arrows | select the neighbouring pane (`layout/tile.ts` `neighbour`) | the same |
+| Enter | the keys to the origin pane, or to a pane selected 500 ms or more (`ENTER_DWELL_MS`); sooner: nothing, pane mode stays | the keys to the selected pane |
+| Escape | the keys back to the origin | the same |
+| The chord (trusted) | unlocks the full set | leaves |
+| Shift+arrows | leave | move the selected pane (swap, or span the edge) |
+| `z` | leave | zoom, unzoom |
+| `%`, `"` | leave | split right, split down |
+| `x` | leave | close the selected pane |
+| `1`-`9` | leave | the workspace at that place (past the last: leave) |
+| `h j k l` | leave | select left, down, up, right |
+| Anything else, any key with Ctrl, Alt or Cmd | leave | leave |
+
+"Leave" gives the keys back to where pane mode was entered from, the key dropped.
+
+Readings of the ADR where another reading was possible (the implementer's, not the owner's):
+
+40. **Split and close have keys of tmux's**, as §6.4 named none: `%` splits right, `"` splits
+    down, `x` closes the selected pane (its connection ends; what runs in it goes on). In the full
+    set only (§6.4 as amended).
+41. **The keys go back at the release of the key that ended pane mode**, not at its press: until
+    then that key, its repeats and any other key are `D`'s and dropped, so a held Enter or letter
+    cannot type into the pane it hands the keys to. No release within 5 s (`SWALLOW_MAX_MS`), or a
+    press or the window's blur meanwhile: the keys stay on the Workspace.
+42. **The origin pane only if still shown** (§6.3 rule 5); else the keys stay on the Workspace
+    region, the keys' home (step 3's reading 31), standing in for "the strip".
+43. **`focus_out` needs the guard's grant**, stricter than §6.7's `activeElement` and
+    `hasFocus()`: a terminal holding the keys by a push or its own `focus()` (struck, not granted)
+    cannot enter pane mode. On entry the keys must be in the Workspace region with the window
+    focused, checked at once and 200 ms later (past the guard's last re-take); else no pane mode,
+    or it ends (review of #335, S3-4).
+44. **Repeats and modifiers alone do nothing**; with Ctrl, Alt or Cmd any key (in the full set
+    the chord again included) and Shift+Enter have no binding.
+45. **A press anywhere, the window's blur, or the keys moving to any other element end pane mode**,
+    the keys left where they are (a press gives keys only by its own rules).
+46. **Selecting while zoomed moves the zoom** to the pane selected, so the selected pane is the
+    one shown. Enter on the empty pane puts the keys in its list's search field.
+47. **The chord in `D`** works anywhere on the Workspaces page with no modal dialog open; Escape
+    returns the keys to the element that had them.
+48. **Pane mode is the tiling's**: with `LEM_PANES` off, in an own tab and in full screen
+    `focus_out` is taken by nothing; the terminal still keeps the chord from its program.
+49. **The status** (review of #335, S2-2, S3-6, and the owner's screenshots) is one short line in
+    the selected pane's own header, `role="status"`, in place of its buttons (they are the
+    pointer's; a press ends pane mode): `Enter to type here` (the empty pane: `Enter to choose`),
+    beside the header's own name, after the share's whose mark (`GuestMarker`, "Shared with you")
+    for a shared pane, since a share's label and machine name are its owner's to choose (WB-11).
+    It covers no header and no bar, on a phone too. The ring follows the keys' holder (§6.2): in
+    pane mode `D`, so no pane has it; the selected pane's header has a quieter mark of its own, the
+    surface tone and a dashed 1px outline in the muted ink. The Workspace region names the chord in
+    `aria-keyshortcuts`.
+50. **A view-only guest's terminal** enters pane mode as any terminal (WB-04: it gives away only its
+    own keys); its chord is taken before the view-mode branch.
+
+Open, for the ADR's owner:
+
+- **Settings' short list and Off (§6.4) are not built.** A chord other than the default needs the
+  terminal frame told which one, a `D`→frame message §6.7 does not have. Off alone would leave the
+  terminal keeping the chord (it makes no key in xterm). Left for a decision.
+
+Left as they are (review of #335, S3-5): keys typed between the chord and `D`'s take (one message's
+time) still reach the shell; a second key pressed while the key that ended pane mode is held is
+dropped, and if still held after the give its repeats type into that pane.
+
+Not run here: Firefox (a box makes no WebRTC connection on Firefox; CI's full tier runs it);
+real devices: an iPad with a keyboard and Safari on macOS (the chord's keydown reaching the frame,
+iPadOS's own use of Ctrl+Shift+Space, the give at a key's release); the chord with an IME (M-7's
+real-device check).
