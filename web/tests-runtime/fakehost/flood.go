@@ -127,6 +127,27 @@ func glyphLine() string {
 	return b.String()
 }
 
+// glyphBurstLines is how many glyph lines "glyphburst" writes, in one write:
+// at most 1.6 KB a line, under term.js's SLOW_GPU.backlog (64 KiB) in all,
+// so the output waiting for xterm never reaches it.
+const glyphBurstLines = 30
+
+// glyphBurst is "glyphburst <tag>": glyphBurstLines lines of new glyphs at
+// once, then "burst <tag> done" (the test's mark that this burst is in) and
+// a prompt. Its output arrives within one of term.js's SLOW_GPU windows (or
+// two, if it straddles their edge), however slow the GL, so bursts a quiet
+// window apart never trip the slow-WebGL net (SLOW_GPU.windows slow windows
+// running), as a paced flood stopped by the test's ^C did under load: its
+// output, the ^C's round trip and the backlog spanned three windows.
+func glyphBurst(tag string) string {
+	var b strings.Builder
+	for i := 0; i < glyphBurstLines; i++ {
+		b.WriteString(glyphLine())
+	}
+	fmt.Fprintf(&b, "burst %s done\r\n$ ", tag)
+	return b.String()
+}
+
 // startFlood starts the flood on a terminal stream (once); glyphs: the
 // paced glyph flood.
 func (s *session) startFlood(id uint32, glyphs bool) {

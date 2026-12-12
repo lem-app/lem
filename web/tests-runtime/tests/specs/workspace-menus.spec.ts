@@ -143,6 +143,18 @@ async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then
   await head(page, r).getByRole('button', { name: how }).click();
   await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
   await open(page, then);
+  // Opened from the machine's page: back on the Workspace its panes are
+  // laid out again once the view has measured its box, which it had as
+  // nothing while hidden (every slot 0 px, its padding aside). On a loaded
+  // runner that came over a second later, after a test had measured a slot
+  // (CI, WebKit). Laid out, and through the settle that follows.
+  await expect
+    .poll(async () => {
+      const b = await slot(page, then).boundingBox();
+      return b !== null && b.width > 40 && b.height > 40;
+    })
+    .toBe(true);
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
 }
 
 /** termA | a1 over termB | a2. */

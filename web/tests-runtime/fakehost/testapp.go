@@ -186,8 +186,8 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 // on "appcursor" the application cursor mode (DECCKM) on, as a
 // full-screen program sets it ("normcursor" turns it off), on "flood"
 // output as fast as the frame's credit allows, until ^C (flood.go; "glyphs"
-// a paced flood of new glyphs), and on
-// "reports" every query xterm might answer (reports.go).
+// a paced flood of new glyphs, "glyphburst <tag>" a burst of them at
+// once), and on "reports" every query xterm might answer (reports.go).
 // Every input is logged, so a terminal that answered a title report would
 // show it; a mouse report is logged and not echoed. A scroll
 // (tag 5, what the engine hands tmux) is logged as "scroll".
@@ -395,6 +395,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		}
 		if cmd == "reports" {
 			s.termWrite(id, echo+reportsOutput)
+			return
+		}
+		if tag, ok := strings.CutPrefix(cmd, "glyphburst"); ok {
+			s.termWrite(id, echo+glyphBurst(strings.TrimSpace(tag)))
 			return
 		}
 		if cmd == "flood" || cmd == "glyphs" {
