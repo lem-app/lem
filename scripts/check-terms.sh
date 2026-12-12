@@ -97,6 +97,9 @@ docs/protocol/messages.md	agent\?: string	session.list's member: the sign-in's b
 docs/adr/0008-macos-engine.md	(hosted-compute-agent|legacy agent \(0x10008\)|launchd agents|Launch Daemons and Agents|agents run)	Apple's and GitHub's own words
 docs/adr/0004-engine-resources-execution-and-local-api.md	(p2claw-agent|crates/agent/)	the upstream repository's own paths
 docs/adr/0010-sharing-between-users.md	(open-policy-agent|openpolicyagent|Open Policy Agent)	the Open Policy Agent project's own URLs
+CLAUDE.md	(Several agents|agents at once)	coding agents working on this repository, not the engine
+e2e/README.md	(Several agents|agents at once|Each agent|worktrees/agent-\*|the agent or|next agent)	coding agents working on this repository, and their worktrees' names
+scripts/test/harness/22-worktrees.sh	(Several agents|worktrees/agent-[*ab])	coding agents' worktrees, as the harness tests plant them
 # History, kept as written.
 docs/fork/UPSTREAM.md	[Aa]gent	the patch ledger records each change as it was made
 docs/macos/owner-checks-2026-12-01.md	[Aa]gent	a dated record of what the Mac showed on 2026-12-01
