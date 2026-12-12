@@ -105,7 +105,8 @@ run:
       the run's job `reuse / tested on its pull request? (<suite>)` succeeded. A matrix skipped
       whole is never expanded: GitHub lists one job under its unexpanded name
       (`runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)`). Only the workflow's own
-      matrix job name counts (lem-green's `unexpanded` table, checked against the workflows),
+      matrix job name counts (lem-green's `unexpanded` table, checked against the workflows and
+      kept equal to `scripts/ci-full-green.sh --unexpanded`, release-check's same rule),
       only as a skip, and only for a listed job of that run it can expand to; under any other
       conclusion the run is not green;
    4. the commit is main's, as for any commit. Staging does not run a separate on-main check: it

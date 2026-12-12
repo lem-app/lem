@@ -260,16 +260,26 @@ fg_base() {
   done < <(bash scripts/ci-full-green.sh --want)
   fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${runs[*]}")]}"
 }
-fg_jobs() { # run id, job names joined by ';', conclusion, [filter]
-  local j
+fg_jobs() { # run id, job names joined by ';', conclusion, [filter]; a reusable workflow's run also holds its reuse job, green
+  local j s
+  s="$(bash scripts/ci-full-green.sh --want | awk -F'|' -v i="$1" 'NR + 500 == i && $2 != "-" {print $2}')"
   fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=${4:-latest}&per_page=100" "$(
     IFS=';' read -ra all <<<"$2"
-    for j in "${all[@]}"; do jq -n --arg n "$j" --arg c "$3" '{name: $n, conclusion: $c}'; done | jq -s '{jobs: .}')"
+    {
+      for j in "${all[@]}"; do jq -n --arg n "$j" --arg c "$3" '{name: $n, conclusion: $c}'; done
+      [ -z "$s" ] || jq -n --arg n "reuse / tested on its pull request? ($s)" '{name: $n, conclusion: "success"}'
+    } | jq -s '{jobs: .}')"
   [ -n "${4:-}" ] || fg_jobs "$1" "$2" "$3" all
+}
+fg_rows() { # run id, [filter: latest and all if none]; stdin: name<TAB>conclusion a job (- for none), exactly these
+  local r f
+  r="$(jq -R -n '[inputs | split("\t") | {name: .[0], conclusion: (if .[1] == "-" then null else .[1] end)}] | {jobs: .}')"
+  for f in ${2:-latest all}; do fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=$f&per_page=100" "$r"; done
 }
 fg_wf() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print $3}'; }
 fg_id() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print 500 + NR}'; }
-green_full() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" REUSE="$FGS" bash scripts/ci-full-green.sh "$CR_SHA" >/dev/null 2>&1; }
+FG_SCRIPT=scripts/ci-full-green.sh
+green_full() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" REUSE="$FGS" bash "$FG_SCRIPT" "$CR_SHA" >/dev/null 2>&1; }
 fg_base
 check "full-green: every workflow's run on main green: passes" green_full
 fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml)" skipped
@@ -291,6 +301,92 @@ check "SECURE: full-green: a commit not on main: refused" not green_full
 fg_base
 fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs":[]}'
 check "SECURE: full-green: no runs on main: refused" not green_full
+
+# A matrix skipped whole is never expanded: GitHub lists one job under the
+# unexpanded name. Main's 648a27ba (runtime-e2e.yml reused from #323), run
+# 48870370840, every attempt: its reuse job green and that one job skipped;
+# the other reused workflows ran (each beside its reuse job, green).
+RT_ID="$(fg_id runtime-e2e.yml)"
+RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
+RT_RJ='reuse / tested on its pull request? (runtime)'
+FT=$'\t'
+fg_mskip() { # name, conclusion, [reuse job row]: runtime-e2e.yml's run is its reuse job and that one job
+  printf '%s\n%s\t%s\n' "${3-$RT_RJ${FT}success}" "$1" "$2" | grep . | fg_rows "$RT_ID"
+}
+fg_base
+fg_mskip "$RT_TPL" skipped
+check "SECURE: full-green: runtime-e2e.yml's matrix skipped whole (main's 648a27ba), proven on its pull request: passes" green_full
+check "SECURE: full-green: ... and not proven (ci-reuse.sh, run here): refused" not unproven_full
+fg_base
+printf '%s\tsuccess\n%s\tskipped\n' "$RT_RJ" "$RT_TPL" | fg_rows "$RT_ID" latest
+printf '%s\tsuccess\n%s\tfailure\n%s\tskipped\n' "$RT_RJ" "$RT_TPL" "$RT_TPL" | fg_rows "$RT_ID" all
+check "SECURE: full-green: the matrix skipped whole in the latest attempt, failed in an earlier one: refused, though proven" not green_full
+for c in success failure cancelled -; do
+  fg_base
+  fg_mskip "$RT_TPL" "$c"
+  check "SECURE: full-green: runtime-e2e.yml's unexpanded matrix job concluding $c: refused, though proven" not green_full
+done
+fg_base
+{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}failure"; fg_wf runtime-e2e.yml | tr ';' '\n' | sed 's/$/\tsuccess/'; } | fg_rows "$RT_ID"
+check "SECURE: full-green: every listed job green beside its unexpanded matrix job that failed: refused" not green_full
+fg_base
+{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}skipped" "runtime-e2e (webkit 1/2)${FT}cancelled"; } | fg_rows "$RT_ID"
+check "SECURE: full-green: a matrix skipped whole beside one of its jobs cancelled: refused, though proven" not green_full
+fg_base
+fg_mskip 'bundle (part ${{ matrix.part }})' skipped
+check "SECURE: full-green: another workflow's unexpanded name skipped stands for none of runtime-e2e.yml's: refused" not green_full
+fg_base
+fg_mskip '${{ matrix.name }}' skipped
+check "SECURE: full-green: a bare \${{ matrix.name }} skipped stands for none: refused" not green_full
+fg_base
+fg_mskip 'runtime-e2e (${{ matrix.x }})' skipped
+check "SECURE: full-green: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none: refused" not green_full
+fg_base
+fg_mskip "$RT_TPL" skipped ''
+check "SECURE: full-green: a matrix skipped whole with no reuse job: refused, though proven" not green_full
+fg_base
+fg_mskip "$RT_TPL" skipped "$RT_RJ${FT}failure"
+check "SECURE: full-green: a matrix skipped whole when its reuse job failed: refused, though proven" not green_full
+fg_base
+fg_mskip "$RT_TPL" skipped "reuse / tested on its pull request? (go)${FT}success"
+check "SECURE: full-green: a matrix skipped whole beside another suite's reuse job: refused, though proven" not green_full
+fg_base
+fg_rows "$(fg_id e2e.yml)" <<<'e2e (${{ matrix.lanes }})'"${FT}skipped"
+check "SECURE: full-green: e2e.yml's matrix skipped whole (never reused): refused, whatever the proof" not green_full
+fg_base
+fg_rows "$(fg_id go.yml)" <<<"$(fg_wf go.yml | tr ';' '\n' | sed 's/$/\tskipped/')"
+check "SECURE: full-green: go skipped with no reuse job: refused, though proven" not green_full
+# The template's first literal part is never empty: a table entry made a bare
+# `${{ ... }}` vouches for nothing.
+FGM="$CR/full-green-mutant.sh"
+sed 's/^runtime-e2e\.yml|runtime-e2e (.*$/runtime-e2e.yml|${{ matrix.name }}/' scripts/ci-full-green.sh >"$FGM"
+fg_base
+fg_mskip '${{ matrix.name }}' skipped
+bare_entry() { FG_SCRIPT="$FGM" green_full; }
+check "SECURE: full-green: a table entry with no literal start, skipped, stands for none: refused" not bare_entry
+# Each unexpanded name is its workflow's own matrix job `name:`, and the
+# table and the matcher are deploy/bin/lem-green's (staging), the same.
+fg_unexpanded_ok() { # script, workflows directory
+  local wf name n=0
+  while IFS='|' read -r wf name; do
+    grep -qxF "    name: $name" "$2/$wf" || return 1
+    n=$((n + 1))
+  done < <(bash "$1" --unexpanded)
+  [ "$n" -gt 0 ] && diff <(bash "$1" --unexpanded) <(bash deploy/bin/lem-green unexpanded) >/dev/null
+}
+check "SECURE: full-green: its unexpanded names are its workflows' matrix job names, and lem-green's" fg_unexpanded_ok scripts/ci-full-green.sh .github/workflows
+sed 's/^bundle\.yml|bundle (part .*$/bundle.yml|bundle (${{ matrix.part }})/' scripts/ci-full-green.sh >"$FGM"
+check "SECURE: full-green: an unexpanded name not its workflow's fails the check" not fg_unexpanded_ok "$FGM" .github/workflows
+FGW="$CR/workflows"
+rm -rf "$FGW" && cp -r .github/workflows "$FGW"
+sed -i 's/^    name: installer (\${{ matrix.distro }})$/    name: installer (${{ matrix.os }})/' "$FGW/installer.yml"
+renamed() { ! cmp -s .github/workflows/installer.yml "$FGW/installer.yml" && ! fg_unexpanded_ok scripts/ci-full-green.sh "$FGW"; }
+check "SECURE: full-green: a workflow's matrix job renamed fails the check" renamed
+fg_tpl() { sed -n "/^$2='function tpl(/,/^  }'\$/p" "$1" | sed "1s/^$2=//"; }
+tpl_same() { local a; a="$(fg_tpl "$1" TPL)" && [ -n "$a" ] && [ "$a" = "$(fg_tpl deploy/bin/lem-green LEM_GREEN_TPL)" ]; }
+check "SECURE: full-green: its matcher (TPL) is lem-green's LEM_GREEN_TPL, the same text" tpl_same scripts/ci-full-green.sh
+sed 's/if (lit == "" || substr(j, 1, length(lit)) != lit) return 0/if (substr(j, 1, length(lit)) != lit) return 0/' scripts/ci-full-green.sh >"$FGM"
+check "SECURE: full-green: a matcher that differs from lem-green's fails the check" not tpl_same "$FGM"
 
 # ---- the reused suites behave alike on a pull request and on main (review pr-289 S2.3) ----
 # In the six reused workflows and gate.yml's runtime job, nothing may
