@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { MachineNotice, MeResponse, SessionInfo, SessionListResponse, ShareItem } from '@/api/types';
 import { NoticesStore } from '@/lib/notices';
-import { HIDDEN_JITTER_MS, HIDDEN_POLL_MS } from '@/lib/hidden-poll';
+import { HIDDEN_JITTER_MS, HIDDEN_MAX_MS, HIDDEN_POLL_MS } from '@/lib/hidden-poll';
 import { SharingStore } from '@/lib/share-store';
 import { notifyKey } from '@/runtime/notify';
 import { fakeApi, resetVisibility, setFocus, setVisibility } from '@/test-notify';
@@ -351,6 +351,23 @@ describe('[secure] a signed-out or disabled user', () => {
     const after = s.calls();
     await advance(60 * 60_000);
     expect(s.calls(), '[secure] reads after a 403 while hidden').toEqual(after);
+    s.close();
+  });
+
+  it('[secure] hidden for HIDDEN_MAX_MS: no more reads of any source until shown (the idle clock)', async () => {
+    const s = setup();
+    await flush();
+    await hide();
+    await advance(HIDDEN_MAX_MS + TICK);
+    const after = s.calls();
+    await advance(6 * 60 * 60_000);
+    expect(s.calls(), '[secure] reads after a day hidden').toEqual(after);
+    // Shown and hidden again: the count starts over.
+    await show();
+    await hide();
+    const again = s.calls();
+    await advance(TICK);
+    expect(s.calls().me).toBe(again.me + 1);
     s.close();
   });
 
