@@ -114,19 +114,9 @@ printf '%-34s | %-44s | %-52s | %s\n' "control" "check" "defect planted" "result
 row() { printf '%-34s | %-44s | %-52s | %s\n' "$1" "$2" "$3" "$4" >>"$RESULTS"; }
 
 # ---- the network -------------------------------------------------------------
-pick_subnet() {
-  local used n i
-  used="$(lem_used_subnets)" || return 1
-  for i in $(seq 0 99); do
-    n=$(((RANDOM % 200) + 30))
-    if ! grep -q "^172\.30\.$n\." <<<"$used" && ! grep -q '^172\.30\.0\.0/16$\|^172\.16\.0\.0/12$' <<<"$used"; then
-      echo "172.30.$n"
-      return 0
-    fi
-  done
-  echo "bundle: no free 172.30.x.0/24" >&2
-  return 1
-}
+# A free /24 under 172.30.0.0/16, reserved against runs picking at once
+# (lem_pick_subnet in lib/build.sh).
+pick_subnet() { lem_pick_subnet bundle "$@"; }
 BUNDLE_NET="${BUNDLE_NET:-$(pick_subnet)}" || exit 1
 export BUNDLE_NET
 N="$BUNDLE_NET"

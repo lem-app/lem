@@ -406,7 +406,9 @@ The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `runtime-mutations.sh`,
   `org.lem.checkout=<checkout path>`; a rebuild leaves its predecessor
   dangling, and the script removes dangling images with the harness label,
   and only those. `go-test.sh` runs its image by the ID it just built, and
-  so does the dashboard check (its tag `lem-dashboard:local` is only a name).
+  so do the dashboard checks of `gate.sh`, `dev.sh` and
+  `dashboard-mutations.sh` (tag `lem-dashboard:local-<id>`, labelled like
+  the rest; the command in `CLAUDE.md` still tags `lem-dashboard:local`).
   The runtime harness's project, network and addresses are fixed
   (`lem-rt`, `172.30.232.0/24`), so its runs take turns: through a lock file
   (`/tmp/lem-rt-<uid>.lock`, `RT_LOCK`, waited for at most `RT_WAIT`
@@ -476,6 +478,38 @@ The harness tests are one file per section in `scripts/test/harness/`
 runner `scripts/test/harness-test.sh`. A new guard goes in a new numbered
 file, not appended to an existing one, so pull requests adding guards do not
 conflict.
+
+### Several agents at once
+
+Each agent works in a git worktree of its own (`.claude/worktrees/agent-*`).
+A worktree is a checkout of its own here: its id is its own directory's
+(`git rev-parse --show-toplevel`), never the main checkout's, so its image
+tags, `lem-e2e-<id>-*` projects and labels are its own, and `--mine` in one
+worktree never chooses another's (harness tests, section 22). Run every
+script from inside your own worktree: the id comes from the directory you
+run in, not from where the script lives. `scripts/gate.sh` prints its
+checkout and id first and keeps its logs in `/tmp/lem-gate-<id>.*`: read
+only your own. What concurrent gates still share:
+
+- the runtime suite (`lem-rt`, one fixed project and subnet): its runs take
+  turns on the lock, so a gate that needs it can wait behind several others
+  (up to `RT_WAIT`). For specs alone, `scripts/rt-box.sh` (no lock) or
+  `scripts/gate.sh --quick`;
+- the `lem` builder and its 12 GiB cache: builds run side by side, and the
+  prune after each build keeps the cache to its bound for all of them;
+- the machine itself: every e2e topology takes CPU, memory and two /24s
+  under 172.30.0.0/16. The /24s are reserved when picked
+  (`lem_pick_subnet`, `/tmp/lem-subnets-<uid>/`), so runs picking at once
+  never take the same one.
+
+Each agent keeps its scratch files in a folder of its own (a scratch
+directory named for the agent or its branch), never in a shared one: fixed
+names such as `gate.log` or a PR body file are otherwise overwritten by the
+next agent. `scripts/e2e-clean.sh` without `--mine` or `--stale` removes
+every checkout's leftovers: with others at work, use `--dry-run` only.
+Each worktree's images cost only their own layers (the source and the
+binaries built from it); the base images, dependencies and build cache are
+shared.
 
 ## Debugging a failure
 

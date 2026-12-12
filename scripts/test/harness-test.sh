@@ -35,7 +35,9 @@
 # 13 ci-paths.sh; 14 gate.sh's Ctrl-C; 15 e2e.sh's shards; 16 ci-reuse.sh
 # and the reused suites; 17 gate.yml; 18 gate.sh --quick; 19 rt-box.sh;
 # 20 the staging and promotion scripts (scripts/test/staging-test.sh); 21
-# the relay host's reserved ports (lem_reserved_ports_merge).
+# the relay host's reserved ports (lem_reserved_ports_merge); 22 each git
+# worktree a checkout of its own (ids, --mine, --stale); 23 subnet
+# reservations (lem_pick_subnet).
 #
 #   scripts/test/harness-test.sh [PATTERN]   (inside the container)
 #

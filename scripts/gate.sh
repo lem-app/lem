@@ -60,14 +60,19 @@
 # stops every check's whole group, so each harness's own teardown runs
 # (its EXIT trap: compose down, the containers removed), and waits for them.
 # Each check's output goes to a log under GATE_LOGS (default a fresh
-# directory under /tmp); the summary names each check and its log. Exits
-# non-zero if any check failed. Check `df -h /` first (CLAUDE.md, Disk).
+# directory /tmp/lem-gate-<checkout id>.XXXXXX, printed first); the summary
+# names each check and its log. Exits non-zero if any check failed. Check
+# `df -h /` first (CLAUDE.md, Disk).
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# This checkout's id (LEM_CHECKOUT_ID): its logs' directory and its
+# dashboard image's tag say whose they are.
+# shellcheck source=lib/build.sh
+. "$REPO_ROOT/scripts/lib/build.sh"
 
 # The control plane's e2e set, e2e.yml's without Firefox and WebKit, in fewer
 # shards (each lane:i/n a topology of its own, all at once on this machine).
@@ -83,7 +88,8 @@ run_check() {
   case "$1" in
     dashboard)
       local id
-      id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" &&
+      id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+        -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
         docker run --rm --network none "$id"
       ;;
     # The race pass after the rest here (CI runs it as a job of its own).
@@ -247,8 +253,11 @@ else
   [ "$dry" = 1 ] && exit 0
 fi
 
-LOGS="${GATE_LOGS:-$(mktemp -d /tmp/lem-gate.XXXXXX)}"
+# Named for this checkout (lem-gate-<checkout id>.*), so a run's logs are
+# never taken for another checkout's.
+LOGS="${GATE_LOGS:-$(mktemp -d "/tmp/lem-gate-$LEM_CHECKOUT_ID.XXXXXX")}"
 mkdir -p "$LOGS"
+echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
