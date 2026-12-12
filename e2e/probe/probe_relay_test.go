@@ -58,6 +58,16 @@ const (
 	refreshLifetime     = 600 * time.Second
 )
 
+// ADR-0015 §7.7 (M-3): a relay-only connection holds one allocation per
+// end, over UDP when UDP reaches the relay (TCP and TLS only when it does
+// not), so one user holds userQuota / 2 relay-only connections; M-3's stop
+// rule asks for at least relayPanes. Before the fix: 4 with pion at both
+// ends (2 ends x turn: and turns:), 5 with Chromium.
+const (
+	relayPerConnection = 2
+	relayPanes         = 4
+)
+
 // relayCred is one TURN credential: coturn's address, username, password.
 type relayCred struct{ Server, User, Pass string }
 
@@ -270,9 +280,13 @@ func TestRelayQuotaPerUser(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("MEASURE H1: a relay-only connection holds %d allocations (%d relay URLs, turn: and turns: as in production; both ends allocate on each)", per, urls)
-	if per != 2*urls || per > userQuota/2 {
-		t.Fatalf("a relay-only connection holds %d allocations, want 2 ends x %d URLs, and two within user-quota %d", per, urls, userQuota)
+	t.Logf("MEASURE H1: a relay-only connection holds %d allocations (%d relay URLs, turn: and turns: as in production; each end allocates over UDP first, ADR-0015 §7.7)", per, urls)
+	if per < 1 || per > userQuota/2 {
+		t.Fatalf("a relay-only connection holds %d allocations, want 1 to %d", per, userQuota/2)
+	}
+	if per > relayPerConnection {
+		// M-3 (ADR-0015 §7.7): an error, not a stop, so that the rest still measures.
+		t.Errorf("a relay-only connection holds %d allocations, want at most %d: one per end, over UDP when UDP reaches the relay", per, relayPerConnection)
 	}
 
 	auto, err := open("auto")
@@ -339,6 +353,9 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	if userQuota%per == 0 && len(conns) != userQuota/per {
 		t.Fatalf("%d relay-only connections fitted, want user-quota / %d = %d", len(conns), per, userQuota/per)
+	}
+	if len(conns) < relayPanes {
+		t.Errorf("M-3: one user held %d relay-only connections at once under user-quota %d, want at least %d", len(conns), userQuota, relayPanes)
 	}
 	// SECURE: the quota is the user's, not the credential's: a credential
 	// minted now (another expiry, another username) is refused too.

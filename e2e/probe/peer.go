@@ -29,6 +29,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -323,6 +324,11 @@ type Conn struct {
 	mu         sync.Mutex
 	remoteSet  bool
 	pendingICE []string
+	// Relay only in tiers (open): local candidates wait for the answer,
+	// and remote ones are kept for a fallback tier's PeerConnection.
+	holdICE    bool
+	heldICE    []string
+	remoteSeen []string
 	hostClosed string
 	closedCh   chan struct{}
 	streams    map[uint32]*Stream
@@ -439,42 +445,80 @@ func (s *Signal) OpenMinted(machineID string, m *Minted, o ConnOpts) (*Conn, err
 }
 
 func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
-	conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}}
-	for _, is := range created.ICEServers {
-		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: is.URLs, Username: is.Username, Credential: is.Credential})
+	// As the resource frame does (lem-frame.js, ADR-0015 §7.7): relay only,
+	// it gathers over UDP first and over TCP and TLS only if UDP gives no
+	// relay candidate within wire.RelayFallbackAfter; the answer and its
+	// candidates wait for the choice. tiers[0] is used at once.
+	tiers := [][]wire.ICEServer{created.ICEServers}
+	if o.Transport == "relay" {
+		if first, fallback, ok := wire.RelayTiers(created.ICEServers); ok {
+			tiers = [][]wire.ICEServer{first, fallback}
+		}
 	}
-	if o.RelayOnly || o.Transport == "relay" {
-		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	c := &Conn{s: s, Machine: machineID, CID: created.CID, Permit: created.Permit, Created: created,
+		events: make(chan any, 16), closedCh: make(chan struct{}), streams: map[uint32]*Stream{}, nextID: 1,
+		ctrl: make(chan swsp.Frame, 64), dead: make(chan struct{}), fp: fp, holdICE: len(tiers) > 1}
+	s.b.T.Cleanup(c.Close)
+	opened := make(chan *webrtc.DataChannel, 1)
+	gotRelay := make(chan bool, 1)
+	newPC := func(servers []wire.ICEServer) (*webrtc.PeerConnection, error) {
+		conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}}
+		for _, is := range servers {
+			conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: is.URLs, Username: is.Username, Credential: is.Credential})
+		}
+		if o.RelayOnly || o.Transport == "relay" {
+			conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+		}
+		pc, err := webrtc.NewPeerConnection(conf)
+		if err != nil {
+			return nil, err
+		}
+		cur := func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.PC == pc }
+		pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+			dc.OnOpen(func() { opened <- dc })
+			dc.OnMessage(func(m webrtc.DataChannelMessage) { c.onFrame(m.Data) })
+			dc.OnClose(c.die)
+		})
+		pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+			if cur() && (st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed) {
+				c.die()
+			}
+		})
+		pc.OnICECandidate(func(ic *webrtc.ICECandidate) {
+			if !cur() {
+				return
+			}
+			cand := ""
+			if ic != nil {
+				cand = ic.ToJSON().Candidate
+				if !strings.HasPrefix(cand, "candidate:") {
+					cand = "candidate:" + cand
+				}
+			}
+			if ic == nil || ic.Typ == webrtc.ICECandidateTypeRelay {
+				select {
+				case gotRelay <- ic != nil:
+				default:
+				}
+			}
+			c.mu.Lock()
+			if c.holdICE {
+				c.heldICE = append(c.heldICE, cand)
+				c.mu.Unlock()
+				return
+			}
+			c.mu.Unlock()
+			_ = c.signal().Send(&wire.ConnectionICE{Envelope: env(), CID: c.CID, Candidate: cand})
+		})
+		c.mu.Lock()
+		c.PC = pc
+		c.mu.Unlock()
+		return pc, nil
 	}
-	pc, err := webrtc.NewPeerConnection(conf)
+	pc, err := newPC(tiers[0])
 	if err != nil {
 		return nil, err
 	}
-	c := &Conn{s: s, Machine: machineID, CID: created.CID, Permit: created.Permit, Created: created, PC: pc,
-		events: make(chan any, 16), closedCh: make(chan struct{}), streams: map[uint32]*Stream{}, nextID: 1,
-		ctrl: make(chan swsp.Frame, 64), dead: make(chan struct{}), fp: fp}
-	s.b.T.Cleanup(c.Close)
-	opened := make(chan *webrtc.DataChannel, 1)
-	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-		dc.OnOpen(func() { opened <- dc })
-		dc.OnMessage(func(m webrtc.DataChannelMessage) { c.onFrame(m.Data) })
-		dc.OnClose(c.die)
-	})
-	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
-		if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
-			c.die()
-		}
-	})
-	pc.OnICECandidate(func(ic *webrtc.ICECandidate) {
-		cand := ""
-		if ic != nil {
-			cand = ic.ToJSON().Candidate
-			if !strings.HasPrefix(cand, "candidate:") {
-				cand = "candidate:" + cand
-			}
-		}
-		_ = c.signal().Send(&wire.ConnectionICE{Envelope: env(), CID: c.CID, Candidate: cand})
-	})
 	s.mu.Lock()
 	s.conns[c.CID] = c
 	s.mu.Unlock()
@@ -512,9 +556,6 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 	if err := pc.SetLocalDescription(answer); err != nil {
 		return nil, err
 	}
-	if got, err := protocol.ParseSDPFingerprint(answer.SDP); err != nil || !got.Equal(fp) {
-		return nil, errors.New("the answer does not carry fp_B")
-	}
 	c.mu.Lock()
 	c.remoteSet = true
 	queued := c.pendingICE
@@ -523,8 +564,51 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 	for _, cand := range queued {
 		c.addRemote(cand)
 	}
+	if len(tiers) > 1 {
+		got := false
+		select {
+		case got = <-gotRelay:
+		case <-time.After(wire.RelayFallbackAfter):
+		}
+		if !got {
+			old := pc
+			c.mu.Lock()
+			c.heldICE = nil
+			c.mu.Unlock()
+			if pc, err = newPC(tiers[1]); err != nil {
+				return nil, err
+			}
+			_ = old.Close()
+			if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer.SDP}); err != nil {
+				return nil, err
+			}
+			if answer, err = pc.CreateAnswer(nil); err != nil {
+				return nil, err
+			}
+			if err := pc.SetLocalDescription(answer); err != nil {
+				return nil, err
+			}
+			c.mu.Lock()
+			seen := append([]string(nil), c.remoteSeen...)
+			c.mu.Unlock()
+			for _, cand := range seen {
+				c.addRemote(cand)
+			}
+		}
+	}
+	if got, err := protocol.ParseSDPFingerprint(answer.SDP); err != nil || !got.Equal(fp) {
+		return nil, errors.New("the answer does not carry fp_B")
+	}
 	if err := s.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answer.SDP}); err != nil {
 		return nil, err
+	}
+	c.mu.Lock()
+	c.holdICE = false
+	held := c.heldICE
+	c.heldICE = nil
+	c.mu.Unlock()
+	for _, cand := range held {
+		_ = s.Send(&wire.ConnectionICE{Envelope: env(), CID: c.CID, Candidate: cand})
 	}
 	established := false
 	deadline := time.After(45 * time.Second)
@@ -572,14 +656,18 @@ func (c *Conn) addRemote(cand string) {
 		return
 	}
 	c.mu.Lock()
+	if c.holdICE && !slices.Contains(c.remoteSeen, cand) {
+		c.remoteSeen = append(c.remoteSeen, cand) // for a fallback tier's PeerConnection
+	}
 	if !c.remoteSet {
 		c.pendingICE = append(c.pendingICE, cand)
 		c.mu.Unlock()
 		return
 	}
+	pc := c.PC
 	c.mu.Unlock()
 	mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
-	_ = c.PC.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx})
+	_ = pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx})
 }
 
 // signal is the signaling socket that holds the connection now: its

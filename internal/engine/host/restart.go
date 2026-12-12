@@ -93,6 +93,17 @@ func (hc *hostConn) restart(servers []wire.ICEServer) error {
 	if err := hc.lease.BeginRestart(); err != nil {
 		return err
 	}
+	// Relay only in tiers (ADR-0015 §7.7): the fresh servers of the tier
+	// the connection gathered on, so a restart allocates no more than the
+	// start did.
+	hc.mu.Lock()
+	tier := hc.tier
+	hc.mu.Unlock()
+	if first, fallback, ok := wire.RelayTiers(servers); ok && tier == 1 {
+		servers = first
+	} else if ok && tier == 2 {
+		servers = fallback
+	}
 	conf := pc.GetConfiguration()
 	conf.ICEServers = nil
 	for _, s := range servers {

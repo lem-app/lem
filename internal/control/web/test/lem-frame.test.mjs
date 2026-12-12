@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MAX_ICE_PER_CID, ResourceFrame, offerMode, selectedPath } from '../lem-frame.js';
+import { MAX_ICE_PER_CID, ResourceFrame, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
 import { FLAG_SYN, SwspChannel } from '../connection.js';
 import { encodeBase64Url } from '../lem-protocol.js';
 
@@ -74,7 +74,7 @@ class FakePC {
     close() { this.closed = true; }
 }
 
-function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {} } = {}) {
+function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {}, relayFallbackMs } = {}) {
     FakePC.instances = [];
     FakePC.answerFp = null;
     const posted = [];
@@ -94,6 +94,7 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
     const frame = new ResourceFrame({
         kind, win, rtc: { RTCPeerConnection: FakePC }, config,
         hooks: { onSession: (s) => sessions.push(s), ...hooks },
+        ...(relayFallbackMs === undefined ? {} : { relayFallbackMs }),
     });
     const started = frame.start();
     const send = (data, { source = parent, origin = CP, ports = [] } = {}) => {
@@ -197,8 +198,8 @@ test('init only matches the configured port', async () => {
     assert.equal(s.frame.state, 'inert');
 });
 
-async function ready() {
-    const s = setup();
+async function ready(opts = {}) {
+    const s = setup(opts);
     s.send(initFor('terminal'));
     await settle();
     s.send({ v: 1, t: 'prepare' });
@@ -303,6 +304,79 @@ test('offer applied, answer posted, relay-only honoured', async () => {
     const ice = s.posted.filter((p) => p.msg.t === 'ice');
     assert.equal(ice.length, 1);
     assert.match(ice[0].msg.candidate, /typ relay/);
+});
+
+// ADR-0015 §7.7 (M-3): relay only, the frame gathers over UDP first and
+// over TCP and TLS only when UDP gives no relay candidate, so a relay-only
+// tab holds one relay allocation, not one per TURN URL (Chromium: three).
+const PRODUCTION_ICE = [
+    { urls: ['stun:turn.lem.test:3478'] },
+    { urls: ['turn:turn.lem.test:3478?transport=udp', 'turns:turn.lem.test:443?transport=tcp'], username: '1:h', credential: 'c' },
+];
+const RELAY = 'candidate:2 1 udp 1 192.0.2.1 6000 typ relay raddr 0.0.0.0 rport 0';
+const turnUrls = (pc) => pc.cfg.iceServers.flatMap((x) => x.urls).filter((u) => !u.startsWith('stun'));
+
+test('relayUrlTier and relayTiers split as wire.RelayTiers does', () => {
+    assert.equal(relayUrlTier('stun:a:3478'), 0);
+    assert.equal(relayUrlTier('turn:a:3478'), 1);
+    assert.equal(relayUrlTier('TURN:a:3478?transport=UDP'), 1);
+    assert.equal(relayUrlTier('turn:a:3478?transport=tcp'), 2);
+    assert.equal(relayUrlTier('turns:a:443?transport=tcp'), 2);
+    const [first, fallback] = relayTiers(PRODUCTION_ICE);
+    assert.deepEqual(first, [PRODUCTION_ICE[0], { ...PRODUCTION_ICE[1], urls: ['turn:turn.lem.test:3478?transport=udp'] }]);
+    assert.deepEqual(fallback, [PRODUCTION_ICE[0], { ...PRODUCTION_ICE[1], urls: ['turns:turn.lem.test:443?transport=tcp'] }]);
+    assert.equal(relayTiers([{ urls: ['turn:a:3478'], username: 'u', credential: 'c' }]), null);
+    assert.equal(relayTiers([{ urls: ['turns:a:443'], username: 'u', credential: 'c' }]), null);
+});
+
+test('relay only: UDP first; the answer waits for its relay candidate, and TCP/TLS is never gathered', async () => {
+    const s = await ready({ relayFallbackMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'the throwaway PC and one real PC');
+    const pc = FakePC.instances[1];
+    assert.deepEqual(turnUrls(pc), ['turn:turn.lem.test:3478?transport=udp']);
+    assert.ok(!s.types().includes('answer'), 'no answer before the tier is chosen');
+    pc.onicecandidate({ candidate: { candidate: RELAY } });
+    await settle();
+    assert.equal(FakePC.instances.length, 2);
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
+    const ice = s.posted.filter((p) => p.msg.t === 'ice');
+    assert.equal(ice.length, 1);
+    assert.equal(ice[0].msg.candidate, RELAY);
+});
+
+test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and its answer alone is posted', async () => {
+    const s = await ready({ relayFallbackMs: 30 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:9 1 udp 1 198.51.100.1 7000 typ relay raddr 0.0.0.0 rport 0' });
+    await settle();
+    const udp = FakePC.instances[1];
+    await new Promise((r) => setTimeout(r, 60));
+    await settle();
+    assert.equal(FakePC.instances.length, 3, 'a second real PC');
+    const tls = FakePC.instances[2];
+    assert.ok(udp.closed, 'the UDP tier\'s PC is closed');
+    assert.deepEqual(turnUrls(tls), ['turns:turn.lem.test:443?transport=tcp']);
+    assert.equal(tls.cfg.iceTransportPolicy, 'relay');
+    assert.equal(tls.cert, s.frame.cert, 'the same certificate: the permit binds it');
+    assert.equal(tls.srd.length, 1);
+    assert.equal(tls.added.length, 1, 'the host candidate taken before is given to the new PC');
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
+    udp.onicecandidate({ candidate: { candidate: RELAY } });   // the old PC, late: dropped
+    tls.onicecandidate({ candidate: { candidate: RELAY.replace('6000', '6001') } });
+    const ice = s.posted.filter((p) => p.msg.t === 'ice');
+    assert.equal(ice.length, 1);
+    assert.match(ice[0].msg.candidate, /6001/);
+});
+
+test('auto keeps every TURN URL at once', async () => {
+    const s = await ready();
+    s.send(offer({ transport: 'auto', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    assert.deepEqual(turnUrls(FakePC.instances[1]), ['turn:turn.lem.test:3478?transport=udp', 'turns:turn.lem.test:443?transport=tcp']);
+    assert.ok(s.types().includes('answer'));
 });
 
 test('an offer is applied once: a second one, for any cid, makes no second connection', async () => {
