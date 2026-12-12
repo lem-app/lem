@@ -213,6 +213,9 @@ async function openShared(grantee: Page, r: Res): Promise<void> {
 /** The owner's Stop sharing for r, from its pane's More menu. */
 async function stopSharing(owner: Page, r: Res): Promise<void> {
   await showPane(owner, r);
+  // The pane says it is shared once the owner's page has read the share as
+  // active (its line under the header): Stop sharing is in More from then on.
+  await expect(workspace(owner).getByRole('button', { name: `Shared: who has ${r.label}` })).toBeVisible({ timeout: 30_000 });
   await (await paneMenuItem(owner, r, 'Stop sharing')).click();
 }
 
