@@ -40,6 +40,77 @@ import {
   type Res,
 } from '../lib/lem.ts';
 
+/** deploy/coturn/turnserver.conf's user-quota, which the harness's coturn runs. */
+const USER_QUOTA = 16;
+/** ADR-0015 §7.7 (M-3): a relay-only connection holds one allocation per end
+ * (UDP first, TCP and TLS only when UDP gives none), so a relay-only user
+ * holds USER_QUOTA / 2 panes. Before the fix it was 4 with pion at both ends
+ * and 5 with Chromium (2 ends x turn: and turns:, Chromium's turns: twice). */
+const RELAY_PER_CONNECTION = 2;
+/** M-3's stop rule: a relay-only user holds at least 4 live panes. Not 8
+ * (USER_QUOTA / RELAY_PER_CONNECTION, measured once on Chromium, 2026-12-12):
+ * each tab costs two connections' TURN credentials (its 'auto' start and its
+ * relay-only one), and 8 overran the lane's per-user mint limit
+ * (internal/cp/turn MintsPerUser), so later specs' connections were refused. */
+const RELAY_PANES = 4;
+
+/** The allocations the handle holds once the count has not moved for 3 s
+ * (an 'auto' attempt's closing, this connection's last allocation). */
+async function relaySettled(handle: string): Promise<number> {
+  let last = -1;
+  let since = Date.now();
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const n = relayHeld(handle);
+    if (n !== last) {
+      last = n;
+      since = Date.now();
+    } else if (Date.now() - since >= 3_000 || Date.now() > deadline) return n;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+// M-3 (ADR-0015 §7.7), measured: what one relay-only connection costs the
+// user's relay quota in this browser, and that one user holds 4 relay-only
+// panes at once under user-quota 16, each still answering.
+test('relay-only tabs: each holds at most 2 relay allocations, and one user holds 4 at once', async ({ page, browserName }) => {
+  test.setTimeout(420_000);
+  await signIn(page);
+  await relayIdle(page);
+  const handle = await relayHandle(page);
+  const m = await machineId(page, 'a');
+  const per: number[] = [];
+  const tabs: Res[] = [];
+  let held = 0;
+  let refused = '';
+  for (let i = 0; i < RELAY_PANES; i++) {
+    const t = await createTerminal(page, m, undefined, { wait: false });
+    await relayOnly(page, t);
+    try {
+      await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+      await expect(tab(page, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
+    } catch {
+      refused = `relay-only tab ${i + 1} did not open (${relayHeld(handle)} allocations held)`;
+      break;
+    }
+    const now = await relaySettled(handle);
+    per.push(now - held);
+    held = now;
+    tabs.push(t);
+  }
+  const most = Math.max(...per);
+  console.log(
+    `MEASURE M-3: ${browserName}: relay-only allocations per connection ${per.join(', ')}; ${tabs.length} tabs hold ${held}; ` +
+      `so ${Math.floor(USER_QUOTA / most)} relay-only panes at user-quota ${USER_QUOTA}${refused ? `; ${refused}` : ''}`,
+  );
+  expect(refused, 'every relay-only tab opened').toBe('');
+  expect(most, `a relay-only connection holds at most ${RELAY_PER_CONNECTION} allocations`).toBeLessThanOrEqual(RELAY_PER_CONNECTION);
+  for (const [i, t] of tabs.entries()) {
+    await tab(page, t).getByRole('button').first().click();
+    await typeIn(page, await resourceFrame(page, t), `echo m3-${i}\r`, `m3-${i}`);
+  }
+});
+
 // Chromium gives a peer connection's relay allocations back on close(),
 // but not when the page goes away with it open: they stayed counted for
 // 2-10 min. The frame closes its connection on pagehide, so both ends

@@ -80,6 +80,7 @@ type hostConn struct {
 
 	mu          sync.Mutex
 	offerSent   bool
+	offerGoing  bool     // the offer's send began: an answer may come (review S2-4)
 	localICE    []string // candidates gathered before the offer left
 	remoteSet   bool
 	pendingICE  []string
@@ -114,6 +115,20 @@ type hostConn struct {
 
 	// asGuest makes a test's connection, which has no lease, a guest's.
 	asGuest bool
+
+	// Relay only, in tiers (ADR-0015 §7.7): tier is the tier of the
+	// servers the PeerConnection gathers on (0: all at once, 1: UDP, 2:
+	// TCP and TLS after UDP gave no relay candidate); a restart chooses
+	// again by the same rule. relayWait hears whether the current gather
+	// found a relay candidate (true) or ended without one (false).
+	// retired are PeerConnections of a tier given up on, kept open for
+	// retireGrace so that an allocation the relay grants late is still
+	// released (a Refresh with lifetime 0) rather than left to expire;
+	// done is closed when the connection ends.
+	tier      int
+	relayWait chan bool
+	retired   []*webrtc.PeerConnection
+	done      chan struct{}
 }
 
 // guest reports whether the connection is a guest's: its lease is through
@@ -149,7 +164,8 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 		a.sendConnError(m.CID, reason)
 		return
 	}
-	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load()}
+	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load(),
+		done: make(chan struct{})}
 
 	limit := maxConns
 	if a.cfg.hooks.maxConns > 0 {
@@ -166,16 +182,180 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	a.conns[m.CID] = hc
 	a.mu.Unlock()
 
-	if err := hc.start(cert, fp, m.ICEServers); err != nil {
-		a.logf("connection %s: %v", m.CID, err)
-		hc.close(closeFailed)
-		return
-	}
+	// Off the control channel's read loop (ADR-0015 §7.7 review S1):
+	// relay only, start waits up to wire.RelayFallbackAfter for a relay
+	// candidate, and nothing (a revoke, a lease.extend, another
+	// connection's answer) may wait behind it. watch runs from the start,
+	// so a revoke or a lease's end during the wait ends the connection.
 	go hc.watch()
+	go func() {
+		if err := hc.start(cert, fp, m.ICEServers); err != nil {
+			a.logf("connection %s: %v", m.CID, err)
+			hc.fail()
+		}
+	}()
 }
 
-// start builds the PeerConnection and sends the offer with HP.
+// fail closes the connection as failed, unless its lease ended or it is
+// closed already: then watch closes it, or has, with the true reason
+// (revoked or lease), whichever goroutine noticed first.
+func (hc *hostConn) fail() {
+	if hc.ended() != nil {
+		return
+	}
+	hc.close(closeFailed)
+}
+
+// start builds the PeerConnection and sends the offer with HP. Relay
+// only, it gathers over UDP first and over TCP and TLS only when UDP gives
+// no relay candidate within wire.RelayFallbackAfter (ADR-0015 §7.7): each
+// TURN URL an end is given costs one of the user's relay allocations, so
+// all at once cost two an end. The offer leaves only once the tier is
+// chosen, so the browser only ever sees the one PeerConnection's.
 func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, servers []wire.ICEServer) error {
+	hc.mu.Lock()
+	for _, s := range servers {
+		for _, u := range s.URLs {
+			if strings.HasPrefix(u, "stun:") || strings.HasPrefix(u, "stuns:") {
+				hc.stunURLs++
+			} else {
+				hc.turnURLs++
+			}
+		}
+	}
+	hc.mu.Unlock()
+	tiers := [][]wire.ICEServer{servers}
+	if hc.relay {
+		if first, fallback, ok := wire.RelayTiers(servers); ok {
+			tiers = [][]wire.ICEServer{first, fallback}
+		}
+	}
+	var pc *webrtc.PeerConnection
+	var sdp string
+	for i, tier := range tiers {
+		var err error
+		if pc, err = hc.newPeerConnection(cert, tier); err != nil {
+			return err
+		}
+		hc.mu.Lock()
+		hc.tier = 0
+		if len(tiers) > 1 {
+			hc.tier = i + 1
+		}
+		hc.mu.Unlock()
+		if sdp, err = hc.setOffer(pc, fp, false); err != nil {
+			return err
+		}
+		if i == len(tiers)-1 {
+			break
+		}
+		got, err := hc.awaitRelay()
+		if err != nil {
+			return err
+		}
+		if got {
+			break
+		}
+		hc.a.logf("connection %s: no relay candidate over UDP within %s; gathering over TCP and TLS", hc.cid, hc.relayFallbackAfter())
+		hc.retire(pc)
+	}
+	hc.watchStates(pc)
+	return hc.sendOffer(sdp)
+}
+
+// retireGrace is how long a PeerConnection of a tier given up on stays
+// open: an Allocate over UDP that took longer than wire.RelayFallbackAfter
+// and is granted meanwhile gets its relay candidate and is then released
+// when the PeerConnection closes; closed at once, its allocation would hold
+// the user's quota until coturn's lifetime ends (up to 600 s).
+const retireGrace = 10 * time.Second
+
+// retire keeps pc, given up on, open for retireGrace (or until the
+// connection ends), then closes it.
+func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
+	hc.mu.Lock()
+	hc.retired = append(hc.retired, pc)
+	hc.mu.Unlock()
+	grace := retireGrace
+	if d := hc.a.cfg.hooks.retireGrace; d > 0 {
+		grace = d
+	}
+	time.AfterFunc(grace, func() { hc.closeRetired(pc) })
+}
+
+// closeRetired closes the retired PeerConnections, all of them when pc is
+// nil.
+func (hc *hostConn) closeRetired(pc *webrtc.PeerConnection) {
+	hc.mu.Lock()
+	var out []*webrtc.PeerConnection
+	keep := hc.retired[:0]
+	for _, r := range hc.retired {
+		if pc == nil || r == pc {
+			out = append(out, r)
+		} else {
+			keep = append(keep, r)
+		}
+	}
+	hc.retired = keep
+	hc.mu.Unlock()
+	for _, r := range out {
+		go func(r *webrtc.PeerConnection) { _ = r.Close() }(r)
+	}
+}
+
+// relayFallbackAfter is wire.RelayFallbackAfter, or a test's.
+func (hc *hostConn) relayFallbackAfter() time.Duration {
+	if d := hc.a.cfg.hooks.relayFallbackAfter; d > 0 {
+		return d
+	}
+	return wire.RelayFallbackAfter
+}
+
+// errEnded: the connection's lease or the connection ended while it
+// gathered; nothing more is built or sent for it.
+var errEnded = errors.New("ended while gathering")
+
+// awaitRelay reports whether the current gather finds a relay candidate
+// within relayFallbackAfter: false when its candidates end without one or
+// the time passes, errEnded when the lease or the connection ends first.
+func (hc *hostConn) awaitRelay() (bool, error) {
+	hc.mu.Lock()
+	ch := hc.relayWait
+	hc.mu.Unlock()
+	t := time.NewTimer(hc.relayFallbackAfter())
+	defer t.Stop()
+	select {
+	case got := <-ch:
+		return got, hc.ended()
+	case <-t.C:
+		return false, hc.ended()
+	case <-hc.lease.Done():
+	case <-hc.done:
+	}
+	return false, errEnded
+}
+
+// ended is errEnded once the lease no longer grants or the connection
+// closed.
+func (hc *hostConn) ended() error {
+	select {
+	case <-hc.lease.Done():
+		return errEnded
+	default:
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	if hc.closed {
+		return errEnded
+	}
+	return nil
+}
+
+// newPeerConnection builds a PeerConnection on servers, with the data
+// channel, and makes it the connection's: one built before it (a tier
+// that gave no relay candidate) no longer counts, nor do its candidates.
+// Its state callbacks are set once it is chosen (watchStates).
+func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.ICEServer) (*webrtc.PeerConnection, error) {
 	a := hc.a
 	se := webrtc.SettingEngine{}
 	if hc.relay {
@@ -190,15 +370,6 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	conf := webrtc.Configuration{Certificates: []webrtc.Certificate{cert}}
 	for _, s := range servers {
 		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: s.URLs, Username: s.Username, Credential: s.Credential})
-		hc.mu.Lock()
-		for _, u := range s.URLs {
-			if strings.HasPrefix(u, "stun:") || strings.HasPrefix(u, "stuns:") {
-				hc.stunURLs++
-			} else {
-				hc.turnURLs++
-			}
-		}
-		hc.mu.Unlock()
 	}
 	if hc.relay {
 		// The signed transport (§8.1): only relay candidates are gathered,
@@ -207,26 +378,54 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	}
 	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(conf)
 	if err != nil {
-		return fmt.Errorf("peer connection: %w", err)
+		return nil, fmt.Errorf("peer connection: %w", err)
 	}
 	if h := a.cfg.hooks.onNewPeerConnection; h != nil {
 		h()
 	}
-	hc.mu.Lock()
-	hc.pc = pc
-	hc.mu.Unlock()
-
 	dc, err := pc.CreateDataChannel("http", nil)
 	if err != nil {
-		return fmt.Errorf("data channel: %w", err)
+		_ = pc.Close()
+		return nil, fmt.Errorf("data channel: %w", err)
 	}
 	hc.mu.Lock()
-	hc.dc = dc
+	if hc.closed {
+		hc.mu.Unlock()
+		go func() { _ = pc.Close() }()
+		return nil, errEnded
+	}
+	hc.pc, hc.dc = pc, dc
+	hc.relayWait = make(chan bool, 1)
+	hc.offerSent, hc.offerGoing, hc.localICE, hc.iceOut, hc.localDone = false, false, nil, 0, false
 	hc.mu.Unlock()
-	dc.OnOpen(hc.onDCOpen)
-	dc.OnClose(func() { hc.close(closePeer) })
-	dc.OnMessage(func(msg webrtc.DataChannelMessage) { hc.onDCMessage(msg.Data) })
-	pc.OnICECandidate(hc.onLocalCandidate)
+	dc.OnOpen(func() {
+		if hc.current(pc) {
+			hc.onDCOpen()
+		}
+	})
+	dc.OnClose(func() {
+		if hc.current(pc) {
+			hc.close(closePeer)
+		}
+	})
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		if hc.current(pc) {
+			hc.onDCMessage(msg.Data)
+		}
+	})
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) { hc.onLocalCandidate(pc, c) })
+	return pc, nil
+}
+
+// current reports whether pc is the connection's PeerConnection.
+func (hc *hostConn) current(pc *webrtc.PeerConnection) bool {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	return hc.pc == pc
+}
+
+// watchStates sets the chosen PeerConnection's state callbacks.
+func (hc *hostConn) watchStates(pc *webrtc.PeerConnection) {
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		switch s {
 		case webrtc.PeerConnectionStateFailed:
@@ -247,39 +446,54 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 			go hc.onDisconnected()
 		}
 	})
-	return hc.offer(pc, fp, false)
 }
 
-// offer creates the offer (an ICE restart's when restart), checks that it
-// carries fp, the certificate HP signs, sets it and sends it with HP, then
-// the candidates gathered meanwhile.
-func (hc *hostConn) offer(pc *webrtc.PeerConnection, fp protocol.Fingerprint, restart bool) error {
-	a := hc.a
+// setOffer creates the offer, checks that it carries fp, the certificate
+// HP signs, and sets it: gathering starts.
+func (hc *hostConn) setOffer(pc *webrtc.PeerConnection, fp protocol.Fingerprint, restart bool) (string, error) {
 	var opts *webrtc.OfferOptions
 	if restart {
 		opts = &webrtc.OfferOptions{ICERestart: true}
 	}
 	offer, err := pc.CreateOffer(opts)
 	if err != nil {
-		return fmt.Errorf("offer: %w", err)
+		return "", fmt.Errorf("offer: %w", err)
 	}
 	if got, err := protocol.ParseSDPFingerprint(offer.SDP); err != nil || !got.Equal(fp) {
-		return errors.New("offer does not carry the generated certificate's fingerprint")
+		return "", errors.New("offer does not carry the generated certificate's fingerprint")
 	}
 	if err := pc.SetLocalDescription(offer); err != nil {
-		return fmt.Errorf("local description: %w", err)
+		return "", fmt.Errorf("local description: %w", err)
 	}
+	return offer.SDP, nil
+}
+
+// sendOffer sends the offer with HP, then the candidates gathered since
+// it was set.
+func (hc *hostConn) sendOffer(sdp string) error {
+	a := hc.a
 	if h := a.cfg.hooks.beforeOffer; h != nil {
 		h()
+	}
+	if err := hc.ended(); err != nil {
+		return err // no offer for a lease that ended (review S2)
 	}
 	proof, err := hc.lease.HostProof().Encode()
 	if err != nil {
 		return err
 	}
+	// Marked before the write (review S2-4): the answer is read on the
+	// control loop, and may come back before this goroutine runs again.
+	hc.mu.Lock()
+	hc.offerGoing = true
+	hc.mu.Unlock()
 	a.send(&wire.ConnectionOffer{
-		Envelope: env(), CID: hc.cid, SDP: offer.SDP,
+		Envelope: env(), CID: hc.cid, SDP: sdp,
 		HP: protocol.EncodeBase64URL(a.cfg.Key.Sign(proof)),
 	})
+	if h := a.cfg.hooks.afterOfferWrite; h != nil {
+		h()
+	}
 	// Gathering started at SetLocalDescription; candidates found before
 	// the offer left were held so that the offer is the first message.
 	hc.mu.Lock()
@@ -298,6 +512,9 @@ func (hc *hostConn) offer(pc *webrtc.PeerConnection, fp protocol.Fingerprint, re
 // raise (§10).
 func (hc *hostConn) watch() {
 	<-hc.lease.Done()
+	if h := hc.a.cfg.hooks.watchWoke; h != nil {
+		h()
+	}
 	hc.mu.Lock()
 	est, g := hc.established, hc.grant
 	hc.mu.Unlock()
@@ -322,8 +539,15 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		return
 	}
 	hc.mu.Lock()
-	pc, restart := hc.pc, hc.restarting
+	pc, restart, sent := hc.pc, hc.restarting, hc.offerGoing
 	hc.mu.Unlock()
+	if pc == nil || !sent {
+		// The offer is made off the control loop (start, restartGather):
+		// an answer can only answer one that left.
+		a.logf("connection %s: an answer before the offer", m.CID)
+		hc.close(closeLease)
+		return
+	}
 	accept := hc.lease.AcceptAnswer
 	if restart {
 		// The restart's answer (ADR-0017 R3): fp_B is still cnf.
@@ -393,19 +617,30 @@ func (hc *hostConn) addRemote(candidate string) {
 	}
 }
 
-// onLocalCandidate trickles host candidates, at most 100. With trn=relay
-// only relay candidates are gathered; any other is dropped here too.
-func (hc *hostConn) onLocalCandidate(c *webrtc.ICECandidate) {
-	if h := hc.a.cfg.hooks.onGathered; h != nil && c != nil {
-		h(c)
-	}
+// onLocalCandidate trickles host candidates of pc, the connection's
+// PeerConnection, at most 100. With trn=relay only relay candidates are
+// gathered; any other is dropped here too.
+func (hc *hostConn) onLocalCandidate(pc *webrtc.PeerConnection, c *webrtc.ICECandidate) {
 	hc.mu.Lock()
+	if hc.pc != pc {
+		hc.mu.Unlock() // a tier given up on (start)
+		return
+	}
 	if c != nil {
 		hc.gathered.add(c.Typ.String())
 	} else {
 		hc.localDone = true // gathering complete
 	}
+	if hc.relayWait != nil && (c == nil || c.Typ == webrtc.ICECandidateTypeRelay) {
+		select {
+		case hc.relayWait <- c != nil:
+		default:
+		}
+	}
 	hc.mu.Unlock()
+	if h := hc.a.cfg.hooks.onGathered; h != nil && c != nil {
+		h(c)
+	}
 	cand := ""
 	if c != nil {
 		if hc.relay && c.Typ != webrtc.ICECandidateTypeRelay {
@@ -576,7 +811,11 @@ func (hc *hostConn) close(r closeReason) {
 	}
 	hc.closed = true
 	s, pc, est, res, gk := hc.sess, hc.pc, hc.established, hc.resourceID, hc.guestKeys
+	if hc.done != nil {
+		close(hc.done)
+	}
 	hc.mu.Unlock()
+	hc.closeRetired(nil)
 
 	hc.lease.Close()
 	if s != nil {

@@ -509,8 +509,8 @@ func TestN26SignedRelayTransportGathersRelayOnly(t *testing.T) {
 func TestRelayFilterDropsNonRelayCandidates(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	hc := &hostConn{a: h.engine, cid: rand16(), relay: true, offerSent: true}
-	hc.onLocalCandidate(&webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeHost, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
-	hc.onLocalCandidate(&webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeSrflx, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
+	hc.onLocalCandidate(nil, &webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeHost, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
+	hc.onLocalCandidate(nil, &webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeSrflx, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
 	time.Sleep(200 * time.Millisecond)
 	if got := h.sent(hc.cid); len(got) != 0 {
 		t.Fatalf("sent %v", got)

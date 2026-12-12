@@ -81,6 +81,84 @@ import { FLAG_SYN, SWSP_VERSION, SwspChannel } from './connection.js';
 
 export const MAX_ICE_PER_CID = 100;
 
+/**
+ * How long a relay-only connection waits for a relay candidate over UDP
+ * before it gathers over TCP and TLS instead (ADR-0015 §7.7); the engine
+ * waits as long (wire.RelayFallbackAfter).
+ */
+export const RELAY_FALLBACK_MS = 2000;
+
+/**
+ * How long a PeerConnection of a tier given up on stays open: an Allocate
+ * over UDP granted after the wait still gets its relay candidate and is
+ * released when the PeerConnection closes, rather than holding the user's
+ * relay quota until coturn's lifetime ends (up to 600 s). As the engine's
+ * retireGrace.
+ */
+export const RETIRE_GRACE_MS = 10000;
+
+/**
+ * An ICE server URL's tier (ADR-0015 §7.7): 0 for stun: and stuns:, 1 for
+ * turn: over UDP (transport=udp, or none, which is UDP), 2 for turn: over
+ * TCP and for turns:. As wire.RelayURLTier.
+ */
+export function relayUrlTier(url) {
+    const u = String(url).toLowerCase();
+    const i = u.indexOf(':');
+    const scheme = i < 0 ? u : u.slice(0, i);
+    if (scheme === 'stun' || scheme === 'stuns') return 0;
+    if (scheme !== 'turn') return 2;
+    const q = u.indexOf('?');
+    if (q >= 0) {
+        for (const kv of u.slice(q + 1).split('&')) {
+            const [k, v] = kv.split('=');
+            if (k === 'transport' && v !== 'udp') return 2;
+        }
+    }
+    return 1;
+}
+
+/**
+ * A relay-only connection's ICE servers in the order it gathers on them
+ * (ADR-0015 §7.7): [first, fallback], the turn: URLs over UDP first and the
+ * TCP and TLS ones only if UDP gave no relay candidate within
+ * RELAY_FALLBACK_MS. coturn's user-quota counts every allocation, and a
+ * browser allocates once per TURN URL (Chromium twice for turns:), so all at
+ * once cost a relay-only tab three; in tiers it costs one, and a network
+ * that blocks UDP still reaches the relay over TLS. STUN entries go into
+ * both. null when either tier has no TURN URL: then all at once. As
+ * wire.RelayTiers.
+ */
+export function relayTiers(servers) {
+    const first = [];
+    const fallback = [];
+    let udpN = 0;
+    let otherN = 0;
+    for (const s of servers) {
+        const by = [[], [], []];
+        for (const u of s.urls) by[relayUrlTier(u)].push(u);
+        const as = (urls) => ({ ...s, urls });
+        if (by[0].length) { first.push(as(by[0])); fallback.push(as(by[0])); }
+        if (by[1].length) first.push(as(by[1]));
+        if (by[2].length) fallback.push(as(by[2]));
+        udpN += by[1].length;
+        otherN += by[2].length;
+    }
+    return udpN > 0 && otherN > 0 ? [first, fallback] : null;
+}
+
+/**
+ * The ICE servers one gather uses (ADR-0015 §7.7), for the start and for an
+ * ICE restart alike: every one unless relay, or unless the servers have both
+ * tiers; then tier 1 (UDP) or tier 2 (TCP and TLS). Returns
+ * { servers, tier }, tier 0 when there are no tiers.
+ */
+export function iceServersFor(servers, relay, tier) {
+    const tiers = relay ? relayTiers(servers) : null;
+    if (tiers === null) return { servers, tier: 0 };
+    return tier === 2 ? { servers: tiers[1], tier: 2 } : { servers: tiers[0], tier: 1 };
+}
+
 /** A (schema-checked) offer's stream mode: 'view' only when it says so. */
 export function offerMode(msg) {
     return msg !== null && typeof msg === 'object' && msg.mode === 'view' ? 'view' : 'control';
@@ -106,8 +184,10 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy', 'foc
  *   onFocus()               D gives this frame the keys (ADR-0015 §6)
  */
 export class ResourceFrame {
-    constructor({ kind, win, rtc, config, hooks = {} }) {
+    constructor({ kind, win, rtc, config, hooks = {}, relayFallbackMs = RELAY_FALLBACK_MS, retireGraceMs = RETIRE_GRACE_MS }) {
         this.kind = kind;
+        this.relayFallbackMs = relayFallbackMs;
+        this.retireGraceMs = retireGraceMs;
         this.win = win;
         this.rtc = rtc;
         this.config = config;
@@ -125,6 +205,10 @@ export class ResourceFrame {
         this.iceOut = 0;           // local candidates posted for this cid
         this.remoteQueue = [];     // remote candidates before the remote description
         this.localQueue = [];      // local candidates before the answer went
+        this.remoteSeen = [];      // remote candidates taken, for a fallback's new PC
+        this.relayWait = null;     // a relay-only tier's wait for its first relay candidate
+        this.tier = 0;             // the tier gathered on: 0 all, 1 UDP, 2 TCP and TLS (iceServersFor)
+        this.retired = new Set();  // PeerConnections of a tier given up on, closed after retireGraceMs
         this.answered = false;
         this.swsp = new SwspChannel();
         this.session = null;
@@ -296,35 +380,33 @@ export class ResourceFrame {
             return;
         }
         const relay = msg.transport === 'relay';
-        const PC = this.rtc.RTCPeerConnection;
-        const pc = new PC({
-            certificates: [this.cert],
-            iceServers: msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] })),
-            iceTransportPolicy: relay ? 'relay' : 'all',
-            bundlePolicy: 'max-bundle',
-        });
-        this.pc = pc;
+        // Relay only: over UDP first, over TCP and TLS only if UDP gives no
+        // relay candidate (ADR-0015 §7.7). The answer waits for the choice,
+        // so the host only ever sees the one PeerConnection's.
+        const all = msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] }));
         this.cid = msg.cid;
         this.mode = mode;
         this.relay = relay;
         this.iceIn = 0;
-        this.iceOut = 0;
         this.answered = false;
         this.remoteQueue = [];
-        this.localQueue = [];
-        pc.onicecandidate = (e) => this.onLocalIce(pc, e.candidate);
-        pc.onconnectionstatechange = () => {
-            if (pc !== this.pc) return;
-            if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.teardown('failed');
-        };
-        pc.ondatachannel = (e) => this.onDataChannel(pc, e.channel);
+        this.remoteSeen = [];
+        let gather = iceServersFor(all, relay, 1);
+        this.tier = gather.tier;
+        let pc = this.newPeerConnection(gather.servers, relay);
         try {
-            await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+            await this.answerWith(pc, msg.sdp);
             if (pc !== this.pc) return;
-            for (const c of this.remoteQueue) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
-            this.remoteQueue = [];
-            await pc.setLocalDescription(await pc.createAnswer());
-            if (pc !== this.pc) return;
+            if (gather.tier === 1 && !(await this.relayGathered(pc))) {
+                if (pc !== this.pc) return;
+                const old = pc;
+                gather = iceServersFor(all, relay, 2);
+                this.tier = gather.tier;
+                pc = this.newPeerConnection(gather.servers, relay);
+                this.retire(old);
+                await this.answerWith(pc, msg.sdp);
+                if (pc !== this.pc) return;
+            }
             const sdp = pc.localDescription.sdp;
             // The answer must carry the fingerprint D asked a permit for.
             if (!bytesEqual(parseSdpFingerprint(sdp), this.fpB)) throw new ProtocolError('answer fingerprint is not fp_b');
@@ -337,9 +419,70 @@ export class ResourceFrame {
         }
     }
 
+    // A new PeerConnection for this connection, with servers; it replaces
+    // any other (a tier that gave no relay candidate), and its candidates
+    // start again from none.
+    newPeerConnection(servers, relay) {
+        const PC = this.rtc.RTCPeerConnection;
+        const pc = new PC({
+            certificates: [this.cert],
+            iceServers: servers,
+            iceTransportPolicy: relay ? 'relay' : 'all',
+            bundlePolicy: 'max-bundle',
+        });
+        this.pc = pc;
+        this.iceOut = 0;
+        this.endSent = false;
+        this.localQueue = [];
+        pc.onicecandidate = (e) => this.onLocalIce(pc, e.candidate);
+        pc.onconnectionstatechange = () => {
+            if (pc !== this.pc) return;
+            if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.teardown('failed');
+        };
+        pc.ondatachannel = (e) => this.onDataChannel(pc, e.channel);
+        return pc;
+    }
+
+    // Keeps pc, given up on, open for retireGraceMs, then closes it: a late
+    // allocation is then released, not left to expire (RETIRE_GRACE_MS).
+    retire(pc) {
+        this.retired.add(pc);
+        setTimeout(() => {
+            if (!this.retired.delete(pc)) return;
+            try { pc.close(); } catch (e) { /* already closed */ }
+        }, this.retireGraceMs);
+    }
+
+    // The offer applied and the answer made on pc, with every remote
+    // candidate taken so far.
+    async answerWith(pc, sdp) {
+        await pc.setRemoteDescription({ type: 'offer', sdp });
+        if (pc !== this.pc) return;
+        for (const c of this.remoteSeen) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
+        this.remoteQueue = [];
+        await pc.setLocalDescription(await pc.createAnswer());
+    }
+
+    // Whether pc gathers a relay candidate within relayFallbackMs: false at
+    // the end of its candidates without one, or when it is replaced.
+    relayGathered(pc) {
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => done(false), this.relayFallbackMs);
+            const done = (got) => {
+                clearTimeout(timer);
+                if (this.relayWait?.pc === pc) this.relayWait = null;
+                resolve(got);
+            };
+            if (this.localQueue.some((c) => / typ relay( |$)/.test(c))) return done(true);
+            if (this.endSent) return done(false);
+            this.relayWait = { pc, done };
+        });
+    }
+
     onLocalIce(pc, candidate) {
         if (pc !== this.pc) return;
         let c = candidate ? candidate.candidate : '';
+        if (this.relayWait?.pc === pc && (!c || / typ relay( |$)/.test(c))) this.relayWait.done(Boolean(c));
         // Relay-only: nothing but relay candidates leaves this frame, whatever
         // the browser gathers (iceTransportPolicy already restricts it).
         if (c && this.relay && !/ typ relay( |$)/.test(c)) return;
@@ -355,6 +498,7 @@ export class ResourceFrame {
         if (msg.cid !== this.cid || this.pc === null) return;
         if (++this.iceIn > MAX_ICE_PER_CID) return;
         if (msg.candidate === '') return;           // end of candidates
+        this.remoteSeen.push(msg.candidate);
         if (this.pc.remoteDescription) this.pc.addIceCandidate(iceCandidateInit(msg.candidate)).catch(() => {});
         else this.remoteQueue.push(msg.candidate);
     }
@@ -436,6 +580,13 @@ export class ResourceFrame {
         this.fpB = null;
         this.session = null;
         this.endSent = false;
+        this.remoteSeen = [];
+        this.tier = 0;
+        if (this.relayWait) this.relayWait.done(false);
+        for (const r of this.retired) {
+            try { r.close(); } catch (e) { /* already closed */ }
+        }
+        this.retired.clear();
         this.swsp.detach();
         if (pc) {
             try { pc.close(); } catch (e) { /* already closed */ }
