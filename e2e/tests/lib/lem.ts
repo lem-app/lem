@@ -127,6 +127,9 @@ export function relaySessions(handle: string): { seen: Set<string>; held: Set<st
   const held = new Set<string>();
   const mine = `:${handle}>`;
   for (const l of log('coturn.log').split('\n')) {
+    // coturn started again (the cut lane's `restart coturn`): what it held
+    // before is gone, with no close logged for it.
+    if (l.includes(' Coturn Version ')) held.clear();
     if (!l.includes(mine)) continue;
     const s = /\(session (\d+)\)$/.exec(l)?.[1];
     if (s === undefined) continue;
