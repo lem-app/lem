@@ -114,6 +114,23 @@ jobs:
             while IFS= read -r l; do echo "::warning title=retried test ($lane)::$l"; done <"$f"
           done
           [ "$found" = 1 ] || echo "no test needed a retry"
+          # A click into a terminal whose keys the dashboard took back
+          # (typeIn, e2e/tests/lib/lem.ts), from each suite's
+          # results/lost-grant.txt, with the dashboard's focus log around the
+          # click (results/lost-grant/; also attached to the test).
+          lost=0
+          for f in "$E2E_OUT"/*/playwright-*/lost-grant.txt; do
+            [ -s "$f" ] || continue
+            [ "$lost" = 1 ] || { echo; echo "### E2E: lost grant after a click"; echo; } >>"$GITHUB_STEP_SUMMARY"
+            lost=1
+            lane="$(basename "$(dirname "$(dirname "$f")")")"
+            sed "s/^/- [$lane] /" "$f" >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::warning title=lost grant after a click ($lane)::$l"; done <"$f"
+            for g in "$(dirname "$f")"/lost-grant/*.txt; do
+              [ -s "$g" ] || continue
+              { echo; echo "<details><summary>[$lane] dashboard focus log: $(head -n 1 "$g")</summary>"; echo; echo '```'; tail -n +2 "$g"; echo '```'; echo '</details>'; } >>"$GITHUB_STEP_SUMMARY"
+            done
+          done
 
       # The harness's own guards, once (beside the shorter lanes).
       - name: Teardown leaves nothing (scripts/e2e-teardown-test.sh)

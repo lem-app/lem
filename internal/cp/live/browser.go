@@ -169,11 +169,17 @@ func (h *Hub) dropBrowser(b *browserSession) {
 
 // browserGone forgets a closed socket. Its connections are not extended
 // again, so their hosts end them within the lease (ADR-0002 §10, N-28).
-// Those in their handshake are forgotten; established ones are kept as
-// orphans, which only a restart takes back (ADR-0017 §2, R10).
+// Those in their handshake are forgotten, and their permits revoked on
+// their engines: one whose answer was sent may still complete without
+// signaling, and a connection the hub no longer holds is one no
+// revocation (sign-out, a disabled user, a tab session's end) would find,
+// nor any guest limit count. Established ones are kept as orphans, which
+// only a restart takes back (ADR-0017 §2, R10), and every revocation
+// finds.
 func (h *Hub) browserGone(b *browserSession) {
 	b.p.close(wire.SignalingReconnect, "signaling closed")
 	b.p.drain()
+	revoke := map[string][]string{} // machine ID → the forgotten handshakes' permit IDs
 	h.mu.Lock()
 	delete(h.browsers, b)
 	for cid, c := range h.conns {
@@ -182,10 +188,14 @@ func (h *Hub) browserGone(b *browserSession) {
 				c.orphan = true
 			} else {
 				delete(h.conns, cid)
+				revoke[c.machineID] = append(revoke[c.machineID], c.jti)
 			}
 		}
 	}
 	h.mu.Unlock()
+	for m, ids := range revoke {
+		h.revokePermits(m, ids)
+	}
 }
 
 // mine returns the connection cid if this socket holds it: it opened it,

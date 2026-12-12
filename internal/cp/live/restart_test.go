@@ -651,15 +651,49 @@ func TestOrphanEndsWithItsAuthority(t *testing.T) {
 	})
 }
 
+// flushed reports, once the engine has received it, a marker sent on sig
+// for cid: the hub relays it to the engine's queue behind everything
+// queued before, so what reaches ctl ahead of it was queued earlier. It
+// may run off the test's goroutine.
+func flushed(w *sworld, sig *cptest.Socket, cid, mark string) bool {
+	sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cid, Candidate: mark})
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if ice, ok := w.ctl.Recv(time.Until(deadline)).(*wire.ConnectionICE); ok && ice.Candidate == mark {
+			return true
+		}
+	}
+	return false
+}
+
 // R10: an orphan is never extended, and is forgotten when its lease
-// lapses.
+// lapses. A lease round is held between its check and its send while the
+// socket closes, with the engine's queue flushed before: every
+// lease.extend the engine gets after the close was decided after it.
 func TestOrphanLapses(t *testing.T) {
 	w := restartSetup(t)
 	sig := w.alice.Signal()
 	cid, _ := w.own(sig, "auto")
+	held, release := make(chan bool, 1), make(chan struct{})
+	var armed atomic.Bool
+	armed.Store(true)
+	w.h.Core.Hub.LeaseChecked(func() {
+		if armed.CompareAndSwap(true, false) {
+			held <- flushed(w, sig, cid, "candidate:flush")
+			<-release
+		}
+	})
+	select {
+	case ok := <-held:
+		if !ok {
+			close(release)
+			t.Fatal("the marker did not reach the engine")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no lease round checked the connection")
+	}
 	w.orphaned(sig, cid)
-	w.ctl.Drain()
-	deadline := time.Now().Add(cptest.FastTiming.Lease + 500*time.Millisecond)
+	deadline := w.h.Core.Hub.Extended(cid).Add(cptest.FastTiming.Lease + 500*time.Millisecond)
+	close(release)
 	for time.Now().Before(deadline) {
 		if le, ok := w.ctl.Recv(50 * time.Millisecond).(*wire.LeaseExtend); ok && le.CID == cid {
 			t.Fatal("SECURE: an orphan was extended")
@@ -673,43 +707,141 @@ func TestOrphanLapses(t *testing.T) {
 	w.refusedRestart(sig2, cid, "a lapsed connection")
 }
 
-// SECURE (R10): a socket that closes while a lease round checks its
-// connection (the checks read the database, unlocked) leaves an orphan,
-// and that round sends it no extension. The race is made certain by
-// closing the socket, and waiting for the orphan, inside the hook between
-// the round's check and its send.
-func TestOrphanedDuringALeaseRoundIsNotExtended(t *testing.T) {
-	w := restartSetup(t)
+// SECURE (R10): a lease round decides the extension again, under the lock,
+// when it sends it. A connection that, while the round checked it (the
+// checks read the database, unlocked), became an orphan, lost its socket,
+// came under a restart's probe or was forgotten is neither extended on
+// the engine nor renewed in the hub (a renewed record would let a restart
+// take it back past its lapse). Each case changes one of the four things
+// the round decides on, inside the hook between its check and its send.
+func TestLeaseRoundDecidesAgainUnderTheLock(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(w *sworld, sig *cptest.Socket, cid string) bool
+		held   bool // the hub still holds the connection after
+	}{
+		{"its socket closes", func(w *sworld, sig *cptest.Socket, cid string) bool {
+			sig.Close()
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if w.h.Core.Hub.Orphan(cid) {
+					return true
+				}
+			}
+			return false
+		}, true},
+		{"an orphan, its socket still open", func(w *sworld, _ *cptest.Socket, cid string) bool {
+			w.h.Core.Hub.AsOrphanOnly(cid)
+			return true
+		}, true},
+		{"its socket closed, no orphan yet", func(w *sworld, _ *cptest.Socket, cid string) bool {
+			w.h.Core.Hub.AsSocketClosedOnly(cid)
+			return true
+		}, true},
+		{"a probe of its socket under way", func(w *sworld, _ *cptest.Socket, cid string) bool {
+			w.h.Core.Hub.AsProbedOnly(cid)
+			return true
+		}, true},
+		{"forgotten, as a revocation does", func(w *sworld, _ *cptest.Socket, cid string) bool {
+			w.h.Core.Hub.Forget(cid)
+			return true
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := restartSetup(t)
+			sig := w.alice.Signal()
+			cid, _ := w.own(sig, "auto")
+			type result struct {
+				ok       bool
+				extended time.Time
+			}
+			changed := make(chan result, 1)
+			var armed atomic.Bool
+			armed.Store(true)
+			w.h.Core.Hub.LeaseChecked(func() {
+				if !armed.CompareAndSwap(true, false) {
+					return
+				}
+				// What reaches the engine ahead of the marker was queued
+				// before the change.
+				ok := flushed(w, sig, cid, "candidate:flush")
+				extended := w.h.Core.Hub.Extended(cid)
+				changed <- result{ok && tc.change(w, sig, cid), extended}
+			})
+			var r result
+			select {
+			case r = <-changed:
+				if !r.ok {
+					t.Fatal("the change did not happen")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no lease round checked the connection")
+			}
+			for deadline := time.Now().Add(3 * cptest.FastTiming.LeaseExtend); time.Now().Before(deadline); {
+				if le, ok := w.ctl.Recv(time.Until(deadline)).(*wire.LeaseExtend); ok && le.CID == cid {
+					t.Fatal("SECURE: the round that checked it extended it on the engine")
+				}
+			}
+			if w.h.Core.Hub.HoldsConn(cid) != tc.held {
+				t.Fatalf("held: %v, want %v", !tc.held, tc.held)
+			}
+			if got := w.h.Core.Hub.Extended(cid); tc.held && !got.Equal(r.extended) {
+				t.Fatalf("SECURE: the round renewed its lease in the hub: %v, was %v", got, r.extended)
+			}
+		})
+	}
+}
+
+// SECURE (R10): a restart whose asking socket closes while the restart is
+// checked (the database, the servers' minting) takes nothing back: the
+// connection stays an orphan, is neither extended on the engine nor
+// renewed in the hub, and the engine is asked for no restart. The socket
+// closes, and leaves the hub, inside the hook before the take-back.
+func TestRestartByAClosedSocketTakesNothingBack(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
 	sig := w.alice.Signal()
 	cid, _ := w.own(sig, "auto")
-	orphaned := make(chan bool, 1)
-	var armed atomic.Bool
-	armed.Store(true)
-	w.h.Core.Hub.LeaseChecked(func() {
-		if !armed.CompareAndSwap(true, false) {
-			return
+	w.orphaned(sig, cid)
+	sig2 := w.alice.Signal()
+	extended := w.h.Core.Hub.Extended(cid)
+	gone := make(chan bool, 1)
+	w.h.Core.Hub.RestartChecked(func() {
+		n := w.h.Core.Hub.BrowserSockets()
+		sig2.Close()
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if w.h.Core.Hub.BrowserSockets() < n {
+				gone <- true
+				return
+			}
 		}
-		sig.Close()
-		deadline := time.Now().Add(3 * time.Second)
-		for !w.h.Core.Hub.Orphan(cid) && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
-		}
-		// What is queued now was sent before the socket closed.
-		w.ctl.Drain()
-		orphaned <- w.h.Core.Hub.Orphan(cid)
+		gone <- false
 	})
+	w.ctl.Drain()
+	askRestart(sig2, cid)
 	select {
-	case ok := <-orphaned:
+	case ok := <-gone:
 		if !ok {
-			t.Fatal("the closed socket's connection is no orphan")
+			t.Fatal("the asking socket did not leave the hub")
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("no lease round checked the connection")
+		t.Fatal("the restart was not checked")
 	}
-	for deadline := time.Now().Add(3 * cptest.FastTiming.LeaseExtend); time.Now().Before(deadline); {
-		if le, ok := w.ctl.Recv(time.Until(deadline)).(*wire.LeaseExtend); ok && le.CID == cid {
-			t.Fatal("SECURE: the round that checked it extended an orphan")
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); {
+		switch m := w.ctl.Recv(time.Until(deadline)).(type) {
+		case *wire.LeaseExtend:
+			if m.CID == cid {
+				t.Fatal("SECURE: a closed socket's restart extended the orphan")
+			}
+		case *wire.ConnectionRestart:
+			if m.CID == cid {
+				t.Fatal("SECURE: a closed socket's restart reached the engine")
+			}
 		}
+	}
+	if !w.h.Core.Hub.Orphan(cid) {
+		t.Fatal("SECURE: a closed socket took the orphan back")
+	}
+	if got := w.h.Core.Hub.Extended(cid); !got.Equal(extended) {
+		t.Fatalf("SECURE: the hub renewed the orphan's lease: %v, was %v", got, extended)
 	}
 }
 
