@@ -222,8 +222,8 @@ func (h *Hub) AsOrphanOnly(cid string) {
 // not yet gone from the hub, and makes it no orphan: browserGone between
 // its close and its lock.
 func (h *Hub) AsSocketClosedOnly(cid string) {
-	p := &peer{done: make(chan struct{}), out: make(chan []byte, 1)}
-	close(p.done)
+	p := pendingPeer(wire.ChanSignaling, maxSignalingBytes, true)
+	p.close(wire.SignalingReconnect, "closed")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.conns[cid]; c != nil {

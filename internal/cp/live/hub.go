@@ -284,7 +284,7 @@ type Hub struct {
 	// the servers' minting, before the take-back.
 	restartChecked atomic.Pointer[func()]
 	frameQueried   atomic.Pointer[func()]
-	serving       sync.WaitGroup // the handlers of live, and what they started
+	serving        sync.WaitGroup // the handlers of live, and what they started
 	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).
 	tabs   *tabs
