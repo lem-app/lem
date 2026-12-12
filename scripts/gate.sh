@@ -19,7 +19,9 @@
 # this checkout changes against origin/main (scripts/ci-paths.sh: committed,
 # staged, unstaged and untracked), each in containers, at once:
 #   always     licence headers, vocabulary, the patch ledger, the mutation lists
-#              (scripts/check-mutations.sh), the retry-reporter copies
+#              (scripts/check-mutations.sh: with the host's jq, or in the harness
+#              tests' image when the host has none; never skipped), the
+#              retry-reporter copies
 #   dashboard  the dashboard image's check (tsc -b, eslint, prettier, vitest,
 #              build, the dashboard rules), with no network
 #   go         scripts/go-test.sh without the race pass (LEM_GO_TEST_RACE=0),
@@ -262,11 +264,21 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
+# The mutation lists need jq: the host's, else the harness tests' image's
+# (which has it). Never skipped: a host with no jq and no image fails here.
+mutation_lists() {
+  if command -v jq >/dev/null; then
+    scripts/check-mutations.sh
+  else
+    echo "mutation lists: no jq on the host; checking in the harness tests' image"
+    scripts/harness-test.sh --mutation-lists
+  fi
+}
 echo "==> always: licence headers, vocabulary, patch ledger, mutation lists, retry-reporter copies"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-patch-ledger.sh >>"$LOGS/always.log" 2>&1 &&
-  scripts/check-mutations.sh >>"$LOGS/always.log" 2>&1 &&
+  mutation_lists >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 

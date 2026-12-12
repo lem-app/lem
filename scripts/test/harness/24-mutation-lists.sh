@@ -61,7 +61,7 @@ EOF
 }
 EOF
 }
-mut() { (cd /tmp && PATH=/usr/bin:/bin bash "$REPO/scripts/check-mutations.sh" "$M") 2>&1; }
+mut() { (cd /tmp && PATH="${MUT_PATH:-/usr/bin:/bin}" bash "$REPO/scripts/check-mutations.sh" "$M") 2>&1; }
 # The check fails, and its message names $1 (the entry) and $2 (the file or the reason).
 mut_fails() {
   local out rc
@@ -155,3 +155,84 @@ check "SECURE: mutation lists: a list that is not JSON fails" mut_fails '*' "non
 mut_plant
 rm "$M/web/tests-runtime/tests/specs/frame.spec.ts"
 check "mutation lists: no spec files at all fails" mut_fails '*' "no spec files"
+
+mut_plant
+echo '{}' >"$M/web/tests-runtime/fakecp/mutations.json"
+check "SECURE: mutation lists: an empty runtime list fails" mut_fails '*' "non-empty"
+
+mut_plant
+echo '{ "a": 1 }' >"$M/web/dashboard/mutations.json"
+check "mutation lists: a list of entries that are not objects fails" mut_fails '*' "non-empty JSON object"
+
+mut_plant
+echo '[]' >"$M/web/tests-runtime/fakecp/mutations.json"
+check "mutation lists: a list that is an array fails" mut_fails '*' "non-empty JSON object"
+
+mut_plant
+mut_set web/dashboard/mutations.json 'del(."gate-open".edits)'
+check "mutation lists: a dashboard entry without edits fails" mut_fails gate-open 'no "edits"'
+
+for bad_spec in 'O-99|' '|O-99' 'O-99||another origin'; do
+  mut_plant
+  mut_set web/tests-runtime/fakecp/mutations.json ".\"frame-built\".spec = \"$bad_spec\""
+  check "SECURE: mutation lists: a spec with an empty |-alternative ($bad_spec; its -g matches every test) fails" \
+    mut_fails frame-built "empty |-alternative"
+done
+
+# jq failing inside a loop (an old jq, a file it cannot read, a filter
+# error): the loop reads nothing, and that must fail, never print ok.
+J=/tmp/ht/jqstub
+mkdir -p "$J"
+printf '%s\n' '#!/usr/bin/env bash' \
+  '# Breaks the call whose arguments contain $JQ_BREAK: exits 5 (JQ_MODE=fail)' \
+  '# or prints nothing and exits 0 (JQ_MODE=empty). Any other call: the real jq.' \
+  'case "$*" in' \
+  '  *"$JQ_BREAK"*) [ "$JQ_MODE" = empty ] && exit 0; echo "jq: error: planted" >&2; exit 5 ;;' \
+  'esac' \
+  'exec "${REAL_JQ:-/usr/bin/jq}" "$@"' >"$J/jq"
+chmod +x "$J/jq"
+mut_jq() { # JQ_BREAK, JQ_MODE, then mut_fails's arguments
+  JQ_BREAK="$1" JQ_MODE="$2" MUT_PATH="$J:${MUT_PATH:-/usr/bin:/bin}" mut_fails "$3" "$4"
+}
+export J
+export -f mut_jq
+mut_plant
+check "SECURE: mutation lists: jq failing on the finds (a file it cannot read) fails, never ok" mut_jq --rawfile fail '*' "jq failed reading"
+check "SECURE: mutation lists: jq failing on the entries fails, never ok" mut_jq u001f fail '*' "jq failed reading its entries"
+check "SECURE: mutation lists: jq printing no entries (a loop that visits nothing) fails, never ok" mut_jq u001f empty '*' "visited 0 of its"
+check "SECURE: mutation lists: jq printing no finds fails, never ok" mut_jq --rawfile empty '*' "checked the finds of 0 of 1"
+
+# The runtime runner's BROKEN branches, all before any suite runs: in a
+# scratch copy of the repository's scripts, with a planted list.
+R=/tmp/ht/rtmut
+rm -rf "$R"
+mkdir -p "$R/web/tests-runtime/fakecp"
+cp -r "$REPO/scripts" "$R/scripts"
+# A suite that ran would be a bug here: it says so, and fails.
+printf '#!/usr/bin/env bash\necho "SUITE RAN $*"\nexit 1\n' >"$R/scripts/runtime-e2e.sh"
+rtmut() {
+  (cd "$R" && REPO_ROOT="$R" bash -c '
+    git() { [ "$*" = "rev-parse --show-toplevel" ] && echo "$REPO_ROOT"; }
+    export -f git
+    bash scripts/runtime-mutations.sh "$@"' _ "$@") 2>&1
+}
+rtmut_broken() { # what BROKEN must say, then the runner's arguments
+  local want="$1" out rc
+  shift
+  out="$(rtmut "$@")"
+  rc=$?
+  [ "$rc" != 0 ] && grep -q '^BROKEN' <<<"$out" && grep -qF -- "$want" <<<"$out" && ! grep -q 'SUITE RAN' <<<"$out"
+}
+export R
+export -f rtmut rtmut_broken
+echo '{}' >"$R/web/tests-runtime/fakecp/mutations.json"
+check "SECURE: runtime-mutations.sh: an empty list is BROKEN, never a pass over nothing" rtmut_broken "no mutations"
+printf '%s\n' '{' \
+  '  "no-spec": { "target": "dashboard", "edits": [{ "find": "x", "replace": "" }] },' \
+  '  "open-spec": { "spec": "O-99|", "target": "dashboard", "edits": [{ "find": "x", "replace": "" }] },' \
+  '  "bad-marker": { "spec": "O-99", "marker": "[.*]", "target": "dashboard", "edits": [{ "find": "x", "replace": "" }] }' \
+  '}' >"$R/web/tests-runtime/fakecp/mutations.json"
+check "SECURE: runtime-mutations.sh: an unknown name is BROKEN" rtmut_broken "no such mutation" nosuch
+check "SECURE: runtime-mutations.sh: an entry without a spec is BROKEN (an empty -g runs everything)" rtmut_broken "no such mutation, no spec" no-spec
+check "SECURE: runtime-mutations.sh: a spec ending in | is BROKEN (its -g matches every test)" rtmut_broken "empty |-alternative" open-spec
+check "SECURE: runtime-mutations.sh: a marker that is not [word] is BROKEN (it goes into a regex)" rtmut_broken "a marker not of the form" bad-marker

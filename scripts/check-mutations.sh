@@ -48,7 +48,7 @@ set -uo pipefail
 
 ROOT="${1:-$(git rev-parse --show-toplevel)}"
 cd "$ROOT" || { echo "check-mutations: no tree at $ROOT" >&2; exit 1; }
-command -v jq >/dev/null || { echo "check-mutations: jq is needed" >&2; exit 1; }
+command -v jq >/dev/null || { echo "check-mutations: jq is needed (apt install jq, or brew install jq; scripts/gate.sh runs this in the harness tests' image when the host has none): not checked, FAILED" >&2; exit 1; }
 
 DASH_LIST=web/dashboard/mutations.json
 RT_LIST=web/tests-runtime/fakecp/mutations.json
@@ -82,6 +82,23 @@ list_ok() {
 # read would merge an empty field into the next).
 S='def s: if type == "string" then . else "" end;'
 
+# jq into $out, failing closed: a loop fed from a jq that failed (an old jq,
+# a file it cannot read, a filter error) would visit nothing and pass. Not
+# in a subshell, so its fail counts.
+out=''
+q() { # list, what it was reading, then jq's arguments
+  local list="$1" what="$2" err
+  shift 2
+  err="$(mktemp)"
+  if ! out="$(jq "$@" 2>"$err")"; then
+    fail "$list" '*' "jq failed reading $what, so nothing there was checked: $(head -c 300 "$err")"
+    rm -f "$err"
+    out=''
+    return 1
+  fi
+  rm -f "$err"
+}
+
 # ---- the dashboard's list (vitest) -------------------------------------------------
 DASH_SHAPE='
   if (.file | type) != "string" or (.file | length) == 0 then "no \"file\""
@@ -91,7 +108,15 @@ DASH_SHAPE='
   else "" end'
 if n_dash="$(list_ok "$DASH_LIST")"; then
   files=()
+  # Entries visited, and those whose finds the second loop must check: each
+  # count is checked, so a loop that read less than it should fails.
+  seen=0
+  want=0
+  q "$DASH_LIST" "its entries" -r "$S to_entries[] | [.key, (.value | $DASH_SHAPE), (.value.file | s), (.value.tests | if type == \"array\" then map(s) | join(\"\\u001e\") else \"\" end)] | join(\"\\u001f\")" "$DASH_LIST"
+  entries="$out"
   while IFS=$'\x1f' read -r name shape file tests; do
+    [ -n "$name$shape$file$tests" ] || continue
+    seen=$((seen + 1))
     if [ -n "$shape" ]; then
       fail "$DASH_LIST" "$name" "$shape"
       continue
@@ -100,6 +125,7 @@ if n_dash="$(list_ok "$DASH_LIST")"; then
       fail "$DASH_LIST" "$name" "its file web/dashboard/$file is not there: $(fix_find scripts/dashboard-mutations.sh "$name")"
     else
       files+=("$file")
+      want=$((want + 1))
     fi
     # The runner runs the entry's test files together and needs a [secure]
     # test among them to fail: each file there, one of them with one.
@@ -113,21 +139,30 @@ if n_dash="$(list_ok "$DASH_LIST")"; then
       fi
     done
     [ "$secure" = 1 ] || fail "$DASH_LIST" "$name" "none of its test files has a [secure] test, so the runner can never see it killed: name the file whose [secure] test fails without the control"
-  done < <(jq -r "$S to_entries[] | [.key, (.value | $DASH_SHAPE), (.value.file | s), (.value.tests | if type == \"array\" then map(s) | join(\"\\u001e\") else \"\" end)] | join(\"\\u001f\")" "$DASH_LIST")
+  done <<<"$entries"
+  [ "$seen" = "$n_dash" ] || fail "$DASH_LIST" '*' "visited $seen of its $n_dash entries, so the rest were not checked"
   # The finds, one file at a time. As web/dashboard/scripts/mutations.mjs
   # applies them: in order, each on the text the ones before it left, each
-  # exactly once.
+  # exactly once. Each entry checked says so ("<name> -"), to be counted.
+  checked=0
   while IFS= read -r file; do
     [ -n "$file" ] || continue
-    while IFS=$'\t' read -r name i got; do
-      fail "$DASH_LIST" "$name" "edit $i's find occurs $got times in web/dashboard/$file, not once: $(fix_find scripts/dashboard-mutations.sh "$name")"
-    done < <(jq -r --arg file "$file" --rawfile text "web/dashboard/$file" "
+    q "$DASH_LIST" "web/dashboard/$file" -r --arg file "$file" --rawfile text "web/dashboard/$file" "
       to_entries[] | select((.value | $DASH_SHAPE) == \"\" and .value.file == \$file) | .key as \$name
-      | reduce (.value.edits | to_entries[]) as \$e ({text: \$text, out: []};
+      | (\"\\(\$name)\\t-\", (reduce (.value.edits | to_entries[]) as \$e ({text: \$text, out: []};
           (.text | split(\$e.value.find)) as \$parts
           | if (\$parts | length) == 2 then .text = \$parts[0] + \$e.value.replace + \$parts[1]
-            else .out += [\"\\(\$name)\\t\\(\$e.key + 1)\\t\\((\$parts | length) - 1)\"] end) | .out[]" "$DASH_LIST")
+            else .out += [\"\\(\$name)\\t\\(\$e.key + 1)\\t\\((\$parts | length) - 1)\"] end) | .out[]))" "$DASH_LIST" || continue
+    while IFS=$'\t' read -r name i got; do
+      [ -n "$name" ] || continue
+      if [ "$i" = - ]; then
+        checked=$((checked + 1))
+      else
+        fail "$DASH_LIST" "$name" "edit $i's find occurs $got times in web/dashboard/$file, not once: $(fix_find scripts/dashboard-mutations.sh "$name")"
+      fi
+    done <<<"$out"
   done < <(printf '%s\n' "${files[@]}" | sort -u)
+  [ "$checked" = "$want" ] || fail "$DASH_LIST" '*' "checked the finds of $checked of $want entries, so the rest were not checked"
 else
   bad=1 # list_ok said why, in its subshell
 fi
@@ -135,6 +170,7 @@ fi
 # ---- the runtime suite's list (Playwright, through the fake CP) --------------------------
 RT_SHAPE='
   if (.spec | type) != "string" or (.spec | length) == 0 then "no \"spec\" (an empty -g would run every spec)"
+  elif (.spec | test("^\\||\\|\\||\\|$")) then "a spec with an empty |-alternative (a leading, trailing or doubled |): its -g would match every test"
   elif (.target | type) != "string" or (.target | test("^(dashboard|runtime:[A-Za-z0-9._-]+|csp:(d|start|term|clear|tab))$") | not) then "a target the fake CP does not serve: \(.target)"
   elif has("project") and (.project | IN("chromium", "firefox", "webkit") | not) then "a project that is not chromium, firefox or webkit"
   elif has("marker") and ((.marker | type) != "string" or (.marker | test("^\\[[a-z]+\\]$") | not)) then "a marker not of the form [word]"
@@ -152,7 +188,13 @@ if n_rt="$(list_ok "$RT_LIST")"; then
     for f in "$SPECS"/*.spec.ts; do sed -e "s/\\\\'/'/g" -e 's/\\"/"/g' "$f" >"$specs/$(basename "$f")"; done
   fi
   files=()
+  seen=0
+  want=0
+  q "$RT_LIST" "its entries" -r "$S to_entries[] | [.key, (.value | $RT_SHAPE), (.value.target | s), (.value.marker // \"[secure]\" | s), (.value.spec | s)] | join(\"\\u001f\")" "$RT_LIST"
+  entries="$out"
   while IFS=$'\x1f' read -r name shape target marker spec; do
+    [ -n "$name$shape$target$marker$spec" ] || continue
+    seen=$((seen + 1))
     if ! [[ "$name" =~ ^[a-z0-9-]+$ ]]; then
       fail "$RT_LIST" "$name" "a name scripts/runtime-mutations.sh cannot take (lower case, digits, -)"
       continue
@@ -167,6 +209,7 @@ if n_rt="$(list_ok "$RT_LIST")"; then
           fail "$RT_LIST" "$name" "its target's file internal/control/web/${target#runtime:} is not there: $(fix_find scripts/runtime-mutations.sh "$name")"
         else
           files+=("${target#runtime:}")
+          want=$((want + 1))
         fi ;;
     esac
     # The marker as written, or as the constant the specs write it with
@@ -184,19 +227,29 @@ if n_rt="$(list_ok "$RT_LIST")"; then
         fail "$RT_LIST" "$name" "its spec \"$alt\" is in no file with a $marker test, so the runner can never see it killed"
       fi
     done
-  done < <(jq -r "$S to_entries[] | [.key, (.value | $RT_SHAPE), (.value.target | s), (.value.marker // \"[secure]\" | s), (.value.spec | s)] | join(\"\\u001f\")" "$RT_LIST")
+  done <<<"$entries"
+  [ "$seen" = "$n_rt" ] || fail "$RT_LIST" '*' "visited $seen of its $n_rt entries, so the rest were not checked"
   # The finds of a runtime: target, one file at a time, as the fake CP
   # counts them (server.mjs): each on the file as served, "count" times.
+  # Each entry checked says so ("<name> -"), to be counted.
+  checked=0
   while IFS= read -r file; do
     [ -n "$file" ] || continue
-    while IFS=$'\t' read -r name i got want; do
-      fail "$RT_LIST" "$name" "edit $i's find occurs $got times in internal/control/web/$file, not $want: $(fix_find scripts/runtime-mutations.sh "$name")"
-    done < <(jq -r --arg target "runtime:$file" --rawfile text "internal/control/web/$file" "
+    q "$RT_LIST" "internal/control/web/$file" -r --arg target "runtime:$file" --rawfile text "internal/control/web/$file" "
       to_entries[] | select((.value | $RT_SHAPE) == \"\" and .value.target == \$target) | .key as \$name
-      | .value.edits | to_entries[] | (.value.count // 1) as \$want | .value.find as \$f
-      | (\$text | split(\$f) | length - 1) as \$got
-      | select(\$got != \$want) | \"\\(\$name)\\t\\(.key + 1)\\t\\(\$got)\\t\\(\$want)\"" "$RT_LIST")
+      | (\"\\(\$name)\\t-\", (.value.edits | to_entries[] | (.value.count // 1) as \$want | .value.find as \$f
+        | (\$text | split(\$f) | length - 1) as \$got
+        | select(\$got != \$want) | \"\\(\$name)\\t\\(.key + 1)\\t\\(\$got)\\t\\(\$want)\"))" "$RT_LIST" || continue
+    while IFS=$'\t' read -r name i got count; do
+      [ -n "$name" ] || continue
+      if [ "$i" = - ]; then
+        checked=$((checked + 1))
+      else
+        fail "$RT_LIST" "$name" "edit $i's find occurs $got times in internal/control/web/$file, not $count: $(fix_find scripts/runtime-mutations.sh "$name")"
+      fi
+    done <<<"$out"
   done < <(printf '%s\n' "${files[@]}" | sort -u)
+  [ "$checked" = "$want" ] || fail "$RT_LIST" '*' "checked the finds of $checked of $want entries, so the rest were not checked"
 else
   bad=1 # list_ok said why, in its subshell
 fi

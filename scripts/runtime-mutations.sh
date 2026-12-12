@@ -32,6 +32,7 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 FILE=web/tests-runtime/fakecp/mutations.json
+command -v jq >/dev/null || { echo "BROKEN   jq is needed to read $FILE (apt install jq, or brew install jq)"; exit 1; }
 # Each mutation's output goes under web/tests-runtime/out/, made here as an
 # output directory of its own (marked) so a later runtime-e2e.sh run may
 # empty it; an older unmarked one is moved aside (lem_fresh_out).
@@ -52,11 +53,13 @@ survived=0
 # reviewer (README: a security control's entry never names a marker).
 others=()
 for name in "${names[@]}"; do
-  # No such entry, or one without a spec (an empty -g runs every spec, and
-  # would pass on any [secure] failure anywhere): broken, never run.
+  # No such entry, or one without a spec, or a spec with an empty
+  # |-alternative (an empty -g, or one with a leading, trailing or doubled
+  # |, matches every test, and would pass on any [secure] failure
+  # anywhere): broken, never run.
   spec="$(jq -r --arg n "$name" '.[$n].spec // empty | strings' "$FILE" 2>/dev/null)"
-  if [ -z "$spec" ]; then
-    echo "BROKEN   $name  (no such mutation, or no spec, in $FILE)"
+  if [ -z "$spec" ] || [[ "$spec" == '|'* || "$spec" == *'|' || "$spec" == *'||'* ]]; then
+    echo "BROKEN   $name  (no such mutation, no spec, or a spec with an empty |-alternative, in $FILE)"
     survived=1
     continue
   fi
@@ -64,8 +67,15 @@ for name in "${names[@]}"; do
   project="$(jq -r --arg n "$name" '.[$n].project // "chromium"' "$FILE")"
   # The assertion the run must fail on: [secure], or the entry's "marker"
   # for a control that is not a security one ([regression]: an app's first
-  # load, the field report of 2026-12-08).
-  marker="$(jq -r --arg n "$name" '.[$n].marker // "[secure]" | ltrimstr("[") | rtrimstr("]")' "$FILE")"
+  # load, the field report of 2026-12-08). It goes into a regex below: a
+  # word only, or the entry is broken.
+  marker="$(jq -r --arg n "$name" '.[$n].marker // "[secure]"' "$FILE")"
+  if ! [[ "$marker" =~ ^\[([a-z]+)\]$ ]]; then
+    echo "BROKEN   $name  (a marker not of the form [word]: $marker)"
+    survived=1
+    continue
+  fi
+  marker="${BASH_REMATCH[1]}"
   [ "$marker" != secure ] && others+=("$name [$marker]")
   out="$(mktemp)"
   env_engines=()

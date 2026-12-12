@@ -165,7 +165,7 @@
     ]
   },
   "arming-refusal-rewaits": {
-    "control": "PR #260 review S2-A: a refused press (and its relabel) disarms and restarts the wait",
+    "control": "PR #260 review S2-A: a refusal with no press (a click no pointer or key made) disarms and restarts the wait (a press already did, in the capture listener)",
     "file": "src/lib/arming.ts",
     "tests": ["src/lib/arming.test.tsx"],
     "edits": [
