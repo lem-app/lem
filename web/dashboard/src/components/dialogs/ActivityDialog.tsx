@@ -44,7 +44,9 @@
  * request, and either clears both.
  *
  * ActivitySources feeds the activity from what the shell already reads
- * (the share lists, the machine notices), and opens this dialog when a
+ * (the share lists, the machine notices), reads those and the sign-ins
+ * slowly while the page is hidden (lib/hidden-poll.ts: a notification is
+ * raised only while the user is away), and opens this dialog when a
  * notification's click asks.
  */
 
@@ -71,6 +73,7 @@ import { Alert, Badge } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { STATE_ICON } from '@/components/workspace/TabSignals';
+import { pollWhileHidden } from '@/lib/hidden-poll';
 import { REFRESH_MS, useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';
 import { useSharing, useSharingStore } from '@/lib/share-store';
@@ -93,39 +96,51 @@ export function useUnseen(): number {
 }
 
 /** Feeds the user's activity from the shell's share lists and machine
- * notices, and opens the dialog for a notification's click. */
+ * notices, and opens the dialog for a notification's click. While the page
+ * is hidden, the sources of its notifications (the notices, the sign-ins,
+ * the share lists) are read slowly (lib/hidden-poll.ts). */
 export function ActivitySources() {
-  const { api, session } = useLem();
+  const { api, session, machineNotices } = useLem();
   const store = activityFor(session.user.id);
   const sharing = useSharing();
+  const sharingStore = useSharingStore();
   const { notices } = useNotices();
   const dialogs = useDialogs();
   useEffect(() => store.setSharing(sharing), [store, sharing]);
   useEffect(() => store.setNotices(notices), [store, notices]);
   // The sign-ins, for the dot: at the shell's start, and when the tab is
-  // shown or focused again, at most every REFRESH_MS (as the notices are).
+  // shown or focused again, at most every REFRESH_MS (as the notices are);
+  // while it is hidden, slowly, with the other sources.
   useEffect(() => {
     let live = true;
     let last = -Infinity;
+    const sessions = async (): Promise<'ok'> => {
+      const l = await api.sessions();
+      if (live) store.setSessions(l.sessions);
+      return 'ok';
+    };
     const read = () => {
       if (document.visibilityState !== 'visible' || Date.now() - last < REFRESH_MS) return;
       last = Date.now();
       void Promise.resolve()
-        .then(() => api.sessions())
-        .then(
-          (l) => live && store.setSessions(l.sessions),
-          () => {},
-        );
+        .then(sessions)
+        .catch(() => {});
     };
     read();
     document.addEventListener('visibilitychange', read);
     window.addEventListener('focus', read);
+    const stopHidden = pollWhileHidden([
+      machineNotices.read,
+      sessions,
+      ...(sharingStore === null ? [] : [sharingStore.readPolled]),
+    ]);
     return () => {
       live = false;
+      stopHidden();
       document.removeEventListener('visibilitychange', read);
       window.removeEventListener('focus', read);
     };
-  }, [api, store]);
+  }, [api, store, machineNotices, sharingStore]);
   useEffect(() => store.onOpenRequest(() => dialogs.open({ kind: 'activity' })), [store, dialogs]);
   return null;
 }

@@ -108,9 +108,22 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("relay")
 		return
 	}
+	if f := h.restartChecked.Load(); f != nil {
+		(*f)()
+	}
+	// Taken back, and its messages queued, under the lock browserGone
+	// makes an orphan under: an asking socket that closed during the
+	// checks above (the database, the servers' minting) has had its
+	// browserGone already, which found nothing of its own, so it takes
+	// nothing back and extends nothing (R10); one that closes after this
+	// finds the connection its own and makes it an orphan again. enqueue,
+	// not send: closing a slow peer writes to its socket, never under h.mu.
 	h.mu.Lock()
-	if h.conns[cid] != c {
-		// Ended meanwhile (a revocation found it): nothing to take back.
+	if h.conns[cid] != c || b.p.closed() {
+		// Ended meanwhile (a revocation found it), or the asker is gone:
+		// nothing to take back, and c stays as it was (an orphan, if it
+		// was one).
+		c.restarting = false
 		h.mu.Unlock()
 		refuse("ended")
 		return
@@ -119,11 +132,19 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	c.offers, c.answers, c.engineICE, c.browserICE = 0, 0, 0, 0
 	c.extended = time.Now()
 	transport := c.transport
+	_, bSlow := b.p.enqueue(&wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice})
+	_, aSlow := a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: cid})
+	if !aSlow {
+		_, aSlow = a.p.enqueue(&wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: hostICE(ice, transport)})
+	}
 	h.mu.Unlock()
 	logRestart(cid, "accepted", "")
-	b.p.send(&wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice})
-	a.p.send(&wire.LeaseExtend{Envelope: env(), CID: cid})
-	a.p.send(&wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: hostICE(ice, transport)})
+	if bSlow {
+		b.p.close(wire.CloseReauth, "too slow")
+	}
+	if aSlow {
+		a.p.close(wire.CloseReauth, "too slow")
+	}
 }
 
 // logRestart is the one line a restart leaves in the control plane's log
@@ -137,8 +158,8 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 // lapsed, in flight or too soon, or a holder that answered a probe
 // lately), holder_live (the holder answered this probe), engine_version
 // (no engine session, or one below v5), not_allowed (R5), budget (R9),
-// relay (R7), ended (a revocation found it meanwhile). "established" is
-// the round trip done (the engine's word).
+// relay (R7), ended (a revocation found it meanwhile, or the asker
+// closed). "established" is the round trip done (the engine's word).
 func logRestart(cid, outcome, reason string) {
 	if reason == "" {
 		slog.Info("cp: restart", "cid", cid, "outcome", outcome)
