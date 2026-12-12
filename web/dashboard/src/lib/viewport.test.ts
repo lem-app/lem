@@ -19,6 +19,7 @@ import {
   chromeAway,
   KEYBOARD_MIN,
   PRESS_MAX_MS,
+  RELEASE_CLICK_MS,
   keyboardState,
   keyboardUpNow,
   keyboardViewport,
@@ -27,6 +28,7 @@ import {
   useHeld,
   useKeyboardUp,
   useStillWhilePressed,
+  watchPress,
 } from './viewport';
 
 describe('keyboardViewport', () => {
@@ -266,7 +268,9 @@ describe('useStillWhilePressed', () => {
     press('pointerdown', 1);
     rerender({ v: false });
     expect(result.current).toBe(true);
+    // A mouse: its click in the task of its pointerup.
     press('pointerup');
+    press('click');
     expect(result.current).toBe(true);
     act(() => vi.advanceTimersByTime(0));
     expect(result.current).toBe(false);
@@ -277,6 +281,26 @@ describe('useStillWhilePressed', () => {
     press('pointercancel');
     act(() => vi.advanceTimersByTime(0));
     expect(result.current).toBe(true);
+  });
+
+  it("a touch's tap ends in the task after its click, which comes after the lift in a task of its own", () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(({ v }) => useStillWhilePressed(v), {
+      initialProps: { v: true },
+    });
+    press('pointerdown', 1);
+    press('pointerup');
+    // The touch's implicit capture goes with its lift.
+    press('lostpointercapture');
+    // A timer runs before the gesture's mousedown moves the focus: the
+    // chrome must not come back under the finger before the click.
+    act(() => vi.advanceTimersByTime(0));
+    rerender({ v: false });
+    expect(result.current, 'the press ended between the lift and its click').toBe(true);
+    press('click');
+    expect(result.current).toBe(true);
+    act(() => vi.advanceTimersByTime(0));
+    expect(result.current).toBe(false);
   });
 
   it('a press released over a frame ends at the next move with no button down', () => {
@@ -352,5 +376,133 @@ describe('useStillWhilePressed', () => {
     expect(result.current).toBe(true);
     act(() => vi.advanceTimersByTime(1));
     expect(result.current).toBe(false);
+  });
+});
+
+describe('watchPress: what another device may not change under a pointer (ADR-0015 §4.6, §5.2)', () => {
+  let seen: boolean[] = [];
+  let stop: () => void = () => {};
+  beforeEach(() => {
+    vi.useFakeTimers();
+    seen = [];
+    stop = watchPress((p) => seen.push(p));
+  });
+  afterEach(() => {
+    stop();
+    vi.useRealTimers();
+  });
+  const ev = (type: string, buttons = 0) => window.dispatchEvent(new MouseEvent(type, { buttons }));
+  const tick = (ms = 0) => vi.advanceTimersByTime(ms);
+  /** A touch's press and lift, its click not come yet. */
+  const lifted = () => {
+    ev('pointerdown', 1);
+    ev('pointerup');
+    ev('lostpointercapture');
+    tick(0);
+    expect(seen, 'the hold ended between the lift and its click').toEqual([true]);
+  };
+
+  it('[secure] nothing is let through between a lift and its click, however late the click; the task after it, it is', () => {
+    lifted();
+    tick(RELEASE_CLICK_MS - 1);
+    expect(seen).toEqual([true]);
+    ev('click');
+    expect(seen, 'the click must land on the layout that was pressed').toEqual([true]);
+    tick(0);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('[secure] a click that never comes (a long press, one the page cancelled) holds nothing past RELEASE_CLICK_MS', () => {
+    lifted();
+    tick(RELEASE_CLICK_MS - 1);
+    expect(seen).toEqual([true]);
+    tick(1);
+    expect(seen).toEqual([true, false]);
+    // A click long after is no press's.
+    ev('click');
+    tick(RELEASE_CLICK_MS);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('[secure] a cancel (a scroll, a system gesture) ends the hold at once, not at the bound', () => {
+    lifted();
+    ev('pointercancel');
+    tick(0);
+    expect(seen).toEqual([true, false]);
+    // Or during the press.
+    ev('pointerdown', 1);
+    ev('pointercancel');
+    tick(0);
+    expect(seen).toEqual([true, false, true, false]);
+  });
+
+  it("[secure] a pen's hover after its lift ends the hold at once", () => {
+    lifted();
+    ev('pointermove');
+    tick(0);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it("a second touch during the wait is a press of its own: the first's bound does not end it", () => {
+    lifted();
+    ev('pointerdown', 1);
+    tick(RELEASE_CLICK_MS + 10);
+    expect(seen, "the first lift's bound ended the second press").toEqual([true]);
+    ev('pointerup');
+    ev('click');
+    tick(0);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('a capture taken away before the release ends the press; a click with no release (a key) ends nothing', () => {
+    ev('pointerdown', 1);
+    ev('lostpointercapture');
+    tick(0);
+    expect(seen).toEqual([true, false]);
+    ev('click');
+    tick(RELEASE_CLICK_MS);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it("a mouse drag with no click ends at the bound (the one rule's cost: half a second)", () => {
+    ev('pointerdown', 1);
+    ev('pointerup');
+    tick(RELEASE_CLICK_MS - 1);
+    expect(seen).toEqual([true]);
+    tick(1);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('the last watcher gone mid-wait: no timer left, no listener; a new watcher starts clean', () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const n = (spy: typeof add, type: string) => spy.mock.calls.filter((c) => c[0] === type).length;
+    lifted();
+    stop();
+    expect(seen).toEqual([true, false]);
+    expect(vi.getTimerCount(), 'a timer outlived the watchers').toBe(0);
+    const types = [
+      'pointerdown',
+      'pointerup',
+      'click',
+      'auxclick',
+      'pointercancel',
+      'lostpointercapture',
+      'pointermove',
+    ];
+    for (const t of types) expect(n(remove, t), t).toBe(1);
+    // Again: each listener once, one press at a time.
+    seen = [];
+    stop = watchPress((p) => seen.push(p));
+    for (const t of ['pointerdown', 'pointerup', 'click']) expect(n(add, t), t).toBe(1);
+    ev('pointerdown', 1);
+    ev('pointerup');
+    ev('pointerup');
+    ev('click');
+    tick(0);
+    expect(seen).toEqual([true, false]);
+    expect(vi.getTimerCount()).toBe(0);
+    add.mockRestore();
+    remove.mockRestore();
   });
 });

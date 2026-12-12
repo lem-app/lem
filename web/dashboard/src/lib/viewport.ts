@@ -312,38 +312,81 @@ export function useHeld(want: boolean, ms: number): boolean {
 }
 
 // A press in the dashboard's document: from its pointerdown until the task
-// after its release, so the release's click is dispatched first. Bounded
-// (review of 43d6a444, V7-S3-2): a press the dashboard never sees end (its
-// pointerup over a frame, a capture lost, the page hidden, the window
-// blurred) ends anyway, and none lasts past PRESS_MAX_MS.
+// after the click its release makes, so that click lands on what was
+// pressed. One rule for every pointer: a mouse's click comes in the task of
+// its pointerup, so it ends a task later, as it always did; a touch's or a
+// pen's tap sends its mousedown (which moves the focus) and its click in a
+// task of their own after the pointerup (Chromium's gesture tap: a timer
+// ran between, the chrome came back under the finger, and the click landed
+// beside the button; iOS's Safari sends them later still). A release with
+// no click to come (a long press, a click the page cancelled, a drag a
+// browser sends none for) ends RELEASE_CLICK_MS after it. Bounded (review
+// of 43d6a444, V7-S3-2): a press the dashboard never sees end (its pointerup
+// over a frame, a capture lost before the release, a cancel, the page
+// hidden, the window blurred) ends at once, and none lasts past PRESS_MAX_MS.
 let pressUnderWay = false;
 let pressCap: number | null = null;
+// A release waiting for its click: the bound's timer, or 0.
+let releaseWait = 0;
+// Which press this is: an end meant for one never ends the next.
+let pressSeq = 0;
 const pressWatchers = new Set<() => void>();
 
 /** The longest a press keeps the layout still (ms). */
 export const PRESS_MAX_MS = 3000;
+
+/** The longest a release waits for its click (ms). */
+export const RELEASE_CLICK_MS = 500;
+
+function stopReleaseWait(): void {
+  window.clearTimeout(releaseWait);
+  releaseWait = 0;
+}
 
 function setPressed(v: boolean): void {
   if (pressCap !== null) {
     window.clearTimeout(pressCap);
     pressCap = null;
   }
-  if (v) pressCap = window.setTimeout(() => setPressed(false), PRESS_MAX_MS);
+  stopReleaseWait();
+  if (v) {
+    pressSeq++;
+    pressCap = window.setTimeout(() => setPressed(false), PRESS_MAX_MS);
+  }
   if (pressUnderWay === v) return;
   pressUnderWay = v;
   for (const fn of pressWatchers) fn();
 }
 
-const onPressDown = (): void => setPressed(true);
-const onPressUp = (): void => {
+/** The press ends in the task after this one: what is dispatched now first. */
+function endSoon(): void {
+  stopReleaseWait();
+  const seq = pressSeq;
   window.setTimeout(() => {
-    if (pressUnderWay) setPressed(false);
+    if (pressUnderWay && seq === pressSeq) setPressed(false);
   }, 0);
+}
+
+const onPressDown = (): void => setPressed(true);
+const onPressRelease = (): void => {
+  if (!pressUnderWay) return;
+  stopReleaseWait();
+  releaseWait = window.setTimeout(() => setPressed(false), RELEASE_CLICK_MS);
+};
+// The release's click (or a mouse's other button's): the end.
+const onPressClick = (): void => {
+  if (releaseWait !== 0) endSoon();
+};
+// The capture a touch holds is lost with its release: no end of its own
+// then. Lost before the release (taken away), it ends the press.
+const onPressLost = (): void => {
+  if (releaseWait === 0) endSoon();
 };
 // Released over a frame, the dashboard never sees the pointerup: its next
-// move with no button down ends the press.
+// move with no button down ends the press (a pen's hover after its lift
+// too: it is no longer on the screen).
 const onPressMove = (e: PointerEvent): void => {
-  if (pressUnderWay && e.buttons === 0) onPressUp();
+  if (pressUnderWay && e.buttons === 0) endSoon();
 };
 const onPressGone = (): void => {
   if (pressUnderWay) setPressed(false);
@@ -358,9 +401,11 @@ const onPressHidden = (): void => {
 };
 
 const PRESS_ENDS: [string, EventListener][] = [
-  ['pointerup', onPressUp],
-  ['pointercancel', onPressUp],
-  ['lostpointercapture', onPressUp],
+  ['pointerup', onPressRelease],
+  ['click', onPressClick],
+  ['auxclick', onPressClick],
+  ['pointercancel', endSoon],
+  ['lostpointercapture', onPressLost],
   ['pointermove', onPressMove as EventListener],
   ['pagehide', onPressGone],
   ['blur', onPressBlur],
@@ -381,6 +426,7 @@ function subscribePress(fn: () => void): () => void {
     document.removeEventListener('visibilitychange', onPressHidden);
     if (pressCap !== null) window.clearTimeout(pressCap);
     pressCap = null;
+    stopReleaseWait();
     pressUnderWay = false;
   };
 }
