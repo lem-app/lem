@@ -302,6 +302,22 @@ check_containment() {
   return "$bad"
 }
 
+# coturn listens again and the relay meter's last report was acknowledged
+# (`restart coturn`), within 30 s; how long it took is said.
+turn_back() {
+  local i
+  for i in $(seq 1 60); do
+    if "${COMPOSE[@]}" exec -T meter sh -c 'grep -q ":0D96 " /proc/net/udp && grep -q ":01BB 00000000:0000 0A" /proc/net/tcp &&
+      [ "$(cat /var/lib/lem-control/meter-status 2>/dev/null)" = ok ]' >/dev/null 2>&1; then
+      say "coturn listens and the meter reports again ($((i / 2)) s)"
+      return 0
+    fi
+    sleep 0.5
+  done
+  say "coturn or the meter not back within 30 s"
+  return 1
+}
+
 # The probe asks for actions by writing <logs>/ctl/<id>.req; only these
 # are carried out, and the answer is <id>.done.
 serve_requests() {
@@ -323,15 +339,18 @@ serve_requests() {
           if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh udp "$([ "${action% c}" = udp-block ] && echo blocked || echo open)" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
-        "cut c" | "outage c" | "uncut c")
+        "cut c" | "outage c" | "uncut c" | "direct c" | "nodirect c")
           # Machine c's media path cut both ways at its router, and back
           # (config/nat.sh cut; its control channel is untouched): cut, the
-          # flows to coturn open now die and new ones pass (a network
-          # change); outage, nothing passes to coturn.
+          # flows to coturn and the browsers open now die and new ones pass
+          # (a network change); outage, nothing passes to coturn. direct: a
+          # direct path between machine c and the browsers, and none again.
           say "asked: $action"
           case "$action" in
             "cut c") how="cut on" ;;
             "outage c") how="cut all" ;;
+            "direct c") how="direct on" ;;
+            "nodirect c") how="direct off" ;;
             *) how="cut off" ;;
           esac
           # shellcheck disable=SC2086 # two words
@@ -339,6 +358,30 @@ serve_requests() {
             res=ok
           else res="failed"; fi
           say "$out" ;;
+        "restart coturn")
+          # coturn restarted, every allocation with it; then the relay meter,
+          # which runs in coturn's network namespace and loses it with the
+          # old container (the cut lane only: no relay accounting runs there).
+          # Answered only once coturn listens again (UDP 3478, TCP 443, read
+          # in their shared network namespace) and the meter has had a
+          # report acknowledged since (its status file, removed first, says
+          # ok): a restart asked before then would meet a relay not back yet,
+          # which is not what the spec is about.
+          say "asked: $action"
+          if [ "${E2E_LANE:-}" = cut ] &&
+            "${COMPOSE[@]}" exec -T meter rm -f /var/lib/lem-control/meter-status &&
+            "${COMPOSE[@]}" restart coturn >/dev/null 2>&1 &&
+            "${COMPOSE[@]}" restart meter >/dev/null 2>&1 &&
+            turn_back; then res=ok; else res="failed"; fi ;;
+        "dump control meter")
+          # The control plane's and the relay meter's logs so far, into the
+          # logs volume (/logs/control-meter.log), for a spec to keep as its
+          # evidence: the suites see only the logs volume.
+          say "asked: $action"
+          if "${COMPOSE[@]}" logs --no-color --timestamps control meter 2>&1 |
+            "${COMPOSE[@]}" exec -T dns sh -c 'cat >/logs/control-meter.log.tmp && mv /logs/control-meter.log.tmp /logs/control-meter.log'; then
+            res=ok
+          else res="failed"; fi ;;
         "reenrol b-engine")
           # A removed machine enrols again: its state directory moved aside,
           # as ErrRevoked tells the user, then the engine's container restarts

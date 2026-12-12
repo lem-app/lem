@@ -296,20 +296,30 @@ func pongOf(data []byte) (string, bool) {
 func (hc *hostConn) onPong(n string) {
 	hc.mu.Lock()
 	ok := hc.restarting && hc.pingN != "" && n == hc.pingN
+	round := hc.restartAt
 	if ok {
 		hc.pingN = ""
 	}
 	hc.mu.Unlock()
 	if ok {
-		go hc.restarted()
+		go hc.restarted(round)
 	}
+}
+
+// sameRound reports whether the restart begun at round is still the one
+// in flight: no later round began since, and the connection is open.
+func (hc *hostConn) sameRound(round time.Time) bool {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	return hc.restarting && !hc.closed && hc.restartAt.Equal(round)
 }
 
 // restarted ends a restart whose round trip came back (R3, R8): the peer's
 // certificate is still cnf, a relay-only connection's pair is still
 // relayed, and the lease still grants. Only then does the control plane
-// hear connection.established.
-func (hc *hostConn) restarted() {
+// hear connection.established. round is when the restart whose pong this
+// is began: only that round is judged and reported, never a later one.
+func (hc *hostConn) restarted(round time.Time) {
 	der := hc.pc.SCTP().Transport().GetRemoteCertificate()
 	if f := hc.a.cfg.hooks.restartRemoteCert; f != nil {
 		der = f(der)
@@ -329,6 +339,17 @@ func (hc *hostConn) restarted() {
 		// candidate is not a relay one does.
 		pair := hc.awaitRestartedPair()
 		words = pairWords(pair, nil)
+		// What happened during the wait comes first: a connection that
+		// ended (a revocation, the lease) has its own reason, and a round
+		// begun since is that round's to judge.
+		if hc.ended() != nil {
+			hc.a.logf("connection %s: restart abandoned (ended)", hc.cid)
+			return
+		}
+		if !hc.sameRound(round) {
+			hc.a.logf("connection %s: restart abandoned (superseded)", hc.cid)
+			return
+		}
 		if pair == nil || pair.Local.Typ != webrtc.ICECandidateTypeRelay {
 			hc.a.logf("connection %s: trn=relay but the restarted pair is not relayed (%s)", hc.cid, words)
 			hc.close(closeFailed)
@@ -340,8 +361,10 @@ func (hc *hostConn) restarted() {
 		return
 	}
 	hc.mu.Lock()
-	done := hc.restarting && !hc.closed
-	hc.restarting = false
+	done := hc.restarting && !hc.closed && hc.restartAt.Equal(round)
+	if done {
+		hc.restarting = false
+	}
 	hc.mu.Unlock()
 	if done {
 		if words == "" {

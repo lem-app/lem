@@ -538,3 +538,97 @@ func TestRestartedPairNoneByTheDeadlineIsRefused(t *testing.T) {
 		t.Fatalf("SECURE: established %d times", n)
 	}
 }
+
+// lockedBuf is a log the engine writes while the test reads it.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// A connection revoked during R8's wait for a pair ends as revoked, and
+// its log says the restart was abandoned because it ended, never that
+// its pair was not relayed.
+func TestRestartedPairWaitEndedByARevocation(t *testing.T) {
+	var logs lockedBuf
+	var once sync.Once
+	var h *harness
+	var b *browser
+	h = newHarness(t, harnessOpts{cp: restartCP, logTo: &logs, hooks: hooks{
+		restartRequireRelayPair: true,
+		restartSelectedPair: func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error) {
+			// The first look: the revocation comes during the wait.
+			once.Do(func() {
+				go h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
+			})
+			return nil, nil
+		},
+	}})
+	b = h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	if got := h.waitClosed(b.cid); got != "closed:revoked" {
+		t.Fatalf("a connection revoked during the pair wait: %s", got)
+	}
+	waitFor(t, func() bool { return strings.Contains(logs.String(), "restart abandoned (ended)") }, "the abandoned restart's line")
+	if strings.Contains(logs.String(), "not relayed") {
+		t.Fatalf("the log says the pair was not relayed for a revoked connection:\n%s", logs.String())
+	}
+	if n := h.established(b.cid); n != 1 {
+		t.Fatalf("SECURE: established %d times", n)
+	}
+}
+
+// R8's waiter judges its own round only: when another round began during
+// its wait (made here by moving the round's start, as a second restart
+// would), it neither reports established nor ends the connection, and
+// leaves the restart in flight for the round that is.
+func TestRestartedPairWaitDoesNotJudgeALaterRound(t *testing.T) {
+	var logs lockedBuf
+	var once sync.Once
+	var h *harness
+	var b *browser
+	h = newHarness(t, harnessOpts{cp: restartCP, logTo: &logs, hooks: hooks{
+		restartRequireRelayPair: true,
+		restartSelectedPair: func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error) {
+			once.Do(func() {
+				hc := h.engine.conn(b.cid)
+				hc.mu.Lock()
+				hc.restartAt = hc.restartAt.Add(time.Second)
+				hc.mu.Unlock()
+			})
+			return pairOf(webrtc.ICECandidateTypeRelay, webrtc.ICECandidateTypeRelay), nil
+		},
+	}})
+	b = h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	waitFor(t, func() bool { return strings.Contains(logs.String(), "restart abandoned (superseded)") }, "the superseded restart's line")
+	time.Sleep(300 * time.Millisecond)
+	if n := h.established(b.cid); n != 1 {
+		t.Fatalf("an earlier round's waiter reported a later round established (%d)", n)
+	}
+	for _, s := range h.sent(b.cid) {
+		if strings.HasPrefix(s, "closed:") {
+			t.Fatalf("an earlier round's waiter ended the connection: %s", s)
+		}
+	}
+	hc := h.engine.conn(b.cid)
+	hc.mu.Lock()
+	inFlight := hc.restarting
+	hc.mu.Unlock()
+	if !inFlight {
+		t.Fatal("an earlier round's waiter ended the later round's restart")
+	}
+}
