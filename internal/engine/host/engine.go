@@ -93,6 +93,8 @@ type hooks struct {
 	beforeServe                 func()                     // between a session's handshake and its serving
 	relayFallbackAfter          time.Duration              // overrides wire.RelayFallbackAfter
 	retireGrace                 time.Duration              // overrides retireGrace
+	afterOfferWrite             func()                     // between the offer's write and offerSent (S2-4)
+	watchWoke                   func()                     // watch saw the lease end, before it closes
 
 	// guestBudget overrides a guest budget of kind "engine", "app" or
 	// "person"; noGuestBudgets gives guests none (the control removed).

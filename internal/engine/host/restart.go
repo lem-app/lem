@@ -112,13 +112,13 @@ func (hc *hostConn) restart(servers []wire.ICEServer) error {
 	hc.restarting, hc.restartAt, hc.pingN = true, now, ""
 	// A round of its own: one offer, one answer, 100 candidates each way;
 	// remote candidates wait for the answer, local ones for the offer.
-	hc.offerSent, hc.localICE, hc.remoteSet, hc.pendingICE = false, nil, false, nil
+	hc.offerSent, hc.offerGoing, hc.localICE, hc.remoteSet, hc.pendingICE = false, false, nil, false, nil
 	hc.iceIn, hc.iceOut = 0, 0
 	hc.mu.Unlock()
 	go func() {
 		if err := hc.restartGather(pc, tiers); err != nil {
 			hc.a.logf("connection %s: restart: %v", hc.cid, err)
-			hc.close(closeFailed)
+			hc.fail()
 		}
 	}()
 	return nil

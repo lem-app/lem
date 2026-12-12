@@ -252,12 +252,16 @@ func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
 // leaves for the ended lease.
 func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
 	tcpURL, tcpAllocs := countingTURN(t, true)
-	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 2 * time.Second}})
+	// watch is held, so the gathering goroutine sees the lease's end
+	// first: the reason must still be the lease's.
+	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 2 * time.Second, watchWoke: func() { time.Sleep(300 * time.Millisecond) }}})
 	ice := []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}}
 	b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
 	time.Sleep(300 * time.Millisecond)
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
-	h.waitClosed(b.cid)
+	if got := h.waitClosed(b.cid); got != "error:revoked" {
+		t.Fatalf("SECURE: a connection revoked during its wait ended %q, want error:revoked (the audit's reason)", got)
+	}
 	time.Sleep(3 * time.Second) // past the wait
 	if n := tcpAllocs.Load(); n != 0 {
 		t.Fatalf("the host allocated %d over TCP for a revoked connection", n)
@@ -429,4 +433,49 @@ func TestTurnHostPort(t *testing.T) {
 			t.Errorf("turnHostPort(%q) = %q, want %q", u, got, want)
 		}
 	}
+}
+
+// Review S2-4: the answer is read on the control loop while the offer is
+// sent from the connection's goroutine. An answer that comes back between
+// the offer's write and that goroutine running again is taken, at the
+// start and at a restart; an answer with no offer begun is still refused.
+func TestAnswerRightAfterTheOfferIsTaken(t *testing.T) {
+	var h *harness
+	var hold atomic.Bool
+	wait := func() {
+		if !hold.Load() {
+			return
+		}
+		// Hold the sending goroutine until the answer was applied or the
+		// connection ended.
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && h.srds.Load() == 0 && !h.anyEnded() {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	h = newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{afterOfferWrite: wait}})
+	hold.Store(true)
+	b := h.newBrowser(browserOpts{res: trmA})
+	h.expectEstablished(b.cid)
+	b.handshake()
+	h.srds.Store(0)
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
+	if h.anyEnded() {
+		t.Fatalf("a connection whose answer came right after its offer ended: %v", h.sent(b.cid))
+	}
+}
+
+// anyEnded reports whether the engine reported any connection's end.
+func (h *harness) anyEnded() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, v := range h.log {
+		switch v.(type) {
+		case *wire.ConnectionClosed, *wire.EngineConnectionError:
+			return true
+		}
+	}
+	return false
 }

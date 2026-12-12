@@ -80,6 +80,7 @@ type hostConn struct {
 
 	mu          sync.Mutex
 	offerSent   bool
+	offerGoing  bool     // the offer's send began: an answer may come (review S2-4)
 	localICE    []string // candidates gathered before the offer left
 	remoteSet   bool
 	pendingICE  []string
@@ -190,9 +191,19 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	go func() {
 		if err := hc.start(cert, fp, m.ICEServers); err != nil {
 			a.logf("connection %s: %v", m.CID, err)
-			hc.close(closeFailed)
+			hc.fail()
 		}
 	}()
+}
+
+// fail closes the connection as failed, unless its lease ended or it is
+// closed already: then watch closes it, or has, with the true reason
+// (revoked or lease), whichever goroutine noticed first.
+func (hc *hostConn) fail() {
+	if hc.ended() != nil {
+		return
+	}
+	hc.close(closeFailed)
 }
 
 // start builds the PeerConnection and sends the offer with HP. Relay
@@ -385,7 +396,7 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	}
 	hc.pc, hc.dc = pc, dc
 	hc.relayWait = make(chan bool, 1)
-	hc.offerSent, hc.localICE, hc.iceOut, hc.localDone = false, nil, 0, false
+	hc.offerSent, hc.offerGoing, hc.localICE, hc.iceOut, hc.localDone = false, false, nil, 0, false
 	hc.mu.Unlock()
 	dc.OnOpen(func() {
 		if hc.current(pc) {
@@ -471,10 +482,18 @@ func (hc *hostConn) sendOffer(sdp string) error {
 	if err != nil {
 		return err
 	}
+	// Marked before the write (review S2-4): the answer is read on the
+	// control loop, and may come back before this goroutine runs again.
+	hc.mu.Lock()
+	hc.offerGoing = true
+	hc.mu.Unlock()
 	a.send(&wire.ConnectionOffer{
 		Envelope: env(), CID: hc.cid, SDP: sdp,
 		HP: protocol.EncodeBase64URL(a.cfg.Key.Sign(proof)),
 	})
+	if h := a.cfg.hooks.afterOfferWrite; h != nil {
+		h()
+	}
 	// Gathering started at SetLocalDescription; candidates found before
 	// the offer left were held so that the offer is the first message.
 	hc.mu.Lock()
@@ -493,6 +512,9 @@ func (hc *hostConn) sendOffer(sdp string) error {
 // raise (§10).
 func (hc *hostConn) watch() {
 	<-hc.lease.Done()
+	if h := hc.a.cfg.hooks.watchWoke; h != nil {
+		h()
+	}
 	hc.mu.Lock()
 	est, g := hc.established, hc.grant
 	hc.mu.Unlock()
@@ -517,7 +539,7 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		return
 	}
 	hc.mu.Lock()
-	pc, restart, sent := hc.pc, hc.restarting, hc.offerSent
+	pc, restart, sent := hc.pc, hc.restarting, hc.offerGoing
 	hc.mu.Unlock()
 	if pc == nil || !sent {
 		// The offer is made off the control loop (start, restartGather):
