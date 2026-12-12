@@ -87,6 +87,15 @@ export const MAX_ICE_PER_CID = 100;
 export const RELAY_FALLBACK_MS = 2000;
 
 /**
+ * How long a PeerConnection of a tier given up on stays open: an Allocate
+ * over UDP granted after the wait still gets its relay candidate and is
+ * released when the PeerConnection closes, rather than holding the user's
+ * relay quota until coturn's lifetime ends (up to 600 s). As the engine's
+ * retireGrace.
+ */
+export const RETIRE_GRACE_MS = 10000;
+
+/**
  * An ICE server URL's tier (ADR-0015 §7.7): 0 for stun: and stuns:, 1 for
  * turn: over UDP (transport=udp, or none, which is UDP), 2 for turn: over
  * TCP and for turns:. As wire.RelayURLTier.
@@ -136,6 +145,18 @@ export function relayTiers(servers) {
     return udpN > 0 && otherN > 0 ? [first, fallback] : null;
 }
 
+/**
+ * The ICE servers one gather uses (ADR-0015 §7.7), for the start and for an
+ * ICE restart alike: every one unless relay, or unless the servers have both
+ * tiers; then tier 1 (UDP) or tier 2 (TCP and TLS). Returns
+ * { servers, tier }, tier 0 when there are no tiers.
+ */
+export function iceServersFor(servers, relay, tier) {
+    const tiers = relay ? relayTiers(servers) : null;
+    if (tiers === null) return { servers, tier: 0 };
+    return tier === 2 ? { servers: tiers[1], tier: 2 } : { servers: tiers[0], tier: 1 };
+}
+
 /** A (schema-checked) offer's stream mode: 'view' only when it says so. */
 export function offerMode(msg) {
     return msg !== null && typeof msg === 'object' && msg.mode === 'view' ? 'view' : 'control';
@@ -161,9 +182,10 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'ice', 'close', 'copy', 'foc
  *   onFocus()               D gives this frame the keys (ADR-0015 §6)
  */
 export class ResourceFrame {
-    constructor({ kind, win, rtc, config, hooks = {}, relayFallbackMs = RELAY_FALLBACK_MS }) {
+    constructor({ kind, win, rtc, config, hooks = {}, relayFallbackMs = RELAY_FALLBACK_MS, retireGraceMs = RETIRE_GRACE_MS }) {
         this.kind = kind;
         this.relayFallbackMs = relayFallbackMs;
+        this.retireGraceMs = retireGraceMs;
         this.win = win;
         this.rtc = rtc;
         this.config = config;
@@ -183,6 +205,8 @@ export class ResourceFrame {
         this.localQueue = [];      // local candidates before the answer went
         this.remoteSeen = [];      // remote candidates taken, for a fallback's new PC
         this.relayWait = null;     // a relay-only tier's wait for its first relay candidate
+        this.tier = 0;             // the tier gathered on: 0 all, 1 UDP, 2 TCP and TLS (iceServersFor)
+        this.retired = new Set();  // PeerConnections of a tier given up on, closed after retireGraceMs
         this.answered = false;
         this.swsp = new SwspChannel();
         this.session = null;
@@ -358,7 +382,6 @@ export class ResourceFrame {
         // relay candidate (ADR-0015 §7.7). The answer waits for the choice,
         // so the host only ever sees the one PeerConnection's.
         const all = msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] }));
-        const tiers = relay ? relayTiers(all) : null;
         this.cid = msg.cid;
         this.mode = mode;
         this.relay = relay;
@@ -366,15 +389,19 @@ export class ResourceFrame {
         this.answered = false;
         this.remoteQueue = [];
         this.remoteSeen = [];
-        let pc = this.newPeerConnection(tiers ? tiers[0] : all, relay);
+        let gather = iceServersFor(all, relay, 1);
+        this.tier = gather.tier;
+        let pc = this.newPeerConnection(gather.servers, relay);
         try {
             await this.answerWith(pc, msg.sdp);
             if (pc !== this.pc) return;
-            if (tiers && !(await this.relayGathered(pc))) {
+            if (gather.tier === 1 && !(await this.relayGathered(pc))) {
                 if (pc !== this.pc) return;
                 const old = pc;
-                pc = this.newPeerConnection(tiers[1], relay);
-                try { old.close(); } catch (e) { /* already closed */ }
+                gather = iceServersFor(all, relay, 2);
+                this.tier = gather.tier;
+                pc = this.newPeerConnection(gather.servers, relay);
+                this.retire(old);
                 await this.answerWith(pc, msg.sdp);
                 if (pc !== this.pc) return;
             }
@@ -412,6 +439,16 @@ export class ResourceFrame {
         };
         pc.ondatachannel = (e) => this.onDataChannel(pc, e.channel);
         return pc;
+    }
+
+    // Keeps pc, given up on, open for retireGraceMs, then closes it: a late
+    // allocation is then released, not left to expire (RETIRE_GRACE_MS).
+    retire(pc) {
+        this.retired.add(pc);
+        setTimeout(() => {
+            if (!this.retired.delete(pc)) return;
+            try { pc.close(); } catch (e) { /* already closed */ }
+        }, this.retireGraceMs);
     }
 
     // The offer applied and the answer made on pc, with every remote
@@ -542,7 +579,12 @@ export class ResourceFrame {
         this.session = null;
         this.endSent = false;
         this.remoteSeen = [];
+        this.tier = 0;
         if (this.relayWait) this.relayWait.done(false);
+        for (const r of this.retired) {
+            try { r.close(); } catch (e) { /* already closed */ }
+        }
+        this.retired.clear();
         this.swsp.detach();
         if (pc) {
             try { pc.close(); } catch (e) { /* already closed */ }

@@ -92,6 +92,7 @@ type hooks struct {
 	noViewFilter                bool                       // a view stream without layer 3 (S-06: each layer alone)
 	beforeServe                 func()                     // between a session's handshake and its serving
 	relayFallbackAfter          time.Duration              // overrides wire.RelayFallbackAfter
+	retireGrace                 time.Duration              // overrides retireGrace
 
 	// guestBudget overrides a guest budget of kind "engine", "app" or
 	// "person"; noGuestBudgets gives guests none (the control removed).

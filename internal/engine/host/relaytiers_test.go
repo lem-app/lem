@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,14 +51,14 @@ func countingTURN(t *testing.T, tcp bool) (url string, allocs *atomic.Int32) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg.ListenerConfigs = []turn.ListenerConfig{{Listener: l, RelayAddressGenerator: &countingGen{gen, allocs}}}
+		cfg.ListenerConfigs = []turn.ListenerConfig{{Listener: l, RelayAddressGenerator: &countingGen{gen, allocs, nil}}}
 		url = fmt.Sprintf("turn:127.0.0.1:%d?transport=tcp", l.Addr().(*net.TCPAddr).Port)
 	} else {
 		udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg.PacketConnConfigs = []turn.PacketConnConfig{{PacketConn: udp, RelayAddressGenerator: &countingGen{gen, allocs}}}
+		cfg.PacketConnConfigs = []turn.PacketConnConfig{{PacketConn: udp, RelayAddressGenerator: &countingGen{gen, allocs, nil}}}
 		url = fmt.Sprintf("turn:127.0.0.1:%d?transport=udp", udp.LocalAddr().(*net.UDPAddr).Port)
 	}
 	srv, err := turn.NewServer(cfg)
@@ -72,12 +73,31 @@ func countingTURN(t *testing.T, tcp bool) (url string, allocs *atomic.Int32) {
 // allocation.
 type countingGen struct {
 	*turn.RelayAddressGeneratorStatic
-	n *atomic.Int32
+	n      *atomic.Int32
+	closed *atomic.Int32 // nil: not counted
 }
 
 func (g *countingGen) AllocatePacketConn(network string, port int) (net.PacketConn, net.Addr, error) {
 	g.n.Add(1)
-	return g.RelayAddressGeneratorStatic.AllocatePacketConn(network, port)
+	c, a, err := g.RelayAddressGeneratorStatic.AllocatePacketConn(network, port)
+	if err != nil || g.closed == nil {
+		return c, a, err
+	}
+	return &closeCounting{PacketConn: c, n: g.closed}, a, nil
+}
+
+// closeCounting counts the closes of an allocation's relay socket: the
+// server closes it when the allocation ends (a Refresh with lifetime 0, or
+// its lifetime passing).
+type closeCounting struct {
+	net.PacketConn
+	n    *atomic.Int32
+	once sync.Once
+}
+
+func (c *closeCounting) Close() error {
+	c.once.Do(func() { c.n.Add(1) })
+	return c.PacketConn.Close()
 }
 
 // blackholeUDP is a turn: URL over UDP whose server never answers, as on
@@ -127,13 +147,33 @@ func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
 // relay; only one offer leaves, the fallback's.
 func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 	tcpURL, tcpAllocs := countingTURN(t, true)
-	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 500 * time.Millisecond}})
+	var gmu sync.Mutex
+	var gathered []string
+	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 500 * time.Millisecond, onGathered: func(c *webrtc.ICECandidate) {
+		gmu.Lock()
+		gathered = append(gathered, c.Typ.String())
+		gmu.Unlock()
+	}}})
 	ice := []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}}
 	b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit})
 	h.expectEstablished(b.cid)
 	b.handshake()
 	if n := tcpAllocs.Load(); n != 1 {
 		t.Fatalf("the host made %d allocations over TCP, want 1", n)
+	}
+	gmu.Lock()
+	for _, typ := range gathered {
+		if typ != "relay" {
+			t.Fatalf("SECURE: the fallback tier gathered a %s candidate under trn=relay", typ)
+		}
+	}
+	gmu.Unlock()
+	hc := h.engine.conn(b.cid)
+	hc.mu.Lock()
+	pc := hc.pc
+	hc.mu.Unlock()
+	if !selectedPairIsRelay(pc) {
+		t.Fatal("SECURE: the fallback tier's selected pair is not relayed")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -146,7 +186,7 @@ func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 			}
 		case *wire.ConnectionICE:
 			if m.CID == b.cid && m.Candidate != "" && !strings.Contains(m.Candidate, "typ relay") {
-				t.Fatalf("sent a non-relay candidate: %s", m.Candidate)
+				t.Fatalf("SECURE: the fallback tier sent a non-relay candidate: %s", m.Candidate)
 			}
 		}
 	}
@@ -176,5 +216,217 @@ func TestAutoGathersOnEveryURL(t *testing.T) {
 	}
 	if tcpAllocs.Load() == 0 || relays.Load() < 2 {
 		t.Fatalf("auto: %d TCP allocations, %d relay candidates; want both URLs used", tcpAllocs.Load(), relays.Load())
+	}
+}
+
+// SECURE (ADR-0015 §7.7 review S1, ADR-0011 P-06): the wait for a relay
+// candidate over UDP never holds the engine's control channel. With UDP to
+// the relay dropped and several relay-only requests waiting out their 2 s,
+// a revoke still closes its connection at once, and another connection's
+// offer still leaves at once.
+func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
+	tcpURL, _ := countingTURN(t, true)
+	h := newHarness(t, harnessOpts{})
+	a := h.establish(browserOpts{res: trmA})
+	ice := []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}}
+	for i := 0; i < 4; i++ {
+		h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
+	}
+	start := time.Now()
+	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{a.jti}})
+	other := h.newBrowser(browserOpts{res: trmA, noAnswer: true})
+	if got := h.waitClosed(a.cid); !strings.Contains(got, "revoked") {
+		t.Fatalf("the revoked connection ended %q", got)
+	}
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Fatalf("SECURE: the revoke took %s behind 4 relay-only requests waiting on UDP, want under 1.5 s", d)
+	}
+	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == other.cid }, "the other connection's offer")
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Fatalf("SECURE: another connection's offer took %s behind relay-only requests waiting on UDP, want under 1.5 s", d)
+	}
+}
+
+// Review S2: a revoke while the host waits for a relay candidate over UDP
+// ends the connection there: no TCP or TLS allocation is made and no offer
+// leaves for the ended lease.
+func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
+	tcpURL, tcpAllocs := countingTURN(t, true)
+	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 2 * time.Second}})
+	ice := []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}}
+	b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
+	time.Sleep(300 * time.Millisecond)
+	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
+	h.waitClosed(b.cid)
+	time.Sleep(3 * time.Second) // past the wait
+	if n := tcpAllocs.Load(); n != 0 {
+		t.Fatalf("the host allocated %d over TCP for a revoked connection", n)
+	}
+	if n := len(h.offers(b.cid)); n != 0 {
+		t.Fatalf("SECURE: %d offers left for a connection revoked before its offer", n)
+	}
+}
+
+// delayUDP is a UDP forwarder to target that holds every packet, each way,
+// for delay: a relay whose UDP answers come late.
+func delayUDP(t *testing.T, target string, delay time.Duration) string {
+	t.Helper()
+	front, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = front.Close() })
+	dst, err := net.ResolveUDPAddr("udp4", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	backs := map[string]net.PacketConn{}
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, from, err := front.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			pkt := append([]byte(nil), buf[:n]...)
+			mu.Lock()
+			back := backs[from.String()]
+			if back == nil {
+				if back, err = net.ListenPacket("udp4", "127.0.0.1:0"); err != nil {
+					mu.Unlock()
+					return
+				}
+				backs[from.String()] = back
+				go func(back net.PacketConn, client net.Addr) {
+					b := make([]byte, 2048)
+					for {
+						n, _, err := back.ReadFrom(b)
+						if err != nil {
+							return
+						}
+						p := append([]byte(nil), b[:n]...)
+						time.AfterFunc(delay, func() { _, _ = front.WriteTo(p, client) })
+					}
+				}(back, from)
+			}
+			mu.Unlock()
+			time.AfterFunc(delay, func() { _, _ = back.WriteTo(pkt, dst) })
+		}
+	}()
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, b := range backs {
+			_ = b.Close()
+		}
+	})
+	return front.LocalAddr().String()
+}
+
+// countingUDPTURN is countingTURN over UDP, also counting the allocations
+// that ended.
+func countingUDPTURN(t *testing.T) (addr string, allocs, ended *atomic.Int32) {
+	t.Helper()
+	allocs, ended = new(atomic.Int32), new(atomic.Int32)
+	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := &countingGen{&turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP("127.0.0.1"), Address: "127.0.0.1"}, allocs, ended}
+	srv, err := turn.NewServer(turn.ServerConfig{
+		Realm: "lem.test",
+		AuthHandler: func(u, realm string, _ net.Addr) ([]byte, bool) {
+			return turn.GenerateAuthKey("lem", realm, "lempass"), u == "lem"
+		},
+		PacketConnConfigs: []turn.PacketConnConfig{{PacketConn: udp, RelayAddressGenerator: gen}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	return udp.LocalAddr().String(), allocs, ended
+}
+
+// Review S2 (late allocations): the relay answers over UDP only after the
+// wait, so the host falls back to TCP; the UDP allocation granted late on
+// the PeerConnection given up on is released (Refresh with lifetime 0), not
+// left to hold the user's quota until its lifetime ends. Both cases are
+// measured: the retired PeerConnection kept open for its grace, and closed
+// at once (before the review's fix).
+func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		grace time.Duration
+	}{{"kept open for its grace", 4 * time.Second}, {"closed at once", time.Millisecond}} {
+		t.Run(c.name, func(t *testing.T) {
+			udpAddr, udpAllocs, udpEnded := countingUDPTURN(t)
+			tcpURL, _ := countingTURN(t, true)
+			// Two round trips of 800 ms: the 401 is back at 0.8 s, the
+			// authenticated Allocate reaches the relay at 1.2 s and is
+			// granted then; the host gives up on UDP at 1 s, with it in
+			// flight.
+			late := delayUDP(t, udpAddr, 400*time.Millisecond)
+			h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: time.Second, retireGrace: c.grace}})
+			ice := []wire.ICEServer{{URLs: []string{"turn:" + late + "?transport=udp", tcpURL}, Username: "lem", Credential: "lempass"}}
+			b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit})
+			h.expectEstablished(b.cid)
+			b.handshake()
+			deadline := time.Now().Add(15 * time.Second)
+			for time.Now().Before(deadline) && (udpAllocs.Load() == 0 || udpEnded.Load() < udpAllocs.Load()) {
+				time.Sleep(100 * time.Millisecond)
+			}
+			t.Logf("MEASURE: retired PeerConnection %s: %d UDP allocations granted late, %d ended within 15 s", c.name, udpAllocs.Load(), udpEnded.Load())
+			if c.grace > time.Second && (udpAllocs.Load() == 0 || udpEnded.Load() != udpAllocs.Load()) {
+				t.Fatalf("%d late UDP allocations, %d ended: want each one granted released within 15 s", udpAllocs.Load(), udpEnded.Load())
+			}
+		})
+	}
+}
+
+// Review S2 (restart): a restart chooses its tier again. Started over UDP,
+// the connection restarts after its network dropped UDP to the relay (no
+// answer to the STUN Binding over UDP); the restart gathers over TCP within
+// the one restart (one offer) and is established again, relayed.
+func TestRestartChoosesTheTierAgain(t *testing.T) {
+	udpURL, _ := countingTURN(t, false)
+	tcpURL, tcpAllocs := countingTURN(t, true)
+	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{relayFallbackAfter: 500 * time.Millisecond}})
+	ice := []wire.ICEServer{{URLs: []string{udpURL, tcpURL}, Username: "lem", Credential: "lempass"}}
+	b := h.establish(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit})
+	hc := h.engine.conn(b.cid)
+	hc.mu.Lock()
+	tier := hc.tier
+	hc.mu.Unlock()
+	if tier != 1 || tcpAllocs.Load() != 0 {
+		t.Fatalf("started on tier %d with %d TCP allocations, want tier 1 (UDP) and none", tier, tcpAllocs.Load())
+	}
+	h.askRestart(b, []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}})
+	b.pong(b.ping())
+	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
+	hc.mu.Lock()
+	tier, pc := hc.tier, hc.pc
+	hc.mu.Unlock()
+	if tier != 2 || tcpAllocs.Load() != 1 {
+		t.Fatalf("restarted on tier %d with %d TCP allocations, want tier 2 and 1", tier, tcpAllocs.Load())
+	}
+	if !selectedPairIsRelay(pc) {
+		t.Fatal("SECURE: the restarted pair is not relayed")
+	}
+	if n := len(h.offers(b.cid)); n != 2 {
+		t.Fatalf("%d offers, want 2: the start's and one for the restart", n)
+	}
+}
+
+func TestTurnHostPort(t *testing.T) {
+	for u, want := range map[string]string{
+		"turn:turn.example.org:3478?transport=udp": "turn.example.org:3478",
+		"turn:turn.example.org":                    "turn.example.org:3478",
+		"turn:[2001:db8::1]:3479":                  "[2001:db8::1]:3479",
+		"turn:[2001:db8::1]?transport=udp":         "[2001:db8::1]:3478",
+	} {
+		if got := turnHostPort(u); got != want {
+			t.Errorf("turnHostPort(%q) = %q, want %q", u, got, want)
+		}
 	}
 }

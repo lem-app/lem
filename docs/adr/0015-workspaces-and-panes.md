@@ -857,20 +857,43 @@ them is given back while the connection lives.
 
 **The fix (2026-12-12): over UDP first, TCP and TLS only as the fallback.** Relay only, each end
 gathers on the `turn:` URLs over UDP alone; only if no relay candidate comes within 2 s
-(`wire.RelayFallbackAfter`, `lem-frame.js` `RELAY_FALLBACK_MS`) does it close that
-PeerConnection and gather on the `turns:` and `turn:?transport=tcp` URLs instead. The offer (the
-engine) and the answer (the frame) leave only once the tier is chosen, so the other end only ever
-sees one PeerConnection; nothing in the wire changes. An ICE restart keeps the tier. **Measured
-after it** (e2e harness, coturn 4.19.2, production's two URLs): **2 allocations** per relay-only
-connection with pion at both ends and with Chromium, Firefox and Playwright's WebKit, one per end, so a relay-only user holds
-**8 panes** at `user-quota` 16, twice M-3's 4. A network that drops UDP still connects, over
-`turns:`, about 2 s later at each end that falls back (`nat.spec.ts`, machine c's UDP blocked:
-relay only opened 2.6-3.3 s after the click in the three browsers;
-`TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked`), and then costs 1 (pion) or 2 (Chromium) at that
-end. `user-quota` and every other limit stay as they were.
+(`wire.RelayFallbackAfter`, `lem-frame.js` `RELAY_FALLBACK_MS`) does it build a new
+PeerConnection on the `turns:` and `turn:?transport=tcp` URLs instead. The offer (the engine) and
+the answer (the frame) leave only once the tier is chosen, so the other end only ever sees one
+PeerConnection; nothing in the wire changes. Rules that came with the review (PR #333):
+
+- **Never on the control channel.** The engine chooses the tier off its control read loop, per
+  connection: a revoke, a `lease.extend` and every other connection's signalling are read while a
+  connection waits, and a revoke or the lease's end during the wait ends it there (no TCP or TLS
+  allocation, no offer).
+- **The PeerConnection given up on stays open for 10 s** (`retireGrace`, `RETIRE_GRACE_MS`), then
+  closes: an Allocate over UDP granted after the 2 s gets its relay candidate and is released
+  (a Refresh with lifetime 0). Closed at once, such an allocation outlives its client and holds the
+  user's quota until coturn's lifetime ends (600 s): measured with pion (an in-process relay whose
+  UDP answers come 800 ms late: closed at once, the late allocation was never released; kept open,
+  it was released at the end of the grace). What browsers do with an Allocate in flight at
+  `close()` is not measured. So an end that falls back holds one more allocation for at most 10 s.
+- **An ICE restart chooses its tier again.** A PeerConnection cannot take back an offer it set,
+  so the engine asks first: if the relay's UDP address answers a STUN Binding request over UDP
+  within 2 s (no allocation, no credential), the restart gathers over UDP, else over TCP and TLS;
+  one offer. The frame records its tier (`iceServersFor`, `this.tier`); its restart half (ADR-0017,
+  built separately) gathers with `iceServersFor(fresh servers, relay, tier)`, starting from the
+  tier it is on, and moves to the other tier at the next restart when a restart's gather finds no
+  relay candidate within 2 s.
+
+**Measured after it** (e2e harness, coturn 4.19.2, production's two URLs): **2 allocations** per
+relay-only connection, one per end, with pion at both ends (`TestRelayQuotaPerUser`: **8**
+connections held at once, the 9th refused) and with Chromium, Firefox and Playwright's WebKit
+(`relay.spec.ts`: 2 for each of 4 tabs held at once; Chromium holds 8 since the review). **8
+panes** for the browsers other than Chromium is extrapolated from 2 per connection. A network
+that drops UDP at the engine still connects, over `turns:`, about 2 s later (`nat.spec.ts`,
+machine c's UDP blocked: relay only opened 2.6-3.3 s after the click in the three browsers;
+`TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked`), and then costs 1 (pion) or 2 (Chromium, two
+`turns:` allocations) at that end; a browser whose own UDP is blocked is covered by the frame's
+unit tests only. `user-quota` and every other limit stay as they were.
 
 **Where it is live.** The browser's half (`lem-frame.js`) is live on deploy: a Chromium tab with
-an engine released before the fix costs 1 + 2 = 3, so **5 panes**. The engine's half ships with
+an engine released before the fix costs 1 + 2 = 3, so **5 panes** (worked out, not measured). The engine's half ships with
 the next engine release; from then on 2, 8 panes. `auto` is unchanged: its host gets STUN only
 already, and its browser end still allocates on both URLs (pion 2, Chromium up to 3) for the
 connection's life; its real cost on the hosted service is still the measurements' M-3 procedure.

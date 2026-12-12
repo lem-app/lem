@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MAX_ICE_PER_CID, ResourceFrame, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
+import { MAX_ICE_PER_CID, ResourceFrame, iceServersFor, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
 import { FLAG_SYN, SwspChannel } from '../connection.js';
 import { encodeBase64Url } from '../lem-protocol.js';
 
@@ -74,7 +74,7 @@ class FakePC {
     close() { this.closed = true; }
 }
 
-function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {}, relayFallbackMs } = {}) {
+function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {}, relayFallbackMs, retireGraceMs } = {}) {
     FakePC.instances = [];
     FakePC.answerFp = null;
     const posted = [];
@@ -95,6 +95,7 @@ function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = fal
         kind, win, rtc: { RTCPeerConnection: FakePC }, config,
         hooks: { onSession: (s) => sessions.push(s), ...hooks },
         ...(relayFallbackMs === undefined ? {} : { relayFallbackMs }),
+        ...(retireGraceMs === undefined ? {} : { retireGraceMs }),
     });
     const started = frame.start();
     const send = (data, { source = parent, origin = CP, ports = [] } = {}) => {
@@ -347,7 +348,7 @@ test('relay only: UDP first; the answer waits for its relay candidate, and TCP/T
 });
 
 test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and its answer alone is posted', async () => {
-    const s = await ready({ relayFallbackMs: 30 });
+    const s = await ready({ relayFallbackMs: 30, retireGraceMs: 150 });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
     s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:9 1 udp 1 198.51.100.1 7000 typ relay raddr 0.0.0.0 rport 0' });
@@ -357,7 +358,10 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
     await settle();
     assert.equal(FakePC.instances.length, 3, 'a second real PC');
     const tls = FakePC.instances[2];
-    assert.ok(udp.closed, 'the UDP tier\'s PC is closed');
+    assert.equal(s.frame.tier, 2);
+    assert.ok(!udp.closed, 'the UDP tier\'s PC stays open for its grace: a late allocation is released, not orphaned');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(udp.closed, 'the UDP tier\'s PC is closed after its grace');
     assert.deepEqual(turnUrls(tls), ['turns:turn.lem.test:443?transport=tcp']);
     assert.equal(tls.cfg.iceTransportPolicy, 'relay');
     assert.equal(tls.cert, s.frame.cert, 'the same certificate: the permit binds it');
@@ -369,6 +373,40 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
     const ice = s.posted.filter((p) => p.msg.t === 'ice');
     assert.equal(ice.length, 1);
     assert.match(ice[0].msg.candidate, /6001/);
+});
+
+test('[secure] relay only, on the fallback tier: no non-relay candidate leaves, and the PC gathers relay only', async () => {
+    const s = await ready({ relayFallbackMs: 20, retireGraceMs: 20 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    await settle();
+    const tls = FakePC.instances[2];
+    assert.equal(tls.cfg.iceTransportPolicy, 'relay');
+    tls.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
+    tls.onicecandidate({ candidate: { candidate: 'candidate:3 1 udp 1 203.0.113.9 5001 typ srflx raddr 10.0.0.1 rport 5000' } });
+    tls.onicecandidate({ candidate: { candidate: 'candidate:4 1 tcp 1 10.0.0.1 9 typ host tcptype active' } });
+    const ice = s.posted.filter((p) => p.msg.t === 'ice' && p.msg.candidate !== '');
+    assert.equal(ice.length, 0, 'no host, srflx or TCP candidate of the fallback tier leaves the frame');
+});
+
+test('a teardown during the wait closes both PCs and posts no answer', async () => {
+    const s = await ready({ relayFallbackMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    await settle();
+    assert.ok(FakePC.instances[1].closed);
+    assert.equal(FakePC.instances.length, 2, 'no fallback PC');
+    assert.ok(!s.types().includes('answer'));
+});
+
+test('iceServersFor: the servers of one gather, for the start and a restart', () => {
+    assert.deepEqual(iceServersFor(PRODUCTION_ICE, false, 1), { servers: PRODUCTION_ICE, tier: 0 });
+    assert.deepEqual(iceServersFor(PRODUCTION_ICE, true, 1), { servers: relayTiers(PRODUCTION_ICE)[0], tier: 1 });
+    assert.deepEqual(iceServersFor(PRODUCTION_ICE, true, 2), { servers: relayTiers(PRODUCTION_ICE)[1], tier: 2 });
+    const udpOnly = [{ urls: ['turn:a:3478'], username: 'u', credential: 'c' }];
+    assert.deepEqual(iceServersFor(udpOnly, true, 2), { servers: udpOnly, tier: 0 });
 });
 
 test('auto keeps every TURN URL at once', async () => {

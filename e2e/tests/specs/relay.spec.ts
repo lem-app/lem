@@ -47,7 +47,9 @@ const USER_QUOTA = 16;
  * holds USER_QUOTA / 2 panes. Before the fix it was 4 with pion at both ends
  * and 5 with Chromium (2 ends x turn: and turns:, Chromium's turns: twice). */
 const RELAY_PER_CONNECTION = 2;
-/** M-3's stop rule: a relay-only user holds at least 4 live panes. */
+/** M-3's stop rule: a relay-only user holds at least 4 live panes. Chromium
+ * holds the whole quota's worth, USER_QUOTA / RELAY_PER_CONNECTION; the other
+ * browsers the rule's 4, to keep the lane short. */
 const RELAY_PANES = 4;
 
 /** The allocations the handle holds once the count has not moved for 3 s
@@ -69,7 +71,7 @@ async function relaySettled(handle: string): Promise<number> {
 // M-3 (ADR-0015 §7.7), measured: what one relay-only connection costs the
 // user's relay quota in this browser, and that one user holds 4 relay-only
 // panes at once under user-quota 16, each still answering.
-test('relay-only tabs: each holds at most 2 relay allocations, and one user holds 4 at once', async ({ page, browserName }) => {
+test('relay-only tabs: each holds at most 2 relay allocations, and one user holds 4 at once (8 in Chromium)', async ({ page, browserName }) => {
   test.setTimeout(420_000);
   await signIn(page);
   await relayIdle(page);
@@ -79,7 +81,8 @@ test('relay-only tabs: each holds at most 2 relay allocations, and one user hold
   const tabs: Res[] = [];
   let held = 0;
   let refused = '';
-  for (let i = 0; i < RELAY_PANES; i++) {
+  const panes = browserName === 'chromium' ? USER_QUOTA / RELAY_PER_CONNECTION : RELAY_PANES;
+  for (let i = 0; i < panes; i++) {
     const t = await createTerminal(page, m, undefined, { wait: false });
     await relayOnly(page, t);
     try {

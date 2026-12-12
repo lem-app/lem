@@ -21,8 +21,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"strings"
 	"time"
 
+	"github.com/pion/stun/v3"
 	"github.com/pion/webrtc/v4"
 
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
@@ -93,16 +96,52 @@ func (hc *hostConn) restart(servers []wire.ICEServer) error {
 	if err := hc.lease.BeginRestart(); err != nil {
 		return err
 	}
-	// Relay only in tiers (ADR-0015 §7.7): the fresh servers of the tier
-	// the connection gathered on, so a restart allocates no more than the
-	// start did.
+	// Relay only in tiers (ADR-0015 §7.7): a restart chooses its tier
+	// again by the start's rule, UDP first, TCP and TLS only if UDP gives
+	// no relay candidate within wire.RelayFallbackAfter (a restart often
+	// follows a move to another network, which may drop UDP). Both tries
+	// are this one restart's: only the last offer leaves. Off the control
+	// loop, as the start is.
+	tiers := [][]wire.ICEServer{servers}
+	if hc.relay {
+		if first, fallback, ok := wire.RelayTiers(servers); ok {
+			tiers = [][]wire.ICEServer{first, fallback}
+		}
+	}
 	hc.mu.Lock()
-	tier := hc.tier
+	hc.restarting, hc.restartAt, hc.pingN = true, now, ""
+	// A round of its own: one offer, one answer, 100 candidates each way;
+	// remote candidates wait for the answer, local ones for the offer.
+	hc.offerSent, hc.localICE, hc.remoteSet, hc.pendingICE = false, nil, false, nil
+	hc.iceIn, hc.iceOut = 0, 0
 	hc.mu.Unlock()
-	if first, fallback, ok := wire.RelayTiers(servers); ok && tier == 1 {
-		servers = first
-	} else if ok && tier == 2 {
-		servers = fallback
+	go func() {
+		if err := hc.restartGather(pc, tiers); err != nil {
+			hc.a.logf("connection %s: restart: %v", hc.cid, err)
+			hc.close(closeFailed)
+		}
+	}()
+	return nil
+}
+
+// restartGather chooses the restart's tier, sets its servers and sends
+// the restart's offer. A PeerConnection cannot take back an offer it set
+// (pion has no local rollback), so the tier is chosen before the offer:
+// over UDP when the relay of the first tier answers a STUN Binding request
+// over UDP within wire.RelayFallbackAfter (no allocation, no credential),
+// otherwise over TCP and TLS. One gather, one offer, as many allocations
+// at rest as the start.
+func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICEServer) error {
+	servers, tier := tiers[0], 0
+	if len(tiers) > 1 {
+		servers, tier = tiers[0], 1
+		if !udpAnswers(servers, hc.relayFallbackAfter(), hc.done) {
+			hc.a.logf("connection %s: restart: the relay did not answer over UDP within %s; gathering over TCP and TLS", hc.cid, hc.relayFallbackAfter())
+			servers, tier = tiers[1], 2
+		}
+		if err := hc.ended(); err != nil {
+			return err
+		}
 	}
 	conf := pc.GetConfiguration()
 	conf.ICEServers = nil
@@ -116,13 +155,75 @@ func (hc *hostConn) restart(servers []wire.ICEServer) error {
 		return err
 	}
 	hc.mu.Lock()
-	hc.restarting, hc.restartAt, hc.pingN = true, now, ""
-	// A round of its own: one offer, one answer, 100 candidates each way;
-	// remote candidates wait for the answer, local ones for the offer.
-	hc.offerSent, hc.localICE, hc.remoteSet, hc.pendingICE = false, nil, false, nil
-	hc.iceIn, hc.iceOut = 0, 0
+	hc.tier = tier
 	hc.mu.Unlock()
-	return hc.offer(pc, hc.lease.HostProof().HostFingerprint, true)
+	sdp, err := hc.setOffer(pc, hc.lease.HostProof().HostFingerprint, true)
+	if err != nil {
+		return err
+	}
+	return hc.sendOffer(sdp)
+}
+
+// udpAnswers reports whether the relay of the first turn: URL over UDP in
+// servers answers a STUN Binding request over UDP within d, sent every
+// 250 ms; false at once when done closes.
+func udpAnswers(servers []wire.ICEServer, d time.Duration, done <-chan struct{}) bool {
+	addr := ""
+	for _, s := range servers {
+		for _, u := range s.URLs {
+			if addr == "" && wire.RelayURLTier(u) == 1 {
+				addr = turnHostPort(u)
+			}
+		}
+	}
+	if addr == "" {
+		return false
+	}
+	conn, err := net.Dial("udp", addr)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	req := stun.MustBuild(stun.TransactionID, stun.BindingRequest)
+	buf := make([]byte, 1500)
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		select {
+		case <-done:
+			return false
+		default:
+		}
+		_, _ = conn.Write(req.Raw)
+		next := time.Now().Add(250 * time.Millisecond)
+		if next.After(deadline) {
+			next = deadline
+		}
+		_ = conn.SetReadDeadline(next)
+		for {
+			n, err := conn.Read(buf)
+			if err != nil {
+				if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
+					time.Sleep(time.Until(next)) // refused: wait out the round
+				}
+				break
+			}
+			res := &stun.Message{Raw: append([]byte(nil), buf[:n]...)}
+			if res.Decode() == nil && res.Type == stun.BindingSuccess && res.TransactionID == req.TransactionID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// turnHostPort is a turn: URL's host:port (3478 when it names none).
+func turnHostPort(u string) string {
+	_, rest, _ := strings.Cut(u, ":")
+	rest, _, _ = strings.Cut(rest, "?")
+	if _, _, err := net.SplitHostPort(rest); err == nil {
+		return rest
+	}
+	return net.JoinHostPort(strings.Trim(rest, "[]"), "3478")
 }
 
 // ping sends the restart's session.ping on stream 0, once its answer was

@@ -248,9 +248,9 @@ first, TCP and TLS only as the fallback) brings it to 2:
 | Relay-only connection, 2026-12-12 | Before | After |
 |---|---|---|
 | pion browser model and engine (`TestRelayQuotaPerUser`) | 4 a connection; 4 at once, the 5th refused | 2 a connection; 8 at once, the 9th refused |
-| Chromium and engine (`relay.spec.ts`, "each holds at most 2") | 5, 5, 5; the 4th tab refused at 16 held | 2, 2, 2, 2; 4 tabs hold 8, so 8 at user-quota 16 |
-| Firefox and engine | not measured | 2, 2, 2, 2; 8 at user-quota 16 |
-| WebKit (Playwright's) and engine | not measured | 2, 2, 2, 2; 8 at user-quota 16 |
+| Chromium and engine (`relay.spec.ts`, "each holds at most 2") | 5, 5, 5; the 4th tab refused at 16 held | 2, 2, 2, 2 for 4 tabs (measured); 8 tabs held at once since the review (CHROMIUM8) |
+| Firefox and engine | not measured | 2, 2, 2, 2 for 4 tabs; 8 at user-quota 16 extrapolated |
+| WebKit (Playwright's) and engine | not measured | 2, 2, 2, 2 for 4 tabs; 8 at user-quota 16 extrapolated |
 | Machine c's UDP blocked (`nat.spec.ts`, relay only) | connects at once | connects over `turns:` after the engine's 2 s wait: 2.6 s after the click (Chromium), 2.8 s (Firefox), 3.3 s (WebKit), 2.2 s (pion, `TestBehindNAT`) |
 
 Why it was 4 and 5: each end allocated once per TURN URL; Chromium makes two
@@ -689,8 +689,9 @@ logged" for tabs that went direct, so its real cost is unmeasured). At
 `user-quota` 16 a relay-only user held **4 live panes, 3 on Chromium**, so M-3's
 stop rule fired; after the fix **8** (5 with an older engine). What is left to
 measure on the hosted service is the `auto` cost per browser, and the relay-only
-count there (step 5 below: expect 2 a pane, 1 at each end, and 3 at the browser
-end on a network that blocks UDP).
+count there (step 5 below: expect 2 a pane, 1 at each end; on a network that
+blocks UDP the browser end holds its `turns:` allocations instead, 1 in Firefox
+and 2 in Chromium, so 2 or 3 a pane).
 
 Procedure (a test account, one browser at a time, 20 minutes each):
 

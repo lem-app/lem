@@ -578,7 +578,9 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 			if pc, err = newPC(tiers[1]); err != nil {
 				return nil, err
 			}
-			_ = old.Close()
+			// As the frame: the given-up PC stays open for its grace, so a
+			// late allocation on it is released rather than orphaned.
+			time.AfterFunc(10*time.Second, func() { _ = old.Close() })
 			if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer.SDP}); err != nil {
 				return nil, err
 			}
