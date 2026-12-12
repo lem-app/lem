@@ -267,21 +267,21 @@ func TestRefused(t *testing.T) {
 		file string
 		want string
 	}{
-		"http origin":           {file: edit(`"https://app.example.org"`, `"http://app.example.org"`), want: "public origin"},
-		"origin with path":      {file: edit(`"https://app.example.org"`, `"https://app.example.org/"`), want: "public origin"},
-		"origin upper case":     {file: edit(`"https://app.example.org"`, `"https://App.example.org"`), want: "public origin"},
-		"suffix is a PSL entry": {file: edit(`"u.example.org"`, `"github.io"`), want: "origin_suffix_owned"},
+		"http origin":            {file: edit(`"https://app.example.org"`, `"http://app.example.org"`), want: "public origin"},
+		"origin with path":       {file: edit(`"https://app.example.org"`, `"https://app.example.org/"`), want: "public origin"},
+		"origin upper case":      {file: edit(`"https://app.example.org"`, `"https://App.example.org"`), want: "public origin"},
+		"suffix is a PSL entry":  {file: edit(`"u.example.org"`, `"github.io"`), want: "origin_suffix_owned"},
 		"suffix is an ICANN one": {file: edit(`"u.example.org"`, `"com.au"`), want: "public suffix"},
-		"suffix is a TLD":       {file: edit(`"u.example.org"`, `"co.uk"`), want: "public suffix"},
-		"single-label suffix":   {file: edit(`"u.example.org"`, `"localhost"`), want: "origin suffix"},
-		"dashboard is a label":  {file: edit(`"https://app.example.org"`, `"https://aabcdefghijklmnopqrst.u.example.org"`), want: "resource-origin pattern"},
-		"relative db path":      {file: edit(`"/var/lib/lem/cp.db"`, `"cp.db"`), want: "absolute"},
-		"key equals db":         {file: edit(`"/var/lib/lem/permit.key"`, `"/var/lib/lem/cp.db"`), want: "same file"},
-		"idle above absolute":   {file: edit(`"24h"`, `"100h"`), want: "exceeds"},
-		"zero idle":             {file: edit(`"24h"`, `"0s"`), want: "positive"},
-		"reauth window longer":  {file: edit(`"absolute": "72h"`, `"absolute": "72h", "reauth_window": "11m"`), want: "reauth_window"},
-		"reauth window zero":    {file: edit(`"absolute": "72h"`, `"absolute": "72h", "reauth_window": "0s"`), want: "reauth_window"},
-		"seventeen issuers":     {file: seventeen(goodFile), want: "at most 16"},
+		"suffix is a TLD":        {file: edit(`"u.example.org"`, `"co.uk"`), want: "public suffix"},
+		"single-label suffix":    {file: edit(`"u.example.org"`, `"localhost"`), want: "origin suffix"},
+		"dashboard is a label":   {file: edit(`"https://app.example.org"`, `"https://aabcdefghijklmnopqrst.u.example.org"`), want: "resource-origin pattern"},
+		"relative db path":       {file: edit(`"/var/lib/lem/cp.db"`, `"cp.db"`), want: "absolute"},
+		"key equals db":          {file: edit(`"/var/lib/lem/permit.key"`, `"/var/lib/lem/cp.db"`), want: "same file"},
+		"idle above absolute":    {file: edit(`"24h"`, `"100h"`), want: "exceeds"},
+		"zero idle":              {file: edit(`"24h"`, `"0s"`), want: "positive"},
+		"reauth window longer":   {file: edit(`"absolute": "72h"`, `"absolute": "72h", "reauth_window": "11m"`), want: "reauth_window"},
+		"reauth window zero":     {file: edit(`"absolute": "72h"`, `"absolute": "72h", "reauth_window": "0s"`), want: "reauth_window"},
+		"seventeen issuers":      {file: seventeen(goodFile), want: "at most 16"},
 		"no issuers": {file: goodFile[:strings.Index(goodFile, `,
   "issuers"`)] + "}", want: "at least one OIDC issuer"},
 		"http issuer":          {file: edit(`"https://idp.example.org"`, `"http://idp.example.org"`), want: "https"},
@@ -509,43 +509,32 @@ func TestOwnTabsSwitch(t *testing.T) {
 	}
 }
 
-// Workspaces and panes (ADR-0015 step 2) are off unless panes.enabled or
-// LEM_PANES turns them on. LEM_PANES takes on and off (lem.env's words) as
-// well as a boolean, and agrees with the file by value.
-func TestPanesSwitch(t *testing.T) {
-	c, err := withFile(nil, goodFile)
-	if err != nil || c.PanesEnabled {
-		t.Fatalf("panes on by default: %+v %v", c, err)
-	}
+// LEM_PANES and control.json's "panes" are retired (ADR-0015: workspaces
+// and panes are the only Workspace view): any value of either still loads,
+// and LEM_PANES is not reported as unrecognised, so a deployment that sets
+// it starts as before.
+func TestPanesRetired(t *testing.T) {
 	on := strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": true}, "signup"`, 1)
+	off := strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": false}, "signup"`, 1)
 	for name, tc := range map[string]struct {
 		env  map[string]string
 		file string
-		on   bool
-		want string
 	}{
-		"file on":              {file: on, on: true},
-		"file off":             {file: strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": false}, "signup"`, 1)},
-		"env on":               {env: map[string]string{config.EnvPanes: "on"}, file: goodFile, on: true},
+		"file on":              {file: on},
+		"file off":             {file: off},
+		"env on":               {env: map[string]string{config.EnvPanes: "on"}, file: goodFile},
 		"env off":              {env: map[string]string{config.EnvPanes: "off"}, file: goodFile},
-		"env a boolean":        {env: map[string]string{config.EnvPanes: "1"}, file: goodFile, on: true},
-		"env on, file on":      {env: map[string]string{config.EnvPanes: "on"}, file: on, on: true},
-		"env not on or off":    {env: map[string]string{config.EnvPanes: "maybe"}, file: goodFile, want: "LEM_PANES"},
-		"unknown key":          {file: strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": true, "x": 1}, "signup"`, 1), want: "unknown field"},
-		"env contradicts file": {env: map[string]string{config.EnvPanes: "off"}, file: on, want: "disagree"},
+		"env not on or off":    {env: map[string]string{config.EnvPanes: "maybe"}, file: goodFile},
+		"env contradicts file": {env: map[string]string{config.EnvPanes: "off"}, file: on},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c, err := withFile(tc.env, tc.file)
-			if tc.want != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("got %v, want an error containing %q", err, tc.want)
-				}
-				return
-			}
-			if err != nil || c.PanesEnabled != tc.on {
-				t.Fatalf("%+v %v", c, err)
+			if _, err := withFile(tc.env, tc.file); err != nil {
+				t.Fatal(err)
 			}
 		})
+	}
+	if got := config.Unrecognised([]string{"LEM_PANES=on"}); len(got) != 0 {
+		t.Fatalf("LEM_PANES reported as unrecognised: %v", got)
 	}
 }
 

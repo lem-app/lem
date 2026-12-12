@@ -418,18 +418,11 @@ export function App({
       // other user's workspace is never shown or written here, nor any of
       // their resources framed. Whichever request finds it out first
       // (user_mismatch, or the socket's 4003) ends it (PageSignIn).
-      const p = new PageSignIn(
-        cfg,
-        api,
-        session.user.id,
-        () => {
-          forgetSharing();
-          if (workspace.current === p.workspace) workspace.current = null;
-          if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
-        },
-        undefined,
-        { panes: session.panes === true },
-      );
+      const p = new PageSignIn(cfg, api, session.user.id, () => {
+        forgetSharing();
+        if (workspace.current === p.workspace) workspace.current = null;
+        if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
+      });
       page.current = p;
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;

@@ -45,8 +45,7 @@ Defined in `internal/protocol/wire/schema.json`, documented in `messages.md`.
 
 ## What the dashboard shows
 
-With `LEM_PANES` off, on the terminal's tab in the tab strip. With it on there is no tab strip:
-the same signals, by the same rules, are in the pane's header, and a pane that is not shown (in
+In the pane's header, and a pane that is not shown (in
 another workspace, or hidden by Zoom or the fit rule) keeps its signals for when it is. A
 workspace that holds a terminal needing the user (the attention dot below) has the dot on its
 entry in the workspace list and "needs you" in the entry's accessible name; on a phone or under
@@ -60,8 +59,8 @@ marked already).
 
 - **State:** the dashboard's own word and icon (Idle, Working, Needs you, Done, Failed), never the
   program's text. Shown on shared terminals too, under the guest mark.
-- **Bell:** a dot on a tab that is not being looked at (not shown, or the page hidden), cleared
-  when it is. With `LEM_PANES` on, a pane is looked at only while the Workspaces view is on the
+- **Bell:** a dot on a pane that is not being looked at, cleared when it is. A pane is looked at
+  only while the Workspaces view is on the
   page, the pane is shown and it has the keys (ADR-0015 §10): a shown pane the user is not working
   in keeps the dot until it gets the keys, and a bell while the user is on another page of the
   dashboard marks its workspace. A `blocked`, `done` or `error` state marks it the same way. Shared
@@ -102,17 +101,15 @@ shared screen.
 
 ## Notifications
 
-Off until the user turns on **Notifications** (in the tab strip, or with `LEM_PANES` on in the
-account menu); the browser's permission is
+Off until the user turns on **Notifications** (in the account menu); the browser's permission is
 asked only in that click, and a permission granted before turns nothing on. When on, `blocked`, `done`,
 `error` or a bell on a tab not looked at raises one, only while the page is hidden: title "Lem",
 body "*tab label* on *machine*: Needs you" (or Done, Failed, Bell). Never a program's text; never
 for a terminal shared with the user; at most one per tab every 30 s and 3 a minute.
 
-A click on one brings the window back with the keys in the dashboard, on the named tab's button,
-never in a terminal: a click or Enter there shows that tab and gives it the keys. With `LEM_PANES`
-on, the button is the named pane's name in its header when that pane is shown (Enter gives it the
-keys); when it is not (another workspace, Zoom, full screen), the keys are taken off whatever had
+A click on one brings the window back with the keys in the dashboard, never in a terminal: on
+the named pane's name in its header when that pane is shown (Enter gives it the keys); when it
+is not (another workspace, Zoom, full screen), the keys are taken off whatever had
 them and stay in the dashboard. The focus guard's hush applies to that Enter as to any other. The
 tiling's settle is about the pointer and does not need to: the Enter is bound to the button's own
 tab, not to a place on the screen. Keys typed before that reach no terminal.

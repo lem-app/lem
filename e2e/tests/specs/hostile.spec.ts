@@ -24,6 +24,7 @@ import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
   D, SUFFIX, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
   signIn, storageOf, expectProbeSees, typeIn, type Res,
+  pressChrome,
 } from '../lib/lem.ts';
 
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
@@ -464,7 +465,7 @@ test('[secure] program copy: a plain OSC 52 inside the real tmux reaches the cli
     await expect.poll(async () => (await spied(f)).copies.at(-1)).toBe('first-copy');
   }
   if (browserName === 'chromium') {
-    await page.locator('header').click({ position: { x: 600, y: 5 } });
+    await pressChrome(page);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('first-copy');
   }
 });

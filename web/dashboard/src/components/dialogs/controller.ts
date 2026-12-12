@@ -26,8 +26,6 @@ import type { ShareDraft, Side } from '@/lib/sharing';
 
 export type DialogRequest =
   | { kind: 'create' }
-  /** Add to workspace: a terminal or app there already is. */
-  | { kind: 'add' }
   /** New terminal; machineId presets "Run on". */
   | { kind: 'terminal'; machineId?: string }
   /** Connect an app; machineId presets "Run on". */

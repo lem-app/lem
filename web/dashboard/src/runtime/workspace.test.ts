@@ -67,7 +67,7 @@ const conn = (t: Tab | undefined) => {
 
 /** A workspace with three tabs, opened in this order: a, b, c. */
 async function three() {
-  const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1');
+  const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
   const a = await ws.open('m_1', 'alpha', term('trm_a'));
   const b = await ws.open('m_1', 'alpha', APP);
   const c = await ws.open('m_1', 'alpha', term('trm_c'));
@@ -85,7 +85,7 @@ describe('Workspace tabs', () => {
   });
 
   it("a terminal's connection gets its machine's engine version from the inventory (setEngines)", async () => {
-    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
     const version = (id: string) => {
       const t = ws.snapshot.tabs.find((x) => x.id === id);
       return (conn(t) as unknown as { d: { engineVersion?: string } }).d.engineVersion;
@@ -97,7 +97,7 @@ describe('Workspace tabs', () => {
   });
 
   it('a second open while the first waits is the same tab', async () => {
-    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
     const [x, y] = await Promise.all([ws.open('m_1', 'alpha', APP), ws.open('m_1', 'alpha', APP)]);
     expect(x).toBe(y);
     expect(ws.snapshot.tabs).toHaveLength(1);
@@ -242,7 +242,7 @@ describe('Workspace: a terminal shared with the user', () => {
   const names = { label: 'build', machine: "Alice's laptop", owner: 'Alice' };
 
   it('opens once, connects through the share, without program copy', async () => {
-    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
     const id = await ws.openShared(SHARE, names);
     expect(await ws.openShared(SHARE, names)).toBe(id);
     const t = ws.snapshot.tabs.find((x) => x.id === id);
@@ -261,7 +261,7 @@ describe('Workspace: a terminal shared with the user', () => {
   });
 
   it('is never written to the stored workspace, and a stored one adopted keeps it', async () => {
-    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
     const own = await ws.open('m_1', 'alpha', term('trm_a'));
     const g = await ws.openShared(SHARE, names);
     expect(ws.snapshot.panes[0]).toBe(g);
@@ -274,7 +274,7 @@ describe('Workspace: a terminal shared with the user', () => {
   });
 
   it("the inventory leaves it alone: its names are the share's", async () => {
-    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
     const g = await ws.openShared(SHARE, names);
     ws.reconcile({
       machines: { state: 'ok', value: [] },

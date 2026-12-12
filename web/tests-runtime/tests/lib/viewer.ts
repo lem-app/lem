@@ -106,7 +106,7 @@ export async function openAsViewer(page: Page, { expectOpen = true, typist = fal
   await signIn(page);
   await go(page, '/shared');
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${T.label}` }).click();
-  // /workspaces with LEM_PANES on (ADR-0015 §3.5).
+  // /workspaces, where /workspace redirects (ADR-0015 §3.5).
   await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   if (expectOpen) await expect(tab(page, T)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   return v;

@@ -107,11 +107,6 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
  * ADR-0017): its frame and terminal stay, so it is still 'open'. */
 export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && s.reconnecting === true;
 
-/** The status in a word, as the tab strip shows it. */
-export function statusWord(s: TabSnapshot): string {
-  return reconnecting(s) ? 'reconnecting' : STATUS_TEXT[s.status];
-}
-
 export function tone(s: TabSnapshot): Tone {
   // A sign-in the share needs is a step to take, not a failure.
   if (s.reauth === true) return 'amber';

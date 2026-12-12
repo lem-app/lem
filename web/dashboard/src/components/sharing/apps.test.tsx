@@ -23,13 +23,13 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { ProblemError, type Api } from '@/api/client';
 import type { ProblemCode, ShareItem } from '@/api/types';
 import type { DialogRequest } from '@/components/dialogs/controller';
-import { ExitFull, PaneHead, PaneState } from '@/components/workspace/Panes';
+import { ExitFull, PaneState } from '@/components/workspace/Panes';
 import { PresenceStore } from '@/lib/presence-store';
 import { SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { leavePage } from '@/lib/sharing';
 import type { Tab } from '@/runtime/workspace';
-import { app, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
+import { app, list, machine, OpenDialog, renderSignedIn, terminal, TestPaneHeader } from '@/test-utils';
 import { HOSTILE, SHR, share, shareN, TRM } from '@/test-sharing';
 import { ShareResume } from './OwnerSharing';
 import { SharedLine } from './Presence';
@@ -552,21 +552,21 @@ describe('The guest: an app shared with the user', () => {
       ...over,
     }) as unknown as Tab;
 
-  it("[secure] the tab says Shared with you, whose, and Can use; it offers nothing of the owner's", async () => {
-    await render(
-      <PaneHead
-        tab={guestTab()}
-        onFull={() => {}}
-        beside={{ label: 'New terminal on x', title: '', disabled: false, run: () => {} }}
-      />,
-      fakeApi({ mine: [active] }),
-    );
+  it("[secure] the pane says Shared with you, whose, and Can use; it offers nothing of the owner's", async () => {
+    await render(<TestPaneHeader tab={guestTab()} />, fakeApi({ mine: [active] }));
     const line = await screen.findByTestId('shared-line');
     expect(within(line).getByTestId('guest-marker').textContent).toBe('Shared with you');
     expect(line.textContent).toContain('Shared by Alice');
     expect(within(line).getByTestId('can-use').textContent).toBe('Can use');
-    expect(screen.queryByRole('button', { name: 'More: grafana' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'New terminal on x' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More: grafana' }));
+    const items = within(screen.getByRole('menu', { name: 'More: grafana' }))
+      .getAllByRole('menuitem')
+      .map((e) => e.textContent ?? '');
+    for (const owners of ['Rename…', 'Details', 'Share…', 'Stop sharing', 'Open grafana in another tab'])
+      expect(
+        items.some((t) => t.startsWith(owners)),
+        `[secure] ${owners} on a guest's pane`,
+      ).toBe(false);
   });
 
   it('held: the tab says who it waits for', async () => {

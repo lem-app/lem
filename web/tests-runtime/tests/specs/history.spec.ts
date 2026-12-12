@@ -27,7 +27,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, SECURE, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const mine = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 const typedSince = async (t0: number) => mine(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
@@ -121,6 +121,8 @@ test('a wheel at a shell prompt opens the history view: no keys to the shell, na
 });
 
 test('rendering: colours and bold as xterm draws them, wide characters in two cells, a long line wrapped, hidden text kept', async ({ page }) => {
+  // A grid under 132 columns, so the long line (264 cells) takes three rows.
+  await page.setViewportSize({ width: 1000, height: 720 });
   const { f } = await prompt(page);
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);
@@ -371,9 +373,9 @@ test('a paste in the view goes to the shell, cleaned, and goes live', async ({ p
   test.skip(browserName !== 'chromium', 'clipboard permissions can be granted only on Chromium');
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });
   const { f, t0 } = await prompt(page);
-  await page.locator('header').click({ position: { x: 600, y: 5 } });
+  await pressChrome(page);
   await page.evaluate(() => navigator.clipboard.writeText('pasted\x1b[201~x'));
-  // The keys left the pane for the header: a wheel reaches it again once it
+  // The keys left the pane for the chrome: a wheel reaches it again once it
   // is pressed (the focus guard's cover).
   await activateFrame(page, f);
   const m = await middle(f);

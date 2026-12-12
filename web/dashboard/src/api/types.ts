@@ -116,10 +116,6 @@ export interface MeResponse {
    * has own tabs on and its frames are cross-site with the dashboard;
    * absent otherwise, and then nothing about own tabs shows. */
   own_tab?: boolean;
-  /** The dashboard keeps the workspace document as version 2 (ADR-0015
-   * step 2): the deployment's LEM_PANES; absent otherwise, and then it keeps
-   * version 1 and refuses a stored version 2. */
-  panes?: boolean;
 }
 
 /** The limits a sharing route's limit_reached names (sharing-api.md §8). */

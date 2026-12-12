@@ -20,8 +20,8 @@ export type Route =
   | { name: 'home' }
   | { name: 'apps' }
   | { name: 'terminals' }
-  /** The workspace; `plural`: at /workspaces, the view's path with
-   * LEM_PANES on (ADR-0015 §3.5), where /workspace redirects. */
+  /** The workspace; `plural`: at /workspaces, the view's path (ADR-0015
+   * §3.5), where /workspace redirects. */
   | { name: 'workspace'; plural?: true }
   | { name: 'machines' }
   | { name: 'machine'; machineId: string }
@@ -66,15 +66,13 @@ export function parseRoute(path: string): Route {
   return { name: 'not-found' };
 }
 
-/** The Workspaces view's path with LEM_PANES on (ADR-0015 §3.5). With it
- * off the view stays at /workspace, where this path redirects. */
+/** The Workspaces view's path (ADR-0015 §3.5), where /workspace redirects. */
 export const WORKSPACES_PATH = '/workspaces';
 
-/** Puts the address bar on the path the view has under the switch, in
- * place (no history entry): /workspace becomes /workspaces with it on, and
- * back with it off (a link kept from a day it was on). True if it did. */
-export function canonicalWorkspace(panes: boolean): boolean {
-  const want = panes ? WORKSPACES_PATH : '/workspace';
+/** Puts the address bar on the view's path, in place (no history entry):
+ * /workspace (a link kept from before) becomes /workspaces. True if it did. */
+export function canonicalWorkspace(): boolean {
+  const want = WORKSPACES_PATH;
   if (location.pathname === want || PAGES[location.pathname]?.name !== 'workspace') return false;
   history.replaceState(history.state, '', want + location.search + location.hash);
   notify();

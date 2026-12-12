@@ -70,7 +70,11 @@ test('O-14: every dialog opens with no CSP violation and no style element in the
   const violations = await watchCsp(context);
   await signIn(page);
   await open(page, RES.termA);
+  // The top bar (Create, Search) is on every page but the Workspaces view:
+  // its dialogs open on the machines page, the terminal's frame still in the
+  // document (in-app navigation keeps it).
   const header = page.getByRole('banner');
+  await go(page, '/machines');
   const seen: string[] = [];
   /** Opens a dialog, checks the document, and closes it with Escape. */
   async function check(name: string, opener: () => Promise<void>, role: 'dialog' | 'alertdialog' = 'dialog'): Promise<Locator> {
@@ -101,6 +105,7 @@ test('O-14: every dialog opens with no CSP violation and no style element in the
       await page.getByRole('dialog', { name: 'Create' }).getByRole('button', { name: /^Connect an app/ }).click();
     }),
   );
+  await go(page, '/workspaces');
   await escape(await check('Connection', async () => void (await openConnection(page, RES.termA))));
   // The pane's More is a menu: open, it adds no style element either.
   const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
@@ -116,6 +121,7 @@ test('O-14: every dialog opens with no CSP violation and no style element in the
   expect(await styleElements(page), `${SECURE} a style element with the stop question open`).toEqual([]);
   await resource.getByRole('button', { name: 'Cancel' }).click();
   await escape(resource);
+  await go(page, '/machines');
   const search = await check('Search', () => header.getByRole('button', { name: 'Search' }).click());
   await search.getByRole('combobox', { name: 'Search' }).fill('app');
   await expect(search.getByRole('option').first()).toBeVisible();

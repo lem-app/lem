@@ -96,8 +96,7 @@ frame's own parent check alone; `lem-shell` (with `own-tab`) serves Lem's own ta
 hosts in place of the stand-in below; `sw-late-claim` serves the label worker with its
 `clients.claim()` only 5 s after the session opened (none on activation), as a first visit on a slow
 browser can meet it, and `sw-missing` serves no worker at all (`specs/first-load.spec.ts`, Chromium and
-WebKit); `panes` turns on the control plane's panes switch (ADR-0015 step 2, `LEM_PANES`: me.response
-says `panes`, and the dashboard keeps the workspace as version 2; `specs/workspace-panes.spec.ts`).
+WebKit).
 A spec that sets them sets `[]` after. The fake host's `GET :8091/app?never-image=1`
 (`=0` after) puts an image whose response never ends (headers, no body) on the test app's root
 page, so its document never fires `load`.

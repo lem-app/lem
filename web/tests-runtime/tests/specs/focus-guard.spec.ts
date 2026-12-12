@@ -42,8 +42,8 @@ import {
   hostLog,
   open,
   resourceFrame,
-  setLayout,
   signIn,
+  splitOpen,
   tab,
   workspace,
   type Res,
@@ -113,22 +113,19 @@ async function pointTo(page: Page, r: Res): Promise<void> {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
 }
 
-/** termB in a tab not shown, termA shown on the left; a2 in a tab not shown,
- * a1 shown on the right. The user pressed termA's pane, the pointer moved
- * back to the tab strip. */
+/** termB and a2 each in a workspace not shown; termA shown on the left, a1
+ * on the right, in the current one. The user pressed termA's pane, the
+ * pointer moved back to the top of the page. */
 async function setup(page: Page): Promise<World> {
   await page.setViewportSize({ width: 1600, height: 900 });
   await signIn(page);
-  // Each open starts its connection; all four are waited for together
-  // below (one at a time, a setup took about 7 s on WebKit; together, 5).
-  await open(page, RES.termB, { expectOpen: false });
-  await open(page, RES.termA, { expectOpen: false });
-  await setLayout(page, 'split');
-  await workspace(page).getByRole('button', { name: 'Right pane: choose to open tabs here' }).click();
-  await open(page, RES.a2, { expectOpen: false });
-  await open(page, RES.a1, { expectOpen: false });
-  for (const r of [RES.termB, RES.termA, RES.a2, RES.a1])
-    await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  // A resource opened with no empty pane goes to a workspace of its own:
+  // termB's, a2's, then termA's, split for a1. A pane's status shows only
+  // while it is shown: each is waited for as it opens.
+  await open(page, RES.termB);
+  await open(page, RES.a2);
+  await open(page, RES.termA);
+  await splitOpen(page, RES.termA, RES.a1);
   const term = await resourceFrame(page, RES.termA);
   await expect(term.locator('.lem-test-rows')).toContainText('$');
   const a1 = await contentFrame(page, RES.a1);
@@ -273,7 +270,8 @@ test.describe('the keyboard stays where the user put it', () => {
 
   test('[secure] the keys on a dashboard button, an app pushes them into a hidden app: none arrive', async ({ page }) => {
     const w = await setup(page);
-    await workspace(page).getByRole('button', { name: 'Left pane: choose to open tabs here' }).click();
+    await workspace(page).getByRole('button', { name: `Connection: ${RES.a1.label}`, exact: true }).focus();
+    await expect.poll(() => holder(page)).toBe(`Connection: ${RES.a1.label}`);
     const i2 = await frameIndex(page, RES.a2);
     await w.a1.evaluate((i) => (top?.frames[i] as Window).focus(), i2);
     const keys = await type(w, TEXT);
@@ -479,7 +477,7 @@ test.describe('what the user does still works', () => {
     const keys = await type(w, TEXT);
     report('left-workspace', keys);
     expect(keys.termA + keys.termB + keys.a1 + keys.a2, `${SECURE} a hidden frame read keys typed on another page`).toBe('');
-    await go(page, '/workspace');
+    await go(page, '/workspaces');
     await expect(tab(page, RES.termA), 'the terminal the user typed in was closed').toHaveCount(1);
     await expect(notes(page)).toHaveCount(0);
     await activate(page, RES.termA);
@@ -499,11 +497,13 @@ test.describe('what the user does still works', () => {
     );
     await expect(page.getByTestId(`cover-${RES.termA.id}`), `${SECURE} the pane without the keys is not covered`).toHaveCount(1);
     expect((await type(w, 'hi')).a1, `${SECURE} the pane pressed did not get the keys`).toBe('hi');
-    // A tab switch in the right pane gives the tab shown the keys.
-    await tab(page, RES.a2).getByRole('button').first().click();
-    await expect(page.getByTestId(`slot-${RES.a2.id}`)).toHaveAttribute('data-keys', 'true');
+    // A switch to a2's workspace and back: a press on its pane gives it the keys.
+    await page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]').nth(1).getByRole('button').first().click();
+    await activate(page, RES.a2);
     await w.a2.locator('#grab').click();
+    await expect(page.getByTestId(`slot-${RES.a2.id}`)).toHaveAttribute('data-keys', 'true');
     expect((await type(w, 'yo')).a2).toBe('yo');
+    await page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]').nth(2).getByRole('button').first().click();
     await activate(page, RES.termA);
     expect((await type(w, 'pwd')).termA).toBe('pwd');
     await expect(notes(page)).toHaveCount(0);
@@ -525,8 +525,9 @@ test.describe('what the user does still works', () => {
       `${SECURE} the press on the cover reached the app`,
     ).toBe(0);
     await expect.poll(() => holder(page)).toBe(`frame:slot-${RES.a1.id}`);
-    // A selection by double-click in the pane given the keys.
-    await w.a1.locator('#app').dblclick();
+    // A selection by double-click in the pane given the keys (on the id's
+    // start: the line runs past its text in a wide pane).
+    await w.a1.locator('#app').dblclick({ position: { x: 10, y: 5 } });
     expect(await w.a1.evaluate(() => getSelection()?.toString() ?? '')).toContain('app_');
     expect(await w.a1.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBeGreaterThan(0);
     if (browserName === 'chromium') {

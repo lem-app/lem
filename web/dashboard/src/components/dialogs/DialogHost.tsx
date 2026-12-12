@@ -21,7 +21,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityDialog } from './ActivityDialog';
-import { AddDialog } from './AddDialog';
 import { AppDialog } from './AppDialog';
 import { ConnectionDialog } from './ConnectionDialog';
 import { DialogsContext, type DialogRequest, type Dialogs } from './controller';
@@ -38,8 +37,6 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
   switch (request.kind) {
     case 'create':
       return <CreateDialog request={request} close={close} />;
-    case 'add':
-      return <AddDialog request={request} close={close} />;
     case 'terminal':
       return <TerminalDialog request={request} close={close} />;
     case 'app':

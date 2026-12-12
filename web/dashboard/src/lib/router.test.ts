@@ -65,18 +65,16 @@ describe('useRoute', () => {
   });
 });
 
-describe('canonicalWorkspace (LEM_PANES, ADR-0015 §3.5)', () => {
-  it('puts the view at /workspaces with the switch on, at /workspace with it off, in place', () => {
+describe('canonicalWorkspace (ADR-0015 §3.5)', () => {
+  it('puts the view at /workspaces, in place', () => {
     history.replaceState(null, '', '/workspace?x=1');
     const before = history.length;
-    expect(canonicalWorkspace(true)).toBe(true);
+    expect(canonicalWorkspace()).toBe(true);
     expect(location.pathname + location.search).toBe('/workspaces?x=1');
-    expect(canonicalWorkspace(true)).toBe(false);
-    expect(canonicalWorkspace(false)).toBe(true);
-    expect(location.pathname).toBe('/workspace');
+    expect(canonicalWorkspace()).toBe(false);
     expect(history.length).toBe(before);
     history.replaceState(null, '', '/machines');
-    expect(canonicalWorkspace(true)).toBe(false);
+    expect(canonicalWorkspace()).toBe(false);
     expect(location.pathname).toBe('/machines');
   });
 });

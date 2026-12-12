@@ -267,8 +267,8 @@ export function accountText(kind: string): { title: string; body: string } | nul
 
 /**
  * After a notification's click: the keys in the dashboard, on the named
- * tab's own button (data-tab-select: its tab in the tab strip, or with
- * LEM_PANES on its pane's name in the pane's header; a pane's slot carries
+ * tab's own button (data-tab-select: its pane's name in the pane's
+ * header; a pane's slot carries
  * data-tab too, and its buttons type into the terminal) if it is in the
  * page, else off whatever had them (a frame included). Never in a frame.
  * Enter on that button is the user's own act, and the focus guard's hush
