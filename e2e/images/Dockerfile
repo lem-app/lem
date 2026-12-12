@@ -86,7 +86,7 @@ ENTRYPOINT ["/fakeoidc"]
 
 # --- machine c's home router (config/nat.sh), and its route ----------------------
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS nat
-RUN apk add --no-cache iptables iproute2 >/dev/null
+RUN apk add --no-cache iptables iproute2 conntrack-tools >/dev/null
 COPY e2e/config/nat.sh /usr/local/bin/nat.sh
 ENTRYPOINT ["sh", "/usr/local/bin/nat.sh"]
 CMD ["router"]

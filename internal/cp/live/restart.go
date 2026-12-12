@@ -17,6 +17,7 @@ package live
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/turn"
@@ -49,7 +50,12 @@ func (a *engineSession) restartable() bool { return a.proto >= wire.VersionResta
 // established connections become orphans, and the restart is decided
 // again.
 func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
-	refuse := func() { b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"}) }
+	// The browser gets one uniform refusal; the log keeps the reason, as a
+	// fixed code (logRestart).
+	refuse := func(reason string) {
+		logRestart(cid, "refused", reason)
+		b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})
+	}
 	var c *conn
 	for probed := false; ; probed = true {
 		var holder *browserSession
@@ -57,7 +63,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		var start bool
 		c, holder, pr, start = h.restartGate(b, cid, probed)
 		if c == nil {
-			refuse()
+			refuse("gate")
 			return
 		}
 		if holder == nil {
@@ -70,7 +76,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 			(*f)(start)
 		}
 		if !silent {
-			refuse()
+			refuse("holder_live")
 			return
 		}
 	}
@@ -78,7 +84,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	a := h.engine(c.machineID)
 	if a == nil || !a.restartable() {
 		h.restartRefused(c)
-		refuse()
+		refuse("engine_version")
 		return
 	}
 	// R5: what the lease's extension checks, now, against a.
@@ -86,20 +92,20 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		if h.forgetIf(c) {
 			h.revokePermits(c.machineID, []string{c.jti})
 		}
-		refuse()
+		refuse("not_allowed")
 		return
 	}
 	// The connection's own restart budget (R9): its servers are minted
 	// below, and a restart passes none of the limits a new connection does.
 	if !h.restartsConn.Allow(cid, now) {
 		h.restartRefused(c)
-		refuse()
+		refuse("budget")
 		return
 	}
 	ice, ok := h.restartICE(ctx, c)
 	if !ok {
 		h.restartRefused(c)
-		refuse()
+		refuse("relay")
 		return
 	}
 	if f := h.restartChecked.Load(); f != nil {
@@ -119,7 +125,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		// was one).
 		c.restarting = false
 		h.mu.Unlock()
-		refuse()
+		refuse("ended")
 		return
 	}
 	c.browser, c.orphan, c.ice = b, false, ice
@@ -132,12 +138,34 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		_, aSlow = a.p.enqueue(&wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: hostICE(ice, transport)})
 	}
 	h.mu.Unlock()
+	logRestart(cid, "accepted", "")
 	if bSlow {
 		b.p.close(wire.CloseReauth, "too slow")
 	}
 	if aSlow {
 		a.p.close(wire.CloseReauth, "too slow")
 	}
+}
+
+// logRestart is the one line a restart leaves in the control plane's log
+// at each outcome: the connection's ID and a fixed code, nothing a person
+// wrote and no address. accepted and established are Info: R9 bounds them
+// (six per connection in 5 minutes). A refusal is Debug: a socket can ask
+// for restarts of unknown or too recent cids as fast as its message limit
+// lets it (MessagesPerMinute), and each would be a line. The asker's
+// refusal stays uniform (R4); the code says to the operator which check
+// refused it: gate (R4/R9: unknown, another principal, not established,
+// lapsed, in flight or too soon, or a holder that answered a probe
+// lately), holder_live (the holder answered this probe), engine_version
+// (no engine session, or one below v5), not_allowed (R5), budget (R9),
+// relay (R7), ended (a revocation found it meanwhile, or the asker
+// closed). "established" is the round trip done (the engine's word).
+func logRestart(cid, outcome, reason string) {
+	if reason == "" {
+		slog.Info("cp: restart", "cid", cid, "outcome", outcome)
+		return
+	}
+	slog.Debug("cp: restart", "cid", cid, "outcome", outcome, "reason", reason)
 }
 
 // holderProbe is one probe of a socket that holds a connection a restart
@@ -325,6 +353,7 @@ func (h *Hub) disconnected(a *engineSession, cid string) {
 	}
 	h.mu.Unlock()
 	if ok {
+		slog.Info("cp: connection disconnected", "cid", cid)
 		b.p.send(&wire.ConnectionDisconnected{Envelope: env(), CID: cid})
 	}
 }

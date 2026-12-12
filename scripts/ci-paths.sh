@@ -42,7 +42,7 @@
 #   runtime     the browser runtime suite on Chromium, sharded
 #   e2e         the end-to-end smoke lane, where e2e_cp does not run
 #   e2e_cp      the control plane's set: every e2e spec on Chromium and the
-#               protocol suite, both sharded, the allowance and samesite lanes
+#               protocol suite, both sharded, the allowance, samesite and cut lanes
 #               (the control plane, and the dashboard's sharing, admin and
 #               own-tab code, which only e2e tests against a real one). The
 #               bundle's production header and rate-limit tests stay in the

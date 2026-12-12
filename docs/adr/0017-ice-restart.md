@@ -218,14 +218,56 @@ Defence in depth, with no test that fails without it, and why:
 specs against the fakes, including a path that truly dies (the fake host's ICE sockets cut both
 ways, `fakehost/cut.go`: ICE goes disconnected at both ends, the host says so, and only the restart
 brings a path back, the keys typed during the cut arriving in order), the refusal of an engine
-below version 5, and mutations `restart-offer-fp` and `restart-answer-fp`. Not built: the
-end-to-end cases above (the coturn restart, the direct-path cut, `lem-proto3`). The harness's
-`udp-block c` cuts only machine c's outbound UDP, which the engine's ICE does not see, and a
-both-ways cut at its router did not end the engine's path in a first attempt. **The end-to-end
-cut tests above, and a check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS
-and iOS), are a precondition of the engine release that turns the restart on** (the first engine
-release whose session speaks control version 5); until then every restart is refused and the page
-falls back.
+below version 5, and mutations `restart-offer-fp` and `restart-answer-fp`.
+
+**Testing status (2026-12-12, end to end).** Built: the e2e lane `cut` (`e2e/tests/specs/cut.spec.ts`,
+Chromium, a topology of its own so that its relay allocations never meet the relay specs'
+accounting). Machine c, behind its router and so always relayed, has its media path cut both ways
+at the router (`cut c`: every flow between it and coturn open at that moment is dropped from then
+on, new flows pass, as on a network change; its control channel stays up). On `auto` and relay
+only the engine's ICE goes disconnected 3.9-7.0 s after the cut, the page asks at once, and the
+same connection is established again 6.0-9.0 s after the cut (five runs): no permit, no reconnect, the keys typed
+while no path existed arriving in order in the same shell; relay only, every candidate of the
+restart's round both ways is a relay candidate and the engine's restarted pair is relayed
+(`[secure]`). The session ending during a cut ends the connection on the engine, and nothing
+revives it or delivers what was typed (`[secure]`). An outage no restart can bridge (`outage c`)
+falls back to a new connection to the same shell. Why the first attempt saw nothing: `udp-block c`
+drops only machine c's outgoing UDP, so the engine kept receiving the browser's checks and its
+ICE went disconnected only about 20 s after the cut (once Chromium stopped sending), and then, on
+`auto`, it had no way out to gather a path; and a drop rule appended to the router's FORWARD chain
+comes after its `ESTABLISHED,RELATED` accept, so it never sees an established flow's inbound
+packets: measured, such a "both ways" cut behaves exactly as the one-way one (disconnected at
+20.5 s). A drop inserted first, both ways, is seen in 4-7 s, pion's default 5 s (the engine sets
+no ICE timeouts): no product defect. The engine and the control plane did not log restarts or ICE
+states; they now do (engine: `ice <state>` of an established connection, `established: pair
+<local>/<remote>` by candidate type, `restart begun`, `restart offer sent (tier n)`, `restart
+refused (<code>)`, `restart done: pair …`, `ended (<reason>)`; control plane: `cp: restart` with
+the cid and `accepted`, `established` or `refused` with a fixed reason code, and `cp: connection
+disconnected`), with the connection's ID and fixed codes only (refusals at Debug, the rest at
+Info).
+
+Explained since: after an `auto` restart the engine's log says `restart done: no selected pair`
+(five runs of five), where relay only says `pair relay/relay`. An ICE restart clears pion's
+selected pair; on `auto` the engine waits 8 s (`SetRelayAcceptanceMinWait`) before it nominates
+a pair with a relay candidate, which on machine c is every pair, and until then pion sends over
+its best valid pair, so the round trip completes about 2 s after the restart with no pair
+selected. On relay only that wait is 0 and the pair is nominated about one round trip after it is
+valid, which races the round trip: R8's check (`restarted`) takes "no selected pair yet" for "not
+relayed" and ends the connection, so a relay-only restart can lose that race and fall back. It
+fails closed; it is an availability defect, likelier on slow or lossy paths.
+
+**Owed before the engine release that turns the restart on** (the first engine release whose
+session speaks control version 5; until then every restart is refused and the page falls back),
+none of it waived:
+
+- the end-to-end cases of this section not built yet: the coturn restart (both ends' allocations
+  killed), the direct-path cut (machines a and b have no router to cut at), and the fallback
+  against an engine below version 5 (`lem-proto3`) end to end;
+- R8 tolerating a pair not yet nominated: the relay-pair check waits, bounded, for a selected
+  pair before it judges, still failing closed when there is none or it is not relay/relay;
+- the check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS and iOS).
+
+Firefox and WebKit on the cut are not built either.
 
 ## 6. Proposed delivery (three PRs)
 
