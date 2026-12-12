@@ -71,7 +71,7 @@ import { Alert, Badge } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { STATE_ICON } from '@/components/workspace/TabSignals';
-import { useNotices } from '@/lib/notices';
+import { REFRESH_MS, useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';
 import { useSharing, useSharingStore } from '@/lib/share-store';
 import { cn, since } from '@/lib/utils';
@@ -95,12 +95,37 @@ export function useUnseen(): number {
 /** Feeds the user's activity from the shell's share lists and machine
  * notices, and opens the dialog for a notification's click. */
 export function ActivitySources() {
-  const store = activityFor(useLem().session.user.id);
+  const { api, session } = useLem();
+  const store = activityFor(session.user.id);
   const sharing = useSharing();
   const { notices } = useNotices();
   const dialogs = useDialogs();
   useEffect(() => store.setSharing(sharing), [store, sharing]);
   useEffect(() => store.setNotices(notices), [store, notices]);
+  // The sign-ins, for the dot: at the shell's start, and when the tab is
+  // shown or focused again, at most every REFRESH_MS (as the notices are).
+  useEffect(() => {
+    let live = true;
+    let last = -Infinity;
+    const read = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < REFRESH_MS) return;
+      last = Date.now();
+      void Promise.resolve()
+        .then(() => api.sessions())
+        .then(
+          (l) => live && store.setSessions(l.sessions),
+          () => {},
+        );
+    };
+    read();
+    document.addEventListener('visibilitychange', read);
+    window.addEventListener('focus', read);
+    return () => {
+      live = false;
+      document.removeEventListener('visibilitychange', read);
+      window.removeEventListener('focus', read);
+    };
+  }, [api, store]);
   useEffect(() => store.onOpenRequest(() => dialogs.open({ kind: 'activity' })), [store, dialogs]);
   return null;
 }
@@ -268,6 +293,10 @@ function useGo(close: () => void): (i: ActivityItem) => void {
       case 'machine':
         close();
         navigate(`/machines/${t.machineId}`);
+        return;
+      case 'security':
+        close();
+        navigate('/settings');
         return;
     }
   };
@@ -453,12 +482,19 @@ export function ActivityDialog({ close }: DialogProps<'activity'>) {
   // open itself sees it (and the Shared with me count's seenAt moves too).
   const [at] = useState(() => {
     const s = store.snapshot();
-    return { mark: s.seenMark, fresh: new Set(s.recent.filter((i) => i.unseen).map((i) => i.id)) };
+    return {
+      mark: s.seenMark,
+      fresh: new Set([...s.recent.filter((i) => i.unseen), ...s.signIns].map((i) => i.id)),
+    };
   });
   useEffect(() => {
     sharing?.markSeen();
     store.opened();
   }, [store, sharing]);
+  // Every sign-in listed here is seen (recorded): its dot is this open's.
+  useEffect(() => {
+    if (list.state === 'ok') store.setSessions(list.value.sessions, true);
+  }, [store, list]);
 
   const undismissed = new Set(notices.map((n) => n.seq));
   const rows: RecentRow[] = [
@@ -479,7 +515,9 @@ export function ActivityDialog({ close }: DialogProps<'activity'>) {
     .sort((x, y) => y.at - x.at)
     .slice(0, RECENT_MAX);
   const fresh = (r: RecentRow) =>
-    r.k === 'item' ? at.fresh.has(r.item.id) || r.item.unseen : r.at > at.mark;
+    r.k === 'item'
+      ? at.fresh.has(r.item.id) || r.item.unseen
+      : r.at > at.mark || (r.k === 'signin' && at.fresh.has(`signin:${r.session.session_id}`));
   const empty = a.needsYou.length === 0 && rows.length === 0 && list.state !== 'loading';
 
   return (

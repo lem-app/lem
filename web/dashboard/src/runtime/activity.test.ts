@@ -19,11 +19,18 @@
 // new-item stream the notifications come from; never a shared terminal.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MachineNotice } from '@/api/types';
+import type { MachineNotice, SessionInfo } from '@/api/types';
 import type { SharingSnapshot } from '@/lib/share-store';
 import { fakeApi, fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
 import { share, shareN } from '@/test-sharing';
-import { ActivityStore, activityFor, SHARING_WINDOW_MS, type ActivityItem } from './activity';
+import {
+  ActivityStore,
+  activityFor,
+  memoryRecord,
+  SHARING_WINDOW_MS,
+  SIGNIN_TITLE,
+  type ActivityItem,
+} from './activity';
 import { notifierFor, notifyKey } from './notify';
 import { SignalStore } from './terminal-signals';
 
@@ -245,5 +252,47 @@ describe('ActivityStore', () => {
     guest.take({ v: 1, t: 'bell' });
     h.restore();
     expect(shown).toEqual(['Lem|build on alpha: Done', 'Lem|A machine was approved on your account']);
+  });
+});
+
+describe('sign-ins and the dot', () => {
+  const sd = (id: string, current = false): SessionInfo => ({
+    session_id: `sd_${id}`,
+    signed_in_at: T0 - 60_000,
+    network: '203.0.113.0/24',
+    current,
+  });
+
+  it("a sign-in this browser has not listed raises the dot (and is new to the notifier); this browser's own, or one listed before, does not", () => {
+    const record = memoryRecord();
+    const a = new ActivityStore(() => T0, record);
+    const news: ActivityItem[] = [];
+    a.onNew((i) => news.push(i));
+    // The first list in this browser only records what is there.
+    a.setSessions([sd('ME', true), sd('OLD')]);
+    expect(a.snapshot().unseenCount).toBe(0);
+    // A sign-in from another browser: the dot, in fixed words.
+    a.setSessions([sd('ME', true), sd('OLD'), sd('NEW')]);
+    expect(a.snapshot().unseenCount).toBe(1);
+    expect(a.snapshot().signIns.map((i) => [i.id, i.title])).toEqual([['signin:sd_NEW', SIGNIN_TITLE]]);
+    expect(JSON.stringify(a.snapshot().signIns)).not.toMatch(/203\.0\.113/);
+    expect(news.map((i) => i.kind)).toEqual(['signed-in']);
+    // Listed again: still new, but told only once.
+    a.setSessions([sd('ME', true), sd('OLD'), sd('NEW')]);
+    expect(a.snapshot().unseenCount).toBe(1);
+    expect(news).toHaveLength(1);
+    // A page loaded later in this browser (the record kept): still new.
+    const b = new ActivityStore(() => T0, record);
+    b.setSessions([sd('ME', true), sd('OLD'), sd('NEW')]);
+    expect(b.snapshot().unseenCount).toBe(1);
+    // Opening the dialog records it: no dot, here or in the next page.
+    a.opened();
+    expect(a.snapshot().unseenCount).toBe(0);
+    const c = new ActivityStore(() => T0, record);
+    c.setSessions([sd('ME', true), sd('OLD'), sd('NEW')]);
+    expect(c.snapshot().unseenCount).toBe(0);
+    // A new session of this browser's own (a sign-in here) never does.
+    c.setSessions([sd('ME2', true), sd('OLD'), sd('NEW')]);
+    expect(c.snapshot().unseenCount).toBe(0);
   });
 });

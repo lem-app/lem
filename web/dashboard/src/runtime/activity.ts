@@ -41,16 +41,30 @@
  * Opening the dialog (opened) moves the seen mark; the Shared with me
  * count's seenAt (markSeen) moves with it, so the two agree.
  *
- * The dot means exactly: needsYou is not empty, or a recent item is new
- * (unseenCount, their sum). Every item's words are the dashboard's own: the
- * names the dashboard already shows (a tab's label and machine name, a
- * share's names), never a program's title or output.
+ * Sign-ins (setSessions, from GET /v1/sessions: the shell's own read, and
+ * the dialog's): a sign-in raises the dot when it is not this browser's own
+ * session (`current`) and its session ID is not among those this browser
+ * has recorded for the user. The record (signinsKey, in this browser's
+ * storage, removed at sign-out like the rest of persist.ts) starts as every
+ * session listed at the first read after a sign-in here, and takes every
+ * session listed when the dialog opens. So "a browser not seen before" is,
+ * as honestly as the client can tell, a session ID this browser has not
+ * listed: no device is identified, and a browser signing in again is a new
+ * session. Those items are counted in the dot (signIns) and not listed in
+ * recent: the dialog lists every sign-in itself.
+ *
+ * The dot means exactly: needsYou is not empty, a recent item is new, or a
+ * sign-in is new (unseenCount, their sum). Every item's words are the
+ * dashboard's own: the names the dashboard already shows (a tab's label and
+ * machine name, a share's names), never a program's title or output, and a
+ * sign-in's are fixed (no browser or network in them).
  */
 
-import type { MachineNotice, ShareItem } from '@/api/types';
+import type { MachineNotice, SessionInfo, ShareItem } from '@/api/types';
 import { joined, type SharingSnapshot } from '@/lib/share-store';
 import { activatedAt, granteeName, isAppShare, machineName, ownerName, resourceName } from '@/lib/sharing';
 import { ATTENTION_WORD, notifierFor, type Attention, type NotifyAbout } from './notify';
+import { pageStorage, readSignins, writeSignins } from './persist';
 
 export type ActivityKind =
   // terminals
@@ -67,7 +81,8 @@ export type ActivityKind =
   | 'ended'
   // security
   | 'machine-added'
-  | 'machine-rekeyed';
+  | 'machine-rekeyed'
+  | 'signed-in';
 
 /** Where an item goes when chosen. */
 export type ActivityTarget =
@@ -80,7 +95,9 @@ export type ActivityTarget =
   /** Access given to the user: opened, if it can be. */
   | { kind: 'open-shared'; share: ShareItem }
   | { kind: 'shared' }
-  | { kind: 'machine'; machineId: string };
+  | { kind: 'machine'; machineId: string }
+  /** Settings & security, where every sign-in and Sign out everywhere are. */
+  | { kind: 'security' };
 
 export interface ActivityItem {
   /** Unique among the user's items; the same thing keeps its id. */
@@ -107,7 +124,9 @@ export interface ActivityItem {
 export interface ActivitySnapshot {
   needsYou: readonly ActivityItem[];
   recent: readonly ActivityItem[];
-  /** The dot: needsYou's length and the new recent items. */
+  /** New sign-ins (not listed in recent: the dialog lists sign-ins). */
+  signIns: readonly ActivityItem[];
+  /** The dot: needsYou's length, the new recent items and signIns. */
   unseenCount: number;
   /** The seen mark: recent items after it are new. */
   seenMark: number;
@@ -240,6 +259,26 @@ export function noticeItems(notices: readonly MachineNotice[]): ActivityItem[] {
   }));
 }
 
+/** A new sign-in, in fixed words: no browser, network or ID in them. */
+export const SIGNIN_TITLE = 'New sign-in to your account';
+
+/** Where the sign-ins this browser has listed are kept (persist.ts). */
+export interface SigninRecord {
+  read(): Set<string> | null;
+  write(ids: ReadonlySet<string>): void;
+}
+
+/** A record kept only in this page (tests; no storage). */
+export function memoryRecord(): SigninRecord {
+  let ids: Set<string> | null = null;
+  return {
+    read: () => (ids === null ? null : new Set(ids)),
+    write: (next) => {
+      ids = new Set(next);
+    },
+  };
+}
+
 export class ActivityStore {
   /** The terminals' items: waiting on the user, and recent. */
   private termNeeds: ActivityItem[] = [];
@@ -257,11 +296,16 @@ export class ActivityStore {
   /** Sharing and security items already known: one not among them is new.
    * Each source's first answer only primes it (nothing new at a load). */
   private readonly known = new Set<string>();
-  private readonly primed = { owned: false, shared: false, notices: false };
+  private readonly primed = { owned: false, shared: false, notices: false, sessions: false };
+  /** The user's sign-ins as last listed; null before a list. */
+  private sessions: readonly SessionInfo[] | null = null;
 
-  constructor(private readonly now: () => number = Date.now) {
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly record: SigninRecord = memoryRecord(),
+  ) {
     this.openedAt = now();
-    this.snap = { needsYou: [], recent: [], unseenCount: 0, seenMark: this.openedAt };
+    this.snap = { needsYou: [], recent: [], signIns: [], unseenCount: 0, seenMark: this.openedAt };
   }
 
   snapshot = (): ActivitySnapshot => this.snap;
@@ -287,10 +331,53 @@ export class ActivityStore {
     for (const fn of this.opens) fn();
   }
 
-  /** The dialog opened: every recent item so far is seen. */
+  /** The dialog opened: every recent item so far is seen, and every sign-in
+   * listed so far is recorded. */
   opened(): void {
     this.openedAt = this.now();
+    this.recordListed();
     this.rebuild();
+  }
+
+  /** Records every sign-in as last listed (only those: the ended drop out). */
+  private recordListed(): void {
+    if (this.sessions === null) return;
+    this.record.write(new Set(this.sessions.map((s) => s.session_id)));
+  }
+
+  /** The sign-ins neither this browser's own nor recorded, as items. */
+  private signInItems(): ActivityItem[] {
+    const known = this.record.read();
+    if (this.sessions === null || known === null) return [];
+    return this.sessions
+      .filter((s) => !s.current && !known.has(s.session_id))
+      .map((s) => ({
+        id: `signin:${s.session_id}`,
+        kind: 'signed-in' as const,
+        needsAction: false,
+        at: s.signed_in_at,
+        unseen: true,
+        title: SIGNIN_TITLE,
+        target: { kind: 'security' as const },
+      }))
+      .sort(newest);
+  }
+
+  /**
+   * The user's sign-ins (GET /v1/sessions), from the shell's read or the
+   * dialog's (`seen`: listed in the open dialog, so recorded). The first
+   * list in this browser since a sign-in only records (nothing new); after
+   * that a sign-in neither this session nor recorded is new, and the first
+   * time this page sees it, it goes to the notifier (the first list in this
+   * page only primes, as every source's does).
+   */
+  setSessions(sessions: readonly SessionInfo[], seen = false): void {
+    this.sessions = sessions;
+    if (seen || this.record.read() === null) this.recordListed();
+    this.rebuild();
+    const out = this.fresh(this.snap.signIns, this.primed.sessions);
+    this.primed.sessions = true;
+    this.emit(out);
   }
 
   private emit(items: readonly ActivityItem[]): void {
@@ -306,10 +393,12 @@ export class ActivityStore {
     const recent = [...this.termRecent, ...sharing.filter((i) => !i.needsAction)]
       .map((i) => ({ ...i, unseen: (i.at ?? 0) > mark && !this.looked.has(i.id) }))
       .sort(newest);
+    const signIns = this.signInItems();
     this.snap = {
       needsYou,
       recent,
-      unseenCount: needsYou.length + recent.filter((i) => i.unseen).length,
+      signIns,
+      unseenCount: needsYou.length + recent.filter((i) => i.unseen).length + signIns.length,
       seenMark: mark,
     };
     for (const fn of this.listeners) fn();
@@ -403,7 +492,12 @@ const stores = new Map<string, ActivityStore>();
 export function activityFor(userId: string): ActivityStore {
   let a = stores.get(userId);
   if (a === undefined) {
-    const store = new ActivityStore();
+    const storage = pageStorage();
+    const record: SigninRecord =
+      storage === null
+        ? memoryRecord()
+        : { read: () => readSignins(storage, userId), write: (ids) => writeSignins(storage, userId, ids) };
+    const store = new ActivityStore(Date.now, record);
     store.onNew((i) => void notifierFor(userId).notify(i, () => store.requestOpen()));
     stores.set(userId, store);
     a = store;

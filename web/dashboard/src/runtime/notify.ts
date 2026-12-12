@@ -173,7 +173,8 @@ export class Notifier {
 
   /**
    * A new activity item (activity.ts onNew): a terminal's as show; an
-   * invitation waiting, an acceptance, or a machine approved or re-keyed, in fixed words
+   * invitation waiting, an acceptance, a machine approved or re-keyed, or a
+   * new sign-in, in fixed words
    * (accountText), its click bringing the dashboard forward with the keys
    * off whatever had them, and the Activity dialog opened (`open`). Nothing
    * for any other kind.
@@ -257,6 +258,8 @@ export function accountText(kind: string): { title: string; body: string } | nul
       return { title: 'Lem', body: 'A machine was approved on your account' };
     case 'machine-rekeyed':
       return { title: 'Lem', body: "A machine's key was replaced on your account" };
+    case 'signed-in':
+      return { title: 'Lem', body: 'New sign-in to your account' };
     default:
       return null;
   }

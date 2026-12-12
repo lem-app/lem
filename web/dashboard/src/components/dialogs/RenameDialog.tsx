@@ -55,6 +55,7 @@ import {
   namesOn,
 } from '@/lib/names';
 import { machineUp } from '@/lib/resource-status';
+import { coarseNow } from '@/lib/viewport';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -90,10 +91,11 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
   const errorId = `${id}-error`;
   const blockedId = `${id}-blocked`;
 
-  // Prefilled and selected once the name is known: typing replaces it.
+  // Prefilled and selected once the name is known: typing replaces it. Not
+  // on a touch screen, where the focus would raise the keyboard (ui/dialog).
   const selected = useRef(false);
   useEffect(() => {
-    if (current === null || selected.current || field.current === null) return;
+    if (current === null || selected.current || field.current === null || coarseNow()) return;
     selected.current = true;
     field.current.focus();
     field.current.select();

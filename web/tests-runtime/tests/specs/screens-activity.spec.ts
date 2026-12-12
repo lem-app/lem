@@ -26,7 +26,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, accountMenu, activityDialog, go, open, resourceFrame, signIn, tab } from '../lib/rt.ts';
+import { D, RES, U1, accountMenu, activityDialog, go, open, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -126,6 +126,45 @@ async function blockedNotifications(page: Page): Promise<void> {
     Object.defineProperty(window, 'Notification', { value: N, configurable: true });
   }, D);
 }
+
+// A sign-in from a browser this one has not listed raises the dot: this
+// browser's record (activity.ts, persist.ts signinsKey) holds only its own
+// session, so the other one in the list is new.
+test('activity at 390: a new sign-in raises the dot', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.context().addInitScript(
+    ([d, key]) => {
+      if (location.origin === d) localStorage.setItem(key, JSON.stringify(['sd_AAAAAAAAAAAAAAAAAAAA']));
+    },
+    [D, `lem.workspace.signins.v1.${U1}`] as const,
+  );
+  await answers(page, 'recent');
+  await signIn(page);
+  await expect(accountMenu(page)).toHaveAccessibleName(/^Account menu, [^,]+, 1 new$/);
+  await snap(page, '390-avatar-dot-signin', false);
+  await activityDialog(page);
+  await expect(page.getByRole('list', { name: 'Recent' })).toBeVisible();
+  await snap(page, '390-dialog-signin', true);
+});
+
+// On a touch screen a dialog opens with the focus on itself, not a field:
+// no on-screen keyboard comes up.
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test('dialog at 390: New terminal opens with no field focused', async ({ page }) => {
+    await answers(page, 'recent');
+    await signIn(page);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'a coarse pointer').toBe(true);
+    await go(page, `/machines/${RES.termA.machine}`);
+    await page.getByRole('banner').getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Create' }).getByRole('button', { name: /^New terminal/ }).click();
+    const d = page.getByRole('dialog', { name: 'New terminal' });
+    await expect(d).toBeVisible();
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('DIALOG');
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/activity-390-dialog-touch-no-focus.png` });
+  });
+});
 
 for (const [width, height] of [
   [1280, 800],

@@ -20,7 +20,8 @@
  * apps: components/Collapsible.tsx), likewise; which machines'
  * programs may copy to this device's clipboard (program-copy.ts); and which
  * Workspace tabs are open in their own tab in this browser (elsewhere: the
- * pane keeps its place, unconnected, ADR-0014 §13).
+ * pane keeps its place, unconnected, ADR-0014 §13); and which sign-ins this
+ * browser has listed (activity.ts).
  * Everything else about the workspace is the control plane's (GET and
  * PUT /v1/workspace, runtime/workspace-sync.ts), the same on every device.
  * Removed at sign-out, and a sign-in removes every other user's.
@@ -151,10 +152,38 @@ export const VIEW_KEY = 'lem.workspace.view.v1.';
  * style and whether the sidebar is shown. Never synced. */
 export const viewKey = (userId: string): string => VIEW_KEY + userId;
 
+export const SIGNINS_KEY = 'lem.workspace.signins.v1.';
+
+/** The sign-ins this browser has listed for the user (activity.ts): their
+ * public session IDs. Never synced. */
+export const signinsKey = (userId: string): string => SIGNINS_KEY + userId;
+
+/** The session IDs recorded, or null when none were (never read here since
+ * a sign-in, or storage refused). */
+export function readSignins(storage: Storage | null, userId: string): Set<string> | null {
+  try {
+    const raw = storage?.getItem(signinsKey(userId));
+    if (raw == null) return null;
+    const ids: unknown = JSON.parse(raw);
+    return Array.isArray(ids) ? new Set(ids.filter((i): i is string => typeof i === 'string')) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Records these session IDs, where storage allows. */
+export function writeSignins(storage: Storage | null, userId: string, ids: ReadonlySet<string>): void {
+  try {
+    storage?.setItem(signinsKey(userId), JSON.stringify([...ids]));
+  } catch {
+    // Not kept; this page still follows it.
+  }
+}
+
 /** Removes everything of the workspace this browser holds (any lem.workspace
  * key): every user's but `keep`'s rail preference, current workspace, open
- * folds, program-copy decisions (program-copy.ts), Notifications (notify.ts)
- * and own-tab lines dismissed
+ * folds, program-copy decisions (program-copy.ts), Notifications (notify.ts),
+ * sign-ins listed (activity.ts) and own-tab lines dismissed
  * (lib/own-tab.ts), all of it without; and without `keep` (a sign-out),
  * every own-tab intent too. */
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
@@ -168,6 +197,7 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
           k === currentKey(keep) ||
           k === notifyKey(keep) ||
           k === viewKey(keep) ||
+          k === signinsKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
           k?.startsWith(openKey(keep, '')) === true ||
           k?.startsWith(elsewhereKey(keep, '')) === true ||
