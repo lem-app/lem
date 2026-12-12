@@ -228,13 +228,7 @@ function Layout() {
             'flex min-h-0 flex-1 flex-col',
             onWorkspace
               ? cn(
-                  onWorkspace
-                    ? focusView
-                      ? 'p-0'
-                      : prefs.style === 'compact'
-                        ? 'p-1'
-                        : 'p-2'
-                    : 'p-2 md:p-3',
+                  focusView ? 'p-0' : prefs.style === 'compact' ? 'p-1' : 'p-2',
                   inset &&
                     'pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
                 )

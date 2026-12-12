@@ -694,7 +694,9 @@ describe('A tab another device opened is never dropped on an older inventory rea
       revision: 1,
       state: doc(['tab_aaaa'], { tabs: [t('tab_aaaa', 'trm_a')] }),
     });
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null, {
+      panes: false,
+    });
     const asked: (string | null)[] = [];
     ws.setRefetch((m) => asked.push(m));
     ws.reconcile(read(['trm_a'])); // read before trm_t existed
@@ -723,7 +725,9 @@ describe('A tab another device opened is never dropped on an older inventory rea
       revision: 1,
       state: { ...EMPTY_DOC, tabs: [t('tab_aaaa', 'trm_a')] },
     });
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null, {
+      panes: false,
+    });
     ws.setRefetch(() => {});
     ws.reconcile(read(['trm_a']));
     new WorkspaceSync(ws, api, U).start();
@@ -760,7 +764,9 @@ describe('A narrow screen writes the tabs and the focus, never the layout it can
       focus: 0,
     };
     const { api, s } = cp({ revision: 1, state: stored });
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
+      panes: false,
+    });
     ws.setNarrow(true);
     new WorkspaceSync(ws, api, U).start();
     await tick();

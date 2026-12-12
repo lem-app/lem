@@ -35,7 +35,7 @@
  * is for wider screens. Only the rail's state stays in this browser
  * (runtime/persist.ts).
  *
- * Version 2 (opts.panes, the deployment's LEM_PANES): what is kept is the
+ * Version 2 (the default; opts.panes false is version 1): what is kept is the
  * workspaces model of ADR-0015 §4 (toLayout, adoptLayout; layout/). The
  * view above is its current workspace on this device (kept in this
  * browser, persist.ts), and every change made in the view is folded into
@@ -317,7 +317,7 @@ export interface WorkspaceView {
   /** Something the workspace refused or could not keep, said until
    * dismissed (an open past MAX_TABS); null when there is none. */
   notice: string | null;
-  /** Version 2 (LEM_PANES): the workspaces and this device's view of them
+  /** Version 2: the workspaces and this device's view of them
    * (ADR-0015 step 3's tiling); null in version 1. */
   tiles: Tiles | null;
 }
@@ -431,9 +431,10 @@ export class Workspaces {
   readonly signal: AbortSignal = this.ended.signal;
   /** Program copy: this browser's decision per machine (program-copy.ts). */
   readonly copy: ProgramCopy;
-  /** The document is version 2 (ADR-0015 step 2, me.response panes): the
-   * model below is what is stored, and the view is today's view of it
-   * (layout/today.ts). Off, the view is the version-1 document itself. */
+  /** The document is version 2 (ADR-0015), the default: the model below is
+   * what is stored, and the view is today's view of it (layout/today.ts).
+   * opts.panes false keeps version 1, the view the document itself: no page
+   * builds that any more; its unit tests still run on it. */
   private readonly v2: boolean;
   /** Version 2: the workspaces and panes, as stored and merged. */
   private model: Model = V2.empty;
@@ -475,7 +476,7 @@ export class Workspaces {
     this.signaling = signaling;
     this.userId = userId;
     this.store = store;
-    this.v2 = opts.panes === true;
+    this.v2 = opts.panes !== false;
     if (this.v2) {
       const c = currentOf(this.model, readCurrent(store, userId), 0);
       this.current = c.item.id;

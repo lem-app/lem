@@ -79,7 +79,7 @@ const inv = (items: TerminalItem[]): InventoryState => ({
   machinesRead: stamp(),
   read: { m_1: stamp() },
 });
-const page = () => new Workspaces(CFG, {} as never, {} as never, 'u_1', localStorage);
+const page = () => new Workspaces(CFG, {} as never, {} as never, 'u_1', localStorage, { panes: false });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /** a and b, split: a left, b right; shown. */

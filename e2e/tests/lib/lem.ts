@@ -442,17 +442,17 @@ export function openButton(page: Page, r: Res) {
     .getByRole('button', { name: `${r.kind === 'terminal' ? 'Resume' : 'Open'} ${r.label}`, exact: true });
 }
 
-/** The item `name` of r's pane's More menu, the menu left open: opened
- * again until the item is there (an item can wait for what it needs, as
- * Open in its own tab waits for its t label). */
+/** The item `name` of r's pane's More menu, the menu left open. More is
+ * pressed once, after the layout has settled (a press within the settle is
+ * not the user's: Tiling.tsx); a menu that does not open, or an item that
+ * is not there, fails. An item can wait in the open menu for what it needs
+ * (Open in its own tab, for its t label): it is waited for, not reopened. */
 export async function paneMenuItem(page: Page, r: Res, name: string): Promise<Locator> {
-  const more = workspace(page).getByRole('button', { name: `More: ${r.label}`, exact: true });
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+  await workspace(page).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
+  await expect(page.getByRole('menu', { name: `More: ${r.label}` })).toBeVisible();
   const item = page.getByRole('menuitem', { name, exact: true });
-  await expect(async () => {
-    if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
-    await more.click();
-    await expect(item).toBeVisible({ timeout: 1000 });
-  }).toPass({ timeout: 15_000 });
+  await expect(item).toBeVisible({ timeout: 15_000 });
   return item;
 }
 

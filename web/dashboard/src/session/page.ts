@@ -56,7 +56,7 @@ export class PageSignIn {
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
-    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { panes: true });
+    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store);
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
       onForeign: foreign,
       format: V2,

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The menus of the Workspaces view (LEM_PANES on): a pane header's More, the
+// The menus of the Workspaces view: a pane header's More, the
 // empty pane's More, a workspace entry's menu, the View menu (the sidebar's
 // foot and the hidden sidebar's strip) and the phone bar's menus.
 //
@@ -422,7 +422,7 @@ test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
   });
 });
 
-test.describe('LEM_PANES off: the old view’s menus', () => {
+test.describe('Menus at /workspace, the old path', () => {
   test('[secure] pressing outside to close the menu over a hostile app, and the press right after, reach no frame', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspace');

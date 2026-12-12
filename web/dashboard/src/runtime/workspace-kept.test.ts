@@ -100,7 +100,8 @@ const inv = (items: (TerminalItem | AppItem)[], m: MachineSummary = ALPHA): Inve
     machines: { state: 'ok', value: [m] },
     resources: m.status === 'active' ? { m_1: list(items) } : {},
   });
-const page = (user = 'u_1') => new Workspaces(CFG, {} as never, {} as never, user);
+const page = (user = 'u_1') =>
+  new Workspaces(CFG, {} as never, {} as never, user, undefined, { panes: false });
 const ids = (w: Workspaces) => w.snapshot.tabs.map((t) => t.ref.id);
 const idle = (w: Workspaces) => w.snapshot.tabs.map((t) => t.idle);
 const flush = () => new Promise((r) => setTimeout(r, 0));

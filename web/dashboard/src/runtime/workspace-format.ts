@@ -19,8 +19,8 @@
  *
  *   V1  version 1, as before ADR-0015: a stored version 2 is a later version,
  *       never adopted, merged into or written over (WorkspaceSync's later).
- *   V2  version 2 (ADR-0015 §4), where the deployment turns it on
- *       (me.response panes, LEM_PANES): a stored version 1 is migrated
+ *   V2  version 2 (ADR-0015 §4), what every page keeps (session/page.ts):
+ *       a stored version 1 is migrated
  *       (§4.5) and the migration written; a stored version 2 is untrusted
  *       input, decoded and normalised (§4.4) before it is shown or merged.
  *       Nothing is written that fails the dashboard's own check (the control

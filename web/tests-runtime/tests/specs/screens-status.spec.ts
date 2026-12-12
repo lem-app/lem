@@ -15,8 +15,8 @@
 
 // Terminal status on the Workspace's tabs (status.spec.ts says what it
 // does), pictured for design review: titles, the attention mark, each
-// program state, and the Notifications control off and on; and with
-// LEM_PANES on, in the panes' headers and the workspace list
+// program state, and the Notifications control off and on, in the panes'
+// headers and the workspace list
 // (status-panes.spec.ts). Not a test.
 // Skipped unless RT_SCREENS=1:
 //
@@ -118,7 +118,7 @@ test('terminal status on the tabs', async ({ page }) => {
   await shoot(page, 'notify-on');
 });
 
-test('terminal status in the panes’ headers (LEM_PANES on)', async ({ page }) => {
+test('terminal status in the panes’ headers', async ({ page }) => {
   await page.context().addInitScript((d) => {
     if (location.origin !== d) return;
     class N {

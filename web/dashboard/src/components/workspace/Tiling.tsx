@@ -15,7 +15,7 @@
 
 /**
  * The tiling (ADR-0015 §5): the current workspace's panes, placed from its
- * tree (runtime/layout/tile.ts) in one container, with LEM_PANES on.
+ * tree (runtime/layout/tile.ts) in one container.
  *
  * One container holds, in this order: the headers (tree order), every tab's
  * frame slot (creation order, never moved, re-parented or re-created by any

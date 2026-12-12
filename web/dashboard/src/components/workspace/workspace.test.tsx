@@ -793,7 +793,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   };
 
   /** shell in the left pane, web in the right, build in a tab not shown;
-   * the keys in shell by a press on its pane. panes: LEM_PANES on. */
+   * the keys in shell by a press on its pane. panes: false, version 1. */
   async function typing(panes = true) {
     const toasts = new ToastStore();
     const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined, {
@@ -1190,8 +1190,8 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(screen.queryByTestId('toast')).toBeNull();
   });
 
-  describe('LEM_PANES on (ADR-0015 §5.1, §6.2, §6.3)', () => {
-    /** typing, with LEM_PANES on, and past any swallow of its own (a give's
+  describe('The tiling (ADR-0015 §5.1, §6.2, §6.3)', () => {
+    /** typing, and past any swallow of its own (a give's
      * late answer taken back as typing sets up): what follows is the test's. */
     const panesOn = async () => {
       const r = await typing(true);
@@ -1385,6 +1385,84 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
         '40',
       );
     });
+  });
+});
+
+describe("A guest's pane beside the user's own", () => {
+  /** shell, the user's own, and a terminal shared with them, each in a pane. */
+  async function both() {
+    // Comfortable panes: their headers have a border, which a guest's tints.
+    localStorage.setItem(viewKey('u_1'), JSON.stringify({ style: 'comfortable' }));
+    const api = {
+      machines: async () => ({ machines: [ALPHA] }),
+      resources: async (id: string) => list(id, [SHELL, WEB]),
+      shares: async () => ({ shares: [] }),
+    };
+    const sharing = new SharingStore(api as unknown as Api, { on: true });
+    await sharing.refresh('owned');
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined);
+    renderSignedIn(<WorkspaceView visible />, { api, lem: { workspace: ws }, sharing });
+    const own = await open(ws, SHELL);
+    // An empty pane beside shell, where the share's pane goes.
+    act(() => {
+      ws.splitPane(own.id, 'right');
+    });
+    let id = '';
+    await act(async () => {
+      id = await ws.openShared(
+        share({
+          id: 'shr_g',
+          machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB',
+          resource: 'trm_g',
+          role: 'terminal.typist',
+          state: 'active',
+          owner_id: 'u_o',
+          owner_name: 'Alice',
+        }),
+        { label: 'theirs', machine: 'their-laptop', owner: 'Alice' },
+      );
+    });
+    // Both shown, side by side; the keys in neither.
+    act(() => screen.getByRole('region', { name: 'Workspace' }).focus());
+    const head = (pane: string) => {
+      const el = screen.getAllByTestId('pane-head').find((h) => h.getAttribute('data-pane') === pane);
+      if (el === undefined) throw new Error(`no header for ${pane}`);
+      return el;
+    };
+    return { ws, own: head(own.id), guest: head(id) };
+  }
+  /** The words of the items of a header's More. */
+  const more = (h: HTMLElement, label: string) => {
+    fireEvent.click(within(h).getByRole('button', { name: `More: ${label}` }));
+    const items = within(screen.getByRole('menu', { name: `More: ${label}` }))
+      .getAllByRole('menuitem')
+      .map((e) => e.textContent ?? '');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    return items;
+  };
+
+  it("[secure] a guest's pane's More offers nothing of the owner's: no another one beside, rename, details or share", async () => {
+    const { own, guest } = await both();
+    const mine = more(own, 'shell');
+    expect(mine).toEqual(expect.arrayContaining(['New terminal on alpha', 'Rename…', 'Details']));
+    const theirs = more(guest, 'theirs');
+    expect(theirs).toContain('Close pane');
+    for (const owners of ['New terminal on', 'Rename…', 'Details', 'Share…', 'Stop sharing'])
+      expect(
+        theirs.some((t) => t.startsWith(owners)),
+        `[secure] ${owners} on a guest's pane`,
+      ).toBe(false);
+  });
+
+  it("[secure] a guest's pane is marked by Lem (the mark, the tint, read out as someone else's); the user's own is not", async () => {
+    const { own, guest } = await both();
+    expect(guest.getAttribute('data-tone')).not.toBe('active');
+    expect(within(guest).getByTestId('guest-marker').textContent).toBe('Shared with you');
+    expect(guest.className.split(/\s+/)).toContain('border-sky-500');
+    expect(guest.getAttribute('aria-label')).toMatch(/, someone else's$/);
+    expect(within(own).queryByTestId('guest-marker')).toBeNull();
+    expect(own.className.split(/\s+/)).not.toContain('border-sky-500');
+    expect(own.getAttribute('aria-label')).not.toMatch(/someone else's/);
   });
 });
 

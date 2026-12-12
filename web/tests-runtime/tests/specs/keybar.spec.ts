@@ -333,29 +333,24 @@ test.describe('key bar, touch', () => {
   });
 
   test("panes on a phone, typing: the pane's More opens and stays open, and its items work", async ({ page }) => {
-    await setGlobalHooks(['panes']);
-    try {
-      await page.setViewportSize(PHONE.viewport);
-      await signIn(page, 'u1', '/workspaces');
-      await open(page, RES.termA);
-      const fA = await resourceFrame(page, RES.termA);
-      await activateFrame(page, fA, { tap: true });
-      await fA.locator('.xterm').tap();
-      expect(await focusIs(fA)).toBe('xterm');
-      await keyboardUp(page, PHONE);
-      await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
-      await expect(page.getByTestId('phone-bar')).toHaveCount(0);
-      // The menu takes the focus from the terminal: it stays open all the same.
-      await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).tap();
-      const menu = page.getByRole('menu', { name: `More: ${RES.termA.label}` });
-      await expect(menu).toBeVisible();
-      await page.waitForTimeout(1000);
-      await expect(menu).toBeVisible();
-      await menu.getByRole('menuitem', { name: 'Full screen', exact: true }).tap();
-      await expect(workspace(page)).toHaveAttribute('data-full', /^(page|browser)$/);
-    } finally {
-      await setGlobalHooks([]);
-    }
+    await page.setViewportSize(PHONE.viewport);
+    await signIn(page, 'u1', '/workspaces');
+    await open(page, RES.termA);
+    const fA = await resourceFrame(page, RES.termA);
+    await activateFrame(page, fA, { tap: true });
+    await fA.locator('.xterm').tap();
+    expect(await focusIs(fA)).toBe('xterm');
+    await keyboardUp(page, PHONE);
+    await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
+    await expect(page.getByTestId('phone-bar')).toHaveCount(0);
+    // The menu takes the focus from the terminal: it stays open all the same.
+    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).tap();
+    const menu = page.getByRole('menu', { name: `More: ${RES.termA.label}` });
+    await expect(menu).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(menu).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Full screen', exact: true }).tap();
+    await expect(workspace(page)).toHaveAttribute('data-full', /^(page|browser)$/);
   });
 
   test('esc, tab, the arrows and the page keys send xterm\'s keys, in normal and in application cursor mode; the focus stays in the terminal', async ({ page }) => {

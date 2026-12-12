@@ -1,6 +1,9 @@
 # Dashboard refactor: the workspace layout
 
-Status: in progress on the dashboard refactor branch. Source: the product study ("study 02"), in its
+Status: in progress on the dashboard refactor branch. Superseded in part by ADR-0015: the
+Workspace is the tiling ("Workspaces"); the tab strip, the rail, the layout button (single, split,
+stack, "tabs open here"), the status bar and the `add` ("Add to workspace") dialog described below
+were removed. Read those parts as history. Source: the product study ("study 02"), in its
 "01 · Current core" horizon. The study gives structure and flows only. Logo, colours, type and
 component styling stay Lem's (`web/dashboard/src/index.css`, `components/ui`, `components/brand.tsx`).
 

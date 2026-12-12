@@ -242,7 +242,7 @@ function liveConn(status: TabSnapshot['status']) {
   return c;
 }
 
-describe('LEM_PANES on: the keeper, the pane header and the workspace dot', () => {
+describe('the keeper, the pane header and the workspace dot', () => {
   it("[secure] a pane's header shows no title on a terminal shared with the user, its state and bell still", () => {
     const t = connected({ id: 'tab-pg', host: {}, guest: { role: 'terminal.viewer', owner: 'Ada' } });
     const s = signalsOf(t.host as object, fakeClock());

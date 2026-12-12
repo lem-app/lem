@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Pane mode (ADR-0015 §6.4 as amended 2026-12-12, §6.7; step 5, LEM_PANES
-// on): the panes from the keyboard.
+// Pane mode (ADR-0015 §6.4 as amended 2026-12-12, §6.7; step 5): the
+// panes from the keyboard.
 //
 //   - WB-04: the chord (Ctrl+Shift+Space) in a terminal enters limited pane
 //     mode with that pane selected; nothing reaches the engine; Ctrl+Space

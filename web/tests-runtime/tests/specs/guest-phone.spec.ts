@@ -147,10 +147,6 @@ async function fullScreen(page: Page): Promise<Locator> {
   });
   const ws = workspace(page);
   const more = ws.getByRole('button', { name: `More: ${T.label}`, exact: true });
-  // The keys to the Workspace first: the chrome comes back and the layout
-  // settles before More's menu opens.
-  await ws.focus();
-  await expect(ws).not.toHaveAttribute('data-typing', /./);
   await settled(page, more);
   await more.click();
   await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();

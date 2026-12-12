@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Named states of the tiling (ADR-0015 steps 3 and 4, LEM_PANES on), for
+// Named states of the tiling (ADR-0015 steps 3 and 4), for
 // design review. Not a test. Skipped unless RT_SCREENS=1:
 //
 //   scripts/preview.sh screens-tiling

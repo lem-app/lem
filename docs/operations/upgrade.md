@@ -155,6 +155,11 @@ SQLite client on `/var/lib/lem/control/control.db`:
   `/var/lib/lem/control/control.db`:
   `DELETE FROM workspaces WHERE state LIKE '{"v":2,%';`. Those users start again with an empty
   workspace; their own tabs and shares are untouched.
+- **Back to a release from before `LEM_PANES` was retired**, by hand, with `LEM_PANES` gone from
+  `lem.env`: that release takes it as off, and its dashboard keeps version 1 and refuses the
+  stored version 2, so every user's Workspace says "Not saved" and saves nothing. Put
+  `LEM_PANES=on` back in `lem.env` before `lem-up`. `lem-promote`'s rollback restores the saved
+  `lem.env`, which still has it.
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.

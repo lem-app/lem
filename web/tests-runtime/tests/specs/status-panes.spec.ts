@@ -13,10 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Terminal status with LEM_PANES on (ADR-0015 §10; docs/protocol/
-// terminal-status.md): there is no tab strip, so a terminal's signals are in
-// its pane's header by the tab strip's rules (status.spec.ts has them with
-// LEM_PANES off): the program's title last, in its own style, giving way
+// Terminal status (ADR-0015 §10; docs/protocol/
+// terminal-status.md): a terminal's signals are in its pane's header
+// (status.spec.ts has the rest): the program's title last, in its own style, giving way
 // first, on the user's own machines only; the state and the attention dot;
 // a workspace holding a terminal that needs the user marked in the
 // workspace list; and a notification's click that leaves the keys in the
@@ -72,7 +71,7 @@ const setHidden = (page: Page, hidden: boolean) =>
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
 
-/** Signed in at /workspaces with LEM_PANES on. */
+/** Signed in at /workspaces. */
 async function panes(page: Page, size = { width: 1440, height: 900 }): Promise<void> {
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
@@ -125,7 +124,7 @@ async function parts(page: Page, r: Term) {
   });
 }
 
-test("[secure] LEM_PANES on: a program's title in its pane's header, last, after the name, machine, connection and marks, in a style of its own", async ({ page }) => {
+test("[secure] a program's title in its pane's header, last, after the name, machine, connection and marks, in a style of its own", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const f = await keysTo(page, RES.termA);
@@ -153,7 +152,7 @@ test("[secure] LEM_PANES on: a program's title in its pane's header, last, after
   expect(await page.title()).toBe('Lem');
 });
 
-test('[secure] LEM_PANES on: a 120-byte title gives way first: the pane’s name and machine keep every character, at 1440 and 390 px', async ({ page }) => {
+test('[secure] a 120-byte title gives way first: the pane’s name and machine keep every character, at 1440 and 390 px', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const f = await keysTo(page, RES.termA);
@@ -172,7 +171,7 @@ test('[secure] LEM_PANES on: a 120-byte title gives way first: the pane’s name
   }
 });
 
-test('LEM_PANES on: a terminal in another workspace that rings marks that workspace in the list, in its name too; shown, the header keeps the dot until the pane has the keys', async ({ page }) => {
+test('a terminal in another workspace that rings marks that workspace in the list, in its name too; shown, the header keeps the dot until the pane has the keys', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const fa = await keysTo(page, RES.termA);
@@ -204,7 +203,7 @@ test('LEM_PANES on: a terminal in another workspace that rings marks that worksp
   expect(await head(page, RES.termA).innerText(), `${SECURE} the program's message was shown`).not.toContain('sign in again');
 });
 
-test('LEM_PANES on: a shown pane without the keys rings: a dot on its header until it has them', async ({ page }) => {
+test('a shown pane without the keys rings: a dot on its header until it has them', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
@@ -220,7 +219,7 @@ test('LEM_PANES on: a shown pane without the keys rings: a dot on its header unt
   await expect(head(page, RES.termA).getByTestId('term-attention')).toHaveCount(0);
 });
 
-test('LEM_PANES on: a bell while the user is on another page of the dashboard is not lost: the workspace is marked', async ({ page }) => {
+test('a bell while the user is on another page of the dashboard is not lost: the workspace is marked', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const fa = await keysTo(page, RES.termA);
@@ -236,7 +235,7 @@ test('LEM_PANES on: a bell while the user is on another page of the dashboard is
   await expect(list.getByTestId('ws-attention')).toHaveCount(0);
 });
 
-test("LEM_PANES on: on a phone, a pane not shown whose terminal rings has the dot on its chip, and its name says so", async ({ page }) => {
+test("on a phone, a pane not shown whose terminal rings has the dot on its chip, and its name says so", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
@@ -257,7 +256,7 @@ test("LEM_PANES on: on a phone, a pane not shown whose terminal rings has the do
   await expect(chips.and(page.locator('[aria-pressed="true"]')).getByTestId('ws-attention')).toHaveCount(0);
 });
 
-test("[secure] LEM_PANES on: a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {
+test("[secure] a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {
   await statusPage(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAsViewer(page);
@@ -300,7 +299,7 @@ async function typedNowhere(page: Page): Promise<void> {
   expect(typed, `${SECURE} keys typed after the click reached a terminal`).not.toContain('yy');
 }
 
-test("[secure] LEM_PANES on: a notification's click leaves the keys on the named pane's name in its header, never in the terminal that had them", async ({ page }) => {
+test("[secure] a notification's click leaves the keys on the named pane's name in its header, never in the terminal that had them", async ({ page }) => {
   await statusPage(page);
   await panes(page);
   await open(page, RES.termA);
@@ -332,7 +331,7 @@ test("[secure] LEM_PANES on: a notification's click leaves the keys on the named
   await typedNowhere(page);
 });
 
-test("[secure] LEM_PANES on: a notification's click for a pane not shown takes the keys off the terminal that had them", async ({ page }) => {
+test("[secure] a notification's click for a pane not shown takes the keys off the terminal that had them", async ({ page }) => {
   await statusPage(page);
   await panes(page);
   await open(page, RES.termA);

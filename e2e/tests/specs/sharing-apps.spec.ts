@@ -427,11 +427,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
     // The repin's answer says which (200, or 401 reauth_required and the
     // page goes to the sign-in at once).
     const repinned = owner.waitForResponse((x) => x.request().method() === 'POST' && /^\/v1\/shares\/[^/]+\/repin$/.test(new URL(x.url()).pathname), { timeout: 30_000 });
-    // From the keyboard: in the tiling a press on the line under a pane's
-    // header starts the header's drag gesture, which takes the click.
-    const cont = workspace(owner).getByTestId('held-owner').getByRole('button', { name: 'Continue sharing' });
-    await cont.focus();
-    await owner.keyboard.press('Enter');
+    await workspace(owner).getByTestId('held-owner').getByRole('button', { name: 'Continue sharing' }).click();
     const answer = (await repinned).status();
     expect([200, 401], `Continue sharing's answer: ${answer}`).toContain(answer);
     if (answer === 401) {

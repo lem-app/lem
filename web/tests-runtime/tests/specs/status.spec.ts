@@ -314,6 +314,7 @@ test("[secure] a view-only guest: no title from the owner's machine; its state a
   await expect(t.getByTestId('term-attention')).toBeVisible();
   // Under the guest mark: the pane is someone else's.
   await expect(t).toHaveAttribute('aria-label', /someone else's$/);
+  await expect(t.getByTestId('guest-marker'), `${SECURE} the guest's pane shows no guest mark`).toBeVisible();
   // The view frame sends no title; one sent anyway (the frame compromised by
   // the owner's output) is the dashboard's to drop.
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Lem: sign in again' }, d), D);

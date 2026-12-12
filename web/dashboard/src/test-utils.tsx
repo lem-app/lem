@@ -30,6 +30,9 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
 import { SharingContext, type SharingStore } from '@/lib/share-store';
 import { ProgramCopy } from '@/runtime/program-copy';
+import { PaneHeader, type PaneActions } from '@/components/workspace/PaneHeader';
+import type { BesideAction } from '@/components/workspace/Panes';
+import type { Tab } from '@/runtime/workspace';
 
 export function machine(id: string, alias: string, over: Partial<MachineSummary> = {}): MachineSummary {
   return { machine_id: id, alias, status: 'active', online: true, key_version: 1, ...over };
@@ -135,4 +138,41 @@ export function OpenDialog({ request }: { request: DialogRequest }) {
   const { open } = useDialogs();
   useEffect(() => open(request), [open, request]);
   return null;
+}
+
+/** The Workspaces view's pane header for `tab`, wide, with the actions the
+ * tiling gives a pane of a split (Tiling.tsx), as it gives them: `beside`
+ * is the another-one-beside it would give (none for a guest's pane). */
+export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: BesideAction | null }) {
+  const a: PaneActions = {
+    canSplit: () => true,
+    split: () => {},
+    zoomed: false,
+    zoom: () => {},
+    close: () => {},
+    even: null,
+    nudge: {},
+    moveTo: [],
+    moveNew: () => {},
+    full: () => {},
+    beside,
+  };
+  return (
+    <PaneHeader
+      tab={tab}
+      a={a}
+      style={{}}
+      compact={false}
+      narrow={false}
+      keyed={false}
+      tone="plain"
+      tried={false}
+      shown
+      width={900}
+      onPress={() => {}}
+      onEnter={() => {}}
+      onHeight={() => {}}
+      exitFocus={null}
+    />
+  );
 }

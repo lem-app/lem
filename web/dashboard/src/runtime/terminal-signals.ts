@@ -35,8 +35,8 @@
  * renders it as text. A reload, or the connection leaving open, clears all.
  *
  * Attention: a bell, or a state of blocked, done or error, while the tab is
- * not the one the user is looking at (shown in a pane of a visible page;
- * with LEM_PANES on, also given the keys) marks it until it is. With the
+ * not the one the user is looking at (shown in a pane of a visible page and
+ * given the keys) marks it until it is. With the
  * user's own Notifications on (notify.ts) and the page hidden it may also
  * raise a notification in fixed words, never for a shared terminal: both go
  * through the user's activity (activity.ts), which lists it in the Activity
@@ -227,9 +227,8 @@ export class SignalStore {
   private readonly status: LatestGate<ProgramState | null>;
   private readonly bell = new RateGate();
   private readonly listeners = new Set<() => void>();
-  /** Looked at, the page aside: shown in a pane (TabStrip's active), or with
-   * LEM_PANES on, the Workspaces view on the page, its pane shown and its
-   * frame given the keys (WorkspaceView's keeper). */
+  /** Looked at, the page aside: the Workspaces view on the page, its pane
+   * shown and its frame given the keys (WorkspaceView's keeper). */
   private shown = false;
   /** Its connection open (the tab's keeper says, as it changes): a bell or a
    * state that comes while it is not is dropped (review of 7d42b7e0, P-1). */

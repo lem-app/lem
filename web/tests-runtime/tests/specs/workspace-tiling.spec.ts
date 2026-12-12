@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The tiling (ADR-0015 steps 3 and 4, LEM_PANES on): panes placed from the
+// The tiling (ADR-0015 steps 3 and 4): panes placed from the
 // tree, moved by their headers, resized by their dividers.
 //
 //   - WB-06, the cover (§5.2): a hostile app's pane sees no pointer event

@@ -56,8 +56,6 @@ export interface Presence {
   people: PresenceEntry[];
 }
 
-type TabLike = Pick<Tab, 'machineId' | 'ref' | 'guest' | 'label'>;
-
 /** Whether a tab's terminal or app is the user's own with an active share
  * (an app's only where apps are shared: the list holds none otherwise). */
 export function useSharedByMe(tab: Pick<Tab, 'machineId' | 'ref' | 'guest'>): boolean {
@@ -516,34 +514,6 @@ export function PresencePill({ tab, count = false }: { tab: Tab; count?: boolean
         </span>
       )}
     </div>
-  );
-}
-
-/** The tab chip's mark of a shared terminal: people, and how many others
- * are connected, amber while one of them can type. Read slowly while the
- * tab is not shown, so a join is still noticed. */
-export function TabPresence({ tab, shown }: { tab: TabLike; shown: boolean }) {
-  const { session } = useLem();
-  const mine = useSharedByMe(tab);
-  const p = usePresence(tab, shown);
-  if (tab.guest === undefined && !mine) return null;
-  const ownerId = tab.guest === undefined ? session.user.id : tab.guest.ownerId;
-  const n = p?.people.length ?? 0;
-  const typing = someoneTypes(p, ownerId);
-  return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium',
-        typing ? 'text-amber-700' : 'text-muted-foreground',
-      )}
-      data-testid="tab-presence"
-    >
-      <UsersIcon className="size-3.5" aria-hidden="true" />
-      {n > 0 && <span aria-hidden="true">{n}</span>}
-      <span className="sr-only">
-        {`Shared${n === 0 ? '' : n === 1 ? ', 1 other person connected' : `, ${n} other people connected`}${typing ? ', someone can type' : ''}`}
-      </span>
-    </span>
   );
 }
 

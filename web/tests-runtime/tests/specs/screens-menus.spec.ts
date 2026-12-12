@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The Workspaces view's menus open (LEM_PANES on), for design review. Not a
+// The Workspaces view's menus open, for design review. Not a
 // test. Skipped unless RT_SCREENS=1:
 //
 //   scripts/preview.sh screens-menus

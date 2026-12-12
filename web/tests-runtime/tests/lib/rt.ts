@@ -235,7 +235,7 @@ export function workspace(page: Page) {
 /** Opens a resource from its machine page; resolves once the tab says connected. */
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
   await openFromMachine(page, r);
-  // /workspaces with LEM_PANES on (ADR-0015 §3.5).
+  // /workspaces, where /workspace redirects (ADR-0015 §3.5).
   await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   if (!expectOpen) return;
   try {

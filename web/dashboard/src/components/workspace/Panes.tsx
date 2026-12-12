@@ -27,10 +27,7 @@ import {
   ArrowSquareInIcon,
   ArrowSquareOutIcon,
   ArrowsInSimpleIcon,
-  ArrowsOutSimpleIcon,
-  BrowsersIcon,
   CircleNotchIcon,
-  DotsThreeIcon,
   EyeSlashIcon,
   HourglassIcon,
   InfoIcon,
@@ -41,7 +38,6 @@ import {
   ShareNetworkIcon,
   ShieldWarningIcon,
   SignInIcon,
-  TerminalIcon,
   TerminalWindowIcon,
   WifiSlashIcon,
   type Icon,
@@ -49,13 +45,12 @@ import {
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
-import { OWN_TAB, SafariLine, useOpenOwnTab } from '@/components/own-tab/OwnTab';
+import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
-import { FullPresence, GuestBar, SharedLine, useSharedByMe } from '@/components/sharing/Presence';
-import { Dot } from '@/components/brand';
+import { FullPresence, GuestBar, useSharedByMe } from '@/components/sharing/Presence';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
-import { MenuButton, useMenuShield, type MenuItem } from '@/components/ui/menu';
+import { useMenuShield, type MenuItem } from '@/components/ui/menu';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
@@ -64,7 +59,6 @@ import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } fr
 import { cn } from '@/lib/utils';
 import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
-  chipTone,
   ELSEWHERE_TEXT,
   IDLE_DETAIL,
   connecting,
@@ -72,7 +66,6 @@ import {
   statusLabel,
   tone,
   useConn,
-  useConnectionOpen,
   viewEndText,
   type TabStatus,
 } from './conn';
@@ -187,128 +180,6 @@ export function usePaneMenu(tab: Tab): {
           : []),
       ];
   return { more, ownTab, sharing, moved };
-}
-
-/**
- * A pane's head: what is in it, its connection (a button: the connection
- * dialog), another one beside it, Open in its own tab (Use here while it is
- * there), Full screen and More (the resource dialog).
- *
- * Narrow (a phone, 320 px up), the buttons are icons only and all stay: one
- * tap each. What gives way, in order: the machine's name (a screen reader's
- * only, below sm), Full screen's word (below sm), then the connection chip's
- * words, down to its dot (it shrinks first, by weight), and only then the
- * resource's name, which keeps what the chip has given up.
- */
-export function PaneHead({
-  tab,
-  onFull,
-  beside,
-  shown = true,
-}: {
-  tab: Tab;
-  onFull: () => void;
-  beside: BesideAction;
-  /** The workspace is on screen (a shared terminal's presence is read then). */
-  shown?: boolean;
-}) {
-  const s = useConn(tab);
-  const openConn = useConnectionOpen(tab);
-  const Icon = kindIcon(tab);
-  const t = tone(s);
-  const label = tab.label;
-  const guest = tab.guest !== undefined;
-  const app = tab.ref.kind === 'app';
-  const { more, ownTab, sharing, moved } = usePaneMenu(tab);
-  return (
-    <>
-      <div className="flex items-center gap-x-2 px-3 py-1.5 text-xs sm:gap-x-3" data-testid="pane-head">
-        <span className="flex min-w-0 items-center gap-2">
-          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="truncate" data-testid="pane-name">
-            <span className="font-medium">{label}</span>
-            {/* The tab names the machine: below sm only a screen reader is told here, so the chip fits. */}
-            <span className="text-muted-foreground max-sm:sr-only"> on {tab.machineAlias}</span>
-          </span>
-        </span>
-        {/* In its own tab: the card and the status line say so; no chip, as
-            there is no connection to show. */}
-        {s.status !== 'elsewhere' && (
-          <button
-            type="button"
-            aria-label={`Connection: ${label}`}
-            title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
-            className={cn(
-              // shrink-[8]: its words give way before the resource's name.
-              'inline-flex min-w-0 shrink-[8] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              chipTone[t],
-            )}
-            onPointerDown={openConn.onPointerDown}
-            onClick={openConn.onClick}
-          >
-            <Dot tone={t} pulse={connecting(s)} />
-            <span className="truncate">{statusLabel(s)}</span>
-          </button>
-        )}
-        <span className="ml-auto flex shrink-0 gap-1">
-          {!guest && (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="max-sm:px-2"
-              aria-label={beside.label}
-              title={beside.title}
-              disabled={beside.disabled}
-              onClick={beside.run}
-              data-testid="pane-beside"
-            >
-              {app ? <BrowsersIcon aria-hidden="true" /> : <TerminalIcon aria-hidden="true" />}
-            </Button>
-          )}
-          {ownTab !== null && (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="max-sm:px-2"
-              aria-label={`${ownTab.name}: ${label}`}
-              title={ownTab.name}
-              disabled={ownTab.disabled}
-              onClick={ownTab.run}
-              data-testid="pane-own-tab"
-            >
-              {ownTab.icon}
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant="ghost"
-            className="max-sm:px-2"
-            onClick={onFull}
-            aria-label={`Full screen: ${label}`}
-            title="Full screen: this pane fills the screen. Exit with the button at its top right."
-          >
-            <ArrowsOutSimpleIcon aria-hidden="true" />
-            <span className="max-sm:hidden">Full screen</span>
-          </Button>
-          {more.length > 0 && (
-            <MenuButton
-              size="xs"
-              variant="ghost"
-              className="max-sm:px-2"
-              aria-label={`More: ${label}`}
-              title="More"
-              menuLabel={`More: ${label}`}
-              items={more}
-            >
-              <DotsThreeIcon aria-hidden="true" />
-            </MenuButton>
-          )}
-        </span>
-      </div>
-      {sharing && <SharedLine tab={tab} shown={shown} />}
-      <SafariLine machineId={tab.machineId} resource={tab.ref} moved={moved} />
-    </>
-  );
 }
 
 /**

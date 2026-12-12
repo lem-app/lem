@@ -21,11 +21,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, activate, open, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
+import { D, RES, U1, activate, open, signIn, workspace } from '../lib/rt.ts';
 
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -76,7 +72,6 @@ async function owner(page: Page): Promise<string[]> {
 }
 
 test("a pointer press on a button in the line under a pane's header is its click: Shared opens who has it, Continue sharing continues; no drag, no keys to the frame", async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1280, height: 800 });
   const repins = await owner(page);
   await signIn(page, 'u1', '/workspaces');

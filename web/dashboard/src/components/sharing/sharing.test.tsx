@@ -22,18 +22,26 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { ProblemError, type Api } from '@/api/client';
 import type { PresenceResponse, ProblemCode, ShareItem } from '@/api/types';
 import type { DialogRequest } from '@/components/dialogs/controller';
-import { ExitFull, PaneHead, PaneState } from '@/components/workspace/Panes';
+import { ExitFull, PaneState } from '@/components/workspace/Panes';
 import { PresenceStore } from '@/lib/presence-store';
 import { sharedBadge, SharingStore, waitingBadge } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { leavePage, toastName } from '@/lib/sharing';
 import { COMPACT_QUERY } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
-import { fakeWorkspace, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
+import {
+  fakeWorkspace,
+  list,
+  machine,
+  OpenDialog,
+  renderSignedIn,
+  terminal,
+  TestPaneHeader,
+} from '@/test-utils';
 import { HOSTILE, SHR, share, shareN, TOKEN, TRM } from '@/test-sharing';
 import { InvitationPage } from './Invitation';
 import { AcceptedNotice, ShareResume, SharingSection, SharingSignals } from './OwnerSharing';
-import { PresenceAnnouncer, SharedLine, TabPresence, ViewSize } from './Presence';
+import { PresenceAnnouncer, SharedLine, ViewSize } from './Presence';
 import { SharedPage } from './SharedPage';
 
 const refused = (status: number, code: ProblemCode, extra: { contact?: string } = {}) =>
@@ -1275,20 +1283,21 @@ describe('presence on a shared tab', () => {
     expect(screen.getByTestId('view-size').textContent).toMatch(/^· [A-Za-z' ]+: 2×1000$/);
   });
 
-  it("[secure] the guest's tab offers nothing of the owner's: no rename, details, share or new terminal", async () => {
+  it("[secure] the guest's pane offers nothing of the owner's: no rename, details, share or stop sharing in its More", async () => {
     const api = fakeApi({ sharedPresence: presence({ online: true, attached_by: [] }) });
-    await render(
-      <PaneHead
-        tab={guestTab('terminal.typist')}
-        onFull={() => {}}
-        beside={{ label: 'New terminal on x', title: '', disabled: false, run: () => {} }}
-      />,
-      api,
-    );
+    await render(<TestPaneHeader tab={guestTab('terminal.typist')} />, api);
     await screen.findByTestId('shared-line');
-    expect(screen.queryByRole('button', { name: 'New terminal on x' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'More: build' })).toBeNull();
     expect(screen.getByText('Can type')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More: build' }));
+    const items = within(screen.getByRole('menu', { name: 'More: build' }))
+      .getAllByRole('menuitem')
+      .map((e) => e.textContent ?? '');
+    expect(items).toContain('Close pane');
+    for (const owners of ['Rename…', 'Details', 'Share…', 'Stop sharing'])
+      expect(
+        items.some((t) => t.startsWith(owners)),
+        `[secure] ${owners} on a guest's pane`,
+      ).toBe(false);
   });
 
   it("the owner's tab: Shared, and who is connected; an unshared terminal asks nothing", async () => {
@@ -1336,16 +1345,9 @@ describe('presence on a shared tab', () => {
 
   it('[secure] the tab menu stops sharing at once, with no confirmation and no undo', async () => {
     const api = fakeApi({ owned: [bob], machinePresence: presence({ online: true, attached_by: [] }) });
-    await render(
-      <PaneHead
-        tab={own}
-        onFull={() => {}}
-        beside={{ label: 'New terminal on x', title: '', disabled: false, run: () => {} }}
-      />,
-      api,
-    );
+    await render(<TestPaneHeader tab={own} />, api);
     fireEvent.click(await screen.findByRole('button', { name: 'More: build' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Stop sharing' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop sharing' }));
     await waitFor(() => expect(api.revokeShare).toHaveBeenCalledWith(bob.id));
     expect(screen.queryByRole('dialog')).toBeNull();
     const toast = await screen.findByTestId('toast');
@@ -1364,16 +1366,9 @@ describe('presence on a shared tab', () => {
       owned: [bob, carol],
       machinePresence: presence({ online: true, attached_by: [] }),
     });
-    await render(
-      <PaneHead
-        tab={own}
-        onFull={() => {}}
-        beside={{ label: 'x', title: '', disabled: false, run: () => {} }}
-      />,
-      api,
-    );
+    await render(<TestPaneHeader tab={own} />, api);
     fireEvent.click(await screen.findByRole('button', { name: 'More: build' }));
-    expect(screen.getByRole('menuitem', { name: 'Stop sharing with Bob' })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: 'Stop sharing with Bob' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Stop sharing with Carol' })).toBeTruthy();
   });
 
@@ -1381,14 +1376,7 @@ describe('presence on a shared tab', () => {
     const api = fakeApi({
       machines: async () => ({ machines: [machine('m_1', 'laptop', { engine_version: 'v0.1.6' })] }),
     });
-    await render(
-      <PaneHead
-        tab={{ ...own, machineAlias: 'laptop' } as Tab}
-        onFull={() => {}}
-        beside={{ label: 'x', title: '', disabled: false, run: () => {} }}
-      />,
-      api,
-    );
+    await render(<TestPaneHeader tab={{ ...own, machineAlias: 'laptop' } as Tab} />, api);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
@@ -1428,24 +1416,6 @@ describe('presence on a shared tab', () => {
     expect(screen.getByTestId('exit-full')).toBeTruthy();
   });
 
-  it('the tab chip: people and how many, amber while one can type, read out', async () => {
-    const api = fakeApi({
-      owned: [bob],
-      machinePresence: presence({
-        online: true,
-        attached_by: [
-          { resource: TRM, user_id: 'u_2', mode: 'control', name: 'Bob' },
-          { resource: TRM, user_id: 'u_1', mode: 'control', name: 'Ada' },
-        ],
-      }),
-    });
-    await render(<TabPresence tab={own} shown={false} />, api);
-    const mark = await screen.findByTestId('tab-presence');
-    await waitFor(() => expect(mark.textContent).toContain('1'));
-    expect(mark.className).toContain('amber');
-    expect(mark.textContent).toContain('Shared, 1 other person connected, someone can type');
-  });
-
   it('someone joins or leaves: a note, read out politely', async () => {
     const seen: PresenceResponse[] = [
       { online: true, attached_by: [] },
@@ -1460,7 +1430,7 @@ describe('presence on a shared tab', () => {
     const { presence: store } = await render(
       <>
         <PresenceAnnouncer />
-        <TabPresence tab={own} shown />
+        <SharedLine tab={own} shown />
       </>,
       api,
       { workspace: { ...fakeWorkspace(), snapshot: { waiting: 0, tabs: [own], full: null } } },
@@ -1652,15 +1622,13 @@ describe("a guest's sign-in step", () => {
       guest: { shareId: SHR, role: 'terminal.typist', ownerName: 'Alice Martin', ownerId: 'u_owner' },
       idle: null,
       conn,
+      // The pane header keeps a framed tab's signals by its host.
+      host: {},
     } as unknown as Tab;
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(
       <>
-        <PaneHead
-          tab={tab}
-          onFull={() => {}}
-          beside={{ label: 'x', title: '', disabled: false, run: () => {} }}
-        />
+        <TestPaneHeader tab={tab} />
         <PaneState tab={tab} place="" />
       </>,
       api,
@@ -1990,7 +1958,7 @@ describe('security review: smaller fixes (L2, L3, P3)', () => {
     await render(
       <>
         <PresenceAnnouncer />
-        <TabPresence tab={own} shown />
+        <SharedLine tab={own} shown />
       </>,
       api,
       { workspace: { ...fakeWorkspace(), snapshot: { waiting: 0, tabs: [own], full: null } } },
