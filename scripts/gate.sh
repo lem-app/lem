@@ -31,7 +31,7 @@
 #   e2e        the end-to-end smoke lane (E2E_LANES=smoke)
 #   e2e_cp     for a control-plane change instead: e2e.yml's control-plane
 #              set, every e2e spec on Chromium and the protocol suite in
-#              shards, the allowance and samesite lanes, each topology at once
+#              shards, the allowance, samesite and cut lanes, each topology at once
 #
 #   scripts/gate.sh              # what the change needs
 #   scripts/gate.sh --all        # every check above, whatever changed (not
@@ -76,7 +76,7 @@ cd "$REPO_ROOT"
 
 # The control plane's e2e set, e2e.yml's without Firefox and WebKit, in fewer
 # shards (each lane:i/n a topology of its own, all at once on this machine).
-E2E_CP_LANES="chromium:1/2 chromium:2/2 probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance"
+E2E_CP_LANES="chromium:1/2 chromium:2/2 probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut"
 
 run_check() {
   # The harness tests' seam (scripts/test/harness-test.sh): a fake check, a

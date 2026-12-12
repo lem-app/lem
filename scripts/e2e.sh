@@ -34,6 +34,9 @@
 #             the frames' move, and the self-host minimum)
 # Every other lane's frames are under lemhost.test, another registrable
 # domain than the dashboard's app.lem.test (ADR-0013 §7.1).
+#   cut:      enroll, the cut specs on Chromium (machine c's media path cut
+#             at its router, the ICE restart, ADR-0017), egress: a topology
+#             of their own, apart from the relay specs' accounting
 #   smoke:    enroll, the smoke set of the browser suite on Chromium
 #             (E2E_SMOKE_SPECS, default baseline signin workspace), egress:
 #             the pull-request gate (gate.yml, scripts/gate.sh); not part of
@@ -302,7 +305,7 @@ check_containment() {
 # The probe asks for actions by writing <logs>/ctl/<id>.req; only these
 # are carried out, and the answer is <id>.done.
 serve_requests() {
-  local req id action res
+  local req id action res how out
   while [ "$(docker inspect --format '{{.State.Running}}' "$RUNNER" 2>/dev/null)" = "true" ]; do
     for req in $("${COMPOSE[@]}" exec -T dns sh -c 'cd /logs/ctl 2>/dev/null && ls *.req 2>/dev/null' || true); do
       id="${req%.req}"
@@ -320,6 +323,22 @@ serve_requests() {
           if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh udp "$([ "${action% c}" = udp-block ] && echo blocked || echo open)" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
+        "cut c" | "outage c" | "uncut c")
+          # Machine c's media path cut both ways at its router, and back
+          # (config/nat.sh cut; its control channel is untouched): cut, the
+          # flows to coturn open now die and new ones pass (a network
+          # change); outage, nothing passes to coturn.
+          say "asked: $action"
+          case "$action" in
+            "cut c") how="cut on" ;;
+            "outage c") how="cut all" ;;
+            *) how="cut off" ;;
+          esac
+          # shellcheck disable=SC2086 # two words
+          if out="$("${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh $how 2>&1)"; then
+            res=ok
+          else res="failed"; fi
+          say "$out" ;;
         "reenrol b-engine")
           # A removed machine enrols again: its state directory moved aside,
           # as ErrRevoked tells the user, then the engine's container restarts
@@ -406,7 +425,7 @@ run_lanes() {
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
       samesite) phases="enroll browsers probe egress" ;;
-      smoke) phases="enroll browsers egress" ;;
+      smoke | cut) phases="enroll browsers egress" ;;
       *) echo "e2e: unknown lane $l" >&2; return 1 ;;
     esac
     local projects="$l" pw="${PW_ARGS:-}"

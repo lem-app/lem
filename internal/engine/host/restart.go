@@ -63,8 +63,8 @@ func (a *Engine) onRestart(m *wire.ConnectionRestart) {
 		a.sendConnError(m.CID, protocol.ReasonLease)
 		return
 	}
-	if err := hc.restart(m.ICEServers); err != nil {
-		a.logf("connection %s: restart refused: %v", m.CID, err)
+	if reason, err := hc.restart(m.ICEServers); err != nil {
+		a.logf("connection %s: restart refused (%s)", m.CID, reason)
 		select {
 		case <-hc.lease.Done():
 			// The lease no longer grants: watch ends the connection, with
@@ -82,19 +82,28 @@ func (a *Engine) onRestart(m *wire.ConnectionRestart) {
 // the ICE transport policy stay (relay only stays relay only, and the
 // candidate filter still applies). The offer carries the same fp_H, and a
 // fresh HP over it.
-func (hc *hostConn) restart(servers []wire.ICEServer) error {
+//
+// A refusal's reason is a fixed code for the log: not_established,
+// in_flight, too_soon or lease.
+func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	now := time.Now()
 	hc.mu.Lock()
-	ok := hc.established && hc.sess != nil && !hc.closed && hc.pc != nil &&
-		!(hc.restarting && now.Sub(hc.restartAt) < restartInFlight) &&
-		now.Sub(hc.restartAt) >= restartEvery
+	reason := ""
+	switch {
+	case !hc.established || hc.sess == nil || hc.closed || hc.pc == nil:
+		reason = "not_established"
+	case hc.restarting && now.Sub(hc.restartAt) < restartInFlight:
+		reason = "in_flight"
+	case now.Sub(hc.restartAt) < restartEvery:
+		reason = "too_soon"
+	}
 	pc := hc.pc
 	hc.mu.Unlock()
-	if !ok {
-		return errRestartRefused
+	if reason != "" {
+		return reason, errRestartRefused
 	}
 	if err := hc.lease.BeginRestart(); err != nil {
-		return err
+		return "lease", err
 	}
 	// Relay only in tiers (ADR-0015 §7.7): a restart chooses its tier
 	// again by the start's rule, UDP first, TCP and TLS only if UDP gives
@@ -115,13 +124,14 @@ func (hc *hostConn) restart(servers []wire.ICEServer) error {
 	hc.offerSent, hc.offerGoing, hc.localICE, hc.remoteSet, hc.pendingICE = false, false, nil, false, nil
 	hc.iceIn, hc.iceOut = 0, 0
 	hc.mu.Unlock()
+	hc.a.logf("connection %s: restart begun", hc.cid)
 	go func() {
 		if err := hc.restartGather(pc, tiers); err != nil {
 			hc.a.logf("connection %s: restart: %v", hc.cid, err)
 			hc.fail()
 		}
 	}()
-	return nil
+	return "", nil
 }
 
 // restartGather chooses the restart's tier, sets its servers and sends
@@ -161,7 +171,11 @@ func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICES
 	if err != nil {
 		return err
 	}
-	return hc.sendOffer(sdp)
+	if err := hc.sendOffer(sdp); err != nil {
+		return err
+	}
+	hc.a.logf("connection %s: restart offer sent (tier %d)", hc.cid, tier)
+	return nil
 }
 
 // udpAnswers reports whether the relay of the first turn: URL over UDP in
@@ -319,8 +333,24 @@ func (hc *hostConn) restarted() {
 	hc.restarting = false
 	hc.mu.Unlock()
 	if done {
+		hc.a.logf("connection %s: restart done: %s", hc.cid, pairTypes(hc.pc))
 		hc.a.send(&wire.ConnectionEstablished{Envelope: env(), CID: hc.cid})
 	}
+}
+
+// pairTypes is the selected candidate pair's types for the log, local
+// then remote ("pair relay/prflx"): types only, never an address.
+func pairTypes(pc *webrtc.PeerConnection) string {
+	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	switch {
+	case err != nil:
+		return "no selected pair (" + err.Error() + ")"
+	case pair == nil:
+		return "no selected pair"
+	case pair.Local == nil || pair.Remote == nil:
+		return "a pair without its candidates"
+	}
+	return "pair " + pair.Local.Typ.String() + "/" + pair.Remote.Typ.String()
 }
 
 // onDisconnected sends connection.disconnected (v5) when an established

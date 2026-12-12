@@ -76,6 +76,8 @@ jobs:
           - "samesite:1/3"
           - "samesite:2/3 allowance"
           - "samesite:3/3"
+          # The ICE restart's cuts (ADR-0017): a topology of its own.
+          - "cut"
           - "firefox:1/3 webkit:1/3"
           - "firefox:2/3 webkit:2/3"
           - "firefox:3/3 webkit:3/3"

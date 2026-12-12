@@ -534,11 +534,15 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	case *wire.ConnectionEstablished:
 		if c, b := h.ownConn(a, m.CID); c != nil {
 			h.mu.Lock()
+			restarted := c.established && c.restarting
 			c.established = true
 			// A restart's round trip is done (ADR-0017): replaces no longer
 			// ends it.
 			c.restarting, c.replaceUntil = false, time.Time{}
 			h.mu.Unlock()
+			if restarted {
+				logRestart(m.CID, "established", "")
+			}
 			b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
 		}
 	case *wire.ConnectionClosed:

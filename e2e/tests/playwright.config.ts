@@ -117,5 +117,10 @@ export default defineConfig({
     // there, ADR-0013 §7.1).
     { name: 'samesite', testMatch: /(frame-site|hostile|signout|sharing-apps|own-tabs)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
+    // The cut lane (scripts/e2e.sh): machine c's media path cut at its
+    // router, and the ICE restart that brings it back (ADR-0017), on a
+    // topology of its own, so that its relay allocations never meet the
+    // relay specs' accounting.
+    { name: 'cut', testMatch: /cut\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });
