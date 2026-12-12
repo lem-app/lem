@@ -869,3 +869,67 @@ browser grants none); the unit test covers the fullscreen host.
 Not covered (a note, out of this change's scope): closing a modal dialog, or dismissing a toast,
 that lies over a pane also uncovers a frame, and no settle follows; a second click on a centred
 dialog's Cancel can land in a pane. The settle here is for menus only.
+
+## 6. Step 5: the keyboard (§13 row 5)
+
+Branch `feat/panes-step5-keyboard`. Behind `LEM_PANES`, in the tiling only. The focus gate
+(§6.6) was built with the focus guard (§1.8) and is unchanged; so is the guard itself.
+
+| What | Code | Tests |
+|---|---|---|
+| The chord: a trusted Ctrl+Shift+Space keydown, taken right after the gate's listeners (an unarmed frame's is dropped with every key) and before the view-mode branch, xterm, find, the history view and the key bar; cancelled; `focus_out` posted | `internal/control/web/term.js` (`paneChord`, the window `keydown` listener after `gated`) | `term.test.mjs` (`[secure]` untrusted events, Ctrl+Space, Shift+Space, IME, `keyBytes` nothing) |
+| `focus_out`: frame→`D`, no fields; schema, Go type, vectors (8 refusals: a pane, a key, a command, text, `v` 2, a null member, the type's case, the 80 KiB cap) | `internal/protocol/wire/schema.json`, `messages.go`, `codec.go`, `gen/main.go`; `protocol/vectors/wire/frame.json`; `docs/protocol/messages.md`, `lem-wire-frame.js` (generated) | `go test ./internal/protocol/...`; `node --test` (the vectors) |
+| The kind check: `FrameHost` hands `focus_out` on from terminal frames only; the tiling sets the handler on terminal panes only (two layers) | `runtime/frame-host.ts`, `components/workspace/tiling/pane-mode.ts` | `frame-host.test.ts` (`[secure]` an app's dropped; malformed, oversized, foreign window or origin dropped); runtime mutation `pane-focus-out-kind`, killed by `pane-mode.spec.ts` WB-02 |
+| Taken only from the frame the focus guard holds as given the keys (`grantMark`), its iframe `D`'s `activeElement`, `document.hasFocus()`, shown, not full screen, not in pane mode; at most 4 a second per frame, every one received counted | `runtime/pane-mode.ts` (`focusOutTaken`, `FocusOutRate`) | `pane-mode.test.ts`; `pane-mode.spec.ts` (a terminal without the keys) |
+| Pane mode: the keys to the Workspace region (a `D` element) on entry; every key cancelled at the window in the capture phase while it is on; the bindings; leaving by `D`'s own give | `runtime/pane-mode.ts` (`paneKey`, `isChord`), `components/workspace/tiling/pane-mode.ts` (`usePaneMode`), `Tiling.tsx`, `WorkspaceView.tsx`, `keys.ts` (`paneHint`) | `pane-mode.test.ts`; `pane-mode.spec.ts` (WB-04, WB-05, split, zoom, close, move, workspaces) |
+
+Bindings (§6.4): arrows select the neighbouring pane (`layout/tile.ts` `neighbour`); Shift+arrows
+move the selected pane (the header's Move items: swap, or span the edge); `z` zoom; `1`-`9` the
+workspace at that place; Enter gives the selected pane the keys; Escape and every other key return
+them to where pane mode was entered from, the key dropped; `h j k l` select only when entered by the
+chord in `D`'s own document.
+
+Readings of the ADR where another reading was possible (the implementer's, not the owner's):
+
+40. **Split and close have keys of tmux's**, as §6.4 names none: `%` splits right, `"` splits
+    down, `x` closes the selected pane (its connection ends; what runs in it goes on). They work
+    whichever way pane mode was entered: none moves the keys into a frame.
+41. **The keys go back at the release of the key that ended pane mode**, not at its press: until
+    then that key, its repeats and any other key are `D`'s and dropped, so a held Enter or letter
+    cannot type into the pane it hands the keys to. No release within 5 s (`SWALLOW_MAX_MS`), or a
+    press or the window's blur meanwhile: the keys stay on the Workspace.
+42. **The origin pane only if still shown** (§6.3 rule 5); else the keys stay on the Workspace
+    region, the keys' home (step 3's reading 31), standing in for "the strip".
+43. **`focus_out` needs the guard's grant**, stricter than §6.7's `activeElement` and
+    `hasFocus()`: a terminal holding the keys by a push (struck, not granted) cannot enter pane mode.
+44. **Repeats and modifiers alone do nothing**; with Ctrl, Alt or Cmd any key (the chord again
+    included) and Shift+Enter have no binding.
+45. **A press anywhere, the window's blur, or the keys moving to any other element end pane mode**,
+    the keys left where they are (a press gives keys only by its own rules).
+46. **Selecting while zoomed moves the zoom** to the pane selected, so the selected pane is the
+    one shown. Enter on the empty pane puts the keys in its list's search field.
+47. **The chord in `D`** works anywhere on the Workspaces page with no modal dialog open; Escape
+    returns the keys to the element that had them.
+48. **Pane mode is the tiling's**: with `LEM_PANES` off, in an own tab and in full screen
+    `focus_out` is taken by nothing; the terminal still keeps the chord from its program.
+49. **The line** is the keys line's (one line over the top of the panes, `role="status"`): while
+    pane mode is on it says `"shell" on "alpha": Enter to type there` (an empty pane: `Empty pane:
+    Enter to choose`), in place of the keys line. The selected pane carries the active pane's ring
+    and header tone; with one pane shown (a phone, zoom) only the line names it. The Workspace
+    region names the chord in `aria-keyshortcuts`.
+
+Open, for the ADR's owner:
+
+- **Settings' short list and Off (§6.4) are not built.** A chord other than the default needs the
+  terminal frame told which one, a `D`→frame message §6.7 does not have. Off alone would leave the
+  terminal keeping the chord (it makes no key in xterm). Left for a decision.
+- **Up, then Enter, after a compromised terminal's `focus_out`.** Arrows select in both entries
+  (§6.4), and Up, Enter is a shell's history in muscle memory: a terminal that sends `focus_out`
+  just before it hands the keys to the pane above (Enter itself is dropped; what is typed next
+  goes there, under the line and the ring that name it). Recorded with §11.2's compromised-terminal
+  residual; the conservative alternative is to bind arrows only when entered in `D`.
+
+Not run here: Firefox (a box makes no WebRTC connection on Firefox; CI's full tier runs it);
+real devices: an iPad with a keyboard and Safari on macOS (the chord's keydown reaching the frame,
+iPadOS's own use of Ctrl+Shift+Space, the give at a key's release); the chord with an IME (M-7's
+real-device check).

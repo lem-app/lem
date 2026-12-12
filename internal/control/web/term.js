@@ -603,6 +603,18 @@ export function gridFocuser(env) {
 }
 
 /**
+ * The pane-mode chord (ADR-0015 §6.4, O-2): Ctrl+Shift+Space, a trusted
+ * keydown, without Alt or Cmd, on every system (Ctrl, not Cmd, on a Mac too).
+ * Ctrl+Space (NUL) and Shift+Space stay the program's. Untrusted events
+ * (a script's dispatchEvent) never count: only the user's key.
+ */
+export function paneChord(e) {
+    if (e.type !== 'keydown' || e.isTrusted !== true || e.isComposing) return false;
+    if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return false;
+    return e.code === 'Space' || e.key === ' ' || e.keyCode === 32;
+}
+
+/**
  * The key that opens find (header comment, Find): Cmd+F on a Mac, else
  * Ctrl+Shift+F (Ctrl+F stays ^F, the shell's and the editors'). Either way
  * a key no program gets.
@@ -1805,6 +1817,8 @@ function main() {
     // key bar's buttons). Key releases go on: they type nothing, and the key
     // bar and xterm keep their state by them.
     let tellKeys = () => {};
+    // The chord's word to the dashboard (focus_out), once init came.
+    let tellFocusOut = () => {};
     // Status's reset at a new attachment (set where the frame is made).
     let resendStatus = () => {};
     const CLICK_TO_TYPE = 'Click here to type';
@@ -1826,6 +1840,20 @@ function main() {
     for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'paste', 'drop', 'compositionstart', 'compositionupdate', 'compositionend']) {
         window.addEventListener(type, gated, true);
     }
+    // The pane-mode chord (ADR-0015 §6.4): a trusted Ctrl+Shift+Space, taken
+    // here, right after the gate (an unarmed frame's is dropped with every
+    // other key) and before everything else that sees keys: the view-mode
+    // branch, xterm, find, the history view and the key bar. So a viewer can
+    // leave too, and no program gets it (xterm makes no key of it anyway).
+    // The frame gives away only its own keys: focus_out names nothing, and
+    // the dashboard takes it only while this frame holds the keys by its
+    // give. Output never makes a trusted key event, so no program can send it.
+    window.addEventListener('keydown', (e) => {
+        if (!paneChord(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) tellFocusOut();
+    }, true);
     for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
         window.addEventListener(type, (e) => gate.press(e.isTrusted), { capture: true, passive: true });
     }
@@ -3734,6 +3762,7 @@ function main() {
 
     // KeyGate's word to the dashboard (the keys message), once init came.
     tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });
+    tellFocusOut = () => frame.post({ v: 1, t: 'focus_out' });
 
     // view_size and stream_end, built by their own functions (numbers and
     // an enum), go to the dashboard only from a view.

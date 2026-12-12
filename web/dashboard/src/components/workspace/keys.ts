@@ -85,6 +85,13 @@ export function keysMovedLine(t: Named | undefined): string {
   return `${AT.workspace} ${short(t)} is no longer shown.`;
 }
 
+/** Pane mode's line (§6.4): the selected pane, and where Enter puts the keys.
+ * null: the empty pane; `framed` false: a pane with nothing to type in yet. */
+export function paneHint(t: Named | null | undefined, framed: boolean): string {
+  if (t === null) return 'Empty pane: Enter to choose';
+  return framed ? `${short(t)}: Enter to type there` : short(t);
+}
+
 /** A frame found with the keys, taken back (§6.2): an app tried; a terminal
  * had them moved into it (by another frame: Lem's terminal never takes them). */
 export function keysTriedLine(t: Named | undefined, at: KeysAt): string {

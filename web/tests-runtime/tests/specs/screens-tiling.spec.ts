@@ -23,7 +23,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, D, RES, go, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, activate, D, RES, go, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -233,4 +233,39 @@ test('offline panes beside the active one, and the sidebar on Home', async ({ pa
   await page.waitForTimeout(500);
   await shot(page, 'sidebar-home');
   await page.unroute(`${D}/v1/machines`);
+});
+
+// Pane mode (ADR-0015 §6.4, step 5): the chord in termA, then the pane to
+// its right selected; the line names it. Compact, Comfortable and a phone.
+test('pane mode', async ({ page }) => {
+  await setGlobalHooks(['panes']);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.termA);
+  await split(page, RES.termA, 'Split right', RES.a1);
+  await split(page, RES.termA, 'Split down', RES.termB);
+  await split(page, RES.a1, 'Split down', RES.a2);
+  // Not shot(): its blur would end pane mode.
+  const snap = async (name: string) => {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/tiling-pane-mode-${name}.png` });
+  };
+  for (const style of ['Compact', 'Comfortable']) {
+    await view(page, style);
+    await activate(page, RES.termA);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Control+Shift+Space');
+    await expect(workspace(page).getByTestId('keys-line')).toHaveAttribute('data-pane-mode', 'true');
+    await snap(`${style.toLowerCase()}-entered`);
+    await page.keyboard.press('ArrowRight');
+    await snap(style.toLowerCase());
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  await workspace(page).evaluate((el) => (el as HTMLElement).focus());
+  await page.keyboard.press('Control+Shift+Space');
+  await snap('phone');
+  await page.keyboard.press('Escape');
 });
