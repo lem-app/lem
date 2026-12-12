@@ -102,9 +102,22 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse()
 		return
 	}
+	if f := h.restartChecked.Load(); f != nil {
+		(*f)()
+	}
+	// Taken back, and its messages queued, under the lock browserGone
+	// makes an orphan under: an asking socket that closed during the
+	// checks above (the database, the servers' minting) has had its
+	// browserGone already, which found nothing of its own, so it takes
+	// nothing back and extends nothing (R10); one that closes after this
+	// finds the connection its own and makes it an orphan again. enqueue,
+	// not send: closing a slow peer writes to its socket, never under h.mu.
 	h.mu.Lock()
-	if h.conns[cid] != c {
-		// Ended meanwhile (a revocation found it): nothing to take back.
+	if h.conns[cid] != c || b.p.closed() {
+		// Ended meanwhile (a revocation found it), or the asker is gone:
+		// nothing to take back, and c stays as it was (an orphan, if it
+		// was one).
+		c.restarting = false
 		h.mu.Unlock()
 		refuse()
 		return
@@ -113,10 +126,18 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	c.offers, c.answers, c.engineICE, c.browserICE = 0, 0, 0, 0
 	c.extended = time.Now()
 	transport := c.transport
+	_, bSlow := b.p.enqueue(&wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice})
+	_, aSlow := a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: cid})
+	if !aSlow {
+		_, aSlow = a.p.enqueue(&wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: hostICE(ice, transport)})
+	}
 	h.mu.Unlock()
-	b.p.send(&wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice})
-	a.p.send(&wire.LeaseExtend{Envelope: env(), CID: cid})
-	a.p.send(&wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: hostICE(ice, transport)})
+	if bSlow {
+		b.p.close(wire.CloseReauth, "too slow")
+	}
+	if aSlow {
+		a.p.close(wire.CloseReauth, "too slow")
+	}
 }
 
 // holderProbe is one probe of a socket that holds a connection a restart

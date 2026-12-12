@@ -280,7 +280,10 @@ type Hub struct {
 	// restartProbed, if set (tests), runs in restart after a probe of a
 	// holder was decided, with whether this restart ran it.
 	restartProbed atomic.Pointer[func(start bool)]
-	frameQueried  atomic.Pointer[func()]
+	// restartChecked, if set (tests), runs in restart after its checks and
+	// the servers' minting, before the take-back.
+	restartChecked atomic.Pointer[func()]
+	frameQueried   atomic.Pointer[func()]
 	serving       sync.WaitGroup // the handlers of live, and what they started
 	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).

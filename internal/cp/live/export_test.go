@@ -192,6 +192,66 @@ func (h *Hub) ReplaceWindowPassed(cid string) {
 // decided, with whether that restart ran it.
 func (h *Hub) RestartProbed(f func(start bool)) { h.restartProbed.Store(&f) }
 
+// RestartChecked runs f in restart after its checks and the servers'
+// minting, before the take-back.
+func (h *Hub) RestartChecked(f func()) { h.restartChecked.Store(&f) }
+
+// Extended is when connection cid was last extended (or made); zero if
+// the hub does not hold it.
+func (h *Hub) Extended(cid string) time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		return c.extended
+	}
+	return time.Time{}
+}
+
+// AsOrphanOnly makes connection cid an orphan and nothing else: its
+// socket still open, as a probe leaves a silent holder until its close
+// runs.
+func (h *Hub) AsOrphanOnly(cid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		c.orphan = true
+	}
+}
+
+// AsSocketClosedOnly moves connection cid to a socket that is closed and
+// not yet gone from the hub, and makes it no orphan: browserGone between
+// its close and its lock.
+func (h *Hub) AsSocketClosedOnly(cid string) {
+	p := &peer{done: make(chan struct{}), out: make(chan []byte, 1)}
+	close(p.done)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		c.browser = &browserSession{p: p, p0: c.browser.p0}
+	}
+}
+
+// AsProbedOnly records a probe of the socket holding cid as under way,
+// with nothing else of a restart.
+func (h *Hub) AsProbedOnly(cid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		c.browser.probe = &holderProbe{done: make(chan struct{})}
+	}
+}
+
+// BrowserSockets is how many signaling sockets the hub holds (a socket
+// leaves them in browserGone).
+func (h *Hub) BrowserSockets() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.browsers)
+}
+
+// Forget forgets connection cid, as every revocation and lapse does.
+func (h *Hub) Forget(cid string) { h.forget(cid) }
+
 // Sweep runs the hub's sweep now.
 func (h *Hub) Sweep() { h.sweep() }
 
