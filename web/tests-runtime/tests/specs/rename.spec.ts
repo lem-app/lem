@@ -18,19 +18,10 @@
 // place that names it follows without a reload, and nothing reconnects: a
 // frame's origin is its resource's ID, never its name.
 
-import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, cpState, go, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
 
-/** The rail, shown. */
-async function rail(page: Page) {
-  const r = page.getByRole('complementary', { name: 'Resources' });
-  if (!(await r.isVisible())) await workspace(page).getByRole('button', { name: 'Resources', exact: true }).click();
-  await expect(r).toBeVisible();
-  return r;
-}
-
-test('a terminal renamed from its pane: the tab, the pane, the rail and the frame say the new name; nothing reconnects', async ({ page }) => {
+test('a terminal renamed from its pane: the pane, the workspace list and the frame say the new name; nothing reconnects', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await open(page, RES.termA);
@@ -54,11 +45,12 @@ test('a terminal renamed from its pane: the tab, the pane, the rail and the fram
   await expect(dialog).toBeHidden();
   await expect(more.or(wb.getByRole('button', { name: 'More: build logs', exact: true }))).toBeFocused();
 
-  await expect(tab(page, RES.termA)).toContainText('build logs');
+  await expect(wb.getByRole('button', { name: 'build logs on alpha', exact: true })).toBeVisible();
+  await expect(wb.getByRole('group', { name: 'Terminal: build logs on alpha' })).toBeVisible();
   await expect(wb.getByRole('button', { name: 'More: build logs', exact: true })).toBeVisible();
   await expect(wb.locator('iframe[title="Terminal: build logs"]')).toHaveCount(1);
-  const r = await rail(page);
-  await expect(r.getByRole('list', { name: 'alpha' })).toContainText('build logs');
+  // The workspace's entry is named by its pane.
+  await expect(page.locator('[data-ws-entry]')).toContainText(['build logs']);
   expect((await cpState()).renames.at(-1)).toMatchObject({ machine: RES.termA.machine, resource: RES.termA.id, from: 'shell', to: 'build logs' });
   // The same frame and connection: it still answers.
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
@@ -89,7 +81,7 @@ test("a name another app on the machine has is refused in the dialog, with one t
   await expect(page.getByRole('list', { name: 'Apps' }).getByRole('button', { name: 'Open App One', exact: true })).toBeVisible();
 });
 
-test('a machine renamed from its page: the page, the rail group and its tabs say the new name', async ({ page }) => {
+test('a machine renamed from its page: the page, its panes and the empty pane’s list say the new name', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await open(page, RES.termA);
@@ -107,10 +99,15 @@ test('a machine renamed from its page: the page, the rail group and its tabs say
   await expect(page.getByRole('heading', { name: 'workstation', level: 1 })).toBeVisible();
   expect((await cpState()).renames.at(-1)).toMatchObject({ machine: RES.termA.machine, from: 'alpha', to: 'workstation' });
 
-  await go(page, '/workspace');
-  await expect(tab(page, RES.termA)).toContainText('workstation');
-  const r = await rail(page);
-  await expect(r.getByRole('list', { name: 'workstation' })).toBeVisible();
-  await expect(r.getByRole('list', { name: 'alpha' })).toHaveCount(0);
-  await expect(workspace(page).getByText('on workstation').first()).toBeVisible();
+  await go(page, '/workspaces');
+  const wb = workspace(page);
+  await expect(wb.getByRole('button', { name: `${RES.termA.label} on workstation`, exact: true })).toBeVisible();
+  await expect(wb.getByTestId('pane-head')).not.toContainText('alpha');
+  await expect(wb.getByText('on workstation').first()).toBeVisible();
+  // The list of what there is, in an empty pane beside it.
+  await wb.getByRole('button', { name: 'Split right' }).click();
+  const list = wb.getByTestId('empty-pane').getByRole('list', { name: 'Terminals and apps' });
+  await expect(list.locator(`[data-resource="${RES.termA.id}"]`)).toContainText('workstation');
+  await expect(list.locator(`[data-resource="${RES.a1.id}"]`)).toContainText('workstation');
+  await expect(list).not.toContainText('alpha');
 });

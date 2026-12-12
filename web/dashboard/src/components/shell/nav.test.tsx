@@ -15,7 +15,7 @@
 
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WorkspaceCount, workspaceCount } from './nav';
+import { WorkspaceCount } from './nav';
 
 afterEach(cleanup);
 
@@ -27,16 +27,9 @@ function badge(n: number): string | null {
 }
 
 describe('the Workspaces badge', () => {
-  it('counts workspaces, not panes or tabs', () => {
-    // Tiled: one workspace holding four panes is 1; two workspaces, 2.
-    const one = workspaceCount(4, 1);
-    expect(one).toBe(1);
-    expect(badge(one)).toBe('(1 workspace)');
-    const two = workspaceCount(4, 2);
-    expect(two).toBe(2);
-    expect(badge(two)).toBe('(2 workspaces)');
-    // Tabbed: the one Workspace, while a tab is open in it; none, no badge.
-    expect(workspaceCount(4, null)).toBe(1);
-    expect(badge(workspaceCount(0, null))).toBeNull();
+  it('counts workspaces; none, no badge', () => {
+    expect(badge(1)).toBe('(1 workspace)');
+    expect(badge(2)).toBe('(2 workspaces)');
+    expect(badge(0)).toBeNull();
   });
 });

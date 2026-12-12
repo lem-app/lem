@@ -24,12 +24,8 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, SECURE, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, SECURE, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
 
 type Term = typeof RES.termA | typeof RES.termB;
 
@@ -78,7 +74,6 @@ const setHidden = (page: Page, hidden: boolean) =>
 
 /** Signed in at /workspaces with LEM_PANES on. */
 async function panes(page: Page, size = { width: 1440, height: 900 }): Promise<void> {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
   await expect(page).toHaveURL(/\/workspaces$/);
@@ -264,7 +259,6 @@ test("LEM_PANES on: on a phone, a pane not shown whose terminal rings has the do
 
 test("[secure] LEM_PANES on: a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {
   await statusPage(page);
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);

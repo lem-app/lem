@@ -23,16 +23,12 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, activate, D, RES, go, open, setGlobalHooks, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
 
 const OUT = './results/screens/preview';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
 
 /** r's pane header (by resource: two terminals are both "shell"). */
 const head = (page: Page, r: Res) => workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
@@ -65,7 +61,6 @@ async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then
 }
 
 test('the tiling, state by state', async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
@@ -181,7 +176,6 @@ test('the tiling, state by state', async ({ page }) => {
 // (a 1440 px window at 125 % browser zoom). The workspace stays tiled.
 for (const width of [1280, 1152]) {
   test(`a divider dragged towards one big pane, ${width} px`, async ({ page }) => {
-    await setGlobalHooks(['panes']);
     await page.setViewportSize({ width, height: 800 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -204,7 +198,6 @@ for (const width of [1280, 1152]) {
 // Two of four panes on an offline machine (beta), the top left one with the
 // keys, in both styles; then Home, its sidebar's workspace entry unmarked.
 test('offline panes beside the active one, and the sidebar on Home', async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
@@ -238,7 +231,6 @@ test('offline panes beside the active one, and the sidebar on Home', async ({ pa
 // Pane mode (ADR-0015 §6.4, step 5): the chord in termA, then the pane to
 // its right selected; the line names it. Compact, Comfortable and a phone.
 test('pane mode', async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);

@@ -294,11 +294,31 @@ export async function asPage(page: Page): Promise<Record<string, string>> {
   return { 'Lem-User': (await me(page)).user.id };
 }
 
-/** The signed-in user's workspace document (GET /v1/workspace). */
-export async function workspaceDoc(page: Page): Promise<{ user_id: string; revision: number; state: { tabs: { id: string; machine_id: string; kind: string; ref: string }[]; layout: string; panes: string[]; focus: number } }> {
+interface DocPane {
+  id: string;
+  machine_id: string;
+  kind: string;
+  ref: string;
+}
+
+/** The signed-in user's workspace document (GET /v1/workspace): version 1
+ * until a dashboard reads it, which moves it to version 2 (ADR-0015 §4.5). */
+export async function workspaceDoc(page: Page): Promise<{
+  user_id: string;
+  revision: number;
+  state:
+    | { v: 1; tabs: DocPane[]; layout: string; panes: string[]; focus: number }
+    | { v: 2; workspaces: { id: string }[]; panes: DocPane[]; cells: unknown[] };
+}> {
   const r = await page.request.get(`${D}/v1/workspace`, { headers: await asPage(page) });
   expect(r.status()).toBe(200);
   return (await r.json()) as Awaited<ReturnType<typeof workspaceDoc>>;
+}
+
+/** The resources a workspace document holds, in order: version 1's tabs,
+ * version 2's panes. */
+export function docRefs(state: Awaited<ReturnType<typeof workspaceDoc>>['state']): string[] {
+  return (state.v === 1 ? state.tabs : state.panes).map((p) => p.ref);
 }
 
 /** Empties the signed-in user's workspace on the control plane; true if
@@ -306,7 +326,8 @@ export async function workspaceDoc(page: Page): Promise<{ user_id: string; revis
 export async function emptyWorkspace(page: Page): Promise<boolean> {
   for (let i = 0; i < 3; i++) {
     const cur = await workspaceDoc(page);
-    if (cur.state.tabs.length === 0 && cur.state.layout === 'single') return false;
+    const one = cur.state.v === 1 ? cur.state.layout === 'single' : cur.state.workspaces.length <= 1;
+    if (docRefs(cur.state).length === 0 && one) return false;
     const r = await page.request.put(`${D}/v1/workspace`, { headers: { Origin: D, 'Lem-User': cur.user_id }, data: { user_id: cur.user_id, revision: cur.revision, state: EMPTY_WORKSPACE } });
     if (r.status() === 200) return true;
     expect(r.status(), 'emptying the workspace').toBe(409);
@@ -388,13 +409,29 @@ async function inventory(page: Page, machine: string): Promise<{ ref: { kind: st
   return ((await r.json()) as { resources: { ref: { kind: string; id: string }; label: string; state?: string }[] }).resources;
 }
 
-/** The workspace: the tab strip, the panes and their frames. */
+/** The Workspaces view: the panes and their frames. */
 export function workspace(page: Page) {
   return page.getByRole('region', { name: 'Workspace' });
 }
 
+/** r's pane's connection state (data-status, data-path): there while its
+ * pane is shown. */
 export function tab(page: Page, r: Res) {
   return page.getByTestId(`tab-${r.id}`);
+}
+
+/** r's pane's header, while its pane is shown. */
+export function paneHead(page: Page, r: Res) {
+  return workspace(page).getByTestId('pane-head').filter({ has: tab(page, r) });
+}
+
+/** Shows r's pane in page's Workspace: from its machine page when its
+ * workspace is not the one shown (an open shows the pane there is and
+ * connects nothing more). */
+export async function showPane(page: Page, r: Res): Promise<void> {
+  await go(page, '/workspace');
+  if ((await tab(page, r).count()) === 0) await openFromMachine(page, r);
+  await expect(tab(page, r)).toHaveCount(1);
 }
 
 /** The card button that opens r on its machine page: "Resume <label>" (a
@@ -405,10 +442,31 @@ export function openButton(page: Page, r: Res) {
     .getByRole('button', { name: `${r.kind === 'terminal' ? 'Resume' : 'Open'} ${r.label}`, exact: true });
 }
 
-/** Closes r's workspace tab (what runs in it keeps running). */
+/** The item `name` of r's pane's More menu, the menu left open: opened
+ * again until the item is there (an item can wait for what it needs, as
+ * Open in its own tab waits for its t label). */
+export async function paneMenuItem(page: Page, r: Res, name: string): Promise<Locator> {
+  const more = workspace(page).getByRole('button', { name: `More: ${r.label}`, exact: true });
+  const item = page.getByRole('menuitem', { name, exact: true });
+  await expect(async () => {
+    if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
+    await more.click();
+    await expect(item).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  return item;
+}
+
+/** Closes r's pane (what runs in it keeps running): its More menu's Close pane. */
 export async function closeTab(page: Page, r: Res): Promise<void> {
-  await page.getByRole('button', { name: `Close ${r.label}`, exact: true }).click();
+  await (await paneMenuItem(page, r, 'Close pane')).click();
   await expect(tab(page, r)).toHaveCount(0);
+}
+
+/** Takes the keys off every frame onto the dashboard, as a press on its
+ * chrome does: a press in the Workspaces view's margin (the <main> around
+ * the panes: no control, nothing focusable). */
+export async function pressChrome(page: Page): Promise<void> {
+  await page.locator('main').click({ position: { x: 2, y: 2 } });
 }
 
 /**
@@ -429,7 +487,7 @@ export interface Making {
 
 async function created(page: Page, machine: string, dialog: Locator, kind: Res['kind'], name: string, { wait = true }: Making): Promise<Res> {
   try {
-    await expect(page).toHaveURL(`${D}/workspace`, { timeout: 45_000 });
+    await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`), { timeout: 45_000 });
   } catch (e) {
     const said = await dialog.innerText().catch(() => '');
     throw new Error(`${(e as Error).message}\nthe dialog says: ${said}`);
@@ -500,7 +558,7 @@ export async function openFromMachine(page: Page, r: Res): Promise<void> {
 /** Opens a resource from its machine page; resolves once the tab says open. */
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
   await openFromMachine(page, r);
-  await expect(page).toHaveURL(`${D}/workspace`);
+  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   if (!expectOpen) return;
   try {
     await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });

@@ -121,11 +121,12 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 
 The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except across v0.1.4 (below).
 
-**Turning `LEM_PANES` on** (ADR-0015 §4.5): a user's version-1 workspace is moved to version 2 when
-they next open it, and the move is saved over it. A tab version 2 cannot hold is dropped then,
+**Workspaces move to version 2** (ADR-0015 §4.5; `LEM_PANES` is retired, and may be removed from
+`lem.env`): a user's version-1 workspace is moved to version 2 when they next open it, and the move
+is saved over it. A tab version 2 cannot hold is dropped then,
 without a notice: a second tab of the same terminal, and any tab on a machine whose ID is not of the
 form this control plane mints (`m_` and 26 characters). Every machine enrolled by a Lem control plane
-has such an ID; a row written by hand may not. Before turning it on, this lists any other, in any
+has such an ID; a row written by hand may not. Before upgrading, this lists any other, in any
 SQLite client on `/var/lib/lem/control/control.db`:
 `SELECT id FROM machines WHERE length(id) <> 28 OR substr(id, 1, 3) NOT GLOB 'm_[0-7]' OR substr(id, 4) GLOB '*[^0-9A-HJKMNP-TV-Z]*';`.
 
@@ -154,11 +155,6 @@ SQLite client on `/var/lib/lem/control/control.db`:
   `/var/lib/lem/control/control.db`:
   `DELETE FROM workspaces WHERE state LIKE '{"v":2,%';`. Those users start again with an empty
   workspace; their own tabs and shares are untouched.
-- **`LEM_PANES` turned off again** (ADR-0015 step 2). With it on, the dashboard moves each user's
-  workspace document to version 2 when they open it and saves version 2. Turned off, the
-  dashboard keeps version 1 and refuses a stored version 2: those users' Workspace keeps working in
-  the page but shows "Not saved" and saves nothing, until the switch is on again or the operator
-  deletes their rows as above (only layouts are lost).
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.

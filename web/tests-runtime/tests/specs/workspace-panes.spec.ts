@@ -13,20 +13,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The panes switch on (ADR-0015 step 2, LEM_PANES; the fake CP's `panes`
-// global hook): an account's version-1 workspace is migrated to version 2
-// by the first page that reads it, which shows its panes as they were (now
-// tiled, step 3); a second browser of the same user sees the same
-// workspaces, and each picks up the other's change. Turned off again, a page
-// leaves the version-2 document alone and says "Not saved".
+// The upgrade from the untiled Workspace (ADR-0015 §4.5): an account's
+// version-1 workspace, as a user who never had panes left it, is migrated
+// to version 2 by the first page that reads it, which shows its panes as
+// they were, tiled; a second browser of the same user sees the same
+// workspaces, and each picks up the other's change.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
+import { D, RES, U1, signIn, workspace } from '../lib/rt.ts';
 
 interface StoredV2 {
   revision: number;
@@ -95,8 +90,7 @@ test('a version-1 workspace is migrated by the first page that reads it, and a s
   });
   expect(put.status()).toBe(200);
 
-  // The switch on: the first page to read it migrates it and writes version 2.
-  await setGlobalHooks(['panes']);
+  // The first page to read it migrates it and writes version 2.
   await one.reload();
   const wb = workspace(one);
   await expect(wb).toHaveAttribute('data-layout', 'split');
@@ -143,14 +137,6 @@ test('a version-1 workspace is migrated by the first page that reads it, and a s
       { timeout: 20_000, intervals: [2100] },
     )
     .toBe(3);
-
-  // Turned off again: a page leaves the version-2 document as it is, "Not saved".
-  await setGlobalHooks([]);
-  await two.reload();
-  await expect(workspace(two).getByTestId('workspace-unsaved')).toBeVisible();
-  const before = await stored(two);
-  await two.waitForTimeout(2000);
-  expect(await stored(two)).toEqual(before);
 
   await one.context().close();
   await two.context().close();

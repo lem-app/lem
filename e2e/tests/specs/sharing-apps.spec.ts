@@ -47,6 +47,7 @@ import {
   seen,
   signIn,
   storageOf,
+  showPane,
   tab,
   typeIn,
   uniq,
@@ -120,7 +121,7 @@ async function openSharedTab(grantee: Page, r: Res, clicked?: () => Promise<void
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
   if (clicked) await clicked();
-  await expect(grantee).toHaveURL(`${D}/workspace`);
+  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   await expect(workspace(grantee).getByTestId('guest-marker')).toHaveText('Shared with you');
 }
@@ -380,7 +381,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
   // workspace, that tab in front, its frame read again.
   const shell = async (text: string, want: string | RegExp) => {
     await go(owner, '/workspace');
-    await tab(owner, t).getByRole('button').first().click();
+    await showPane(owner, t);
     await typeIn(owner, await resourceFrame(owner, t), text, want);
   };
   const run = (dir: string) => shell(`(cd ${dir} && exec env PORTS=${port} LISTEN_HOST=127.0.0.1 testapp) &\r`, `testapp listening on 127.0.0.1:${port}`);
@@ -415,7 +416,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
       })
       .toBe('502 app changed');
     await go(owner, '/workspace');
-    await tab(owner, r).getByRole('button').first().click();
+    await showPane(owner, r);
     await expect(workspace(owner).getByTestId('held-owner')).toContainText(`Paused for guests: the program on port ${port} changed.`, { timeout: 45_000 });
     await expect(workspace(grantee).getByTestId('held-guest')).toContainText('The app changed. Waiting for', { timeout: 30_000 });
     const mine = await contentFrame(owner, r);
@@ -426,7 +427,11 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
     // The repin's answer says which (200, or 401 reauth_required and the
     // page goes to the sign-in at once).
     const repinned = owner.waitForResponse((x) => x.request().method() === 'POST' && /^\/v1\/shares\/[^/]+\/repin$/.test(new URL(x.url()).pathname), { timeout: 30_000 });
-    await workspace(owner).getByTestId('held-owner').getByRole('button', { name: 'Continue sharing' }).click();
+    // From the keyboard: in the tiling a press on the line under a pane's
+    // header starts the header's drag gesture, which takes the click.
+    const cont = workspace(owner).getByTestId('held-owner').getByRole('button', { name: 'Continue sharing' });
+    await cont.focus();
+    await owner.keyboard.press('Enter');
     const answer = (await repinned).status();
     expect([200, 401], `Continue sharing's answer: ${answer}`).toContain(answer);
     if (answer === 401) {
@@ -448,7 +453,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
 
     // The app stopped: Give access to another says why, and waits.
     await shell('kill %1; wait %1; echo stopped-$((6*7))\r', 'stopped-42');
-    await tab(owner, r).getByRole('button').first().click();
+    await showPane(owner, r);
     d = await shareDialog(owner, r, true);
     await d.getByRole('radio', { name: 'Create a link' }).check({ force: true });
     await d.getByRole('button', { name: 'Create link' }).click();
@@ -502,7 +507,7 @@ test('[secure] SA-01: where the frames are same-site with the dashboard, an app 
   await expect(owner.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await expect(owner.getByRole('menuitem', { name: 'Share…' }), `${SECURE} an app's Share… on a same-site deployment`).toHaveCount(0);
   await owner.keyboard.press('Escape');
-  await tab(owner, t).getByRole('button').first().click();
+  await showPane(owner, t);
   await workspace(owner).getByRole('button', { name: `More: ${t.label}`, exact: true }).click();
   await expect(owner.getByRole('menuitem', { name: 'Share…' }), "precondition: a terminal's Share…").toBeVisible();
   await owner.keyboard.press('Escape');

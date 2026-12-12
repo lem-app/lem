@@ -22,11 +22,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, U1, activate, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
+import { D, RES, SECURE, U1, activate, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 interface StoredV2 {
   revision: number;
@@ -53,7 +49,6 @@ const shownAgain = (page: Page) =>
   });
 
 test(`${SECURE} WB-19: another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing`, async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspace');
   // app one left, the terminal right, the keys in the terminal.

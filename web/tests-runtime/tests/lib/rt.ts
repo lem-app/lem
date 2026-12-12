@@ -227,7 +227,7 @@ export async function openFromMachine(page: Page, r: Res): Promise<void> {
   await openButton(page, r).click();
 }
 
-/** The workspace: the tab strip, the panes and their frames. */
+/** The Workspaces view: the panes and their frames. */
 export function workspace(page: Page) {
   return page.getByRole('region', { name: 'Workspace' });
 }
@@ -277,6 +277,13 @@ export async function activateFrame(page: Page, f: Frame, { tap = false } = {}):
   await expect.poll(() => top.evaluate(() => document.hasFocus()), { timeout: 5000 }).toBe(true);
 }
 
+/** Takes the keys off every frame onto the dashboard, as a press on its
+ * chrome does: a press in the Workspaces view's margin (the <main> around
+ * the panes: no control, nothing focusable). */
+export async function pressChrome(page: Page): Promise<void> {
+  await page.locator('main').click({ position: { x: 2, y: 2 } });
+}
+
 /** The connection dialog of r's pane (its pane head's "Connection: <label>"). */
 export async function openConnection(page: Page, r: Res) {
   await workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true }).click();
@@ -299,13 +306,29 @@ export async function reconnect(page: Page, r: Res): Promise<void> {
   await expect(dialog).toBeHidden();
 }
 
-/** The workspace's layout, by its layout button, which cycles single, split, stack. */
-export async function setLayout(page: Page, layout: 'single' | 'split' | 'stack'): Promise<void> {
-  const wb = workspace(page);
-  for (let i = 0; i < 3 && (await wb.getAttribute('data-layout')) !== layout; i++) {
-    await wb.getByRole('button', { name: /\(layout now: / }).click();
-  }
-  await expect(wb).toHaveAttribute('data-layout', layout);
+/** r's pane header in the tiling (by resource: two terminals are both "shell"). */
+export function paneHead(page: Page, r: Res): Locator {
+  return workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
+}
+
+/** Splits r's pane (its header's Split right or Split down, a wide screen)
+ * and opens `then`, which fills the empty pane: two panes side by side. */
+export async function splitOpen(
+  page: Page,
+  r: Res,
+  then: Res,
+  { how = 'Split right', expectOpen = true }: { how?: 'Split right' | 'Split down'; expectOpen?: boolean } = {},
+): Promise<void> {
+  await paneHead(page, r).getByRole('button', { name: how }).click();
+  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await open(page, then, { expectOpen });
+  await expect(paneHead(page, then)).toHaveCount(1);
+}
+
+/** r's pane to full screen: its header's More, then Full screen. */
+export async function fullScreen(page: Page, r: Res): Promise<void> {
+  await paneHead(page, r).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();
 }
 
 /** In-app navigation: a page load would drop the open frames. */

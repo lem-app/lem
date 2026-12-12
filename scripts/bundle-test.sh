@@ -532,8 +532,8 @@ own_tabs_render off u.lem.test >/dev/null || out+=" same-site-off-refused"
 [ ! -s "$STAGE/own-tabs.err" ] || out+=" same-site-off-warns"
 if [ -z "$out" ]; then row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "pass"; else
   fail "LEM_OWN_TABS:$out"; row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "FAIL"; fi
-# Workspaces and panes (ADR-0015 step 2) are off unless LEM_PANES=on, which
-# renders its own line; any other value is refused, naming the variable.
+# LEM_PANES is retired (ADR-0015): any value, or none, renders and renders
+# nothing of it.
 panes_render() { # VALUE: lem-render control-json under LEM_PANES=VALUE ("": unset)
   cp "$STAGE/cp.env" "$STAGE/panes.env"
   sed -i '/^LEM_PANES=/d' "$STAGE/panes.env"
@@ -542,19 +542,12 @@ panes_render() { # VALUE: lem-render control-json under LEM_PANES=VALUE ("": uns
 }
 out=""
 grep -q '"panes"' "$STAGE/cp-etc/control/control.json" && out+=" default-renders-panes"
-for v in "" off; do
+for v in "" off on maybe; do
   r="$(panes_render "$v")" || out+=" ${v:-unset}-refused"
   grep -q '"panes"' <<<"$r" && out+=" ${v:-unset}-renders-panes"
 done
-r="$(panes_render on)" || out+=" on-refused"
-docker run --rm -i --network none "$(image_of tools)" jq -e '.panes.enabled == true' <<<"$r" >/dev/null ||
-  out+=" on-not-json-or-not-enabled"
-for v in 1 true ON; do
-  if panes_render "$v" >/dev/null; then out+=" $v-rendered"
-  elif ! grep -q 'LEM_PANES must be on or off' "$STAGE/panes.err"; then out+=" $v-refusal-unnamed"; fi
-done
-if [ -z "$out" ]; then row "LEM_PANES renders panes" "lem-render: unset, off, on, bad values" "-" "pass"; else
-  fail "LEM_PANES:$out"; row "LEM_PANES renders panes" "lem-render: unset, off, on, bad values" "-" "FAIL"; fi
+if [ -z "$out" ]; then row "LEM_PANES retired" "lem-render: unset, off, on, any value" "-" "pass"; else
+  fail "LEM_PANES:$out"; row "LEM_PANES retired" "lem-render: unset, off, on, any value" "-" "FAIL"; fi
 seed_cp_config() { seed "$CP" control-etc "$STAGE/cp-etc/control" 0:0 0755 0644; }
 seed_cp_config
 seed "$CP" nginx-conf deploy/nginx 0:0 0755 0644

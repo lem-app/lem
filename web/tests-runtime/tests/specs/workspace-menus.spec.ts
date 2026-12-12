@@ -41,15 +41,10 @@ import {
   go,
   open,
   resourceFrame,
-  setGlobalHooks,
   signIn,
   workspace,
   type Res,
 } from '../lib/rt.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
 
 const SETTLE_MS = 300;
 
@@ -152,7 +147,6 @@ async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then
 
 /** termA | a1 over termB | a2. */
 async function grid(page: Page, size: { width: number; height: number }) {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
@@ -202,7 +196,6 @@ test.describe('every menu is seen, on top and inside the window', () => {
   });
 
   test('a narrow pane at the right, the leftmost pane, the empty pane, the workspace entry and the account menus', async ({ page }) => {
-    await setGlobalHooks(['panes']);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -235,7 +228,6 @@ test.describe('every menu is seen, on top and inside the window', () => {
   });
 
   test('a phone: the navigation and workspace menus, the pane’s More', async ({ page }) => {
-    await setGlobalHooks(['panes']);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -278,7 +270,6 @@ test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
   /** termA on the left, the hostile app a1 on the right, given the keys (no
    * cover of the focus guard's over it). */
   async function setup(page: Page) {
-    await setGlobalHooks(['panes']);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -527,7 +518,6 @@ test.describe('menus in a modal dialog and in full screen', () => {
   for (const layer of ['top', 'portal'] as const) {
     test(`the Share dialog's row More and the full-screen pill's menu are seen and work (${layer})`, async ({ page }) => {
       if (layer === 'portal') await noPopover(page);
-      await setGlobalHooks(['panes']);
       await page.setViewportSize({ width: 1440, height: 900 });
       await sharedToCarol(page);
       await signIn(page, 'u1', '/workspaces');
@@ -579,7 +569,6 @@ test.describe('controls under a menu take no press within its settle (§5.2)', (
   const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 
   test('[secure] the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
-    await setGlobalHooks(['panes']);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -619,7 +608,6 @@ test.describe('controls under a menu take no press within its settle (§5.2)', (
   });
 
   test('[secure] the empty pane’s list: a press that closes its More, or right after, opens nothing and gives no frame the keys', async ({ page }) => {
-    await setGlobalHooks(['panes']);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -658,7 +646,6 @@ test.describe('controls under a menu take no press within its settle (§5.2)', (
   });
 
   test('a header’s Split and Zoom take no press within a menu’s settle', async ({ page }) => {
-    await setGlobalHooks(['panes']);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);

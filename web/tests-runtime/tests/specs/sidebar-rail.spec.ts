@@ -18,14 +18,9 @@
 // the rail back.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, accountItem, accountMenu, open, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
-
-test.afterEach(async () => {
-  await setGlobalHooks([]);
-});
+import { RES, accountItem, accountMenu, open, signIn, workspace } from '../lib/rt.ts';
 
 test('the sidebar collapsed to its rail stays so on every page and after a reload; Focus leaves it as it was', async ({ page }) => {
-  await setGlobalHooks(['panes']);
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page, 'u1', '/apps');
   const rail = page.getByTestId('sidebar-rail');

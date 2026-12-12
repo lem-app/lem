@@ -23,7 +23,6 @@ import { ProblemError, type Api } from '@/api/client';
 import type { PresenceResponse, ProblemCode, ShareItem } from '@/api/types';
 import type { DialogRequest } from '@/components/dialogs/controller';
 import { ExitFull, PaneHead, PaneState } from '@/components/workspace/Panes';
-import { TabStrip } from '@/components/workspace/TabStrip';
 import { PresenceStore } from '@/lib/presence-store';
 import { sharedBadge, SharingStore, waitingBadge } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
@@ -1940,38 +1939,6 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-
-  it("[secure] the tab chip: a fixed mark and tint, and read out as someone else's", async () => {
-    const own = {
-      ...guestTab,
-      id: 'tab-2',
-      guest: undefined,
-      label: 'mine',
-      ref: { kind: 'terminal', id: 'trm_2' },
-    } as unknown as Tab;
-    await render(
-      <TabStrip
-        tabs={[guestTab, own]}
-        active={() => false}
-        current={null}
-        layout="single"
-        rail={false}
-        onSelect={() => {}}
-        onClose={() => {}}
-        onLayout={() => {}}
-        onRail={() => {}}
-      />,
-      fakeApi(),
-    );
-    const g = screen.getByTestId(`tab-${TRM}`);
-    expect(g.getAttribute('data-guest')).toBe('true');
-    expect(g.className).toContain('sky');
-    expect(within(g).getByTestId('guest-tab-mark')).toBeTruthy();
-    expect(g.textContent).toContain('Shared with you');
-    const m = screen.getByTestId('tab-trm_2');
-    expect(m.getAttribute('data-guest')).toBeNull();
-    expect(within(m).queryByTestId('guest-tab-mark')).toBeNull();
   });
 });
 
