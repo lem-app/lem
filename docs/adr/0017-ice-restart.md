@@ -275,11 +275,20 @@ still owed, in the cut lane:
   back (direct again, over the restart's new flows), keys in order, no permit.
 - **The coturn restart.** A ctl verb (`restart coturn`, the cut lane only) restarts coturn and then
   the relay meter, which shares its network namespace; every allocation of both ends is gone. A
-  relay-only terminal comes back by a restart, not a fallback: coturn is back by the time the
-  engine notices the loss (the restart is asked 3.5-5 s after the verb returns, coturn up
-  again), the restart's fresh credentials make new allocations, and the same connection is
-  established again 1-2.5 s after the restart was asked (six runs), relay only still
-  (`[secure]`: every candidate of the round relay, both ways, and the engine's pair relay/relay).
+  relay-only terminal comes back by a restart, not a fallback: the verb answers once coturn
+  listens again and the meter has a report acknowledged, the restart is asked 3-5.5 s after,
+  the restart's fresh credentials make new allocations, and the same connection is established
+  again about 6 s after the verb answered (every run), relay only still (`[secure]`: every
+  candidate of the round relay, both ways, and the engine's pair relay/relay). One failure was
+  seen, in a full lane run before the verb waited for coturn and the meter: the test ended after
+  28 s, which fits a restart refused at once (no `connection.restarting` within its 10 s) rather
+  than one taken that found no path. Its logs were lost, so the cause is not known; in the 20
+  runs of the case alone that followed (with the logs kept), and 25 more with the verb waiting,
+  the relay never failed closed and no restart was refused. If it was the meter (a relay-only
+  restart is refused while the relay meter does not report, ADR-0006 C.7), it is a harness
+  ordering the verb now removes, and in
+  production a fail-closed refusal by design; a failure now keeps its evidence (the signaling
+  messages, and the engine's, coturn's, the control plane's at Debug and the meter's logs).
 
 And the waiter of R8 is tied to its round: a connection that ends during the wait logs `restart
 abandoned (ended)`, not a pair "not relayed", and a round begun since is left to its own waiter

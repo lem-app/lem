@@ -138,9 +138,32 @@ async function keys(page: Page, f: Frame, text: string): Promise<void> {
 
 const rows = (f: Frame) => f.locator('.lem-test-rows').innerText();
 
+/** The running test's signaling messages, kept as its evidence. */
+let evidence: Signal[] = [];
+
+/** watchSignaling, its messages kept as the test's evidence. */
+async function watch(page: Page): Promise<Signal[]> {
+  evidence = await watchSignaling(page);
+  return evidence;
+}
+
 // Whatever ended a test (its timeout abandons a `finally` still awaiting),
 // the next one, or its retry, starts with machine c's path whole.
-test.afterEach(async () => {
+// A failed test keeps its evidence: machine c's engine log, coturn's, and
+// the control plane's and relay meter's as they were then.
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status !== testInfo.expectedStatus) {
+    await ask('dump control meter').catch(() => {});
+    for (const name of [ENGINE_LOG, 'b-engine.log', 'coturn.log', 'control-meter.log']) {
+      await testInfo.attach(name, { body: log(name), contentType: 'text/plain' });
+    }
+    const lines = evidence.map((s) => `${new Date(s.at).toISOString()} ${s.dir} ${s.type} ${s.cid ?? ''} ${s.candidate ?? ''}`);
+    await testInfo.attach('signaling.txt', { body: lines.join('\n'), contentType: 'text/plain' });
+    console.log(
+      `EVIDENCE ${testInfo.title} (repeat ${testInfo.repeatEachIndex}): signaling, engine, coturn, control plane and meter logs attached; the page was at ${page.url()}`,
+    );
+  }
+  evidence = [];
   await ask('uncut c');
   await ask('nodirect c');
 });
@@ -151,7 +174,7 @@ for (const relay of [false, true]) {
     page,
   }) => {
     test.setTimeout(240_000);
-    const sig = await watchSignaling(page);
+    const sig = await watch(page);
     await signIn(page);
     await relayIdle(page);
     const { t, f, mark, pid } = await terminalOnC(page, relay);
@@ -231,7 +254,7 @@ test('the session ends during a cut: the connection ends on the engine, no resta
   page,
 }) => {
   test.setTimeout(240_000);
-  const sig = await watchSignaling(page);
+  const sig = await watch(page);
   await signIn(page);
   await relayIdle(page);
   const { t, f, mark, pid } = await terminalOnC(page, false);
@@ -279,7 +302,7 @@ test('the session ends during a cut: the connection ends on the engine, no resta
 // ICE restart, once a path exists again.
 test('an outage no restart can bridge: the page falls back to a new connection to the same shell', async ({ page }) => {
   test.setTimeout(300_000);
-  const sig = await watchSignaling(page);
+  const sig = await watch(page);
   await signIn(page);
   await relayIdle(page);
   const { t, mark, pid } = await terminalOnC(page, true);
@@ -349,6 +372,7 @@ async function blip(page: Page, tap: { drop(): void; release(): void }): Promise
 test('an engine below the restart version (lem-proto3): the restart is refused and the page reconnects to the same shell', async ({ page }) => {
   test.setTimeout(300_000);
   const tap = await tapSignaling(page);
+  evidence = tap.seen;
   const sig = tap.seen;
   await signIn(page);
   const m = await machineId(page, 'b');
@@ -434,7 +458,7 @@ async function bridged(page: Page, sig: Signal[], f: Frame, mark: string, pid: s
 // restart's new sockets are new flows).
 test("a direct path to a machine is cut ('auto'): the same connection comes back by an ICE restart, with the keys in order", async ({ page }) => {
   test.setTimeout(240_000);
-  const sig = await watchSignaling(page);
+  const sig = await watch(page);
   await signIn(page);
   // No relayIdle: nothing here counts allocations.
   await ask('direct c');
@@ -451,8 +475,12 @@ test("a direct path to a machine is cut ('auto'): the same connection comes back
     expect(permits, 'no permit was asked for').toEqual([]);
     expect(await reconnectsLeft(page, t), 'no reconnect spent').toBe(left);
     const done = new RegExp(`connection ${cid}: restart done: (.*)`).exec(engineSince(at))?.[1];
-    expect(done, 'the engine restarted the connection').toBeTruthy();
     console.log(`MEASURE direct cut: after the restart the page says ${await tab(page, t).getAttribute('data-path')}, the engine ${done}`);
+    // Direct again: on 'auto' a pair without a relay is nominated at once
+    // (pion's relay acceptance wait holds back only relayed ones), over the
+    // restart's new flows, which the cut lets through.
+    expect(done, 'the engine restarted the connection on a pair without a relay').toMatch(/^pair (host|srflx|prflx)\/(host|srflx|prflx)$/);
+    await expect(tab(page, t)).toHaveAttribute('data-path', 'direct');
   } finally {
     await ask('uncut c');
     await ask('nodirect c');
@@ -467,7 +495,7 @@ test("a direct path to a machine is cut ('auto'): the same connection comes back
 // it (the cut lane only: no relay accounting runs here).
 test('coturn restarts under a relay-only terminal: the same connection comes back by an ICE restart, relay only still', async ({ page }) => {
   test.setTimeout(240_000);
-  const sig = await watchSignaling(page);
+  const sig = await watch(page);
   await signIn(page);
   await relayIdle(page);
   const { t, f, mark, pid } = await terminalOnC(page, true);
