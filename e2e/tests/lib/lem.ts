@@ -18,7 +18,7 @@
 // the machine pages' dialogs, frames on their own origins. "Acting as app script"
 // is evaluating in the app's content frame.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { expect, test, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
@@ -656,6 +656,128 @@ export async function activateFrame(page: Page, f: Frame): Promise<void> {
   await expect(cover).toHaveCount(0);
 }
 
+// ---- D's focus log around a click (typeIn) -------------------------------------
+
+/** At most this many entries in the log; older ones are dropped. */
+const FOCUS_LOG_MAX = 400;
+
+/**
+ * Starts a log, in D's document, of where the keys are: D's focus, blur,
+ * focusin and focusout, pointer and mouse presses, document.activeElement
+ * and document.hasFocus() sampled every 4 ms (written only when they
+ * change), a frame's keys and focus_out messages (their type and `has`
+ * only), and the dashboard's cover and keys marks coming and going. It only
+ * listens and samples: it focuses nothing and cancels nothing. Elements are
+ * named by tag, id and test id only, never by their text. Times are ms since
+ * the start; the grant (a `data-keys` mark) is noted as found at the start
+ * or when it comes.
+ */
+async function focusLogStart(page: Page): Promise<void> {
+  await page.evaluate((max) => {
+    type Log = { stop: () => string[] };
+    const w = window as unknown as { __lemFocusLog?: Log };
+    w.__lemFocusLog?.stop();
+    const t0 = performance.now();
+    const out: string[] = [];
+    const push = (s: string) => {
+      out.push(`${(performance.now() - t0).toFixed(1)} ${s}`);
+      if (out.length > max) out.shift();
+    };
+    const name = (e: EventTarget | null): string => {
+      if (!(e instanceof Element)) return e === window ? 'window' : e === document ? 'document' : String(e);
+      const id = e.id === '' ? '' : `#${e.id}`;
+      const tid = e.getAttribute('data-testid');
+      return `${e.tagName.toLowerCase()}${id}${tid === null ? '' : `[${tid}]`}`;
+    };
+    const where = () => `active=${name(document.activeElement)} hasFocus=${document.hasFocus()}`;
+    const marks = () => {
+      const keys = document.querySelector('[data-keys="true"][data-testid^="slot-"]');
+      return `cover=${document.querySelectorAll('[data-testid^="cover-"]').length} keys=${keys === null ? 'none' : name(keys)}`;
+    };
+    let lastWhere = where();
+    let lastMarks = marks();
+    push(`start ${lastWhere} ${lastMarks}`);
+    const onEvent = (e: Event) => push(`${e.type} target=${name(e.target)} ${where()}`);
+    const docEvents = ['focusin', 'focusout', 'pointerdown', 'mousedown', 'visibilitychange'];
+    const winEvents = ['focus', 'blur'];
+    for (const t of docEvents) document.addEventListener(t, onEvent, { capture: true, passive: true });
+    for (const t of winEvents) window.addEventListener(t, onEvent, { passive: true });
+    const onMessage = (e: MessageEvent) => {
+      const d: unknown = e.data;
+      if (typeof d !== 'object' || d === null) return;
+      const t = (d as { t?: unknown }).t;
+      if (t !== 'keys' && t !== 'focus_out') return;
+      const has = (d as { has?: unknown }).has;
+      push(`message ${t}${typeof has === 'boolean' ? ` has=${has}` : ''} from ${e.origin === location.origin ? 'D' : 'a frame'} ${where()}`);
+    };
+    window.addEventListener('message', onMessage);
+    const timer = setInterval(() => {
+      const s = where();
+      if (s !== lastWhere) push(`sample ${s}`);
+      lastWhere = s;
+    }, 4);
+    const obs = new MutationObserver(() => {
+      const m = marks();
+      if (m !== lastMarks) push(`marks ${m} ${where()}`);
+      lastMarks = m;
+    });
+    obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-keys', 'data-testid'] });
+    w.__lemFocusLog = {
+      stop: () => {
+        clearInterval(timer);
+        obs.disconnect();
+        for (const t of docEvents) document.removeEventListener(t, onEvent, { capture: true });
+        for (const t of winEvents) window.removeEventListener(t, onEvent);
+        window.removeEventListener('message', onMessage);
+        delete w.__lemFocusLog;
+        return out;
+      },
+    };
+    (w as unknown as { __lemFocusMark?: (s: string) => void }).__lemFocusMark = push;
+  }, FOCUS_LOG_MAX);
+}
+
+/** A line of the test's own in the log (the click, the re-check). */
+async function focusLogMark(page: Page, what: string): Promise<void> {
+  await page.evaluate((s) => (window as unknown as { __lemFocusMark?: (s: string) => void }).__lemFocusMark?.(`TEST ${s}`), what).catch(() => {});
+}
+
+/** Stops the log and returns it; null if the page has none (it navigated). */
+async function focusLogStop(page: Page): Promise<string[] | null> {
+  return page
+    .evaluate(() => {
+      const w = window as unknown as { __lemFocusLog?: { stop: () => string[] }; __lemFocusMark?: unknown };
+      delete w.__lemFocusMark;
+      return w.__lemFocusLog?.stop() ?? null;
+    })
+    .catch(() => null);
+}
+
+/** results/lost-grant.txt: one line a test whose click lost the keys (the
+ * workflows put it in the job summary, as retried.txt). */
+const LOST_GRANT = new URL('../results/lost-grant.txt', import.meta.url);
+
+/** A click into a terminal whose keys the dashboard took back: attached to
+ * the test (D's focus log), annotated, and listed in results/lost-grant.txt.
+ * Not a failure: typeIn clicks again, and still requires the text typed. */
+async function recordLostGrant(log: string[] | null): Promise<void> {
+  const info = test.info();
+  const where = `${info.titlePath.join(' › ')}${info.retry > 0 ? ` (retry ${info.retry})` : ''}`;
+  info.annotations.push({ type: 'lost-grant', description: 'the dashboard took the keys back after a click into the terminal (see the attached focus log)' });
+  const body = (log ?? ['(no log: the page navigated)']).join('\n');
+  await info.attach('lost-grant-focus-log', { body, contentType: 'text/plain' });
+  try {
+    mkdirSync(new URL('lost-grant/', LOST_GRANT), { recursive: true });
+    appendFileSync(LOST_GRANT, `lost grant after a click: ${where}\n`);
+    // The log beside it too: logs are uploaded only when a job fails, and
+    // typeIn clicks again, so the summary shows it (e2e.yml).
+    const file = `${info.testId}-${info.retry}-${randomBytes(3).toString('hex')}.txt`;
+    writeFileSync(new URL(`lost-grant/${file}`, LOST_GRANT), `${where}\n${body}\n`);
+  } catch (e) {
+    process.stdout.write(`typeIn: cannot write ${LOST_GRANT.pathname}: ${String(e)}\n`);
+  }
+}
+
 /** Types into a terminal frame and waits for the text to appear. */
 export async function typeIn(page: Page, f: Frame, text: string, expectText: string | RegExp): Promise<void> {
   // The keys go where the focus is, and a click can miss the frame: right
@@ -664,15 +786,47 @@ export async function typeIn(page: Page, f: Frame, text: string, expectText: str
   // focusin on the iframe, the frame's textarea blur, then every key on the
   // IFRAME in D). A script cannot focus the frame (focus without user
   // activation is denied), so the click is repeated until the terminal has
-  // the focus.
+  // the focus. And until it keeps them: on CI's Chromium the dashboard took
+  // the keys back to the Workspace right after a click made within ~100 ms of
+  // its own give (its cover came back within 15 ms of the click; the frame
+  // still read as focused at the check, and lost the keys a few ms later), so
+  // what was typed went to the Workspace. The keys are read again past the
+  // focus guard's last re-take and late-landing windows (LEAVE_MS, 250 ms),
+  // the frame's and the dashboard's side (its cover gone).
+  // A click whose keys the dashboard took back is recorded, with D's focus
+  // log around it (focusLogStart), the first time in this typeIn: the cause
+  // is not known yet (PR #343).
+  const slot = await (await f.frameElement()).evaluate((e) => (e as Element).closest('[data-tab]')?.getAttribute('data-testid') ?? '');
+  const cover = page.getByTestId(slot.replace(/^slot-/, 'cover-'));
+  const focused = () => f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+  let recorded = false;
   await expect
     .poll(
       async () => {
-        await activateFrame(page, f);
-        await f.locator('.xterm').click();
-        return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+        await focusLogStart(page);
+        let log: string[] | null = null;
+        let lost = false;
+        try {
+          await activateFrame(page, f);
+          await focusLogMark(page, 'click');
+          await f.locator('.xterm').click();
+          if (!(await focused())) return false;
+          await focusLogMark(page, 'frame focused after the click');
+          await page.waitForTimeout(300);
+          const kept = await focused();
+          const covered = (await cover.count()) > 0;
+          await focusLogMark(page, `re-check: frame focused ${kept}, cover ${covered}`);
+          lost = !kept || covered;
+          return !lost;
+        } finally {
+          log = await focusLogStop(page);
+          if (lost && !recorded) {
+            recorded = true;
+            await recordLostGrant(log);
+          }
+        }
       },
-      { timeout: 15_000, intervals: [100, 250, 500], message: 'the terminal frame to take the focus' },
+      { timeout: 15_000, intervals: [100, 250, 500], message: 'the terminal frame to take the focus, and keep it' },
     )
     .toBe(true);
   await page.keyboard.type(text);
