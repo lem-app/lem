@@ -23,7 +23,7 @@
 
 import { expect, test } from '@playwright/test';
 import { RES, SECURE, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
-import { ACCOUNT_FLOOR, guestOf, live, measureBar, refusalOver, shellAt, tabRt as rt, watchRequests } from '../lib/tab-shell.ts';
+import { ACCOUNT_FLOOR, guestOf, hostOf, live, measureBar, refusalOver, shellAt, tabRt as rt, watchRequests } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
@@ -67,8 +67,8 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
   }
   // The land page commits. A bounce WebKit never finishes is asked for again
   // on the dashboard's clock (lib/replace.ts, ADR-0014 §4.2): run it there,
-  // while the shell has not loaded.
-  for (let i = 0; i < 3; i++) {
+  // while the shell has not loaded, past each ask (6, 18 and 42 s).
+  for (let i = 0; i < 4; i++) {
     try {
       await p.waitForURL((u) => !u.pathname.startsWith('/tab/'), { timeout: 8_000 });
       break;
@@ -76,6 +76,13 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
       if (new URL(p.url()).pathname.startsWith('/tab/')) await context.clock.runFor(12_000);
     }
   }
+  // The shell is this page before the interstitial is judged. A bounce
+  // that never commits leaves the dashboard's "Opening in its own tab…"
+  // here, with nothing of the shell run and nothing asked of the app (run
+  // 49011269997): that is the stall, not a path gone on without the
+  // interstitial. A shell that went on is on its host, and fails below.
+  const tab = await hostOf(RES.a1);
+  await expect.poll(() => new URL(p.url()).host, { message: 'precondition: the land page committed (WebKit bug 327297 otherwise)', timeout: 10_000 }).toBe(tab);
   const gate = p.getByTestId('tab-interstitial');
   await expect(gate, `${SECURE} a link's path went on without the interstitial`).toBeVisible({ timeout: 30_000 });
   expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, `${SECURE} the address kept the link`).toBe('/');
