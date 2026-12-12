@@ -49,8 +49,16 @@ export function CardContent({ className, ...props }: ComponentProps<'div'>) {
   return <div className={cn('p-5 pt-0', className)} {...props} />;
 }
 
-const field =
-  'w-full rounded-lg border border-input bg-surface px-3 text-sm text-foreground shadow-[inset_0_1px_1px_rgba(12,12,12,0.03)] transition-colors placeholder:text-muted-foreground/70 focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 aria-invalid:border-red-300';
+/** The text size of anything typed into: 16 px below md, as iOS Safari
+ * zooms the page into a focused field set any smaller (and leaves it
+ * zoomed); 14 px from md. A smaller size at a call site is md: only
+ * (fields.test.tsx). */
+export const fieldText = 'text-base md:text-sm';
+
+const field = cn(
+  'w-full rounded-lg border border-input bg-surface px-3 text-foreground shadow-[inset_0_1px_1px_rgba(12,12,12,0.03)] transition-colors placeholder:text-muted-foreground/70 focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 aria-invalid:border-red-300',
+  fieldText,
+);
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
   return <input className={cn('flex h-9 py-1', field, className)} {...props} />;
@@ -58,6 +66,10 @@ export function Input({ className, ...props }: ComponentProps<'input'>) {
 
 export function Select({ className, ...props }: ComponentProps<'select'>) {
   return <select className={cn('h-9 cursor-pointer pr-8', field, className)} {...props} />;
+}
+
+export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
+  return <textarea className={cn('py-2', field, className)} {...props} />;
 }
 
 export function Label({ className, ...props }: ComponentProps<'label'>) {

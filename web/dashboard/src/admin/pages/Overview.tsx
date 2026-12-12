@@ -135,7 +135,7 @@ export function OverviewPage() {
             <Label htmlFor="window">Window</Label>
             <Select
               id="window"
-              className="h-8 w-32 text-[13px]"
+              className="h-8 w-32 md:text-[13px]"
               value={win}
               onChange={(e) => setQ({ window: e.target.value === '24h' ? null : e.target.value })}
             >

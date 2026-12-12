@@ -74,6 +74,7 @@ import { SharedLine } from '@/components/sharing/Presence';
 import { SafariLine } from '@/components/own-tab/OwnTab';
 import { AccountMenu } from '@/components/shell/AccountMenu';
 import { Button } from '@/components/ui/button';
+import { fieldText } from '@/components/ui/card';
 import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -535,7 +536,10 @@ export function EmptyPane({
           <MagnifyingGlassIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="sr-only">Open a terminal or app here</span>
           <input
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+            className={cn(
+              'min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground',
+              fieldText,
+            )}
             placeholder="Open a terminal or app here"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

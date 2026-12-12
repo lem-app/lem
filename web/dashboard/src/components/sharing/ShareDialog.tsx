@@ -894,7 +894,7 @@ function Created({
             readOnly
             value={step.link}
             aria-label="Invitation link"
-            className="font-mono text-[13px]"
+            className="font-mono md:text-[13px]"
             onFocus={(e) => e.currentTarget.select()}
           />
           <div className="flex gap-2">
