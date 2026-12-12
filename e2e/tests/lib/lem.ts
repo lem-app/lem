@@ -606,15 +606,26 @@ export async function typeIn(page: Page, f: Frame, text: string, expectText: str
   // focusin on the iframe, the frame's textarea blur, then every key on the
   // IFRAME in D). A script cannot focus the frame (focus without user
   // activation is denied), so the click is repeated until the terminal has
-  // the focus.
+  // the focus. And until it keeps them: on CI's Chromium the dashboard took
+  // the keys back to the Workspace right after a click made within ~100 ms of
+  // its own give (its cover came back within 15 ms of the click; the frame
+  // still read as focused at the check, and lost the keys a few ms later), so
+  // what was typed went to the Workspace. The keys are read again past the
+  // focus guard's last re-take and late-landing windows (LEAVE_MS, 250 ms),
+  // the frame's and the dashboard's side (its cover gone).
+  const slot = await (await f.frameElement()).evaluate((e) => (e as Element).closest('[data-tab]')?.getAttribute('data-testid') ?? '');
+  const cover = page.getByTestId(slot.replace(/^slot-/, 'cover-'));
+  const focused = () => f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
   await expect
     .poll(
       async () => {
         await activateFrame(page, f);
         await f.locator('.xterm').click();
-        return f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+        if (!(await focused())) return false;
+        await page.waitForTimeout(300);
+        return (await focused()) && (await cover.count()) === 0;
       },
-      { timeout: 15_000, intervals: [100, 250, 500], message: 'the terminal frame to take the focus' },
+      { timeout: 15_000, intervals: [100, 250, 500], message: 'the terminal frame to take the focus, and keep it' },
     )
     .toBe(true);
   await page.keyboard.type(text);
