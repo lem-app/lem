@@ -629,10 +629,23 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		if f := h.leaseChecked.Load(); f != nil {
 			(*f)()
 		}
-		if a != nil && a.p.send(&wire.LeaseExtend{Envelope: env(), CID: c.cid}) {
-			h.mu.Lock()
-			c.extended = time.Now()
-			h.mu.Unlock()
+		// Decided again, and queued, under the lock browserGone and a probe
+		// make an orphan under: a socket that closed or came under a probe
+		// since the snapshot above (the checks read the database, unlocked)
+		// has left an orphan, which is never extended (ADR-0017 R10), and
+		// nothing ended meanwhile is either. enqueue, not send: closing a
+		// slow engine writes to its socket, never under h.mu.
+		var slow bool
+		h.mu.Lock()
+		if a != nil && h.conns[c.cid] == c && !c.orphan && !c.browser.p.closed() && c.browser.probe == nil {
+			var ok bool
+			if ok, slow = a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: c.cid}); ok {
+				c.extended = time.Now()
+			}
+		}
+		h.mu.Unlock()
+		if slow {
+			a.p.close(wire.CloseReauth, "too slow")
 		}
 	}
 }

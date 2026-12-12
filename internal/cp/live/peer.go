@@ -129,25 +129,35 @@ func (p *peer) writeLoop() {
 // send encodes msg for the peer's channel and queues it. It reports false
 // if the message could not be queued (the peer is then closing).
 func (p *peer) send(msg any) bool {
+	ok, slow := p.enqueue(msg)
+	if slow {
+		p.close(wire.CloseReauth, "too slow")
+	}
+	return ok
+}
+
+// enqueue is send without the close: it never blocks and never writes to
+// the socket, so a caller may hold h.mu. slow reports a full queue, which
+// the caller answers with send's close once it has let go of the lock.
+func (p *peer) enqueue(msg any) (ok, slow bool) {
 	v := wire.Version
 	if n := int(p.proto.Load()); n > 0 && p.channel == wire.ChanControl {
 		v = n
 	}
 	b, err := wire.EncodeV(p.channel, v, msg)
 	if err != nil {
-		return false
+		return false, false
 	}
 	select {
 	case <-p.done:
-		return false
+		return false, false
 	default:
 	}
 	select {
 	case p.out <- b:
-		return true
+		return true, false
 	default:
-		p.close(wire.CloseReauth, "too slow")
-		return false
+		return false, true
 	}
 }
 
