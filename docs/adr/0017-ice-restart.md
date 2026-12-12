@@ -276,9 +276,9 @@ still owed, in the cut lane:
 - **The coturn restart.** A ctl verb (`restart coturn`, the cut lane only) restarts coturn and then
   the relay meter, which shares its network namespace; every allocation of both ends is gone. A
   relay-only terminal comes back by a restart, not a fallback: coturn is back by the time the
-  engine notices the loss (the restart is asked about 3.5 s after the verb returns, coturn up
+  engine notices the loss (the restart is asked 3.5-5 s after the verb returns, coturn up
   again), the restart's fresh credentials make new allocations, and the same connection is
-  established again about 2.5 s after the restart was asked, relay only still
+  established again 1-2.5 s after the restart was asked (six runs), relay only still
   (`[secure]`: every candidate of the round relay, both ways, and the engine's pair relay/relay).
 
 And the waiter of R8 is tied to its round: a connection that ends during the wait logs `restart
