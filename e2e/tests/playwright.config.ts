@@ -121,6 +121,6 @@ export default defineConfig({
     // router, and the ICE restart that brings it back (ADR-0017), on a
     // topology of its own, so that its relay allocations never meet the
     // relay specs' accounting.
-    { name: 'cut', testMatch: /cut\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
+    { name: 'cut', testMatch: /(^|\/)cut\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });

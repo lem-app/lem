@@ -243,17 +243,31 @@ states; they now do (engine: `ice <state>` of an established connection, `establ
 <local>/<remote>` by candidate type, `restart begun`, `restart offer sent (tier n)`, `restart
 refused (<code>)`, `restart done: pair …`, `ended (<reason>)`; control plane: `cp: restart` with
 the cid and `accepted`, `established` or `refused` with a fixed reason code, and `cp: connection
-disconnected`), with the connection's ID and fixed codes only. Not built: the coturn restart, the
-direct-path cut (machines a and b have no router to cut at; the runner would need `NET_ADMIN`),
-`lem-proto3` as a restart's fallback (the probe covers the refusal), and Firefox and WebKit on
-the cut. Seen and not explained: after an `auto` restart the engine's log says `restart done:
-no selected pair` (pion reports no selected pair when the round trip comes back, five runs of
-five), where relay only reports `pair relay/relay`; nothing depends on it on `auto`, but a relay
-only restart is ended if its pair is not relayed at that moment (R8), so if relay only can see
-the same, such a restart would fail and fall back. **Still owed before the engine release that turns the restart on** (the first engine
-release whose session speaks control version 5; until then every restart is refused and the page
-falls back): the check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS and
-iOS).
+disconnected`), with the connection's ID and fixed codes only (refusals at Debug, the rest at
+Info).
+
+Explained since: after an `auto` restart the engine's log says `restart done: no selected pair`
+(five runs of five), where relay only says `pair relay/relay`. An ICE restart clears pion's
+selected pair; on `auto` the engine waits 8 s (`SetRelayAcceptanceMinWait`) before it nominates
+a pair with a relay candidate, which on machine c is every pair, and until then pion sends over
+its best valid pair, so the round trip completes about 2 s after the restart with no pair
+selected. On relay only that wait is 0 and the pair is nominated about one round trip after it is
+valid, which races the round trip: R8's check (`restarted`) takes "no selected pair yet" for "not
+relayed" and ends the connection, so a relay-only restart can lose that race and fall back. It
+fails closed; it is an availability defect, likelier on slow or lossy paths.
+
+**Owed before the engine release that turns the restart on** (the first engine release whose
+session speaks control version 5; until then every restart is refused and the page falls back),
+none of it waived:
+
+- the end-to-end cases of this section not built yet: the coturn restart (both ends' allocations
+  killed), the direct-path cut (machines a and b have no router to cut at), and the fallback
+  against an engine below version 5 (`lem-proto3`) end to end;
+- R8 tolerating a pair not yet nominated: the relay-pair check waits, bounded, for a selected
+  pair before it judges, still failing closed when there is none or it is not relay/relay;
+- the check on real devices (sleep and wake, Wi-Fi to cellular, Safari on macOS and iOS).
+
+Firefox and WebKit on the cut are not built either.
 
 ## 6. Proposed delivery (three PRs)
 

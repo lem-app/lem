@@ -341,10 +341,16 @@ func (hc *hostConn) restarted() {
 // pairTypes is the selected candidate pair's types for the log, local
 // then remote ("pair relay/prflx"): types only, never an address.
 func pairTypes(pc *webrtc.PeerConnection) string {
-	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	return pairWords(pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair())
+}
+
+// pairWords is pairTypes' words from what pion returned. pion's error can
+// carry a whole candidate (its parse errors quote the candidate line,
+// address and port included), so it is never printed: a fixed word only.
+func pairWords(pair *webrtc.ICECandidatePair, err error) string {
 	switch {
 	case err != nil:
-		return "no selected pair (" + err.Error() + ")"
+		return "no selected pair (error)"
 	case pair == nil:
 		return "no selected pair"
 	case pair.Local == nil || pair.Remote == nil:

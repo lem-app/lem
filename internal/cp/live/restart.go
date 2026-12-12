@@ -128,20 +128,23 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 
 // logRestart is the one line a restart leaves in the control plane's log
 // at each outcome: the connection's ID and a fixed code, nothing a person
-// wrote and no address. The asker's refusal stays uniform (R4); the code
-// says to the operator which check refused it: gate (R4/R9: unknown,
-// another principal, not established, lapsed, in flight or too soon, or a
-// holder that answered a probe lately), holder_live (the holder answered
-// this probe),
-// engine_version (no engine session, or one below v5), not_allowed (R5),
-// budget (R9), relay (R7), ended (a revocation found it meanwhile).
-// "established" is the round trip done (the engine's word).
+// wrote and no address. accepted and established are Info: R9 bounds them
+// (six per connection in 5 minutes). A refusal is Debug: a socket can ask
+// for restarts of unknown or too recent cids as fast as its message limit
+// lets it (MessagesPerMinute), and each would be a line. The asker's
+// refusal stays uniform (R4); the code says to the operator which check
+// refused it: gate (R4/R9: unknown, another principal, not established,
+// lapsed, in flight or too soon, or a holder that answered a probe
+// lately), holder_live (the holder answered this probe), engine_version
+// (no engine session, or one below v5), not_allowed (R5), budget (R9),
+// relay (R7), ended (a revocation found it meanwhile). "established" is
+// the round trip done (the engine's word).
 func logRestart(cid, outcome, reason string) {
 	if reason == "" {
 		slog.Info("cp: restart", "cid", cid, "outcome", outcome)
 		return
 	}
-	slog.Info("cp: restart", "cid", cid, "outcome", outcome, "reason", reason)
+	slog.Debug("cp: restart", "cid", cid, "outcome", outcome, "reason", reason)
 }
 
 // holderProbe is one probe of a socket that holds a connection a restart

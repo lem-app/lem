@@ -133,6 +133,12 @@ async function keys(page: Page, f: Frame, text: string): Promise<void> {
 
 const rows = (f: Frame) => f.locator('.lem-test-rows').innerText();
 
+// Whatever ended a test (its timeout abandons a `finally` still awaiting),
+// the next one, or its retry, starts with machine c's path whole.
+test.afterEach(async () => {
+  await ask('uncut c');
+});
+
 for (const relay of [false, true]) {
   const mode = relay ? 'relay only' : "'auto'";
   test(`the path to a machine behind NAT is cut both ways (${mode}): the same connection comes back by an ICE restart, with the keys typed during the cut, in order`, async ({
@@ -201,7 +207,7 @@ for (const relay of [false, true]) {
         }
         console.log(`MEASURE cut (relay only): the restart's candidates, ${fromEngine.length} from the engine and ${fromPage.length} from the page, all relay`);
         expect(engine, `${SECURE} the restarted pair is not relayed on the engine`).toMatch(
-          new RegExp(`connection ${cid}: restart done: pair relay/`),
+          new RegExp(`connection ${cid}: restart done: pair relay/relay`),
         );
       }
     } finally {
@@ -222,7 +228,7 @@ test('the session ends during a cut: the connection ends on the engine, no resta
   const sig = await watchSignaling(page);
   await signIn(page);
   await relayIdle(page);
-  const { t, f, mark } = await terminalOnC(page, false);
+  const { t, f, mark, pid } = await terminalOnC(page, false);
   const cid = lastEstablished(sig);
   const permits = permitRequests(page);
   const from = sig.length;
@@ -254,7 +260,10 @@ test('the session ends during a cut: the connection ends on the engine, no resta
   await signIn(page);
   await open(page, t);
   const g = await resourceFrame(page, t);
-  await typeIn(page, g, 'echo back-$CUT\r', `back-${mark}-`);
+  await typeIn(page, g, 'echo back-$CUT\r', `back-${mark}-${pid}`);
+  // The positive control: the screen reattached holds what was there before
+  // the cut, so the absence below is read where the keys would show.
+  expect(await rows(g), 'the reattached screen shows the output from before the cut').toContain(`pid-${mark}-${pid}`);
   expect(await rows(g), `${SECURE} keys typed during the cut reached the shell after the session ended`).not.toContain('lost-in-the-cut');
 });
 
@@ -269,6 +278,7 @@ test('an outage no restart can bridge: the page falls back to a new connection t
   await relayIdle(page);
   const { t, mark, pid } = await terminalOnC(page, true);
   const cid = lastEstablished(sig);
+  const left = await reconnectsLeft(page, t);
   const permits = permitRequests(page);
   const from = sig.length;
   const at = log(ENGINE_LOG).length;
@@ -288,6 +298,12 @@ test('an outage no restart can bridge: the page falls back to a new connection t
   const now = lastEstablished(sig);
   expect(now, 'a new connection').not.toBe(cid);
   await typeIn(page, await resourceFrame(page, t), 'echo after-$CUT\r', `after-${mark}-${pid}`);
-  expect(permits.length, 'one new connection, within the reconnect cap').toBeLessThanOrEqual(2);
+  // How many permits the fallback took is not fixed: the outage ends only
+  // after its first permit, and an attempt that began gathering inside it
+  // can fail and be tried again (a relay-only refusal once more, then a
+  // reconnect). The dashboard's own cap bounds them; what this checks is
+  // that the fallback was a full reconnect, which spends one.
+  console.log(`MEASURE outage: ${permits.length} permit(s) for the fallback`);
+  expect(await reconnectsLeft(page, t), 'the fallback spent a reconnect').toBeLessThan(left);
   expect(engineSince(at), 'the old connection ended on the engine').toMatch(new RegExp(`connection ${cid}: (ended|restart refused)`));
 });
