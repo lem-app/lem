@@ -38,6 +38,10 @@ set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# Lem's builder, on a CI runner too (lib/build.sh builds there on the
+# daemon's own): its guards are what this tests, here and in the
+# e2e-clean.sh runs below.
+export LEM_BUILDER_OWN=1
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
@@ -90,18 +94,21 @@ if [ "$code" -ne 0 ] && grep -q refusing <<<"$out" && grep -q "$fake-c" <<<"$out
 docker rm -f "$fake-c" >/dev/null 2>&1
 
 # 4. A project that is not Lem's is never listed: a container of an image
-# that is not Lem's (BuildKit's own, there since the builder runs).
+# that is not Lem's (BuildKit's own, there once the builder runs).
+lem_builder
 if docker image inspect "$buildkit" >/dev/null 2>&1; then
   docker run -d --name "$other-c" --label "com.docker.compose.project=$other" --entrypoint sleep "$buildkit" 300 >/dev/null
   out="$(clean --dry-run)"
   if grep -q "$other" <<<"$out"; then fail "a non-Lem project is left alone"; else pass "a non-Lem project is left alone"; fi
   docker rm -f "$other-c" >/dev/null 2>&1
+elif [ -n "${CI:-}" ]; then
+  # On CI a skipped guard would read as a passed one.
+  fail "a non-Lem project is left alone (no $buildkit image)"
 else
   echo "clean-test: a non-Lem project: skipped, no $buildkit image"
 fi
 
 # 2. A build running on Lem's builder.
-lem_builder
 printf 'FROM %s\nRUN sleep 60\n' "$base" |
   docker buildx build --builder "$LEM_BUILDER" --no-cache --progress=quiet -t "lem-cleantest$suffix" - >/dev/null 2>&1 &
 build=$!

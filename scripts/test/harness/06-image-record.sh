@@ -63,7 +63,7 @@ check "build: a release's assets keep Lem's builder on a runner" test "$(builder
 check "build: a LEM_BUILDER set wins on a runner" test "$(GITHUB_ACTIONS=true LEM_BUILDER=x bash -c '. scripts/lib/build.sh; echo "$LEM_BUILDER $LEM_BUILDER_DAEMON"')" = "x 0"
 check "build: the daemon's builder refused when docker cannot show it is the docker driver" \
   bash -c 'unset LEM_BUILDER; GITHUB_ACTIONS=true; . scripts/lib/build.sh; ! lem_builder 2>/dev/null'
-for f in scripts/release-build.sh scripts/release-publish.sh; do
+for f in scripts/release-build.sh scripts/release-publish.sh scripts/e2e-clean-test.sh; do
   check "build: $f keeps Lem's builder (LEM_BUILDER_OWN=1 before lib/build.sh)" \
     bash -c 'awk "/LEM_BUILDER_OWN=1\$/ {o = NR} /\\. \"\\\$REPO_ROOT\\/scripts\\/lib\\/build.sh\"/ {b = NR} END {exit !(o && b && o < b)}" "$1"' _ "$f"
 done
