@@ -12,7 +12,7 @@
 # full-ci label, or paths where the engines differ, the engine, the suite
 # itself; scripts/ci-paths.sh), and its result is part of the gate's
 # verdict. Under CI a failed test is retried once, and a test that passed
-# only on retry is listed in the job summary
+# only on retry fails the run, named in the job summary
 # (web/tests-runtime/tests/lib/retry-reporter.ts).
 
 name: Runtime E2E

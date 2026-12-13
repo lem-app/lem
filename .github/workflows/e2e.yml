@@ -25,7 +25,8 @@
 # main's full run is evidence the pull request did not give.
 #
 # Under CI a failed Playwright test is retried once, and a test that passed
-# only on retry is listed in the job summary (e2e/tests/lib/retry-reporter.ts).
+# only on retry fails the run, named in the job summary
+# (e2e/tests/lib/retry-reporter.ts).
 #
 # No `continue-on-error`: a red gate must be red.
 

@@ -332,7 +332,7 @@ jobs:
           found=0
           for f in "$E2E_OUT"/*/playwright-*/retried.txt; do
             [ -s "$f" ] || continue
-            [ "$found" = 1 ] || { echo "### E2E smoke: retried tests"; echo; } >>"$GITHUB_STEP_SUMMARY"
+            [ "$found" = 1 ] || { echo "### E2E smoke: passed only on retry, the run fails"; echo; } >>"$GITHUB_STEP_SUMMARY"
             found=1
             sed "s/^/- /" "$f" >>"$GITHUB_STEP_SUMMARY"
             while IFS= read -r l; do echo "::error title=passed only on retry (smoke)::$l"; done <"$f"
