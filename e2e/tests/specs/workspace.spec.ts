@@ -17,7 +17,7 @@
 // user): made in one browser, it is there in another of the same user, and
 // restoring it connects only the panes shown, not every pane in it. Another
 // user's browser never sees it. The endpoint's own controls (401, another
-// user's document, sizes, stale revisions, Origin) are SECURE: tests in
+// user's document, sizes, stale revisions, Origin) are security tests in
 // internal/cp/workspace and internal/cp/server.
 
 import path from 'node:path';

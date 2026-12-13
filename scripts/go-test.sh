@@ -70,10 +70,10 @@
 #                                   # only the race pass over the control plane and protocol
 #                                   # packages (about 5 minutes on CI): the gate runs it for a
 #                                   # control-plane change, as a job beside the one above
-#   LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh
+#   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh
 #                                   # the tmux provider's and the engine's terminal and
 #                                   # sharing tests only, on that tmux release built from its
-#                                   # pinned tarball (docker/go.Dockerfile TMUX): 3.8 the
+#                                   # pinned tarball (docker/go.Dockerfile TMUX): 3.8a the
 #                                   # newest supported (the view guard's copy-mode rewraps
 #                                   # need a 3.7+ server), 3.2a the oldest (Ubuntu 22.04's)
 # ---------------------------------------------------------------------------
@@ -92,7 +92,7 @@ RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp) ;; *) echo "LEM_GO_TEST_RACE is 0, 1 or cp, not $RACE" >&2; exit 2 ;; esac
 case "$TMUX_RELEASE" in
   "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
-  3.2a|3.7a|3.8) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
+  3.2a|3.7a|3.8|3.8a) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
   *) echo "LEM_GO_TEST_TMUX: no pinned tarball for tmux $TMUX_RELEASE (docker/go.Dockerfile)" >&2; exit 2 ;;
 esac
 NETWORK="lem-go-test-$$"

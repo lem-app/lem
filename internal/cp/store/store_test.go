@@ -198,11 +198,31 @@ func TestMigrationsForwardOnly(t *testing.T) {
 	if err := store.Migrate(ctx, db.SQL(), steps); !errors.Is(err, store.ErrNewerSchema) {
 		t.Fatalf("older code on a newer database: %v", err)
 	}
-	// An applied step whose text changed is refused.
-	edited := append([]store.Migration(nil), next...)
-	edited[0].SQL += "\n-- edited"
-	if err := store.Migrate(ctx, db.SQL(), edited); !errors.Is(err, store.ErrSchemaHistory) {
-		t.Fatalf("edited history: %v", err)
+	// An applied step whose comment changed, carrying the checksum the
+	// database holds, is accepted.
+	reworded := append([]store.Migration(nil), next...)
+	reworded[0].SQL += "\n-- reworded"
+	if err := store.Migrate(ctx, db.SQL(), reworded); err != nil {
+		t.Fatalf("reworded comment with its shipped checksum: %v", err)
+	}
+	// An applied step whose checksum differs from the one the database holds
+	// is refused: a step with a shipped value whose value changed, and a step
+	// without one (the test step, as a new migration is) whose text changed,
+	// a comment as much as a statement.
+	for name, edit := range map[string]func(m *store.Migration){
+		"shipped value changed":       func(m *store.Migration) { m.Shipped = strings.Repeat("00", 32) },
+		"comment of a step without":   func(m *store.Migration) { m.SQL += "\n-- edited" },
+		"statement of a step without": func(m *store.Migration) { m.SQL = `CREATE TABLE other (x INTEGER) STRICT` },
+	} {
+		edited := append([]store.Migration(nil), next...)
+		if name == "shipped value changed" {
+			edit(&edited[0])
+		} else {
+			edit(&edited[len(edited)-1])
+		}
+		if err := store.Migrate(ctx, db.SQL(), edited); !errors.Is(err, store.ErrSchemaHistory) {
+			t.Fatalf("edited history (%s): %v", name, err)
+		}
 	}
 	// A failing step leaves nothing behind.
 	bad := append(append([]store.Migration(nil), next...),

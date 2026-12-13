@@ -162,18 +162,19 @@ func TestViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 // would make "Can view" unusable on that version. testdata/list-keys-*.txt
 // is list-keys of tmux with units/tmux.conf loaded and viewerKeys applied
 // (testdata/list-keys.Dockerfile: 3.2a Ubuntu 22.04, 3.3a Debian 12, 3.4
-// Ubuntu 24.04, 3.5a Debian 13; 3.6a, 3.7a and 3.8 built from their release
-// tarballs). Each with one unsafe binding added is refused. 3.2a quotes a
-// menu's commands ("switch-client -n") where 3.3a and later print
+// Ubuntu 24.04, 3.5a Debian 13; 3.6a, 3.7a, 3.8 and 3.8a built from their
+// release tarballs; 3.8a's list-keys is byte for byte 3.8's, its default
+// bindings unchanged). Each with one unsafe binding added is refused. 3.2a
+// quotes a menu's commands ("switch-client -n") where 3.3a and later print
 // { switch-client -n }; neither is bare, and the only bare detach-client in
 // any of them is prefix d's, alone. 3.6a and later click the status line
 // with switch-client -t =, 3.8 binds prefix g to switch-client -T move
-// (viewerHarmless). On 3.7a and 3.8 copy-mode and send-keys are read-only
+// (viewerHarmless). From 3.7 on, copy-mode and send-keys are read-only
 // commands (viewerAudit): there every binding refused for them is one
 // viewerCopyKeys rewraps, in one of viewerCopyTables, and nothing else is.
 func TestViewerUnsafeStockBindings(t *testing.T) {
 	files, err := filepath.Glob("testdata/list-keys-*.txt")
-	if err != nil || len(files) < 7 {
+	if err != nil || len(files) < 8 {
 		t.Fatalf("fixtures: %v %v", files, err)
 	}
 	for _, f := range files {
@@ -184,7 +185,7 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 		v := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "list-keys-"), ".txt")
 		ro := auditedReadOnly(t, v)
 		copyMode := ro["copy-mode"] || ro["send-keys"]
-		if want := v == "3.7a" || v == "3.8"; copyMode != want {
+		if want := !releaseLess(v, "3.7"); copyMode != want {
 			t.Errorf("%s: copy mode for read-only clients %v", v, copyMode)
 		}
 		// As a tmux before 3.7 reads them, none is refused.
@@ -503,7 +504,7 @@ func TestViewerUnsafe(t *testing.T) {
 		`bind-key -r -T prefix       g                    switch-client -T move`:  true,
 		`bind-key    -T prefix       g                    switchc -T move`:        true,
 	} {
-		for _, v := range []string{"3.6a", "3.8"} {
+		for _, v := range []string{"3.6a", "3.8", "3.8a"} {
 			if got := viewerUnsafe(line, auditedReadOnly(t, v)) != ""; got != bad {
 				t.Errorf("%s: %s: unsafe %v", v, line, got)
 			}
@@ -564,13 +565,13 @@ func TestViewerAudited(t *testing.T) {
 			t.Errorf("%s: copy-mode %v, send-keys %v", a.version, ro["copy-mode"], ro["send-keys"])
 		}
 	}
-	for _, v := range []string{"3.2", "3.3a", "3.6b", "3.7c", "3.8", " 3.8\n"} {
+	for _, v := range []string{"3.2", "3.3a", "3.6b", "3.7c", "3.8", " 3.8\n", "3.8a"} {
 		if _, why := viewerAudited(v); why != "" {
 			t.Errorf("%q: %s", v, why)
 		}
 	}
 	for v, newer := range map[string]bool{
-		"3.8a": true, "3.9": true, "3.10": true, "4.0": true,
+		"3.8b": true, "3.9": true, "3.10": true, "4.0": true,
 		"next-3.9": false, "master": false, "openbsd-7.5": false, "3.8-rc": false,
 		"3.2b": false, "3.1c": false, "": false,
 	} {
@@ -586,7 +587,7 @@ func TestViewerAudited(t *testing.T) {
 			t.Errorf("%q: %s", v, why)
 		}
 	}
-	if !releaseLess("3.9", "3.10") || releaseLess("3.10", "3.9") || !releaseLess("3.7c", "3.8") || releaseLess("3.8", "3.8") {
+	if !releaseLess("3.9", "3.10") || releaseLess("3.10", "3.9") || !releaseLess("3.7c", "3.8") || releaseLess("3.8", "3.8") || !releaseLess("3.8", "3.8a") {
 		t.Error("releaseLess")
 	}
 }

@@ -1288,7 +1288,7 @@ test packages as a darwin test binary (20 packages).
 
 **P1.3's tests (Linux lane).** Over the two fixtures, copied from `spike/macos` and checked against
 the SHA-256 values §6.6.1 records: every listener and owner, `FindListener`'s levels, the TIME_WAIT
-trap; `TestPcblistListenerOwner`, the guard's decision for uid 501; every truncation of the
+trap; `TestSECUREPcblistListenerOwner`, the guard's decision for uid 501; every truncation of the
 buffer, every wrong length, unknown kind, out-of-order, missing or duplicated record, a bad
 `inp_vflag`, `xso_protocol` or `t_state`, bytes after the trailer; `xig_count` changed without
 effect; and a fuzz target. Each rule was planted out and its test seen failing (the PR lists them).
@@ -1434,19 +1434,19 @@ owner can change it for the length of the table read:
   `IPV6_V6ONLY` is refused once the socket has a port. Its `sk_uid` changes only on `fchown`,
   which needs `CAP_CHOWN` to name another uid. No change there.
 - **Tests.** Platform-independent, each seen failing with the rule removed:
-  - `TestDarwinUntrustedVflag` is synthetic. It plants each flipped shape: the review's,
+  - `TestSECUREDarwinUntrustedVflag` is synthetic. It plants each flipped shape: the review's,
     the `0x1` flip for `::1`, `none` pins, a flipped `[::1]` read as tcp `0.0.0.1`, and a flipped
     v4-mapped `127.0.0.1` read as tcp6. It also keeps the allowed cases allowed.
-  - `TestPcblistForeignVflagFlip` plants it in both recorded buffers. Two dual-stack
+  - `TestSECUREPcblistForeignVflagFlip` plants it in both recorded buffers. Two dual-stack
     `[::]:47012` of uids 501 and 502 are read with 502's at `0x3`, `0x2` and `0x1`. Every dial for
     pin 501 is refused, and `app.discover` lists the port as foreign with no title request.
-  - `TestPcblistListenerOwner`'s V1 case sets `IN6P_IPV6_V6ONLY` for its v6-only item; S1-1
+  - `TestSECUREPcblistListenerOwner`'s V1 case sets `IN6P_IPV6_V6ONLY` for its v6-only item; S1-1
     below makes it a refusal.
   - `TestPcblistVflagFixed` pins which recorded rows are trusted.
   - The plants were: no second reading (fails the three SECURE tests); every vflag trusted;
     `IN6P_IPV6_V6ONLY` not read (fails the `0x2` cases); `xso_family` not read (fails the `0x1`
     cases). The last three fail the recorded-buffer tests; the synthetic test does not parse.
-- **On a Mac.** `TestDarwinForeignVflagFlip` (the macOS job) has `lemforeign` join the
+- **On a Mac.** `TestSECUREDarwinForeignVflagFlip` (the macOS job) has `lemforeign` join the
   user's `[::]` and loop `bind()` on it, in both modes. On the PR's first run (macOS 15.8.2,
   `xnu-11417.140.69`, arm64) 2000 of 2000 reads caught the flip in each mode: the foreign row read
   as v6-only, or as a tcp `0.0.0.0`, on every read. So the kernel's side is confirmed, not only
@@ -1510,13 +1510,13 @@ bit does not say what the kernel delivers by:
   window too, at one more sysctl per dial, and could let the table rule trust less.
 - **Tests,** each seen failing with the old trust of `IPV6_V6ONLY` rows planted back (the parser
   marking them `VflagFixed`, `bothFamilies` skipping them):
-  - `TestPcblistForeignVflagFlip` adds the poisoned shape to both recorded buffers: uid 502's
+  - `TestSECUREPcblistForeignVflagFlip` adds the poisoned shape to both recorded buffers: uid 502's
     `[::]:47012` with `IN6P_IPV6_V6ONLY` set, read as `0x2`. The dials, a `none` pin,
     `app.discover`'s listing and its title request are refused, and the test first checks that
     the single reading and the trust of `IPV6_V6ONLY` both allow that table. It also plants the
     wider shape: the poisoned `[::]` beside the user's `::ffff:0.0.0.0`.
-  - `TestPcblistListenerOwner`'s V1 case and `TestDarwinWildcardLevelsShareOneUID`'s
-    v6-only cases are refusals now; `TestDarwinUntrustedVflag` refuses a tcp6 row marked
+  - `TestSECUREPcblistListenerOwner`'s V1 case and `TestSECUREDarwinWildcardLevelsShareOneUID`'s
+    v6-only cases are refusals now; `TestSECUREDarwinUntrustedVflag` refuses a tcp6 row marked
     `VflagFixed`.
   - `TestPcblistVflagFixed` checks every recorded row against its own bytes: `VflagFixed` exactly
     for `AF_INET` with `0x1`, while the two v6-only listeners do carry the bit.
@@ -1524,7 +1524,7 @@ bit does not say what the kernel delivers by:
   - `TestDarwinListenerRowsBothReadings`: when both readings agree on one uid, the program check
     gets the rows of both (review S3-4), not the first reading's alone.
   - The fuzz target counts dead items and requires exactly one row per live item.
-- **On a Mac, self-proving.** `TestDarwinForeignVflagFlip` fails when the flip is never
+- **On a Mac, self-proving.** `TestSECUREDarwinForeignVflagFlip` fails when the flip is never
   seen, when a bind loop cannot start, and when the kernel refuses the join (N2 says it allows
   it). Each captured table is also judged by the single reading (the rule before S2-pre's fix)
   and by the trust of `IPV6_V6ONLY` (PR #309's first rule), both kept as test-only helpers: the

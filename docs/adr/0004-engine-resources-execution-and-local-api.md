@@ -662,10 +662,10 @@ remembering it. The manual port field stays. The operation is `app.discover`
 
 - An owner operation on the machine, with its own action `app.discover`. An `app.create`
   permit does not admit it. The control plane refuses anyone but the owner, a guest holding an
-  active share included, with the uniform `not_found` (`TestAppDiscoverGuestWithShare`).
+  active share included, with the uniform `not_found` (`TestSECUREAppDiscoverGuestWithShare`).
   Guests are refused again at the verifier (owner only) and at `admitGrant`, where no share role
   holds the action. A bad `reply_key` is refused before any table is read or any title server
-  dialled (`TestAppDiscoverRefused` counts the scans).
+  dialled (`TestSECUREAppDiscoverRefused` counts the scans).
 - It runs only when asked: once when the dialog opens on a machine, and again only when the owner
   presses Refresh. Nothing runs in the background, nothing polls, and a re-render or focus does
   not ask again. It writes no operation record, idempotency entry, state or cache; a resend scans
@@ -721,8 +721,8 @@ apart, each entry of the engine user's own shows its page title.
   per-entry follow-up, no background fetch, and nothing is cached or stored.
 - *Own listeners only.* Another user's listener is never connected to before the owner approves
   it, as `app.create` requires. Two controls hold this: the scan skips foreign rows, and the
-  guard's pin refuses them. Tests: `TestDiscoverTitleSkipsForeignRows` tests the skip
-  alone, with a dialer that would connect anything; `TestDiscoverNeverDialsAForeignListener`
+  guard's pin refuses them. Tests: `TestSECUREDiscoverTitleSkipsForeignRows` tests the skip
+  alone, with a dialer that would connect anything; `TestSECUREDiscoverNeverDialsAForeignListener`
   tests both end to end (a foreign-UID listener records zero accepts).
 - *A skip list, a courtesy and not a control.* Listeners on one table in `loopback/title.go`
   (`titleSkipList`) are listed but get no request, so no title.
@@ -739,7 +739,7 @@ apart, each entry of the engine user's own shows its page title.
     `TestDiscoverTitleSkipList`.
 - *Through the dial guard.* Each connection uses `loopback.Guard.Dialer`, pinned to the engine's
   UID, which re-reads the tables at dial time. There is no second dialer. Test:
-  `TestDiscoverTitleDialsThroughTheGuard` makes the tables show another UID at dial time.
+  `TestSECUREDiscoverTitleDialsThroughTheGuard` makes the tables show another UID at dial time.
   The listener must see no connection, so a bypassed or removed guard fails the test.
 - *One fixed request.* Exactly these bytes:
   `GET / HTTP/1.1`, `Host: <loopback addr>:<port>`, `User-Agent: lem-engine-discovery`,

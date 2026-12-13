@@ -399,7 +399,7 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       tmux closes the pipe (measured: no shell blocked, pane_pipe 0 after 30 MB, tmux's memory
       unchanged). `[ -p FIFO ]` keeps an open that runs after the engine removed its FIFO from
       making a file there (measured: no file, the pipe closed; the token stays on the pane, and
-      the sweep takes it off). `TestCopyCommandNeverWaits` runs the command with no tmux,
+      the sweep takes it off). `TestSECURECopyCommandNeverWaits` runs the command with no tmux,
       under every shell there (`sh`, `bash`, `dash`, `zsh`), on Linux and on the macOS runner.
       Each redirection is a bare `exec`'s, made for good: macOS's `/bin/sh` (bash 3.2) running
       `exec cat 3<>FIFO >FIFO 3<&-` left a copy of fd 3 open in `cat` (fd 12, saved to restore
@@ -472,7 +472,7 @@ shapes. Each such place is listed here. Items marked **contract change** edit
       its attachments `"copy": false`, starts no watch, and its sweep touches nothing; it says so
       once in its log, and takes over at its next check once the holder's process has ended (the
       kernel lets the lock go with it). A directory made again under the holder is locked again
-      (`TestCopyLockDir`, with no tmux, so the macOS runner checks `flock` on a directory too). A
+      (`TestSECURECopyLockDir`, with no tmux, so the macOS runner checks `flock` on a directory too). A
       process with no usable directory runs no watch, but its sweep still closes an earlier
       engine's pipes and takes off its tokens (`TestSweepWithoutCopyDir`).
       `flock` rather than a subdirectory per process: with subdirectories each sweep would still
