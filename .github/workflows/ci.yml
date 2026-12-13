@@ -56,6 +56,18 @@ jobs:
             ./scripts/check-patch-ledger.sh
           fi
 
+      # An applied migration's pins are neither modified nor removed. On a
+      # push, against the commit the push moved main from.
+      - name: Migration pins (scripts/check-migration-pins.sh)
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            ./scripts/check-migration-pins.sh "$BEFORE"
+          else
+            ./scripts/check-migration-pins.sh
+          fi
+
       # The software on a machine is Lem Engine, "the engine": its earlier
       # name may appear only where check-terms.sh's allowlist gives a reason.
       - name: Check Lem's vocabulary (scripts/check-terms.sh)

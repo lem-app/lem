@@ -98,18 +98,18 @@ func (w *sworld) revokedOnly(jti, what string) {
 	for !seen && time.Now().Before(deadline) {
 		switch m := w.ctl.Recv(time.Until(deadline)).(type) {
 		case *wire.ConnectionRestart:
-			w.t.Fatalf("SECURE: %s: the engine was sent %+v", what, m)
+			w.t.Fatalf("%s: the engine was sent %+v", what, m)
 		case *wire.PolicyRevoke:
 			seen = slices.Contains(m.PermitIDs, jti)
 		}
 	}
 	if !seen {
-		w.t.Fatalf("SECURE: %s was not revoked on its host", what)
+		w.t.Fatalf("%s was not revoked on its host", what)
 	}
 	quiet := time.Now().Add(300 * time.Millisecond)
 	for v := w.ctl.Recv(time.Until(quiet)); v != nil; v = w.ctl.Recv(time.Until(quiet)) {
 		if m, ok := v.(*wire.ConnectionRestart); ok {
-			w.t.Fatalf("SECURE: %s: the engine was sent %+v", what, m)
+			w.t.Fatalf("%s: the engine was sent %+v", what, m)
 		}
 	}
 }
@@ -118,14 +118,14 @@ func (w *sworld) refusedRestart(sig *cptest.Socket, cid, what string) (revoked [
 	w.t.Helper()
 	v := sig.Recv(wait)
 	if e, ok := v.(*wire.BrowserConnectionError); !ok || e.CID != cid || e.Code != "rejected" {
-		w.t.Fatalf("SECURE: %s: got %T %+v, want the uniform connection.error", what, v, v)
+		w.t.Fatalf("%s: got %T %+v, want the uniform connection.error", what, v, v)
 	}
 	sig.Quiet(200 * time.Millisecond)
 	deadline := time.Now().Add(300 * time.Millisecond)
 	for v := w.ctl.Recv(time.Until(deadline)); v != nil; v = w.ctl.Recv(time.Until(deadline)) {
 		switch m := v.(type) {
 		case *wire.ConnectionRestart:
-			w.t.Fatalf("SECURE: %s: the engine was sent %+v", what, m)
+			w.t.Fatalf("%s: the engine was sent %+v", what, m)
 		case *wire.PolicyRevoke:
 			revoked = append(revoked, m.PermitIDs...)
 		}
@@ -243,7 +243,7 @@ func TestDisconnectedToAnOrphanSpendsNothing(t *testing.T) {
 	}
 }
 
-// SECURE: a socket of the same session and tab key asking for a
+// a socket of the same session and tab key asking for a
 // connection its holder still holds makes the control plane ping the
 // holder. A holder that answers is a live page: the restart is refused
 // uniformly and nothing changes (the holder keeps the connection, open,
@@ -260,11 +260,11 @@ func TestRestartLeavesALiveHolderAlone(t *testing.T) {
 		t.Fatalf("the holder got %d pings, want the probe's one", sig.Pings())
 	}
 	if slices.Contains(revoked, jti) || !w.h.Core.Hub.HoldsConn(cid) || w.h.Core.Hub.Orphan(cid) {
-		t.Fatal("SECURE: a refused restart changed the live holder's connection")
+		t.Fatal("a refused restart changed the live holder's connection")
 	}
 	w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid})
 	if d := cptest.Expect[wire.ConnectionDisconnected](t, sig, wait); d.CID != cid {
-		t.Fatalf("SECURE: the live holder no longer hears its connection: %+v", d)
+		t.Fatalf("the live holder no longer hears its connection: %+v", d)
 	}
 	twin.Quiet(200 * time.Millisecond)
 	// Its own page restarts it at once: a refused restart does not pace.
@@ -300,7 +300,7 @@ func TestRestartTakesOverASilentHolder(t *testing.T) {
 		}
 	}
 	if extended > 1 {
-		t.Fatalf("SECURE: a connection under a restart's probe was extended %d times", extended)
+		t.Fatalf("a connection under a restart's probe was extended %d times", extended)
 	}
 	if rs := cptest.Expect[wire.ConnectionRestarting](t, twin, wait); rs.CID != cid {
 		t.Fatalf("connection.restarting %+v", rs)
@@ -319,7 +319,7 @@ func TestRestartTakesOverASilentHolder(t *testing.T) {
 	}
 }
 
-// SECURE: a socket of another user, or of another sign-in session of
+// a socket of another user, or of another sign-in session of
 // the same user, never makes the control plane ping the holder: the
 // identity checks come before the probe.
 func TestRestartProbesOnlyForTheSamePrincipal(t *testing.T) {
@@ -334,7 +334,7 @@ func TestRestartProbesOnlyForTheSamePrincipal(t *testing.T) {
 	askRestart(againSig, cid)
 	w.refusedRestart(againSig, cid, "another session, the holder live")
 	if n := sig.Pings(); n != 0 {
-		t.Fatalf("SECURE: another principal's restart made the control plane ping the holder %d times", n)
+		t.Fatalf("another principal's restart made the control plane ping the holder %d times", n)
 	}
 }
 
@@ -423,7 +423,7 @@ func TestRestartBudgetPerConnection(t *testing.T) {
 	w.opened(sig, r, true)
 }
 
-// SECURE: a restart is taken only for the same user, sign-in session
+// a restart is taken only for the same user, sign-in session
 // and tab session and key, from the connection's own socket or one whose
 // own is gone, of an established connection; every other answer is the
 // uniform one an unknown cid gets, and the connection stays where it is.
@@ -434,10 +434,10 @@ func TestRestartOnlyForTheSameSessionAndKey(t *testing.T) {
 	kept := func(what string, revoked []string) {
 		t.Helper()
 		if !w.h.Core.Hub.HoldsConn(cid) {
-			t.Fatalf("SECURE: %s ended the connection", what)
+			t.Fatalf("%s ended the connection", what)
 		}
 		if slices.Contains(revoked, jti) {
-			t.Fatalf("SECURE: %s revoked the connection", what)
+			t.Fatalf("%s revoked the connection", what)
 		}
 	}
 
@@ -471,7 +471,7 @@ func token22(label string) string {
 	return protocol.EncodeBase64URL([]byte((label + "................")[:16]))
 }
 
-// SECURE: a connection still in its handshake is never restarted,
+// a connection still in its handshake is never restarted,
 // and a tab's connection only on a socket of its tab session under its
 // key, never on the dashboard's.
 func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
@@ -495,10 +495,10 @@ func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
 	other := land(t, tw.h, mint(t, tw.alice, tw.aliceID, tw.m.ID, trm2, "", "")).socket()
 	askRestart(other, tc.CID)
 	tw.refusedRestart(other, tc.CID, "a tab's connection on another tab's socket")
-	// SECURE: neither made the control plane ping the tab's live socket:
+	// neither made the control plane ping the tab's live socket:
 	// the tab session and key are checked before the probe.
 	if n := ts.Pings(); n != 0 {
-		t.Fatalf("SECURE: another tab key's restart made the control plane ping the holder %d times", n)
+		t.Fatalf("another tab key's restart made the control plane ping the holder %d times", n)
 	}
 	tw.orphaned(ts, tc.CID)
 	askRestart(dash, tc.CID)
@@ -508,7 +508,7 @@ func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
 	tw.restarted(ts2, tc.CID)
 }
 
-// SECURE: before it takes a connection back the control plane checks
+// before it takes a connection back the control plane checks
 // again what the lease's extension checks, against the engine session the
 // restart goes to. Here no lease round runs, so only the restart's own
 // check can see the user disabled, the session expired or the guest's
@@ -528,10 +528,10 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 		askRestart(sig2, cid)
 		permits := w.refusedRestart(sig2, cid, "a restart by a disabled user")
 		if !slices.Contains(permits, jti) {
-			t.Fatalf("SECURE: the disabled user's connection was not revoked: %v", permits)
+			t.Fatalf("the disabled user's connection was not revoked: %v", permits)
 		}
 		if w.h.Core.Hub.HoldsConn(cid) {
-			t.Fatal("SECURE: the disabled user's connection is still held")
+			t.Fatal("the disabled user's connection is still held")
 		}
 	})
 	// The restart's own check sees the session's expiry: no sweep runs in
@@ -553,11 +553,11 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 			e, ok := v.(*wire.BrowserConnectionError)
 			return !ok || e.CID != cid || e.Code != "rejected"
 		}() {
-			t.Fatalf("SECURE: a restart under an expired session: got %T %+v, want the uniform connection.error", v, v)
+			t.Fatalf("a restart under an expired session: got %T %+v, want the uniform connection.error", v, v)
 		}
 		w.revokedOnly(jti, "the expired session's connection")
 		if w.h.Core.Hub.HoldsConn(cid) {
-			t.Fatal("SECURE: the expired session's connection is still held")
+			t.Fatal("the expired session's connection is still held")
 		}
 	})
 	// The other order: the session's end reaches the hub first (the
@@ -575,7 +575,7 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 		}
 		w.revokedOnly(jti, "the expired session's orphan")
 		if w.h.Core.Hub.HoldsConn(cid) {
-			t.Fatal("SECURE: the expired session's orphan is still held")
+			t.Fatal("the expired session's orphan is still held")
 		}
 		if code := sig2.CloseCode(wait); code != wire.SignalingSessionEnded {
 			t.Fatalf("the expired session's socket closed with %d", code)
@@ -593,12 +593,12 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 		askRestart(sig2, cr.CID)
 		permits := w.refusedRestart(sig2, cr.CID, "a restart past the share's end")
 		if !slices.Contains(permits, jti) {
-			t.Fatalf("SECURE: the ended share's connection was not revoked: %v", permits)
+			t.Fatalf("the ended share's connection was not revoked: %v", permits)
 		}
 	})
 }
 
-// SECURE: an orphan is found by every revocation: signing out ends
+// an orphan is found by every revocation: signing out ends
 // it on its host at once, and no restart takes it back.
 func TestOrphanEndsWithTheSession(t *testing.T) {
 	w := restartSetup(t, noLeaseRounds)
@@ -610,14 +610,14 @@ func TestOrphanEndsWithTheSession(t *testing.T) {
 	}
 	_, permits := revocations(w.ctl, 500*time.Millisecond)
 	if !slices.Contains(permits, jti) {
-		t.Fatalf("SECURE: sign-out did not revoke the orphan: %v", permits)
+		t.Fatalf("sign-out did not revoke the orphan: %v", permits)
 	}
 	if w.h.Core.Hub.HoldsConn(cid) {
-		t.Fatal("SECURE: the orphan is still held after sign-out")
+		t.Fatal("the orphan is still held after sign-out")
 	}
 }
 
-// SECURE: an orphan ends with every other authority it runs under:
+// an orphan ends with every other authority it runs under:
 // its machine removed, its share revoked. No restart takes it back after.
 func TestOrphanEndsWithItsAuthority(t *testing.T) {
 	t.Run("the machine is removed", func(t *testing.T) {
@@ -632,7 +632,7 @@ func TestOrphanEndsWithItsAuthority(t *testing.T) {
 		sig2 := w.alice.Signal()
 		askRestart(sig2, cid)
 		if e := cptest.Expect[wire.BrowserConnectionError](t, sig2, wait); e.CID != cid {
-			t.Fatalf("SECURE: %+v", e)
+			t.Fatalf("%+v", e)
 		}
 	})
 	t.Run("the share is revoked", func(t *testing.T) {
@@ -696,7 +696,7 @@ func TestOrphanLapses(t *testing.T) {
 	close(release)
 	for time.Now().Before(deadline) {
 		if le, ok := w.ctl.Recv(50 * time.Millisecond).(*wire.LeaseExtend); ok && le.CID == cid {
-			t.Fatal("SECURE: an orphan was extended")
+			t.Fatal("an orphan was extended")
 		}
 	}
 	if w.h.Core.Hub.HoldsConn(cid) {
@@ -707,7 +707,7 @@ func TestOrphanLapses(t *testing.T) {
 	w.refusedRestart(sig2, cid, "a lapsed connection")
 }
 
-// SECURE: a lease round decides the extension again, under the lock,
+// a lease round decides the extension again, under the lock,
 // when it sends it. A connection that, while the round checked it (the
 // checks read the database, unlocked), became an orphan, lost its socket,
 // came under a restart's probe or was forgotten is neither extended on
@@ -778,20 +778,20 @@ func TestLeaseRoundDecidesAgainUnderTheLock(t *testing.T) {
 			}
 			for deadline := time.Now().Add(3 * cptest.FastTiming.LeaseExtend); time.Now().Before(deadline); {
 				if le, ok := w.ctl.Recv(time.Until(deadline)).(*wire.LeaseExtend); ok && le.CID == cid {
-					t.Fatal("SECURE: the round that checked it extended it on the engine")
+					t.Fatal("the round that checked it extended it on the engine")
 				}
 			}
 			if w.h.Core.Hub.HoldsConn(cid) != tc.held {
 				t.Fatalf("held: %v, want %v", !tc.held, tc.held)
 			}
 			if got := w.h.Core.Hub.Extended(cid); tc.held && !got.Equal(r.extended) {
-				t.Fatalf("SECURE: the round renewed its lease in the hub: %v, was %v", got, r.extended)
+				t.Fatalf("the round renewed its lease in the hub: %v, was %v", got, r.extended)
 			}
 		})
 	}
 }
 
-// SECURE: a restart whose asking socket closes while the restart is
+// a restart whose asking socket closes while the restart is
 // checked (the database, the servers' minting) takes nothing back: the
 // connection stays an orphan, is neither extended on the engine nor
 // renewed in the hub, and the engine is asked for no restart. The socket
@@ -829,19 +829,19 @@ func TestRestartByAClosedSocketTakesNothingBack(t *testing.T) {
 		switch m := w.ctl.Recv(time.Until(deadline)).(type) {
 		case *wire.LeaseExtend:
 			if m.CID == cid {
-				t.Fatal("SECURE: a closed socket's restart extended the orphan")
+				t.Fatal("a closed socket's restart extended the orphan")
 			}
 		case *wire.ConnectionRestart:
 			if m.CID == cid {
-				t.Fatal("SECURE: a closed socket's restart reached the engine")
+				t.Fatal("a closed socket's restart reached the engine")
 			}
 		}
 	}
 	if !w.h.Core.Hub.Orphan(cid) {
-		t.Fatal("SECURE: a closed socket took the orphan back")
+		t.Fatal("a closed socket took the orphan back")
 	}
 	if got := w.h.Core.Hub.Extended(cid); !got.Equal(extended) {
-		t.Fatalf("SECURE: the hub renewed the orphan's lease: %v, was %v", got, extended)
+		t.Fatalf("the hub renewed the orphan's lease: %v, was %v", got, extended)
 	}
 }
 
@@ -900,7 +900,7 @@ func TestRestartNeedsVersionFive(t *testing.T) {
 	}
 }
 
-// SECURE: a restart's servers are minted and charged as a new
+// a restart's servers are minted and charged as a new
 // connection's: over the relay allowance an auto connection gets STUN
 // alone, and a relay-only one is refused, uniformly.
 func TestRestartServersFollowTheRelayAllowance(t *testing.T) {
@@ -915,10 +915,10 @@ func TestRestartServersFollowTheRelayAllowance(t *testing.T) {
 	askRestart(sig, auto)
 	rs, rq := w.restarted(sig, auto)
 	if n, creds := turnEntries(rs.ICEServers); n != 0 || creds {
-		t.Fatalf("SECURE: over the allowance a restart got relay servers: %+v", rs.ICEServers)
+		t.Fatalf("over the allowance a restart got relay servers: %+v", rs.ICEServers)
 	}
 	if n, creds := turnEntries(rq.ICEServers); n != 0 || creds {
-		t.Fatalf("SECURE: over the allowance the host got relay servers: %+v", rq.ICEServers)
+		t.Fatalf("over the allowance the host got relay servers: %+v", rq.ICEServers)
 	}
 	askRestart(sig, relayOnly)
 	w.refusedRestart(sig, relayOnly, "a relay-only restart over the allowance")
@@ -953,7 +953,7 @@ func TestRestartKeepsTheGuestLimits(t *testing.T) {
 	w.refusedRestart(sig2, first.CID, "a guest's orphan taken back past the per-person limit")
 }
 
-// SECURE: a socket that answered a restart's probe is not probed
+// a socket that answered a restart's probe is not probed
 // again for RestartProbeCooldown: a twin asking again is refused at once,
 // with no ping, so repeated asks can neither keep the holder's extension
 // suspended nor fish for a late pong.
@@ -967,10 +967,10 @@ func TestRestartProbeCooldown(t *testing.T) {
 		w.refusedRestart(twin, cid, "a twin's restart while the holder answers")
 	}
 	if n := sig.Pings(); n != 1 {
-		t.Fatalf("SECURE: the live holder was pinged %d times within the cooldown, want 1", n)
+		t.Fatalf("the live holder was pinged %d times within the cooldown, want 1", n)
 	}
 	if w.h.Core.Hub.Probing(cid) || !w.h.Core.Hub.HoldsConn(cid) || w.h.Core.Hub.Orphan(cid) {
-		t.Fatal("SECURE: refused restarts changed the live holder's connection")
+		t.Fatal("refused restarts changed the live holder's connection")
 	}
 }
 
@@ -1078,7 +1078,7 @@ func TestRestartRefusedOnItsOwnSocketCanBeReplaced(t *testing.T) {
 	}
 }
 
-// SECURE: only a pong that echoes the probe's own ping counts: a
+// only a pong that echoes the probe's own ping counts: a
 // holder whose pongs carry anything else is silent, and is taken over.
 func TestRestartProbeNeedsItsOwnPong(t *testing.T) {
 	w := restartSetup(t, noLeaseRounds)
@@ -1088,11 +1088,11 @@ func TestRestartProbeNeedsItsOwnPong(t *testing.T) {
 	twin := w.alice.Signal()
 	askRestart(twin, cid)
 	if rs := cptest.Expect[wire.ConnectionRestarting](t, twin, wait); rs.CID != cid {
-		t.Fatalf("SECURE: a pong with another payload counted as the holder's answer: %+v", rs)
+		t.Fatalf("a pong with another payload counted as the holder's answer: %+v", rs)
 	}
 }
 
-// SECURE: a silent holder's other established connections, which no
+// a silent holder's other established connections, which no
 // restart asked for, become orphans with it: never extended, and found by
 // every revocation.
 func TestSilentHolderOrphansItsOtherConnections(t *testing.T) {
@@ -1105,18 +1105,18 @@ func TestSilentHolderOrphansItsOtherConnections(t *testing.T) {
 	askRestart(twin, cid)
 	w.restarted(twin, cid)
 	if !w.h.Core.Hub.Orphan(other) {
-		t.Fatal("SECURE: the silent holder's other connection is not an orphan")
+		t.Fatal("the silent holder's other connection is not an orphan")
 	}
 	if r := w.alice.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("logout: %d %s", r.Status, r.Body)
 	}
 	_, permits := revocations(w.ctl, 500*time.Millisecond)
 	if !slices.Contains(permits, otherJTI) || w.h.Core.Hub.HoldsConn(other) {
-		t.Fatalf("SECURE: sign-out did not revoke the silent holder's other connection: %v", permits)
+		t.Fatalf("sign-out did not revoke the silent holder's other connection: %v", permits)
 	}
 }
 
-// SECURE: a revocation during the probe's wait refuses the restart:
+// a revocation during the probe's wait refuses the restart:
 // the machine is removed while the control plane waits on the holder.
 func TestRestartRevokedDuringTheProbe(t *testing.T) {
 	w := restartSetup(t, noLeaseRounds)
@@ -1133,14 +1133,14 @@ func TestRestartRevokedDuringTheProbe(t *testing.T) {
 		switch m := twin.Recv(wait).(type) {
 		case *wire.BrowserConnectionError:
 			if m.CID != cid || m.Code != "rejected" {
-				t.Fatalf("SECURE: %+v", m)
+				t.Fatalf("%+v", m)
 			}
 			if w.h.Core.Hub.HoldsConn(cid) {
-				t.Fatal("SECURE: the removed machine's connection is still held")
+				t.Fatal("the removed machine's connection is still held")
 			}
 			return
 		case *wire.ConnectionRestarting:
-			t.Fatalf("SECURE: a restart taken during the probe after the machine was removed: %+v", m)
+			t.Fatalf("a restart taken during the probe after the machine was removed: %+v", m)
 		case nil:
 			t.Fatal("no answer to the restart")
 		}

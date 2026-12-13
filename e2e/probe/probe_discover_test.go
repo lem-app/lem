@@ -59,7 +59,7 @@ func TestAppDiscover(t *testing.T) {
 	}
 	other, _ := ecdh.P256().GenerateKey(rand.Reader)
 	if _, err := protocol.OpenDiscovery(other, doc.Key, sealed); err == nil {
-		t.Fatal("SECURE: the answer opened with another key")
+		t.Fatal("the answer opened with another key")
 	}
 	pt, err := protocol.OpenDiscovery(k, doc.Key, sealed)
 	if err != nil {
@@ -85,6 +85,6 @@ func TestAppDiscover(t *testing.T) {
 	bsig := b.Signal()
 	bdoc, _ := AppDiscover(t, m)
 	if r, st, _ := bsig.Operation(m, bdoc); r != nil || st != http.StatusNotFound {
-		t.Fatalf("SECURE: another account's app.discover on alice's machine: %+v %d", r, st)
+		t.Fatalf("another account's app.discover on alice's machine: %+v %d", r, st)
 	}
 }

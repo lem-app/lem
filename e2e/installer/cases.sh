@@ -466,11 +466,11 @@ check "chain: lem status (0.2.0's binary) says why" bash -c \
 # automatic restart as Result=exit-code ("Start request repeated too
 # quickly" in the journal), not start-limit-hit (the first GitHub run), so
 # the check is the outcome: failed, and no further restart.
-s05() { echo "$(show lem-engine.service ActiveState) restarts=$(show lem-engine.service NRestarts)"; }
-for _ in $(seq 1 60); do case "$(s05)" in failed\ *) break ;; esac; sleep 1; done
-first="$(s05)"
+engine_restarts() { echo "$(show lem-engine.service ActiveState) restarts=$(show lem-engine.service NRestarts)"; }
+for _ in $(seq 1 60); do case "$(engine_restarts)" in failed\ *) break ;; esac; sleep 1; done
+first="$(engine_restarts)"
 sleep 6
-second="$(s05)"
+second="$(engine_restarts)"
 check "chain: the crash-looping engine stops at its start limit and stays stopped [$first, then $second]" \
   bash -c "case '$first' in failed\ *) test '$second' = '$first' ;; *) false ;; esac"
 check "chain: the shell survived" alive
@@ -572,20 +572,20 @@ case_onecommand() {
   check "one command: ... the printed command is absolute, names this staging directory and the --cp ($resume)" bash -c '
     case "$1" in "$2/current/lem install --from $2/.staging-"*" --cp $3") d="${1#* --from }"; test -d "${d%% --cp *}" ;; *) false ;; esac' _ "$resume" "$LIB" "$cpo"
 
-  # SECURE: no terminal: "yes" on stdin never answers; enrollment does not
+  # no terminal: "yes" on stdin never answers; enrollment does not
   # start without --expect-issuer and --expect-account.
   local starts0
   starts0="$(grep -c 'enroll start' "$LOG")"
   printf 'yes\n' | setsid -w su -l "$U" -c "$LIB/current/lem enroll --cp $cpo" >"$OUT" 2>&1
   rc=$?
-  check "SECURE: one command: no terminal, yes piped into lem enroll: refused before any request (rc $rc)" bash -c \
+  check "one command: no terminal, yes piped into lem enroll: refused before any request (rc $rc)" bash -c \
     "test $rc = 2 && test \"\$(grep -c 'enroll start' $LOG)\" = $starts0 && test ! -e $H/.local/state/lem/enrollment.json"
 
-  # SECURE: a terminal and piped stdin: the answer comes from the terminal
+  # a terminal and piped stdin: the answer comes from the terminal
   # only. "yes" piped in, "no" typed: rejected, not enrolled.
   on_tty "printf 'yes\\nyes\\n' | $LIB/current/lem enroll --cp $cpo" "$CONSENT" no
   rc=$?
-  check "SECURE: one command: yes piped, no typed at the terminal: rejected, not enrolled (rc $rc)" bash -c \
+  check "one command: yes piped, no typed at the terminal: rejected, not enrolled (rc $rc)" bash -c \
     "test $rc != 0 && test \"\$(grep -c 'enroll decision reject' $LOG)\" = $((rej0 + 1)) && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $acc0 && test ! -e $H/.local/state/lem/enrollment.json"
 
   # (c) The printed command, pasted verbatim at a terminal: enrols (yes

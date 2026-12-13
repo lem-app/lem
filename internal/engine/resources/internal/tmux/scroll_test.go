@@ -204,7 +204,7 @@ func TestScrollWithViewerLast(t *testing.T) {
 	}
 	for _, n := range []int{2, -1} {
 		if err := p.Scroll(ctx, id, n); err != nil {
-			t.Fatalf("SECURE: the owner's scroll with a viewer used last: %v", err)
+			t.Fatalf("the owner's scroll with a viewer used last: %v", err)
 		}
 	}
 	var got []byte

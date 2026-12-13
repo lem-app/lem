@@ -21,10 +21,10 @@ import (
 	"testing"
 )
 
-// SECURE: a socket path the engine is handed
+// a socket path the engine is handed
 // (darwin's LEM_TMUX_SOCK) is used only in a directory that is this
 // user's own, a real directory, and writable by no one else.
-func TestSECURECheckSocketDir(t *testing.T) {
+func TestCheckSocketDir(t *testing.T) {
 	uid := os.Geteuid()
 	run := filepath.Join(t.TempDir(), "run")
 	if err := os.Mkdir(run, 0o700); err != nil {
@@ -41,14 +41,14 @@ func TestSECURECheckSocketDir(t *testing.T) {
 		t.Fatalf("0755: %v", err)
 	}
 	if err := checkSocketDir(sock, uid+1); err == nil {
-		t.Error("SECURE: a directory owned by another uid accepted")
+		t.Error("a directory owned by another uid accepted")
 	}
 	for _, mode := range []os.FileMode{0o770, 0o702, 0o777, 0o777 | os.ModeSticky} {
 		if err := os.Chmod(run, mode); err != nil {
 			t.Fatal(err)
 		}
 		if err := checkSocketDir(sock, uid); err == nil {
-			t.Errorf("SECURE: a directory of mode %v accepted", mode)
+			t.Errorf("a directory of mode %v accepted", mode)
 		}
 	}
 	if err := os.Chmod(run, 0o700); err != nil {
@@ -59,7 +59,7 @@ func TestSECURECheckSocketDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := checkSocketDir(filepath.Join(link, "tmux.sock"), uid); err == nil {
-		t.Error("SECURE: a symlinked directory accepted")
+		t.Error("a symlinked directory accepted")
 	}
 	for _, p := range []string{"", "tmux.sock", "run/tmux.sock", run + "/../run/tmux.sock", run + "//tmux.sock", filepath.Join(run, "missing", "tmux.sock")} {
 		if err := checkSocketDir(p, uid); err == nil {

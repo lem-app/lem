@@ -227,7 +227,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 	}
 }
 
-// SECURE: the share.grant the CP builds for an app, a
+// the share.grant the CP builds for an app, a
 // grant or a repin, cannot be encoded for a session below 4, whatever the
 // routes checked before; a terminal's still can from 2. Without the gate
 // (encodeGrant not checking the version) an engine at 2 or 3, which
@@ -237,7 +237,7 @@ func TestAppGrantNeverEncodedBelowV4(t *testing.T) {
 	for _, v := range []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery} {
 		for _, repin := range []bool{false, true} {
 			if b, err := live.EncodeGrantAt(v, store.KindApp, app1, protocol.RoleAppUser, repin); err == nil {
-				t.Errorf("SECURE: an app share.grant (repin %v) for a session at %d: %s", repin, v, b)
+				t.Errorf("an app share.grant (repin %v) for a session at %d: %s", repin, v, b)
 			}
 		}
 	}
@@ -272,7 +272,7 @@ func TestAppShareCreate(t *testing.T) {
 	}
 	for _, c := range []struct{ res, role string }{{app2, "terminal.viewer"}, {app2, "terminal.typist"}, {trm, use}} {
 		if r := w.tryInvite(c.res, c.role, ""); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
-			t.Errorf("SECURE: %s with %s: %d %s", c.res, c.role, r.Status, r.Body)
+			t.Errorf("%s with %s: %d %s", c.res, c.role, r.Status, r.Body)
 		}
 	}
 	if r := w.tryInviteFor(app2, use, "", 91*24*time.Hour); r.Status != http.StatusBadRequest {
@@ -292,7 +292,7 @@ func TestAppShareCreate(t *testing.T) {
 
 // ---- the deployment's gate ----------------------------------------------------------
 
-// SECURE: where apps cannot be shared (resource frames
+// where apps cannot be shared (resource frames
 // same-site with the dashboard), every app route is the uniform not_found
 // of a share or app that does not exist: inviting, confirming, Continue
 // sharing, a guest connection, even to an active share; an email
@@ -302,7 +302,7 @@ func TestAppsOffIsNotFound(t *testing.T) {
 	w := appSetup(t, wire.VersionAppSharing, true)
 	ghost := w.tryInvite(app3, use, "")
 	if r := w.tryInvite(app1, use, ""); r.Status != http.StatusNotFound || !same(r, ghost) {
-		t.Fatalf("SECURE: an app invitation where apps are not shared: %d %s", r.Status, r.Body)
+		t.Fatalf("an app invitation where apps are not shared: %d %s", r.Status, r.Body)
 	}
 	if r := w.tryInvite(trm, "terminal.viewer", ""); r.Status != http.StatusCreated {
 		t.Fatalf("a terminal invitation: %d %s", r.Status, r.Body)
@@ -312,7 +312,7 @@ func TestAppsOffIsNotFound(t *testing.T) {
 	// A lease extension (and the re-read after a guest connection is
 	// recorded) refuses an app guest here, even under an active share.
 	if w.h.Core.Hub.GuestStillAllowed(t.Context(), s.ID, w.bobID, w.aliceID, w.m.ID, app1, w.h.Clock.Now()) {
-		t.Fatalf("SECURE: an app guest's lease extended where apps are not shared")
+		t.Fatalf("an app guest's lease extended where apps are not shared")
 	}
 	for name, r := range map[string]*cptest.Response{
 		"confirm": w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/confirm", w.terms(s.ID)),
@@ -329,7 +329,7 @@ func TestAppsOffIsNotFound(t *testing.T) {
 			want = w.alice.Do(http.MethodPost, "/v1/shares/"+noShare+"/repin", nil)
 		}
 		if r.Status != http.StatusNotFound || !same(r, want) {
-			t.Errorf("SECURE: apps off, %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("apps off, %s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
@@ -338,10 +338,10 @@ func TestAppsOffIsNotFound(t *testing.T) {
 	// for the owner, and nothing reaches the engine.
 	em, etok := w.plantInvitation(app2, cptest.Bob.Email, w.alice.Principal().Session.SID)
 	if r, _, _ := w.acceptWith(w.bob, etok, "", nil); shareOf(t, r).State != "accepted" {
-		t.Fatalf("SECURE: an email acceptance where apps are not shared: %s", r.Body)
+		t.Fatalf("an email acceptance where apps are not shared: %s", r.Body)
 	}
 	if st := w.stored(em.ID); st.State != store.ShareAccepted {
-		t.Fatalf("SECURE: the email share %+v", st)
+		t.Fatalf("the email share %+v", st)
 	}
 	// Stopping it still works.
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/revoke", nil); r.Status != http.StatusNoContent {
@@ -351,7 +351,7 @@ func TestAppsOffIsNotFound(t *testing.T) {
 
 // ---- the version gate on the routes ------------------------------------------------
 
-// SECURE: on an engine at 3, confirming an app share is
+// on an engine at 3, confirming an app share is
 // engine_outdated and nothing reaches the engine (the share stays
 // accepted); an email acceptance gives nothing, and the share waits for
 // the owner; Continue sharing is engine_outdated; a guest connection to an
@@ -365,7 +365,7 @@ func TestAppShareEngineBelowV4(t *testing.T) {
 	sv, tok := w.invite(app1, use, "")
 	w.accept(w.bob, tok)
 	if r, _ := w.confirm(w.alice, sv.ID, nil); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-		t.Fatalf("SECURE: confirm on an engine at 3: %d %s", r.Status, r.Body)
+		t.Fatalf("confirm on an engine at 3: %d %s", r.Status, r.Body)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 	if s := w.stored(sv.ID); s.State != store.ShareAccepted {
@@ -373,7 +373,7 @@ func TestAppShareEngineBelowV4(t *testing.T) {
 	}
 	em, etok := w.invite(app2, use, cptest.Bob.Email)
 	if r, _, _ := w.acceptWith(w.bob, etok, "", nil); shareOf(t, r).State != "accepted" {
-		t.Fatalf("SECURE: an email acceptance on an engine at 3: %s", r.Body)
+		t.Fatalf("an email acceptance on an engine at 3: %s", r.Body)
 	}
 	if s := w.stored(em.ID); s.State != store.ShareAccepted {
 		t.Fatalf("the email share %+v", s)
@@ -382,10 +382,10 @@ func TestAppShareEngineBelowV4(t *testing.T) {
 	s := w.plantApp(app2, true)
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, app2, "auto"); r.Status != http.StatusNotFound ||
 		!same(r, w.bob.GuestConnection(noShare, w.m.ID, app2, "auto")) {
-		t.Fatalf("SECURE: a guest connection to an app on an engine at 3: %d %s", r.Status, r.Body)
+		t.Fatalf("a guest connection to an app on an engine at 3: %d %s", r.Status, r.Body)
 	}
 	if r, _ := w.repin(w.alice, s.ID, nil); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-		t.Fatalf("SECURE: Continue sharing on an engine at 3: %d %s", r.Status, r.Body)
+		t.Fatalf("Continue sharing on an engine at 3: %d %s", r.Status, r.Body)
 	}
 
 	// Offline at 4.
@@ -401,7 +401,7 @@ func TestAppShareEngineBelowV4(t *testing.T) {
 	}
 }
 
-// SECURE (messages.md, the version gate): reconciling with an engine
+// The version gate: reconciling with an engine
 // below 4 revokes every app grant it reports, the CP's or not, and ends
 // that machine's active app shares lost_on_machine; terminal grants are
 // untouched. At 4 the same grant stays. Without it an engine at 3 would
@@ -414,10 +414,10 @@ func TestReconcileBelowV4EndsAppShares(t *testing.T) {
 		Grantee: wire.ShareGrantee{Kind: "user", Sub: w.bobID}, Role: use, NotAfter: s.NotAfter.UnixMilli()}
 	revoked := w.snap(item(term), grantOf(s), stray)
 	if !slices.Contains(revoked, s.ID) || !slices.Contains(revoked, stray.ID) || slices.Contains(revoked, term.ID) {
-		t.Fatalf("SECURE: revoked %v", revoked)
+		t.Fatalf("revoked %v", revoked)
 	}
 	if st := w.stored(s.ID); st.State != store.ShareEnded || st.EndReason != store.EndLostOnMachine {
-		t.Fatalf("SECURE: the app share after reconciling at 3 %+v", st)
+		t.Fatalf("the app share after reconciling at 3 %+v", st)
 	}
 	if st := w.stored(term.ID); st.State != store.ShareActive {
 		t.Fatalf("the terminal share %+v", st)
@@ -454,7 +454,7 @@ func TestAppGuestConnection(t *testing.T) {
 		"the app share on another app": w.bob.GuestConnection(s.ID, w.m.ID, app2, "auto"),
 	} {
 		if r.Status != http.StatusNotFound || !same(r, ghost) {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	r := w.bob.GuestConnection(s.ID, w.m.ID, app1, "auto")
@@ -466,12 +466,12 @@ func TestAppGuestConnection(t *testing.T) {
 	}
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, app1, "auto"); r.Status != http.StatusTooManyRequests ||
 		limitOf(t, r) != live.LimitGuestConnectionsPerPerson {
-		t.Fatalf("SECURE: Bob's third: %d %s", r.Status, r.Body)
+		t.Fatalf("Bob's third: %d %s", r.Status, r.Body)
 	}
 	cr := cptest.Body[wire.ConnectionCreateResponse](t, r, "connection.create.response")
 	if c := claims(t, cr.Permit); c["act"] != string(protocol.ActAppOpen) || c["res"] != app1 || c["grt"] != s.ID ||
 		c["sub"] != w.bobID {
-		t.Fatalf("SECURE: the guest permit %v", c)
+		t.Fatalf("the guest permit %v", c)
 	}
 	for who, b := range map[string]*cptest.Browser{"Alice": w.alice, "Bob": w.bob} {
 		var v wire.ShareView
@@ -525,7 +525,7 @@ func TestRepin(t *testing.T) {
 	for who, b := range map[string]*cptest.Browser{"Bob": w.bob, "Carol": carol, "a stranger": dave} {
 		r, _ := w.repin(b, s.ID, nil)
 		if ghost, _ := w.repin(b, noShare, nil); r.Status != http.StatusNotFound || !same(r, ghost) {
-			t.Errorf("SECURE: %s continues sharing: %d %s", who, r.Status, r.Body)
+			t.Errorf("%s continues sharing: %d %s", who, r.Status, r.Body)
 		}
 	}
 	if r, _ := w.repin(w.alice, ts.ID, nil); r.Status != http.StatusConflict {
@@ -537,7 +537,7 @@ func TestRepin(t *testing.T) {
 	// A fresh re-authentication.
 	w.h.Clock.Advance(11 * time.Minute)
 	if r, _ := w.repin(w.alice, s.ID, nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
-		t.Fatalf("SECURE: Continue sharing without a step-up: %d %s", r.Status, r.Body)
+		t.Fatalf("Continue sharing without a step-up: %d %s", r.Status, r.Body)
 	}
 	w.alice.StepUp(cptest.Alice.Subject)
 	// The engine refuses, then does not answer: unavailable, still held.
@@ -570,10 +570,10 @@ func TestRepin(t *testing.T) {
 	if doc.Target != (wire.Ref{Kind: "app", ID: app1}) || !doc.Args.Repin || doc.Args.GrantID != s.ID ||
 		doc.Args.Grantee != (wire.ShareGrantee{Kind: "user", Sub: w.bobID}) || doc.Args.Role != use ||
 		doc.Args.NotAfter != *s.NotAfter || doc.Args.Display != "" {
-		t.Fatalf("SECURE: the repin's share.grant %+v", doc)
+		t.Fatalf("the repin's share.grant %+v", doc)
 	}
 	if c := claims(t, req.Permit); c["sub"] != w.aliceID || c["act"] != string(protocol.ActShareGrant) || c["res"] != app1 {
-		t.Fatalf("SECURE: the repin's permit %v", c)
+		t.Fatalf("the repin's permit %v", c)
 	}
 	out := cptest.Body[wire.ShareResponse](t, r, "share.response").Share
 	if out.Held != "" || out.State != "active" || out.NotAfter == nil || *out.NotAfter != *s.NotAfter {
@@ -632,12 +632,12 @@ func TestAppLifecycle(t *testing.T) {
 	w.apps = append(w.apps, cptest.App(app3, 5173))
 	w.snap()
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, app3, "auto"); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: the old share opens the new app: %d %s", r.Status, r.Body)
+		t.Fatalf("the old share opens the new app: %d %s", r.Status, r.Body)
 	}
 	l := cptest.Body[wire.SharedListResponse](t, w.bob.Do(http.MethodGet, "/v1/shared", nil), "shared.list.response")
 	for _, v := range l.Shares {
 		if v.Resource == app3 {
-			t.Fatalf("SECURE: a share of the new app %+v", v)
+			t.Fatalf("a share of the new app %+v", v)
 		}
 	}
 }
@@ -665,7 +665,7 @@ func TestAppPresence(t *testing.T) {
 
 // ---- the wrong party, route by route --------------------------------------------
 
-// SECURE: every share route for an app share answers the wrong party with
+// every share route for an app share answers the wrong party with
 // the uniform not_found of a share that does not exist, byte for byte:
 // the owner's routes to the grantee, another grantee of the same app and
 // a stranger; the grantee's routes to the other grantee and the stranger.
@@ -691,44 +691,44 @@ func TestAppShareRoutesWrongParty(t *testing.T) {
 	for who, b := range map[string]*cptest.Browser{"Bob": w.bob, "Carol": carol, "a stranger": dave} {
 		for _, rt := range owners {
 			if r := call(b, s.ID, rt); r.Status != http.StatusNotFound || !same(r, call(b, noShare, rt)) {
-				t.Errorf("SECURE: %s, %s %s: %d %s", who, rt.method, rt.path, r.Status, r.Body)
+				t.Errorf("%s, %s %s: %d %s", who, rt.method, rt.path, r.Status, r.Body)
 			}
 		}
 	}
 	for who, b := range map[string]*cptest.Browser{"Carol": carol, "a stranger": dave} {
 		if r := b.Do(http.MethodPost, "/v1/shares/"+s.ID+"/leave", nil); r.Status != http.StatusNotFound ||
 			!same(r, b.Do(http.MethodPost, "/v1/shares/"+noShare+"/leave", nil)) {
-			t.Errorf("SECURE: %s leaves Bob's share: %d %s", who, r.Status, r.Body)
+			t.Errorf("%s leaves Bob's share: %d %s", who, r.Status, r.Body)
 		}
 		if r := b.Do(http.MethodGet, "/v1/shared/"+s.ID+"/presence", nil); r.Status != http.StatusNotFound ||
 			!same(r, b.Do(http.MethodGet, "/v1/shared/"+noShare+"/presence", nil)) {
-			t.Errorf("SECURE: %s reads presence by Bob's share: %d %s", who, r.Status, r.Body)
+			t.Errorf("%s reads presence by Bob's share: %d %s", who, r.Status, r.Body)
 		}
 		if r := b.GuestConnection(s.ID, w.m.ID, app1, "auto"); r.Status != http.StatusNotFound ||
 			!same(r, b.GuestConnection(noShare, w.m.ID, app1, "auto")) {
-			t.Errorf("SECURE: %s connects by Bob's share: %d %s", who, r.Status, r.Body)
+			t.Errorf("%s connects by Bob's share: %d %s", who, r.Status, r.Body)
 		}
 		if _, ok := w.sharedView(b, s.ID); ok {
-			t.Errorf("SECURE: Bob's share in %s's Shared with me", who)
+			t.Errorf("Bob's share in %s's Shared with me", who)
 		}
 	}
 	if r := w.bob.Do(http.MethodGet, "/v1/machines/"+w.m.ID+"/presence", nil); r.Status != http.StatusNotFound {
-		t.Errorf("SECURE: Bob reads the machine's presence: %d %s", r.Status, r.Body)
+		t.Errorf("Bob reads the machine's presence: %d %s", r.Status, r.Body)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 	if st := w.stored(s.ID); st.State != store.ShareActive || st.Held != store.HeldListenerChanged {
-		t.Fatalf("SECURE: the wrong parties changed it %+v", st)
+		t.Fatalf("the wrong parties changed it %+v", st)
 	}
 	// Bob may leave his own; the engine's grant is revoked.
 	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+s.ID+"/leave", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("Bob leaves: %d %s", r.Status, r.Body)
 	}
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); !slices.Contains(g, s.ID) {
-		t.Fatalf("SECURE: the app grant was not revoked: %v", g)
+		t.Fatalf("the app grant was not revoked: %v", g)
 	}
 }
 
-// SECURE: Stop sharing an app closes the guest's connection and revokes
+// Stop sharing an app closes the guest's connection and revokes
 // the grant on the engine, as for a terminal.
 func TestStopSharingAnApp(t *testing.T) {
 	w := appSetup(t, wire.VersionAppSharing, false)
@@ -739,9 +739,9 @@ func TestStopSharingAnApp(t *testing.T) {
 		t.Fatalf("Stop sharing: %d %s", r.Status, r.Body)
 	}
 	if cl := cptest.Expect[wire.ConnectionClosed](t, sig, wait); cl.CID != cr.CID || cl.Reason != "revoked" {
-		t.Fatalf("SECURE: Bob's connection %+v", cl)
+		t.Fatalf("Bob's connection %+v", cl)
 	}
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); !slices.Contains(g, s.ID) {
-		t.Fatalf("SECURE: the grant was not revoked: %v", g)
+		t.Fatalf("the grant was not revoked: %v", g)
 	}
 }

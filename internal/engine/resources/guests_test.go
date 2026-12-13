@@ -30,7 +30,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// SECURE: a guest's input,
+// a guest's input,
 // a typist's or a viewer's, never opens the terminal's program-copy watch,
 // and no guest attachment is handed a copy. The owner's attachment takes
 // copies, so the watch runs; after a quiet spell longer than its window,
@@ -69,7 +69,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	vout := collect(view)
 	waitClients(t, e, a, 3, 3*time.Second)
 	if typ.WantsCopies() || view.WantsCopies() {
-		t.Errorf("SECURE: a guest attachment takes copies (typist %v, viewer %v)", typ.WantsCopies(), view.WantsCopies())
+		t.Errorf("a guest attachment takes copies (typist %v, viewer %v)", typ.WantsCopies(), view.WantsCopies())
 	}
 	// The SYN reply's "copy" (CarriesCopies): true for the owner, whose
 	// attachment the engine can carry copies to; false for a guest's, which
@@ -94,7 +94,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	if out.has(osc("from the typist")) || tout.has(osc("from the typist")) || vout.has(osc("from the typist")) || copied(a) != 0 {
-		t.Fatalf("SECURE: a typist's input opened the copy watch (%d copies)", copied(a))
+		t.Fatalf("a typist's input opened the copy watch (%d copies)", copied(a))
 	}
 	time.Sleep(window + 400*time.Millisecond)
 	// A viewer's input (dropped) opens nothing either: a copy printed just
@@ -105,7 +105,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	typed(t, e, "=lem-"+a+":", printfSet("after the viewer", "vw"), "vw")
 	time.Sleep(300 * time.Millisecond)
 	if out.has(osc("after the viewer")) || vout.has(osc("after the viewer")) || copied(a) != 0 {
-		t.Fatalf("SECURE: a viewer's input opened the copy watch (%d copies)", copied(a))
+		t.Fatalf("a viewer's input opened the copy watch (%d copies)", copied(a))
 	}
 	// With the typist gone (no copies while one is attached), the
 	// owner's copy reaches the owner, and no guest.
@@ -119,11 +119,11 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	if tout.has(osc("from the owner")) || vout.has(osc("from the owner")) {
-		t.Fatal("SECURE: a copy reached a guest attachment")
+		t.Fatal("a copy reached a guest attachment")
 	}
 }
 
-// SECURE: while a guest who
+// while a guest who
 // can type is attached, the terminal has no program-copy watch, so even a
 // copy made around the owner's own input reaches no one; the first typist
 // says so once in the join line; the watch comes back as the last typist
@@ -167,7 +167,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	waitClients(t, e, a, 4, 3*time.Second)
 	time.Sleep(300 * time.Millisecond)
 	if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
-		t.Fatalf("SECURE: %d copy watches with typists attached", n)
+		t.Fatalf("%d copy watches with typists attached", n)
 	}
 	// The owner's own input, then a copy: no watch reads it.
 	if _, err := own.Write([]byte(printfSet("while they type", "wt"))); err != nil {
@@ -178,7 +178,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	}
 	time.Sleep(500 * time.Millisecond)
 	if out.has(osc("while they type")) || copied(a) != 0 {
-		t.Fatalf("SECURE: a copy reached the owner while a guest can type (%d copies)", copied(a))
+		t.Fatalf("a copy reached the owner while a guest can type (%d copies)", copied(a))
 	}
 	// Each line goes to every attached client: the pause is said in one
 	// line (one distinct message), once, after the first typist's join.
@@ -206,7 +206,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	_ = typs[0].Close()
 	time.Sleep(300 * time.Millisecond)
 	if n := e.m.CopyWatches(); n != 0 {
-		t.Fatalf("SECURE: the watch is back with a typist attached (%d)", n)
+		t.Fatalf("the watch is back with a typist attached (%d)", n)
 	}
 	_ = typs[1].Close()
 	// Not at once: copyResumeDelay after the last typist left.
@@ -220,7 +220,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	typed(t, e, "=lem-"+a+":", printfSet("before the owner types again", "bo"), "bo")
 	time.Sleep(500 * time.Millisecond)
 	if n := e.srv.Pipes(t, "lem-"+a); n != 0 || out.has(osc("before the owner types again")) || copied(a) != 0 {
-		t.Fatalf("SECURE: the watch started again as the typists left read the panes with no input (%d pipes, %d copies)", n, copied(a))
+		t.Fatalf("the watch started again as the typists left read the panes with no input (%d pipes, %d copies)", n, copied(a))
 	}
 	if _, err := own.Write([]byte(printfSet("after they left", "al"))); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	// until the owner's next input.
 	time.Sleep(300 * time.Millisecond)
 	if n := e.srv.Pipes(t, "lem-"+a); n != 0 {
-		t.Fatalf("SECURE: the watch started again after copyResumeDelay opened %d pipes with no input", n)
+		t.Fatalf("the watch started again after copyResumeDelay opened %d pipes with no input", n)
 	}
 	if _, err := own.Write([]byte(" ")); err != nil {
 		t.Fatal(err)
@@ -322,7 +322,7 @@ func TestJoinLineNameQuoted(t *testing.T) {
 			}
 			return false
 		}) {
-			t.Fatalf("SECURE: join line for %q: %q, want %q", c.display, rec.seen(), c.want)
+			t.Fatalf("join line for %q: %q, want %q", c.display, rec.seen(), c.want)
 		}
 	}
 }
@@ -371,7 +371,7 @@ func TestViewAtSYNSizePlanted(t *testing.T) {
 	}
 }
 
-// SECURE (real tmux): a binding a read-only client
+// Real tmux: a binding a read-only client
 // could run, added while a viewer is attached (the owner sourcing a
 // tmux.conf with a plugin's top-level switch-client), ends every view
 // attachment within the guard's period, the frame shown why; the owner's
@@ -407,7 +407,7 @@ func TestViewGuardEndsViewersOnUnsafeBinding(t *testing.T) {
 	select {
 	case <-view.Done():
 	case <-time.After(5 * time.Second):
-		t.Fatal("SECURE: a view attachment stayed open after a binding a read-only client can run was added")
+		t.Fatal("a view attachment stayed open after a binding a read-only client can run was added")
 	}
 	select {
 	case <-vout.eof:
@@ -424,6 +424,6 @@ func TestViewGuardEndsViewersOnUnsafeBinding(t *testing.T) {
 	default:
 	}
 	if _, err := e.m.openTerminal(context.Background(), viewLease(), trm(a), provider.AttachView, 80, 24); resource.CodeOf(err) != resource.ErrUnavailable {
-		t.Fatalf("SECURE: a view attachment with the binding in place: %v", err)
+		t.Fatalf("a view attachment with the binding in place: %v", err)
 	}
 }

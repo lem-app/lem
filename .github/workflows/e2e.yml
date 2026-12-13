@@ -18,8 +18,8 @@
 # full runs (e2e/README.md): a pull request runs the short one, the same
 # assertions with the long SSE stream at 90 s instead of 10 minutes and 10 MB
 # through the relay instead of 100 MB; pushes to the trunk, the schedule and
-# workflow_dispatch run the full one (E2E_FULL=1). Nothing tagged SECURE:
-# or [secure] is skipped in either.
+# workflow_dispatch run the full one (E2E_FULL=1). No security assertion
+# is skipped in either.
 # Unlike the other full-tier suites, main does not reuse a pull request's
 # run of this one (reuse.yml): the pull request ran the short form, so
 # main's full run is evidence the pull request did not give.

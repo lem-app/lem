@@ -116,7 +116,7 @@ func TestGoldenLines(t *testing.T) {
 	}
 }
 
-// SECURE: lines that must charge no one: a username holding
+// lines that must charge no one: a username holding
 // '>', ',', '=' (coturn keeps any username without a space), an ERROR
 // "wrong username" line carrying a forged allocation, another realm,
 // another level, a line coturn may have truncated, a username that is not
@@ -141,7 +141,7 @@ func TestHostileLinesDoNotParse(t *testing.T) {
 		"garbage " + info(forged),
 	} {
 		if l, ok := p.Parse(line); ok {
-			t.Errorf("SECURE: a hostile line counted as %+v: %s", l, line)
+			t.Errorf("a hostile line counted as %+v: %s", l, line)
 		}
 	}
 }
@@ -370,7 +370,7 @@ func TestMeterCounts(t *testing.T) {
 	}
 }
 
-// SECURE: a session no "allocation new" mapped, or one
+// a session no "allocation new" mapped, or one
 // whose usage line names another username, charges no one: its relayed
 // (peer) bytes are unmapped. After a coturn restart (a banner), an old
 // session ID is forgotten: a session reusing it charges no one.
@@ -387,7 +387,7 @@ func TestMeterUnmapped(t *testing.T) {
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
 	if got[alice] != 0 || got[bob] != 0 {
-		t.Fatalf("SECURE: unmapped usage was charged: %v", got)
+		t.Fatalf("unmapped usage was charged: %v", got)
 	}
 	if unmapped != 1000+2000+4000+8000 {
 		t.Fatalf("unmapped %d", unmapped)
@@ -399,11 +399,11 @@ func TestMeterUnmapped(t *testing.T) {
 	}
 	r.cp.mu.Unlock()
 	if len(boots) != 2 {
-		t.Fatalf("SECURE: a coturn restart did not start a new boot: %v", boots)
+		t.Fatalf("a coturn restart did not start a new boot: %v", boots)
 	}
 }
 
-// SECURE: the sessions of a user the CP names over are
+// the sessions of a user the CP names over are
 // ended with cs, and a new one as soon as it is seen; other users' are
 // not.
 func TestMeterEndsOverUsers(t *testing.T) {
@@ -413,13 +413,13 @@ func TestMeterEndsOverUsers(t *testing.T) {
 	r.step(relay.Interval)
 	r.step(time.Second)
 	if got := r.cli.got(); len(got) != 1 || got[0] != "001000000000000001" {
-		t.Fatalf("SECURE: cs sent for %v, want alice's session only", got)
+		t.Fatalf("cs sent for %v, want alice's session only", got)
 	}
 	r.write(alloc("003000000000000001", alice))
 	r.step(time.Second)
 	got := r.cli.got()
 	if len(got) != 2 || got[1] != "003000000000000001" {
-		t.Fatalf("SECURE: a new session of an over user: cs %v", got)
+		t.Fatalf("a new session of an over user: cs %v", got)
 	}
 	// Ended: coturn logs the final usage and the close; it is charged, and
 	// not ended again.
@@ -435,7 +435,7 @@ func TestMeterEndsOverUsers(t *testing.T) {
 	}
 }
 
-// SECURE: with no acknowledged report for 60 s every mapped
+// with no acknowledged report for 60 s every mapped
 // session is ended, and the status warns; reports sent again once the CP
 // is back count once.
 func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
@@ -456,10 +456,10 @@ func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
 	r.step(relay.Interval + time.Second)
 	got := r.cli.got()
 	if len(got) != 2 {
-		t.Fatalf("SECURE: 61 s without an acknowledged report: cs %v, want both sessions", got)
+		t.Fatalf("61 s without an acknowledged report: cs %v, want both sessions", got)
 	}
 	if !strings.HasPrefix(r.status(), "warn ") {
-		t.Fatalf("SECURE: status %q", r.status())
+		t.Fatalf("status %q", r.status())
 	}
 	r.cp.mu.Lock()
 	r.cp.down = false
@@ -540,7 +540,7 @@ func TestCLICancel(t *testing.T) {
 	}
 }
 
-// SECURE: any TCP or TLS client, with no
+// any TCP or TLS client, with no
 // account, makes coturn log client-side usage for its unauthenticated
 // session (an empty or chosen username, its bytes counted before any
 // check). That is never unmapped usage, so no stranger can trip the CP's
@@ -553,7 +553,7 @@ func TestMeterUnauthenticatedUsageIsNoTrigger(t *testing.T) {
 		use("006000000000000001", u(alice), 30_000_000, 30_000_000))
 	r.step(relay.Interval)
 	if got, unmapped := r.cp.counted(); unmapped != 0 || got[alice] != 0 {
-		t.Fatalf("SECURE: an unauthenticated session's client bytes were reported: unmapped %d, charged %v", unmapped, got)
+		t.Fatalf("an unauthenticated session's client bytes were reported: unmapped %d, charged %v", unmapped, got)
 	}
 	r.write(peerUse("007000000000000001", u(alice), 0, 51_000_000))
 	r.step(relay.Interval)
@@ -588,7 +588,7 @@ func TestMeterReportSpan(t *testing.T) {
 	}
 }
 
-// SECURE: a CLI that refuses the meter's
+// a CLI that refuses the meter's
 // password turns the status to warn, even with nothing to end; one that
 // takes it, back to ok.
 func TestMeterCLIFailureWarns(t *testing.T) {
@@ -602,7 +602,7 @@ func TestMeterCLIFailureWarns(t *testing.T) {
 	r.meter.cli.Timeout = 300 * time.Millisecond
 	r.step(relay.Interval)
 	if !strings.HasPrefix(r.status(), "warn coturn cli:") {
-		t.Fatalf("SECURE: the CLI refused the password and the status is %q", r.status())
+		t.Fatalf("the CLI refused the password and the status is %q", r.status())
 	}
 	r.meter.cli.Password = cliPW
 	r.step(relay.Interval)
@@ -611,7 +611,7 @@ func TestMeterCLIFailureWarns(t *testing.T) {
 	}
 }
 
-// SECURE: with no log file the meter
+// with no log file the meter
 // reports nothing and says so in its status.
 func TestMeterMissingLogWarns(t *testing.T) {
 	r := newRig(t)
@@ -621,7 +621,7 @@ func TestMeterMissingLogWarns(t *testing.T) {
 	r.start()
 	r.step(relay.Interval)
 	if !strings.HasPrefix(r.status(), "warn coturn's log file") {
-		t.Fatalf("SECURE: no log file, status %q", r.status())
+		t.Fatalf("no log file, status %q", r.status())
 	}
 	r.write(banner)
 	r.step(relay.Interval)
@@ -673,7 +673,7 @@ func TestKeyMain(t *testing.T) {
 	}
 }
 
-// SECURE: coturn counts a datagram that
+// coturn counts a datagram that
 // reaches a relay port before it checks the permission, so a stranger
 // spraying UDP at the relay ports makes peer-side received bytes on any
 // allocation. They are charged to no one: not to the user holding the
@@ -688,11 +688,11 @@ func TestMeterPeerSprayNotCharged(t *testing.T) {
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
 	if got[alice] != 7 || unmapped != 0 {
-		t.Fatalf("SECURE: an unpermitted peer flood was charged: alice %d (want 7), unmapped %d (want 0)", got[alice], unmapped)
+		t.Fatalf("an unpermitted peer flood was charged: alice %d (want 7), unmapped %d (want 0)", got[alice], unmapped)
 	}
 }
 
-// SECURE: after a control-plane outage of
+// after a control-plane outage of
 // 12 minutes, longer than the span a report may claim, the meter catches
 // up and is acknowledged again: the catch-up report claims MaxSpan, which
 // the CP takes, rather than a span it would refuse for ever.
@@ -714,12 +714,12 @@ func TestMeterLongOutageRecovers(t *testing.T) {
 		r.step(relay.Interval)
 	}
 	if r.status() != "ok" {
-		t.Fatalf("SECURE: 30 s after a 12-minute outage the meter's status is %q (refused %d reports)", r.status(), r.cp.refused)
+		t.Fatalf("30 s after a 12-minute outage the meter's status is %q (refused %d reports)", r.status(), r.cp.refused)
 	}
 	r.cp.mu.Lock()
 	defer r.cp.mu.Unlock()
 	if r.cp.refused != 0 {
-		t.Fatalf("SECURE: the CP refused %d reports after the outage", r.cp.refused)
+		t.Fatalf("the CP refused %d reports after the outage", r.cp.refused)
 	}
 	max := int64(0)
 	for _, rep := range r.cp.reports {
@@ -809,7 +809,7 @@ func TestMeterChargesEachByteOnce(t *testing.T) {
 	}
 }
 
-// SECURE: a session may skip the client-side charge only while every peer
+// a session may skip the client-side charge only while every peer
 // it permits is this server itself; one permission elsewhere, before or
 // after, and what reaches its client is charged (so no user can make an
 // outside download look like an internal one). No permission yet counts as
@@ -822,11 +822,11 @@ func TestMeterInternalOnlyWhenEveryPeerIs(t *testing.T) {
 		alloc("002000000000000001", alice), use("002000000000000001", u(alice), 0, 100))
 	r.step(relay.Interval)
 	if c, _ := r.cp.counted(); c[alice] != 1100 {
-		t.Fatalf("SECURE: a session that permits a peer elsewhere, or none yet, charged %d of 1100", c[alice])
+		t.Fatalf("a session that permits a peer elsewhere, or none yet, charged %d of 1100", c[alice])
 	}
 }
 
-// SECURE: the meter takes coturn's relay
+// the meter takes coturn's relay
 // addresses only from the file coturn's entrypoint writes. Without it, no
 // session is internal: a byte between two allocations here is charged
 // twice, never not at all.
@@ -842,6 +842,6 @@ func TestMeterRelayIPsFromCoturnOnly(t *testing.T) {
 		use("002000000000000001", u(alice), 0, 1000))
 	r.step(relay.Interval)
 	if c, _ := r.cp.counted(); c[alice] != 2000 {
-		t.Fatalf("SECURE: with no address from coturn, a byte between two allocations charged %d of 2000", c[alice])
+		t.Fatalf("with no address from coturn, a byte between two allocations charged %d of 2000", c[alice])
 	}
 }

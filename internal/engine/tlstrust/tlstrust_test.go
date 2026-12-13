@@ -174,13 +174,13 @@ func TestClientConfigOffersHybrid(t *testing.T) {
 		t.Fatal("the server saw no ClientHello")
 	}
 	if len(hello.SupportedCurves) == 0 || hello.SupportedCurves[0] != tls.X25519MLKEM768 {
-		t.Errorf("SECURE: the ClientHello's supported groups are %v; want X25519MLKEM768 first", hello.SupportedCurves)
+		t.Errorf("the ClientHello's supported groups are %v; want X25519MLKEM768 first", hello.SupportedCurves)
 	}
 	if !slices.Contains(hello.SupportedVersions, tls.VersionTLS13) {
-		t.Errorf("SECURE: the ClientHello offers versions %v; want TLS 1.3 (the hybrid needs it)", hello.SupportedVersions)
+		t.Errorf("the ClientHello offers versions %v; want TLS 1.3 (the hybrid needs it)", hello.SupportedVersions)
 	}
 	if st := resp.TLS; st == nil || st.Version != tls.VersionTLS13 || st.CurveID != tls.X25519MLKEM768 {
-		t.Errorf("SECURE: negotiated %+v; want TLS 1.3 with X25519MLKEM768", st)
+		t.Errorf("negotiated %+v; want TLS 1.3 with X25519MLKEM768", st)
 	}
 }
 

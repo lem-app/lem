@@ -53,9 +53,9 @@ func TestRefusesToStartWithoutSignUp(t *testing.T) {
 		"LEM_CONFIG": cfg, "LEM_PUBLIC_ORIGIN": "https://app.example.org", "LEM_ORIGIN_SUFFIX": "u.example.org",
 		"LEM_DATABASE_PATH": filepath.Join(dir, "cp.db"), "LEM_PERMIT_KEY_FILE": filepath.Join(dir, "permit.key"),
 	})
-	err := run(context.Background(), env, nil, func(http.Handler) { t.Fatal("SECURE: started without signup") })
+	err := run(context.Background(), env, nil, func(http.Handler) { t.Fatal("started without signup") })
 	if err == nil || !strings.Contains(err.Error(), "signup") {
-		t.Fatalf("SECURE: %v", err)
+		t.Fatalf("%v", err)
 	}
 }
 

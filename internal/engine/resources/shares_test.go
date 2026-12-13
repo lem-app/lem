@@ -121,7 +121,7 @@ func TestShareGrantLifecycle(t *testing.T) {
 		t.Fatalf("stop: %+v %v", o, o.Error)
 	}
 	if _, ok := e.m.Share(shrA); ok {
-		t.Fatal("SECURE: a share outlived its terminal")
+		t.Fatal("a share outlived its terminal")
 	}
 	if changes.Load() == before {
 		t.Fatal("no OnSharesChanged when the terminal ended")
@@ -153,7 +153,7 @@ func TestShareGrantRefusals(t *testing.T) {
 	} {
 		args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":"u_third"},"role":"terminal.typist","not_after":%d}`, shrA, e.now().Add(time.Hour).UnixMilli())
 		if o := e.apply(g, randomID(), resource.OpShareGrant, trm(id), args); o.State == resource.OpSucceeded {
-			t.Errorf("SECURE: %s granted a share", name)
+			t.Errorf("%s granted a share", name)
 		}
 	}
 	type tc struct {
@@ -176,10 +176,10 @@ func TestShareGrantRefusals(t *testing.T) {
 	}
 	for name, c := range cases {
 		if o := e.op(randomID(), resource.OpShareGrant, c.target, c.args); o.State == resource.OpSucceeded {
-			t.Errorf("SECURE: %s: granted", name)
+			t.Errorf("%s: granted", name)
 		}
 		if _, ok := e.m.Share(shrA); ok {
-			t.Fatalf("SECURE: %s: a share was stored", name)
+			t.Fatalf("%s: a share was stored", name)
 		}
 	}
 	// A revoked ID is never added again, even when the revocation came
@@ -188,30 +188,30 @@ func TestShareGrantRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	if o := e.grantShare(shrB, id, "u_g", protocol.RoleTerminalViewer, time.Hour, ""); o.State == resource.OpSucceeded {
-		t.Error("SECURE: a revoked share ID was granted")
+		t.Error("a revoked share ID was granted")
 	}
 	// An ID held with other values is not rewritten.
 	if o := e.grantShare(shrA, id, "u_g", protocol.RoleTerminalViewer, time.Hour, ""); o.State != resource.OpSucceeded {
 		t.Fatalf("grant: %+v %v", o, o.Error)
 	}
 	if o := e.grantShare(shrA, id, "u_other", protocol.RoleTerminalViewer, time.Hour, ""); o.State == resource.OpSucceeded {
-		t.Error("SECURE: a share ID was moved to another grantee")
+		t.Error("a share ID was moved to another grantee")
 	}
 	if o := e.grantShare(shrA, id, "u_g", protocol.RoleTerminalTypist, time.Hour, ""); o.State == resource.OpSucceeded {
-		t.Error("SECURE: a renewal changed the role")
+		t.Error("a renewal changed the role")
 	}
 	if sh, _ := e.m.Share(shrA); sh.Subject != "u_g" || sh.Role != protocol.RoleTerminalViewer {
-		t.Fatalf("SECURE: share changed: %+v", sh)
+		t.Fatalf("share changed: %+v", sh)
 	}
 	// Revoking deletes it, and its ID stays dead.
 	if err := e.m.RevokeShares([]string{shrA}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := e.m.Share(shrA); ok {
-		t.Fatal("SECURE: a revoked share is still held")
+		t.Fatal("a revoked share is still held")
 	}
 	if o := e.grantShare(shrA, id, "u_g", protocol.RoleTerminalViewer, time.Hour, ""); o.State == resource.OpSucceeded {
-		t.Error("SECURE: a revoked share was renewed")
+		t.Error("a revoked share was renewed")
 	}
 }
 
@@ -230,7 +230,7 @@ func TestGuestStreamNeedsShare(t *testing.T) {
 	}
 	view := func() *fakeLease { return e.guestLease(guest, shrA, trm(id), protocol.ActTerminalView) }
 	if err := open(view(), trm(id), provider.AttachView); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Fatalf("SECURE: a guest with no share: %v", err)
+		t.Fatalf("a guest with no share: %v", err)
 	}
 	if o := e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, ""); o.State != resource.OpSucceeded {
 		t.Fatal(o.Error)
@@ -251,7 +251,7 @@ func TestGuestStreamNeedsShare(t *testing.T) {
 		"another share id":         {e.guestLease(guest, shrB, trm(id), protocol.ActTerminalView), trm(id), provider.AttachView},
 	} {
 		if err := open(c.l, c.res, c.mode); resource.CodeOf(err) != resource.ErrNotFound {
-			t.Errorf("SECURE: %s: %v", name, err)
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// A guest takes none of the owner's program copies.
@@ -260,13 +260,13 @@ func TestGuestStreamNeedsShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s.WantsCopies() {
-		t.Error("SECURE: a guest's attachment carries the owner's program copies")
+		t.Error("a guest's attachment carries the owner's program copies")
 	}
 	_ = s.Close()
 	// At not_after the share admits no one.
 	e.setNow(e.now().Add(time.Hour))
 	if err := open(view(), trm(id), provider.AttachView); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Fatalf("SECURE: an expired share: %v", err)
+		t.Fatalf("an expired share: %v", err)
 	}
 }
 
@@ -357,28 +357,28 @@ func TestViewAttachmentIsReadOnly(t *testing.T) {
 			time.Sleep(time.Second)
 			out, _ := e.srv.Run("capture-pane", "-p", "-t", "="+sa+":")
 			if strings.Contains(out, "VIEWER_TYPED") {
-				t.Error("SECURE: a viewer's input reached the shell")
+				t.Error("a viewer's input reached the shell")
 			}
 			if got := sessionOf(t, e.srv, true); len(got) != 1 || got[0] != sa {
-				t.Errorf("SECURE: the viewer is on %v, not %s", got, sa)
+				t.Errorf("the viewer is on %v, not %s", got, sa)
 			}
 			if got := sessionOf(t, e.srv, false); len(got) != 1 || got[0] != sa {
-				t.Errorf("SECURE: the owner's client is on %v", got)
+				t.Errorf("the owner's client is on %v", got)
 			}
 			if got := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_width}x#{window_height}"); got != size {
-				t.Errorf("SECURE: the viewer resized the window: %s, was %s", got, size)
+				t.Errorf("the viewer resized the window: %s, was %s", got, size)
 			}
 			if n := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{session_windows}"); n != "1" {
-				t.Errorf("SECURE: the viewer changed the windows: %s", n)
+				t.Errorf("the viewer changed the windows: %s", n)
 			}
 			if _, err := e.srv.Run("has-session", "-t", "=viewer"); err == nil {
-				t.Error("SECURE: the viewer ran a command")
+				t.Error("the viewer ran a command")
 			}
 			if in, _ := e.srv.Run("display-message", "-p", "-t", "="+sa+":", "#{pane_in_mode}"); in != "0" {
-				t.Errorf("SECURE: the viewer put the pane in a mode: %s", in)
+				t.Errorf("the viewer put the pane in a mode: %s", in)
 			}
 			if got := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_layout}"); got != layout {
-				t.Errorf("SECURE: the viewer changed the layout: %s, was %s", got, layout)
+				t.Errorf("the viewer changed the layout: %s, was %s", got, layout)
 			}
 			// The owner in copy mode, scrolled back: the viewer neither
 			// moves nor ends it (tmux 3.7 and later run copy mode's moves
@@ -404,7 +404,7 @@ func TestViewAttachmentIsReadOnly(t *testing.T) {
 			}
 			time.Sleep(300 * time.Millisecond)
 			if got := e.srv.Must(t, "display-message", "-p", "-t", pane, "#{pane_in_mode} #{scroll_position}"); got != mode {
-				t.Errorf("SECURE: the viewer moved or ended the owner's copy mode: %q, was %q", got, mode)
+				t.Errorf("the viewer moved or ended the owner's copy mode: %q, was %q", got, mode)
 			}
 			e.srv.Must(t, "send-keys", "-t", pane, "-X", "cancel")
 			// A click on another window in the status line: it switches the
@@ -437,20 +437,20 @@ func TestViewAttachmentIsReadOnly(t *testing.T) {
 			click(v, true)
 			time.Sleep(300 * time.Millisecond)
 			if got := e.srv.Must(t, "display-message", "-p", "-t", "="+sa+":", "#{window_index}"); got != "0" {
-				t.Errorf("SECURE: the viewer's click on the status line switched the window to %s", got)
+				t.Errorf("the viewer's click on the status line switched the window to %s", got)
 			}
 			if got := sessionOf(t, e.srv, true); len(got) != 1 || got[0] != sa {
-				t.Errorf("SECURE: after its clicks the viewer is on %v, not %s", got, sa)
+				t.Errorf("after its clicks the viewer is on %v, not %s", got, sa)
 			}
 			// prefix d may detach the viewer itself (tmux allows a read-only
 			// client that), and nothing else.
 			_, _ = v.Write([]byte("\x02d"))
 			time.Sleep(500 * time.Millisecond)
 			if got := sessionOf(t, e.srv, true); len(got) > 1 || (len(got) == 1 && got[0] != sa) {
-				t.Errorf("SECURE: after prefix d the viewer is on %v", got)
+				t.Errorf("after prefix d the viewer is on %v", got)
 			}
 			if got := sessionOf(t, e.srv, false); len(got) != 1 || got[0] != sa {
-				t.Errorf("SECURE: after the viewer's prefix d the owner's client is on %v", got)
+				t.Errorf("after the viewer's prefix d the owner's client is on %v", got)
 			}
 		})
 	}
@@ -494,7 +494,7 @@ func (r *countingRunner) seen() []string {
 // Presence: who is attached, the owner included, is in the
 // snapshot's attached_by, each attach and detach bumps inventory_seq, and a
 // guest's join and leave are shown inside the terminal.
-func TestPresence(t *testing.T) {
+func TestPresenceListsAttachedAndAnnouncesGuests(t *testing.T) {
 	e := newEnv(t)
 	rec := &countingRunner{Runner: e.runner}
 	e.runner = rec
@@ -600,19 +600,19 @@ func TestViewerAloneKeepsWindowSize(t *testing.T) {
 	}
 	v := view(200, 60)
 	if c, r := v.Size(); c != 97 || r != 31 {
-		t.Errorf("SECURE: the view attachment opened at %dx%d, not the window's 97x31", c, r)
+		t.Errorf("the view attachment opened at %dx%d, not the window's 97x31", c, r)
 	}
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 1 }) {
 		t.Fatal("the viewer never attached")
 	}
 	time.Sleep(500 * time.Millisecond)
 	if got := winSize(); got != before {
-		t.Errorf("SECURE: a viewer alone resized the window to %s, was %s", got, before)
+		t.Errorf("a viewer alone resized the window to %s, was %s", got, before)
 	}
 	v.Resize(30, 10)
 	time.Sleep(500 * time.Millisecond)
 	if got := winSize(); got != before {
-		t.Errorf("SECURE: a viewer's resize changed the window to %s, was %s", got, before)
+		t.Errorf("a viewer's resize changed the window to %s, was %s", got, before)
 	}
 	view(40, 12)
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 2 }) {
@@ -620,7 +620,7 @@ func TestViewerAloneKeepsWindowSize(t *testing.T) {
 	}
 	time.Sleep(500 * time.Millisecond)
 	if got := winSize(); got != before {
-		t.Errorf("SECURE: a second viewer resized the window to %s, was %s", got, before)
+		t.Errorf("a second viewer resized the window to %s, was %s", got, before)
 	}
 }
 
@@ -673,7 +673,7 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 		t.Helper()
 		before := rec.n.Load()
 		if _, err := open(i); resource.CodeOf(err) != resource.ErrUnavailable {
-			t.Fatalf("SECURE: %s: %v", what, err)
+			t.Fatalf("%s: %v", what, err)
 		}
 		if n := rec.n.Load(); n != before {
 			t.Errorf("a refused SYN ran tmux's list-keys (%d times)", n-before)
@@ -747,7 +747,7 @@ func TestJoinLinesCoalesced(t *testing.T) {
 	elapsed := time.Since(start)
 	msgs := rec.seen()
 	if limit := int(elapsed/announceGap) + 2; len(msgs) > limit {
-		t.Fatalf("SECURE: %d join lines in %v (at most %d): %q", len(msgs), elapsed, limit, msgs)
+		t.Fatalf("%d join lines in %v (at most %d): %q", len(msgs), elapsed, limit, msgs)
 	}
 	// Coalesced: a line carries each event once, as it last happened, so
 	// the last line ends with her leaving ("…, N more" would hide a
@@ -801,7 +801,7 @@ func TestJoinLinesShowEveryDeparture(t *testing.T) {
 		total += n
 	}
 	if total != len(names) {
-		t.Fatalf("SECURE: %d departures shown, want %d: %q", total, len(names), rec.seen())
+		t.Fatalf("%d departures shown, want %d: %q", total, len(names), rec.seen())
 	}
 }
 
@@ -854,7 +854,7 @@ func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
 	line := "Lem: " + noteLine(items)
 	shown := string([]rune(line)[:min(80, len([]rune(line)))])
 	if !strings.Contains(shown, `"Carol" joined (can type)`) {
-		t.Fatalf("SECURE: the can-type join is past column 80 of %q", line)
+		t.Fatalf("the can-type join is past column 80 of %q", line)
 	}
 }
 
@@ -979,7 +979,7 @@ func TestJoinLinesOneGuestEveryOrder(t *testing.T) {
 				t.Errorf("%s: line %q, want %q", where, got, want)
 			}
 			if cur != gone && strings.Contains(got, "left") {
-				t.Errorf("SECURE: %s: shown leaving while attached: %q", where, got)
+				t.Errorf("%s: shown leaving while attached: %q", where, got)
 			}
 			shown, sawType = cur, false
 		}
@@ -1084,7 +1084,7 @@ func TestJoinLinesTypistWithAView(t *testing.T) {
 	time.Sleep(announceGap + time.Second)
 	for _, l := range rec.seen() {
 		if strings.Contains(l, `"Bob" left`) {
-			t.Fatalf("SECURE: the owner was told Bob left while he can type: %q", rec.seen())
+			t.Fatalf("the owner was told Bob left while he can type: %q", rec.seen())
 		}
 	}
 	typing()
@@ -1112,7 +1112,7 @@ func TestJoinLinesSameNameTwoPeople(t *testing.T) {
 			e.hold(id, guestAt("u_b", tc.display, provider.AttachView))
 			l := nextLine(t, rec, 1)
 			if !strings.Contains(l, tc.shown+" left") || !strings.Contains(l, tc.shown+" joined (viewing)") {
-				t.Fatalf("SECURE: one person's join hid another's departure: %q", l)
+				t.Fatalf("one person's join hid another's departure: %q", l)
 			}
 		})
 	}
@@ -1137,7 +1137,7 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 	e.setNow(e.now().Add(protocol.ShareTombstoneRetention + time.Second))
 	e.m.pruneExpiredShares()
 	if s := stateSchema(t, e.dir); s != "1" {
-		t.Fatalf("SECURE: schema after the tombstone expired: %s", s)
+		t.Fatalf("schema after the tombstone expired: %s", s)
 	}
 	// Any other write prunes too.
 	if err := e.m.RevokeShares([]string{shrB}, e.now()); err != nil {
@@ -1148,7 +1148,7 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := stateSchema(t, e.dir); s != "1" {
-		t.Fatalf("SECURE: schema after a write past the tombstone: %s", s)
+		t.Fatalf("schema after a write past the tombstone: %s", s)
 	}
 	// A flood of revocations keeps at most MaxShareTombstones.
 	var ids []string
@@ -1162,7 +1162,7 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 		e.setNow(e.now().Add(time.Millisecond))
 	}
 	if n := len(e.m.cfg.Store.Snapshot().ShareTombstones); n > state.MaxShareTombstones {
-		t.Fatalf("SECURE: %d tombstones kept", n)
+		t.Fatalf("%d tombstones kept", n)
 	}
 	// The newest are kept: the last revoked ID is still tombstoned.
 	if !e.m.cfg.Store.Snapshot().Tombstoned(ids[len(ids)-1]) {

@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// SECURE: a workspace pane is no grant. Carol
+// a workspace pane is no grant. Carol
 // stores a version-2 pane naming a real, active share of Alice's terminal
 // that is Bob's (a share ID leaks through links and screenshots): the CP
 // stores it, format-checked only, and her connection with it is the same
@@ -53,7 +53,7 @@ func TestWorkspaceForeignShareGainsNothing(t *testing.T) {
 
 	ghost := carol.GuestConnection(noShare, w.m.ID, trm, "auto")
 	if r := carol.GuestConnection(act.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound || !same(r, ghost) {
-		t.Fatalf("SECURE: Carol opening Bob's share from her pane: %d %s (a share that does not exist: %d %s)",
+		t.Fatalf("Carol opening Bob's share from her pane: %d %s (a share that does not exist: %d %s)",
 			r.Status, r.Body, ghost.Status, ghost.Body)
 	}
 	w.ctl.Quiet(300 * time.Millisecond) // nothing reached the engine

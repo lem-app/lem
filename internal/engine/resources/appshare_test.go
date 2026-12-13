@@ -253,13 +253,13 @@ func TestAppShareProgramPin(t *testing.T) {
 	// Refused "app changed", or cancelled by the hold's own sweep of the
 	// guest's streams if it came first: never served.
 	if err := get(u, "/"); err == nil || (!resource.IsAppChanged(err) && e.held(shrA) != wire.HeldListenerChanged) {
-		t.Fatalf("SECURE: a guest's dial to another program: %v", err)
+		t.Fatalf("a guest's dial to another program: %v", err)
 	}
 	if h := e.held(shrA); h != wire.HeldListenerChanged || e.seq() <= seq0 {
 		t.Fatalf("held %q, seq %d -> %d", h, seq0, e.seq())
 	}
 	if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
-		t.Fatalf("SECURE: a held guest's stream: %v", err)
+		t.Fatalf("a held guest's stream: %v", err)
 	}
 	if err := e.fetch(ol, id, "/"); err != nil {
 		t.Fatalf("the owner, another program: %v", err)
@@ -285,7 +285,7 @@ func TestAppShareProgramPin(t *testing.T) {
 	progs.set(progB)
 	web.restart()
 	if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
-		t.Fatalf("SECURE: %v", err)
+		t.Fatalf("%v", err)
 	}
 	before := e.shareOf(shrA)
 	for name, o := range map[string]Outcome{
@@ -293,14 +293,14 @@ func TestAppShareProgramPin(t *testing.T) {
 		"grant_id":  e.grantApp(shrB, id, time.Hour, `,"repin":true`),
 	} {
 		if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrInvalidArgument {
-			t.Fatalf("SECURE: repin with another %s: %+v", name, o)
+			t.Fatalf("repin with another %s: %+v", name, o)
 		}
 	}
 	if after := e.shareOf(shrA); !after.NotAfter.Equal(before.NotAfter) || *after.Program != *before.Program {
-		t.Fatalf("SECURE: a refused repin changed the share: %+v -> %+v", before, after)
+		t.Fatalf("a refused repin changed the share: %+v -> %+v", before, after)
 	}
 	if st := e.m.cfg.Store.Snapshot(); st.FindShare(shrB) >= 0 {
-		t.Fatal("SECURE: a repin added a share")
+		t.Fatal("a repin added a share")
 	}
 	if e.held(shrA) != wire.HeldListenerChanged {
 		t.Fatal("a refused repin cleared the hold")
@@ -351,7 +351,7 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 	progs.fail.Store(true)
 	web.restart()
 	if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) || e.held(shrA) != wire.HeldListenerChanged {
-		t.Fatalf("SECURE: a program that cannot be told: %v, held %q", err, e.held(shrA))
+		t.Fatalf("a program that cannot be told: %v, held %q", err, e.held(shrA))
 	}
 
 	// Nothing to pin at share.grant: refused unavailable, nothing kept.
@@ -366,10 +366,10 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 		t.Helper()
 		o := e2.grantApp(shrA, id2, time.Hour, "")
 		if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrUnavailable || !o.Error.Retryable {
-			t.Fatalf("SECURE: share.grant with %s: %+v %v", what, o, o.Error)
+			t.Fatalf("share.grant with %s: %+v %v", what, o, o.Error)
 		}
 		if st := e2.m.cfg.Store.Snapshot(); st.FindShare(shrA) >= 0 {
-			t.Fatalf("SECURE: a share kept with %s: %+v", what, e2.shareOf(shrA).Program)
+			t.Fatalf("a share kept with %s: %+v", what, e2.shareOf(shrA).Program)
 		}
 	}
 	refused("nothing listening")
@@ -395,7 +395,7 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 	pin := *e2.shareOf(shrA).Program
 	o := e2.grantApp(shrA, id2, 2*time.Hour, `,"repin":true`)
 	if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrUnavailable || *e2.shareOf(shrA).Program != pin {
-		t.Fatalf("SECURE: repin with nothing listening: %+v, pin %+v", o, e2.shareOf(shrA).Program)
+		t.Fatalf("repin with nothing listening: %+v, pin %+v", o, e2.shareOf(shrA).Program)
 	}
 }
 
@@ -432,7 +432,7 @@ func TestAppProgramCheckRate(t *testing.T) {
 			continue
 		}
 		if limit := int32(time.Since(start)/time.Second) + 1; n > limit {
-			t.Fatalf("SECURE: %d table reads for 20 guest requests in %v", n, time.Since(start))
+			t.Fatalf("%d table reads for 20 guest requests in %v", n, time.Since(start))
 		}
 		// Within the second: a new connection to another program is
 		// refused at its dial, and the held grant on the next open.
@@ -441,10 +441,10 @@ func TestAppProgramCheckRate(t *testing.T) {
 		// The refused dial holds the grant, whose sweep may cancel this very
 		// stream first: refused either way, never served.
 		if err := e.fetch(gl, id, "/"); err == nil || e.held(shrA) != wire.HeldListenerChanged {
-			t.Fatalf("SECURE: a new connection to another program within the limit: %v, held %q", err, e.held(shrA))
+			t.Fatalf("a new connection to another program within the limit: %v, held %q", err, e.held(shrA))
 		}
 		if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
-			t.Fatalf("SECURE: a held grant within the limit: %v", err)
+			t.Fatalf("a held grant within the limit: %v", err)
 		}
 	}
 }
@@ -486,7 +486,7 @@ func TestAppPoolsPerPrincipal(t *testing.T) {
 			continue
 		}
 		if shared {
-			t.Fatalf("SECURE: a guest's request rode the owner's connection: owner %v guest %v", owners, guests)
+			t.Fatalf("a guest's request rode the owner's connection: owner %v guest %v", owners, guests)
 		}
 		if owners[0] != owners[1] || guests[0] != guests[1] {
 			t.Fatalf("a principal's own connections were not reused: owner %v guest %v", owners, guests)
@@ -576,7 +576,7 @@ func TestAppShareEndClosesGuestStreams(t *testing.T) {
 				return
 			}
 			if !tmuxtest.Eventually(5*time.Second, closed) {
-				t.Fatal("SECURE: the guest's WebSocket and response outlived the share")
+				t.Fatal("the guest's WebSocket and response outlived the share")
 			}
 			select {
 			case <-ou.Done():
@@ -636,7 +636,7 @@ func TestHeldClosesGuestWebSockets(t *testing.T) {
 			return false
 		}
 	}) {
-		t.Fatal("SECURE: a held guest's WebSocket to the old program stayed open")
+		t.Fatal("a held guest's WebSocket to the old program stayed open")
 	}
 	select {
 	case <-ou.Done():
@@ -668,7 +668,7 @@ func TestAppGuestOnlyAtVersionFour(t *testing.T) {
 	}
 	e.belowV4.Store(true)
 	if err := e.fetch(gl, id, "/"); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Fatalf("SECURE: an app guest below v4: %v", err)
+		t.Fatalf("an app guest below v4: %v", err)
 	}
 	if err := e.fetch(e.lease(app(id), protocol.ActAppOpen), id, "/"); err != nil {
 		t.Fatalf("the owner below v4: %v", err)
@@ -678,7 +678,7 @@ func TestAppGuestOnlyAtVersionFour(t *testing.T) {
 	raw, req := doc(t, randomID(), resource.OpShareGrant, app(id), args)
 	o := e.m.applyOperation(context.Background(), e.grant(app(id), protocol.ActShareGrant), raw, req, wire.VersionDiscovery, nil)
 	if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrInvalidArgument {
-		t.Fatalf("SECURE: share.grant on an app at v3: %+v", o)
+		t.Fatalf("share.grant on an app at v3: %+v", o)
 	}
 }
 
@@ -725,7 +725,7 @@ func TestAppProgramCheckRatePerShare(t *testing.T) {
 			continue
 		}
 		if err != nil {
-			t.Fatalf("SECURE (availability): the second held guest, kept paused by the first's requests: %v", err)
+			t.Fatalf("availability: the second held guest, kept paused by the first's requests: %v", err)
 		}
 	}
 }
@@ -807,13 +807,13 @@ func TestAppGuestStreamNeedsItsShare(t *testing.T) {
 	// guestAdmitted: the lease's scope names the target, so inScope passes;
 	// the share named by Via does not admit it.
 	if err := e.fetch(e.guestLease(guest, shrA, app(y), protocol.ActAppOpen), y, "/"); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Errorf("SECURE: another app, under X's share: %v", err)
+		t.Errorf("another app, under X's share: %v", err)
 	}
 	if err := view(e.guestLease(guest, shrA, trm(tid), protocol.ActTerminalView), tid); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Errorf("SECURE: a terminal, under an app share: %v", err)
+		t.Errorf("a terminal, under an app share: %v", err)
 	}
 	if err := e.fetch(e.guestLease(guest, shrC, app(x), protocol.ActAppOpen), x, "/"); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Errorf("SECURE: an app, under a terminal share: %v", err)
+		t.Errorf("an app, under a terminal share: %v", err)
 	}
 
 	// inScope: share B admits Y, so guestAdmitted passes for Y; the lease
@@ -825,6 +825,6 @@ func TestAppGuestStreamNeedsItsShare(t *testing.T) {
 		t.Fatalf("precondition: Y, under its share, its lease scoped to Y: %v", err)
 	}
 	if err := e.fetch(e.guestLease(guest, shrB, app(x), protocol.ActAppOpen), y, "/"); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Errorf("SECURE: a target outside the lease's scope: %v", err)
+		t.Errorf("a target outside the lease's scope: %v", err)
 	}
 }

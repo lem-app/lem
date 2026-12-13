@@ -86,7 +86,7 @@ func TestDiscoverVectors(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := OpenDiscovery(r, c.Key, b64d(t, c.Sealed)); err == nil {
-			t.Errorf("SECURE: reject %s opened", c.ID)
+			t.Errorf("reject %s opened", c.ID)
 		}
 	}
 }
@@ -103,14 +103,14 @@ func TestCheckReplyKey(t *testing.T) {
 	off[64] ^= 1
 	for name, b := range map[string][]byte{"short": good[:64], "compressed": append([]byte{2}, good[1:33]...), "off-curve": off, "tag": append([]byte{5}, good[1:]...)} {
 		if CheckReplyKey(b) == nil {
-			t.Errorf("SECURE: %s reply_key accepted", name)
+			t.Errorf("%s reply_key accepted", name)
 		}
 	}
 	// Each seal uses a fresh ephemeral key: two seals of the same bytes differ.
 	a, _ := SealDiscovery(good, "k", []byte("x"))
 	b, _ := SealDiscovery(good, "k", []byte("x"))
 	if bytes.Equal(a, b) {
-		t.Error("SECURE: two seals share an ephemeral key")
+		t.Error("two seals share an ephemeral key")
 	}
 }
 
@@ -133,10 +133,10 @@ func (g *guestFixture) discoverPermit(t *testing.T, sub string, act Action, doc 
 	return []byte(tok)
 }
 
-// SECURE: app.discover is the owner's alone, needs its own
+// app.discover is the owner's alone, needs its own
 // action (an app.create permit does not admit it), and a session that did
 // not negotiate control version 3 refuses it.
-func TestSECUREAppDiscoverAdmission(t *testing.T) {
+func TestAppDiscoverAdmission(t *testing.T) {
 	g := newGuestFixture(t)
 	doc := []byte(`{"key":"k1","kind":"app.discover","target":{"kind":"machine","id":"` + g.f.Context.MachineID + `"},"args":{"reply_key":"x"}}`)
 	var re *RejectError
@@ -144,10 +144,10 @@ func TestSECUREAppDiscoverAdmission(t *testing.T) {
 		t.Fatalf("the owner's app.discover refused: %v", err)
 	}
 	if _, err := g.h.v.VerifyOperationRequest(g.discoverPermit(t, guestSub, ActAppDiscover, doc), doc); err == nil {
-		t.Fatal("SECURE: a guest's app.discover admitted")
+		t.Fatal("a guest's app.discover admitted")
 	}
 	if _, err := g.h.v.VerifyOperationRequest(g.discoverPermit(t, g.base.Subject, ActAppCreate, doc), doc); err == nil {
-		t.Fatal("SECURE: an app.create permit admitted app.discover")
+		t.Fatal("an app.create permit admitted app.discover")
 	}
 	g.h.v.mu.Lock()
 	s := *g.h.v.session
@@ -156,6 +156,6 @@ func TestSECUREAppDiscoverAdmission(t *testing.T) {
 	g.h.v.SetSession(s)
 	_, err := g.h.v.VerifyOperationRequest(g.discoverPermit(t, g.base.Subject, ActAppDiscover, doc), doc)
 	if !errors.As(err, &re) || re.Reason != ReasonScope {
-		t.Fatalf("SECURE: app.discover on a session without version 3: %v", err)
+		t.Fatalf("app.discover on a session without version 3: %v", err)
 	}
 }

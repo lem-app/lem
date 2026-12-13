@@ -80,11 +80,11 @@ func TestCheckVersion2Rules(t *testing.T) {
 		var ce *CheckError
 		switch {
 		case err == nil:
-			t.Errorf("SECURE: %s (rule %d, %s): accepted", c.ID, c.Rule, c.Note)
+			t.Errorf("%s (rule %d, %s): accepted", c.ID, c.Rule, c.Note)
 		case !errors.As(err, &ce) || !errors.Is(err, ErrInvalid):
 			t.Errorf("%s: not a CheckError: %v", c.ID, err)
 		case ce.Rule != c.Rule:
-			t.Errorf("SECURE: %s: refused by rule %d (%v), want rule %d", c.ID, ce.Rule, err, c.Rule)
+			t.Errorf("%s: refused by rule %d (%v), want rule %d", c.ID, ce.Rule, err, c.Rule)
 		}
 		refused[c.Rule]++
 	}
@@ -128,7 +128,7 @@ func TestCheckVersionMismatch(t *testing.T) {
 		"v3":                    {V: 3, V2: d},
 	} {
 		if !errors.Is(Check(st), ErrInvalid) {
-			t.Errorf("SECURE: %s: accepted", name)
+			t.Errorf("%s: accepted", name)
 		}
 	}
 	if err := Check(wire.WorkspaceState{V: 2, V2: d}); err != nil {

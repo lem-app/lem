@@ -68,20 +68,20 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 		before := hub.Conns()
 		r := c.as.ConnectionsFor(c.user, c.machine, trm, "auto")
 		if r.Status != http.StatusForbidden || r.Error() != "user_mismatch" {
-			t.Fatalf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
 		}
 		// The bare problem (its schema is closed): no permit, no TURN
 		// credential, no host key.
 		if _, err := wire.Decode(wire.ChanHTTP, "problem", r.Body); err != nil {
-			t.Fatalf("SECURE: %s: the refusal says more than user_mismatch: %v %s", name, err, r.Body)
+			t.Fatalf("%s: the refusal says more than user_mismatch: %v %s", name, err, r.Body)
 		}
 		for _, s := range []string{"turn:", bm.ID, w.m.ID, protocol.EncodeBase64URL(bm.A.Pub), protocol.EncodeBase64URL(w.m.A.Pub)} {
 			if bytes.Contains(r.Body, []byte(s)) {
-				t.Fatalf("SECURE: %s: the refusal carries %q: %s", name, s, r.Body)
+				t.Fatalf("%s: the refusal carries %q: %s", name, s, r.Body)
 			}
 		}
 		if n := hub.Conns(); n != before {
-			t.Fatalf("SECURE: %s: a connection was recorded (%d, was %d)", name, n, before)
+			t.Fatalf("%s: a connection was recorded (%d, was %d)", name, n, before)
 		}
 	}
 	// Nothing of a refused request reached either host.
@@ -93,10 +93,10 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 	nobody := bobB.Do(http.MethodPost, "/v1/connections", map[string]string{"machine_id": bm.ID, "resource": trm,
 		"fp_b": protocol.EncodeBase64URL(make([]byte, 32)), "transport": "auto"})
 	if nobody.Status != http.StatusBadRequest || nobody.Error() != "bad_request" || bytes.Contains(nobody.Body, []byte("turn:")) {
-		t.Fatalf("SECURE: a request naming no user: %d %s", nobody.Status, nobody.Body)
+		t.Fatalf("a request naming no user: %d %s", nobody.Status, nobody.Body)
 	}
 	if n := hub.Conns(); n != before {
-		t.Fatalf("SECURE: a request naming no user recorded a connection (%d, was %d)", n, before)
+		t.Fatalf("a request naming no user recorded a connection (%d, was %d)", n, before)
 	}
 
 	// The session's own user: served, the permit for that user.

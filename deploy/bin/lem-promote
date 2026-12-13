@@ -73,7 +73,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || lem_die "REFUSED: \"$sha\" is not a full commit (40 lower-case hex digits)"
 [ "$LEM_ROLE" = cp ] || lem_die "REFUSED: lem-promote runs on the production CP instance (LEM_ROLE=cp)"
-# SECURE: never on the staging instance, by any of its marks: lem.env's own
+# Never on the staging instance, by any of its marks: lem.env's own
 # line, the marker file, or staging's host name.
 [ "$(lem_env_get LEM_STAGING)" != on ] ||
   lem_die "REFUSED: $LEM_ENV says LEM_STAGING=on: this is the staging instance, which deploys itself (lem-staging-pull)"

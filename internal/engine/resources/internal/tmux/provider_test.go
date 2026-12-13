@@ -385,7 +385,7 @@ func TestUnitUsesLemConfig(t *testing.T) {
 
 // The unit files: no PartOf/BindsTo between the engine and lem-tmux,
 // separate RuntimeDirectory, -D in the foreground.
-func TestUnits(t *testing.T) {
+func TestUnitsAreIndependent(t *testing.T) {
 	engine, _ := Units.ReadFile("units/lem-engine.service")
 	tm, _ := Units.ReadFile("units/lem-tmux.service")
 	for _, bad := range []string{"PartOf=", "BindsTo="} {
@@ -430,7 +430,7 @@ func TestUnits(t *testing.T) {
 
 // Cwd validation, the resolved path passed to tmux, and the passwd
 // shell.
-func TestCwd(t *testing.T) {
+func TestCwdValidatedAndResolved(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	base := t.TempDir()

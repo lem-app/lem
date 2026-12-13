@@ -52,7 +52,7 @@ func TestControlVersions(t *testing.T) {
 	}
 	revoke := &PolicyRevoke{Envelope: id, PermitIDs: []string{}, Grants: []string{"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS"}}
 	if _, err := EncodeV(ChanControl, Version, revoke); err == nil {
-		t.Fatal("SECURE: grants encoded at version 1")
+		t.Fatal("grants encoded at version 1")
 	}
 	b, err = EncodeV(ChanControl, VersionSharing, revoke)
 	if err != nil || !strings.Contains(string(b), `"v":2,`) {
@@ -67,14 +67,14 @@ func TestControlVersions(t *testing.T) {
 	}
 	for _, negotiated := range []int{0, Version} {
 		if err := CheckVersion(v, negotiated); err == nil {
-			t.Errorf("SECURE: a v2 message on a session at %d", negotiated)
+			t.Errorf("a v2 message on a session at %d", negotiated)
 		}
 	}
 	// The same message without grants, at 1, is refused on a v2 session.
 	b, _ = EncodeV(ChanControl, Version, &PolicyRevoke{Envelope: id, PermitIDs: []string{}})
 	v, _ = Decode(ChanControl, "", b)
 	if err := CheckVersion(v, VersionSharing); err == nil {
-		t.Error("SECURE: a v1 message on a v2 session")
+		t.Error("a v1 message on a v2 session")
 	}
 	// Frozen messages are 1 on every session, and nothing else.
 	for _, raw := range []string{
@@ -82,7 +82,7 @@ func TestControlVersions(t *testing.T) {
 		`{"v":2,"type":"auth.challenge","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","challenge":"QAU1yLSIDYmiWkZgma3nGFna8hgWkP2avhKQPw6TpkU"}`,
 	} {
 		if _, err := Decode(ChanControl, "", []byte(raw)); err == nil {
-			t.Errorf("SECURE: a frozen message at v 2: %s", raw)
+			t.Errorf("a frozen message at v 2: %s", raw)
 		}
 	}
 	ack, _ := Decode(ChanControl, "", []byte(`{"v":1,"type":"hello_ack","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","proto":2,"server_time":1,"policy_epoch":1,"origin_suffix":"u.lem.test"}`))
@@ -97,11 +97,11 @@ func TestControlVersions(t *testing.T) {
 	res := &OperationResult{Envelope: id, RequestID: "01JDX5Q0Z8K3M4N5P6R7S8T9AB", Key: "k", State: "succeeded", Sealed: sealed}
 	for _, ver := range []int{Version, VersionSharing} {
 		if _, err := EncodeV(ChanControl, ver, res); err == nil {
-			t.Errorf("SECURE: sealed encoded at version %d", ver)
+			t.Errorf("sealed encoded at version %d", ver)
 		}
 		raw := `{"v":` + strconv.Itoa(ver) + `,"type":"operation.result","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","request_id":"01JDX5Q0Z8K3M4N5P6R7S8T9AB","key":"k","state":"succeeded","sealed":"` + sealed + `"}`
 		if _, err := Decode(ChanControl, "", []byte(raw)); err == nil {
-			t.Errorf("SECURE: sealed decoded at version %d", ver)
+			t.Errorf("sealed decoded at version %d", ver)
 		}
 	}
 	if b, err := EncodeV(ChanControl, VersionDiscovery, res); err != nil || !strings.Contains(string(b), `"v":3,`) {
@@ -135,10 +135,10 @@ func TestAppSharingVersion(t *testing.T) {
 		}
 		for _, ver := range []int{Version, VersionSharing, VersionDiscovery} {
 			if _, err := EncodeOperationAt(ver, &doc); err == nil {
-				t.Errorf("SECURE: %s built for a version %d session", name, ver)
+				t.Errorf("%s built for a version %d session", name, ver)
 			}
 			if _, err := DecodeOperationAt(raw, ver); err == nil {
-				t.Errorf("SECURE: %s accepted on a version %d session", name, ver)
+				t.Errorf("%s accepted on a version %d session", name, ver)
 			}
 		}
 		b, err := EncodeOperationAt(VersionAppSharing, &doc)
@@ -156,7 +156,7 @@ func TestAppSharingVersion(t *testing.T) {
 
 	// A terminal grant from version 2 on, as before; never at 1.
 	if _, err := EncodeOperationAt(Version, &termGrant); err == nil {
-		t.Error("SECURE: share.grant built for a version 1 session")
+		t.Error("share.grant built for a version 1 session")
 	}
 	for ver := VersionSharing; ver <= MaxVersion; ver++ {
 		if _, err := EncodeOperationAt(ver, &termGrant); err != nil {
@@ -171,7 +171,7 @@ func TestAppSharingVersion(t *testing.T) {
 	mixed.Args.Role = "app.user"
 	for name, doc := range map[string]ShareGrant{"repin on a terminal": termRepin, "app.user on a terminal": mixed} {
 		if _, err := Encode(ChanOperation, &doc); err == nil {
-			t.Errorf("SECURE: %s encoded", name)
+			t.Errorf("%s encoded", name)
 		}
 	}
 	raw, _ := Encode(ChanOperation, &termGrant)

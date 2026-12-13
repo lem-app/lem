@@ -219,7 +219,7 @@ func TestTabCopyAndEndings(t *testing.T) {
 		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "ask"},
 		w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user})
 	if err == nil {
-		t.Fatal("SECURE: a guest's tab stored with copy on")
+		t.Fatal("a guest's tab stored with copy on")
 	}
 	if _, _, _, err := w.db.OpenTab(ctx, store.TabSession{ID: "tab_g", ParentSID: "sid_1", UserID: w.user, MachineID: "m_1",
 		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "off"},

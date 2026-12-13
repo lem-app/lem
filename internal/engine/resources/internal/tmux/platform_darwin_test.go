@@ -127,12 +127,12 @@ func TestDarwinDefaultSocket(t *testing.T) {
 		t.Fatalf("through a symlink: %q, want the resolved %q", s, want)
 	}
 	t.Logf("LEM_TMUX_SOCK %s used as %s", filepath.Join(link, "tmux.sock"), want)
-	// SECURE: a shared directory is refused: /tmp is a symlink to
+	// a shared directory is refused: /tmp is a symlink to
 	// /private/tmp, which is world-writable.
 	for _, p := range []string{"/tmp/tmux.sock", "/private/tmp/tmux.sock", "/Users/Shared/tmux.sock"} {
 		t.Setenv("LEM_TMUX_SOCK", p)
 		if s := DefaultSocket(); s != "" {
-			t.Errorf("SECURE: LEM_TMUX_SOCK %s accepted", p)
+			t.Errorf("LEM_TMUX_SOCK %s accepted", p)
 		}
 	}
 	if err := os.Chmod(run, 0o770); err != nil {
@@ -140,7 +140,7 @@ func TestDarwinDefaultSocket(t *testing.T) {
 	}
 	t.Setenv("LEM_TMUX_SOCK", sock)
 	if s := DefaultSocket(); s != "" {
-		t.Errorf("SECURE: a group-writable run/ accepted")
+		t.Errorf("a group-writable run/ accepted")
 	}
 	t.Setenv("LEM_TMUX_SOCK", "run/tmux.sock")
 	if s := DefaultSocket(); s != "" {

@@ -130,7 +130,7 @@ func TestAuthenticationFailures(t *testing.T) {
 // persisted the token but whose ack was lost reconnects with it and raises
 // nothing (the misfire test); a session that never acks is closed and was
 // never routable.
-func TestContinuity(t *testing.T) {
+func TestTokenContinuityAcrossReconnects(t *testing.T) {
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)
 	ctl.Close()
@@ -246,26 +246,26 @@ func TestSessionOrderIsTheHandshakes(t *testing.T) {
 			free()
 
 			if code := earlier.CloseCode(wait); code != wire.CloseSuperseded {
-				t.Errorf("SECURE: the earlier session must be superseded with 4009, got close %d", code)
+				t.Errorf("the earlier session must be superseded with 4009, got close %d", code)
 			}
 			if code := later.CloseCode(300 * time.Millisecond); code != 0 {
-				t.Errorf("SECURE: the later session must be kept, got close %d", code)
+				t.Errorf("the later session must be kept, got close %d", code)
 			}
 			if !w.h.Core.Hub.Online(w.m.ID) {
-				t.Error("SECURE: the machine must stay routable through its later session")
+				t.Error("the machine must stay routable through its later session")
 			}
 			want := 1
 			if halfOpen {
 				want = 0
 			}
 			if n := audits(t, w, audit.MachineDuplicate); n != want {
-				t.Errorf("SECURE: %d duplicate alerts, want %d (half-open earlier session: %v)", n, want, halfOpen)
+				t.Errorf("%d duplicate alerts, want %d (half-open earlier session: %v)", n, want, halfOpen)
 			}
 			// Once the earlier session's handler has ended, anything it
 			// would write has been written.
 			eventually(t, "the earlier handler ended", func() bool { return w.h.Core.Hub.LiveSockets() == 1 })
 			if v := engineVersion(t, w); v != "lem-0.1.4" {
-				t.Errorf("SECURE: the superseded session overwrote the engine version: %q", v)
+				t.Errorf("the superseded session overwrote the engine version: %q", v)
 			}
 		})
 	}

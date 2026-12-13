@@ -76,7 +76,7 @@ func refused(t *testing.T, h *cptest.Harness, issuer, sub string) {
 	page := string(resp.Body)
 	if resp.Status != http.StatusForbidden || !strings.Contains(page, "<h1>No access yet</h1>") && !strings.Contains(page, "<h1>No access</h1>") ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
-		t.Fatalf("SECURE: %s at %s was not refused: %d %s", sub, issuer, resp.Status, resp.Body)
+		t.Fatalf("%s at %s was not refused: %d %s", sub, issuer, resp.Status, resp.Body)
 	}
 	// A self-hosted allowlist is not an invitation scheme, and the hosted
 	// service is a public alpha: the page never says "invite".
@@ -84,10 +84,10 @@ func refused(t *testing.T, h *cptest.Harness, issuer, sub string) {
 		t.Errorf("the refusal page talks of invitations: %s", page)
 	}
 	if b.Jar[cptestSession] != "" {
-		t.Fatalf("SECURE: a refused sign-in of %s at %s got a session cookie", sub, issuer)
+		t.Fatalf("a refused sign-in of %s at %s got a session cookie", sub, issuer)
 	}
 	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: a refused sign-in of %s at %s: /v1/me %d", sub, issuer, st)
+		t.Fatalf("a refused sign-in of %s at %s: /v1/me %d", sub, issuer, st)
 	}
 }
 
@@ -112,11 +112,11 @@ func TestRefusedSignUpWritesNothing(t *testing.T) {
 	refused(t, h, "other", cptest.Alice.Subject)
 	for _, table := range []string{"users", "tenants", "memberships", "sessions", "allowlist"} {
 		if n := count(t, h, `SELECT count(*) FROM `+table); n != 0 {
-			t.Errorf("SECURE: a refused sign-up wrote %d rows to %s", n, table)
+			t.Errorf("a refused sign-up wrote %d rows to %s", n, table)
 		}
 	}
 	if n := len(audits(t, h, audit.UserCreated)); n != 0 {
-		t.Errorf("SECURE: %d user.created events", n)
+		t.Errorf("%d user.created events", n)
 	}
 	if evs := audits(t, h, audit.SignUpRefused); len(evs) != 3 || evs[0].Reason != "not_invited" || evs[0].ActorID != "" {
 		t.Errorf("refusals audited as %+v", evs)
@@ -129,7 +129,7 @@ func TestRefusedSignUpWritesNothing(t *testing.T) {
 	b.Login("idp", cptest.Bob.Subject)
 	bob := userOf(t, b)
 	if resp := signIn(b, "idp", cptest.Alice.Subject); resp.Status != http.StatusForbidden {
-		t.Fatalf("SECURE: alice: %d", resp.Status)
+		t.Fatalf("alice: %d", resp.Status)
 	}
 	if got := userOf(t, b); got != bob {
 		t.Fatalf("the browser is now %s, not bob %s", got, bob)
@@ -165,7 +165,7 @@ func TestAllowAdmits(t *testing.T) {
 		t.Fatalf("canonical spelling: %d %s", code, errb)
 	}
 	if code, _, _ := h.Admin("allow", "gh", h.IdP.Issuer(), "x"); code != admin.ExitUsage {
-		t.Fatalf("SECURE: another provider's issuer accepted for gh: %d", code)
+		t.Fatalf("another provider's issuer accepted for gh: %d", code)
 	}
 
 	list := h.MustAdmin("list")
@@ -203,7 +203,7 @@ func TestAllowlistEntriesBindPerProvider(t *testing.T) {
 		h := cptest.New(t, cptest.WithAllowlist)
 		if code, _, errb := h.Admin("allow", "other", cptest.Alice.Email); code != admin.ExitUsage ||
 			!strings.Contains(errb, "email_verified_trusted") {
-			t.Fatalf("SECURE: an email entry at an untrusted issuer was accepted: %d %s", code, errb)
+			t.Fatalf("an email entry at an untrusted issuer was accepted: %d %s", code, errb)
 		}
 		// One made while the issuer was trusted (the flag since removed).
 		if _, _, _, err := h.Core.DB.AddAllowEntry(t.Context(), store.AllowEntry{
@@ -234,7 +234,7 @@ func TestAllowlistEntriesBindPerProvider(t *testing.T) {
 			Emails: []oidctest.GitHubEmail{{Email: cptest.Alice.Email, Primary: true, Verified: true}}})
 		refused(t, h, "gh", "mallory-gh")
 		if n := count(t, h, `SELECT count(*) FROM users`); n != 1 {
-			t.Fatalf("SECURE: %d users", n)
+			t.Fatalf("%d users", n)
 		}
 	})
 
@@ -287,7 +287,7 @@ func TestAllowlistEntriesBindPerProvider(t *testing.T) {
 			}
 			wg.Wait()
 			if admitted != 1 {
-				t.Fatalf("SECURE: round %d: %d concurrent first sign-ins were admitted by one email entry", round, admitted)
+				t.Fatalf("round %d: %d concurrent first sign-ins were admitted by one email entry", round, admitted)
 			}
 		}
 	})
@@ -319,11 +319,11 @@ func TestDisallow(t *testing.T) {
 	}
 	for _, b := range []*cptest.Browser{one, two} {
 		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("SECURE: a disallowed user's session: /v1/me %d", st)
+			t.Fatalf("a disallowed user's session: /v1/me %d", st)
 		}
 	}
 	if n, err := h.Core.Auth.SweepSessions(t.Context()); err != nil || n != 2 || len(heard) != 2 {
-		t.Fatalf("SECURE: the sweep ended %d sessions (%v), the live side heard %v", n, err, heard)
+		t.Fatalf("the sweep ended %d sessions (%v), the live side heard %v", n, err, heard)
 	}
 	// Signing out is never refused.
 	if resp := one.Do(http.MethodPost, "/auth/logout", nil); resp.Status != http.StatusNoContent {
@@ -378,10 +378,10 @@ func TestDisallowSticks(t *testing.T) {
 			h.MustAdmin("disallow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
 			refused(t, h, "idp", cptest.Alice.Subject)
 			if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-				t.Fatalf("SECURE: the disallowed session: /v1/me %d", st)
+				t.Fatalf("the disallowed session: /v1/me %d", st)
 			}
 			if n := count(t, h, `SELECT count(*) FROM users WHERE status = 'active'`); n != 0 {
-				t.Fatalf("SECURE: a disallowed user is active again (%d)", n)
+				t.Fatalf("a disallowed user is active again (%d)", n)
 			}
 		})
 	}
@@ -399,10 +399,10 @@ func TestDisallowSticks(t *testing.T) {
 		// Carol's entry is still hers.
 		h.IdP.AddUser(oidctest.User{Subject: "carol-sub", Email: "carol@example.test", EmailVerified: true})
 		if resp := signIn(h.NewBrowser(), "idp", "carol-sub"); resp.Status != http.StatusFound {
-			t.Fatalf("SECURE: the disallowed account took Carol's entry: her sign-in got %d", resp.Status)
+			t.Fatalf("the disallowed account took Carol's entry: her sign-in got %d", resp.Status)
 		}
 		if n := count(t, h, `SELECT count(*) FROM users WHERE status = 'active'`); n != 1 {
-			t.Fatalf("SECURE: %d active users", n)
+			t.Fatalf("%d active users", n)
 		}
 	})
 
@@ -414,12 +414,12 @@ func TestDisallowSticks(t *testing.T) {
 		out := h.MustAdmin("disallow", "idp", cptest.Alice.Email)
 		want := "lem-control admin disallow idp " + h.IdP.Issuer() + " " + cptest.Alice.Subject
 		if !strings.Contains(out, want) || strings.Contains(out, "no account had signed in") {
-			t.Fatalf("SECURE: disallow by email did not name the live account (%q):\n%s", want, out)
+			t.Fatalf("disallow by email did not name the live account (%q):\n%s", want, out)
 		}
 		// With no email entry at all, the same: exit 1, and the line to run.
 		code, out, errb := h.Admin("disallow", "idp", cptest.Alice.Email)
 		if code != admin.ExitError || !strings.Contains(out+errb, want) {
-			t.Fatalf("SECURE: second disallow by email: %d\n%s%s", code, out, errb)
+			t.Fatalf("second disallow by email: %d\n%s%s", code, out, errb)
 		}
 	})
 }
@@ -441,10 +441,10 @@ func TestApprovalOfADisallowedUserCannotBeConfirmed(t *testing.T) {
 	h.MustAdmin("disallow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
 	sig := cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
 	if resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig); resp.Status == http.StatusOK || resp.Error() != "access_denied" {
-		t.Fatalf("SECURE: a disallowed approver's enrollment was confirmed: %d %s", resp.Status, resp.Body)
+		t.Fatalf("a disallowed approver's enrollment was confirmed: %d %s", resp.Status, resp.Body)
 	}
 	if n := h.MachineCount(); n != 0 {
-		t.Fatalf("SECURE: %d machines", n)
+		t.Fatalf("%d machines", n)
 	}
 }
 
@@ -476,11 +476,11 @@ func TestOpenSignUpAndBan(t *testing.T) {
 	}
 	h.MustAdmin("disallow", "idp", h.IdP.Issuer(), cptest.Bob.Subject)
 	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: banned bob: /v1/me %d", st)
+		t.Fatalf("banned bob: /v1/me %d", st)
 	}
 	resp := signIn(h.NewBrowser(), "idp", cptest.Bob.Subject)
 	if resp.Status != http.StatusForbidden || !strings.Contains(string(resp.Body), "<h1>No access</h1>") {
-		t.Fatalf("SECURE: banned bob signed in: %d %s", resp.Status, resp.Body)
+		t.Fatalf("banned bob signed in: %d %s", resp.Status, resp.Body)
 	}
 	h.NewBrowser().Login("idp", cptest.Alice.Subject) // open: no entry needed
 	h.MustAdmin("allow", "idp", h.IdP.Issuer(), cptest.Bob.Subject)
@@ -500,7 +500,7 @@ func TestSignUpRefusalsAreBounded(t *testing.T) {
 	}
 	evs := audits(t, h, audit.SignUpRefused)
 	if len(evs) != 3 || evs[0].ClientIP != "192.0.2.7" || evs[2].ClientIP != "192.0.2.9" {
-		t.Fatalf("SECURE: refusals kept: %+v", evs)
+		t.Fatalf("refusals kept: %+v", evs)
 	}
 	if err := db.Record(t.Context(), audit.Event{Type: audit.UserCreated}); err != nil {
 		t.Fatal(err)
@@ -531,7 +531,7 @@ func TestRestoreCommands(t *testing.T) {
 		t.Fatalf("revoke-sessions: %s", out)
 	}
 	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: a session outlived revoke-sessions --all: %d", st)
+		t.Fatalf("a session outlived revoke-sessions --all: %d", st)
 	}
 	if out := h.MustAdmin("raise-epochs", "--by", "1000"); !strings.Contains(out, "of 1 machines by 1000") || !strings.Contains(out, "next connect") {
 		t.Fatalf("raise-epochs: %s", out)
@@ -665,13 +665,13 @@ func TestNewPermitKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(now) == string(old) {
-		t.Fatal("SECURE: new-permit-key left the old key in the file")
+		t.Fatal("new-permit-key left the old key in the file")
 	}
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("SECURE: the new key file's mode: %v %v", fi, err)
+		t.Fatalf("the new key file's mode: %v %v", fi, err)
 	}
 	if left, _ := filepath.Glob(path + "*"); len(left) != 1 {
-		t.Fatalf("SECURE: files beside the key: %v (no copy of the old key may stay)", left)
+		t.Fatalf("files beside the key: %v (no copy of the old key may stay)", left)
 	}
 	// The next start of the server: the new key becomes the active one.
 	s, withdrawn, err := signing.Load(ctx, path, cptest.Origin, h.Core.DB, time.Now())
@@ -682,7 +682,7 @@ func TestNewPermitKey(t *testing.T) {
 		t.Fatalf("output: %s", out)
 	}
 	if len(withdrawn) != 1 || withdrawn[0] != keys[0].KID || s.KID() == keys[0].KID {
-		t.Fatalf("SECURE: the old key %s was not withdrawn: withdrawn %v, active %s", keys[0].KID, withdrawn, s.KID())
+		t.Fatalf("the old key %s was not withdrawn: withdrawn %v, active %s", keys[0].KID, withdrawn, s.KID())
 	}
 	after, _ := h.Core.DB.MachineByID(ctx, m.ID)
 	if after.PolicyEpoch != before.PolicyEpoch+1 {
@@ -696,7 +696,7 @@ func TestNewPermitKey(t *testing.T) {
 // The drill's integrity check: ok on the server's
 // database; refused, and nothing created, for a database that is not there
 // (opening would make an empty one, which would pass).
-func TestCheck(t *testing.T) {
+func TestCheckCommandIntegrity(t *testing.T) {
 	h := cptest.New(t)
 	if out := h.MustAdmin("check"); !strings.Contains(out, "integrity_check: ok") {
 		t.Fatalf("check: %s", out)

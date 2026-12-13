@@ -188,14 +188,14 @@ func TestEntitlePlans(t *testing.T) {
 	}
 	for _, args := range [][]string{{"entitle", alice}, {"list"}, {"reports"}} {
 		if code, _, errb := h.Admin(args...); code != admin.ExitError || !strings.Contains(errb, "turn.allowance") {
-			t.Errorf("SECURE: admin %q ran under a refused plans block: %d %s", args, code, errb)
+			t.Errorf("admin %q ran under a refused plans block: %d %s", args, code, errb)
 		}
 	}
 	cfg := *h.Core.Config
 	cfg.DatabasePath = t.TempDir() + "/other.db"
 	if _, err := server.Open(context.Background(), &cfg, server.Options{}); err == nil ||
 		!strings.Contains(err.Error(), "turn.allowance") {
-		t.Fatalf("SECURE: the server started under a refused plans block: %v", err)
+		t.Fatalf("the server started under a refused plans block: %v", err)
 	}
 }
 
@@ -250,7 +250,7 @@ func TestReportsSinceLimit(t *testing.T) {
 	}
 }
 
-// SECURE: a report's text and grant come from anyone, an anonymous visitor
+// a report's text and grant come from anyone, an anonymous visitor
 // included, and `admin reports` prints them on the operator's terminal:
 // escape sequences, other control characters, bidi overrides and line
 // breaks are not printed, so a report cannot drive the terminal or forge a
@@ -276,7 +276,7 @@ func TestReportsCommand(t *testing.T) {
 	}
 	out := h.MustAdmin("reports")
 	if strings.ContainsAny(out, "\x1b\x07\x00\r\u009b\u202e\u202c") {
-		t.Fatalf("SECURE: a control or bidi character reached the operator's terminal: %q", out)
+		t.Fatalf("a control or bidi character reached the operator's terminal: %q", out)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	var heads int
@@ -286,7 +286,7 @@ func TestReportsCommand(t *testing.T) {
 		}
 	}
 	if heads != 2 {
-		t.Fatalf("SECURE: a report's text forged a line of the listing (%d report lines):\n%s", heads, out)
+		t.Fatalf("a report's text forged a line of the listing (%d report lines):\n%s", heads, out)
 	}
 	for _, want := range []string{"rpt00000000000000000000000001", "phishing", "reporter anonymous", "subject user " + alice,
 		"look", "evil", "rpt_FAKE", "end", "rpt00000000000000000000000002", "csam", "reporter " + alice, "grant shr_1", "2 reports"} {
@@ -328,7 +328,7 @@ func TestHoldReport(t *testing.T) {
 	if out := h.MustAdmin("hold-report", id, "off"); !strings.Contains(out, "lifted") {
 		t.Fatalf("lift: %s", out)
 	}
-	// SECURE: each change is audited as report.held, in the change's
+	// each change is audited as report.held, in the change's
 	// transaction; a repeat that changes nothing records nothing.
 	evs, err := h.Core.DB.AuditEvents(ctx, audit.ReportHeld)
 	if err != nil {
@@ -339,7 +339,7 @@ func TestHoldReport(t *testing.T) {
 		reasons = append(reasons, e.Reason)
 	}
 	if strings.Join(reasons, " ") != "on="+id+" off="+id {
-		t.Fatalf("SECURE: report.held events %q", reasons)
+		t.Fatalf("report.held events %q", reasons)
 	}
 	if code, _, _ := h.Admin("hold-report", fmt.Sprintf("rpt%026d", 8), "on"); code != admin.ExitError {
 		t.Fatalf("an unknown report: exit %d", code)

@@ -24,7 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// SECURE: no label host
+// no label host
 // (a, r or t) hands a Cookie header on to what serves it, whatever the
 // edge passed, so nothing there can ever read one.
 func TestLabelHostsDropCookie(t *testing.T) {
@@ -53,7 +53,7 @@ func TestLabelHostsDropCookie(t *testing.T) {
 			t.Fatalf("%s: the request never reached the label host's handler", host)
 		}
 		if got != "" {
-			t.Fatalf("SECURE: a %s host's handler saw Cookie %q", prefix, got)
+			t.Fatalf("a %s host's handler saw Cookie %q", prefix, got)
 		}
 	}
 }

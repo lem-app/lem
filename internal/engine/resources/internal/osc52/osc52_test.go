@@ -108,16 +108,16 @@ func TestScannerTable(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got := scan(c.in); !equal(got, c.want) {
-				t.Fatalf("SECURE: whole: got %q, want %q", short(got), short(c.want))
+				t.Fatalf("whole: got %q, want %q", short(got), short(c.want))
 			}
 			// Every chunking: byte by byte, and every two-way split.
 			if got := scan(c.in, 1); !equal(got, c.want) {
-				t.Fatalf("SECURE: byte by byte: got %q, want %q", short(got), short(c.want))
+				t.Fatalf("byte by byte: got %q, want %q", short(got), short(c.want))
 			}
 			if len(c.in) < 2000 {
 				for k := 1; k < len(c.in); k++ {
 					if got := scan(c.in, k, len(c.in)); !equal(got, c.want) {
-						t.Fatalf("SECURE: split at %d: got %q, want %q", k, short(got), short(c.want))
+						t.Fatalf("split at %d: got %q, want %q", k, short(got), short(c.want))
 					}
 				}
 			} else {
@@ -176,7 +176,7 @@ func TestScannerHoldsNothingOutsideASet(t *testing.T) {
 	}
 }
 
-// SECURE: random input never grows the scanner past MaxPayload, and never
+// random input never grows the scanner past MaxPayload, and never
 // emits anything that is not strict base64 of at most MaxPayload.
 func TestScannerRandomBounded(t *testing.T) {
 	rng := rand.New(rand.NewSource(52))
@@ -195,18 +195,18 @@ func TestScannerRandomBounded(t *testing.T) {
 			n := min(1+rng.Intn(64), len(p)-i)
 			s.Feed(p[i:i+n], func(b []byte) {
 				if !Strict(b) {
-					t.Fatalf("SECURE: emitted %q, not strict base64", b)
+					t.Fatalf("emitted %q, not strict base64", b)
 				}
 			})
 			i += n
 			if s.Buffered() > MaxPayload {
-				t.Fatalf("SECURE: buffered %d > %d", s.Buffered(), MaxPayload)
+				t.Fatalf("buffered %d > %d", s.Buffered(), MaxPayload)
 			}
 		}
 	}
 }
 
-// SECURE: an oversize set is dropped without being held: the buffer stops
+// an oversize set is dropped without being held: the buffer stops
 // at MaxPayload however long the pane goes on.
 func TestScannerOversizeNotBuffered(t *testing.T) {
 	var s Scanner
@@ -215,7 +215,7 @@ func TestScannerOversizeNotBuffered(t *testing.T) {
 	for i := 0; i < 64; i++ { // 4 MiB of base64
 		s.Feed(chunk, func([]byte) { t.Fatal("emitted an oversize set") })
 		if s.Buffered() > MaxPayload {
-			t.Fatalf("SECURE: buffered %d", s.Buffered())
+			t.Fatalf("buffered %d", s.Buffered())
 		}
 	}
 	s.Feed([]byte("\x07"), func([]byte) { t.Fatal("emitted an oversize set") })
@@ -244,7 +244,7 @@ func TestTextAndSet(t *testing.T) {
 	}
 }
 
-// SECURE: each pane has its own state. A set begun in one pane is never
+// each pane has its own state. A set begun in one pane is never
 // completed by another pane's bytes (which would put another pane's
 // output on the clipboard).
 func TestExtractorPanesSeparate(t *testing.T) {
@@ -254,7 +254,7 @@ func TestExtractorPanesSeparate(t *testing.T) {
 	x.Feed("%1", []byte("\x1b]52;c;"), emit)
 	x.Feed("%2", []byte(b64("other pane")+"\x07"), emit)
 	if len(got) != 0 {
-		t.Fatalf("SECURE: another pane's output completed a set: %q", got)
+		t.Fatalf("another pane's output completed a set: %q", got)
 	}
 	x.Feed("%1", []byte(b64("mine")+"\x07"), emit)
 	if !equal(got, []string{b64("mine")}) {
@@ -269,7 +269,7 @@ func TestExtractorPanesSeparate(t *testing.T) {
 	}
 }
 
-// SECURE: an Extractor is bounded in panes and in bytes held, however
+// an Extractor is bounded in panes and in bytes held, however
 // many panes start a set.
 func TestExtractorBounded(t *testing.T) {
 	x := NewExtractor()
@@ -277,10 +277,10 @@ func TestExtractorBounded(t *testing.T) {
 	for i := 0; i < 3*MaxPanes; i++ {
 		x.Feed(fmt.Sprintf("%%%d", i), part, func([]byte) { t.Fatal("emitted") })
 		if x.Panes() > MaxPanes {
-			t.Fatalf("SECURE: %d panes followed", x.Panes())
+			t.Fatalf("%d panes followed", x.Panes())
 		}
 		if x.Buffered() > MaxBuffered {
-			t.Fatalf("SECURE: %d bytes held", x.Buffered())
+			t.Fatalf("%d bytes held", x.Buffered())
 		}
 	}
 	// Forgetting returns the budget: after every pane is reset, a new set
@@ -310,7 +310,7 @@ func FuzzScanner(f *testing.F) {
 		for i := 0; i < len(p); i += n {
 			s.Feed(p[i:min(i+n, len(p))], func(b []byte) {
 				if !Strict(b) {
-					t.Fatalf("SECURE: emitted not strict base64 %q", b)
+					t.Fatalf("emitted not strict base64 %q", b)
 				}
 			})
 			if s.Buffered() > MaxPayload {

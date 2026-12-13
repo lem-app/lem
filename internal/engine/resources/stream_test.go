@@ -127,7 +127,7 @@ func TestTerminalScrollRedraws(t *testing.T) {
 	}
 }
 
-// SECURE: a program's OSC 52 query is never answered with what another
+// a program's OSC 52 query is never answered with what another
 // terminal copied. tmux answers a query itself, from its newest paste
 // buffer, when set-clipboard is on (server-wide), and a program's OSC 52
 // then makes one; measured on 3.2a, 3.3a and 3.5a, a hook deleting the
@@ -182,10 +182,10 @@ func TestTerminalCopyQueryUnanswered(t *testing.T) {
 		return string(raw)
 	}
 	if v := e.srv.Must(t, "show-options", "-s", "-v", "set-clipboard"); v == "on" {
-		t.Fatalf("SECURE: set-clipboard is on after attach: tmux answers OSC 52 queries")
+		t.Fatalf("set-clipboard is on after attach: tmux answers OSC 52 queries")
 	}
 	if got := query("off"); strings.Contains(got, "]52") {
-		t.Fatalf("SECURE: terminal B's OSC 52 query was answered: %q (terminal A copied c2VjcmV0LWNvcHk=)", got)
+		t.Fatalf("terminal B's OSC 52 query was answered: %q (terminal A copied c2VjcmV0LWNvcHk=)", got)
 	}
 	e.srv.Must(t, "set-option", "-s", "set-clipboard", "on")
 	if got := query("on"); !strings.Contains(got, "]52;") || !strings.Contains(got, "c2VjcmV0LWNvcHk=") {
