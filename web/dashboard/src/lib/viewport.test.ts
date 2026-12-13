@@ -391,7 +391,11 @@ describe('watchPress: what another device may not change under a pointer (ADR-00
     stop();
     vi.useRealTimers();
   });
-  const ev = (type: string, buttons = 0) => window.dispatchEvent(new MouseEvent(type, { buttons }));
+  const ev = (type: string, buttons = 0, pointerId?: number) => {
+    const e = new MouseEvent(type, { buttons });
+    if (pointerId !== undefined) Object.defineProperty(e, 'pointerId', { value: pointerId });
+    window.dispatchEvent(e);
+  };
   const tick = (ms = 0) => vi.advanceTimersByTime(ms);
   /** A touch's press and lift, its click not come yet. */
   const lifted = () => {
@@ -412,7 +416,7 @@ describe('watchPress: what another device may not change under a pointer (ADR-00
     expect(seen).toEqual([true, false]);
   });
 
-  it('[secure] a click that never comes (a long press, one the page cancelled) holds nothing past RELEASE_CLICK_MS', () => {
+  it('a click that never comes (a long press, one the page cancelled) holds nothing past RELEASE_CLICK_MS', () => {
     lifted();
     tick(RELEASE_CLICK_MS - 1);
     expect(seen).toEqual([true]);
@@ -424,7 +428,7 @@ describe('watchPress: what another device may not change under a pointer (ADR-00
     expect(seen).toEqual([true, false]);
   });
 
-  it('[secure] a cancel (a scroll, a system gesture) ends the hold at once, not at the bound', () => {
+  it('a cancel (a scroll, a system gesture) ends the hold at once, not at the bound', () => {
     lifted();
     ev('pointercancel');
     tick(0);
@@ -436,9 +440,45 @@ describe('watchPress: what another device may not change under a pointer (ADR-00
     expect(seen).toEqual([true, false, true, false]);
   });
 
-  it("[secure] a pen's hover after its lift ends the hold at once", () => {
+  it("[secure] a pen's hover between its lift and its click ends nothing", () => {
     lifted();
     ev('pointermove');
+    tick(0);
+    expect(seen, "the pen's hover let a change through before its click").toEqual([true]);
+    ev('click');
+    tick(0);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it("[secure] a give at the lift (tapGive: the keys into a frame, the window's blur) ends nothing before the click", () => {
+    ev('pointerdown', 1);
+    ev('pointerup');
+    // giveTab's host.focus() in the pointerup's task: the top window blurs.
+    window.dispatchEvent(new FocusEvent('blur'));
+    tick(0);
+    expect(seen, "the window's blur at the give let a change through before the click").toEqual([true]);
+    ev('click');
+    tick(0);
+    expect(seen).toEqual([true, false]);
+    // Before the release, the window's blur still ends a press at once.
+    ev('pointerdown', 1);
+    window.dispatchEvent(new FocusEvent('blur'));
+    expect(seen).toEqual([true, false, true, false]);
+  });
+
+  it('[secure] two fingers: the first lift waits for nothing while the second is down; its bound ends nothing', () => {
+    ev('pointerdown', 1, 1);
+    ev('pointerdown', 1, 2);
+    ev('pointerup', 0, 1);
+    ev('lostpointercapture', 0, 1);
+    tick(RELEASE_CLICK_MS + 10);
+    expect(seen, 'the first lift ended the press with the second finger down').toEqual([true]);
+    // Its late click, or any click, is no end while a finger is down.
+    ev('click');
+    tick(0);
+    expect(seen).toEqual([true]);
+    ev('pointerup', 0, 2);
+    ev('click');
     tick(0);
     expect(seen).toEqual([true, false]);
   });
