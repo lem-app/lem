@@ -35,7 +35,7 @@ async function resizesSince(t: number): Promise<Record<string, unknown>[]> {
   return (await hostLog('resize')).filter((l) => l.at >= t).map((l) => ({ terminal: l['terminal'], cols: l['cols'], rows: l['rows'], at: l.at - t }));
 }
 
-test('M-6 resize messages: a divider dragged live against applied on release', async ({ page }) => {
+test('resize messages: a divider dragged live against applied on release', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   // The frames' warnings and errors, for a connection that fails here.
   page.on('console', (m) => {
@@ -117,7 +117,7 @@ const KEY_PROBE = `(() => {
 
 const hex = (s: string) => [...s].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
 
-test('M-7 the chord and Ctrl+Space in the terminal frame and in D', async ({ browser }) => {
+test('the chord and Ctrl+Space in the terminal frame and in D', async ({ browser }) => {
   const out: Record<string, unknown>[] = [];
   for (const platform of ['as is', 'MacIntel', 'Win32'] as const) {
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: browser.browserType().name() === 'firefox' });

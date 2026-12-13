@@ -100,7 +100,7 @@ test('sparse arrays are refused (structured clone can carry holes)', () => {
     assert.throws(() => validateFrameMessage({ ...offer, ice_servers: [{ urls: [, ] }] }), WireError);
 });
 
-test('the frame cap applies to postMessage values (review W11)', () => {
+test('the frame cap applies to postMessage values', () => {
     const offer = frameOK('offer');
     // Within the 64 KiB SDP cap, but CR LF take two bytes each in JSON.
     const sdp = 'v=0\r\n' + '\r\n'.repeat(30000);
@@ -108,7 +108,7 @@ test('the frame cap applies to postMessage values (review W11)', () => {
     assert.throws(() => validateFrameMessage({ ...offer, sdp }), WireError);
 });
 
-test('negative zero is refused where zero is allowed (review W14)', () => {
+test('negative zero is refused where zero is allowed', () => {
     assert.throws(() => validate(schema, 'control', null, { type: 'heartbeat', v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AA', ts: -0 }), WireError);
     assert.equal(validate(schema, 'control', null, { type: 'heartbeat', v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AA', ts: 0 }), 'heartbeat');
 });

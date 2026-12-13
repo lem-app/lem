@@ -149,7 +149,7 @@ async function secondWorkspace(page: Page, a: Frame): Promise<{ first: string | 
   return { first, second };
 }
 
-test(`${SECURE} WB-04: the chord in a terminal enters limited pane mode with that pane selected; it reaches no program; Ctrl+Space still sends NUL`, async ({ page }) => {
+test(`${SECURE} the chord in a terminal enters limited pane mode with that pane selected; it reaches no program; Ctrl+Space still sends NUL`, async ({ page }) => {
   const { a } = await twoTerminals(page);
   const t0 = Date.now() - 1000;
   await page.keyboard.type('ab');
@@ -175,7 +175,7 @@ test(`${SECURE} WB-04: the chord in a terminal enters limited pane mode with tha
   await outOfPaneMode(page);
 });
 
-test(`${SECURE} WB-05: in pane mode no key reaches any frame; an unbound key returns the keys to the pane they came from, and is dropped`, async ({ page }) => {
+test(`${SECURE} in pane mode no key reaches any frame; an unbound key returns the keys to the pane they came from, and is dropped`, async ({ page }) => {
   const { a, b } = await twoTerminals(page);
   await logKeys(a);
   await logKeys(b);
@@ -215,7 +215,7 @@ test(`${SECURE} WB-05: in pane mode no key reaches any frame; an unbound key ret
   }
 });
 
-test(`${SECURE} WB-05: Enter gives the selected pane the keys; entered by a terminal, h then Enter types nothing into the left pane`, async ({ page }) => {
+test(`${SECURE} Enter gives the selected pane the keys; entered by a terminal, h then Enter types nothing into the left pane`, async ({ page }) => {
   const { a, b } = await twoTerminals(page);
   const t0 = Date.now();
   await page.keyboard.press(CHORD);
@@ -372,7 +372,7 @@ test('the full set: 1-9 go to a workspace; Escape then gives the keys back only 
   await ready(a);
 });
 
-test(`${SECURE} WB-04, WB-11: a view-only guest's terminal enters pane mode, and the status carries the share's mark (it is named like the user's own "shell" on "alpha")`, async ({ page }) => {
+test(`${SECURE} a view-only guest's terminal enters pane mode, and the status carries the share's mark (it is named like the user's own "shell" on "alpha")`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const t0 = Date.now();
   await openAsViewer(page);
@@ -391,7 +391,7 @@ test(`${SECURE} WB-04, WB-11: a view-only guest's terminal enters pane mode, and
   expect(await typed(RES.termA, t0), `${SECURE} a viewer's keys reached the shell`).toBe('');
 });
 
-test(`${SECURE} WB-02: an app frame's focus_out never enters pane mode, and what is typed next reaches no terminal`, async ({ page }) => {
+test(`${SECURE} an app frame's focus_out never enters pane mode, and what is typed next reaches no terminal`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);

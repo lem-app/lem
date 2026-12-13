@@ -144,7 +144,7 @@ test('ready names the build and the exact dashboard origin', () => {
     assert.deepEqual(s.posted, [{ msg: { v: 1, t: 'ready', build: '0123456789ab' }, origin: CP }]);
 });
 
-test('O-05: init from the wrong origin, the wrong source, or with ports is ignored', async () => {
+test('init from the wrong origin, the wrong source, or with ports is ignored', async () => {
     const s = setup();
     s.send(initFor('terminal'), { origin: 'https://evil.test' });
     s.send(initFor('terminal'), { source: { postMessage() {} } });
@@ -156,7 +156,7 @@ test('O-05: init from the wrong origin, the wrong source, or with ports is ignor
     assert.equal(s.frame.state, 'ready');
 });
 
-test('O-06: unknown keys, own __proto__, wrong types and F->D types are dropped', async () => {
+test('unknown keys, own __proto__, wrong types and F->D types are dropped', async () => {
     const s = setup();
     s.send({ ...initFor('terminal'), extra: 1 });
     s.send(JSON.parse(`{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"${byId('terminal').resource_id}","__proto__":{}}`));
@@ -166,7 +166,7 @@ test('O-06: unknown keys, own __proto__, wrong types and F->D types are dropped'
     assert.equal(s.frame.state, 'waiting');
 });
 
-test('O-02: init for another resource leaves the frame inert for good', async () => {
+test('init for another resource leaves the frame inert for good', async () => {
     const s = setup();
     s.send(initFor('other-machine', 'app'));   // another resource's IDs
     await settle();
@@ -178,7 +178,7 @@ test('O-02: init for another resource leaves the frame inert for good', async ()
     assert.deepEqual(s.types(), ['ready']);
 });
 
-test('O-02: an app init at a terminal host, and a terminal init at an app host, are refused', async () => {
+test('an app init at a terminal host, and a terminal init at an app host, are refused', async () => {
     const a = setup({ kind: 'terminal', host: byId('base-app').host });
     a.send(initFor('base-app', 'app'));
     await settle();
@@ -243,7 +243,7 @@ test('prepare before init is dropped', async () => {
     assert.deepEqual(s.types(), ['ready']);
 });
 
-test('[secure] focus (ADR-0015 §6) is acted on only after init, and only from its origin', async () => {
+test('[secure] focus is acted on only after init, and only from its origin', async () => {
     for (const kind of ['terminal', 'app']) {
         let focused = 0;
         const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onFocus: () => { focused++; } } });
@@ -282,7 +282,7 @@ test('an offer whose fingerprint breaks the grammar never reaches setRemoteDescr
     assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'failed' });
 });
 
-test('O-06: an SDP over the cap is dropped by the schema', async () => {
+test('an SDP over the cap is dropped by the schema', async () => {
     const s = await ready();
     s.send(offer({ sdp: 'a'.repeat(70000) }));
     await settle();
@@ -438,7 +438,7 @@ test('an offer is applied once: a second one, for any cid, makes no second conne
     assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
 });
 
-test('O-06: a never-ending ICE stream stops at the cap, on the single m-line', async () => {
+test('a never-ending ICE stream stops at the cap, on the single m-line', async () => {
     const s = await ready();
     s.send(offer());
     await settle();
@@ -673,7 +673,7 @@ test('[secure] init.path is taken only from the tab shell, never from D', async 
     assert.equal(plain.frame.state, 'ready');
 });
 
-test('[secure] OT-12: a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {
+test('[secure] a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {
     const tab = tabOf('base-app');
     for (const path of ['/__bb/start', '/__bb', '/__BB/clear', '/__bitbang__/label-sw.js', '/__lem/tab/land', '/x/../__bb/start',
         '/x/%2e%2E/__bb/start', '/x#y', '/#/admin', '//evil.test/x', '/\\evil.test', 'https://evil.test/', 'x', '', '/a b', '/a\nb',
@@ -755,7 +755,7 @@ test('restart: the same connection, certificate and policy, the fresh servers, a
     assert.equal(pc.srd.length, 3);
 });
 
-test('[secure] R1: a restart whose fp_H is not the first offer\'s ends the connection, unapplied', async () => {
+test('[secure] a restart whose fp_H is not the first offer\'s ends the connection, unapplied', async () => {
     for (const sdp of [sdpWith(new Uint8Array(32).fill(0xbb)), sdpWith(FP_H) + `a=fingerprint:sha-256 ${hex(new Uint8Array(32).fill(0xbb))}\r\n`]) {
         const { s, pc } = await openSession();
         s.send(restartMsg({ sdp }));
@@ -767,7 +767,7 @@ test('[secure] R1: a restart whose fp_H is not the first offer\'s ends the conne
     }
 });
 
-test('[secure] R2: a restart answer without fp_b is never posted, and the connection ends', async () => {
+test('[secure] a restart answer without fp_b is never posted, and the connection ends', async () => {
     const { s, pc } = await openSession();
     FakePC.answerFp = new Uint8Array(32).fill(0xee);
     s.send(restartMsg());
@@ -798,7 +798,7 @@ test('[secure] a restart for another cid, before the session is open, or during 
     assert.equal(c.pc.srd.length, 2);
 });
 
-test('[secure] R11: no pong before a restart was answered, and none for a malformed n', async () => {
+test('[secure] no pong before a restart was answered, and none for a malformed n', async () => {
     const { s, dc, sent } = await openSession();
     dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.ping', n: N }) });
     assert.equal(pongs(sent).length, 0, 'no restart: no pong');
@@ -840,7 +840,7 @@ test('state: disconnected once when ICE goes, open with the path when it is back
     assert.deepEqual(states(), ['open', 'disconnected', 'open']);
 });
 
-test('S2-1: a candidate that comes while the restart answer is being made is applied, in order', async () => {
+test('a candidate that comes while the restart answer is being made is applied, in order', async () => {
     const { s, pc } = await openSession();
     let open;
     FakePC.sldGate = new Promise((r) => { open = r; });

@@ -97,7 +97,7 @@ async function echo(page: Page, f: Frame, n: number): Promise<{ drawn: number[];
   return { ...got, missed };
 }
 
-test('F-1 echo with others streaming, 8 shown', async ({ page }) => {
+test('echo with others streaming, 8 shown', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await hookContext(page.context());
   record('host', hostInfo());
@@ -132,7 +132,7 @@ test('F-1 echo with others streaming, 8 shown', async ({ page }) => {
   record('F-1 echo latency', out);
 });
 
-test('F-2 a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
+test('a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await hookContext(page.context());
   const terms = await addTerminals(1);
@@ -216,7 +216,7 @@ test('F-2 a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
   record('F-2 flood and Ctrl+C', trials);
 });
 
-test('F-3 the glyph atlas: a flood of new glyphs, memory over time', async ({ page }) => {
+test('the glyph atlas: a flood of new glyphs, memory over time', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await hookContext(page.context(), RENDERER === 'auto' ? 'webgl' : RENDERER);
   const terms = await addTerminals(1);

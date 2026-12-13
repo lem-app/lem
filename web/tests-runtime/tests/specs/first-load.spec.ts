@@ -89,7 +89,7 @@ test('FL-01: a first visit whose worker claims late, to an app with an image tha
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
 });
 
-test('FL-02: a label worker that does not come up: the pane says so at once, and Reload loads the frame again', async ({ page }) => {
+test('a label worker that does not come up: the pane says so at once, and Reload loads the frame again', async ({ page }) => {
   await setGlobalHooks(['sw-missing']);
   await signIn(page);
   await open(page, RES.a1);
@@ -112,7 +112,7 @@ test('FL-02: a label worker that does not come up: the pane says so at once, and
   expect(await conn.evaluate(() => (window as unknown as { __fl02?: number }).__fl02 ?? null)).toBeNull();
 });
 
-test(`${SECURE} FL-03: a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit`, async ({ page }) => {
+test(`${SECURE} a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit`, async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
@@ -142,7 +142,7 @@ test(`${SECURE} FL-03: a content word forged from the app's realm only shows or 
   await expect(hint(page)).toBeHidden();
 });
 
-test(`${SECURE} FL-04: a terminal's frame has no content word: one posted from it shows nothing`, async ({ page }) => {
+test(`${SECURE} a terminal's frame has no content word: one posted from it shows nothing`, async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
   const conn = await resourceFrame(page, RES.termA);

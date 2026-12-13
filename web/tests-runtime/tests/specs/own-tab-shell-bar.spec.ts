@@ -52,7 +52,7 @@ async function noSecretPosted(toFrame: ToFrame[], what: string): Promise<void> {
   for (const s of secrets) expect(text.includes(s), `${SECURE} a tab secret was posted to the ${what} frame`).toBe(false);
 }
 
-test('TS-01: an owner opens an app in its own tab: one way in, the bar, the frame, the address /', async ({ page, context }) => {
+test('an owner opens an app in its own tab: one way in, the bar, the frame, the address /', async ({ page, context }) => {
   const reqs = watchRequests(context);
   const toFrame = await watchFrames(context);
   await signIn(page);
@@ -104,7 +104,7 @@ test('TS-01: an owner opens an app in its own tab: one way in, the bar, the fram
   for (const m of toFrame) expect(m.origin).toBe(await tabOf(RES.a1));
 });
 
-test('TS-02: a terminal in its own tab takes no path, and its frame is told nothing secret', async ({ page, context }) => {
+test('a terminal in its own tab takes no path, and its frame is told nothing secret', async ({ page, context }) => {
   const toFrame = await watchFrames(context);
   await signIn(page);
   const p = await shellAt(context, RES.termA, '/some/path?x=1#y');
@@ -359,7 +359,7 @@ test.describe('the whose mark, by touch', () => {
   });
 });
 
-test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {
+test("a guest's tab says whose it is, and program copy is off", async ({ page, context }) => {
   const toFrame = await watchFrames(context);
   await guestOf(context);
   await signIn(page, 'u2');
@@ -376,7 +376,7 @@ test("TS-11: a guest's tab says whose it is, and program copy is off", async ({ 
   expect((await tabState()).rows[0]?.copy).toBe('off');
 });
 
-test("TS-18: a person's name in a join note is quoted and cut, and stays out of Lem's marks", async ({ page, context }) => {
+test("a person's name in a join note is quoted and cut, and stays out of Lem's marks", async ({ page, context }) => {
   await signIn(page);
   const p = await shellAt(context, RES.a1);
   await p.setViewportSize({ width: 720, height: 600 });

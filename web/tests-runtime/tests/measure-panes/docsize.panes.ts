@@ -90,7 +90,7 @@ function maximal(userId: string, nameChar: string): unknown {
 /** What Go's encoding/json writes for the same value (HTML escaping on). */
 const goLen = (s: string) => Buffer.byteLength(s.replace(/[<>&]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`));
 
-test('M-10 the largest version-2 document', async ({}, info) => {
+test('the largest version-2 document', async ({}, info) => {
   test.skip(info.project.name !== 'chromium', 'arithmetic: once');
   const minted = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
   const rows: Record<string, unknown>[] = [];

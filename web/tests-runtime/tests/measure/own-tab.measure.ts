@@ -402,7 +402,7 @@ const MODES: Record<string, Array<{ name: string; extra: Launch }>> = {
   webkit: [{ name: 'ephemeral session (off-the-record context)', extra: {} }],
 };
 
-test('M-2, M-5 (private): the worker, the stores and the key under the shell in private and strict modes', async ({ browserName }) => {
+test('the worker, the stores and the key under the shell in private and strict modes', async ({ browserName }) => {
   for (const mode of MODES[browserName] ?? []) {
     let out: Record<string, unknown>;
     let b: Awaited<ReturnType<typeof ephemeral>> | null = null;
@@ -441,7 +441,7 @@ interface Attempt {
   openReturnedWindow?: boolean;
 }
 
-test('M-3, M-4: a frame cannot navigate the tab: top, history, or a popup with an opener', async ({ browserName }) => {
+test('a frame cannot navigate the tab: top, history, or a popup with an opener', async ({ browserName }) => {
   test.setTimeout(300_000);
   const b = await ephemeral(browserName);
   const results: Attempt[] = [];
@@ -624,7 +624,7 @@ async function useKey(): Promise<{ found: boolean; extractable: boolean | null; 
   }
 }
 
-test("M-5: a non-extractable P-256 key in the shell's IndexedDB survives a restart", async ({ browserName }) => {
+test("a non-extractable P-256 key in the shell's IndexedDB survives a restart", async ({ browserName }) => {
   const dir = mkdtempSync('/tmp/lem-m5-');
   try {
     let ctx = await persistent(browserName, dir);
@@ -656,7 +656,7 @@ test("M-5: a non-extractable P-256 key in the shell's IndexedDB survives a resta
 const docsOf = (log: Logged[], from: number, origin: string) =>
   log.slice(from).filter((l) => `https://${l.host}` === origin && (l.dest === 'document' || l.dest === ''));
 
-test('M-7, M-8: the address becomes / before any request, and reload, back, forward and restore load /', async ({ browserName }) => {
+test('the address becomes / before any request, and reload, back, forward and restore load /', async ({ browserName }) => {
   const dir = mkdtempSync('/tmp/lem-m7-');
   // Session restore where the engine has a switch for it in this build.
   const restore: Launch =
@@ -752,7 +752,7 @@ test('M-7, M-8: the address becomes / before any request, and reload, back, forw
 
 // ---- M-9: processes (informational) ------------------------------------------------
 
-test('M-9: Origin-Agent-Cluster and process separation of the shell and its frames (informational)', async ({ browserName }) => {
+test('Origin-Agent-Cluster and process separation of the shell and its frames (informational)', async ({ browserName }) => {
   const b = await ephemeral(browserName);
   const out: Record<string, unknown> = {};
   try {
@@ -804,7 +804,7 @@ test('M-9: Origin-Agent-Cluster and process separation of the shell and its fram
 
 // ---- M-10: cookie tossing at a t host (informational) ------------------------------
 
-test('M-10: cookies a hostile app on another label sets for the whole site, as seen by a t host (informational)', async ({ browserName }) => {
+test('cookies a hostile app on another label sets for the whole site, as seen by a t host (informational)', async ({ browserName }) => {
   const b = await ephemeral(browserName);
   const out: Record<string, unknown> = {};
   try {
@@ -914,7 +914,7 @@ test('Sec-Fetch-*: what a t host is sent for each way in', async ({ browserName 
   }
 });
 
-test('Web Locks: available in the shell; a shared hold keeps an exclusive request waiting (§4.1)', async ({ browserName }) => {
+test('Web Locks: available in the shell; a shared hold keeps an exclusive request waiting', async ({ browserName }) => {
   const b = await ephemeral(browserName);
   let out: Record<string, unknown> = {};
   try {

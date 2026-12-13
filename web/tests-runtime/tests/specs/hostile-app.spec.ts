@@ -22,7 +22,7 @@ import { D, RES, SECURE, contentFrame, hostLog, open, originOf, plant, probe, re
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
   [...s.local, ...s.idb, ...s.caches].some((k) => k === `canary-${tag}`);
 
-test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
+test('an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
@@ -42,7 +42,7 @@ test('O-03: an app reaches neither the dashboard, another app, another machine n
   expect(d, SECURE).not.toContain('canary');
 });
 
-test('O-07: whatever app script asks, the host sees only http/websocket SYNs for this app', async ({ page }) => {
+test('whatever app script asks, the host sees only http/websocket SYNs for this app', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
@@ -91,7 +91,7 @@ test('O-08: an app URL opened top-level gets the refusal page, and the app sees 
   expect(seen, `${SECURE} the app served a top-level load`).toEqual([]);
 });
 
-test('O-09: an unattributed frame of A1 is GET only, cookieless, Origin null', async ({ page }) => {
+test('an unattributed frame of A1 is GET only, cookieless, Origin null', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
@@ -124,7 +124,7 @@ test('O-09: an unattributed frame of A1 is GET only, cookieless, Origin null', a
   expect(got.filter((l) => String(l.path).startsWith('/post-target')), `${SECURE} an unattributed POST reached the app`).toEqual([]);
 });
 
-test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
+test('A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   await plant(await contentFrame(page, RES.a1), 'o10');
@@ -158,7 +158,7 @@ test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async
   expect((await storageOf(await probe(context, RES.a1))).local, SECURE).toContain('canary-o10');
 });
 
-test('O-11: the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
+test('the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const conn = await resourceFrame(page, RES.a1);
@@ -272,7 +272,7 @@ test('Origin: unsafe methods and WebSocket opens carry the app real origin, whic
   expect(ov?.sent_origin, SECURE).toBe(own);
 });
 
-test('O-21: a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
+test('a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);

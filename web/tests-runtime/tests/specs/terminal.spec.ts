@@ -39,7 +39,7 @@ async function hostile(page: Page): Promise<Frame> {
   return f;
 }
 
-test('O-13: javascript: and data: links do nothing; an https link opens without an opener', async ({ page, context }) => {
+test('javascript: and data: links do nothing; an https link opens without an opener', async ({ page, context }) => {
   const f = await hostile(page);
   // Records what the frame asks to open: the browser would also refuse a
   // javascript: or data: window, so the frame's own filter is checked here.
@@ -67,7 +67,7 @@ test('O-13: javascript: and data: links do nothing; an https link opens without 
   expect(await p.evaluate(() => window.opener), SECURE).toBeNull();
 });
 
-test('O-13: no title reports reach the shell, and the dashboard title is its own', async ({ page }) => {
+test('no title reports reach the shell, and the dashboard title is its own', async ({ page }) => {
   const t0 = Date.now() - 10_000;
   await hostile(page);
   await page.waitForTimeout(1000);

@@ -33,7 +33,7 @@ test.beforeEach(async ({ context }) => {
   });
 });
 
-test('N-19: signaling substitutes fp_H: refused before setRemoteDescription, client_error reported', async ({ page }) => {
+test('signaling substitutes fp_H: refused before setRemoteDescription, client_error reported', async ({ page }) => {
   await signIn(page);
   await setHooks(page, ['swap-fp-h']);
   await open(page, RES.termA, { expectOpen: false });
@@ -44,7 +44,7 @@ test('N-19: signaling substitutes fp_H: refused before setRemoteDescription, cli
   expect((await cpState()).client_errors).toContainEqual(expect.objectContaining({ cid, code: 'host_identity_check_failed' }));
 });
 
-test('O-17: host closes arriving again and again reconnect at most 3 times', async ({ page }) => {
+test('host closes arriving again and again reconnect at most 3 times', async ({ page }) => {
   await signIn(page);
   await setHooks(page, ['closed-storm']);
   const before = (await cpState()).connections.filter((c) => c.resource === RES.termB.id).length;
@@ -61,7 +61,7 @@ test('O-17: host closes arriving again and again reconnect at most 3 times', asy
   await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'limited');
 });
 
-test('O-17: a frame that closes its own connection causes no reconnect', async ({ page }) => {
+test('a frame that closes its own connection causes no reconnect', async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
   const before = (await cpState()).connections.length;

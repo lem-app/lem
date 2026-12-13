@@ -34,7 +34,7 @@ test.afterEach(async () => {
   await setGlobalHooks([]);
 });
 
-test('TS-03: a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
+test('a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
   const reqs = watchRequests(context);
   // The arm is a wait (lib/arming.ts: 1.5 s after the page shows, and
   // after every press), so presses meant to land before it must not depend

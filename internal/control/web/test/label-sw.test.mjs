@@ -112,7 +112,7 @@ function connectionFrame(w, reply) {
 
 const page = (w, path, id = `page-${path}`) => w.windows.push({ id, url: ORIGIN + path, focused: false, visibilityState: 'visible' });
 
-test('Lem pages and runtime are never answered by the worker, navigations included (B1)', () => {
+test('Lem pages and runtime are never answered by the worker, navigations included', () => {
     const w = load();
     for (const e of [
         fetchEvent({ path: '/__bb/start' }), fetchEvent({ path: '/__bb/clear' }),

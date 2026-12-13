@@ -134,7 +134,7 @@ async function panelOf(p: Page, first: string) {
   return line;
 }
 
-test("TS-15: the owner's tab stops only the share of the line pressed, once armed", async ({ page, context }) => {
+test("the owner's tab stops only the share of the line pressed, once armed", async ({ page, context }) => {
   await rt('presence', { attached_by: AT_TERM });
   await signIn(page);
   const p = await shellAt(context, RES.termA);
@@ -156,7 +156,7 @@ test("TS-15: the owner's tab stops only the share of the line pressed, once arme
   expect((await tabState()).revokes, `${SECURE} another share than the line's was stopped`).toEqual([SHARE_TERM]);
 });
 
-test("TS-16: a guest's tab marks the owner, and never offers Stop sharing, even when an answer lists shares", async ({ page, context }) => {
+test("a guest's tab marks the owner, and never offers Stop sharing, even when an answer lists shares", async ({ page, context }) => {
   await guestOf(context);
   // A CP that wrongly lists a share to a guest, tied to a line the guest
   // sees (Carol's; the user's own line is never in the panel).

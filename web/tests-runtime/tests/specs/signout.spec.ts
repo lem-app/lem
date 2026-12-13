@@ -59,7 +59,7 @@ test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({
   expect(await keptWorkspaces(t1), `${SECURE} the workspace was left`).toEqual([]);
 });
 
-test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
+test('the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   await open(t1, RES.a1);
@@ -86,7 +86,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   expect(await storageOf(await probe(context, RES.a1))).toEqual(empty);
 });
 
-test('O-16: a different user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
+test('a different user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   await open(p1, RES.a1);

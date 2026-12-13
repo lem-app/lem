@@ -48,7 +48,7 @@ const shownAgain = (page: Page) =>
     }
   });
 
-test(`${SECURE} WB-19: another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing`, async ({ page }) => {
+test(`${SECURE} another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspace');
   // app one left, the terminal right, the keys in the terminal.

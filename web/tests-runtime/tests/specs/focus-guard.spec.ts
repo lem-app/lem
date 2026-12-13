@@ -326,7 +326,7 @@ test.describe('the keyboard stays where the user put it', () => {
     await expect(notes(page)).toHaveCount(1);
   });
 
-  test('[secure] after a strike the user Tabs in the dashboard; the app taking the keys again gets none (S1-2)', async ({ page }) => {
+  test('[secure] after a strike the user Tabs in the dashboard; the app taking the keys again gets none', async ({ page }) => {
     const w = await setup(page);
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     await sleep(SWALLOW_MS + 200);

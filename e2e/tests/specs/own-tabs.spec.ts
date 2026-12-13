@@ -505,7 +505,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
   });
 
-  test("OT-E12: Open in its own tab: a blocked window leaves the pane connected; an opened tab leaves it in place holding no connection and no relay, across a reload, until Use here", async ({ people: { owner, ids } }) => {
+  test("Open in its own tab: a blocked window leaves the pane connected; an opened tab leaves it in place holding no connection and no relay, across a reload, until Use here", async ({ people: { owner, ids } }) => {
     test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
     test.setTimeout(300_000);
     // Machine c is behind NAT: the pane's connection is relayed, so letting
@@ -628,7 +628,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
   }
 
   for (const who of ['owner', 'guest'] as const) {
-    test(`OT-E09 (${who}): an app on a machine only the relay-only fallback reaches opens in its own tab from the Workspace, whose pane lets go of it`, async ({ people: { owner, grantee } }) => {
+    test(`an app on a machine only the relay-only fallback reaches opens in its own tab from the Workspace, whose pane lets go of it (${who})`, async ({ people: { owner, grantee } }) => {
       test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
       test.setTimeout(300_000);
       const c = await machineId(owner, 'c');
@@ -662,7 +662,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     });
   }
 
-  test('OT-E10: a guest has a shared app open in two dashboard pages on a machine only the relay-only fallback reaches: both connect', async ({ people: { owner, grantee } }) => {
+  test('a guest has a shared app open in two dashboard pages on a machine only the relay-only fallback reaches: both connect', async ({ people: { owner, grantee } }) => {
     test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
     test.setTimeout(300_000);
     const c = await machineId(owner, 'c');
@@ -683,7 +683,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     }
   });
 
-  test("OT-E11: a guest's third place is refused, and his tab says why and what to do; closing one, Reconnect connects", async ({ people: { owner, grantee }, browser }) => {
+  test("a guest's third place is refused, and his tab says why and what to do; closing one, Reconnect connects", async ({ people: { owner, grantee }, browser }) => {
     test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
     test.setTimeout(300_000);
     const a = await machineId(owner, 'a');
@@ -720,7 +720,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await third.context().close();
   });
 
-  test("OT-E14: the tab bar's connection state opens the Workspace's Connection dialog: direct on machine a, relayed on machine c; Reconnect and Relay only work, on the tab's own routes", async ({ people: { owner } }) => {
+  test("the tab bar's connection state opens the Workspace's Connection dialog: direct on machine a, relayed on machine c; Reconnect and Relay only work, on the tab's own routes", async ({ people: { owner } }) => {
     test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
     test.setTimeout(300_000);
     // What the tab's page asks of the dashboard's origin (D, where the

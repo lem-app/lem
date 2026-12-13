@@ -190,7 +190,7 @@ test('a restart taken but never established: Reconnecting… while it may, then 
   }
 });
 
-test('[secure] R1: a restart offer naming another certificate, even signed by the host key, never reaches the frame', async ({ page }) => {
+test('[secure] a restart offer naming another certificate, even signed by the host key, never reaches the frame', async ({ page }) => {
   const f = await shell(page);
   await hostApi('offer=other-fp');
   try {
@@ -212,7 +212,7 @@ test('[secure] R1: a restart offer naming another certificate, even signed by th
   }
 });
 
-test('[secure] R1: signaling swaps fp_H in a restart offer: refused, a fresh connection instead', async ({ page }) => {
+test('[secure] signaling swaps fp_H in a restart offer: refused, a fresh connection instead', async ({ page }) => {
   const f = await shell(page);
   await setHooks(page, ['swap-fp-h-restart']);
   try {
@@ -260,7 +260,7 @@ async function watchConfig(page: Page, plantAll: boolean): Promise<void> {
   }, plantAll);
 }
 
-test('[secure] R8: a relay-only restart asks the browser for relay only', async ({ page }) => {
+test('[secure] a relay-only restart asks the browser for relay only', async ({ page }) => {
   await watchConfig(page, false);
   const { f, cid } = await relayShell(page);
   await dropSignaling();
@@ -275,7 +275,7 @@ test('[secure] R8: a relay-only restart asks the browser for relay only', async 
   await expect(f.locator('.lem-test-rows')).toContainText('marker-after');
 });
 
-test('[secure] R8: a browser that gathers more on a relay-only restart: only relay candidates leave the frame', async ({ page }) => {
+test('[secure] a browser that gathers more on a relay-only restart: only relay candidates leave the frame', async ({ page }) => {
   await watchConfig(page, true);
   const { f, cid } = await relayShell(page);
   const t0 = Date.now();
@@ -292,7 +292,7 @@ test('[secure] R8: a browser that gathers more on a relay-only restart: only rel
   for (const c of sent) expect(String(c.candidate), `${SECURE} a non-relay candidate left the frame`).toMatch(/ typ relay( |$)/);
 });
 
-test('S2-1: the host\'s candidates that come while the frame makes its restart answer are all applied', async ({ page }) => {
+test('the host\'s candidates that come while the frame makes its restart answer are all applied', async ({ page }) => {
   // The frame's answer is slow (its createAnswer held 1.5 s on a restart):
   // the host's relay candidates arrive meanwhile.
   await page.context().addInitScript(() => {
@@ -359,7 +359,7 @@ test('a path that dies (the host\'s sockets cut both ways): a restart brings one
   await expect(rows).toContainText('marker-after');
 });
 
-test('[secure] R2: a restart answer with another certificate, posted from the frame\'s realm, never reaches the host', async ({ page }) => {
+test('[secure] a restart answer with another certificate, posted from the frame\'s realm, never reaches the host', async ({ page }) => {
   // What app script can do in an app's connection frame: post its own
   // answer to D the moment D posts the restart.
   await page.context().addInitScript(() => {

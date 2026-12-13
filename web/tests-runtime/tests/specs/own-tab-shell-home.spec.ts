@@ -34,7 +34,7 @@ test.afterEach(async () => {
   await setGlobalHooks([]);
 });
 
-test('TS-19: Add to Home Screen gives Lem’s icon from the t host itself, named Lem, then the resource’s name; never a standalone app', async ({ page, context }) => {
+test('Add to Home Screen gives Lem’s icon from the t host itself, named Lem, then the resource’s name; never a standalone app', async ({ page, context }) => {
   await signIn(page);
   const p = await shellAt(context, RES.a1);
   const t = await tabOf(RES.a1);

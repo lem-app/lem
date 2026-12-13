@@ -50,7 +50,7 @@ const strip = (d: Record<string, unknown>) => {
   return rest;
 };
 
-test('M-12 dialogs from a cross-site frame', async ({ context }) => {
+test('dialogs from a cross-site frame', async ({ context }) => {
   const c: DConfig = {
     frames: [
       { name: 'app', host: 'dlg-app', kind: 'app' },
@@ -83,7 +83,7 @@ test('M-12 dialogs from a cross-site frame', async ({ context }) => {
   record('M-12 dialogs', out);
 });
 
-test('M-12 full screen from a cross-site frame', async ({ context }) => {
+test('full screen from a cross-site frame', async ({ context }) => {
   const c: DConfig = {
     frames: [
       { name: 'app', host: 'fs-app', kind: 'app' },
@@ -120,7 +120,7 @@ const frameOf = (page: Page, name: string): Frame => {
   return f;
 };
 
-test('M-2 peer connections per document and per process', async ({ context }) => {
+test('peer connections per document and per process', async ({ context }) => {
   test.setTimeout(600_000);
   const c: DConfig = {
     frames: [
@@ -174,7 +174,7 @@ test('M-2 peer connections per document and per process', async ({ context }) =>
   await fresh.close();
 });
 
-test('M-8 WebGL contexts (note only)', async ({ context }) => {
+test('WebGL contexts (note only)', async ({ context }) => {
   const c: DConfig = {
     frames: [
       { name: 'a', host: 'gl-a', kind: 'app' },

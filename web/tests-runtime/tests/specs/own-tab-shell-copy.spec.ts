@@ -78,7 +78,7 @@ test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives
   expect(copies().some((m) => m.allow === true), `${SECURE} the Program copy switch said allow`).toBe(false);
 });
 
-test('TS-13: the shell never reads the clipboard: none of its code names a read, and its frame may only write', async ({ page, context }) => {
+test('the shell never reads the clipboard: none of its code names a read, and its frame may only write', async ({ page, context }) => {
   await signIn(page);
   const p = await shellAt(context, RES.termA);
   await live(p);

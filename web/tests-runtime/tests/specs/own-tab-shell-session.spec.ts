@@ -51,7 +51,7 @@ const canaries = (f: Frame) => f.evaluate(() => Object.keys(localStorage).filter
 const clearsOf = (all: Request[]) => all.filter((r) => new URL(r.url()).pathname === '/__bb/clear');
 const labelRequests = (all: Request[]) => all.filter((r) => /^[ar][a-z2-7]{20}\./.test(new URL(r.url()).host));
 
-test('TS-04: a code that lands where no open started is burnt at once, and opens nothing', async ({ page, context }) => {
+test('a code that lands where no open started is burnt at once, and opens nothing', async ({ page, context }) => {
   await signIn(page);
   const host = await hostOf(RES.a1);
   const { code } = (await (await rt('mint', { host, binding: b64(32), open_id: b64(16) })).json()) as { code: string };
@@ -70,7 +70,7 @@ test('TS-04: a code that lands where no open started is burnt at once, and opens
   await live(p);
 });
 
-test("TS-05: a code bound to another open, under this window's open ID, is refused; a doubled fragment is burnt", async ({ page, context }) => {
+test("a code bound to another open, under this window's open ID, is refused; a doubled fragment is burnt", async ({ page, context }) => {
   await signIn(page);
   const host = await hostOf(RES.a1);
   // The bounce's fragment as the dashboard's page got it (it removes it
@@ -99,7 +99,7 @@ test("TS-05: a code bound to another open, under this window's open ID, is refus
   expect(st.exchanges.at(-1), `${SECURE} a malformed landing was not burnt`).toEqual(expect.objectContaining({ proof: false, why: 'no_record' }));
 });
 
-test("TS-06: the shell takes no message from another window, and a frame reaches none of the shell's state", async ({ page, context }) => {
+test("the shell takes no message from another window, and a frame reaches none of the shell's state", async ({ page, context }) => {
   await signIn(page);
   const p = await shellAt(context, RES.a1);
   await live(p);
@@ -129,7 +129,7 @@ test("TS-06: the shell takes no message from another window, and a frame reaches
   await expect(p.getByTestId('tab-status'), `${SECURE} the shell took a state message from another window`).toHaveAttribute('data-status', 'open');
 });
 
-test('TS-07: an open in another window re-keys the tab session; a superseded key opens again and never clears', async ({ page, context }) => {
+test('an open in another window re-keys the tab session; a superseded key opens again and never clears', async ({ page, context }) => {
   const reqs = watchRequests(context);
   await signIn(page);
   const p1 = await shellAt(context, RES.a1);
@@ -173,7 +173,7 @@ test('TS-07: an open in another window re-keys the tab session; a superseded key
   expect(await canaries(await appContent(p1, RES.a1)), `${SECURE} a re-key lost the app's data`).toContain('canary-ts07');
 });
 
-test('TS-08: signed out, the tab clears the app before it says so; expired keeps it', async ({ page, context }) => {
+test('signed out, the tab clears the app before it says so; expired keeps it', async ({ page, context }) => {
   const reqs = watchRequests(context);
   await signIn(page);
   const p = await shellAt(context, RES.a1);
@@ -200,7 +200,7 @@ test('TS-08: signed out, the tab clears the app before it says so; expired keeps
   expect(await canaries(await appContent(p, RES.a1)), `${SECURE} the app kept its data past a sign-out`).toEqual([]);
 });
 
-test('TS-09: a key no tab session holds clears, and the tab opens again', async ({ page, context }) => {
+test('a key no tab session holds clears, and the tab opens again', async ({ page, context }) => {
   const reqs = watchRequests(context);
   await signIn(page);
   const p = await shellAt(context, RES.a1);
@@ -215,7 +215,7 @@ test('TS-09: a key no tab session holds clears, and the tab opens again', async 
   expect(await canaries(await appContent(p, RES.a1)), `${SECURE} the app kept its data past an unknown key`).toEqual([]);
 });
 
-test('TS-12: a browser without Web Locks is refused plainly, and asks nothing', async ({ page, context }) => {
+test('a browser without Web Locks is refused plainly, and asks nothing', async ({ page, context }) => {
   await signIn(page);
   await context.addInitScript(() => {
     if (location.hostname.startsWith('t')) Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined, configurable: true });
@@ -226,7 +226,7 @@ test('TS-12: a browser without Web Locks is refused plainly, and asks nothing', 
   expect((await tabState()).requests, `${SECURE} the refused shell asked the tab API`).toEqual([]);
 });
 
-test("TS-14: a tab session that names another resource is refused: the frame is only ever this host's own", async ({ page, context }) => {
+test("a tab session that names another resource is refused: the frame is only ever this host's own", async ({ page, context }) => {
   const reqs = watchRequests(context);
   await signIn(page);
   // The tab session at app one's host answers me for app two, of the same
@@ -242,7 +242,7 @@ test("TS-14: a tab session that names another resource is refused: the frame is 
   await expect(p.locator('iframe')).toHaveCount(0);
 });
 
-test('TS-17: own tabs switched off and on again: a 404 clears nothing, the tab says so and comes back with its data', async ({ page, context }) => {
+test('own tabs switched off and on again: a 404 clears nothing, the tab says so and comes back with its data', async ({ page, context }) => {
   const reqs = watchRequests(context);
   await signIn(page);
   const p = await shellAt(context, RES.a1);
@@ -271,7 +271,7 @@ test('TS-17: own tabs switched off and on again: a 404 clears nothing, the tab s
 // (lib/replace.ts). Here the first request of each reaches the fake CP,
 // which answers it, and the page is then given a 204: the old page stays,
 // as in the stall. Asking again must spend nothing: one exchange, no burn.
-test('TS-20: a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing', async ({ page, context }) => {
+test('a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing', async ({ page, context }) => {
   const asked: Record<string, number> = {};
   const stallFirst = async (name: string, pattern: string) => {
     asked[name] = 0;

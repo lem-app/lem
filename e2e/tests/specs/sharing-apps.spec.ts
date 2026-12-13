@@ -339,7 +339,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
 // load: his context is fresh, the app new (so its origin is too), every
 // permit relay only; once the tab says open, the app's content frame must
 // show within a bound, and his worker must control the connection frame.
-test('SA-17: a guest\'s first load of a shared app, relay only, on a fresh origin: the app shows within 15 s of open', async ({ people }) => {
+test('a guest\'s first load of a shared app, relay only, on a fresh origin: the app shows within 15 s of open', async ({ people }) => {
   test.skip(!CROSS_SITE, SHARED_ONLY);
   test.setTimeout(240_000);
   const { owner, grantee } = people;

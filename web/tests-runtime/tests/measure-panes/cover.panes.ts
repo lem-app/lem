@@ -172,19 +172,19 @@ async function one(context: BrowserContext, variant: CoverVariant, input: Input)
   };
 }
 
-test('M-5 the drag cover: mouse', async ({ context }) => {
+test('the drag cover: mouse', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const v of ['full', 'early', 'capture', 'cover', 'pe', 'none'] as const) out.push(await one(context, v, 'mouse'));
   record('M-5 cover, mouse', out);
 });
 
-test('M-5 the drag cover: mouse, real X input', async ({ context }) => {
+test('the drag cover: mouse, real X input', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const v of ['full', 'early', 'capture', 'cover', 'pe', 'none'] as const) out.push(await one(context, v, 'xmouse'));
   record('M-5 cover, mouse (real X input)', out);
 });
 
-test('M-5 the drag cover: touch and pen (Chromium)', async ({ browser }, info) => {
+test('the drag cover: touch and pen (Chromium)', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'CDP touch and pen input: Chromium only');
   const out: Record<string, unknown>[] = [];
   const touch = await browser.newContext({ hasTouch: true, viewport: { width: 1920, height: 1080 } });

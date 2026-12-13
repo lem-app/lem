@@ -20,7 +20,7 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, accountItem, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
 
-test('O-14: no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
+test('no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
   const violations = await watchCsp(context);
   // The engines' own console reports too: WebKit logs some refusals there.
   const refused: string[] = [];
@@ -66,7 +66,7 @@ async function styleElements(page: Page): Promise<string[]> {
 // The dashboard's dialogs are native <dialog> elements: nothing they mount
 // may inject a <style> element or a style attribute through markup, which
 // D's style-src 'self' refuses (docs/design/dashboard-workspace.md §1).
-test('O-14: every dialog opens with no CSP violation and no style element in the dashboard', async ({ page, context }) => {
+test('every dialog opens with no CSP violation and no style element in the dashboard', async ({ page, context }) => {
   const violations = await watchCsp(context);
   await signIn(page);
   await open(page, RES.termA);
