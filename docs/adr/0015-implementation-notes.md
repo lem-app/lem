@@ -150,10 +150,17 @@ anything in it that takes no focus itself (a button, on WebKit) now moves the ke
 terminal. On a phone with the chrome stepped aside for typing, the chrome came back at that press's
 `pointerdown`, the pressed button moved, and its click was lost (`guest-phone.spec`, Full screen,
 WebKit, every run once the spec waited for the layout to settle). The chrome now does not move
-during a press in the dashboard: it changes from the task after the release (`useStillWhilePressed`,
-`lib/viewport.ts`; unit-tested). A press the dashboard never sees end still ends: at a lost pointer
-capture, a `pointercancel`, the page hidden or left, the window's blur, a move with no button down,
-and in any case after `PRESS_MAX_MS` (3 s) (review of 43d6a444, V7-S3-2).
+during a press in the dashboard: it changes from the task after the click its last pointer's release
+makes (`useStillWhilePressed`, `lib/viewport.ts`; unit-tested). A touch's or a pen's tap sends that
+click in a task of its own after the pointerup (#354: on Chromium a timer ran between, and a tap on a
+pane's More while typing was lost). Once the release is seen, only its click, a `pointercancel`, the
+page hidden or left, a new press, or `RELEASE_CLICK_MS` (500 ms) after the release end the press: a
+pen's hover and the window's blur (a give at the lift puts the keys in a frame) do not. A press the
+dashboard never sees released still ends: at a pointer capture lost before the release, a
+`pointercancel`, the page hidden or left, the window's blur, a move with no button down, and in any
+case `PRESS_MAX_MS` (3 s) after its pointerdown, which can cut the wait after a long press short
+(review of 43d6a444, V7-S3-2). The same press, held through its click, holds another device's
+document back (`watchPress`, §4.6, §5.2).
 
 ### 1.2 Reads
 

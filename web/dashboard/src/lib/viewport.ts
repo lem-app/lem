@@ -311,56 +311,120 @@ export function useHeld(want: boolean, ms: number): boolean {
   return want && held;
 }
 
-// A press in the dashboard's document: from its pointerdown until the task
-// after its release, so the release's click is dispatched first. Bounded
-// (review of 43d6a444, V7-S3-2): a press the dashboard never sees end (its
-// pointerup over a frame, a capture lost, the page hidden, the window
-// blurred) ends anyway, and none lasts past PRESS_MAX_MS.
+// A press in the dashboard's document: from its first pointer's pointerdown
+// until the task after the click its last pointer's release makes, so that
+// click lands on what was pressed. One rule for every pointer: a mouse's
+// click comes in the task of its pointerup, so it ends a task later, as it
+// always did; a touch's or a pen's tap sends its mousedown (which moves the
+// focus) and its click in a task of their own after the pointerup
+// (Chromium's gesture tap: a timer ran between, the chrome came back under
+// the finger, and the click landed beside the button; iOS's Safari sends
+// them later still). Once that release is seen, only its click, a cancel,
+// the page hidden or left, a new press, or RELEASE_CLICK_MS after it (a long
+// press, a click the page cancelled, one a browser sends none for) end the
+// press: not a pen's hover, nor the window's blur as a give at the lift
+// puts the keys in a frame (tapGive). Bounded (review of 43d6a444,
+// V7-S3-2): a press the dashboard never sees released (its pointerup over a
+// frame) ends at a move with no button down or the window's blur, a capture
+// lost before the release or a cancel ends it, and none lasts past
+// PRESS_MAX_MS from its first pointerdown (which can cut the wait short).
 let pressUnderWay = false;
 let pressCap: number | null = null;
+// The pointers down in this press, by pointerId.
+const pointersDown = new Set<number>();
+// The last release waiting for its click: the bound's timer, or 0.
+let releaseWait = 0;
+// Which press this is: an end meant for one never ends the next.
+let pressSeq = 0;
 const pressWatchers = new Set<() => void>();
 
 /** The longest a press keeps the layout still (ms). */
 export const PRESS_MAX_MS = 3000;
+
+/** The longest a release waits for its click (ms). */
+export const RELEASE_CLICK_MS = 500;
+
+const pointerOf = (e: Event): number => (e as Partial<PointerEvent>).pointerId ?? -1;
+
+function stopReleaseWait(): void {
+  window.clearTimeout(releaseWait);
+  releaseWait = 0;
+}
 
 function setPressed(v: boolean): void {
   if (pressCap !== null) {
     window.clearTimeout(pressCap);
     pressCap = null;
   }
-  if (v) pressCap = window.setTimeout(() => setPressed(false), PRESS_MAX_MS);
+  stopReleaseWait();
+  if (v) {
+    pressSeq++;
+    pressCap = window.setTimeout(() => setPressed(false), PRESS_MAX_MS);
+  } else pointersDown.clear();
   if (pressUnderWay === v) return;
   pressUnderWay = v;
   for (const fn of pressWatchers) fn();
 }
 
-const onPressDown = (): void => setPressed(true);
-const onPressUp = (): void => {
+/** The press ends in the task after this one: what is dispatched now first. */
+function endSoon(): void {
+  stopReleaseWait();
+  const seq = pressSeq;
   window.setTimeout(() => {
-    if (pressUnderWay) setPressed(false);
+    if (pressUnderWay && seq === pressSeq) setPressed(false);
   }, 0);
+}
+
+const onPressDown = (e: Event): void => {
+  setPressed(true);
+  pointersDown.add(pointerOf(e));
+};
+// The last pointer up: its click awaited.
+const onPressRelease = (e: Event): void => {
+  pointersDown.delete(pointerOf(e));
+  if (!pressUnderWay || pointersDown.size > 0) return;
+  stopReleaseWait();
+  releaseWait = window.setTimeout(() => setPressed(false), RELEASE_CLICK_MS);
+};
+// The release's click (or a mouse's other button's): the end.
+const onPressClick = (): void => {
+  if (releaseWait !== 0) endSoon();
+};
+const onPressCancel = (e: Event): void => {
+  pointersDown.delete(pointerOf(e));
+  if (pressUnderWay && pointersDown.size === 0) endSoon();
+};
+// The capture a touch holds is lost with its release: no end of its own
+// then. Lost before the release (taken away), it ends that pointer's part.
+const onPressLost = (e: Event): void => {
+  if (releaseWait !== 0 || !pointersDown.has(pointerOf(e))) return;
+  onPressCancel(e);
 };
 // Released over a frame, the dashboard never sees the pointerup: its next
-// move with no button down ends the press.
+// move with no button down ends the press. Not once the release is seen (a
+// pen hovering between its lift and its click).
 const onPressMove = (e: PointerEvent): void => {
-  if (pressUnderWay && e.buttons === 0) onPressUp();
+  if (pressUnderWay && releaseWait === 0 && e.buttons === 0) endSoon();
 };
 const onPressGone = (): void => {
   if (pressUnderWay) setPressed(false);
 };
 // The window's own blur, not an element's (captured here too: the press
-// itself moves the focus, and that must not end it).
+// itself moves the focus, and that must not end it); not once the release
+// is seen (a give at the lift puts the keys in a frame: tapGive).
 const onPressBlur = (e: Event): void => {
-  if (!(e.target instanceof Node)) onPressGone();
+  if (!(e.target instanceof Node) && releaseWait === 0) onPressGone();
 };
 const onPressHidden = (): void => {
   if (document.visibilityState === 'hidden') onPressGone();
 };
 
 const PRESS_ENDS: [string, EventListener][] = [
-  ['pointerup', onPressUp],
-  ['pointercancel', onPressUp],
-  ['lostpointercapture', onPressUp],
+  ['pointerup', onPressRelease],
+  ['click', onPressClick],
+  ['auxclick', onPressClick],
+  ['pointercancel', onPressCancel],
+  ['lostpointercapture', onPressLost],
   ['pointermove', onPressMove as EventListener],
   ['pagehide', onPressGone],
   ['blur', onPressBlur],
@@ -381,6 +445,8 @@ function subscribePress(fn: () => void): () => void {
     document.removeEventListener('visibilitychange', onPressHidden);
     if (pressCap !== null) window.clearTimeout(pressCap);
     pressCap = null;
+    stopReleaseWait();
+    pointersDown.clear();
     pressUnderWay = false;
   };
 }
