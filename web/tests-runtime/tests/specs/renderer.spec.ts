@@ -215,24 +215,26 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     const gpu = () => f.evaluate(() => document.getElementById('terminal')?.dataset['gpu'] ?? null);
     // term.js's SLOW_GPU.atlasArea.
     const budget = 4 * 1024 * 1024;
-    // A small grid, and new glyphs only in short pulses with a quiet
-    // second after each: term.js's slow-WebGL net (three slow seconds
-    // running) cannot trip, however slow the software GL, so WebGL draws
-    // throughout and nothing here depends on its speed.
+    // A small grid, and new glyphs only in bursts (the fake host's
+    // "glyphburst": a few lines in one write) with over two quiet windows
+    // of term.js's after each: its slow-WebGL net (SLOW_GPU.windows = three
+    // slow windows running, each SLOW_GPU.window = 1 s) sees at most two
+    // windows with output in a row, however slow the software GL, so WebGL
+    // draws throughout and nothing here depends on its speed. (A paced
+    // flood stopped by a ^C spanned three windows on a loaded CI runner:
+    // WebGL gave way, and the test measured nothing.)
     await page.setViewportSize({ width: 640, height: 400 });
     const f = await terminal(page);
     // On WebGL, or the test tests nothing: the harness forces it here.
     expect(await renderer(f), 'the harness\'s forced WebGL did not draw').toBe('webgl');
     expect((await areas()).length, 'the counting wrapper missed the first addon').toBe(1);
-    // New glyphs, 700 ms at a time, until a new addon came (or the first
-    // atlas has grown far past the budget without one).
-    for (let i = 0; i < 40; i++) {
+    // Bursts of new glyphs until a new addon came (or the first atlas has
+    // grown far past the budget without one, or WebGL gave way).
+    for (let i = 0; i < 60; i++) {
       const a = await areas();
-      if (a.length > 1 || (a[0]?.most ?? 0) > 3 * budget) break;
-      await page.keyboard.type('glyphs\r');
-      await page.waitForTimeout(700);
-      await page.keyboard.press('Control+C');
-      await expect(f.locator('.lem-test-rows')).toContainText('flood stopped', { timeout: 5000 });
+      if (a.length > 1 || (a[0]?.most ?? 0) > 3 * budget || (await renderer(f)) !== 'webgl') break;
+      await page.keyboard.type(`glyphburst ${i}\r`);
+      await expect(f.locator('.lem-test-rows')).toContainText(`burst ${i} done`, { timeout: 5000 });
       await page.waitForTimeout(2200);
     }
     expect(await renderer(f), `WebGL gave way during the glyphs (data-gpu ${await gpu()}): the test measured nothing`).toBe('webgl');
