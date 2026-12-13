@@ -70,8 +70,8 @@ if [ -n "${3:-}" ]; then
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
 fi
 # The release server (the installer harness's fixture), for darwin/arm64:
-# what serves these releases over HTTPS on 127.0.0.1 in the macOS jobs, and
-# in the owner's checks on a real Mac (docs/macos/manual-checks.md).
+# what serves these releases over HTTPS on 127.0.0.1 in the macOS jobs and
+# in checks on a real Mac.
 (cd "$SRC" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=vendor -trimpath -o "$OUT/fixture-darwin-arm64" ./e2e/installer/fixture)
 chmod -R a+rX "$OUT"
 ls -lR "$OUT"

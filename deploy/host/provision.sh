@@ -49,7 +49,7 @@
 # capability in effect, and net.ipv4.ip_local_reserved_ports =
 # coturn's relay ports, so that no other socket gets one as its ephemeral
 # port. The CP gets none: nginx's low ports are its own network namespace's.
-# It never copies a secret: secrets reach the host by SSH (the runbook).
+# It never copies a secret: secrets reach the host by SSH (docs/operations/deploy.md).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -232,7 +232,7 @@ if [ "$role" = turn ]; then
   covered=0
   [ "$want_reserved" != "${reserved// /}" ] || covered=1
   floor_tmp="$(mktemp)"
-  printf '%s\n' "# Lem (deploy/host/provision.sh): coturn binds 443 with no effective capability (ADR-0006 R1.3)." \
+  printf '%s\n' "# Lem (deploy/host/provision.sh): coturn binds 443 with no effective capability." \
     "net.ipv4.ip_unprivileged_port_start = 443" \
     "# coturn's relay ports ($relay_ports, deploy/coturn/turnserver.conf), never another socket's" \
     "# ephemeral port, merged with this host's own reservations." \

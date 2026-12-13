@@ -195,10 +195,9 @@ names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_li
 # ---- 5b. the darwin/arm64 tarball ------------------------------------
 # Built by every run, the same way (CGO_ENABLED=0 cross-build; the Go linker
 # signs darwin/arm64 ad hoc, reproducibly), so that it keeps building and
-# stays reproducible. THE GATE, open since the manual checks on a real Mac
-# (docs/macos/manual-checks.md): its allowlist and placeholders froze at the
-# first release that listed it, and every release lists it now. Three
-# owners flip together in one reviewed change (TestDarwinGateOwnersAgree):
+# stays reproducible. THE GATE: its allowlist and placeholders froze at
+# the first release that listed it, and every release lists it now. Three
+# owners flip together in one change (TestDarwinGateOwnersAgree):
 # DARWIN_IN_RELEASE here, lem-release's DarwinReleased, and install.sh's one
 # macos_builds line. 0 builds the tarball and keeps it out of the release:
 # it is written to OUT/unreleased/ and listed in SHA256SUMS, so that the comparison

@@ -31,7 +31,7 @@
 #         build, or between upload and publish
 #   gate  lem-release verify and release-publish.sh refuse an unsigned,
 #         wrongly signed, wrongly commented or altered release, and
-#         -pinned (the production key of the ceremony of 2026-11-29)
+#         -pinned (the production key in lem-release.pub)
 #         refuses one signed by any other key
 #   darwin the darwin/arm64 tarball: kept out of a release while
 #         the gate is closed but compared all the same, a test-key
@@ -72,7 +72,7 @@ refuses() { # name, expected message part, command...
 . "$SRC/scripts/release/compare.sh"
 
 COMMIT=0123456789abcdef0123456789abcdef01234567
-# The production release key (the key ceremony of 2026-11-29).
+# The production release key (lem-release.pub).
 PRODID=7203A5CFE7822481
 PINKEY="$SRC/scripts/release/pin-key.sh"
 EPOCH=1764374400 # 2025-11-29
@@ -222,7 +222,7 @@ ceremony_src "$T/cer/src" && mkdir -p "$CER" &&
 check "ceremony tree: a production build whose lem and install.sh pin the (throwaway) release key" bash -c '
   d=$(mktemp -d) && tar -xzf "$1/lem_0.1.0_linux_$2.tar.gz" -C "$d" lem && test "$("$d/lem" version --keys)" = "$3" &&
   ! "$d/lem" version | grep -q "TEST BUILD"' _ "$CER" "$host" "$KEYID"
-signed() { # DIR: a signed copy of the ceremony build, with its R-08-COMPARED record
+signed() { # DIR: a signed copy of the ceremony build, with its CI-COMPARED record
   rm -rf "$1" && cp -a "$CER" "$1" &&
     minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 &&
@@ -302,7 +302,7 @@ fi
 echo "==> reproducible: a build with a darwin-only change"
 check "reproducible: a build whose source differs in a darwin-only file builds" bash -c '
   rm -rf "$1" "$2" && mkdir -p "$(dirname "$1")" "$2" && cp -a "$3" "$1" &&
-  printf "package main\n\nvar r08Probe string\n\nfunc init() { r08Probe = \"R-08 probe\" }\n" >"$1/cmd/lem/r08probe_darwin.go" &&
+  printf "package main\n\nvar darwinProbe string\n\nfunc init() { darwinProbe = \"darwin-only probe\" }\n" >"$1/cmd/lem/darwinprobe_darwin.go" &&
   bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0 "$4" "$5" "$6" "$7" >"$2.log" 2>&1' _ "$T/e/src" "$T/outE" "$SRC" "$COMMIT" "$DATE" "$EPOCH" "$T/dash"
 if release_compare "$T/outA" "$T/outE" >"$T/cmpE.log" 2>&1; then
   bad "reproducible: a change to the darwin build alone is a mismatch  [the comparison passed]"
@@ -505,8 +505,8 @@ pub_refuses "unsigned" "sign the manifest first" 'rm lem-release.txt.minisig'
 pub_refuses "signed by another key" "does not verify" \
   'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v2 0.1.0" >/dev/null 2>&1'
 pub_refuses "a file altered after the comparison" "is not the file the comparison with CI's build saw" 'printf x >>lem-0.1.0-src.tar.gz'
-pub_refuses "no comparison record" "has no R-08-COMPARED record" 'rm R-08-COMPARED'
-pub_refuses "a comparison record of other hashes" "has no R-08-COMPARED record" 'echo "x y" >>SHA256SUMS'
+pub_refuses "no comparison record" "has no CI-COMPARED record" 'rm CI-COMPARED'
+pub_refuses "a comparison record of other hashes" "has no CI-COMPARED record" 'echo "x y" >>SHA256SUMS'
 pub_refuses "a draft of this tag exists already" "a draft release v0.1.0 exists" ':' GH_INIT=draft
 pub_refuses "this tag is published already" "already published" ':' GH_INIT=published
 pub_refuses "LEM_RELEASE_VERIFY outside the release-test image" "honoured only inside the release-test image" ':' LEM_RELEASE_TEST_CONTAINER=

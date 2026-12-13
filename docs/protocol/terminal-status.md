@@ -118,9 +118,9 @@ tab, not to a place on the screen. Keys typed before that reach no terminal.
 The engine sets `set-titles on` with the pane's title (empty while it is the host name, tmux's
 default), and `xterm*:programstatus` in `terminal-features` (at its own index, so setting it again
 adds nothing), on the running Lem tmux server before every attachment, as it rebinds the viewers'
-keys. `units/tmux.conf` stays v0.1.3's, byte for byte: an update asks for no
-terminal server restart and ends no terminal, and a server started from an older file gets the
-options at the next attachment. A client reads the features as it attaches. A pane's title is a value
+keys. `units/tmux.conf` does not carry these options, so they need no terminal server restart
+(which ends every terminal): a server started from an older file gets them at the next
+attachment. A client reads the features as it attaches. A pane's title is a value
 in that format, never format text: tmux's own `#{}`, `#()` and `%` syntax in a title runs nothing
 and expands to nothing (tested on 3.2a, 3.3a and 3.8). 3.2a and 3.3a pass it to the client
 literally; 3.8 does too, except that it writes `#(` as `_(`, its own guard against a job in a

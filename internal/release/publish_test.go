@@ -146,8 +146,8 @@ func TestInstallScriptKey(t *testing.T) {
 	}
 }
 
-// install.sh pins exactly the production key set, as keys.go does: since
-// the key ceremony of 2026-11-29, the same single key. The release build
+// install.sh pins exactly the production key set, as keys.go does: the
+// same single key. The release build
 // checks the same on the binary it ships.
 func TestInstallScriptPinsTheProductionKey(t *testing.T) {
 	script, err := os.ReadFile("../../install.sh")

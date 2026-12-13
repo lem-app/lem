@@ -4,7 +4,7 @@
 # After a release is published, a fresh
 # runner checks it as shipped, with the production key only:
 #   - minisign -V of the manifest and of install.sh with the key committed
-#     at lem-release.pub (since the key ceremony of 2026-11-29);
+#     at lem-release.pub;
 #   - lem-release verify -pinned (docker/release-verify.Dockerfile): the
 #     production key this commit pins, every asset's signed hash, install.sh
 #     pinning that key;
@@ -140,7 +140,7 @@ jobs:
           fi
           echo "shipped=$listed" >>"$GITHUB_OUTPUT"
 
-      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2); the guard's marker
+      - name: The job runs in the console user's gui/<uid> session; the guard's marker
         if: steps.gate.outputs.shipped == 'yes'
         run: |
           set -eu

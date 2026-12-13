@@ -27,7 +27,7 @@ import (
 )
 
 // Production build: the build does not call itself a test build, it
-// pins exactly the key of the ceremony of 2026-11-29 (lem-release.pub at the
+// pins exactly the release key (lem-release.pub at the
 // repository root, its public file of record) and no test key, and so a
 // release signed by test key A is refused as signed by an unknown key.
 func TestProductionBuildPinsNoTestKey(t *testing.T) {

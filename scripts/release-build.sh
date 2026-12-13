@@ -27,7 +27,7 @@
 # vX.Y.Z on origin (git ls-remote) names SHA; and if any build tag
 # is asked for (LEM_BUILD_TAGS, or -tags in GOFLAGS): a release never pins
 # test keys. Without --ci it also refuses a tree that pins no production
-# key (one from before the key ceremony of 2026-11-29, or a fork).
+# key (a development tree, or a fork).
 #
 # --ci-hashes DIR is required without --ci: the release-hashes artifact of
 # the tag's release-check.yml run (its SHA256SUMS and lem-release.txt). The
@@ -36,7 +36,7 @@
 # it out of the release (unreleased/ in SHA256SUMS); the control-plane tarball (it carries the dashboard,
 # whose reproducibility is not yet proven) and the manifest's
 # lem-control line only are reported. The result is recorded in
-# OUT/R-08-COMPARED, without which release-publish.sh refuses. What this
+# OUT/CI-COMPARED, without which release-publish.sh refuses. What this
 # proves: the maintainer's machine and a fresh CI runner, from the same
 # commit and the same pinned images, produced the same engine bytes, so a
 # build input that differs between them (a tampered local toolchain cache,
@@ -110,9 +110,9 @@ remote="$(remote_tag)" || die "git ls-remote origin failed: cannot check the tag
 [ -n "$remote" ] || die "the tag $TAG does not exist on origin: push it first (step 1)"
 [ "$remote" = "$SHA" ] || die "the tag $TAG on origin names $remote, not $SHA: refusing (has it moved?)"
 
-# A tree that pins no production key (one from before the key ceremony of
-# 2026-11-29, or a fork) releases nothing (CI's comparison build still
-# runs, to prove the pipeline).
+# A tree that pins no production key (a development tree, or a fork)
+# releases nothing (CI's comparison build still runs, to prove the
+# pipeline).
 if [ "$CI" = 0 ] && grep -qx $'\trelease_key=\x27\x27' install.sh; then
   die "this tree pins no production release key (install.sh, internal/release/keys_production.go): run the key ceremony first (docs/release/README.md)"
 fi
@@ -149,7 +149,7 @@ if [ "$CI" = 0 ]; then
   # shellcheck source=release/compare.sh
   . "$REPO_ROOT/scripts/release/compare.sh"
   release_record "$OUT" "$CI_HASHES" || die "this build differs from CI's: do not sign it; find out why"
-  echo "==> every engine asset matches CI's build, recorded in $OUT/R-08-COMPARED"
+  echo "==> every engine asset matches CI's build, recorded in $OUT/CI-COMPARED"
 fi
 
 if [ "$CI" = 0 ]; then

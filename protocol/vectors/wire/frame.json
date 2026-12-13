@@ -1336,21 +1336,21 @@
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a#b\"}",
       "ok": false,
-      "note": "no fragment (OT-12)"
+      "note": "no fragment"
     },
     {
       "id": "init-path-bb",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__bb/x\"}",
       "ok": false,
-      "note": "never under /__bb (OT-12)"
+      "note": "never under /__bb"
     },
     {
       "id": "init-path-bb-bare",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__bb\"}",
       "ok": false,
-      "note": "never under /__bb (OT-12)"
+      "note": "never under /__bb"
     },
     {
       "id": "init-path-bb-upper",
@@ -1378,14 +1378,14 @@
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__bitbang__/x\"}",
       "ok": false,
-      "note": "never under /__bitbang__/ (OT-12)"
+      "note": "never under /__bitbang__/"
     },
     {
       "id": "init-path-lem",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/__lem/x\"}",
       "ok": false,
-      "note": "never under /__lem/ (OT-12)"
+      "note": "never under /__lem/"
     },
     {
       "id": "init-path-lem-case",
@@ -1399,7 +1399,7 @@
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"//h\"}",
       "ok": false,
-      "note": "not // (OT-12)"
+      "note": "not //"
     },
     {
       "id": "init-path-relative",
@@ -1420,14 +1420,14 @@
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a\\rb\"}",
       "ok": false,
-      "note": "no CR (OT-12)"
+      "note": "no CR"
     },
     {
       "id": "init-path-lf",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"path\":\"/a\\nb\"}",
       "ok": false,
-      "note": "no LF (OT-12)"
+      "note": "no LF"
     },
     {
       "id": "init-path-space",
@@ -1532,7 +1532,7 @@
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"path\":\"/\"}",
       "ok": false,
-      "note": "a terminal's init has no path (OT-12)"
+      "note": "a terminal's init has no path"
     },
     {
       "id": "unknown-t",

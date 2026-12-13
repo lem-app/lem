@@ -4,7 +4,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 Copyright (c) 2025 Lem
 
-The LaunchAgent for Lem's tmux server on macOS (ADR-0008 §6.2), the
+The LaunchAgent for Lem's tmux server on macOS, the
 counterpart of lem-tmux.service. A template: the installer renders the
 absolute paths of tmux, its socket and tmux.conf, each the whole text of a
 string element (frozen at the first darwin release), and places it in
