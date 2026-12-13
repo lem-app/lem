@@ -57,7 +57,7 @@ export default class RetryReporter implements Reporter {
     if (!this.firstFailure.has(test.id)) this.firstFailure.set(test.id, firstLine(result));
   }
 
-  onEnd(): { status?: FullResult['status'] } | undefined {
+  async onEnd(): Promise<{ status?: FullResult['status'] } | undefined> {
     if (this.retried.length === 0) return undefined;
     const lines = this.retried.map((r) => `PASSED ONLY ON RETRY: ${r}`);
     process.stdout.write(['', `── ${lines.length} test(s) passed only on retry: the run fails ──`, ...lines].join('\n') + '\n');
