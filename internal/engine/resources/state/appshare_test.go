@@ -72,7 +72,7 @@ func TestAppShareSchema(t *testing.T) {
 	// The same file as schema 2 (what an engine before app sharing reads):
 	// the app share's pin is not schema 2's, so the share is dropped.
 	if st := decode(bytes.Replace(b, []byte(`"schema": 3`), []byte(`"schema": 2`), 1)); len(st.Shares) != 1 {
-		t.Fatalf("SECURE: a schema-2 file's pinned app share was kept: %+v", st.Shares)
+		t.Fatalf("a schema-2 file's pinned app share was kept: %+v", st.Shares)
 	}
 	for name, s := range map[string]Share{
 		"an app share without a pin": share(s1, appRef, protocol.RoleAppUser, nil),
@@ -84,7 +84,7 @@ func TestAppShareSchema(t *testing.T) {
 		raw := encode(s)
 		raw = bytes.Replace(raw, []byte(`"schema": 2`), []byte(`"schema": 3`), 1)
 		if st := decode(raw); len(st.Shares) != 0 {
-			t.Fatalf("SECURE: %s was kept: %+v", name, st.Shares)
+			t.Fatalf("%s was kept: %+v", name, st.Shares)
 		}
 	}
 	for _, p := range []*ProgramPin{{State: PinUID}} {

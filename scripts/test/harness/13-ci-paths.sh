@@ -69,7 +69,8 @@ for k in go_full e2e_full installer macos bundle; do
   check "ci-paths: the engine runs $k" has "$k" cmd/lem/main.go
 done
 check "ci-paths: an engine change is not 'full'" lacks full cmd/lem/main.go
-for f in .claude/settings.json scripts/hooks/host-guard.sh scripts/check-license-headers.sh scripts/check-terms.sh; do
+for f in .claude/settings.json scripts/hooks/host-guard.sh scripts/check-license-headers.sh scripts/check-migration-pins.sh \
+  scripts/check-terms.sh; do
   check "ci-paths: $f runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(plan "$f")"
 done
 check "ci-paths: a check script beside Go code: go runs the harness tests, no job of its own" \

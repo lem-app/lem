@@ -326,7 +326,7 @@ func TestTrustedCommentNamesTheVersion(t *testing.T) {
 // A binary pinning {K1} accepts a K1-signed release (the one that
 // ships a binary pinning {K3}); the updated binary, pinning {K3}, refuses
 // a later K1-signed release.
-func TestRotation(t *testing.T) {
+func TestKeyRotation(t *testing.T) {
 	k1, k3 := releasetest.NewKey(), releasetest.NewKey()
 	sig := k1.Sign([]byte(goodManifest), "lem-release v2 0.1.0")
 	if _, err := release.Verify(releasetest.KeySet(k1), []byte(goodManifest), sig); err != nil {
@@ -361,7 +361,7 @@ func TestPinnedKeysAreNotAString(t *testing.T) {
 	}
 }
 
-func TestVersions(t *testing.T) {
+func TestVersionOrder(t *testing.T) {
 	order := []string{"0.0.1", "0.1.0-rc.1", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "0.1.1", "0.10.0", "1.0.0"}
 	for i := range order {
 		for j := range order {

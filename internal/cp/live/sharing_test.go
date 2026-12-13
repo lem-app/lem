@@ -294,7 +294,7 @@ func same(a, b *cptest.Response) bool { return a.Status == b.Status && bytes.Equ
 
 // ---- sharing off ---------------------------------------------------------------
 
-// SECURE: with sharing off (the default) the control plane offers engines
+// with sharing off (the default) the control plane offers engines
 // control version 1 only, and every sharing endpoint, and a connection
 // naming a share, is the uniform not_found an unknown path gets, byte for
 // byte.
@@ -305,7 +305,7 @@ func TestSharingOffIsNotFound(t *testing.T) {
 	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10")).Sharing()
 	ctl := m.Connect(t, h)
 	if m.Negotiated != wire.Version {
-		t.Fatalf("SECURE: sharing off negotiated control version %d", m.Negotiated)
+		t.Fatalf("sharing off negotiated control version %d", m.Negotiated)
 	}
 	m.Snapshot(t, ctl, 1, cptest.Terminal(trm))
 	if me := b.Do(http.MethodGet, "/v1/me", nil); me.Status != http.StatusOK || bytes.Contains(me.Body, []byte(`"sharing"`)) {
@@ -333,7 +333,7 @@ func TestSharingOffIsNotFound(t *testing.T) {
 		{http.MethodPost, "/v1/reports", map[string]string{"share_id": noShare, "reason": "spam"}},
 	} {
 		if r := b.Do(c.method, c.path, c.body); !same(r, unknown) {
-			t.Errorf("SECURE: sharing off, %s %s: %d %s", c.method, c.path, r.Status, r.Body)
+			t.Errorf("sharing off, %s %s: %d %s", c.method, c.path, r.Status, r.Body)
 		}
 	}
 	_, _, alice := b.Me()
@@ -342,7 +342,7 @@ func TestSharingOffIsNotFound(t *testing.T) {
 		"resource": trm, "fp_b": fp, "transport": "auto", "share_id": noShare})
 	ghost := b.ConnectionsFor(alice, noMachine, trm, "auto")
 	if guest.Status != http.StatusNotFound || !same(guest, ghost) {
-		t.Fatalf("SECURE: sharing off, a guest connection: %d %s", guest.Status, guest.Body)
+		t.Fatalf("sharing off, a guest connection: %d %s", guest.Status, guest.Body)
 	}
 }
 
@@ -369,7 +369,7 @@ func TestShareFlow(t *testing.T) {
 	raw, _ := protocol.DecodeBase64URL(tok)
 	var n int
 	if err := w.h.Core.DB.SQL().QueryRow(`SELECT count(*) FROM shares WHERE token_hash = ?`, raw).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("SECURE: the link token is stored as given: %d %v", n, err)
+		t.Fatalf("the link token is stored as given: %d %v", n, err)
 	}
 	if err := w.h.Core.DB.SQL().QueryRow(`SELECT count(*) FROM shares WHERE token_hash = ?`, token.Hash(raw)).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("the token's hash is not stored: %d %v", n, err)
@@ -397,7 +397,7 @@ func TestShareFlow(t *testing.T) {
 	if doc.Kind != "share.grant" || doc.Target != (wire.Ref{Kind: "terminal", ID: trm}) || doc.Args.GrantID != sv.ID ||
 		doc.Args.Grantee != (wire.ShareGrantee{Kind: "user", Sub: w.bobID}) || doc.Args.Role != "terminal.viewer" ||
 		doc.Args.NotAfter != before.Add(7*24*time.Hour).Truncate(time.Second).UnixMilli() || doc.Args.Display != "Bob" {
-		t.Fatalf("SECURE: the share.grant document %+v", doc)
+		t.Fatalf("the share.grant document %+v", doc)
 	}
 	act := cptest.Body[wire.ShareResponse](t, r, "share.response").Share
 	if act.State != "active" || act.NotAfter == nil || *act.NotAfter != doc.Args.NotAfter {
@@ -416,13 +416,13 @@ func TestShareFlow(t *testing.T) {
 	sig := w.bob.Signal()
 	cr := w.guest(sig, act)
 	if cr.Mode != "view" {
-		t.Fatalf("SECURE: a viewer's connection mode %q", cr.Mode)
+		t.Fatalf("a viewer's connection mode %q", cr.Mode)
 	}
 	c := claims(t, cr.Permit)
 	if c["pv"] != float64(protocol.PermitVersionGuest) || c["sub"] != w.bobID || c["ten"] != w.alice.Principal().Tenant.ID ||
 		c["grt"] != sv.ID || c["act"] != string(protocol.ActTerminalView) || c["res"] != trm ||
 		c["aud"] != protocol.AudiencePrefix+w.m.ID {
-		t.Fatalf("SECURE: the guest permit's claims %v", c)
+		t.Fatalf("the guest permit's claims %v", c)
 	}
 	if n := audits(t, &world{h: w.h}, audit.ShareConnected); n != 1 {
 		t.Fatalf("%d share.connected", n)
@@ -440,7 +440,7 @@ func TestShareFlow(t *testing.T) {
 	}
 	theirs := cptest.Body[wire.PresenceResponse](t, w.bob.Do(http.MethodGet, "/v1/shared/"+sv.ID+"/presence", nil), "presence.response")
 	if !theirs.Online || len(theirs.AttachedBy) != 2 || theirs.AttachedBy[0].Name != "Alice" {
-		t.Fatalf("SECURE: Bob's presence %+v (the shared terminal only)", theirs)
+		t.Fatalf("Bob's presence %+v (the shared terminal only)", theirs)
 	}
 
 	// Stop sharing.
@@ -448,21 +448,21 @@ func TestShareFlow(t *testing.T) {
 		t.Fatalf("revoke: %d %s", r.Status, r.Body)
 	}
 	if cl := cptest.Expect[wire.ConnectionClosed](t, sig, wait); cl.CID != cr.CID || cl.Reason != "revoked" {
-		t.Fatalf("SECURE: Bob's connection %+v", cl)
+		t.Fatalf("Bob's connection %+v", cl)
 	}
 	grants, permits := revocations(w.ctl, 300*time.Millisecond)
 	if !slices.Contains(grants, sv.ID) || !slices.Contains(permits, jti(t, cr.Permit)) {
-		t.Fatalf("SECURE: revoked grants %v permits %v", grants, permits)
+		t.Fatalf("revoked grants %v permits %v", grants, permits)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareRevoked || !s.RevokePending {
 		t.Fatalf("revoked %+v", s)
 	}
 	if r := w.bob.GuestConnection(sv.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: a guest connection after Stop sharing: %d %s", r.Status, r.Body)
+		t.Fatalf("a guest connection after Stop sharing: %d %s", r.Status, r.Body)
 	}
 	// The engine still lists it: revoked again; then it does not: done.
 	if g := w.snap(item(act)); !slices.Contains(g, sv.ID) {
-		t.Fatalf("SECURE: a revoked grant the engine still lists is not revoked again: %v", g)
+		t.Fatalf("a revoked grant the engine still lists is not revoked again: %v", g)
 	}
 	w.snap()
 	if s := w.stored(sv.ID); s.RevokePending {
@@ -491,10 +491,10 @@ func TestShareLeave(t *testing.T) {
 	sig := w.bob.Signal()
 	cr := w.guest(sig, s)
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/leave", nil); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: the owner leaves: %d %s", r.Status, r.Body)
+		t.Fatalf("the owner leaves: %d %s", r.Status, r.Body)
 	}
 	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+s.ID+"/revoke", nil); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: the grantee revokes: %d %s", r.Status, r.Body)
+		t.Fatalf("the grantee revokes: %d %s", r.Status, r.Body)
 	}
 	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+s.ID+"/leave", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("leave: %d %s", r.Status, r.Body)
@@ -503,7 +503,7 @@ func TestShareLeave(t *testing.T) {
 		t.Fatalf("closed %+v", cl)
 	}
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); !slices.Contains(g, s.ID) {
-		t.Fatalf("SECURE: a left grant is not revoked: %v", g)
+		t.Fatalf("a left grant is not revoked: %v", g)
 	}
 	if st := w.stored(s.ID); st.State != store.ShareLeft {
 		t.Fatalf("left %+v", st)
@@ -552,7 +552,7 @@ func TestShareConfirmEngineAnswers(t *testing.T) {
 	}
 }
 
-// SECURE: a page cannot have share.grant sent through POST
+// a page cannot have share.grant sent through POST
 // /v1/operations: only the control plane's own confirmation mints its
 // permit.
 func TestShareGrantNotAPageOperation(t *testing.T) {
@@ -563,7 +563,7 @@ func TestShareGrantNotAPageOperation(t *testing.T) {
 	r := w.alice.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID,
 		"request": protocol.EncodeBase64URL([]byte(doc))})
 	if r.Status != http.StatusNotFound && r.Status != http.StatusBadRequest {
-		t.Fatalf("SECURE: share.grant from a page: %d %s", r.Status, r.Body)
+		t.Fatalf("share.grant from a page: %d %s", r.Status, r.Body)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 }
@@ -573,7 +573,7 @@ func strconvMs(t time.Time) string {
 	return string(b)
 }
 
-// SECURE: Bob's connection to Alice's terminal under no share, a
+// Bob's connection to Alice's terminal under no share, a
 // share for another terminal, an invited, an accepted, an expired, and a
 // revoked share, and Carol's under Bob's share, is the uniform not_found
 // a nonexistent machine gets, byte for byte, and mints nothing.
@@ -599,10 +599,10 @@ func TestGuestConnectionRefusedUniformly(t *testing.T) {
 		t.Helper()
 		before := hub.Conns()
 		if r := b.GuestConnection(share, w.m.ID, resource, "auto"); !same(r, ghost) {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 		if hub.Conns() != before {
-			t.Errorf("SECURE: %s: a connection was made", name)
+			t.Errorf("%s: a connection was made", name)
 		}
 	}
 	try("no share", w.bob, noShare, trm)
@@ -613,7 +613,7 @@ func TestGuestConnectionRefusedUniformly(t *testing.T) {
 	try("another user under Bob's share", carol, other.ID, trm2)
 	try("the owner under her own share", w.alice, other.ID, trm2)
 	if r := w.bob.Connections(w.m.ID, trm2, "auto"); !same(r, ghost) {
-		t.Errorf("SECURE: an owner connection by the grantee: %d %s", r.Status, r.Body)
+		t.Errorf("an owner connection by the grantee: %d %s", r.Status, r.Body)
 	}
 	w.h.Clock.Advance(4 * 24 * time.Hour)
 	w.bob.Me()
@@ -621,14 +621,14 @@ func TestGuestConnectionRefusedUniformly(t *testing.T) {
 	try("an expired share", w.bob, other.ID, trm2)
 	// The sweep expires it and revokes its grant on the engine.
 	if g, _ := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(g, other.ID) {
-		t.Fatalf("SECURE: an expired grant is not revoked: %v", g)
+		t.Fatalf("an expired grant is not revoked: %v", g)
 	}
 	if st := w.stored(other.ID); st.State != store.ShareExpired {
 		t.Fatalf("expired %+v", st)
 	}
 }
 
-// SECURE: holding a share of one of Alice's terminals, Bob lists
+// holding a share of one of Alice's terminals, Bob lists
 // none of the machine's resources, renames, removes, operates on, reads
 // the presence of or connects as its owner (POST /v1/connections without
 // share_id) to nothing: each is the not_found a nonexistent machine gets.
@@ -661,19 +661,19 @@ func TestGranteeHasNoMachineActions(t *testing.T) {
 			return w.bob.Do(c.method, strings.Replace(c.path, "%s", machine, 1), body)
 		}
 		if theirs, none := do(w.m.ID), do(noMachine); theirs.Status != http.StatusNotFound || !same(theirs, none) {
-			t.Errorf("SECURE: %s: %d %s; nonexistent: %d %s", c.name, theirs.Status, theirs.Body, none.Status, none.Body)
+			t.Errorf("%s: %d %s; nonexistent: %d %s", c.name, theirs.Status, theirs.Body, none.Status, none.Body)
 		}
 	}
 	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+s.ID+"/confirm", w.terms(s.ID)); r.Status != http.StatusNotFound {
-		t.Errorf("SECURE: the grantee confirms: %d %s", r.Status, r.Body)
+		t.Errorf("the grantee confirms: %d %s", r.Status, r.Body)
 	}
 	if m, _ := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); m.Status != "active" || m.Alias == "mine" {
-		t.Fatalf("SECURE: the grantee changed the machine %+v", m)
+		t.Fatalf("the grantee changed the machine %+v", m)
 	}
 	w.ctl.Quiet(200 * time.Millisecond) // nothing reached the engine
 }
 
-// SECURE: an invitation bound to an address is accepted only by a
+// an invitation bound to an address is accepted only by a
 // user whose email an email-trusted provider verified and matches: not by
 // a verified other address, nor the same address at a provider not
 // trusted for email, nor an unverified one, nor the owner
@@ -692,18 +692,18 @@ func TestInvitationEmailBinding(t *testing.T) {
 	for name, b := range map[string]*cptest.Browser{"the owner": w.alice, "Bob at a provider not trusted for email": bobOther,
 		"Carol, unverified": carol} {
 		if r := invitation(b, "accept", tok, ""); r.Status != http.StatusForbidden || r.Error() != "invitation_mismatch" {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 		if r := invitation(b, "accept", "", bound.ID); r.Status != http.StatusForbidden && r.Status != http.StatusNotFound {
-			t.Errorf("SECURE: %s by ID: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s by ID: %d %s", name, r.Status, r.Body)
 		}
 	}
 	other, otok := w.invite(trm, "terminal.viewer", "someone@example.test")
 	if r := invitation(w.bob, "accept", otok, ""); r.Status != http.StatusForbidden || r.Error() != "invitation_mismatch" {
-		t.Errorf("SECURE: a verified other address: %d %s", r.Status, r.Body)
+		t.Errorf("a verified other address: %d %s", r.Status, r.Body)
 	}
 	if s := w.stored(bound.ID); s.State != store.ShareInvited {
-		t.Fatalf("SECURE: a refused acceptance changed it %+v", s)
+		t.Fatalf("a refused acceptance changed it %+v", s)
 	}
 	// Bob sees the invitation addressed to him (not the other one) and
 	// accepts it by ID.
@@ -719,19 +719,19 @@ func TestInvitationEmailBinding(t *testing.T) {
 	// A link invitation: by ID it needs the link.
 	link, ltok := w.invite(trm2, "terminal.viewer", "")
 	if r := invitation(carol, "accept", "", link.ID); r.Status != http.StatusNotFound && r.Status != http.StatusForbidden {
-		t.Fatalf("SECURE: a link invitation by ID: %d %s", r.Status, r.Body)
+		t.Fatalf("a link invitation by ID: %d %s", r.Status, r.Body)
 	}
 	w.accept(carol, ltok)
 	w.ctl.Quiet(200 * time.Millisecond)
 	if r := carol.GuestConnection(link.ID, w.m.ID, trm2, "auto"); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: Carol connects before Alice confirms: %d %s", r.Status, r.Body)
+		t.Fatalf("Carol connects before Alice confirms: %d %s", r.Status, r.Body)
 	}
 	if s := w.stored(link.ID); s.State != store.ShareAccepted || s.GrantedAt != nil {
-		t.Fatalf("SECURE: granted before the owner confirmed %+v", s)
+		t.Fatalf("granted before the owner confirmed %+v", s)
 	}
 }
 
-// SECURE: a link token is single use (another user after
+// a link token is single use (another user after
 // acceptance: not_found), expires after 7 days, and ten failed attempts
 // in ten minutes refuse the eleventh even with a valid token
 // (rate_limited). The token is stored only hashed (TestShareFlow).
@@ -742,14 +742,14 @@ func TestInvitationTokenLimits(t *testing.T) {
 	carol := w.h.NewBrowser()
 	carol.Login("idp", cptest.Carol.Subject)
 	if r := invitation(carol, "accept", tok, ""); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: a spent link: %d %s", r.Status, r.Body)
+		t.Fatalf("a spent link: %d %s", r.Status, r.Body)
 	}
 	_, old := w.invite(trm2, "terminal.viewer", "")
 	w.h.Clock.Advance(4 * 24 * time.Hour)
 	carol.Me()
 	w.h.Clock.Advance(3*24*time.Hour + time.Minute)
 	if r := invitation(carol, "lookup", old, ""); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: a link past 7 days: %d %s", r.Status, r.Body)
+		t.Fatalf("a link past 7 days: %d %s", r.Status, r.Body)
 	}
 	w.alice.Login("idp", cptest.Alice.Subject)
 	w.bob.Login("idp", cptest.Bob.Subject)
@@ -760,14 +760,14 @@ func TestInvitationTokenLimits(t *testing.T) {
 		}
 	}
 	if r := invitation(carol, "accept", good, ""); r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: the 11th attempt, with a valid link: %d %s", r.Status, r.Body)
+		t.Fatalf("the 11th attempt, with a valid link: %d %s", r.Status, r.Body)
 	}
 	if r := invitation(w.bob, "lookup", good, ""); r.Status != http.StatusOK {
 		t.Fatalf("another user is not limited by Carol's failures: %d %s", r.Status, r.Body)
 	}
 }
 
-// SECURE: "Can type" invitations (and every invitation addressed to
+// "Can type" invitations (and every invitation addressed to
 // an email: TestEmailInvitationNeedsAFreshSignIn) and every confirmation
 // need a fresh re-authentication (reauth_required), and a confirmation from a
 // page built for another user is user_mismatch; after a step-up it goes
@@ -778,30 +778,30 @@ func TestShareStepUp(t *testing.T) {
 	w.accept(w.bob, tok)
 	w.h.Clock.Advance(11 * time.Minute) // past the re-authentication window
 	if r := w.tryInvite(trm2, "terminal.typist", ""); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
-		t.Fatalf("SECURE: a Can type invitation without a step-up: %d %s", r.Status, r.Body)
+		t.Fatalf("a Can type invitation without a step-up: %d %s", r.Status, r.Body)
 	}
 	if r := w.tryInvite(trm2, "terminal.viewer", ""); r.Status != http.StatusCreated {
 		t.Fatalf("a Can view invitation: %d %s", r.Status, r.Body)
 	}
 	if r, _ := w.confirm(w.alice, sv.ID, nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
-		t.Fatalf("SECURE: confirm without a step-up: %d %s", r.Status, r.Body)
+		t.Fatalf("confirm without a step-up: %d %s", r.Status, r.Body)
 	}
 	w.alice.StepUp(cptest.Alice.Subject)
 	w.alice.As = w.bobID
 	if r, _ := w.confirm(w.alice, sv.ID, nil); r.Status != http.StatusForbidden || r.Error() != "user_mismatch" {
-		t.Fatalf("SECURE: confirm from a page built for another user: %d %s", r.Status, r.Body)
+		t.Fatalf("confirm from a page built for another user: %d %s", r.Status, r.Body)
 	}
 	w.alice.As = ""
 	w.ctl.Quiet(100 * time.Millisecond)
 	if s := w.stored(sv.ID); s.State != store.ShareAccepted {
-		t.Fatalf("SECURE: a refused confirmation changed it %+v", s)
+		t.Fatalf("a refused confirmation changed it %+v", s)
 	}
 	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusOK {
 		t.Fatalf("after the step-up: %d %s", r.Status, r.Body)
 	}
 }
 
-// SECURE: Bob connects to a "Can type" terminal only with a session
+// Bob connects to a "Can type" terminal only with a session
 // authenticated within 12 hours (reauth_required at 13); then the permit
 // is terminal.attach and the mode control; and the connection closes
 // once the session's authentication is 12 hours old.
@@ -812,25 +812,25 @@ func TestTypistNeedsRecentAuth(t *testing.T) {
 	w.bob.Me()
 	w.h.Clock.Advance(7 * time.Hour)
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
-		t.Fatalf("SECURE: Can type, 13 h after sign-in: %d %s", r.Status, r.Body)
+		t.Fatalf("Can type, 13 h after sign-in: %d %s", r.Status, r.Body)
 	}
 	w.bob.StepUp(cptest.Bob.Subject)
 	sig := w.bob.Signal()
 	cr := w.guest(sig, s)
 	if c := claims(t, cr.Permit); cr.Mode != "control" || c["act"] != string(protocol.ActTerminalAttach) {
-		t.Fatalf("SECURE: Can type: mode %q act %v", cr.Mode, c["act"])
+		t.Fatalf("Can type: mode %q act %v", cr.Mode, c["act"])
 	}
 	w.ctl.Quiet(300 * time.Millisecond) // leases extended while it is recent
 	w.h.Clock.Advance(12*time.Hour + time.Minute)
 	if cl := cptest.Expect[wire.ConnectionClosed](t, sig, wait); cl.CID != cr.CID || cl.Reason != "revoked" {
-		t.Fatalf("SECURE: Can type past 12 h: %+v", cl)
+		t.Fatalf("Can type past 12 h: %+v", cl)
 	}
 	if st := w.stored(s.ID); st.State != store.ShareActive {
 		t.Fatalf("the share itself ended %+v", st)
 	}
 }
 
-// SECURE: Alice stops sharing while the machine is offline; when it
+// Alice stops sharing while the machine is offline; when it
 // reconnects, policy.revoke with the grant is the first thing it gets,
 // before any lease is extended or connection routed, and guest
 // connections wait for its first snapshot.
@@ -862,14 +862,14 @@ func TestRevokeWhileOfflineSentFirst(t *testing.T) {
 	first := w.ctl.Recv(wait)
 	pr, ok := first.(*wire.PolicyRevoke)
 	if !ok || !slices.Equal(pr.Grants, []string{s.ID}) {
-		t.Fatalf("SECURE: the first message after hello_ack is %T %+v, want policy.revoke of the grant", first, first)
+		t.Fatalf("the first message after hello_ack is %T %+v, want policy.revoke of the grant", first, first)
 	}
 	if le := cptest.Expect[wire.LeaseExtend](t, w.ctl, wait); le.CID != cr.CID {
 		t.Fatalf("lease.extend %+v", le)
 	}
 	// Until the first snapshot is reconciled, no guest connection.
 	if r := w.bob.GuestConnection(other.ID, w.m.ID, trm2, "auto"); r.Status != http.StatusServiceUnavailable {
-		t.Fatalf("SECURE: a guest connection before reconciliation: %d %s", r.Status, r.Body)
+		t.Fatalf("a guest connection before reconciliation: %d %s", r.Status, r.Body)
 	}
 	w.snap(item(other))
 	if r := w.bob.GuestConnection(other.ID, w.m.ID, trm2, "auto"); r.Status != http.StatusCreated {
@@ -880,7 +880,7 @@ func TestRevokeWhileOfflineSentFirst(t *testing.T) {
 	}
 }
 
-// SECURE: when the operator disables the owner, her shares end
+// when the operator disables the owner, her shares end
 // (owner_disabled), the grants are revoked on the engine, Bob's
 // connections close and no guest permit is minted; when the grantee is
 // disabled, his shares are revoked (grantee_disabled) and their grants
@@ -902,10 +902,10 @@ func TestDisabledAccountsEndShares(t *testing.T) {
 			t.Fatalf("ended %+v", st)
 		}
 		if g, _ := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(g, s.ID) {
-			t.Fatalf("SECURE: the disabled owner's grant is not revoked: %v", g)
+			t.Fatalf("the disabled owner's grant is not revoked: %v", g)
 		}
 		if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound {
-			t.Fatalf("SECURE: a guest permit under a disabled owner: %d %s", r.Status, r.Body)
+			t.Fatalf("a guest permit under a disabled owner: %d %s", r.Status, r.Body)
 		}
 	})
 	t.Run("grantee", func(t *testing.T) {
@@ -918,14 +918,14 @@ func TestDisabledAccountsEndShares(t *testing.T) {
 		}
 		eventually(t, "the share revoked", func() bool { return w.stored(s.ID).State == store.ShareRevoked })
 		if g, _ := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(g, s.ID) {
-			t.Fatalf("SECURE: the disabled grantee's grant is not revoked: %v", g)
+			t.Fatalf("the disabled grantee's grant is not revoked: %v", g)
 		}
 	})
 }
 
 // ---- reconciliation -------------------------------------------------------
 
-// SECURE: the engine's list is the authority. A database restored
+// the engine's list is the authority. A database restored
 // to a state where a revoked share is active again: the engine lacks it,
 // so the control plane ends it (lost_on_machine) and Bob is refused; a
 // grant the engine holds that is not active here is revoked; a share
@@ -955,17 +955,17 @@ func TestReconcileWithEngine(t *testing.T) {
 	w.h.Clock.Advance(time.Minute)
 	w.snap()
 	if st := w.stored(s.ID); st.State != store.ShareEnded || st.EndReason != store.EndLostOnMachine || st.RevokePending {
-		t.Fatalf("SECURE: a share the engine lacks %+v", st)
+		t.Fatalf("a share the engine lacks %+v", st)
 	}
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: Bob under a lost share: %d %s", r.Status, r.Body)
+		t.Fatalf("Bob under a lost share: %d %s", r.Status, r.Body)
 	}
 	// A grant the control plane does not hold active.
 	planted := wire.ShareItem{ID: noShare, Resource: trm2, Grantee: wire.ShareGrantee{Kind: "user", Sub: w.bobID},
 		Role: "terminal.typist", NotAfter: w.h.Clock.Now().Add(time.Hour).UnixMilli()}
 	g := w.snap(planted, item(s))
 	if !slices.Contains(g, noShare) || !slices.Contains(g, s.ID) {
-		t.Fatalf("SECURE: grants the control plane does not hold active are not revoked: %v", g)
+		t.Fatalf("grants the control plane does not hold active are not revoked: %v", g)
 	}
 }
 
@@ -988,7 +988,7 @@ func TestReconcileLeavesExpiryToTheSweep(t *testing.T) {
 		t.Fatalf("an expired share the engine no longer lists, before the sweep: %s %s, want it left to the sweep", st.State, st.EndReason)
 	}
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: Bob under an expired share: %d %s", r.Status, r.Body)
+		t.Fatalf("Bob under an expired share: %d %s", r.Status, r.Body)
 	}
 }
 
@@ -1002,7 +1002,7 @@ func plan(over map[string]string) map[string]string {
 	return p
 }
 
-// SECURE: the free plan's invitation limits: the
+// the free plan's invitation limits: the
 // 11th person on a terminal, the 21st pending invitation, and the 21st
 // invitation in a day are limit_reached.
 func TestInvitationLimits(t *testing.T) {
@@ -1016,25 +1016,25 @@ func TestInvitationLimits(t *testing.T) {
 	}
 	if r := w.tryInvite(trm, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
 		limitOf(t, r) != "people_per_resource" {
-		t.Fatalf("SECURE: the 11th person on a terminal: %d %s", r.Status, r.Body)
+		t.Fatalf("the 11th person on a terminal: %d %s", r.Status, r.Body)
 	}
 	for range 10 {
 		w.invite(trm2, "terminal.viewer", "")
 	}
 	if r := w.tryInvite(trm3, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
 		limitOf(t, r) != "invitations_pending" {
-		t.Fatalf("SECURE: the 21st pending invitation: %d %s", r.Status, r.Body)
+		t.Fatalf("the 21st pending invitation: %d %s", r.Status, r.Body)
 	}
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+first.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("cancel: %d %s", r.Status, r.Body)
 	}
 	if r := w.tryInvite(trm3, "terminal.viewer", ""); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
 		limitOf(t, r) != "invitations_per_day" {
-		t.Fatalf("SECURE: the 21st invitation in a day: %d %s", r.Status, r.Body)
+		t.Fatalf("the 21st invitation in a day: %d %s", r.Status, r.Body)
 	}
 }
 
-// SECURE: the owner's active-shares limit is counted at confirm, and the
+// the owner's active-shares limit is counted at confirm, and the
 // guest-connections limit per terminal at connection.
 func TestShareAndGuestLimits(t *testing.T) {
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"shares": "1", "guest_connections": "1"})))
@@ -1043,20 +1043,20 @@ func TestShareAndGuestLimits(t *testing.T) {
 	w.accept(w.bob, tok)
 	if r, _ := w.confirm(w.alice, sv.ID, nil); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
 		limitOf(t, r) != "shares" {
-		t.Fatalf("SECURE: past the active-shares limit: %d %s", r.Status, r.Body)
+		t.Fatalf("past the active-shares limit: %d %s", r.Status, r.Body)
 	}
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusCreated {
 		t.Fatalf("the first guest connection: %d %s", r.Status, r.Body)
 	}
 	if r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" ||
 		limitOf(t, r) != "guest_connections" {
-		t.Fatalf("SECURE: past the guest-connections limit: %d %s", r.Status, r.Body)
+		t.Fatalf("past the guest-connections limit: %d %s", r.Status, r.Body)
 	}
 }
 
 // ---- an engine that predates sharing ---------------------------------------------------
 
-// SECURE: with sharing on, an engine at control version 1 degrades
+// with sharing on, an engine at control version 1 degrades
 // safely: confirming is engine_outdated (no share.grant sent), a guest
 // connection is not_found even under an active share, and no version-2
 // member (policy.revoke grants) is ever sent to it.
@@ -1068,7 +1068,7 @@ func TestOldEngine(t *testing.T) {
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
 	if r, _ := w.confirm(w.alice, sv.ID, nil); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-		t.Fatalf("SECURE: confirm on an old engine: %d %s", r.Status, r.Body)
+		t.Fatalf("confirm on an old engine: %d %s", r.Status, r.Body)
 	}
 	now := w.h.Clock.Now()
 	if _, err := w.h.Core.DB.SQL().Exec(`UPDATE shares SET state = 'active', granted_at = ?, not_after = ? WHERE id = ?`,
@@ -1079,7 +1079,7 @@ func TestOldEngine(t *testing.T) {
 		t.Fatalf("planted %+v", st)
 	}
 	if r := w.bob.GuestConnection(sv.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: a guest connection to an old engine: %d %s", r.Status, r.Body)
+		t.Fatalf("a guest connection to an old engine: %d %s", r.Status, r.Body)
 	}
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+sv.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("revoke: %d %s", r.Status, r.Body)
@@ -1106,7 +1106,7 @@ func TestShareReports(t *testing.T) {
 	carol := w.h.NewBrowser()
 	carol.Login("idp", cptest.Carol.Subject)
 	if r := carol.Do(http.MethodPost, "/v1/reports", map[string]string{"share_id": s.ID, "reason": "spam"}); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: a report by no party: %d %s", r.Status, r.Body)
+		t.Fatalf("a report by no party: %d %s", r.Status, r.Body)
 	}
 	if r := w.alice.Do(http.MethodPost, "/v1/reports", map[string]string{"share_id": s.ID, "reason": "nonsense"}); r.Status != http.StatusBadRequest {
 		t.Fatalf("a bad reason: %d %s", r.Status, r.Body)

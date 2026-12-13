@@ -91,7 +91,7 @@ if [ "$cmd" = status ]; then
 fi
 [ "$cmd" = run ] || lem_die "usage: lem-staging-pull [run | status]"
 
-# SECURE: only a host marked as staging twice over deploys main by itself:
+# Only a host marked as staging twice over deploys main by itself:
 # lem.env's own line (never the environment), and the marker file.
 [ "$(lem_env_get LEM_STAGING)" = on ] ||
   lem_die "REFUSED: $LEM_ENV does not say LEM_STAGING=on: this is not the staging instance, and lem-staging-pull changes nothing here"
@@ -197,7 +197,7 @@ if [ "$rc" = 3 ]; then
 fi
 [ "$rc" = 0 ] || fail "$digest"
 ref="$LEM_DEV_IMAGE@$digest"
-# SECURE: nothing changes unless the signature is publish-main.yml's, on
+# Nothing changes unless the signature is publish-main.yml's, on
 # main, for this commit.
 why="$(lem_verify_image "$ref" "$candidate")" || fail "$why"
 lem_say "staging: deploying $candidate ($ref)"

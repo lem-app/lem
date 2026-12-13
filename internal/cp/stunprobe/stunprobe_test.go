@@ -95,7 +95,7 @@ func run(t *testing.T, arg string, lookup Lookup) (int, string) {
 }
 
 // A STUN server that answers: 0, and the address it saw.
-func TestAnswered(t *testing.T) {
+func TestAnsweringServerSucceeds(t *testing.T) {
 	port := stunServer(t)
 	code, out := run(t, fmt.Sprintf("stun.lem.test:%d", port), loopback)
 	if code != 0 || !strings.Contains(out, "answered: this host is 127.0.0.1:") {
@@ -125,7 +125,7 @@ func TestNoAnswer(t *testing.T) {
 	}
 }
 
-func TestUsage(t *testing.T) {
+func TestBadArgumentsAreUsageErrors(t *testing.T) {
 	for _, arg := range []string{"", "stun.lem.test", "stun.lem.test:0", "stun.lem.test:99999", ":3478"} {
 		if code, _ := run(t, arg, loopback); code != 2 {
 			t.Errorf("%q: %d", arg, code)

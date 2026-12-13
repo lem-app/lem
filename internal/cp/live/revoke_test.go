@@ -110,10 +110,10 @@ func TestMachineRevokeChecks(t *testing.T) {
 	}
 	signedOut := w.h.NewBrowser()
 	if r := signedOut.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusUnauthorized || r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: no session: %d %s", r.Status, r.Body)
+		t.Fatalf("no session: %d %s", r.Status, r.Body)
 	}
 	if m, _ := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); m.Status != "active" {
-		t.Fatal("SECURE: a refused request revoked the machine")
+		t.Fatal("a refused request revoked the machine")
 	}
 	w.h.Clock.Advance(11 * time.Minute) // past the re-authentication window
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {

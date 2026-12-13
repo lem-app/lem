@@ -125,14 +125,14 @@ func TestBundleTLS(t *testing.T) {
 		for _, name := range []string{bundleHost(), bundleLabel()} {
 			c, err := dial(name, tls.VersionTLS12, 0)
 			if err != nil {
-				t.Fatalf("SECURE: TLS to %s: %v", name, err)
+				t.Fatalf("TLS to %s: %v", name, err)
 			}
 			leaf := c.ConnectionState().PeerCertificates[0]
 			if err := leaf.VerifyHostname(name); err != nil {
-				t.Errorf("SECURE: %s: %v", name, err)
+				t.Errorf("%s: %v", name, err)
 			}
 			if !strings.Contains(leaf.Issuer.String(), "Pebble") {
-				t.Errorf("SECURE: %s's certificate is not the one lego obtained from the ACME server: issuer %s", name, leaf.Issuer)
+				t.Errorf("%s's certificate is not the one lego obtained from the ACME server: issuer %s", name, leaf.Issuer)
 			}
 			c.Close()
 		}
@@ -147,7 +147,7 @@ func TestBundleTLS(t *testing.T) {
 		if err == nil {
 			cn := c.ConnectionState().PeerCertificates[0].Subject
 			c.Close()
-			t.Fatalf("SECURE: a name nginx does not serve got a handshake (certificate %s): ssl_reject_handshake is missing", cn)
+			t.Fatalf("a name nginx does not serve got a handshake (certificate %s): ssl_reject_handshake is missing", cn)
 		}
 	})
 	// (a) A client that offers the hybrid (Go's default) gets it, over TLS
@@ -156,12 +156,12 @@ func TestBundleTLS(t *testing.T) {
 	hybrid := func(t *testing.T, e endpoint) {
 		c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
 		if err != nil {
-			t.Fatalf("SECURE: TLS to %s: %v", e.name, err)
+			t.Fatalf("TLS to %s: %v", e.name, err)
 		}
 		defer c.Close()
 		cs := c.ConnectionState()
 		if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 {
-			t.Errorf("SECURE: %s negotiated %s with %s; want TLS 1.3 with X25519MLKEM768, the post-quantum hybrid",
+			t.Errorf("%s negotiated %s with %s; want TLS 1.3 with X25519MLKEM768, the post-quantum hybrid",
 				e.name, tls.VersionName(cs.Version), cs.CurveID)
 		}
 	}
@@ -179,10 +179,10 @@ func TestBundleTLS(t *testing.T) {
 			for _, e := range []endpoint{app, label} {
 				c, err := dialTo(e.host, e.name, tls.VersionTLS13, 0, curves...)
 				if err != nil {
-					t.Fatalf("SECURE: TLS 1.3 to %s offering %v: %v", e.name, curves, err)
+					t.Fatalf("TLS 1.3 to %s offering %v: %v", e.name, curves, err)
 				}
 				if got := c.ConnectionState().CurveID; got != tls.CurveP384 {
-					t.Errorf("SECURE: %s: a classical client offering %v got %s; want P-384 (ssl_ecdh_curve's second tuple)", e.name, curves, got)
+					t.Errorf("%s: a classical client offering %v got %s; want P-384 (ssl_ecdh_curve's second tuple)", e.name, curves, got)
 				}
 				c.Close()
 			}
@@ -198,7 +198,7 @@ func TestBundleTLS(t *testing.T) {
 	keyType := func(t *testing.T, e endpoint) {
 		c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
 		if err != nil {
-			t.Fatalf("SECURE: TLS to %s: %v", e.name, err)
+			t.Fatalf("TLS to %s: %v", e.name, err)
 		}
 		leaf := c.ConnectionState().PeerCertificates[0]
 		c.Close()
@@ -208,7 +208,7 @@ func TestBundleTLS(t *testing.T) {
 			if ok {
 				desc = "ECDSA " + k.Curve.Params().Name
 			}
-			t.Errorf("SECURE: %s's certificate key is %s; want ECDSA P-384 (LEGO_KEY_TYPE EC384)", e.name, desc)
+			t.Errorf("%s's certificate key is %s; want ECDSA P-384 (LEGO_KEY_TYPE EC384)", e.name, desc)
 		}
 	}
 	t.Run("key-type", func(t *testing.T) { keyType(t, app); keyType(t, label) })
@@ -218,7 +218,7 @@ func TestBundleTLS(t *testing.T) {
 	t.Run("protocols", func(t *testing.T) {
 		if c, err := dial(bundleHost(), tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			c.Close()
-			t.Fatal("SECURE: TLS 1.1 was accepted")
+			t.Fatal("TLS 1.1 was accepted")
 		}
 		for _, v := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
 			c, err := dial(bundleHost(), v, v)
@@ -235,7 +235,7 @@ func TestBundleTLS(t *testing.T) {
 		if c, err := dialTo(turn.host, turn.name, tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			v := c.ConnectionState().Version
 			c.Close()
-			t.Fatalf("SECURE: turns: accepted %s; want TLS 1.2 or later", tls.VersionName(v))
+			t.Fatalf("turns: accepted %s; want TLS 1.2 or later", tls.VersionName(v))
 		}
 		for _, v := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
 			c, err := dialTo(turn.host, turn.name, v, v)
@@ -257,13 +257,13 @@ func TestBundleHeaders(t *testing.T) {
 	t.Run("hsts-app", func(t *testing.T) {
 		resp, _ := bundleGet(t, c, top.CP+"/", "", nil)
 		if got := resp.Header.Get("Strict-Transport-Security"); got != hsts {
-			t.Fatalf("SECURE: the dashboard's HSTS is %q, want %q (no includeSubDomains, no preload)", got, hsts)
+			t.Fatalf("the dashboard's HSTS is %q, want %q (no includeSubDomains, no preload)", got, hsts)
 		}
 	})
 	t.Run("hsts-label", func(t *testing.T) {
 		resp, _ := bundleGet(t, c, "https://"+bundleLabel()+"/", "", nil)
 		if got := resp.Header.Get("Strict-Transport-Security"); got != hsts {
-			t.Fatalf("SECURE: a label host's HSTS is %q, want %q", got, hsts)
+			t.Fatalf("a label host's HSTS is %q, want %q", got, hsts)
 		}
 	})
 	t.Run("cp-headers-unchanged", func(t *testing.T) {
@@ -272,10 +272,10 @@ func TestBundleHeaders(t *testing.T) {
 			t.Fatalf("the dashboard does not load through the terminator: %d %.200s", resp.StatusCode, body)
 		}
 		if resp.Header.Get("Content-Security-Policy") == "" {
-			t.Errorf("SECURE: the dashboard's Content-Security-Policy did not come through")
+			t.Errorf("the dashboard's Content-Security-Policy did not come through")
 		}
 		if v := resp.Header.Get("X-Frame-Options"); v != "" {
-			t.Errorf("SECURE: the terminator added X-Frame-Options %q (frame-ancestors only)", v)
+			t.Errorf("the terminator added X-Frame-Options %q (frame-ancestors only)", v)
 		}
 		if s := resp.Header.Get("Server"); strings.ContainsAny(s, "0123456789") {
 			t.Errorf("Server header %q shows a version (server_tokens)", s)
@@ -300,7 +300,7 @@ func TestBundleHeaders(t *testing.T) {
 		req.Host = bundleLabel()
 		if resp, err := plain.Do(req); err == nil {
 			resp.Body.Close()
-			t.Fatalf("SECURE: port 80 answered a host other than the dashboard's: %d", resp.StatusCode)
+			t.Fatalf("port 80 answered a host other than the dashboard's: %d", resp.StatusCode)
 		}
 	})
 	// The relay meter's report path, from anywhere but the TURN address
@@ -316,7 +316,7 @@ func TestBundleHeaders(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden || strings.Contains(string(body), `"code"`) {
-			t.Fatalf("SECURE: the relay report path from the probe's address: %d %.200s, want nginx's 403", resp.StatusCode, body)
+			t.Fatalf("the relay report path from the probe's address: %d %.200s, want nginx's 403", resp.StatusCode, body)
 		}
 	})
 	// A request whose query the access log must not show (the bundle test
@@ -336,7 +336,7 @@ func TestBundleHealthz(t *testing.T) {
 	}
 	resp, body := bundleGet(t, bundleClient(t, false), top.CP+"/healthz", "", nil)
 	if fmt.Sprint(resp.StatusCode) != want {
-		t.Fatalf("SECURE: /healthz %d (%q), want %s", resp.StatusCode, body, want)
+		t.Fatalf("/healthz %d (%q), want %s", resp.StatusCode, body, want)
 	}
 }
 
@@ -356,10 +356,10 @@ func TestBundleSignUp(t *testing.T) {
 	resp, body := b.Raw(http.MethodGet, cb, nil, http.Header{"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"navigate"},
 		"Sec-Fetch-Dest": {"document"}, "X-Real-IP": {"203.0.113.77"}})
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "<h1>No access yet</h1>") {
-		t.Fatalf("SECURE: carol, whom nobody allowed, signed in: %d %.200s", resp.StatusCode, body)
+		t.Fatalf("carol, whom nobody allowed, signed in: %d %.200s", resp.StatusCode, body)
 	}
 	if st, _ := b.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: a refused sign-in has a session: /v1/me %d", st)
+		t.Fatalf("a refused sign-in has a session: /v1/me %d", st)
 	}
 }
 
@@ -379,7 +379,7 @@ func TestBundleRelayDeniesInward(t *testing.T) {
 		for _, peer := range []string{"10.0.0.1:9", "169.254.169.254:80", "172.16.0.1:9", "192.168.1.1:9", "127.0.0.1:9", "100.64.0.1:9"} {
 			addr, _ := net.ResolveUDPAddr("udp4", peer)
 			if _, err := a.relay.WriteTo([]byte("x"), addr); err == nil || !strings.Contains(err.Error(), "403") {
-				t.Errorf("SECURE: a relay to %s was permitted (err %v)", peer, err)
+				t.Errorf("a relay to %s was permitted (err %v)", peer, err)
 			}
 		}
 		// The probe's own address is on the test's /24, allowed for the run.
@@ -451,22 +451,22 @@ func TestBundleTerminator(t *testing.T) {
 	t.Run("host-verbatim", func(t *testing.T) {
 		_, r := echoGet(t, h1, top.CP+"/v1/x", bundleHost()+":443", nil)
 		if r.Host != bundleHost()+":443" {
-			t.Fatalf("SECURE: the backend got Host %q for %q: the terminator rewrote it ($host instead of $http_host)", r.Host, bundleHost()+":443")
+			t.Fatalf("the backend got Host %q for %q: the terminator rewrote it ($host instead of $http_host)", r.Host, bundleHost()+":443")
 		}
 	})
 	t.Run("x-real-ip", func(t *testing.T) {
 		_, r := echoGet(t, h1, top.CP+"/v1/x", "", http.Header{"X-Real-Ip": {"203.0.113.9"}, "X-Forwarded-For": {"203.0.113.10"}})
 		if got := r.Headers["X-Real-Ip"]; len(got) != 1 || got[0] != myIP(t) {
-			t.Fatalf("SECURE: the backend got X-Real-IP %q, want the peer's %s (a client-chosen one reaches the CP's rate limits)", got, myIP(t))
+			t.Fatalf("the backend got X-Real-IP %q, want the peer's %s (a client-chosen one reaches the CP's rate limits)", got, myIP(t))
 		}
 		if got := r.Headers["X-Forwarded-For"]; len(got) != 0 {
-			t.Errorf("SECURE: X-Forwarded-For %q passed on", got)
+			t.Errorf("X-Forwarded-For %q passed on", got)
 		}
 	})
 	t.Run("cookie-label-stripped", func(t *testing.T) {
 		_, r := echoGet(t, h1, "https://"+bundleLabel()+"/x", "", http.Header{"Cookie": {"__Host-lem_session=s; other=1"}})
 		if r.CookieLen != 0 {
-			t.Fatalf("SECURE: a label host passed a %d-byte Cookie to the CP", r.CookieLen)
+			t.Fatalf("a label host passed a %d-byte Cookie to the CP", r.CookieLen)
 		}
 	})
 	t.Run("cookie-app-passed", func(t *testing.T) {
@@ -487,7 +487,7 @@ func TestBundleTerminator(t *testing.T) {
 				t.Fatalf("spoke HTTP/%d", resp.ProtoMajor)
 			}
 			if resp.StatusCode != http.StatusOK || r.CookieLen != len(big) {
-				t.Fatalf("SECURE: a %d-byte Cookie over HTTP/%d: %d, %d bytes reached the CP",
+				t.Fatalf("a %d-byte Cookie over HTTP/%d: %d, %d bytes reached the CP",
 					len(big), resp.ProtoMajor, resp.StatusCode, r.CookieLen)
 			}
 		})
@@ -501,7 +501,7 @@ func TestBundleTerminator(t *testing.T) {
 			}
 			if resp.StatusCode != http.StatusOK || r.CookieLen != len(big) || len(r.Headers["X-Lem-Pad"]) != 1 ||
 				len(r.Headers["X-Lem-Pad"][0]) != len(pad) {
-				t.Fatalf("SECURE: %d bytes of headers (a %d-byte Cookie and a %d-byte header) over HTTP/%d: %d, the Cookie %d bytes",
+				t.Fatalf("%d bytes of headers (a %d-byte Cookie and a %d-byte header) over HTTP/%d: %d, the Cookie %d bytes",
 					len(big)+len(pad), len(big), len(pad), resp.ProtoMajor, resp.StatusCode, r.CookieLen)
 			}
 		})
@@ -512,11 +512,11 @@ func TestBundleTerminator(t *testing.T) {
 		_, r := echoGet(t, h1, top.CP+"/v1/x", "", hdr)
 		for k, v := range hdr {
 			if got := r.Headers[k]; len(got) != 1 || got[0] != v[0] {
-				t.Errorf("SECURE: %s reached the CP as %q, sent %q", k, got, v)
+				t.Errorf("%s reached the CP as %q, sent %q", k, got, v)
 			}
 		}
 		if got := r.Headers["Origin"]; len(got) != 0 {
-			t.Errorf("SECURE: the terminator added Origin %q to a request that had none", got)
+			t.Errorf("the terminator added Origin %q to a request that had none", got)
 		}
 	})
 }
@@ -546,19 +546,19 @@ func TestBundleTerminatorIdle(t *testing.T) {
 	start := time.Now()
 	select {
 	case r := <-got:
-		t.Fatalf("SECURE: a WebSocket idle for %s was closed by the terminator: %v %q", time.Since(start).Round(time.Second), r.err, r.msg)
+		t.Fatalf("a WebSocket idle for %s was closed by the terminator: %v %q", time.Since(start).Round(time.Second), r.err, r.msg)
 	case <-time.After(95 * time.Second):
 	}
 	if err := ws.WriteMessage(websocket.TextMessage, []byte("still-there")); err != nil {
-		t.Fatalf("SECURE: a WebSocket idle for 95 s was closed (write): %v", err)
+		t.Fatalf("a WebSocket idle for 95 s was closed (write): %v", err)
 	}
 	select {
 	case r := <-got:
 		if r.err != nil || string(r.msg) != "still-there" {
-			t.Fatalf("SECURE: a WebSocket idle for 95 s was closed by the terminator: %v %q", r.err, r.msg)
+			t.Fatalf("a WebSocket idle for 95 s was closed by the terminator: %v %q", r.err, r.msg)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("SECURE: a WebSocket idle for 95 s answered nothing within 10 s")
+		t.Fatal("a WebSocket idle for 95 s answered nothing within 10 s")
 	}
 }
 
@@ -585,7 +585,7 @@ func TestBundleConnLimit(t *testing.T) {
 		ws.Close()
 	}
 	if refused == 0 {
-		t.Fatalf("SECURE: 80 requests at once from one address were all accepted (limit_conn)")
+		t.Fatalf("80 requests at once from one address were all accepted (limit_conn)")
 	}
 	if len(open) < 60 {
 		t.Errorf("only %d of 80 accepted: the limit is below 64", len(open))
@@ -659,7 +659,7 @@ func TestBundleConnLimitH2(t *testing.T) {
 	wg.Wait()
 	t.Logf("640 HTTP/2 requests held at once: %d answered, %d refused (429), %d other", ok.Load(), refused.Load(), other.Load())
 	if refused.Load() == 0 {
-		t.Fatalf("SECURE: 640 HTTP/2 requests at once from one address were all accepted (limit_conn lem_h2)")
+		t.Fatalf("640 HTTP/2 requests at once from one address were all accepted (limit_conn lem_h2)")
 	}
 	if ok.Load() < 500 {
 		t.Errorf("only %d of 640 accepted: the HTTP/2 limit is below 512", ok.Load())
@@ -845,7 +845,7 @@ func TestBundleHeaderTimeout(t *testing.T) {
 	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
 	_, err = io.Copy(io.Discard, c)
 	if took := time.Since(start); err != nil || took > 15*time.Second {
-		t.Fatalf("SECURE: a request whose headers never ended was held %s (err %v): client_header_timeout", took.Round(time.Second), err)
+		t.Fatalf("a request whose headers never ended was held %s (err %v): client_header_timeout", took.Round(time.Second), err)
 	}
 }
 
@@ -879,7 +879,7 @@ func TestBundleRateLimit(t *testing.T) {
 	}
 	wg.Wait()
 	if limited.Load() == 0 {
-		t.Fatalf("SECURE: 1200 requests at once for the dashboard were never limited (%d answered)", ok.Load())
+		t.Fatalf("1200 requests at once for the dashboard were never limited (%d answered)", ok.Load())
 	}
 	if ok.Load() < 600 {
 		t.Errorf("the burst allowance is smaller than 600: %d answered before 429", ok.Load())
@@ -955,7 +955,7 @@ func TestBundleRestored(t *testing.T) {
 		u, _ := url.Parse(top.CP)
 		s1.Jar.SetCookies(u, []*http.Cookie{{Name: "__Host-lem_session", Value: w.Session, Path: "/", Secure: true}})
 		if st, _ := s1.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("SECURE: a session signed out after the snapshot is live again after the restore: /v1/me %d (revoke-sessions --all)", st)
+			t.Fatalf("a session signed out after the snapshot is live again after the restore: /v1/me %d (revoke-sessions --all)", st)
 		}
 	})
 	b := NewBrowser(t, top)
@@ -976,7 +976,7 @@ func TestBundleRestored(t *testing.T) {
 	t.Run("removed-machine", func(t *testing.T) {
 		for _, m := range b.Machines() {
 			if m.MachineID == w.Machines["b"] && m.Status != "revoked" {
-				t.Fatalf("SECURE: machine b, removed after the snapshot, is %q after the restore (revoke-machine)", m.Status)
+				t.Fatalf("machine b, removed after the snapshot, is %q after the restore (revoke-machine)", m.Status)
 			}
 		}
 	})
@@ -1030,7 +1030,7 @@ func TestBundleRestored(t *testing.T) {
 			lastErr = fmt.Errorf("terminal.create: %s (%d %s)", what, st, code)
 			time.Sleep(3 * time.Second)
 		}
-		t.Fatalf("SECURE: no terminal on machine a after the restore (the engine refuses permits below the epoch it has seen: raise-epochs): %v", lastErr)
+		t.Fatalf("no terminal on machine a after the restore (the engine refuses permits below the epoch it has seen: raise-epochs): %v", lastErr)
 	})
 	t.Run("allowlist", func(t *testing.T) {
 		c := NewBrowser(t, top)
@@ -1041,7 +1041,7 @@ func TestBundleRestored(t *testing.T) {
 		authz.RawQuery = q.Encode()
 		cb := c.navigate(authz.String(), "cross-site").Header.Get("Location")
 		if resp := c.navigate(cb, "cross-site"); resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("SECURE: carol signed in after the restore: %d", resp.StatusCode)
+			t.Fatalf("carol signed in after the restore: %d", resp.StatusCode)
 		}
 	})
 }

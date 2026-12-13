@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/server"
 )
 
-// SECURE: the public listener serves no admin path: every
+// the public listener serves no admin path: every
 // /admin path is not found, on the public host and any other, for every
 // method, even where the dashboard's fallback would answer with its page
 // and even with an admin build planted in the dashboard's directory. And
@@ -66,10 +66,10 @@ func TestPublicListenerHasNoAdmin(t *testing.T) {
 		for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodOptions} {
 			r := h.Do(cptest.Request{Method: m, Path: p, Header: http.Header{"Lem-Admin": {"1"}}})
 			if r.Status != http.StatusNotFound || strings.Contains(string(r.Body), "PLANTED") || strings.Contains(string(r.Body), "DASHBOARD") {
-				t.Errorf("SECURE: %s %s on the public host: %d %q", m, p, r.Status, r.Body)
+				t.Errorf("%s %s on the public host: %d %q", m, p, r.Status, r.Body)
 			}
 			if m == http.MethodGet && r.Error() != "not_found" {
-				t.Errorf("SECURE: %s %s: %q", m, p, r.Error())
+				t.Errorf("%s %s: %q", m, p, r.Error())
 			}
 		}
 	}
@@ -84,7 +84,7 @@ func TestPublicListenerHasNoAdmin(t *testing.T) {
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("SECURE: host %s: %d", host, resp.StatusCode)
+			t.Errorf("host %s: %d", host, resp.StatusCode)
 		}
 	}
 	if n := count(); n != before {

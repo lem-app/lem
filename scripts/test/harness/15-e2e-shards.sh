@@ -42,7 +42,7 @@ mkdir -p "$SL"
   echo 'Listing tests:'
   echo '  [chromium] › admin.spec.ts:140:1 › every admin page loads'
   echo '  [chromium] › admin.spec.ts:260:1 › the public listener serves no admin path'
-  echo '  [chromium] › own-tabs.spec.ts:10:1 › OT-E01 a terminal in its own tab'
+  echo '  [chromium] › own-tabs.spec.ts:10:1 › a terminal in its own tab'
   echo 'Total: 3 tests in 2 files'
 } >"$SL/good"
 check "e2e shards: Playwright's list read whole" bash -c '[ "$1" = "admin own-tabs " ]' _ "$(spec_list "$SL/good" | tr '\n' ' ')"

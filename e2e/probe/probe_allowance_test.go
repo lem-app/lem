@@ -90,7 +90,7 @@ func relayNote(t *testing.T, b *Browser, machine, resource, transport string) (i
 	return n, cr.Relay, ""
 }
 
-// SECURE (Appendix C.6, C.7; the 50 MB lane): a relayed download that
+// On the 50 MB lane: a relayed download that
 // takes its user over the allowance is cut within 15 s of the CP counting
 // it, by the meter's cs over coturn's CLI; from then on the user gets no
 // relay (an auto connection says "exhausted" and opens direct; relay only
@@ -107,11 +107,11 @@ func TestRelayAllowanceCut(t *testing.T) {
 		t.Fatalf("precondition: alice used %d of %d already", u.Used, laneAllowance)
 	}
 
-	// SECURE: the report path is the TURN host's only; the edge refuses
+	// the report path is the TURN host's only; the edge refuses
 	// the probe's address before the CP sees a byte.
 	st, body := b.Raw(http.MethodPost, top.CP+"/v1/relay/report", []byte(`{}`), http.Header{"Content-Type": {"application/json"}})
 	if st.StatusCode != http.StatusForbidden || bytes.Contains(body, []byte(`"code"`)) {
-		t.Fatalf("SECURE: the report path from the probe's address: %d %s, want nginx's 403", st.StatusCode, body)
+		t.Fatalf("the report path from the probe's address: %d %s, want nginx's 403", st.StatusCode, body)
 	}
 
 	c, err := sig.Connect(m, app, ConnOpts{Transport: "relay", RelayOnly: true})
@@ -150,7 +150,7 @@ func TestRelayAllowanceCut(t *testing.T) {
 		}
 		return false
 	})
-	// SECURE: within 15 s of the CP counting her over, nothing more moves.
+	// within 15 s of the CP counting her over, nothing more moves.
 	var stalled time.Time
 	last, lastAt := moved.Load(), time.Now()
 	for time.Since(over) < 30*time.Second {
@@ -163,18 +163,18 @@ func TestRelayAllowanceCut(t *testing.T) {
 		}
 	}
 	if stalled.IsZero() {
-		t.Fatalf("SECURE: 30 s after alice went over, her relayed download still moved (%d bytes)", moved.Load())
+		t.Fatalf("30 s after alice went over, her relayed download still moved (%d bytes)", moved.Load())
 	}
 	t.Logf("MEASURE: the relayed download's last byte arrived %s after the CP showed alice over (%d of %d bytes)",
 		stalled.Sub(over).Round(100*time.Millisecond), moved.Load(), 60<<20)
 	if d := stalled.Sub(over); d > 15*time.Second {
-		t.Fatalf("SECURE: alice's relayed download moved for %s after the CP counted her over, over 15 s", d.Round(time.Second))
+		t.Fatalf("alice's relayed download moved for %s after the CP counted her over, over 15 s", d.Round(time.Second))
 	}
 	if moved.Load() >= 60<<20 {
-		t.Fatal("SECURE: the whole download crossed the relay after the allowance was used up")
+		t.Fatal("the whole download crossed the relay after the allowance was used up")
 	}
 	if l := top.Log("coturn.log"); !strings.Contains(l, "Session to be forcefully canceled") {
-		t.Fatal("SECURE: coturn logged no cs (the meter did not end the session)")
+		t.Fatal("coturn logged no cs (the meter did not end the session)")
 	}
 	select {
 	case <-c.Dead():
@@ -185,10 +185,10 @@ func TestRelayAllowanceCut(t *testing.T) {
 	// From now on: no relay for alice; direct still opens.
 	n, note, code := relayNote(t, b, m, app, "auto")
 	if code != "" || n != 0 || note != "exhausted" {
-		t.Fatalf("SECURE: over the allowance an auto connection: %d TURN urls, relay %q, refusal %q", n, note, code)
+		t.Fatalf("over the allowance an auto connection: %d TURN urls, relay %q, refusal %q", n, note, code)
 	}
 	if _, _, code := relayNote(t, b, m, app, "relay"); code != "relay_exhausted" {
-		t.Fatalf("SECURE: over the allowance a relay-only connection: %q, want relay_exhausted", code)
+		t.Fatalf("over the allowance a relay-only connection: %q, want relay_exhausted", code)
 	}
 	direct := connect(t, sig, m, app, "auto")
 	if r, body, err := direct.Get(app, "/", nil); err != nil || r.Status != 200 || !bytes.Contains(body, []byte("lem e2e testapp")) {
@@ -215,7 +215,7 @@ func TestRelayAllowanceCut(t *testing.T) {
 	})
 }
 
-// SECURE (Appendix C.7): the meter stopped, the CP fails closed once no
+// The meter stopped, the CP fails closed once no
 // report has come for StaleAfter: every connection is direct only, saying
 // "unavailable", relay only is refused; the meter back, the CP opens again
 // within an interval or two. (Alice is over by now: open, she is
@@ -242,10 +242,10 @@ func TestRelayAllowanceMeterDown(t *testing.T) {
 	}
 	time.Sleep(time.Until(stopped.Add(relay.StaleAfter + 2*relay.Interval)))
 	if n, code := note(); n != "unavailable" {
-		t.Fatalf("SECURE: %s after the meter stopped: relay %q (%s), want unavailable (fail closed)", time.Since(stopped).Round(time.Second), n, code)
+		t.Fatalf("%s after the meter stopped: relay %q (%s), want unavailable (fail closed)", time.Since(stopped).Round(time.Second), n, code)
 	}
 	if _, _, code := relayNote(t, b, m, trm, "relay"); code != "unavailable" {
-		t.Fatalf("SECURE: the meter down, relay only: %q, want unavailable", code)
+		t.Fatalf("the meter down, relay only: %q, want unavailable", code)
 	}
 	top.Ask(t, "start meter", 2*time.Minute)
 	started := time.Now()

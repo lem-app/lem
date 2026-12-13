@@ -136,7 +136,7 @@ func TestProvidersSpliced(t *testing.T) {
 		`{&#34;slug&#34;:&#34;other&#34;,&#34;name&#34;:&#34;Evil\&#34; onload=\&#34;x()\u003cb\u003e\u0026&#34;},` +
 		`{&#34;slug&#34;:&#34;gh&#34;,&#34;name&#34;:&#34;GitHub&#34;}]">`
 	if g.status != http.StatusOK || g.body != want {
-		t.Fatalf("SECURE: index.html %d\n%s\nwant\n%s", g.status, g.body, want)
+		t.Fatalf("index.html %d\n%s\nwant\n%s", g.status, g.body, want)
 	}
 }
 
@@ -417,22 +417,22 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 	off := serveAt(false, 0)
 	for _, p := range pages {
 		if got := label(off, p.prefix, p.host, p.path).Header().Get("Content-Security-Policy"); got != p.csp+cptest.Origin {
-			t.Errorf("SECURE: own tabs off, %s: CSP %q, want it as before own tabs", p.path, got)
+			t.Errorf("own tabs off, %s: CSP %q, want it as before own tabs", p.path, got)
 		}
 	}
 	if got := config(off); got != "export const OWN_TAB='';" {
-		t.Errorf("SECURE: own tabs off, lem-config.js %q", got)
+		t.Errorf("own tabs off, lem-config.js %q", got)
 	}
 
 	on := serveAt(true, 0)
 	for _, p := range pages {
 		want := p.csp + cptest.Origin + " https://t" + p.host[1:]
 		if got := label(on, p.prefix, p.host, p.path).Header().Get("Content-Security-Policy"); got != want {
-			t.Errorf("SECURE: own tabs on, %s: CSP %q, want %q", p.path, got, want)
+			t.Errorf("own tabs on, %s: CSP %q, want %q", p.path, got, want)
 		}
 		// The host's own core only: an upper-case Host is the same host.
 		if got := label(on, p.prefix, strings.ToUpper(p.host), p.path).Header().Get("Content-Security-Policy"); got != want {
-			t.Errorf("SECURE: own tabs on, %s upper-case host: CSP %q, want %q", p.path, got, want)
+			t.Errorf("own tabs on, %s upper-case host: CSP %q, want %q", p.path, got, want)
 		}
 	}
 	if got := config(on); got != "export const OWN_TAB='on';" {
@@ -447,25 +447,25 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 		return w.Header().Get("ETag")
 	}
 	if a, b := etag(off), etag(on); a == b || a == "" || b == "" {
-		t.Errorf("SECURE: own tabs off and on share an ETag: %q %q", a, b)
+		t.Errorf("own tabs off and on share an ETag: %q %q", a, b)
 	}
 	stale := httptest.NewRequest(http.MethodGet, "https://"+app+"/__bitbang__/lem-config.js", nil)
 	stale.Header.Set("If-None-Match", etag(off))
 	sw := httptest.NewRecorder()
 	on.Label(sw, stale, "a")
 	if sw.Code != http.StatusOK {
-		t.Errorf("SECURE: own tabs on revalidated the off files: %d", sw.Code)
+		t.Errorf("own tabs on revalidated the off files: %d", sw.Code)
 	}
 	// A host that is not an a or r label under the suffix names no shell.
 	for _, host := range []string{"t" + app[1:], "evil.test", app + ".evil.test", strings.Replace(app, ".u.lem.test", ".x.lem.test", 1)} {
 		if got := label(on, "a", host, "/__bb/start").Header().Get("Content-Security-Policy"); strings.Contains(got, "https://t") {
-			t.Errorf("SECURE: %s named a tab shell: %q", host, got)
+			t.Errorf("%s named a tab shell: %q", host, got)
 		}
 	}
 	// The configured port is the shell's port too.
 	withPort := serveAt(true, 8443)
 	want := "script-src 'self'; frame-ancestors " + cptest.Origin + " https://t" + app[1:] + ":8443"
 	if got := label(withPort, "a", app+":8443", "/__bb/clear").Header().Get("Content-Security-Policy"); got != want {
-		t.Errorf("SECURE: own tabs on, port 8443: CSP %q, want %q", got, want)
+		t.Errorf("own tabs on, port 8443: CSP %q, want %q", got, want)
 	}
 }

@@ -115,7 +115,7 @@ func TestRestartKeepsTheSession(t *testing.T) {
 	h.askRestart(b, nil)
 	n := b.ping()
 	if h.established(b.cid) != 1 {
-		t.Fatal("SECURE: established again before the round trip")
+		t.Fatal("established again before the round trip")
 	}
 	b.pong(n)
 	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
@@ -127,7 +127,7 @@ func TestRestartKeepsTheSession(t *testing.T) {
 	fp0, err0 := protocol.ParseSDPFingerprint(offers[0].SDP)
 	fp1, err1 := protocol.ParseSDPFingerprint(offers[1].SDP)
 	if err0 != nil || err1 != nil || !fp0.Equal(fp1) {
-		t.Fatalf("SECURE: the restart's offer changed the certificate: %v %v", err0, err1)
+		t.Fatalf("the restart's offer changed the certificate: %v %v", err0, err1)
 	}
 	u0, u1 := ufragLine.FindStringSubmatch(offers[0].SDP), ufragLine.FindStringSubmatch(offers[1].SDP)
 	if u0 == nil || u1 == nil || u0[1] == u1[1] {
@@ -142,7 +142,7 @@ func TestRestartKeepsTheSession(t *testing.T) {
 	}
 }
 
-// SECURE: ICE alone never reports a restart done: a pong with
+// ICE alone never reports a restart done: a pong with
 // another n, or none, and the host stays silent; the restart's own n
 // ends it.
 func TestRestartNeedsTheRoundTrip(t *testing.T) {
@@ -153,18 +153,18 @@ func TestRestartNeedsTheRoundTrip(t *testing.T) {
 	b.pong(strings.Repeat("A", 22))
 	time.Sleep(time.Second)
 	if h.established(b.cid) != 1 {
-		t.Fatal("SECURE: established after a pong with another n")
+		t.Fatal("established after a pong with another n")
 	}
 	b.pong(n)
 	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the right pong")
 	b.pong(n)
 	time.Sleep(300 * time.Millisecond)
 	if h.established(b.cid) != 2 {
-		t.Fatal("SECURE: a second pong reported established again")
+		t.Fatal("a second pong reported established again")
 	}
 }
 
-// SECURE: a restart's answer whose fingerprint is not cnf ends the
+// a restart's answer whose fingerprint is not cnf ends the
 // connection before it is applied.
 func TestRestartAnswerWithAnotherFingerprintEnds(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: restartCP})
@@ -180,14 +180,14 @@ func TestRestartAnswerWithAnotherFingerprintEnds(t *testing.T) {
 	srds := h.srds.Load()
 	h.askRestart(b, nil)
 	if got := h.waitClosed(b.cid); got != "closed:lease" {
-		t.Fatalf("SECURE: a restart answer with another fingerprint: %s", got)
+		t.Fatalf("a restart answer with another fingerprint: %s", got)
 	}
 	if h.srds.Load() != srds {
-		t.Fatal("SECURE: the answer with another fingerprint was applied")
+		t.Fatal("the answer with another fingerprint was applied")
 	}
 }
 
-// SECURE: the host restarts only an established connection with
+// the host restarts only an established connection with
 // no restart in flight and none in the last 5 s; any other restart ends
 // the connection, and no offer is made for it.
 func TestRestartRefusedEndsTheConnection(t *testing.T) {
@@ -200,7 +200,7 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 			t.Fatalf("a restart in the handshake: %s", got)
 		}
 		if n := len(h.offers(b.cid)); n != 1 {
-			t.Fatalf("SECURE: %d offers for a connection in its handshake", n)
+			t.Fatalf("%d offers for a connection in its handshake", n)
 		}
 	})
 	t.Run("in flight", func(t *testing.T) {
@@ -210,10 +210,10 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 		b.ping()
 		h.askRestart(b, nil)
 		if got := h.waitClosed(b.cid); got != "closed:failed" {
-			t.Fatalf("SECURE: a second restart in flight: %s", got)
+			t.Fatalf("a second restart in flight: %s", got)
 		}
 		if n := len(h.offers(b.cid)); n != 2 {
-			t.Fatalf("SECURE: %d offers", n)
+			t.Fatalf("%d offers", n)
 		}
 	})
 	t.Run("within 5 s", func(t *testing.T) {
@@ -224,7 +224,7 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 		waitFor(t, func() bool { return h.established(b.cid) == 2 }, "the first restart")
 		h.askRestart(b, nil)
 		if got := h.waitClosed(b.cid); got != "closed:failed" {
-			t.Fatalf("SECURE: a restart within 5 s of the last: %s", got)
+			t.Fatalf("a restart within 5 s of the last: %s", got)
 		}
 	})
 	t.Run("an unknown connection", func(t *testing.T) {
@@ -280,11 +280,11 @@ func TestRestartAfterRevocationFindsNoConnection(t *testing.T) {
 		}
 	}
 	if n := len(h.offers(b.cid)); n != 1 {
-		t.Fatalf("SECURE: a revoked connection made %d offers", n)
+		t.Fatalf("a revoked connection made %d offers", n)
 	}
 }
 
-// SECURE (the re-check after the round trip): a connection that must
+// The re-check after the round trip: a connection that must
 // run relayed and whose restarted pair is not is ended, and the host never
 // reports it established again. The hook demands a relayed pair after a
 // restart only, so the connection is established direct first.
@@ -294,14 +294,14 @@ func TestRestartedPairMustBeRelayedWhenRequired(t *testing.T) {
 	h.askRestart(b, nil)
 	b.pong(b.ping())
 	if got := h.waitClosed(b.cid); got != "closed:failed" {
-		t.Fatalf("SECURE: a restarted direct pair where a relayed one is required: %s", got)
+		t.Fatalf("a restarted direct pair where a relayed one is required: %s", got)
 	}
 	if n := h.established(b.cid); n != 1 {
-		t.Fatalf("SECURE: established %d times", n)
+		t.Fatalf("established %d times", n)
 	}
 }
 
-// SECURE (the re-check after the round trip): a peer certificate that
+// The re-check after the round trip: a peer certificate that
 // is not cnf after a restart ends the connection before it is reported
 // established. DTLS is not renegotiated by a restart, so the hook stands
 // in for a stack that would.
@@ -312,14 +312,14 @@ func TestRestartedCertificateMustBeCnf(t *testing.T) {
 	h.askRestart(b, nil)
 	b.pong(b.ping())
 	if got := h.waitClosed(b.cid); got != "closed:lease" {
-		t.Fatalf("SECURE: another certificate after a restart: %s", got)
+		t.Fatalf("another certificate after a restart: %s", got)
 	}
 	if n := h.established(b.cid); n != 1 {
-		t.Fatalf("SECURE: established %d times", n)
+		t.Fatalf("established %d times", n)
 	}
 }
 
-// SECURE: a relay-only connection restarts relay-only: with the fresh
+// a relay-only connection restarts relay-only: with the fresh
 // relay servers it gathers relay candidates alone, sends no other, and its
 // restarted pair is relayed.
 func TestRestartKeepsRelayOnly(t *testing.T) {
@@ -347,7 +347,7 @@ func TestRestartKeepsRelayOnly(t *testing.T) {
 	}
 	for _, typ := range after {
 		if typ != "relay" {
-			t.Fatalf("SECURE: gathered a %s candidate in a relay-only restart", typ)
+			t.Fatalf("gathered a %s candidate in a relay-only restart", typ)
 		}
 	}
 	hc := h.engine.conn(b.cid)
@@ -358,7 +358,7 @@ func TestRestartKeepsRelayOnly(t *testing.T) {
 	pc := hc.pc
 	hc.mu.Unlock()
 	if !selectedPairIsRelay(pc) {
-		t.Fatal("SECURE: the restarted pair is not relayed")
+		t.Fatal("the restarted pair is not relayed")
 	}
 }
 
@@ -433,11 +433,11 @@ func TestPairWordsNeverPrintAnAddress(t *testing.T) {
 	err := fmt.Errorf("%w: %v in %s", errors.New("failed to parse port"), errors.New(`strconv.ParseUint: parsing "notaport": invalid syntax`), raw)
 	got := pairWords(nil, err)
 	if got != "no selected pair (error)" {
-		t.Fatalf("SECURE: pairWords with pion's error = %q, want the fixed word", got)
+		t.Fatalf("pairWords with pion's error = %q, want the fixed word", got)
 	}
 	for _, leak := range []string{"203.0.113.7", "198.51.100.9", "4242", "notaport", "candidate:"} {
 		if strings.Contains(got, leak) {
-			t.Fatalf("SECURE: the pair's log words %q carry %q from pion's error", got, leak)
+			t.Fatalf("the pair's log words %q carry %q from pion's error", got, leak)
 		}
 	}
 	if got := pairWords(nil, nil); got != "no selected pair" {
@@ -448,7 +448,7 @@ func TestPairWordsNeverPrintAnAddress(t *testing.T) {
 		Remote: &webrtc.ICECandidate{Typ: webrtc.ICECandidateTypePrflx, Address: "198.51.100.9", Port: 4243},
 	}
 	if got := pairWords(pair, nil); got != "pair relay/prflx" {
-		t.Fatalf("SECURE: pairWords of a pair = %q, want the types alone", got)
+		t.Fatalf("pairWords of a pair = %q, want the types alone", got)
 	}
 }
 
@@ -496,7 +496,7 @@ func TestRestartedPairNominatedLateIsAccepted(t *testing.T) {
 	}
 }
 
-// SECURE: the wait never makes a pair that is not relayed pass: one
+// the wait never makes a pair that is not relayed pass: one
 // nominated late whose local candidate is not a relay one ends the
 // connection, which is never reported established again.
 func TestRestartedPairNominatedLateNotRelayedIsRefused(t *testing.T) {
@@ -508,14 +508,14 @@ func TestRestartedPairNominatedLateNotRelayedIsRefused(t *testing.T) {
 	h.askRestart(b, nil)
 	b.pong(b.ping())
 	if got := h.waitClosed(b.cid); got != "closed:failed" {
-		t.Fatalf("SECURE: a late pair that is not relayed: %s", got)
+		t.Fatalf("a late pair that is not relayed: %s", got)
 	}
 	if n := h.established(b.cid); n != 1 {
-		t.Fatalf("SECURE: established %d times", n)
+		t.Fatalf("established %d times", n)
 	}
 }
 
-// SECURE: no selected pair by the end of the wait fails closed: the
+// no selected pair by the end of the wait fails closed: the
 // connection ends, not before the wait is out, and is never reported
 // established again.
 func TestRestartedPairNoneByTheDeadlineIsRefused(t *testing.T) {
@@ -529,13 +529,13 @@ func TestRestartedPairNoneByTheDeadlineIsRefused(t *testing.T) {
 	start := time.Now()
 	b.pong(n)
 	if got := h.waitClosed(b.cid); got != "closed:failed" {
-		t.Fatalf("SECURE: no selected pair after a relay-only restart: %s", got)
+		t.Fatalf("no selected pair after a relay-only restart: %s", got)
 	}
 	if d := time.Since(start); d < restartPairWait-200*time.Millisecond {
 		t.Fatalf("ended %v after the pong: the wait for a pair was not kept", d)
 	}
 	if n := h.established(b.cid); n != 1 {
-		t.Fatalf("SECURE: established %d times", n)
+		t.Fatalf("established %d times", n)
 	}
 }
 
@@ -586,7 +586,7 @@ func TestRestartedPairWaitEndedByARevocation(t *testing.T) {
 		t.Fatalf("the log says the pair was not relayed for a revoked connection:\n%s", logs.String())
 	}
 	if n := h.established(b.cid); n != 1 {
-		t.Fatalf("SECURE: established %d times", n)
+		t.Fatalf("established %d times", n)
 	}
 }
 

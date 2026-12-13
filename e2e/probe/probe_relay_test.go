@@ -110,7 +110,7 @@ func handleOf(t testing.TB, user string) string {
 	t.Helper()
 	g := regexp.MustCompile(`^\d+:([a-z2-7]{16})$`).FindStringSubmatch(user)
 	if g == nil {
-		t.Fatalf("SECURE: username %q is not <expiry>:<relay handle>", user)
+		t.Fatalf("username %q is not <expiry>:<relay handle>", user)
 	}
 	return g[1]
 }
@@ -201,7 +201,7 @@ func free(t testing.TB, c relayCred) int {
 		}
 		got = append(got, a)
 	}
-	t.Fatalf("SECURE: %d allocations for one user were all granted: user-quota %d is not in force", userQuota+1, userQuota)
+	t.Fatalf("%d allocations for one user were all granted: user-quota %d is not in force", userQuota+1, userQuota)
 	return 0
 }
 
@@ -349,7 +349,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	})
 	t.Logf("MEASURE: one user's relay-only connections at once: %d (user-quota %d, %d allocations each)", len(conns), userQuota, per)
 	if refused == nil {
-		t.Fatalf("SECURE: %d relay-only connections of one user were all relayed under user-quota %d", len(conns), userQuota)
+		t.Fatalf("%d relay-only connections of one user were all relayed under user-quota %d", len(conns), userQuota)
 	}
 	if userQuota%per == 0 && len(conns) != userQuota/per {
 		t.Fatalf("%d relay-only connections fitted, want user-quota / %d = %d", len(conns), per, userQuota/per)
@@ -357,19 +357,19 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	if len(conns) < relayPanes {
 		t.Errorf("one user held %d relay-only connections at once under user-quota %d, want at least %d", len(conns), userQuota, relayPanes)
 	}
-	// SECURE: the quota is the user's, not the credential's: a credential
+	// the quota is the user's, not the credential's: a credential
 	// minted now (another expiry, another username) is refused too.
 	fresh := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-fresh"))
 	if handleOf(t, fresh.User) != handleOf(t, cred.User) {
-		t.Fatalf("SECURE: alice's credentials carry the handles %s and %s", handleOf(t, cred.User), handleOf(t, fresh.User))
+		t.Fatalf("alice's credentials carry the handles %s and %s", handleOf(t, cred.User), handleOf(t, fresh.User))
 	}
 	if a, err := allocate(fresh); err == nil {
 		a.Release()
-		t.Fatalf("SECURE: with alice's quota used up, a credential minted for her (%s) still allocated", fresh.User)
+		t.Fatalf("with alice's quota used up, a credential minted for her (%s) still allocated", fresh.User)
 	} else if !isQuota(err) {
-		t.Fatalf("SECURE: the over-quota allocation was refused with %v, want 486 (Allocation Quota Reached)", err)
+		t.Fatalf("the over-quota allocation was refused with %v, want 486 (Allocation Quota Reached)", err)
 	}
-	// SECURE: ... while another user allocates, up to his own quota.
+	// ... while another user allocates, up to his own quota.
 	bb := NewBrowser(t, top)
 	bb.Login(bob)
 	_, me := bb.Me()
@@ -378,10 +378,10 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	other := selfMinted(t, cred.Server, cpturn.Handle(os.Getenv("LEM_E2E_TURN_SECRET"), me.User.ID), 10*time.Minute)
 	if handleOf(t, other.User) == handleOf(t, cred.User) {
-		t.Fatal("SECURE: bob's handle is alice's")
+		t.Fatal("bob's handle is alice's")
 	}
 	if got := free(t, other); got != userQuota {
-		t.Fatalf("SECURE: with alice at her quota, bob got %d allocations, want %d", got, userQuota)
+		t.Fatalf("with alice at her quota, bob got %d allocations, want %d", got, userQuota)
 	}
 	// What alice already has keeps working.
 	for i, r := range conns {
@@ -409,7 +409,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	again.c.Close()
 }
 
-// SECURE: one user's two relay handles are two
+// one user's two relay handles are two
 // user-quotas on the pinned coturn. With every allocation of alice's shared
 // handle taken, which is what a hostile shared app can do with the
 // credentials it harvests from her guest connections, her own handle, the
@@ -424,7 +424,7 @@ func TestRelayPoolsApart(t *testing.T) {
 	secret := os.Getenv("LEM_E2E_TURN_SECRET")
 	own, shared := cpturn.Handle(secret, world.aliceID), cpturn.SharedHandle(secret, world.aliceID)
 	if handleOf(t, cred.User) != own {
-		t.Fatalf("SECURE: alice's own connection carries the handle %s, not her own handle", handleOf(t, cred.User))
+		t.Fatalf("alice's own connection carries the handle %s, not her own handle", handleOf(t, cred.User))
 	}
 	mk := func(h string) relayCred { return selfMinted(t, cred.Server, h, 10*time.Minute) }
 	Eventually(t, refreshLifetime+time.Minute, "alice to hold no allocation in either pool", func() bool {
@@ -441,12 +441,12 @@ func TestRelayPoolsApart(t *testing.T) {
 		}
 		if a, err := allocate(mk(c.full)); err == nil {
 			a.Release()
-			t.Fatalf("SECURE: alice's %s handle allocated past user-quota %d", c.name, userQuota)
+			t.Fatalf("alice's %s handle allocated past user-quota %d", c.name, userQuota)
 		} else if !isQuota(err) {
 			t.Fatalf("the over-quota allocation: %v, want 486", err)
 		}
 		if got := free(t, mk(c.other)); got != userQuota {
-			t.Fatalf("SECURE: with alice's %s pool full, her other pool got %d allocations, want %d", c.name, got, userQuota)
+			t.Fatalf("with alice's %s pool full, her other pool got %d allocations, want %d", c.name, got, userQuota)
 		}
 		for _, a := range held {
 			a.Release()
@@ -573,7 +573,7 @@ func TestRelayEgressPerUser(t *testing.T) {
 	t.Logf("MEASURE: one user's %d allocations, offered %.1f MB/s in (each socket at 2 x max-bps): coturn sent %.2f MB/s to the peer and %.2f MB/s to the clients, %.2f MB/s out in all (%.2f MB/s per allocation; max-bps %d B/s)",
 		userQuota, offered/1e6, outPeer/1e6, outClients/1e6, (outPeer+outClients)/1e6, (outPeer+outClients)/userQuota/1e6, maxBPS)
 	if limit := float64(userQuota * 2 * maxBPS); outPeer+outClients > 1.2*limit {
-		t.Fatalf("SECURE: one user's allocations sent %.2f MB/s out, over %d x 2 x max-bps = %.1f MB/s", (outPeer+outClients)/1e6, userQuota, limit/1e6)
+		t.Fatalf("one user's allocations sent %.2f MB/s out, over %d x 2 x max-bps = %.1f MB/s", (outPeer+outClients)/1e6, userQuota, limit/1e6)
 	}
 	if outPeer == 0 || outClients == 0 {
 		t.Fatal("precondition: nothing was relayed one way")
@@ -753,6 +753,6 @@ func TestCoturn(t *testing.T) {
 		t.Errorf("a relay to the public peer 1.1.1.1 was refused: %d %v", code, err)
 	}
 	if code, err := r.Permit("10.0.0.1"); err != nil || code != 403 {
-		t.Errorf("SECURE: a relay to 10.0.0.1 was not refused: %d %v", code, err)
+		t.Errorf("a relay to 10.0.0.1 was not refused: %d %v", code, err)
 	}
 }

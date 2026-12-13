@@ -118,7 +118,7 @@ func TestFreePlanIsTheTable(t *testing.T) {
 // Defaults: a new user is on the free plan; the relay allowance is the
 // deployment's configured one, unlimited when it sets none (self-hosters,
 // as before entitlements).
-func TestDefaults(t *testing.T) {
+func TestDefaultEntitlements(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
 	user(t, db, "a", "u_A")
@@ -179,7 +179,7 @@ func TestOverridePrecedence(t *testing.T) {
 	}
 }
 
-// SECURE: a plan this release does not know gets the free plan's limits
+// a plan this release does not know gets the free plan's limits
 // (fails closed), overrides still apply over it, and the stored name is kept.
 func TestUnknownPlanFailsClosedToFree(t *testing.T) {
 	ctx := context.Background()
@@ -197,10 +197,10 @@ func TestUnknownPlanFailsClosedToFree(t *testing.T) {
 	want := entitlements.FreePlan(50_000_000)
 	want.Plan = "enterprise"
 	if e != want {
-		t.Fatalf("SECURE: an unknown plan did not fail closed to the free limits\n got %+v\nwant %+v", e, want)
+		t.Fatalf("an unknown plan did not fail closed to the free limits\n got %+v\nwant %+v", e, want)
 	}
 	if entitlements.KnownPlan("enterprise") || !entitlements.KnownPlan("free") {
-		t.Fatal("SECURE: known plans")
+		t.Fatal("known plans")
 	}
 	override(t, db, "u_A", "publications", 5)
 	if e, _ := l.For(ctx, "u_A"); e.Publications != 5 {
@@ -208,7 +208,7 @@ func TestUnknownPlanFailsClosedToFree(t *testing.T) {
 	}
 }
 
-// SECURE: a row the code cannot apply changes nothing: a key this release does not
+// a row the code cannot apply changes nothing: a key this release does not
 // know is ignored, and a value its key does not take (written by hand: the
 // admin command refuses it) leaves the plan's value. The table refuses
 // values below -1.
@@ -230,14 +230,14 @@ func TestRowsTheCodeCannotApply(t *testing.T) {
 		}
 		e, err := newLookup(t, db, metered(50_000_000)).For(ctx, "u_A")
 		if err != nil || e != entitlements.FreePlan(50_000_000) {
-			t.Fatalf("SECURE: a row the code cannot apply changed the limits: %s: %+v %v", q, e, err)
+			t.Fatalf("a row the code cannot apply changed the limits: %s: %+v %v", q, e, err)
 		}
 	}
 	if _, err := db.SQL().Exec(`INSERT INTO entitlement_overrides VALUES ('u_A', 'relay', -2, 0, 'x')`); err == nil {
-		t.Fatal("SECURE: the table took a value of -2")
+		t.Fatal("the table took a value of -2")
 	}
 	if _, err := db.SQL().Exec(`INSERT INTO entitlement_overrides VALUES ('u_nobody', 'relay', 1, 0, 'x')`); err == nil {
-		t.Fatal("SECURE: the table took an override of a user who does not exist")
+		t.Fatal("the table took an override of a user who does not exist")
 	}
 }
 

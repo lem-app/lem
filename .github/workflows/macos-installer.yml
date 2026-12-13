@@ -105,7 +105,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2)
+      - name: The job runs in the console user's gui/<uid> session
         run: |
           set -eu
           fail() { echo "::error::$*"; exit 1; }
@@ -142,7 +142,7 @@ jobs:
           go-version: '1.27.4'
           cache: false
 
-      - name: tmux and minisign from Homebrew (the macOS prerequisites, ADR-0008 §6.9)
+      - name: tmux and minisign from Homebrew (the macOS prerequisites)
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -240,7 +240,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2)
+      - name: The job runs in the console user's gui/<uid> session
         run: |
           set -eu
           fail() { echo "::error::$*"; exit 1; }
